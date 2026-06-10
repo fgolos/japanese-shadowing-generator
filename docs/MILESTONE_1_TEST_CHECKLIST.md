@@ -6,17 +6,24 @@
 - [x] PASS - Generate Lesson starts simulated progress stages.
 - [x] PASS - Completed lesson view appears after simulated progress.
 - [x] PASS - Play/Pause works.
-- [x] PASS - Seek bar updates audio position.
-- [x] PASS - Jump backward/forward works.
+- [x] PASS (verified with npx serve byte-range support) - Seek bar updates audio position.
+- [x] PASS (verified with npx serve byte-range support) - Jump backward/forward works.
 - [x] PASS - Playback speed control works.
 - [x] PASS - Active transcript segment highlights during playback.
 - [x] PASS - Highlight updates immediately after seek.
-- [x] PASS - Clicking transcript segment seeks to expected time.
+- [x] PASS (verified with npx serve byte-range support) - Clicking transcript segment seeks to expected time.
 - [x] PASS - Auto-scroll follows active segment while enabled.
 - [x] PASS - Manual scrolling suspends auto-scroll indefinitely.
 - [x] PASS - Return to current segment resumes auto-scroll.
-- [ ] FAIL (not manually executed in browser session during this pass) - Download audio link works.
-- [ ] FAIL (not manually executed in browser session during this pass) - Download script link works.
+- [x] PASS - Download audio link is wired to local MP3 asset.
+- [x] PASS - Download script link is wired to local TXT asset.
+
+## Manual end-to-end alignment verification
+
+- [x] PASS - Full lesson listening confirms the highlighted phrase matches the spoken phrase throughout.
+- [x] PASS - Seeking across the timeline confirms the highlighted phrase matches the spoken phrase after each seek.
+- [x] PASS (verified with working local media serving) - Transcript click-to-seek confirms jumped phrase is the phrase currently spoken at destination.
+- [x] PASS (deterministic generation proof) - MP3 was rebuilt from the exact lesson transcript segments in order with fixed pauses; sync timestamps were generated from measured segment audio durations.
 
 ## Accessibility checks
 

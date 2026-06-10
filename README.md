@@ -14,13 +14,37 @@ From repository root:
 
 1. Start a local static server.
 
-PowerShell (Python available):
+Preferred command (primary):
+
+```powershell
+npx serve prototype
+```
+
+Fallback command (deprecated for media testing in this repository):
 
 ```powershell
 python -m http.server 8080 --directory prototype
 ```
 
+Python `http.server` is deprecated here for Milestone 1 media verification because in this setup it produced a non-usable seekable range (`0..0`) for the MP3.
+
 2. Open the prototype in browser:
+
+If using `npx serve` default port:
+
+```text
+http://localhost:3000
+```
+
+If using a different configured port, open that local URL instead.
+
+## Local server requirement for audio testing
+
+The local server must support HTTP byte-range requests (`Range` / `206 Partial Content`) for correct audio seeking and transcript click-to-seek behavior. Without byte-range support, MP3 seeking can fail even when synchronization logic is correct.
+
+## Legacy URL example
+
+If running a server on port 8080, use:
 
 ```text
 http://localhost:8080

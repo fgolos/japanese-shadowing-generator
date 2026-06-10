@@ -1,51 +1,145 @@
 {
-  "lessonId": "mock-001",
-  "topic": "～たり～たりする",
-  "title": "休みの日に何をしますか",
-  "audio": {
-    "src": "assets/audio/lesson-sample.mp3",
-    "declaredDurationSecMetadata": 78
-  },
-  "sections": [
-    {
-      "id": "opening",
-      "label": "Opening",
-      "segments": ["s1", "s2"]
-    },
-    {
-      "id": "short-practice",
-      "label": "Short practice",
-      "segments": ["s3", "s4", "s5", "s6", "s7", "s8"]
-    },
-    {
-      "id": "shadowing",
-      "label": "Shadowing",
-      "segments": ["s9", "s10", "s11", "s12", "s13", "s14"]
-    },
-    {
-      "id": "natural-speed",
-      "label": "Natural speed",
-      "segments": ["s15", "s16", "s17", "s18"]
-    }
-  ],
-  "segments": [
-    { "id": "s1", "text": "今日は、休みの日の過ごし方について練習します。", "level": "phrase" },
-    { "id": "s2", "text": "～たり～たりする を使って話します。", "level": "phrase" },
-    { "id": "s3", "text": "休みの日は、", "level": "phrase" },
-    { "id": "s4", "text": "本を読んだり、", "level": "phrase" },
-    { "id": "s5", "text": "映画を見たりします。", "level": "phrase" },
-    { "id": "s6", "text": "朝は、コーヒーを飲んだり、", "level": "phrase" },
-    { "id": "s7", "text": "音楽を聞いたりします。", "level": "phrase" },
-    { "id": "s8", "text": "午後は、公園を散歩したりします。", "level": "phrase" },
-    { "id": "s9", "text": "友だちとカフェで話したり、", "level": "phrase" },
-    { "id": "s10", "text": "買い物に行ったりします。", "level": "phrase" },
-    { "id": "s11", "text": "雨の日は、家で料理をしたり、", "level": "phrase" },
-    { "id": "s12", "text": "ドラマを見たりします。", "level": "phrase" },
-    { "id": "s13", "text": "時間があるときは、", "level": "phrase" },
-    { "id": "s14", "text": "日本語を勉強したり、復習したりします。", "level": "phrase" },
-    { "id": "s15", "text": "休みの日は、朝に運動したり、", "level": "phrase" },
-    { "id": "s16", "text": "午後に友だちと会ったりして、ゆっくり過ごします。", "level": "phrase" },
-    { "id": "s17", "text": "夜は映画を見たり、本を読んだりします。", "level": "phrase" },
-    { "id": "s18", "text": "以上で、今日のシャドーイングは終わりです。", "level": "phrase" }
-  ]
+    "lessonId":  "mock-001",
+    "topic":  "～たり～たりする",
+    "title":  "休みの日に何をしますか",
+    "audio":  {
+                  "src":  "assets/audio/lesson-sample.mp3",
+                  "declaredDurationSecMetadata":  59.413
+              },
+    "sections":  [
+                     {
+                         "id":  "opening",
+                         "label":  "Opening",
+                         "segments":  [
+                                          "s1",
+                                          "s2"
+                                      ]
+                     },
+                     {
+                         "id":  "short-practice",
+                         "label":  "Short practice",
+                         "segments":  [
+                                          "s3",
+                                          "s4",
+                                          "s5",
+                                          "s6",
+                                          "s7",
+                                          "s8"
+                                      ]
+                     },
+                     {
+                         "id":  "shadowing",
+                         "label":  "Shadowing",
+                         "segments":  [
+                                          "s9",
+                                          "s10",
+                                          "s11",
+                                          "s12",
+                                          "s13",
+                                          "s14"
+                                      ]
+                     },
+                     {
+                         "id":  "natural-speed",
+                         "label":  "Natural speed",
+                         "segments":  [
+                                          "s15",
+                                          "s16",
+                                          "s17",
+                                          "s18"
+                                      ]
+                     }
+                 ],
+    "segments":  [
+                     {
+                         "id":  "s1",
+                         "text":  "今日は、休みの日の過ごし方について練習します。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s2",
+                         "text":  "～たり～たりする を使って話します。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s3",
+                         "text":  "休みの日は、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s4",
+                         "text":  "本を読んだり、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s5",
+                         "text":  "映画を見たりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s6",
+                         "text":  "朝は、コーヒーを飲んだり、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s7",
+                         "text":  "音楽を聞いたりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s8",
+                         "text":  "午後は、公園を散歩したりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s9",
+                         "text":  "友だちとカフェで話したり、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s10",
+                         "text":  "買い物に行ったりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s11",
+                         "text":  "雨の日は、家で料理をしたり、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s12",
+                         "text":  "ドラマを見たりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s13",
+                         "text":  "時間があるときは、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s14",
+                         "text":  "日本語を勉強したり、復習したりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s15",
+                         "text":  "休みの日は、朝に運動したり、",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s16",
+                         "text":  "午後に友だちと会ったりして、ゆっくり過ごします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s17",
+                         "text":  "夜は映画を見たり、本を読んだりします。",
+                         "level":  "phrase"
+                     },
+                     {
+                         "id":  "s18",
+                         "text":  "以上で、今日のシャドーイングは終わりです。",
+                         "level":  "phrase"
+                     }
+                 ]
 }

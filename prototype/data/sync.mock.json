@@ -1,23 +1,95 @@
 {
-  "lessonId": "mock-001",
-  "segments": [
-    { "id": "s1", "startMs": 0, "endMs": 4200 },
-    { "id": "s2", "startMs": 4200, "endMs": 8200 },
-    { "id": "s3", "startMs": 8200, "endMs": 11500 },
-    { "id": "s4", "startMs": 11500, "endMs": 15000 },
-    { "id": "s5", "startMs": 15000, "endMs": 18700 },
-    { "id": "s6", "startMs": 18700, "endMs": 22800 },
-    { "id": "s7", "startMs": 22800, "endMs": 26300 },
-    { "id": "s8", "startMs": 26300, "endMs": 30700 },
-    { "id": "s9", "startMs": 30700, "endMs": 34900 },
-    { "id": "s10", "startMs": 34900, "endMs": 38700 },
-    { "id": "s11", "startMs": 38700, "endMs": 43400 },
-    { "id": "s12", "startMs": 43400, "endMs": 47300 },
-    { "id": "s13", "startMs": 47300, "endMs": 50700 },
-    { "id": "s14", "startMs": 50700, "endMs": 55700 },
-    { "id": "s15", "startMs": 55700, "endMs": 60600 },
-    { "id": "s16", "startMs": 60600, "endMs": 66400 },
-    { "id": "s17", "startMs": 66400, "endMs": 72400 },
-    { "id": "s18", "startMs": 72400, "endMs": 78000 }
-  ]
+    "lessonId":  "mock-001",
+    "segments":  [
+                     {
+                         "id":  "s1",
+                         "startMs":  0,
+                         "endMs":  4458
+                     },
+                     {
+                         "id":  "s2",
+                         "startMs":  4808,
+                         "endMs":  8281
+                     },
+                     {
+                         "id":  "s3",
+                         "startMs":  8631,
+                         "endMs":  10265
+                     },
+                     {
+                         "id":  "s4",
+                         "startMs":  10615,
+                         "endMs":  12284
+                     },
+                     {
+                         "id":  "s5",
+                         "startMs":  12634,
+                         "endMs":  14803
+                     },
+                     {
+                         "id":  "s6",
+                         "startMs":  15153,
+                         "endMs":  18002
+                     },
+                     {
+                         "id":  "s7",
+                         "startMs":  18352,
+                         "endMs":  20746
+                     },
+                     {
+                         "id":  "s8",
+                         "startMs":  21096,
+                         "endMs":  24554
+                     },
+                     {
+                         "id":  "s9",
+                         "startMs":  24904,
+                         "endMs":  27468
+                     },
+                     {
+                         "id":  "s10",
+                         "startMs":  27818,
+                         "endMs":  30217
+                     },
+                     {
+                         "id":  "s11",
+                         "startMs":  30567,
+                         "endMs":  33750
+                     },
+                     {
+                         "id":  "s12",
+                         "startMs":  34100,
+                         "endMs":  36344
+                     },
+                     {
+                         "id":  "s13",
+                         "startMs":  36694,
+                         "endMs":  38658
+                     },
+                     {
+                         "id":  "s14",
+                         "startMs":  39008,
+                         "endMs":  43001
+                     },
+                     {
+                         "id":  "s15",
+                         "startMs":  43351,
+                         "endMs":  46634
+                     },
+                     {
+                         "id":  "s16",
+                         "startMs":  46984,
+                         "endMs":  51207
+                     },
+                     {
+                         "id":  "s17",
+                         "startMs":  51557,
+                         "endMs":  55430
+                     },
+                     {
+                         "id":  "s18",
+                         "startMs":  55780,
+                         "endMs":  59413
+                     }
+                 ]
 }

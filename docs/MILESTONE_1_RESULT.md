@@ -65,13 +65,14 @@ Confirmed in plan and implemented:
 
 ## Files updated in this fix pass
 
-- prototype/assets/audio/lesson-sample.mp3 (trimmed)
+- prototype/assets/audio/lesson-sample.mp3 (fully rebuilt from transcript)
+- prototype/data/lesson.mock.json (duration metadata updated)
+- prototype/data/sync.mock.json (timestamps regenerated)
 - prototype/scripts/app.js
+- prototype/scripts/rebuild-sample-audio.ps1
 - prototype/scripts/sync.js
 - prototype/styles/main.css
 - docs/MILESTONE_1_TEST_CHECKLIST.md
-
-Note: prototype/assets/audio/lesson-sample.mp3 already existed and was reused.
 
 ## Tests and validation performed
 
@@ -82,10 +83,25 @@ Automated tests:
 
 Audio duration and coverage:
 
-- Final audio duration (ffprobe): 79.500 seconds.
-- Final synchronization end: 78.000 seconds.
-- Trailing silence after last sync segment: 1.500 seconds.
-- Coverage result: full synchronization coverage within required 2-second tolerance.
+- Final audio duration: approximately 59.481 seconds.
+- Final synchronization end: 59.413 seconds.
+- Trailing audio after final segment: approximately 68 ms.
+- Coverage result: full synchronization coverage across entire file.
+
+Sample audio source and alignment method:
+
+- Source: locally synthesized from transcript text using Windows `System.Speech.Synthesis.SpeechSynthesizer` with `Microsoft Haruka Desktop` (`ja-JP`).
+- Rebuild script: `prototype/scripts/rebuild-sample-audio.ps1`.
+- Process:
+  - each transcript segment is synthesized as an individual WAV in exact order,
+  - fixed 350 ms pause is inserted between consecutive segments,
+  - final MP3 is assembled from generated WAV segments + pause WAV,
+  - sync timestamps are recalculated from measured per-segment WAV durations.
+- Verification performed:
+  - transcript JSON lines and downloadable TXT lines are identical,
+  - sync segment IDs match transcript segment IDs,
+  - final sync end equals real MP3 duration (within required tolerance),
+  - sync validation passes against real browser-audio-equivalent duration.
 
 Local data consistency check:
 
@@ -102,6 +118,12 @@ Offline/runtime constraints check:
 - Searched prototype files for external endpoint/secret markers.
 - Result: no matches.
 
+Local server behavior for media seeking:
+
+- Python `http.server` in this setup exposed an unusable seekable MP3 range (`0..0`), which broke practical seek and click-to-seek verification.
+- `npx serve prototype` provided working byte-range behavior for the same assets, and seeking/click-to-seek worked correctly.
+- Root cause was local media serving behavior (HTTP range handling), not synchronization logic.
+
 Editor diagnostics:
 
 - Workspace error check returned no errors.
@@ -111,7 +133,7 @@ Editor diagnostics:
 - This is a static mock; generation does not create new content.
 - Entered topic does not change lesson content by design for Milestone 1.
 - Browser fallback test page (prototype/tests/test-runner.html) was not executed in this pass.
-- Manual download-link click verification in browser was not executed in this pass.
+- Full manual browser interaction verification for progress-bar seeking, jump controls, and transcript click-to-seek was completed with `npx serve` local serving.
 - iPhone Safari manual verification remains unverified in this environment.
 
 ## Deviations from the plan
