@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Japanese Shadowing Prototype - Milestone 1</title>
+  <link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <h1>Japanese Shadowing Generator</h1>
+      <p class="subtitle">Milestone 1 local mock prototype</p>
+      <p id="sampleModeNote" class="sample-note">Sample mode: any topic returns the same static lesson.</p>
+    </header>
+
+    <section class="card" aria-labelledby="generateHeading">
+      <h2 id="generateHeading">Generate lesson</h2>
+      <label for="topicInput" class="label">Topic</label>
+      <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
+      <p id="topicHelp" class="help-text">This prototype always returns one sample lesson for any entered topic.</p>
+      <button id="generateBtn" class="button primary" type="button" disabled>Generate Lesson</button>
+    </section>
+
+    <section id="errorPanel" class="card error" hidden aria-live="assertive">
+      <h2>Local data validation failed</h2>
+      <p>Fix the local mock files and reload the page.</p>
+      <ul id="errorList"></ul>
+    </section>
+
+    <section id="progressPanel" class="card" hidden aria-live="polite">
+      <h2>Generation in progress</h2>
+      <p id="progressText">Preparing...</p>
+    </section>
+
+    <section id="lessonView" class="card" hidden>
+      <header class="lesson-header">
+        <h2 id="lessonTitle">Sample lesson</h2>
+        <p><strong>Sample topic:</strong> <span id="lessonTopic"></span></p>
+        <p><strong>Entered topic:</strong> <span id="enteredTopicLabel"></span></p>
+      </header>
+
+      <div class="player-wrap">
+        <audio id="lessonAudio" preload="metadata"></audio>
+
+        <div class="controls-row">
+          <button id="playPauseBtn" class="button" type="button" aria-label="Play audio">Play</button>
+          <button id="jumpBackBtn" class="button" type="button" aria-label="Jump backward five seconds">-5s</button>
+          <button id="jumpForwardBtn" class="button" type="button" aria-label="Jump forward five seconds">+5s</button>
+          <label for="speedSelect" class="inline-label">Speed</label>
+          <select id="speedSelect" class="select" aria-label="Playback speed">
+            <option value="0.8">0.8x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.2">1.2x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+        </div>
+
+        <div class="seek-row">
+          <span id="currentTime">0:00</span>
+          <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek audio">
+          <span id="totalTime">0:00</span>
+        </div>
+      </div>
+
+      <div class="transcript-header">
+        <h3>Transcript (phrase-level sync)</h3>
+        <p id="autoScrollStatus" class="status" hidden>Auto-scroll is paused while you review. Select Return to current segment to follow playback again.</p>
+        <button id="returnToCurrentBtn" class="button" type="button" hidden>Return to current segment</button>
+      </div>
+
+      <div id="transcriptPanel" class="transcript-panel" aria-label="Transcript panel">
+        <ol id="transcriptList" class="transcript-list"></ol>
+      </div>
+
+      <div class="download-row">
+        <a id="audioDownload" class="button" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3">Download audio (MP3)</a>
+        <a id="scriptDownload" class="button" href="assets/downloads/lesson-script.txt" download="lesson-script.txt">Download script (TXT)</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="scripts/sync.js"></script>
+  <script src="scripts/app.js"></script>
+</body>
+</html>

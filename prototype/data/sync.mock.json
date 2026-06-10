@@ -1,0 +1,23 @@
+{
+  "lessonId": "mock-001",
+  "segments": [
+    { "id": "s1", "startMs": 0, "endMs": 4200 },
+    { "id": "s2", "startMs": 4200, "endMs": 8200 },
+    { "id": "s3", "startMs": 8200, "endMs": 11500 },
+    { "id": "s4", "startMs": 11500, "endMs": 15000 },
+    { "id": "s5", "startMs": 15000, "endMs": 18700 },
+    { "id": "s6", "startMs": 18700, "endMs": 22800 },
+    { "id": "s7", "startMs": 22800, "endMs": 26300 },
+    { "id": "s8", "startMs": 26300, "endMs": 30700 },
+    { "id": "s9", "startMs": 30700, "endMs": 34900 },
+    { "id": "s10", "startMs": 34900, "endMs": 38700 },
+    { "id": "s11", "startMs": 38700, "endMs": 43400 },
+    { "id": "s12", "startMs": 43400, "endMs": 47300 },
+    { "id": "s13", "startMs": 47300, "endMs": 50700 },
+    { "id": "s14", "startMs": 50700, "endMs": 55700 },
+    { "id": "s15", "startMs": 55700, "endMs": 60600 },
+    { "id": "s16", "startMs": 60600, "endMs": 66400 },
+    { "id": "s17", "startMs": 66400, "endMs": 72400 },
+    { "id": "s18", "startMs": 72400, "endMs": 78000 }
+  ]
+}

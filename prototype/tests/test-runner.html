@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Milestone 1 Browser Tests</title>
+  <style>
+    body { font-family: Segoe UI, sans-serif; margin: 16px; }
+    .pass { color: #116611; }
+    .fail { color: #a00000; }
+  </style>
+</head>
+<body>
+  <h1>Milestone 1 Browser Tests</h1>
+  <ul id="results"></ul>
+  <script src="../scripts/sync.js"></script>
+  <script>
+    const results = document.getElementById("results");
+
+    function addResult(name, ok, detail) {
+      const li = document.createElement("li");
+      li.className = ok ? "pass" : "fail";
+      li.textContent = (ok ? "PASS: " : "FAIL: ") + name + (detail ? " - " + detail : "");
+      results.appendChild(li);
+    }
+
+    function assert(name, fn) {
+      try {
+        fn();
+        addResult(name, true);
+      } catch (err) {
+        addResult(name, false, err.message);
+      }
+    }
+
+    const segments = [
+      { id: "a", startMs: 0, endMs: 1000 },
+      { id: "b", startMs: 1000, endMs: 2000 }
+    ];
+
+    assert("lookup at 500ms is segment a", function () {
+      if (ShadowingSync.findActiveSegmentId(segments, 500) !== "a") {
+        throw new Error("Expected segment a");
+      }
+    });
+
+    assert("lookup at boundary 1000ms is segment b", function () {
+      if (ShadowingSync.findActiveSegmentId(segments, 1000) !== "b") {
+        throw new Error("Expected segment b");
+      }
+    });
+
+    assert("validation catches overlap", function () {
+      const result = ShadowingSync.validateSyncData(
+        { segments: [{ id: "a" }, { id: "b" }] },
+        { segments: [{ id: "a", startMs: 0, endMs: 1500 }, { id: "b", startMs: 1400, endMs: 2000 }] },
+        5
+      );
+      if (result.valid) {
+        throw new Error("Expected invalid overlap");
+      }
+    });
+  </script>
+</body>
+</html>
