@@ -1,0 +1,62 @@
+{
+  "title": "～たり～たりするの練習",
+  "topic": "～たり～たりする",
+  "language": "ja",
+  "topicSignals": ["たり", "休み", "週末"],
+  "sections": [
+    {
+      "id": "g_intro",
+      "type": "introduction",
+      "segments": [
+        { "id": "g001", "text": "今日は、休みの日の過ごし方について話します。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 900, "synthesisSpeed": 0.95, "practiceMode": "listen" },
+        { "id": "g002", "text": "短い例文で、自然な言い方を確認しましょう。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 900, "synthesisSpeed": 0.95, "practiceMode": "listen" }
+      ]
+    },
+    {
+      "id": "g_short",
+      "type": "short_practice",
+      "segments": [
+        { "id": "g004", "text": "本を読んだりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1400, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "g005", "text": "映画を見たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1400, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "g006", "text": "音楽を聞いたりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1400, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "g_expanded",
+      "type": "expanded_practice",
+      "segments": [
+        { "id": "g007", "text": "休みの日は本を読んだり、映画を見たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "g008", "text": "朝はコーヒーを飲んだり、散歩したりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "g009", "text": "夜は料理を作ったり、日記を書いたりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "g_repeat",
+      "type": "repeat_after",
+      "segments": [
+        { "id": "g010", "text": "週末は何をしたりしますか。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "g011", "text": "私は友だちと話したり、買い物したりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "g012", "text": "家で休んだり、勉強したりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "g_shadow",
+      "type": "shadowing",
+      "segments": [
+        { "id": "g013", "text": "土曜日は掃除したり、料理したりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 700, "synthesisSpeed": 1, "practiceMode": "shadow" },
+        { "id": "g014", "text": "日曜日は散歩したり、映画を見たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 700, "synthesisSpeed": 1, "practiceMode": "shadow" },
+        { "id": "g015", "text": "夜は本を読んだり、早く寝たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 700, "synthesisSpeed": 1, "practiceMode": "shadow" }
+      ]
+    },
+    {
+      "id": "g_natural",
+      "type": "natural_speed",
+      "segments": [
+        { "id": "g016", "text": "休みの日は朝に散歩したり、昼に料理したりして過ごします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 0, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "g017", "text": "午後は買い物したり、夜は映画を見たりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 0, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "g018", "text": "この形を使って予定を自然に話せるようになります。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 0, "synthesisSpeed": 1.05, "practiceMode": "natural" }
+      ]
+    }
+  ],
+  "generationWarnings": []
+}

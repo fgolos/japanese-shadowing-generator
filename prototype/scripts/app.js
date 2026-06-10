@@ -2,12 +2,14 @@
 
 (function () {
   const state = {
+    mode: "m2",
     lesson: null,
     sync: null,
     assetsReady: false,
+    milestone1AssetsLoaded: false,
     enteredTopic: "",
     activeSegmentId: null,
-    isSimulating: false,
+    isGenerating: false,
     autoScrollEnabled: true,
     manualScrollSuspendedByUser: false,
     isProgrammaticScroll: false,
@@ -22,6 +24,7 @@
   ];
 
   const dom = {
+    modeSelect: document.getElementById("modeSelect"),
     topicInput: document.getElementById("topicInput"),
     generateBtn: document.getElementById("generateBtn"),
     sampleModeNote: document.getElementById("sampleModeNote"),
@@ -31,6 +34,9 @@
     lessonTitle: document.getElementById("lessonTitle"),
     lessonTopic: document.getElementById("lessonTopic"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
+    repairStatus: document.getElementById("repairStatus"),
+    audioNotice: document.getElementById("audioNotice"),
+    playerWrap: document.getElementById("playerWrap"),
     audio: document.getElementById("lessonAudio"),
     playPauseBtn: document.getElementById("playPauseBtn"),
     seekBar: document.getElementById("seekBar"),
@@ -51,10 +57,20 @@
 
   async function initialize() {
     bindEvents();
-    await loadMockAssets();
+    const mode = new URLSearchParams(window.location.search).get("mode");
+    if (mode === "m1" || mode === "m2") {
+      state.mode = mode;
+    }
+    dom.modeSelect.value = state.mode;
+    await applyMode();
   }
 
   function bindEvents() {
+    dom.modeSelect.addEventListener("change", async function () {
+      state.mode = dom.modeSelect.value;
+      await applyMode();
+    });
+
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
     dom.playPauseBtn.addEventListener("click", function () {
@@ -103,7 +119,7 @@
     });
 
     dom.audio.addEventListener("loadedmetadata", function () {
-      if (!state.lesson || !state.sync) {
+      if (!state.lesson || !state.sync || state.mode !== "m1") {
         return;
       }
 
@@ -146,6 +162,47 @@
     document.addEventListener("keydown", onGlobalKeyDown);
   }
 
+  async function applyMode() {
+    clearErrors();
+    dom.progressPanel.hidden = true;
+    dom.lessonView.hidden = true;
+    dom.repairStatus.hidden = true;
+
+    if (state.mode === "m1") {
+      dom.sampleModeNote.textContent = "Sample mode: any topic returns the same static lesson.";
+      document.getElementById("topicHelp").textContent =
+        "This prototype always returns one sample lesson for any entered topic.";
+      dom.playerWrap.hidden = false;
+      dom.audioNotice.hidden = true;
+      dom.audioDownload.hidden = false;
+      dom.scriptDownload.hidden = false;
+
+      if (!state.milestone1AssetsLoaded) {
+        await loadMockAssets();
+      }
+      dom.generateBtn.disabled = !state.assetsReady;
+      return;
+    }
+
+    dom.sampleModeNote.textContent =
+      "Milestone 2 mode: generation uses same-origin POST /api/generate-lesson."
+      + " Use Milestone 1 mode for static regression only.";
+    document.getElementById("topicHelp").textContent =
+      "Enter a Japanese, English, or Russian topic to generate a structured Japanese lesson.";
+
+    state.activeSegmentId = null;
+    dom.playerWrap.hidden = true;
+    dom.audioNotice.hidden = false;
+    dom.audioNotice.textContent = "Audio generation will be added in Milestone 3.";
+    dom.audioDownload.hidden = true;
+    dom.scriptDownload.hidden = false;
+    dom.transcriptList.innerHTML = "";
+    dom.currentTime.textContent = "0:00";
+    dom.totalTime.textContent = "0:00";
+    dom.seekBar.value = "0";
+    dom.generateBtn.disabled = false;
+  }
+
   async function loadMockAssets() {
     try {
       const responses = await Promise.all([
@@ -159,6 +216,7 @@
 
       state.lesson = await responses[0].json();
       state.sync = await responses[1].json();
+      state.milestone1AssetsLoaded = true;
 
       dom.lessonTitle.textContent = state.lesson.title;
       dom.lessonTopic.textContent = state.lesson.topic;
@@ -187,15 +245,29 @@
     clearErrors();
   }
 
+  function flattenSections(sections) {
+    const output = [];
+    for (const section of sections || []) {
+      for (const segment of section.segments || []) {
+        if (typeof segment === "string") {
+          continue;
+        }
+        output.push(segment);
+      }
+    }
+    return output;
+  }
+
   function renderTranscript() {
     dom.transcriptList.innerHTML = "";
 
     const segmentById = new Map();
-    for (const segment of state.lesson.segments) {
+    for (const segment of state.lesson.segments || []) {
       segmentById.set(segment.id, segment);
     }
 
     const renderedIds = new Set();
+    const clickable = state.mode === "m1";
 
     const appendSegmentItem = function (segment) {
       if (!segment || renderedIds.has(segment.id)) {
@@ -210,8 +282,12 @@
       button.className = "segment-button";
       button.dataset.segmentId = segment.id;
       button.textContent = segment.text;
-      button.setAttribute("aria-label", "Seek to segment: " + segment.text);
+      button.setAttribute("aria-label", "Segment: " + segment.text);
+      button.disabled = !clickable;
       button.addEventListener("click", function () {
+        if (!clickable) {
+          return;
+        }
         const syncItem = state.sync.segments.find(function (entry) {
           return entry.id === segment.id;
         });
@@ -235,58 +311,149 @@
 
         const heading = document.createElement("h4");
         heading.className = "section-heading";
-        heading.textContent = section.label || "Section";
+        heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
         headingItem.appendChild(heading);
         dom.transcriptList.appendChild(headingItem);
 
         if (Array.isArray(section.segments)) {
-          for (const segmentId of section.segments) {
-            appendSegmentItem(segmentById.get(segmentId));
+          for (const segmentOrId of section.segments) {
+            if (typeof segmentOrId === "string") {
+              appendSegmentItem(segmentById.get(segmentOrId));
+            } else {
+              appendSegmentItem(segmentOrId);
+            }
           }
         }
       }
     }
 
-    for (const segment of state.lesson.segments) {
+    for (const segment of state.lesson.segments || []) {
       appendSegmentItem(segment);
     }
   }
 
   async function onGenerateClicked() {
-    if (state.isSimulating || !state.assetsReady) {
+    if (state.isGenerating) {
+      return;
+    }
+
+    if (state.mode === "m1" && !state.assetsReady) {
       return;
     }
 
     state.enteredTopic = dom.topicInput.value.trim();
-    state.isSimulating = true;
+    state.isGenerating = true;
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
+    dom.progressText.textContent = "Generating and checking your lesson...";
+    dom.repairStatus.hidden = true;
 
-    dom.sampleModeNote.textContent =
-      "Sample mode: any topic returns the same static lesson."
-      + (state.enteredTopic ? " Entered topic: " + state.enteredTopic : "");
+    if (state.mode === "m1") {
+      dom.sampleModeNote.textContent =
+        "Sample mode: any topic returns the same static lesson."
+        + (state.enteredTopic ? " Entered topic: " + state.enteredTopic : "");
 
-    for (const stage of progressStages) {
-      dom.progressText.textContent = stage;
-      // Simulate milestone-1 local generation progress without any backend.
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise(function (resolve) {
-        setTimeout(resolve, 700);
-      });
+      for (const stage of progressStages) {
+        dom.progressText.textContent = stage;
+        // Simulate milestone-1 local generation progress without any backend.
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise(function (resolve) {
+          setTimeout(resolve, 700);
+        });
+      }
+
+      dom.progressPanel.hidden = true;
+      dom.lessonView.hidden = false;
+      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
+      dom.generateBtn.disabled = false;
+      state.isGenerating = false;
+      syncNow();
+      return;
     }
 
-    dom.progressPanel.hidden = true;
-    dom.lessonView.hidden = false;
-    dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
-    dom.generateBtn.disabled = false;
-    state.isSimulating = false;
+    await generateMilestone2Lesson();
+  }
 
-    syncNow();
+  async function generateMilestone2Lesson() {
+    try {
+      const response = await fetch("/api/generate-lesson", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ topic: state.enteredTopic })
+      });
+
+      const payload = await response.json();
+      if (!response.ok || payload.status !== "ok") {
+        showErrors([
+          payload.userMessage || "Could not generate a valid lesson script. Your topic was preserved. Please retry.",
+          "Error codes: " + String((payload.errorCodes || []).join(", ") || "none")
+        ]);
+        return;
+      }
+
+      const renderModel = LessonViewModel.buildLessonRenderModel(payload.lesson, { generated: true });
+      state.lesson = {
+        title: payload.lesson.title,
+        topic: payload.lesson.topic,
+        sections: renderModel.sections,
+        segments: flattenSections(renderModel.sections)
+      };
+      state.sync = { segments: [] };
+
+      dom.lessonTitle.textContent = state.lesson.title;
+      dom.lessonTopic.textContent = state.lesson.topic;
+      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
+      dom.playerWrap.hidden = true;
+      dom.audioNotice.hidden = false;
+      dom.audioNotice.textContent = renderModel.audioNotice;
+      dom.audioDownload.hidden = true;
+
+      const exportLines = [];
+      exportLines.push(`Title: ${state.lesson.title}`);
+      exportLines.push(`Topic: ${state.lesson.topic}`);
+      exportLines.push("");
+
+      for (const section of state.lesson.sections || []) {
+        const label = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
+        exportLines.push(`# ${label}`);
+        for (const segment of section.segments || []) {
+          if (typeof segment === "string") {
+            continue;
+          }
+          exportLines.push(segment.text);
+        }
+        exportLines.push("");
+      }
+
+      dom.scriptDownload.href = "data:text/plain;charset=utf-8," + encodeURIComponent(exportLines.join("\n"));
+      dom.scriptDownload.download = "generated-lesson-script.txt";
+
+      if (payload.validationMeta && payload.validationMeta.repairApplied) {
+        dom.repairStatus.hidden = false;
+        dom.repairStatus.textContent = "Repair was applied once before finalizing this lesson.";
+      }
+
+      renderTranscript();
+      dom.lessonView.hidden = false;
+    } catch (error) {
+      showErrors([
+        "Could not generate a valid lesson script. Your topic was preserved. Please retry.",
+        String(error.message || error)
+      ]);
+    } finally {
+      dom.progressPanel.hidden = true;
+      dom.generateBtn.disabled = false;
+      state.isGenerating = false;
+    }
   }
 
   function syncNow() {
-    if (!state.sync || !Array.isArray(state.sync.segments)) {
+    if (!state.sync || !Array.isArray(state.sync.segments) || state.sync.segments.length === 0) {
+      dom.currentTime.textContent = "0:00";
+      dom.seekBar.value = "0";
       return;
     }
 
@@ -350,6 +517,10 @@
     const tag = (event.target && event.target.tagName ? event.target.tagName : "").toLowerCase();
     const editable = event.target && event.target.isContentEditable;
     if (editable || tag === "input" || tag === "textarea" || tag === "select") {
+      return;
+    }
+
+    if (state.mode !== "m1") {
       return;
     }
 

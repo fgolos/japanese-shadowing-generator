@@ -3,19 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Japanese Shadowing Prototype - Milestone 1</title>
+  <title>Japanese Shadowing Generator - Milestone 2</title>
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
   <main class="page">
     <header class="page-header">
       <h1>Japanese Shadowing Generator</h1>
-      <p class="subtitle">Milestone 1 local mock prototype</p>
+      <p class="subtitle">Milestone 2 structured generation prototype</p>
       <p id="sampleModeNote" class="sample-note">Sample mode: any topic returns the same static lesson.</p>
     </header>
 
     <section class="card" aria-labelledby="generateHeading">
       <h2 id="generateHeading">Generate lesson</h2>
+      <label for="modeSelect" class="label">Mode</label>
+      <select id="modeSelect" class="select" aria-describedby="modeHelp">
+        <option value="m2" selected>Milestone 2 generation (API)</option>
+        <option value="m1">Milestone 1 static regression</option>
+      </select>
+      <p id="modeHelp" class="help-text">Use Milestone 1 mode only for static regression checks.</p>
       <label for="topicInput" class="label">Topic</label>
       <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
       <p id="topicHelp" class="help-text">This prototype always returns one sample lesson for any entered topic.</p>
@@ -30,17 +36,20 @@
 
     <section id="progressPanel" class="card" hidden aria-live="polite">
       <h2>Generation in progress</h2>
-      <p id="progressText">Preparing...</p>
+      <p id="progressText">Generating and checking your lesson...</p>
     </section>
 
     <section id="lessonView" class="card" hidden>
       <header class="lesson-header">
-        <h2 id="lessonTitle">Sample lesson</h2>
-        <p><strong>Sample topic:</strong> <span id="lessonTopic"></span></p>
+        <h2 id="lessonTitle">Lesson</h2>
+        <p><strong>Lesson topic:</strong> <span id="lessonTopic"></span></p>
         <p><strong>Entered topic:</strong> <span id="enteredTopicLabel"></span></p>
+        <p id="repairStatus" class="status" hidden></p>
       </header>
 
-      <div class="player-wrap">
+      <p id="audioNotice" class="sample-note" hidden></p>
+
+      <div id="playerWrap" class="player-wrap">
         <audio id="lessonAudio" preload="metadata"></audio>
 
         <div class="controls-row">
@@ -81,6 +90,7 @@
   </main>
 
   <script src="scripts/sync.js"></script>
+  <script src="scripts/lesson-view-model.js"></script>
   <script src="scripts/app.js"></script>
 </body>
 </html>

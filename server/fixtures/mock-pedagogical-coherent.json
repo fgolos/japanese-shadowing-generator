@@ -1,0 +1,64 @@
+{
+  "title": "週末の過ごし方を話す練習",
+  "topic": "週末の過ごし方",
+  "language": "ja",
+  "topicSignals": ["週末", "家", "友だち"],
+  "sections": [
+    {
+      "id": "pc_intro",
+      "type": "introduction",
+      "segments": [
+        { "id": "pc_001", "text": "今日は、休みの日の過ごし方について話します。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 800, "synthesisSpeed": 0.95, "practiceMode": "listen" },
+        { "id": "pc_002", "text": "家で本を読んだり、友だちと出かけたりします。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 900, "synthesisSpeed": 0.95, "practiceMode": "listen" }
+      ]
+    },
+    {
+      "id": "pc_short",
+      "type": "short_practice",
+      "segments": [
+        { "id": "pc_003", "text": "家で本を読んだりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_004", "text": "公園で散歩したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_005", "text": "友だちと食事をしたりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_006", "text": "映画を見たりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pc_expanded",
+      "type": "expanded_practice",
+      "segments": [
+        { "id": "pc_007", "text": "休みの日は、家で本を読んだり、映画を見たりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_008", "text": "午前は公園で散歩したり、午後は家で映画を見たりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_009", "text": "夜は友だちと食事をしたり、家で本を読んだりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pc_010", "text": "雨の日は、家で映画を見たり、本を読んだりして過ごします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pc_repeat",
+      "type": "repeat_after",
+      "segments": [
+        { "id": "pc_011", "text": "休みの日は、家で本を読んだり、映画を見たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "pc_012", "text": "午前は公園で散歩したり、午後は家で映画を見たりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "pc_013", "text": "夜は友だちと食事をしたり、家で本を読んだりします。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pc_shadow",
+      "type": "shadowing",
+      "segments": [
+        { "id": "pc_014", "text": "休みの日は、午前に公園で散歩したり、午後に家で本を読んだりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" },
+        { "id": "pc_015", "text": "そのあと、友だちと食事をしたり、家で映画を見たりして過ごします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" },
+        { "id": "pc_016", "text": "週末は、その日の気分で同じ活動を組み合わせて楽しみます。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" }
+      ]
+    },
+    {
+      "id": "pc_natural",
+      "type": "natural_speed",
+      "segments": [
+        { "id": "pc_017", "text": "週末は家で本を読んだり、映画を見たりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "pc_018", "text": "時間があれば、友だちと食事をしたり、公園で散歩したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "pc_019", "text": "そのあと家で映画を見たり、本を読んだりして過ごします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" }
+      ]
+    }
+  ],
+  "generationWarnings": []
+}

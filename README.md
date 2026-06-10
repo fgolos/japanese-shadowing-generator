@@ -1,85 +1,174 @@
 # Japanese Shadowing Generator
 
-This repository currently contains Milestone 1: a fully local mock interactive prototype.
+Repository status:
 
-## Milestone 1 scope
+- Milestone 1 static regression prototype remains available.
+- Milestone 2 structured script generation is complete with a same-origin Node server.
 
-- Static sample lesson only.
-- No AI, no TTS, no backend, no database, no authentication, no cloud.
-- No external runtime network calls.
+## Milestone 2 scope implemented
 
-## Run the prototype
+- Real structured script generation flow (server-side provider adapter).
+- Local mock generation mode (`GENERATION_MODE=mock`) with deterministic fixtures.
+- Server-side JSON Schema + Ajv validation and layered validation checks.
+- One repair attempt maximum.
+- Generated transcript rendering in frontend.
+- Same-origin local serving (frontend + API from one Node server).
+
+Topic handling in Milestone 2:
+
+- `requestedTopic` is preserved as the source-of-truth request context.
+- `lesson.topic` is treated as descriptive metadata from the model.
+- Topic relevance is primarily controlled via prompt constraints and user review.
+- Exact semantic relevance is not deterministically validated in Milestone 2.
+
+Pedagogical quality controls in Milestone 2:
+
+- Prompt enforces coherent section progression and vocabulary reuse targets.
+- Hard validation remains objective (schema/structure/language/ranges/duration hard errors).
+- Objective quality warnings remain non-blocking (`SPOKEN_GRAMMAR_NOTATION`, `EXCESSIVE_SEGMENT_LENGTH`, `DURATION_WARNING`).
+- Lexical-overlap reuse/progression signals are retained as experimental diagnostics only and are not user-facing acceptance gates.
+- No grammar-specific deterministic validator is used.
+- Generated script relevance and Japanese naturalness require human review.
+
+Out of scope and not implemented:
+
+- TTS, generated audio, audio assembly.
+- Synchronization for generated lessons.
+- Persistence/library/authentication/cloud deployment.
+
+## Setup
+
+1. Install dependencies:
+
+```powershell
+npm install
+```
+
+2. Create local env file from placeholders:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The server loads `.env` automatically at startup using `dotenv` for both `npm run dev` and `npm run start`.
+
+3. Keep placeholder values for mock mode (default):
+
+```text
+GENERATION_MODE=mock
+```
+
+Mock mode works when `.env` is absent or when `.env` sets `GENERATION_MODE=mock`.
+
+## Run Milestone 2 (same-origin)
 
 From repository root:
 
-1. Start a local static server.
-
-Preferred command (primary):
-
 ```powershell
-npx serve prototype
+npm run dev
 ```
 
-Fallback command (deprecated for media testing in this repository):
-
-```powershell
-python -m http.server 8080 --directory prototype
-```
-
-Python `http.server` is deprecated here for Milestone 1 media verification because in this setup it produced a non-usable seekable range (`0..0`) for the MP3.
-
-2. Open the prototype in browser:
-
-If using `npx serve` default port:
+Open:
 
 ```text
 http://localhost:3000
 ```
 
-If using a different configured port, open that local URL instead.
+Server endpoints:
 
-## Local server requirement for audio testing
+- `GET /api/health`
+- `POST /api/generate-lesson`
 
-The local server must support HTTP byte-range requests (`Range` / `206 Partial Content`) for correct audio seeking and transcript click-to-seek behavior. Without byte-range support, MP3 seeking can fail even when synchronization logic is correct.
+Mode summary:
 
-## Legacy URL example
+- `GENERATION_MODE=mock` supports offline development with deterministic fixtures.
+- `GENERATION_MODE=real` with Azure configuration enables real provider generation.
+- TTS/audio generation and synchronization for generated lessons begin in Milestone 3.
 
-If running a server on port 8080, use:
+## Run Milestone 1 static regression path
 
-```text
-http://localhost:8080
-```
-
-## Run automated tests
-
-From repository root:
+Use standalone static serving for M1 regression checks:
 
 ```powershell
-node --test "prototype/tests/*.test.js"
+npx serve prototype
 ```
 
-Expected result: all tests pass.
+This path is for Milestone 1 regression only.
 
-## Optional browser test runner
+The static server must support byte-range requests (`Range` / `206`) for MP3 seeking behavior in M1.
 
-After starting local server, open:
+## Tests
 
-```text
-http://localhost:8080/tests/test-runner.html
-```
-
-## Local validation commands used
-
-Check local data consistency:
+Run Milestone 1 tests:
 
 ```powershell
-node -e "const fs=require('fs'); const lesson=JSON.parse(fs.readFileSync('prototype/data/lesson.mock.json','utf8')); const sync=JSON.parse(fs.readFileSync('prototype/data/sync.mock.json','utf8')); const txt=fs.readFileSync('prototype/assets/downloads/lesson-script.txt','utf8').trim().split(/\r?\n/); const lessonTexts=lesson.segments.map(s=>s.text); const ids=new Set(lesson.segments.map(s=>s.id)); let ok=true; const errs=[]; if(lessonTexts.length!==txt.length){ok=false; errs.push('TXT line count differs from lesson segments');} for(let i=0;i<Math.min(lessonTexts.length,txt.length);i++){ if(lessonTexts[i]!==txt[i]){ok=false; errs.push('TXT mismatch at line '+(i+1)); break; }} for(const seg of sync.segments){ if(!ids.has(seg.id)){ok=false; errs.push('Sync id missing in lesson: '+seg.id);} } for(let i=1;i<sync.segments.length;i++){ const p=sync.segments[i-1], c=sync.segments[i]; if(c.startMs<p.endMs){ok=false; errs.push('Sync overlap at '+c.id); break;} } if(ok){console.log('Local data consistency checks passed');} else {console.log('FAILED'); errs.forEach(e=>console.log('- '+e)); process.exit(1);} "
+npm run test:m1
 ```
 
-Check for external endpoint/secret markers in prototype files:
+Run Milestone 2 tests:
 
 ```powershell
-Get-ChildItem -Path prototype -Recurse -File | Select-String -Pattern 'https://|http://|apiKey|token|Authorization'
+npm run test:m2
 ```
 
-Expected result: no matches.
+Run all tests:
+
+```powershell
+npm test
+```
+
+## Security notes
+
+- No secrets in frontend code.
+- `.env.example` contains placeholders only.
+- Default logs include request IDs and validation error codes only.
+- Full prompts, full model outputs, secrets, and auth headers are not logged by default.
+
+## Real provider mode
+
+Set in `.env`:
+
+- `GENERATION_MODE=real`
+- `MODEL_PROVIDER=azure_openai` (recommended)
+- `AZURE_OPENAI_ENDPOINT`
+- `AZURE_OPENAI_API_KEY`
+- `AZURE_OPENAI_DEPLOYMENT`
+- `AZURE_OPENAI_API_VERSION` (optional, default `2024-06-01`)
+- `REQUEST_TIMEOUT_MS`
+
+Optional fallback provider:
+
+- `MODEL_PROVIDER=openai_compatible`
+- `MODEL_BASE_URL`
+- `MODEL_API_KEY`
+- `MODEL_NAME`
+
+Real mode uses server-side requests only.
+
+## Real-provider smoke test procedure (no credentials in repo)
+
+1. Create/update local `.env` with real provider values (never commit `.env`).
+2. Start server:
+
+```powershell
+npm run dev
+```
+
+3. Verify health:
+
+```powershell
+Invoke-RestMethod -Uri "http://localhost:3000/api/health" -Method Get
+```
+
+4. Send generation request:
+
+```powershell
+Invoke-RestMethod -Uri "http://localhost:3000/api/generate-lesson" -Method Post -ContentType "application/json" -Body '{"topic":"～たり～たりする"}'
+```
+
+5. Confirm response has `status=ok` and includes `validationMeta`.
+
+Note:
+
+- Do not paste credentials into terminal history that will be shared.
+- Do not commit `.env`.

@@ -1,0 +1,62 @@
+{
+  "title": "いろいろな話題の練習",
+  "topic": "いろいろな話題",
+  "language": "ja",
+  "sections": [
+    {
+      "id": "pw_intro",
+      "type": "introduction",
+      "segments": [
+        { "id": "pw_001", "text": "今日は、～たり～たりするの練習をします。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 800, "synthesisSpeed": 0.95, "practiceMode": "listen" }
+      ]
+    },
+    {
+      "id": "pw_short",
+      "type": "short_practice",
+      "segments": [
+        { "id": "pw_002", "text": "朝に本を読んだりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_003", "text": "夜に料理をしたりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_004", "text": "公園で散歩したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_005", "text": "友だちと食事をしたりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1300, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pw_expanded",
+      "type": "expanded_practice",
+      "segments": [
+        { "id": "pw_006", "text": "山で写真を撮ったり、海で泳いだりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_007", "text": "会社で資料を作ったり、会議で発表したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_008", "text": "空港で飛行機に乗ったり、ホテルで仕事したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" },
+        { "id": "pw_009", "text": "病院で検査を受けたり、薬局で薬を買ったりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 1200, "synthesisSpeed": 0.9, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pw_repeat",
+      "type": "repeat_after",
+      "segments": [
+        { "id": "pw_010", "text": "来週は新しいプロジェクトを開始し、予算計画を詳細に再設計します。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "pw_011", "text": "海外支社との調整会議で複数部門の運用課題を整理します。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" },
+        { "id": "pw_012", "text": "技術調査の結果を分析し、将来戦略の候補を比較検討します。", "chunkType": "sentence", "repeatCount": 4, "pauseAfterMs": 1800, "synthesisSpeed": 0.88, "practiceMode": "repeat_after" }
+      ]
+    },
+    {
+      "id": "pw_shadow",
+      "type": "shadowing",
+      "segments": [
+        { "id": "pw_013", "text": "週末は本を読んだり、映画を見たり、友だちと食事をしたりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" },
+        { "id": "pw_014", "text": "平日は会議に出たり、資料を作ったり、出張したりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" },
+        { "id": "pw_015", "text": "来月は旅行したり、登山したり、語学試験を受けたりします。", "chunkType": "sentence", "repeatCount": 3, "pauseAfterMs": 500, "synthesisSpeed": 1.0, "practiceMode": "shadow" }
+      ]
+    },
+    {
+      "id": "pw_natural",
+      "type": "natural_speed",
+      "segments": [
+        { "id": "pw_016", "text": "午前は市場調査を進め、午後は契約交渉と品質監査を同時に進行します。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "pw_017", "text": "夜は宇宙開発の記事を読んで、統計解析の教材を復習します。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" },
+        { "id": "pw_018", "text": "週末には陶芸教室へ行き、次の日は長距離サイクリングに出かけます。", "chunkType": "sentence", "repeatCount": 2, "pauseAfterMs": 100, "synthesisSpeed": 1.05, "practiceMode": "natural" }
+      ]
+    }
+  ],
+  "generationWarnings": []
+}
