@@ -1,0 +1,786 @@
+# Technical Proposal
+
+## Scope note
+
+This document translates the functional specification into a practical technical design and implementation path.
+
+It intentionally does not include application code, framework initialization, package installation, or cloud provisioning.
+
+---
+
+## Requirement status legend
+
+- Confirmed requirement: explicitly stated in the functional specification.
+- Recommendation: proposed implementation choice for first build.
+- Assumption: inferred detail not explicitly fixed by the specification.
+- Unresolved product question: requires user decision before finalizing implementation.
+
+---
+
+## 1. Concise summary of the proposed solution
+
+### Confirmed requirements
+
+- One private user enters a topic and generates a complete Japanese shadowing lesson with one button.
+- Output includes script, full audio, synchronized transcript, downloads, and lesson library persistence.
+- Must support iPhone-friendly playback and downloadable standalone audio.
+- Must handle generation progress, failures, retries, and regeneration.
+
+### Recommendation
+
+Build a single web application with:
+
+- Client web UI for generation, playback, transcript sync, and library.
+- Server API + background job worker for multi-step generation pipeline.
+- Relational database for lesson metadata and status.
+- Object storage for audio and downloadable files.
+- AI text generation service for script creation.
+- TTS service for per-segment audio.
+- Server-side audio assembly + timeline generation for reliable synchronization.
+
+This architecture is simple enough for one-user private use while still robust for partial failures and retries.
+
+### Assumptions
+
+- Initial deployment can use managed cloud primitives, but minimal count of services.
+- Initial concurrency is low (often one generation at a time).
+
+---
+
+## 2. Recommended application architecture
+
+### Recommendation
+
+Use a modular monolith with asynchronous job processing.
+
+- Frontend web app (responsive):
+  - Topic form, settings, progress view, lesson page, library page.
+- Backend API:
+  - CRUD for lessons, generation requests, regeneration actions, downloads.
+- Generation worker:
+  - Executes pipeline stages (script, segmentation, TTS, assembly, validation).
+- Persistence:
+  - SQL database for lessons, segments, statuses, preferences, retries.
+  - Object storage for audio and downloadable script/package artifacts.
+
+### Why this is appropriate
+
+- Simpler than microservices.
+- Better fault isolation than synchronous request-only generation.
+- Supports resume/retry without data loss.
+- Easy migration path if scale increases later.
+
+### Confirmed requirements addressed
+
+- Progress states.
+- Partial failure handling.
+- Reopen lessons later.
+- Regenerate complete lesson or audio only.
+
+---
+
+## 3. Recommended technical choices by domain
+
+### Frontend
+
+### Recommendation
+
+- Web app with responsive design and accessible media controls.
+- Transcript sync engine based on segment timestamps and HTML5 audio time updates.
+
+### Alternatives
+
+- Native mobile app first.
+  - Pros: deeper iPhone integration, stronger offline capabilities.
+  - Cons: slower initial delivery, duplicated development, unnecessary for initial scope.
+
+### Backend
+
+### Recommendation
+
+- REST API with server-side validation and idempotency keys for generation requests.
+- Background jobs for long-running generation pipeline.
+
+### Alternatives
+
+- Fully synchronous generation in API request.
+  - Pros: fewer moving parts.
+  - Cons: fragile timeouts, poor retry semantics, bad user experience during failures.
+
+### Storage
+
+### Recommendation
+
+- Relational DB for metadata + object storage for binary artifacts.
+
+### Alternatives
+
+- Filesystem-only storage.
+  - Pros: simplest local prototype.
+  - Cons: weak reliability, harder backup/recovery, poor portability to hosted environment.
+
+### AI generation
+
+### Recommendation
+
+- LLM call for script generation with strict prompt template and JSON output schema.
+- Post-generation quality checks before TTS.
+
+### Alternatives
+
+- Rule/template-based script generation only.
+  - Pros: deterministic, lower variable cost.
+  - Cons: lower naturalness, weak coverage for broad topics.
+
+### Text-to-speech
+
+### Recommendation
+
+- Cloud neural Japanese TTS, segment-by-segment synthesis, then merged into one lesson file.
+
+### Alternatives
+
+- Offline local TTS engine.
+  - Pros: lower recurring cost, no external TTS dependency.
+  - Cons: usually lower quality naturalness, more setup complexity.
+
+### Audio processing
+
+### Recommendation
+
+- Server-side assembly pipeline:
+  - normalize loudness,
+  - insert configured pauses,
+  - concatenate in exact script order,
+  - export single MP3/AAC artifact.
+
+### Alternatives
+
+- Client-side audio assembly.
+  - Pros: reduced server processing.
+  - Cons: unreliable across browsers/devices, weak reproducibility for downloads.
+
+### Synchronization
+
+### Recommendation
+
+- Segment-level timing map generated by assembly step.
+- Frontend highlights active segment by current playback time in map intervals.
+
+### Alternatives
+
+- ASR forced alignment after final audio.
+  - Pros: can refine timings.
+  - Cons: added service complexity and cost, unnecessary for phrase/sentence-level requirement.
+
+### Hosting
+
+### Recommendation
+
+- Single-region managed hosting stack:
+  - one web/API runtime,
+  - one managed SQL,
+  - one object storage bucket,
+  - one queue/worker runtime.
+
+### Alternatives
+
+- Self-hosted VPS with local DB and storage.
+  - Pros: potentially lower fixed monthly spend.
+  - Cons: operational burden, backups/monitoring/security overhead.
+
+### Deployment
+
+### Recommendation
+
+- Containerized app deployment with one environment for initial release.
+- Lightweight CI for tests and deploy-on-main.
+
+### Alternatives
+
+- Manual local deploy scripts only.
+  - Pros: fastest start.
+  - Cons: fragile reproducibility and rollback.
+
+---
+
+## 4. Important decision alternatives with pros and cons
+
+### Decision A: Monolith + worker vs microservices
+
+- Recommended: modular monolith + worker.
+  - Pros: simpler operations, lower cognitive overhead, enough separation for failure handling.
+  - Cons: fewer independent scaling knobs.
+- Alternative: microservices per stage.
+  - Pros: independent deploy/scale.
+  - Cons: overkill for one user, higher complexity.
+
+### Decision B: Segment timing from synthesis pipeline vs forced alignment
+
+- Recommended: deterministic timing from segment durations and inserted pauses.
+  - Pros: predictable, cheap, easy to debug.
+  - Cons: slight drift risk if codecs add padding not accounted for.
+- Alternative: forced alignment over full audio.
+  - Pros: potentially more accurate boundaries.
+  - Cons: slower pipeline, extra costs and failure modes.
+
+### Decision C: Managed cloud services vs local/private-only hosting
+
+- Recommended: managed services for reliability and backups.
+  - Pros: lower maintenance, faster to usable product.
+  - Cons: recurring cost.
+- Alternative: fully local hosting.
+  - Pros: low external dependency.
+  - Cons: poor availability and mobile access outside local network.
+
+### Decision D: One voice initially vs multiple voice options
+
+- Recommended: one default voice initially.
+  - Pros: simpler UX, stable quality profile.
+  - Cons: less personalization.
+- Alternative: multiple selectable voices now.
+  - Pros: user choice.
+  - Cons: more QA matrix and cost unpredictability.
+
+---
+
+## 5. Recommendation for the simplest useful first version
+
+### Recommendation
+
+Implement the smallest complete workflow:
+
+- Topic input + default settings.
+- One-button generation.
+- Script generation with fixed pedagogical structure.
+- Sentence-level segmentation.
+- TTS generation and server-side single-file audio export.
+- Segment timestamp map.
+- Lesson page with audio player + highlight + auto-scroll + seek by segment click.
+- Download audio and script.
+- Basic lesson library with status and reopen.
+- Retry failed generation and regenerate audio only.
+
+### Explicitly defer
+
+- Advanced tagging/search beyond basic text search.
+- Rich script editor behavior.
+- Word-level highlighting.
+- Native mobile apps.
+
+---
+
+## 6. Data flow: topic entry to completed lesson
+
+### Recommended flow
+
+1. User submits topic + effective settings.
+2. API creates lesson record with status Queued and idempotency token.
+3. Worker picks lesson, sets status ScriptGenerating.
+4. LLM generates structured script payload (title, sections, segments).
+5. Validator checks topic relevance, non-empty segments, level constraints heuristics.
+6. Worker sets status AudioGenerating and synthesizes each segment with TTS.
+7. Audio assembler inserts pauses/repetitions, concatenates segments, computes exact timeline.
+8. Validator checks segment count, order, duration tolerance, missing/duplicate detection.
+9. Worker exports artifacts (full audio, script text, optional package) to object storage.
+10. Worker writes synchronization map and marks lesson Completed.
+11. UI polls or subscribes for status updates and renders final lesson.
+
+### Failure path
+
+- Stage failure marks PartialFailed with failure code and retryable flag.
+- Existing successful stage outputs are retained for targeted retry (for example audio-only retry).
+
+---
+
+## 7. Proposed major application components
+
+### Frontend components
+
+- GenerationForm
+- SettingsPanel (basic + advanced collapsed)
+- GenerationStatusView
+- LessonPlayerView
+- TranscriptView
+- LibraryView
+- LessonEditor (basic text editing)
+- PreferencesView
+
+### Backend/API components
+
+- LessonController
+- GenerationController
+- LibraryController
+- DownloadController
+- PreferencesController
+
+### Worker pipeline components
+
+- ScriptGenerator
+- ScriptQualityValidator
+- SegmentPlanner
+- TTSSynthesizer
+- AudioAssembler
+- SyncMapBuilder
+- ArtifactPublisher
+- FinalQualityValidator
+
+### Shared infrastructure components
+
+- JobQueue
+- RetryScheduler
+- StorageAdapter
+- AuditLogger
+
+---
+
+## 8. Proposed data entities and relationships
+
+### Core entities
+
+- User
+  - id
+  - display_name
+  - interface_language
+- Preferences
+  - user_id (1:1 User)
+  - default_lesson_length_sec
+  - difficulty_profile
+  - voice_id
+  - speaking_speed
+  - pause_ms
+  - repetition_count
+  - auto_scroll
+  - furigana_enabled
+- Lesson
+  - id
+  - user_id (N:1 User)
+  - topic_original
+  - title
+  - status
+  - requested_duration_sec
+  - actual_duration_sec
+  - created_at
+  - updated_at
+  - failure_reason
+  - retry_count
+- LessonVersion
+  - id
+  - lesson_id (N:1 Lesson)
+  - base_version_id (optional self-reference for duplicate/regenerate lineage)
+  - generation_mode (full, audio_only, alternative)
+  - settings_snapshot_json
+- ScriptSegment
+  - id
+  - lesson_version_id (N:1 LessonVersion)
+  - order_index
+  - section_type
+  - text_japanese
+  - furigana_text (optional)
+  - repeat_count
+  - pause_after_ms
+- AudioSegment
+  - id
+  - script_segment_id (N:1 ScriptSegment)
+  - tts_voice_id
+  - duration_ms
+  - storage_path
+  - synthesis_status
+- SyncSegment
+  - id
+  - lesson_version_id (N:1 LessonVersion)
+  - script_segment_id (N:1 ScriptSegment)
+  - start_ms
+  - end_ms
+- Artifact
+  - id
+  - lesson_version_id (N:1 LessonVersion)
+  - kind (full_audio, script_txt, package)
+  - storage_path
+  - mime_type
+  - size_bytes
+- GenerationAttempt
+  - id
+  - lesson_version_id (N:1 LessonVersion)
+  - stage
+  - status
+  - error_code
+  - error_message_user
+  - started_at
+  - ended_at
+
+### Relationship summary
+
+- One User has many Lessons and one Preferences profile.
+- One Lesson has many LessonVersions.
+- One LessonVersion has many ScriptSegments, SyncSegments, Artifacts, and GenerationAttempts.
+- One ScriptSegment may have one or more AudioSegments (for retries or re-synthesis).
+
+---
+
+## 9. How audio and transcript synchronization should work
+
+### Confirmed requirements
+
+- Highlight active spoken segment.
+- Keep active segment visible.
+- Click segment to seek.
+- Seek and speed changes must preserve sync.
+- Manual scroll must not break playback.
+
+### Recommendation
+
+- Use sentence-level (or phrase-level where necessary) segments.
+- During assembly, compute timeline map:
+  - each segment start/end in milliseconds in final audio.
+- Store sync map with lesson version.
+- Player loop:
+  - read audio currentTime,
+  - binary-search sync map for active segment,
+  - update highlight only when segment changes.
+- Auto-scroll mode:
+  - scroll active element into view with minimal motion.
+  - suspend autoscroll during user scroll interaction window.
+  - show Return to current segment control to re-enable alignment.
+
+### Assumptions
+
+- Segment-level precision is sufficient for first release.
+- Browser audio element timing granularity is adequate.
+
+---
+
+## 10. How audio should be downloadable and usable on iPhone
+
+### Confirmed requirements
+
+- Full lesson downloadable as one file.
+- Must play in standard audio apps and on iPhone.
+- Usable while driving without screen interaction.
+
+### Recommendation
+
+- Primary export format: MP3 (high compatibility).
+- Optional secondary export: AAC/M4A.
+- Serve downloads with correct MIME and content-disposition filename.
+- Keep file size moderate for mobile transfer.
+- Name files using transliterated safe slug + optional Japanese title metadata.
+- Ensure track is fully self-contained and does not depend on app assets.
+
+### iPhone handling details
+
+- Download endpoint should support direct save/share flow from Safari.
+- Optionally expose Share action in app UI linking to file URL.
+- Avoid exotic codecs.
+
+### Assumptions
+
+- Streaming from within app remains available, but driving use relies on local downloaded file.
+
+---
+
+## 11. Generation status, partial failures, retries, and recovery
+
+### Status model recommendation
+
+- Draft
+- Queued
+- ScriptGenerating
+- AudioGenerating
+- SyncBuilding
+- Validating
+- Completed
+- PartialFailed
+- Failed
+- Deleted
+
+### Behavior recommendation
+
+- Every stage writes structured stage result.
+- Partial failures preserve successful outputs from prior stages.
+- Retry policy:
+  - automatic retries with backoff for transient external errors,
+  - manual retry action for user-visible failures,
+  - targeted retry modes (audio-only, full regeneration).
+- Idempotency:
+  - generation requests carry idempotency key to prevent duplicate button presses.
+- Recovery:
+  - on worker restart, resume unfinished queued/in-progress jobs using stage checkpoints.
+
+### Confirmed requirements addressed
+
+- Friendly progress messages.
+- No raw system internals shown.
+- Preserve topic/settings on failure.
+- Distinguish completed vs generating vs failed lessons.
+
+---
+
+## 12. Security and privacy considerations
+
+### Confirmed requirements
+
+- Private personal use.
+- No public sharing by default.
+- Clear deletion behavior.
+
+### Recommendation
+
+- Require authentication even for single user deployment.
+- Encrypt data in transit (HTTPS) and at rest (managed defaults).
+- Use short-lived signed URLs for artifact downloads.
+- Avoid logging full generated content in error logs.
+- Separate user-facing error messages from internal diagnostics.
+- Implement hard delete option that removes metadata + artifacts.
+- Retention policy:
+  - keep completed lessons until deleted,
+  - auto-clean failed temporary artifacts after grace period.
+
+### Assumptions
+
+- Single account usage does not remove need for baseline security.
+
+---
+
+## 13. External services and approximate cost categories
+
+### Likely external services
+
+- LLM text generation API.
+- TTS synthesis API.
+- Object storage.
+- Managed SQL.
+- App hosting runtime.
+- Queue/worker runtime.
+- Optional observability/monitoring.
+
+### Cost categories (approximate, non-vendor-specific)
+
+- Variable per lesson:
+  - LLM tokens for script generation and optional quality checks.
+  - TTS character/second usage.
+  - Storage egress for downloads.
+- Fixed monthly baseline:
+  - hosting instance(s),
+  - managed database,
+  - storage minimum,
+  - monitoring/logging.
+- Growth-sensitive:
+  - retries and regeneration frequency,
+  - average lesson duration,
+  - number of retained lessons.
+
+### Recommendation for cost control
+
+- Cap max generation duration.
+- Deduplicate repeated retries for same failure signature.
+- Track per-lesson cost estimate in metadata for visibility.
+
+---
+
+## 14. Local development requirements
+
+### Recommendation
+
+- One local app process for web/API and one worker process.
+- Local SQL database.
+- Local object storage emulator or filesystem adapter for dev only.
+- Environment variable configuration for API keys and storage endpoints.
+- Seed script for a default single user and preferences.
+- Test fixtures for generation pipeline with mocked external services.
+
+### Confirmed constraints respected
+
+- No framework/package/cloud setup actions are executed in this proposal.
+
+---
+
+## 15. Milestone-based implementation plan
+
+### Milestone 1: Foundation and data model
+
+- Define entities, statuses, and persistence schema.
+- Implement lesson creation and library listing with mock statuses.
+- Deliverable: user can create lesson request record and view status transitions.
+
+### Milestone 2: Script generation pipeline
+
+- Add script generation stage with validation.
+- Store segmented script and settings snapshot.
+- Deliverable: completed script-only lessons.
+
+### Milestone 3: Audio synthesis and assembly
+
+- Add per-segment TTS + concatenation + pause insertion.
+- Publish full downloadable audio artifact.
+- Deliverable: playable full lesson audio.
+
+### Milestone 4: Transcript synchronization UX
+
+- Implement sync map generation and interactive transcript behaviors.
+- Add click-to-seek and auto-scroll controls.
+- Deliverable: synchronized lesson playback page.
+
+### Milestone 5: Failure handling and retries
+
+- Implement partial failure states, retry actions, resume logic.
+- Add user-friendly failure messages.
+- Deliverable: robust recoverable generation workflow.
+
+### Milestone 6: Editing, regeneration, and downloads
+
+- Basic script editor, regenerate complete lesson or audio-only.
+- Script and audio download options with sensible filenames.
+- Deliverable: initial release scope complete.
+
+### Milestone 7: Acceptance hardening
+
+- End-to-end tests against acceptance criteria.
+- Mobile/iPhone UX checks, accessibility pass, performance tuning.
+- Deliverable: release candidate.
+
+---
+
+## 16. Major risks and uncertain areas
+
+### Risks
+
+- AI script quality drift for specific grammar points.
+- TTS naturalness may vary by chosen voice.
+- Duration targeting may diverge from requested five-minute goal.
+- Timeline drift if audio encoding introduces unaccounted padding.
+- External API transient failures causing user-visible latency.
+- Regeneration lineage complexity if versions are not modeled clearly.
+
+### Mitigations
+
+- Add scripted quality heuristics and optional second-pass rewrite.
+- Calibrate timing using measured synthesized segment durations.
+- Keep explicit lesson version graph and immutable artifacts per version.
+- Implement robust retries with checkpointed stage outputs.
+
+---
+
+## 17. Functional ambiguities or contradictions found
+
+### Ambiguities
+
+- Phrase-level versus sentence-level synchronization default is not fixed.
+- Duration target is approximate, but acceptable tolerance is not specified.
+- Furigana requirement is optional, but generation/display source is unspecified.
+- Download package format is optional but unspecified.
+- Audio speed setting appears both as generation setting and player control; unclear whether both should coexist or one should dominate.
+- Interface language may include Russian later, but localization depth is undefined.
+
+### Possible tension points
+
+- Requirement to avoid manual work versus allowing post-generation editing and regeneration can expand workflow complexity.
+- Need for natural speech plus repeat-after-audio pauses can conflict with seamless natural rhythm unless section boundaries are designed carefully.
+
+---
+
+## 18. Product decisions needed from user
+
+1. Preferred synchronization granularity for first release:
+   - sentence-level only,
+   - phrase-level where available,
+   - mixed auto strategy.
+2. Acceptable duration tolerance around requested length:
+   - for example plus or minus 10 percent versus stricter.
+3. Initial voice strategy:
+   - fixed default voice,
+   - user-selectable among a small list.
+4. Furigana behavior in first release:
+   - always off,
+   - always on,
+   - toggle per lesson.
+5. Script editing scope in first release:
+   - plain full-text edit,
+   - segmented edit with per-segment controls.
+6. Download formats in first release:
+   - MP3 only,
+   - MP3 plus text,
+   - include optional packaged archive.
+7. Preferred hosting mode for initial deployment:
+   - managed cloud,
+   - local/private self-host,
+   - hybrid.
+8. Retention policy:
+   - keep all lessons until manual delete,
+   - auto-delete failed/incomplete drafts after N days.
+9. Search scope in first release:
+   - title/topic only,
+   - include full script text indexing from day one.
+
+---
+
+## 19. Proposed acceptance-testing strategy
+
+### Test layers
+
+- Unit tests:
+  - script validation,
+  - status transitions,
+  - sync map lookup,
+  - retry policy logic.
+- Integration tests:
+  - generation pipeline with mocked LLM/TTS,
+  - artifact publishing,
+  - recovery after worker restart.
+- End-to-end tests:
+  - full user flow from topic entry to playback and download.
+- Manual exploratory tests:
+  - mobile Safari on iPhone,
+  - accessibility keyboard/navigation,
+  - driving-safe audio-only behavior checks.
+
+### Acceptance scenarios mapped to spec
+
+- One-click generation produces complete lesson without manual intermediate steps.
+- Transcript highlight follows playback and seek operations.
+- Click transcript to seek works consistently.
+- Downloaded audio plays successfully on iPhone.
+- Failed generation preserves topic/settings and offers retry.
+- Lesson library clearly shows Completed, In progress, Failed.
+- Edit and regenerate flows produce new valid lesson version.
+
+### Quality gates before marking lesson complete
+
+- Script exists and topic relevance checks pass.
+- Audio artifact exists and duration within agreed tolerance.
+- Sync segments are ordered, non-overlapping, and fully mapped.
+- Download links are valid and accessible.
+
+---
+
+## Requirement classification summary
+
+### Confirmed requirements (from functional spec)
+
+- One-button generation from topic.
+- Japanese-only audio by default.
+- Approximately five-minute lessons with pedagogical progression.
+- Synchronized transcript with highlighting, seek, and auto-scroll.
+- Downloadable audio and script.
+- Lesson library with reopen/delete/regenerate/duplicate.
+- Mobile/iPhone usability.
+- Progress visibility, friendly failures, retries.
+- Private single-user initial scope.
+
+### Recommendations (this proposal)
+
+- Modular monolith + background worker.
+- SQL metadata + object storage artifacts.
+- Segment-based TTS and deterministic sync map.
+- MP3 primary export for iPhone compatibility.
+- Explicit stage/status model with checkpointed retries.
+
+### Assumptions (to validate)
+
+- Low initial concurrency.
+- Segment-level sync precision is sufficient.
+- Managed services are acceptable for initial deployment.
+
+### Unresolved product questions
+
+- Listed in Section 18; these should be answered before implementation detail is finalized.
