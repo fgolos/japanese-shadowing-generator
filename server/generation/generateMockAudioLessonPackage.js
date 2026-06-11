@@ -5,6 +5,9 @@ const { SPEECH_SYNTHESIS_DEFAULTS } = require("./speechSynthesisDefaults");
 const { expandPlaybackInstances } = require("./playbackInstanceExpander");
 const { buildSynthesisPlan } = require("./synthesisPlanner");
 const { synthesizeMockSpeechWav } = require("./mockSpeechSynthesizer");
+const { synthesizeSpeechRequest } = require("./speechSynthesisProvider");
+const { resolveSpeechMode, resolveAzureSpeechConfig } = require("./azureSpeechConfig");
+const { synthesizeRequestsWithConcurrency } = require("./synthesizeRequestsWithConcurrency");
 const { assembleLosslessLessonWav } = require("./losslessAudioAssembler");
 const { encodeAndProbeLessonMp3 } = require("./encodeAndProbeLessonMp3");
 const { buildTimingMap } = require("./timingMapBuilder");
@@ -16,6 +19,31 @@ function createError(code, message) {
   const error = new Error(message);
   error.code = code;
   return error;
+}
+
+function resolveEffectiveSynthesisDefaults(options, speechMode, azureSpeechConfig) {
+  const cfg = options || {};
+  const baseDefaults = {
+    ...SPEECH_SYNTHESIS_DEFAULTS,
+    ...(cfg.synthesisDefaults || {})
+  };
+
+  if (speechMode !== "azure") {
+    return baseDefaults;
+  }
+
+  const effective = {
+    ...baseDefaults,
+    voice: azureSpeechConfig.voice,
+    locale: azureSpeechConfig.locale,
+    outputFormat: azureSpeechConfig.outputFormat
+  };
+
+  if (typeof azureSpeechConfig.synthesisSettingsVersion !== "undefined") {
+    effective.synthesisSettingsVersion = azureSpeechConfig.synthesisSettingsVersion;
+  }
+
+  return effective;
 }
 
 /**
@@ -45,49 +73,90 @@ async function generateMockAudioLessonPackage(lesson, options) {
     throw createError(ERROR_CODES.PACKAGE_GENERATION_FAILED, "lesson must be a valid lesson object.");
   }
 
-  // 1. Expand playback instances.
+  // 1. Resolve speech mode/config first so plan identity uses effective provider defaults.
+  const hasInjectedSynthesize = typeof cfg.synthesize === "function";
+  const speechMode = hasInjectedSynthesize && typeof cfg.speechMode === "undefined"
+    ? "mock"
+    : resolveSpeechMode({
+      speechMode: cfg.speechMode,
+      env: cfg.env
+    });
+  const azureSpeechConfig = resolveAzureSpeechConfig({
+    ...(cfg.speechConfig || {}),
+    env: cfg.env
+  });
+  const effectiveSynthesisDefaults = resolveEffectiveSynthesisDefaults(cfg, speechMode, azureSpeechConfig);
+
+  // 2. Expand playback instances.
   const playbackInstances = expandPlaybackInstances(lesson);
 
-  // 2. Build synthesis plan (deduplicates repeated text/speed combinations).
-  const plan = buildSynthesisPlan(playbackInstances, {
-    ...SPEECH_SYNTHESIS_DEFAULTS,
-    ...(cfg.synthesisDefaults || {})
-  });
+  // 3. Build synthesis plan (deduplicates repeated text/speed combinations).
+  const plan = buildSynthesisPlan(playbackInstances, effectiveSynthesisDefaults);
 
-  // 3. Synthesize each unique request exactly once.
-  //    Accept an injected synthesize function so Azure (or any provider) can replace mock later.
-  const synthesize = typeof cfg.synthesize === "function" ? cfg.synthesize : synthesizeMockSpeechWav;
+  // 4. Synthesize each unique request exactly once.
 
-  const synthesizedByKey = {};
-  for (const req of plan.synthesisRequests) {
-    let result;
-    try {
-      result = await synthesize({
-        synthesisKey: req.synthesisKey,
-        text: req.text,
-        synthesisSpeed: req.synthesisSpeed,
-        voice: req.voice,
-        locale: req.locale,
-        outputFormat: req.outputFormat
+  const synthesize = hasInjectedSynthesize
+    ? cfg.synthesize
+    : (request) => {
+      if (speechMode === "mock") {
+        return synthesizeMockSpeechWav(request);
+      }
+      return synthesizeSpeechRequest(request, {
+        speechMode,
+        speechConfig: azureSpeechConfig,
+        env: cfg.env,
+        fetchImpl: cfg.fetchImpl,
+        sleep: cfg.sleep
       });
-    } catch (synthError) {
-      const err = createError(
-        synthError.code || ERROR_CODES.PACKAGE_GENERATION_FAILED,
-        `Synthesis failed for key ${req.synthesisKey}: ${synthError.message}`
+    };
+
+  const synthesisInputs = plan.synthesisRequests.map((req) => ({
+    synthesisKey: req.synthesisKey,
+    text: req.text,
+    synthesisSpeed: req.synthesisSpeed,
+    voice: req.voice,
+    locale: req.locale,
+    outputFormat: req.outputFormat
+  }));
+
+  let synthesisResults;
+  try {
+    if (hasInjectedSynthesize || speechMode === "mock") {
+      synthesisResults = [];
+      for (const request of synthesisInputs) {
+        synthesisResults.push(await synthesize(request));
+      }
+    } else {
+      synthesisResults = await synthesizeRequestsWithConcurrency(
+        synthesisInputs,
+        synthesize,
+        { concurrency: azureSpeechConfig.maxConcurrency }
       );
-      throw err;
     }
-    synthesizedByKey[req.synthesisKey] = result;
+  } catch (synthError) {
+    const err = createError(
+      synthError.code || ERROR_CODES.PACKAGE_GENERATION_FAILED,
+      `Synthesis failed: ${synthError.message}`
+    );
+    if (synthError && synthError.diagnostics) {
+      err.diagnostics = synthError.diagnostics;
+    }
+    throw err;
   }
 
-  // 4. Assemble lossless WAV.
+  const synthesizedByKey = {};
+  for (const result of synthesisResults) {
+    synthesizedByKey[result.synthesisKey] = result;
+  }
+
+  // 5. Assemble lossless WAV.
   const assembled = assembleLosslessLessonWav({
     playbackInstances,
     instanceToSynthesis: plan.instanceToSynthesis,
     synthesizedByKey
   });
 
-  // 5. Encode and probe MP3.
+  // 6. Encode and probe MP3.
   const encoded = await encodeAndProbeLessonMp3(assembled.assembledWavBuffer, {
     sourceDurationMs: assembled.totalDurationMs,
     ffmpegPath: cfg.ffmpegPath,
@@ -96,7 +165,7 @@ async function generateMockAudioLessonPackage(lesson, options) {
     durationToleranceMs: cfg.durationToleranceMs
   });
 
-  // 6. Build timing map (API-ready sync map).
+  // 7. Build timing map (API-ready sync map).
   const sync = buildTimingMap(
     lesson,
     playbackInstances,
@@ -104,10 +173,10 @@ async function generateMockAudioLessonPackage(lesson, options) {
     assembled.totalDurationMs
   );
 
-  // 7. Export script text.
+  // 8. Export script text.
   const script = exportLessonScript(lesson);
 
-  // 8. Assemble the package.
+  // 9. Assemble the package.
   const pkg = {
     lesson,
     playbackInstances,
@@ -135,17 +204,23 @@ async function generateMockAudioLessonPackage(lesson, options) {
       assembledWavDurationMs: assembled.totalDurationMs,
       mp3ProbedDurationMs: encoded.probe.durationMs,
       durationDeltaMs: encoded.durationValidation.deltaMs,
-      mockProvider: true,
+      mockProvider: speechMode === "mock",
+      speechMode,
+      synthesisProviderDiagnostics: synthesisResults.map((item) => ({
+        synthesisKey: item && item.synthesisKey,
+        ...(item && item.diagnostics ? item.diagnostics : {})
+      })),
       encodingDiagnostics: encoded.encodingDiagnostics
     }
   };
 
-  // 9. Validate the assembled package.
+  // 10. Validate the assembled package.
   validateLessonAudioPackage(pkg);
 
   return pkg;
 }
 
 module.exports = {
-  generateMockAudioLessonPackage
+  generateMockAudioLessonPackage,
+  resolveEffectiveSynthesisDefaults
 };

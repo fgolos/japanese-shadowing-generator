@@ -2,7 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 
-const { generateMockAudioLessonPackage } = require("../../server/generation/generateMockAudioLessonPackage");
+const {
+  generateMockAudioLessonPackage,
+  resolveEffectiveSynthesisDefaults
+} = require("../../server/generation/generateMockAudioLessonPackage");
 const { buildTimingMap } = require("../../server/generation/timingMapBuilder");
 const { exportLessonScript } = require("../../server/generation/scriptExporter");
 const { expandPlaybackInstances } = require("../../server/generation/playbackInstanceExpander");
@@ -125,6 +128,115 @@ test("synthesize injection error is propagated clearly", () => {
   assert.ok(caught && caught.code === "EMPTY_SEGMENT_TEXT");
 });
 
+test("azure-mode package generation uses speechConfig voice/locale in SSML and output format header", async () => {
+  const speechConfig = {
+    key: "test-key",
+    region: "japaneast",
+    voice: "ja-JP-AoiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm",
+    requestTimeoutMs: 1000,
+    retryAttempts: 1,
+    maxConcurrency: 2
+  };
+
+  const sampleWav = synthesizeMockSpeechWav({
+    synthesisKey: "sample",
+    text: "サンプル",
+    synthesisSpeed: 1,
+    voice: speechConfig.voice,
+    locale: speechConfig.locale,
+    outputFormat: speechConfig.outputFormat
+  }).wavBuffer;
+
+  const fetchCalls = [];
+  const fetchImpl = async (_url, options) => {
+    fetchCalls.push(options);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get() { return null; } },
+      arrayBuffer: async () => sampleWav
+    };
+  };
+
+  await assert.rejects(
+    () => generateMockAudioLessonPackage(makeLesson(), {
+      speechMode: "azure",
+      speechConfig,
+      fetchImpl,
+      sleep: async () => {},
+      ffmpegPath: "__missing_ffmpeg__"
+    }),
+    (error) => error && error.code === "FFMPEG_NOT_AVAILABLE"
+  );
+
+  assert.ok(fetchCalls.length > 0);
+  for (const call of fetchCalls) {
+    assert.equal(call.headers["X-Microsoft-OutputFormat"], speechConfig.outputFormat);
+    assert.ok(String(call.body).includes(`voice name=\"${speechConfig.voice}\"`));
+    assert.ok(String(call.body).includes(`xml:lang=\"${speechConfig.locale}\"`));
+  }
+});
+
+test("synthesis plan keys change when Azure voice changes", () => {
+  const playbackInstances = expandPlaybackInstances(makeLesson());
+
+  const defaultsA = resolveEffectiveSynthesisDefaults(
+    {},
+    "azure",
+    {
+      voice: "ja-JP-NanamiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    }
+  );
+  const defaultsB = resolveEffectiveSynthesisDefaults(
+    {},
+    "azure",
+    {
+      voice: "ja-JP-AoiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    }
+  );
+
+  const planA = buildSynthesisPlan(playbackInstances, defaultsA);
+  const planB = buildSynthesisPlan(playbackInstances, defaultsB);
+
+  assert.notDeepEqual(
+    planA.synthesisRequests.map((item) => item.synthesisKey),
+    planB.synthesisRequests.map((item) => item.synthesisKey)
+  );
+});
+
+test("repeated segments remain deduplicated with custom Azure voice", () => {
+  const playbackInstances = expandPlaybackInstances(makeLesson());
+  const defaults = resolveEffectiveSynthesisDefaults(
+    {},
+    "azure",
+    {
+      voice: "ja-JP-AoiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    }
+  );
+
+  const plan = buildSynthesisPlan(playbackInstances, defaults);
+
+  const segAInstanceIds = playbackInstances
+    .filter((item) => item.sourceSegmentId === "seg_a")
+    .map((item) => item.instanceId);
+
+  const segAKeys = new Set(
+    plan.instanceToSynthesis
+      .filter((mapItem) => segAInstanceIds.includes(mapItem.instanceId))
+      .map((mapItem) => mapItem.synthesisKey)
+  );
+
+  assert.equal(segAKeys.size, 1);
+});
+
 // ─────────────────────────────────────────────
 // Full-pipeline integration tests — skip if no ffmpeg
 // ─────────────────────────────────────────────
@@ -212,4 +324,166 @@ test("async injected synthesizer is awaited and returns valid result", async (t)
   assert.ok(Buffer.isBuffer(pkg.audio.mp3Buffer));
   assert.ok(pkg.audio.mp3Buffer.length > 0);
   assert.ok(pkg.sync.instances.length > 0);
+});
+
+test("azure-mode with mocked client produces complete package", async (t) => {
+  if (!isExecutableAvailable("ffmpeg", ["-version"]) || !isExecutableAvailable("ffprobe", ["-version"])) {
+    t.skip("ffmpeg/ffprobe unavailable; skipping azure-mode integration test");
+    return;
+  }
+
+  const sampleWav = synthesizeMockSpeechWav({
+    synthesisKey: "sample",
+    text: "サンプル",
+    synthesisSpeed: 1,
+    voice: "ja-JP-NanamiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm"
+  }).wavBuffer;
+
+  const fetchCalls = [];
+  const fetchImpl = async (_url, options) => {
+    fetchCalls.push(options);
+    return {
+      ok: true,
+      status: 200,
+      headers: {
+        get(name) {
+          if (String(name).toLowerCase() === "x-requestid") {
+            return "req-123";
+          }
+          return null;
+        }
+      },
+      arrayBuffer: async () => sampleWav
+    };
+  };
+
+  const pkg = await generateMockAudioLessonPackage(makeLesson(), {
+    speechMode: "azure",
+    speechConfig: {
+      key: "test-key",
+      region: "japaneast",
+      voice: "ja-JP-NanamiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      requestTimeoutMs: 1000,
+      retryAttempts: 2,
+      maxConcurrency: 2
+    },
+    fetchImpl,
+    sleep: async () => {}
+  });
+
+  assert.ok(Buffer.isBuffer(pkg.audio.mp3Buffer));
+  assert.ok(pkg.audio.mp3Buffer.length > 0);
+  assert.equal(pkg.diagnostics.speechMode, "azure");
+  assert.equal(Array.isArray(pkg.diagnostics.synthesisProviderDiagnostics), true);
+  assert.equal(fetchCalls.length, pkg.synthesisPlan.requestCount);
+});
+
+test("repeated segments call azure exactly once per unique synthesis key", async (t) => {
+  if (!isExecutableAvailable("ffmpeg", ["-version"]) || !isExecutableAvailable("ffprobe", ["-version"])) {
+    t.skip("ffmpeg/ffprobe unavailable; skipping azure dedup integration test");
+    return;
+  }
+
+  const sampleWav = synthesizeMockSpeechWav({
+    synthesisKey: "sample",
+    text: "サンプル",
+    synthesisSpeed: 1,
+    voice: "ja-JP-NanamiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm"
+  }).wavBuffer;
+
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: { get() { return null; } },
+      arrayBuffer: async () => sampleWav
+    };
+  };
+
+  const pkg = await generateMockAudioLessonPackage(makeLesson(), {
+    speechMode: "azure",
+    speechConfig: {
+      key: "test-key",
+      region: "japaneast",
+      voice: "ja-JP-NanamiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      requestTimeoutMs: 1000,
+      retryAttempts: 2,
+      maxConcurrency: 1
+    },
+    fetchImpl,
+    sleep: async () => {}
+  });
+
+  assert.equal(fetchCount, pkg.synthesisPlan.requestCount);
+  assert.ok(pkg.playbackInstances.length > pkg.synthesisPlan.requestCount);
+});
+
+test("azure failure prevents partial package success", async () => {
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 401,
+    headers: { get() { return null; } },
+    arrayBuffer: async () => Buffer.alloc(0)
+  });
+
+  await assert.rejects(
+    () => generateMockAudioLessonPackage(makeLesson(), {
+      speechMode: "azure",
+      speechConfig: {
+        key: "bad-key",
+        region: "japaneast",
+        voice: "ja-JP-NanamiNeural",
+        locale: "ja-JP",
+        outputFormat: "riff-24khz-16bit-mono-pcm",
+        requestTimeoutMs: 1000,
+        retryAttempts: 2,
+        maxConcurrency: 1
+      },
+      fetchImpl,
+      sleep: async () => {}
+    }),
+    (error) => error && error.code === "SPEECH_AUTH_FAILED"
+  );
+});
+
+test("azure mode requires explicit voice and does not fallback silently", async () => {
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: { get() { return null; } },
+      arrayBuffer: async () => Buffer.alloc(0)
+    };
+  };
+
+  await assert.rejects(
+    () => generateMockAudioLessonPackage(makeLesson(), {
+      speechMode: "azure",
+      speechConfig: {
+        key: "test-key",
+        region: "japaneast",
+        locale: "ja-JP",
+        outputFormat: "riff-24khz-16bit-mono-pcm",
+        requestTimeoutMs: 1000,
+        retryAttempts: 1,
+        maxConcurrency: 1
+      },
+      fetchImpl
+    }),
+    (error) => error && error.code === "SPEECH_CONFIG_MISSING"
+  );
+
+  assert.equal(fetchCalls, 0);
 });
