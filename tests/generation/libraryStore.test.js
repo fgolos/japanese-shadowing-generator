@@ -1,0 +1,556 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+const { createLibraryStore, sanitizeDiagnostics, LIBRARY_ERROR_CODES } = require("../../server/generation/libraryStore");
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function buildTestPackage(overrides) {
+  return {
+    lesson: {
+      title: "Test Lesson",
+      topic: "test topic",
+      language: "ja",
+      sections: [],
+      generationWarnings: []
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: 60000,
+      instances: []
+    },
+    scriptText: "Test script text",
+    audioBuffer: Buffer.from([1, 2, 3, 4, 5]),
+    settings: {
+      targetDurationSec: 60,
+      learnerLevel: "genki_16",
+      lessonFocus: "balanced",
+      repetitionIntensity: "standard",
+      pauseStyle: "standard"
+    },
+    diagnostics: {
+      generationMode: "mock",
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 0,
+      uniqueSynthesisRequestCount: 0,
+      mp3DurationMs: 60000,
+      syncDurationMs: 60000,
+      durationDeltaMs: 0
+    },
+    validationMeta: {
+      requestedTopic: "test topic",
+      durationReview: {
+        targetDurationSec: 60,
+        targetMinSec: 45,
+        targetMaxSec: 75,
+        estimatedDurationSec: 58,
+        actualAudioDurationSec: 60,
+        syncDurationSec: 60,
+        actualDeltaSec: 0,
+        actualBand: "valid"
+      },
+      calculatedEstimatedDurationSec: 58,
+      durationBand: "valid",
+      repairApplied: false,
+      errorCodes: [],
+      warningCodes: []
+    },
+    requestId: "req-test-001",
+    ...overrides
+  };
+}
+
+test("library store: first save creates index and lesson folder", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage();
+  const result = await store.saveLessonPackage(pkg);
+
+  assert.ok(result.lessonId);
+  assert.ok(result.savedAt);
+
+  // Verify index exists
+  const indexPath = path.join(tempDir, "index.json");
+  assert.ok(fs.existsSync(indexPath));
+
+  // Verify lesson folder exists
+  const lessonDir = path.join(tempDir, result.lessonId);
+  assert.ok(fs.existsSync(lessonDir));
+
+  // Verify all files exist
+  assert.ok(fs.existsSync(path.join(lessonDir, "lesson.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "sync.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "script.txt")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "audio.mp3")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "metadata.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "settings.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "diagnostics.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "validation-meta.json")));
+
+  // Verify index entry
+  const indexContent = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+  assert.equal(indexContent.version, 1);
+  assert.equal(indexContent.lessons.length, 1);
+  assert.equal(indexContent.lessons[0].lessonId, result.lessonId);
+  assert.equal(indexContent.lessons[0].generationRequestId, pkg.requestId);
+  assert.equal(indexContent.lessons[0].topic, pkg.lesson.topic);
+  assert.equal(indexContent.lessons[0].title, pkg.lesson.title);
+});
+
+test("library store: second save appends distinct lesson to index", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg1 = buildTestPackage({ requestId: "req-1", lesson: { ...buildTestPackage().lesson, title: "Lesson 1" } });
+  const pkg2 = buildTestPackage({ requestId: "req-2", lesson: { ...buildTestPackage().lesson, title: "Lesson 2" } });
+
+  const result1 = await store.saveLessonPackage(pkg1);
+  const result2 = await store.saveLessonPackage(pkg2);
+
+  assert.notEqual(result1.lessonId, result2.lessonId);
+
+  const indexContent = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(indexContent.lessons.length, 2);
+  assert.equal(indexContent.lessons[0].generationRequestId, pkg1.requestId);
+  assert.equal(indexContent.lessons[1].generationRequestId, pkg2.requestId);
+});
+
+test("library store: list returns lessons sorted newest first", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  let callCount = 0;
+  const store = createLibraryStore({
+    libraryRoot: tempDir,
+    now: () => {
+      // Simulate time progression
+      callCount += 1;
+      return Date.now() + (callCount * 1000);
+    }
+  });
+
+  const pkg1 = buildTestPackage({ requestId: "req-1" });
+  const pkg2 = buildTestPackage({ requestId: "req-2" });
+  const pkg3 = buildTestPackage({ requestId: "req-3" });
+
+  const result1 = await store.saveLessonPackage(pkg1);
+  const result2 = await store.saveLessonPackage(pkg2);
+  const result3 = await store.saveLessonPackage(pkg3);
+
+  const list = await store.listLessons();
+  assert.equal(list.length, 3);
+  assert.equal(list[0].lessonId, result3.lessonId); // newest
+  assert.equal(list[1].lessonId, result2.lessonId);
+  assert.equal(list[2].lessonId, result1.lessonId); // oldest
+});
+
+test("library store: read returns complete lesson data", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage({
+    lesson: {
+      title: "Read Test Lesson",
+      topic: "read test",
+      language: "ja",
+      sections: [{ id: "s1", type: "introduction", segments: [] }],
+      generationWarnings: []
+    }
+  });
+
+  const saveResult = await store.saveLessonPackage(pkg);
+  const readResult = await store.readLesson(saveResult.lessonId);
+
+  assert.equal(readResult.lessonId, saveResult.lessonId);
+  assert.equal(readResult.lesson.title, pkg.lesson.title);
+  assert.equal(readResult.lesson.topic, pkg.lesson.topic);
+  assert.equal(readResult.sync.sampleRate, pkg.sync.sampleRate);
+  assert.equal(readResult.scriptText, pkg.scriptText);
+  assert.deepEqual(readResult.audioBuffer, pkg.audioBuffer);
+  assert.equal(readResult.metadata.generationRequestId, pkg.requestId);
+  assert.deepEqual(readResult.settings, pkg.settings);
+  assert.deepEqual(readResult.diagnostics, pkg.diagnostics);
+  assert.deepEqual(readResult.validationMeta, pkg.validationMeta);
+});
+
+test("library store: delete removes lesson and list no longer includes it", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage();
+  const result = await store.saveLessonPackage(pkg);
+  const lessonId = result.lessonId;
+
+  const listBefore = await store.listLessons();
+  assert.equal(listBefore.length, 1);
+
+  await store.deleteLesson(lessonId);
+
+  const listAfter = await store.listLessons();
+  assert.equal(listAfter.length, 0);
+
+  // Verify folder is deleted
+  const lessonDir = path.join(tempDir, lessonId);
+  assert.equal(fs.existsSync(lessonDir), false);
+});
+
+test("library store: rejects path traversal in lesson id", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const invalidIds = [
+    "../../../etc/passwd",
+    "..\\..\\windows\\system32",
+    "abc/../../etc",
+    ""
+  ];
+
+  for (const invalidId of invalidIds) {
+    try {
+      await store.readLesson(invalidId);
+      assert.fail(`Should have rejected lessonId: ${invalidId}`);
+    } catch (error) {
+      assert.ok(error.code === LIBRARY_ERROR_CODES.INVALID_LESSON_ID || error.code === LIBRARY_ERROR_CODES.PATH_TRAVERSAL_DETECTED);
+    }
+  }
+});
+
+test("library store: rejects invalid package input", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const validPkg = buildTestPackage();
+  const invalidTests = [
+    { input: null, desc: "null input" },
+    { input: {}, desc: "missing lesson" },
+    { input: { lesson: validPkg.lesson }, desc: "missing sync" },
+    { input: { lesson: validPkg.lesson, sync: validPkg.sync }, desc: "missing scriptText" },
+    { input: { lesson: validPkg.lesson, sync: validPkg.sync, scriptText: "" }, desc: "empty scriptText" },
+    { input: { ...validPkg, audioBuffer: Buffer.alloc(0) }, desc: "empty audioBuffer" },
+    { input: { ...validPkg, requestId: "" }, desc: "empty requestId" }
+  ];
+
+  for (const test of invalidTests) {
+    try {
+      await store.saveLessonPackage(test.input);
+      assert.fail(`Should have rejected: ${test.desc}`);
+    } catch (error) {
+      assert.ok(error.code === LIBRARY_ERROR_CODES.INVALID_INPUT);
+    }
+  }
+});
+
+test("library store: does not mutate input package", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage();
+  const lessonBefore = JSON.stringify(pkg.lesson);
+  const syncBefore = JSON.stringify(pkg.sync);
+  const settingsBefore = JSON.stringify(pkg.settings);
+
+  await store.saveLessonPackage(pkg);
+
+  assert.equal(JSON.stringify(pkg.lesson), lessonBefore);
+  assert.equal(JSON.stringify(pkg.sync), syncBefore);
+  assert.equal(JSON.stringify(pkg.settings), settingsBefore);
+});
+
+test("library store: collision detection preserves existing lesson folder", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  
+  // Create a store with a fixed lessonId so we can cause collision
+  const fixedLessonId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const store = createLibraryStore({
+    libraryRoot: tempDir,
+    generateId: () => fixedLessonId
+  });
+
+  const pkg = buildTestPackage();
+  
+  // First save succeeds
+  const result1 = await store.saveLessonPackage(pkg);
+  assert.equal(result1.lessonId, fixedLessonId);
+
+  // Verify folder exists
+  const lessonDir = path.join(tempDir, fixedLessonId);
+  assert.ok(fs.existsSync(lessonDir));
+
+  // Second save with same ID should fail (collision)
+  try {
+    await store.saveLessonPackage(pkg);
+    assert.fail("Should have thrown collision error");
+  } catch (error) {
+    assert.equal(error.code, LIBRARY_ERROR_CODES.LESSON_SAVE_FAILED);
+    assert.ok(error.message.includes("already exists"));
+  }
+
+  // Verify index still has only one entry
+  const indexContent = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(indexContent.lessons.length, 1);
+
+  // Verify original lesson folder is intact
+  assert.ok(fs.existsSync(lessonDir));
+  assert.ok(fs.existsSync(path.join(lessonDir, "lesson.json")));
+
+  // Verify temp folders are cleaned up (no .tmp- folders remain)
+  const files = fs.readdirSync(tempDir);
+  for (const file of files) {
+    assert.ok(!file.startsWith(".tmp-"), `Temp folder not cleaned: ${file}`);
+  }
+});
+
+test("library store: partial write cleanup removes temp folder and no final folder", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const fixedLessonId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  
+  // Store with test hook that injects failure after tempDir creation
+  // This simulates a failure during file write operations
+  const store = createLibraryStore({
+    libraryRoot: tempDir,
+    generateId: () => fixedLessonId,
+    onTempDirCreated: async (tempDir, lessonDir) => {
+      // Inject failure immediately after temp dir is created
+      // This happens after mkdir but before any file writes
+      throw new Error("Injected write failure for testing");
+    }
+  });
+
+  const pkg = buildTestPackage();
+
+  // Attempt save should fail
+  try {
+    await store.saveLessonPackage(pkg);
+    assert.fail("Should have thrown injected error");
+  } catch (error) {
+    assert.equal(error.code, LIBRARY_ERROR_CODES.LESSON_SAVE_FAILED);
+  }
+
+  // Verify no index entry was added
+  const indexPath = path.join(tempDir, "index.json");
+  let indexContent = {};
+  if (fs.existsSync(indexPath)) {
+    indexContent = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+  }
+  assert.equal((indexContent.lessons || []).length, 0, "No index entry should be added on failure");
+
+  // Verify no final lesson folder was created
+  const lessonDir = path.join(tempDir, fixedLessonId);
+  assert.ok(!fs.existsSync(lessonDir), `Final lesson folder should not exist, but found: ${lessonDir}`);
+
+  // Verify no temp folders remain (cleanup happened)
+  const files = fs.readdirSync(tempDir);
+  for (const file of files) {
+    assert.ok(!file.startsWith(".tmp-"), `Temp folder should be cleaned up but found: ${file}`);
+  }
+});
+
+test("library store: rename failure cleanup removes temp folder only", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const fixedLessonId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+  
+  // Store with test hook that injects failure before rename
+  const store = createLibraryStore({
+    libraryRoot: tempDir,
+    generateId: () => fixedLessonId,
+    onBeforeRename: async (tempDir, lessonDir) => {
+      // Inject failure right before rename operation
+      throw new Error("Injected rename-stage failure for testing");
+    }
+  });
+
+  const pkg = buildTestPackage();
+
+  // Attempt save should fail
+  try {
+    await store.saveLessonPackage(pkg);
+    assert.fail("Should have thrown injected error");
+  } catch (error) {
+    assert.equal(error.code, LIBRARY_ERROR_CODES.LESSON_SAVE_FAILED);
+  }
+
+  // Verify no index entry was added
+  const indexPath = path.join(tempDir, "index.json");
+  let indexContent = {};
+  if (fs.existsSync(indexPath)) {
+    indexContent = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+  }
+  assert.equal((indexContent.lessons || []).length, 0, "No index entry should be added on rename failure");
+
+  // Verify no final lesson folder was created
+  const lessonDir = path.join(tempDir, fixedLessonId);
+  assert.ok(!fs.existsSync(lessonDir), `Final lesson folder should not exist after rename failure, but found: ${lessonDir}`);
+
+  // Verify no temp folders remain (cleanup happened)
+  const files = fs.readdirSync(tempDir);
+  for (const file of files) {
+    assert.ok(!file.startsWith(".tmp-"), `Temp folder should be cleaned up after rename failure but found: ${file}`);
+  }
+});
+
+test("library store: diagnostics do not include secrets", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage({
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "azure",
+      provider: "azure_speech_rest",
+      playbackInstanceCount: 12,
+      uniqueSynthesisRequestCount: 8,
+      mp3DurationMs: 60000,
+      syncDurationMs: 60000,
+      durationDeltaMs: 0,
+      // These secret fields should be filtered out
+      azureSubscriptionKey: "super-secret-key-12345",
+      azureRegion: "eastus",
+      apiKey: "another-secret",
+      endpoint: "https://hidden.openai.com/v1",
+      deploymentId: "gpt-4-test",
+      credentials: "classified",
+      token: "bearer-secret-token"
+    }
+  });
+
+  const result = await store.saveLessonPackage(pkg);
+  const read = await store.readLesson(result.lessonId);
+
+  // Verify allowed fields are present
+  assert.equal(read.diagnostics.generationMode, "real");
+  assert.equal(read.diagnostics.speechMode, "azure");
+  assert.equal(read.diagnostics.provider, "azure_speech_rest");
+  assert.equal(read.diagnostics.playbackInstanceCount, 12);
+  assert.equal(read.diagnostics.uniqueSynthesisRequestCount, 8);
+  assert.equal(read.diagnostics.mp3DurationMs, 60000);
+  assert.equal(read.diagnostics.syncDurationMs, 60000);
+  assert.equal(read.diagnostics.durationDeltaMs, 0);
+
+  // Verify secret fields are NOT in saved diagnostics
+  assert.ok(!read.diagnostics.azureSubscriptionKey);
+  assert.ok(!read.diagnostics.azureRegion);
+  assert.ok(!read.diagnostics.apiKey);
+  assert.ok(!read.diagnostics.endpoint);
+  assert.ok(!read.diagnostics.deploymentId);
+  assert.ok(!read.diagnostics.credentials);
+  assert.ok(!read.diagnostics.token);
+
+  // Verify exactly 8 fields are present (the allowed ones)
+  const keys = Object.keys(read.diagnostics);
+  assert.equal(keys.length, 8, `Expected 8 fields, got ${keys.length}: ${keys.join(", ")}`);
+});
+
+test("library store: list handles missing index gracefully", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  // No saves yet, index doesn't exist
+  const list = await store.listLessons();
+  assert.equal(list.length, 0);
+});
+
+test("library store: read nonexistent lesson returns clear error", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  try {
+    await store.readLesson("00000000-0000-0000-0000-000000000099");
+    assert.fail("Should have thrown");
+  } catch (error) {
+    assert.equal(error.code, LIBRARY_ERROR_CODES.LESSON_NOT_FOUND);
+  }
+});
+
+test("library store: delete nonexistent lesson returns error", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  try {
+    await store.deleteLesson("00000000-0000-0000-0000-000000000099");
+    assert.fail("Should have thrown");
+  } catch (error) {
+    assert.ok(error.code === LIBRARY_ERROR_CODES.LESSON_NOT_FOUND || error.code === LIBRARY_ERROR_CODES.LESSON_DELETE_FAILED);
+  }
+});
+
+test("library store: rejects invalid generated ID", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({
+    libraryRoot: tempDir,
+    generateId: () => "not-a-uuid"  // Invalid format
+  });
+
+  const pkg = buildTestPackage();
+
+  try {
+    await store.saveLessonPackage(pkg);
+    assert.fail("Should have thrown on invalid generated ID");
+  } catch (error) {
+    assert.equal(error.code, LIBRARY_ERROR_CODES.INVALID_LESSON_ID);
+  }
+});
+
+test("library store: sanitizeDiagnostics filters secrets", () => {
+  const input = {
+    generationMode: "real",
+    speechMode: "azure",
+    provider: "azure_speech_rest",
+    playbackInstanceCount: 12,
+    uniqueSynthesisRequestCount: 8,
+    mp3DurationMs: 60000,
+    syncDurationMs: 60000,
+    durationDeltaMs: 0,
+    // These should be filtered out
+    apiKey: "secret",
+    azureSubscriptionKey: "secret",
+    endpoint: "https://secret.com",
+    region: "eastus",
+    deploymentId: "gpt-4",
+    credentials: "secret",
+    token: "secret",
+    organization: "secret"
+  };
+
+  const sanitized = sanitizeDiagnostics(input);
+
+  // Verify allowed fields are present
+  assert.equal(Object.keys(sanitized).length, 8);
+  assert.equal(sanitized.generationMode, "real");
+  assert.equal(sanitized.speechMode, "azure");
+  assert.equal(sanitized.provider, "azure_speech_rest");
+  assert.equal(sanitized.playbackInstanceCount, 12);
+  assert.equal(sanitized.uniqueSynthesisRequestCount, 8);
+  assert.equal(sanitized.mp3DurationMs, 60000);
+  assert.equal(sanitized.syncDurationMs, 60000);
+  assert.equal(sanitized.durationDeltaMs, 0);
+
+  // Verify secrets are filtered out
+  assert.ok(!sanitized.apiKey);
+  assert.ok(!sanitized.azureSubscriptionKey);
+  assert.ok(!sanitized.endpoint);
+  assert.ok(!sanitized.region);
+  assert.ok(!sanitized.deploymentId);
+  assert.ok(!sanitized.credentials);
+  assert.ok(!sanitized.token);
+  assert.ok(!sanitized.organization);
+});
+
+test("library store: saved metadata includes requestId for traceability", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildTestPackage({ requestId: "req-trace-123" });
+  const result = await store.saveLessonPackage(pkg);
+
+  const metadataPath = path.join(tempDir, result.lessonId, "metadata.json");
+  const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
+
+  assert.equal(metadata.generationRequestId, "req-trace-123");
+  assert.equal(metadata.lessonId, result.lessonId);
+});
