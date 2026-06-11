@@ -1,14 +1,21 @@
-"use strict";
+﻿"use strict";
 
 (function () {
   const state = {
     mode: "m2",
     lesson: null,
     sync: null,
+    syncInstances: [],
+    transcriptSections: [],
+    transcriptTrailingLines: [],
     assetsReady: false,
     milestone1AssetsLoaded: false,
     enteredTopic: "",
     activeSegmentId: null,
+    audioReady: false,
+    audioMeta: null,
+    scriptMeta: null,
+    diagnostics: null,
     isGenerating: false,
     autoScrollEnabled: true,
     manualScrollSuspendedByUser: false,
@@ -74,6 +81,10 @@
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
     dom.playPauseBtn.addEventListener("click", function () {
+      if (!hasLoadedAudio()) {
+        return;
+      }
+
       if (dom.audio.paused) {
         dom.audio.play();
       } else {
@@ -82,11 +93,17 @@
     });
 
     dom.jumpBackBtn.addEventListener("click", function () {
+      if (!hasLoadedAudio()) {
+        return;
+      }
       dom.audio.currentTime = Math.max(0, dom.audio.currentTime - 5);
       syncNow();
     });
 
     dom.jumpForwardBtn.addEventListener("click", function () {
+      if (!hasLoadedAudio()) {
+        return;
+      }
       dom.audio.currentTime = Math.min(dom.audio.duration || 0, dom.audio.currentTime + 5);
       syncNow();
     });
@@ -119,12 +136,29 @@
     });
 
     dom.audio.addEventListener("loadedmetadata", function () {
-      if (!state.lesson || !state.sync || state.mode !== "m1") {
-        return;
-      }
-
+      state.audioReady = Number.isFinite(dom.audio.duration) && dom.audio.duration > 0;
       dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
-      validateAndFinalizeAssets();
+      if (state.mode === "m1" && state.lesson && state.sync) {
+        validateAndFinalizeAssets();
+      }
+      updateTranscriptButtonInteractivity();
+      syncNow();
+    });
+
+    dom.audio.addEventListener("error", function () {
+      state.audioReady = false;
+      updateTranscriptButtonInteractivity();
+      showErrors([
+        "Audio could not be loaded for this generated lesson.",
+        "Please generate again or switch to Milestone 1 sample mode to verify local playback."
+      ]);
+    });
+
+    dom.audio.addEventListener("ended", function () {
+      if (state.activeSegmentId !== null) {
+        state.activeSegmentId = null;
+        updateTranscriptHighlight();
+      }
     });
 
     const markManualScrollIntent = function () {
@@ -185,26 +219,26 @@
     }
 
     dom.sampleModeNote.textContent =
-      "Milestone 2 mode: generation uses same-origin POST /api/generate-lesson."
+      "Milestone 3 mode: generation uses same-origin POST /api/generate-lesson and includes audio artifacts."
       + " Use Milestone 1 mode for static regression only.";
     document.getElementById("topicHelp").textContent =
-      "Enter a Japanese, English, or Russian topic to generate a structured Japanese lesson.";
+      "Enter a Japanese, English, or Russian topic to generate a structured Japanese lesson with MP3 + sync.";
 
-    state.activeSegmentId = null;
+    resetLoadedLessonState();
+    state.assetsReady = true;
     dom.playerWrap.hidden = true;
     dom.audioNotice.hidden = false;
-    dom.audioNotice.textContent = "Audio generation will be added in Milestone 3.";
+    dom.audioNotice.textContent = "Generate a lesson to load audio and transcript sync.";
     dom.audioDownload.hidden = true;
-    dom.scriptDownload.hidden = false;
+    dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
-    dom.currentTime.textContent = "0:00";
-    dom.totalTime.textContent = "0:00";
-    dom.seekBar.value = "0";
     dom.generateBtn.disabled = false;
   }
 
   async function loadMockAssets() {
     try {
+      resetLoadedLessonState();
+
       const responses = await Promise.all([
         fetch("data/lesson.mock.json"),
         fetch("data/sync.mock.json")
@@ -216,15 +250,29 @@
 
       state.lesson = await responses[0].json();
       state.sync = await responses[1].json();
+      state.syncInstances = buildSyncInstancesForCurrentLesson();
+
+      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
+      state.transcriptSections = transcriptModel.sections;
+      state.transcriptTrailingLines = transcriptModel.trailingLines;
+
       state.milestone1AssetsLoaded = true;
 
       dom.lessonTitle.textContent = state.lesson.title;
       dom.lessonTopic.textContent = state.lesson.topic;
+      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
       dom.audio.src = state.lesson.audio.src;
+      dom.audioDownload.download = "lesson-sample.mp3";
       dom.audioDownload.href = state.lesson.audio.src;
+      dom.audioDownload.textContent = "Download MP3";
+      dom.scriptDownload.download = "lesson-script.txt";
       dom.scriptDownload.href = "assets/downloads/lesson-script.txt";
+      dom.scriptDownload.textContent = "Download script";
+      dom.playerWrap.hidden = false;
+      dom.audioNotice.hidden = true;
 
       renderTranscript();
+      updateTranscriptButtonInteractivity();
       dom.audio.load();
     } catch (error) {
       showErrors(["Failed to load local mock assets.", String(error.message || error)]);
@@ -258,19 +306,87 @@
     return output;
   }
 
+  function hasLoadedAudio() {
+    return Boolean(state.audioReady && Number.isFinite(dom.audio.duration) && dom.audio.duration > 0);
+  }
+
+  function buildSyncInstancesForCurrentLesson() {
+    if (state.sync && Array.isArray(state.sync.instances)) {
+      return state.sync.instances;
+    }
+
+    if (state.sync && Array.isArray(state.sync.segments)) {
+      return state.sync.segments.map(function (segment, index) {
+        return {
+          instanceId: "m1-" + index,
+          sourceSegmentId: segment.id,
+          playbackIndex: index,
+          startMs: segment.startMs,
+          speechEndMs: segment.endMs,
+          endMs: segment.endMs
+        };
+      });
+    }
+
+    return [];
+  }
+
+  function resetLoadedLessonState() {
+    dom.audio.pause();
+    dom.audio.removeAttribute("src");
+    dom.audio.load();
+
+    state.lesson = null;
+    state.sync = null;
+    state.syncInstances = [];
+    state.transcriptSections = [];
+    state.transcriptTrailingLines = [];
+    state.activeSegmentId = null;
+    state.audioReady = false;
+    state.audioMeta = null;
+    state.scriptMeta = null;
+    state.diagnostics = null;
+    state.manualScrollSuspendedByUser = false;
+    state.isProgrammaticScroll = false;
+    state.manualScrollIntent = false;
+
+    dom.currentTime.textContent = "0:00";
+    dom.totalTime.textContent = "0:00";
+    dom.seekBar.value = "0";
+    dom.transcriptList.innerHTML = "";
+    dom.autoScrollStatus.hidden = true;
+    dom.returnToCurrentBtn.hidden = true;
+    dom.audioDownload.hidden = true;
+    dom.scriptDownload.hidden = true;
+  }
+
+  function applyDownloadState() {
+    const hasAudioLink = state.audioMeta && typeof state.audioMeta.src === "string" && state.audioMeta.src.trim();
+    if (hasAudioLink) {
+      dom.audioDownload.hidden = false;
+      dom.audioDownload.href = state.audioMeta.src;
+      dom.audioDownload.download = state.audioMeta.downloadName || "lesson.mp3";
+      dom.audioDownload.textContent = "Download MP3";
+    } else {
+      dom.audioDownload.hidden = true;
+    }
+
+    const hasScriptLink = state.scriptMeta && typeof state.scriptMeta.src === "string" && state.scriptMeta.src.trim();
+    if (hasScriptLink) {
+      dom.scriptDownload.hidden = false;
+      dom.scriptDownload.href = state.scriptMeta.src;
+      dom.scriptDownload.download = state.scriptMeta.downloadName || "lesson.txt";
+      dom.scriptDownload.textContent = "Download script";
+    } else {
+      dom.scriptDownload.hidden = true;
+    }
+  }
+
   function renderTranscript() {
     dom.transcriptList.innerHTML = "";
 
-    const segmentById = new Map();
-    for (const segment of state.lesson.segments || []) {
-      segmentById.set(segment.id, segment);
-    }
-
-    const renderedIds = new Set();
-    const clickable = state.mode === "m1";
-
-    const appendSegmentItem = function (segment) {
-      if (!segment || renderedIds.has(segment.id)) {
+    const appendSegmentItem = function (line) {
+      if (!line || !line.sourceSegmentId) {
         return;
       }
 
@@ -280,56 +396,121 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "segment-button";
-      button.dataset.segmentId = segment.id;
-      button.textContent = segment.text;
-      button.setAttribute("aria-label", "Segment: " + segment.text);
-      button.disabled = !clickable;
+      button.dataset.segmentId = line.sourceSegmentId;
+      button.textContent = line.repeatMarker ? line.text + " (" + line.repeatMarker + ")" : line.text;
+      button.setAttribute("aria-label", "Segment: " + line.text);
+
       button.addEventListener("click", function () {
-        if (!clickable) {
-          return;
-        }
-        const syncItem = state.sync.segments.find(function (entry) {
-          return entry.id === segment.id;
-        });
-        if (!syncItem) {
+        if (!hasLoadedAudio()) {
           return;
         }
 
-        dom.audio.currentTime = syncItem.startMs / 1000;
+        const targetInstance = ShadowingSync.getFirstInstanceForSource(state.syncInstances, line.sourceSegmentId);
+        if (!targetInstance || !Number.isFinite(targetInstance.startMs)) {
+          return;
+        }
+
+        dom.audio.currentTime = targetInstance.startMs / 1000;
         syncNow();
       });
 
       item.appendChild(button);
       dom.transcriptList.appendChild(item);
-      renderedIds.add(segment.id);
     };
 
-    if (Array.isArray(state.lesson.sections)) {
-      for (const section of state.lesson.sections) {
-        const headingItem = document.createElement("li");
-        headingItem.className = "section-heading-item";
+    for (const section of state.transcriptSections) {
+      const headingItem = document.createElement("li");
+      headingItem.className = "section-heading-item";
 
-        const heading = document.createElement("h4");
-        heading.className = "section-heading";
-        heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
-        headingItem.appendChild(heading);
-        dom.transcriptList.appendChild(headingItem);
+      const heading = document.createElement("h4");
+      heading.className = "section-heading";
+      heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
+      headingItem.appendChild(heading);
+      dom.transcriptList.appendChild(headingItem);
 
-        if (Array.isArray(section.segments)) {
-          for (const segmentOrId of section.segments) {
-            if (typeof segmentOrId === "string") {
-              appendSegmentItem(segmentById.get(segmentOrId));
-            } else {
-              appendSegmentItem(segmentOrId);
-            }
-          }
-        }
+      for (const line of section.transcriptLines || []) {
+        appendSegmentItem(line);
       }
     }
 
-    for (const segment of state.lesson.segments || []) {
-      appendSegmentItem(segment);
+    for (const line of state.transcriptTrailingLines) {
+      appendSegmentItem(line);
     }
+
+    updateTranscriptButtonInteractivity();
+    updateTranscriptHighlight();
+  }
+
+  function updateTranscriptButtonInteractivity() {
+    const buttons = dom.transcriptList.querySelectorAll(".segment-button");
+    const clickable = hasLoadedAudio() && state.syncInstances.length > 0;
+    buttons.forEach(function (button) {
+      const sourceSegmentId = button.dataset.segmentId;
+      const hasMapping = Boolean(ShadowingSync.getFirstInstanceForSource(state.syncInstances, sourceSegmentId));
+      button.disabled = !(clickable && hasMapping);
+    });
+  }
+
+  function buildGeneratedScriptFallback(lessonModel) {
+    const exportLines = [];
+    exportLines.push("Title: " + (lessonModel.title || "Lesson"));
+    exportLines.push("Topic: " + (lessonModel.topic || ""));
+    exportLines.push("");
+
+    for (const section of lessonModel.sections || []) {
+      const label = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
+      exportLines.push("# " + label);
+      for (const segment of section.segments || []) {
+        if (typeof segment === "string") {
+          continue;
+        }
+        exportLines.push(segment.text || segment.textJapanese || segment.text_japanese || "");
+      }
+      exportLines.push("");
+    }
+
+    return {
+      src: "data:text/plain;charset=utf-8," + encodeURIComponent(exportLines.join("\n")),
+      downloadName: "generated-lesson-script.txt"
+    };
+  }
+
+  function mapApiLessonToUiLesson(lessonPayload) {
+    const renderModel = LessonViewModel.buildLessonRenderModel(lessonPayload, { generated: true });
+    return {
+      title: lessonPayload.title,
+      topic: lessonPayload.topic,
+      sections: renderModel.sections,
+      segments: flattenSections(renderModel.sections)
+    };
+  }
+
+  function showRepairStatus(validationMeta, diagnostics) {
+    const details = [];
+    if (validationMeta && validationMeta.repairApplied) {
+      details.push("Repair was applied once before finalizing this lesson.");
+    }
+    if (diagnostics && diagnostics.speechMode) {
+      details.push("Speech mode: " + diagnostics.speechMode + ".");
+    }
+
+    if (details.length === 0) {
+      dom.repairStatus.hidden = true;
+      dom.repairStatus.textContent = "";
+      return;
+    }
+
+    dom.repairStatus.hidden = false;
+    dom.repairStatus.textContent = details.join(" ");
+  }
+
+  function showPhase6MissingFieldsError(normalizedResponse) {
+    const fields = normalizedResponse.missingAudioFields.concat(normalizedResponse.missingSyncFields);
+    showErrors([
+      "Lesson script was generated, but required audio playback metadata is incomplete.",
+      "Missing fields: " + fields.join(", "),
+      "Try generating again."
+    ]);
   }
 
   async function onGenerateClicked() {
@@ -346,8 +527,9 @@
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
-    dom.progressText.textContent = "Generating and checking your lesson...";
+    dom.progressText.textContent = "Generating lesson and audio package. This can take longer than text-only generation.";
     dom.repairStatus.hidden = true;
+    clearErrors();
 
     if (state.mode === "m1") {
       dom.sampleModeNote.textContent =
@@ -356,8 +538,6 @@
 
       for (const stage of progressStages) {
         dom.progressText.textContent = stage;
-        // Simulate milestone-1 local generation progress without any backend.
-        // eslint-disable-next-line no-await-in-loop
         await new Promise(function (resolve) {
           setTimeout(resolve, 700);
         });
@@ -377,6 +557,8 @@
 
   async function generateMilestone2Lesson() {
     try {
+      resetLoadedLessonState();
+
       const response = await fetch("/api/generate-lesson", {
         method: "POST",
         headers: {
@@ -385,63 +567,78 @@
         body: JSON.stringify({ topic: state.enteredTopic })
       });
 
-      const payload = await response.json();
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        showErrors([
+          "Generation failed because the server returned an unreadable response.",
+          "Please retry."
+        ]);
+        return;
+      }
+
       if (!response.ok || payload.status !== "ok") {
         showErrors([
-          payload.userMessage || "Could not generate a valid lesson script. Your topic was preserved. Please retry.",
+          payload.userMessage || "Could not generate a valid lesson. Your topic was preserved. Please retry.",
           "Error codes: " + String((payload.errorCodes || []).join(", ") || "none")
         ]);
         return;
       }
 
-      const renderModel = LessonViewModel.buildLessonRenderModel(payload.lesson, { generated: true });
-      state.lesson = {
-        title: payload.lesson.title,
-        topic: payload.lesson.topic,
-        sections: renderModel.sections,
-        segments: flattenSections(renderModel.sections)
-      };
-      state.sync = { segments: [] };
+      const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
+      if (!normalizedResponse.lesson) {
+        showErrors(["Generation succeeded but lesson payload is missing."]);
+        return;
+      }
+
+      state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
+      state.sync = normalizedResponse.sync;
+      state.syncInstances = buildSyncInstancesForCurrentLesson();
+      state.audioMeta = normalizedResponse.audio;
+      state.scriptMeta = normalizedResponse.script;
+      state.diagnostics = normalizedResponse.diagnostics;
+
+      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
+      state.transcriptSections = transcriptModel.sections;
+      state.transcriptTrailingLines = transcriptModel.trailingLines;
 
       dom.lessonTitle.textContent = state.lesson.title;
       dom.lessonTopic.textContent = state.lesson.topic;
       dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
-      dom.playerWrap.hidden = true;
-      dom.audioNotice.hidden = false;
-      dom.audioNotice.textContent = renderModel.audioNotice;
-      dom.audioDownload.hidden = true;
+      dom.lessonView.hidden = false;
 
-      const exportLines = [];
-      exportLines.push(`Title: ${state.lesson.title}`);
-      exportLines.push(`Topic: ${state.lesson.topic}`);
-      exportLines.push("");
-
-      for (const section of state.lesson.sections || []) {
-        const label = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
-        exportLines.push(`# ${label}`);
-        for (const segment of section.segments || []) {
-          if (typeof segment === "string") {
-            continue;
-          }
-          exportLines.push(segment.text);
-        }
-        exportLines.push("");
-      }
-
-      dom.scriptDownload.href = "data:text/plain;charset=utf-8," + encodeURIComponent(exportLines.join("\n"));
-      dom.scriptDownload.download = "generated-lesson-script.txt";
-
-      if (payload.validationMeta && payload.validationMeta.repairApplied) {
-        dom.repairStatus.hidden = false;
-        dom.repairStatus.textContent = "Repair was applied once before finalizing this lesson.";
-      }
+      showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
 
       renderTranscript();
-      dom.lessonView.hidden = false;
-    } catch (error) {
+
+      if (!normalizedResponse.script || !normalizedResponse.script.src) {
+        state.scriptMeta = buildGeneratedScriptFallback(state.lesson);
+      }
+
+      applyDownloadState();
+
+      if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
+        dom.playerWrap.hidden = true;
+        dom.audioNotice.hidden = false;
+        dom.audioNotice.textContent = "Lesson text is available, but audio playback metadata was incomplete.";
+        if (state.syncInstances.length === 0) {
+          normalizedResponse.missingSyncFields.push("sync.instances (empty)");
+        }
+        showPhase6MissingFieldsError(normalizedResponse);
+        return;
+      }
+
+      dom.playerWrap.hidden = false;
+      dom.audioNotice.hidden = true;
+
+      state.audioReady = false;
+      dom.audio.src = normalizedResponse.audio.src;
+      dom.audio.load();
+    } catch (_error) {
       showErrors([
-        "Could not generate a valid lesson script. Your topic was preserved. Please retry.",
-        String(error.message || error)
+        "Could not generate a valid lesson. Your topic was preserved. Please retry.",
+        "Network or server error occurred while contacting /api/generate-lesson."
       ]);
     } finally {
       dom.progressPanel.hidden = true;
@@ -451,20 +648,25 @@
   }
 
   function syncNow() {
-    if (!state.sync || !Array.isArray(state.sync.segments) || state.sync.segments.length === 0) {
-      dom.currentTime.textContent = "0:00";
-      dom.seekBar.value = "0";
-      return;
-    }
-
-    const currentMs = dom.audio.currentTime * 1000;
-    const activeId = ShadowingSync.findActiveSegmentId(state.sync.segments, currentMs);
-
     dom.currentTime.textContent = ShadowingSync.formatTime(dom.audio.currentTime);
     if (Number.isFinite(dom.audio.duration) && dom.audio.duration > 0) {
       dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
       dom.seekBar.value = String((dom.audio.currentTime / dom.audio.duration) * 100);
+    } else {
+      dom.seekBar.value = "0";
     }
+
+    if (!hasLoadedAudio() || state.syncInstances.length === 0) {
+      if (state.activeSegmentId !== null) {
+        state.activeSegmentId = null;
+        updateTranscriptHighlight();
+      }
+      return;
+    }
+
+    const currentMs = dom.audio.currentTime * 1000;
+    const activeInstance = ShadowingSync.findActivePlaybackInstance(state.syncInstances, currentMs);
+    const activeId = activeInstance ? activeInstance.sourceSegmentId : null;
 
     if (activeId !== state.activeSegmentId) {
       state.activeSegmentId = activeId;
@@ -521,6 +723,10 @@
     }
 
     if (state.mode !== "m1") {
+      return;
+    }
+
+    if (!hasLoadedAudio()) {
       return;
     }
 

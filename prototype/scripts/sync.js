@@ -32,6 +32,78 @@
     return idx >= 0 ? segments[idx].id : null;
   }
 
+  function findTimelineIndexByStart(instances, currentMs) {
+    let left = 0;
+    let right = instances.length - 1;
+
+    while (left <= right) {
+      const mid = Math.floor((left + right) / 2);
+      const instance = instances[mid];
+
+      if (currentMs < instance.startMs) {
+        right = mid - 1;
+      } else if (currentMs >= instance.endMs) {
+        left = mid + 1;
+      } else {
+        return mid;
+      }
+    }
+
+    return -1;
+  }
+
+  function findActivePlaybackInstance(syncInstances, currentMs) {
+    if (!Array.isArray(syncInstances) || syncInstances.length === 0) {
+      return null;
+    }
+
+    const idx = findTimelineIndexByStart(syncInstances, currentMs);
+    if (idx < 0) {
+      return null;
+    }
+
+    const instance = syncInstances[idx];
+    if (!Number.isFinite(instance.speechEndMs)) {
+      return null;
+    }
+
+    return currentMs < instance.speechEndMs ? instance : null;
+  }
+
+  function getFirstInstanceForSource(syncInstances, sourceSegmentId) {
+    const normalizedSource = String(sourceSegmentId || "").trim();
+    if (!normalizedSource || !Array.isArray(syncInstances)) {
+      return null;
+    }
+
+    for (const instance of syncInstances) {
+      if (String((instance && instance.sourceSegmentId) || "").trim() === normalizedSource) {
+        return instance;
+      }
+    }
+
+    return null;
+  }
+
+  function mapInstanceToTranscriptLine(instance, transcriptLines) {
+    if (!instance || !Array.isArray(transcriptLines)) {
+      return null;
+    }
+
+    const sourceId = String(instance.sourceSegmentId || "").trim();
+    if (!sourceId) {
+      return null;
+    }
+
+    for (const line of transcriptLines) {
+      if (String((line && line.sourceSegmentId) || "").trim() === sourceId) {
+        return line;
+      }
+    }
+
+    return null;
+  }
+
   function validateSyncData(lesson, sync, audioDurationSec) {
     const errors = [];
 
@@ -140,6 +212,9 @@
   const api = {
     findActiveSegmentIndex: findActiveSegmentIndex,
     findActiveSegmentId: findActiveSegmentId,
+    findActivePlaybackInstance: findActivePlaybackInstance,
+    getFirstInstanceForSource: getFirstInstanceForSource,
+    mapInstanceToTranscriptLine: mapInstanceToTranscriptLine,
     validateSyncData: validateSyncData,
     formatTime: formatTime,
     MAX_TRAILING_SILENCE_MS: MAX_TRAILING_SILENCE_MS

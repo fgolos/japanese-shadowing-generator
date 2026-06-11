@@ -1,0 +1,49 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  findActivePlaybackInstance,
+  getFirstInstanceForSource,
+  mapInstanceToTranscriptLine
+} = require("../scripts/sync.js");
+
+const instances = [
+  { instanceId: "i1", sourceSegmentId: "s1", startMs: 0, speechEndMs: 1000, endMs: 1300 },
+  { instanceId: "i2", sourceSegmentId: "s1", startMs: 1300, speechEndMs: 2200, endMs: 2500 },
+  { instanceId: "i3", sourceSegmentId: "s2", startMs: 2500, speechEndMs: 3400, endMs: 3400 }
+];
+
+test("active during speech interval and inactive during pause interval", () => {
+  assert.equal(findActivePlaybackInstance(instances, 0).instanceId, "i1");
+  assert.equal(findActivePlaybackInstance(instances, 999).instanceId, "i1");
+  assert.equal(findActivePlaybackInstance(instances, 1000), null);
+  assert.equal(findActivePlaybackInstance(instances, 1299), null);
+});
+
+test("boundary conditions are deterministic", () => {
+  assert.equal(findActivePlaybackInstance(instances, 1300).instanceId, "i2");
+  assert.equal(findActivePlaybackInstance(instances, 2200), null);
+  assert.equal(findActivePlaybackInstance(instances, 2500).instanceId, "i3");
+  assert.equal(findActivePlaybackInstance(instances, 3400), null);
+});
+
+test("repeated instances map to same source segment", () => {
+  assert.equal(findActivePlaybackInstance(instances, 1500).sourceSegmentId, "s1");
+  assert.equal(findActivePlaybackInstance(instances, 500).sourceSegmentId, "s1");
+});
+
+test("getFirstInstanceForSource returns first occurrence", () => {
+  const first = getFirstInstanceForSource(instances, "s1");
+  assert.equal(first.instanceId, "i1");
+  assert.equal(getFirstInstanceForSource(instances, "missing"), null);
+});
+
+test("mapInstanceToTranscriptLine finds matching line by source id", () => {
+  const transcriptLines = [
+    { sourceSegmentId: "s1", text: "A" },
+    { sourceSegmentId: "s2", text: "B" }
+  ];
+
+  const mapped = mapInstanceToTranscriptLine(instances[2], transcriptLines);
+  assert.equal(mapped.text, "B");
+  assert.equal(mapInstanceToTranscriptLine({ sourceSegmentId: "missing" }, transcriptLines), null);
+});

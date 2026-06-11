@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Japanese Shadowing Generator - Milestone 2</title>
+  <title>Japanese Shadowing Generator - Milestone 3</title>
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
   <main class="page">
     <header class="page-header">
       <h1>Japanese Shadowing Generator</h1>
-      <p class="subtitle">Milestone 2 structured generation prototype</p>
+      <p class="subtitle">Milestone 3 playable generation prototype</p>
       <p id="sampleModeNote" class="sample-note">Sample mode: any topic returns the same static lesson.</p>
     </header>
 
@@ -18,7 +18,7 @@
       <h2 id="generateHeading">Generate lesson</h2>
       <label for="modeSelect" class="label">Mode</label>
       <select id="modeSelect" class="select" aria-describedby="modeHelp">
-        <option value="m2" selected>Milestone 2 generation (API)</option>
+        <option value="m2" selected>Milestone 3 generation (API + audio)</option>
         <option value="m1">Milestone 1 static regression</option>
       </select>
       <p id="modeHelp" class="help-text">Use Milestone 1 mode only for static regression checks.</p>
@@ -29,8 +29,8 @@
     </section>
 
     <section id="errorPanel" class="card error" hidden aria-live="assertive">
-      <h2>Local data validation failed</h2>
-      <p>Fix the local mock files and reload the page.</p>
+      <h2>Generation issue</h2>
+      <p>Please review the details below and retry.</p>
       <ul id="errorList"></ul>
     </section>
 
@@ -83,8 +83,8 @@
       </div>
 
       <div class="download-row">
-        <a id="audioDownload" class="button" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3">Download audio (MP3)</a>
-        <a id="scriptDownload" class="button" href="assets/downloads/lesson-script.txt" download="lesson-script.txt">Download script (TXT)</a>
+        <a id="audioDownload" class="button" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3">Download MP3</a>
+        <a id="scriptDownload" class="button" href="assets/downloads/lesson-script.txt" download="lesson-script.txt">Download script</a>
       </div>
     </section>
   </main>
