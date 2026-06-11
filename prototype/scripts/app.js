@@ -176,7 +176,8 @@
     });
 
     dom.transcriptPanel.addEventListener("scroll", function () {
-      if (!state.manualScrollIntent || state.isProgrammaticScroll) {
+      // Show pause message for any non-programmatic scroll (user manual scrolling)
+      if (state.isProgrammaticScroll) {
         return;
       }
 
