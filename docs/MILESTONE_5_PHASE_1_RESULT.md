@@ -24,6 +24,18 @@ Milestone 5 Phase 1 (Azure real-use readiness documentation/checklist) is comple
 - Automated tests run: npm.cmd test
 - Result: pass
 
+## Manual Smoke Completion
+
+Manual smoke testing for Phase 1 real-use readiness was completed on 2026-06-11.
+
+Passed runtime mode combinations:
+
+1. mock/mock
+2. real/mock
+3. real/azure
+
+Transcript section numbering was fixed and then manually verified in the UI during the same smoke run, including section-adjacent headings and continuous ordered numbering across sections.
+
 ## Code Change Confirmation
 
 - No server or frontend code changed.
