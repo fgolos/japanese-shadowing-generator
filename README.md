@@ -91,4 +91,5 @@ Artifacts are stored in local ephemeral storage (`runtime/artifacts` by default)
 - Run generation/backend tests: `npm run test:m2`
 - Run full suite: `npm test`
 
-For milestone-level implementation details and checklists, see `docs/` (especially Milestone 3 phase result/checklist files).
+For milestone-level implementation details and checklists, see `docs/`.
+For the final Milestone 3 wrap-up, see `docs/MILESTONE_3_RESULT.md` and `docs/MILESTONE_3_MANUAL_TEST_CHECKLIST.md`.

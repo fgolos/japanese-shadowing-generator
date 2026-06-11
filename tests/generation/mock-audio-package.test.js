@@ -457,6 +457,9 @@ test("azure failure prevents partial package success", async () => {
 });
 
 test("azure mode requires explicit voice and does not fallback silently", async () => {
+  const prevVoice = process.env.AZURE_SPEECH_VOICE;
+  delete process.env.AZURE_SPEECH_VOICE;
+
   let fetchCalls = 0;
   const fetchImpl = async () => {
     fetchCalls += 1;
@@ -468,22 +471,30 @@ test("azure mode requires explicit voice and does not fallback silently", async 
     };
   };
 
-  await assert.rejects(
-    () => generateMockAudioLessonPackage(makeLesson(), {
-      speechMode: "azure",
-      speechConfig: {
-        key: "test-key",
-        region: "japaneast",
-        locale: "ja-JP",
-        outputFormat: "riff-24khz-16bit-mono-pcm",
-        requestTimeoutMs: 1000,
-        retryAttempts: 1,
-        maxConcurrency: 1
-      },
-      fetchImpl
-    }),
-    (error) => error && error.code === "SPEECH_CONFIG_MISSING"
-  );
+  try {
+    await assert.rejects(
+      () => generateMockAudioLessonPackage(makeLesson(), {
+        speechMode: "azure",
+        speechConfig: {
+          key: "test-key",
+          region: "japaneast",
+          locale: "ja-JP",
+          outputFormat: "riff-24khz-16bit-mono-pcm",
+          requestTimeoutMs: 1000,
+          retryAttempts: 1,
+          maxConcurrency: 1
+        },
+        fetchImpl
+      }),
+      (error) => error && error.code === "SPEECH_CONFIG_MISSING"
+    );
 
-  assert.equal(fetchCalls, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    if (typeof prevVoice === "undefined") {
+      delete process.env.AZURE_SPEECH_VOICE;
+    } else {
+      process.env.AZURE_SPEECH_VOICE = prevVoice;
+    }
+  }
 });
