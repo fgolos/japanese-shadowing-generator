@@ -53,7 +53,7 @@ http://localhost:3000
 Generation mode:
 
 - `GENERATION_MODE=mock`: deterministic/sample lesson generation for local development and tests.
-- Azure lesson generation profile: `GENERATION_MODE=real` with `MODEL_PROVIDER=azure_openai`.
+- Azure lesson generation: `GENERATION_MODE=real` with `MODEL_PROVIDER=azure_openai`.
 	- Note: some older notes may call this `GENERATION_MODE=azure`; in this repo the active value is `real`.
 
 Speech mode:
