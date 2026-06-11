@@ -64,6 +64,23 @@ test("service accepts valid settings and echoes normalized values", async () => 
   });
 });
 
+test("service supports 7-minute target duration in mock mode", async () => {
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
+  const res = await service.generateLesson({
+    topic: "週末",
+    settings: {
+      targetDurationSec: 420
+    }
+  });
+
+  assert.equal(res.status, "ok");
+  assert.equal(res.validationMeta.settings.targetDurationSec, 420);
+  assert.equal(res.validationMeta.durationBand, "valid");
+  assert.ok(typeof res.validationMeta.calculatedEstimatedDurationSec === "number");
+  assert.ok(res.validationMeta.calculatedEstimatedDurationSec >= 380);
+  assert.ok(res.validationMeta.calculatedEstimatedDurationSec <= 470);
+});
+
 test("service accepts partial settings and defaults missing values", async () => {
   const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
   const res = await service.generateLesson({
