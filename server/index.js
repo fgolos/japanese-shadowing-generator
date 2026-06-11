@@ -13,6 +13,7 @@ const {
   createArtifactStore,
   DEFAULT_SCRIPT_FALLBACK_NAME
 } = require("./generation/artifactStore");
+const { createLibraryStore } = require("./generation/libraryStore");
 const { ERROR_CODES } = require("./generation/constants");
 
 const MIME_BY_EXT = {
@@ -40,6 +41,9 @@ function createAppServer(options) {
   const service = (options && options.service) || createGenerateLessonService(process.env);
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: process.env,
+    repoRoot: path.join(__dirname, "..")
+  });
+  const libraryStore = (options && options.libraryStore) || createLibraryStore({
     repoRoot: path.join(__dirname, "..")
   });
   const generateAudioPackage = (options && options.generateAudioPackage) || generateMockAudioLessonPackage;
@@ -190,6 +194,27 @@ function createAppServer(options) {
               durationDeltaMs: packageResult.diagnostics.durationDeltaMs
             }
           };
+
+          // Attempt to save the lesson to the library (best-effort, awaited)
+          try {
+            await libraryStore.saveLessonPackage({
+              lesson: result.lesson,
+              sync: packageResult.sync,
+              scriptText: String(packageResult.script.txtBuffer || ""),
+              audioBuffer: packageResult.audio.mp3Buffer,
+              settings: (result.validationMeta && result.validationMeta.settings) || {},
+              diagnostics: payload.diagnostics,
+              validationMeta: result.validationMeta,
+              requestId: result.requestId
+            });
+          } catch (error) {
+            // Log library save failure without exposing secrets
+            logInfo({
+              event: "library_save_failed",
+              requestId: result.requestId,
+              errorCode: (error && error.code) || "UNKNOWN_ERROR"
+            });
+          }
 
           logInfo({
             event: "generate_lesson",

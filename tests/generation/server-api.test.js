@@ -27,6 +27,16 @@ function httpRequest(port, method, route, body, headers) {
   });
 }
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 test("server rejects malformed JSON request body", async () => {
   const server = createAppServer();
   await new Promise((resolve) => server.listen(0, resolve));
@@ -335,6 +345,557 @@ test("server rejects invalid explicit generation settings", async () => {
     assert.equal(parsed.status, "error");
     assert.equal(parsed.retryable, false);
     assert.ok(parsed.errorCodes.includes("INVALID_GENERATION_SETTINGS"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server auto-saves successful generation to library", async () => {
+  const savedPackages = [];
+
+  const mockLibraryStore = {
+    saveLessonPackage: async (pkg) => {
+      savedPackages.push(pkg);
+      return { lessonId: "test-lesson-id", savedAt: new Date().toISOString() };
+    }
+  };
+
+  const server = createAppServer({
+    libraryStore: mockLibraryStore,
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(savedPackages.length, 1, "Library save should be called once");
+
+    const saved = savedPackages[0];
+    assert.ok(saved.lesson, "Package must include lesson");
+    assert.ok(saved.sync, "Package must include sync");
+    assert.equal(saved.scriptText, "script text", "Package must include script text");
+    assert.ok(Buffer.isBuffer(saved.audioBuffer), "Package must include audio buffer");
+    assert.equal(saved.audioBuffer.length, 3, "Audio buffer should be 3 bytes");
+    assert.ok(saved.settings, "Package must include settings");
+    assert.ok(saved.diagnostics, "Package must include diagnostics");
+    assert.ok(saved.validationMeta, "Package must include validationMeta");
+    assert.equal(saved.requestId, "test-request-id", "Package must include requestId");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server generates backwards-compatible response with auto-save", async () => {
+  const server = createAppServer({
+    libraryStore: {
+      saveLessonPackage: async () => {
+        return { lessonId: "test-lesson-id", savedAt: new Date().toISOString() };
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+
+    // Verify response structure is backwards-compatible
+    assert.equal(parsed.status, "ok");
+    assert.ok(parsed.requestId);
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.audio);
+    assert.ok(parsed.audio.src);
+    assert.ok(parsed.audio.durationMs);
+    assert.ok(parsed.script);
+    assert.ok(parsed.script.src);
+    assert.ok(parsed.sync);
+    assert.ok(parsed.diagnostics);
+    assert.ok(parsed.validationMeta);
+
+    // Diagnostics should include the standard fields (sanitized)
+    assert.equal(parsed.diagnostics.generationMode, "mock");
+    assert.equal(parsed.diagnostics.speechMode, "mock");
+    assert.ok(!parsed.diagnostics.apiKey, "API keys should not be in response");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server generation succeeds even if library save fails", async () => {
+  const server = createAppServer({
+    libraryStore: {
+      saveLessonPackage: async () => {
+        throw new Error("Intentional library save failure for testing");
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    // Generation should still succeed even if library save fails
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.audio);
+    assert.ok(parsed.script);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("library save receives sanitized diagnostics from response", async () => {
+  const savedPackages = [];
+
+  const mockLibraryStore = {
+    saveLessonPackage: async (pkg) => {
+      savedPackages.push(pkg);
+      return { lessonId: "test-lesson-id", savedAt: new Date().toISOString() };
+    }
+  };
+
+  const server = createAppServer({
+    libraryStore: mockLibraryStore,
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(savedPackages.length, 1);
+
+    const saved = savedPackages[0];
+    // Verify only safe diagnostics fields are in the package
+    assert.equal(saved.diagnostics.generationMode, "mock");
+    assert.equal(saved.diagnostics.speechMode, "mock");
+    assert.equal(saved.diagnostics.provider, "mock");
+    assert.ok(Number.isFinite(saved.diagnostics.playbackInstanceCount));
+    assert.ok(Number.isFinite(saved.diagnostics.uniqueSynthesisRequestCount));
+    assert.ok(Number.isFinite(saved.diagnostics.mp3DurationMs));
+    assert.ok(Number.isFinite(saved.diagnostics.syncDurationMs));
+    assert.ok(Number.isFinite(saved.diagnostics.durationDeltaMs));
+
+    // Response diagnostics should NOT include secret-like fields
+    assert.ok(!saved.diagnostics.apiKey);
+    assert.ok(!saved.diagnostics.azureSubscriptionKey);
+    assert.ok(!saved.diagnostics.endpoint);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server waits for library save resolution before sending success response", async () => {
+  const saveStarted = createDeferred();
+  const saveDeferred = createDeferred();
+
+  const server = createAppServer({
+    libraryStore: {
+      saveLessonPackage: async () => {
+        saveStarted.resolve();
+        return saveDeferred.promise;
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    let completed = false;
+    const pendingResponse = httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    ).then((res) => {
+      completed = true;
+      return res;
+    });
+
+    await saveStarted.promise;
+    await Promise.resolve();
+    assert.equal(completed, false, "response should wait for awaited library save");
+
+    saveDeferred.resolve({ lessonId: "test-lesson-id", savedAt: new Date().toISOString() });
+    const res = await pendingResponse;
+    assert.equal(res.statusCode, 200);
+
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.audio);
+    assert.ok(parsed.script);
+    assert.ok(parsed.sync);
+    assert.ok(parsed.diagnostics);
+    assert.ok(parsed.validationMeta);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server waits for library save rejection and still returns success", async () => {
+  const saveStarted = createDeferred();
+  const saveDeferred = createDeferred();
+
+  const server = createAppServer({
+    libraryStore: {
+      saveLessonPackage: async () => {
+        saveStarted.resolve();
+        return saveDeferred.promise;
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    let completed = false;
+    const pendingResponse = httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "test topic" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    ).then((res) => {
+      completed = true;
+      return res;
+    });
+
+    await saveStarted.promise;
+    await Promise.resolve();
+    assert.equal(completed, false, "response should wait until save reject is observed");
+
+    const error = new Error("Intentional deferred save failure");
+    error.code = "LIBRARY_LESSON_SAVE_FAILED";
+    saveDeferred.reject(error);
+
+    const res = await pendingResponse;
+    assert.equal(res.statusCode, 200);
+
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.audio);
+    assert.ok(parsed.script);
+    assert.ok(parsed.sync);
+    assert.ok(parsed.diagnostics);
+    assert.ok(parsed.validationMeta);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
