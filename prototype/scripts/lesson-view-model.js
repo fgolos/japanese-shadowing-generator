@@ -207,6 +207,101 @@
     };
   }
 
+  function normalizeFiniteNumber(value) {
+    if (!Number.isFinite(value)) {
+      return null;
+    }
+    return value;
+  }
+
+  function normalizeNonEmptyString(value) {
+    if (typeof value !== "string") {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  function normalizeStringArray(value) {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value
+      .map((item) => normalizeNonEmptyString(item))
+      .filter(Boolean);
+  }
+
+  function summarizeExperimentalDiagnostics(experimentalDiagnostics) {
+    if (!experimentalDiagnostics || typeof experimentalDiagnostics !== "object") {
+      return null;
+    }
+
+    const kind = normalizeNonEmptyString(experimentalDiagnostics.kind) || "diagnostics";
+    const warnings = Array.isArray(experimentalDiagnostics.warningCodes)
+      ? experimentalDiagnostics.warningCodes.length
+      : 0;
+
+    return `${kind} (${warnings} warning code${warnings === 1 ? "" : "s"})`;
+  }
+
+  function buildDeveloperReviewModel(normalizedResponse) {
+    const response = normalizedResponse && typeof normalizedResponse === "object" ? normalizedResponse : {};
+    const validationMeta = response.validationMeta && typeof response.validationMeta === "object"
+      ? response.validationMeta
+      : {};
+    const diagnostics = response.diagnostics && typeof response.diagnostics === "object"
+      ? response.diagnostics
+      : {};
+    const durationReview = validationMeta.durationReview && typeof validationMeta.durationReview === "object"
+      ? validationMeta.durationReview
+      : {};
+
+    const audio = response.audio && typeof response.audio === "object" ? response.audio : {};
+    const script = response.script && typeof response.script === "object" ? response.script : {};
+    const sync = response.sync && typeof response.sync === "object" ? response.sync : {};
+
+    const diagnosticsAudioDurationMs = normalizeFiniteNumber(diagnostics.mp3DurationMs);
+    const audioDurationMs = normalizeFiniteNumber(audio.durationMs);
+    const diagnosticsSyncDurationMs = normalizeFiniteNumber(diagnostics.syncDurationMs);
+    const syncDurationMs = normalizeFiniteNumber(sync.durationMs);
+
+    return {
+      requestId: normalizeNonEmptyString(response.requestId),
+      generationMode: normalizeNonEmptyString(diagnostics.generationMode),
+      speechMode: normalizeNonEmptyString(diagnostics.speechMode),
+      speechProvider: normalizeNonEmptyString(diagnostics.provider),
+      requestedTopic: normalizeNonEmptyString(validationMeta.requestedTopic),
+      settings: validationMeta.settings && typeof validationMeta.settings === "object" ? validationMeta.settings : null,
+      repairApplied: typeof validationMeta.repairApplied === "boolean" ? validationMeta.repairApplied : null,
+      calculatedEstimatedDurationSec: normalizeFiniteNumber(validationMeta.calculatedEstimatedDurationSec),
+      durationBand: normalizeNonEmptyString(validationMeta.durationBand),
+      warningCodes: normalizeStringArray(validationMeta.warningCodes),
+      errorCodes: normalizeStringArray(validationMeta.errorCodes),
+      experimentalDiagnosticsSummary: summarizeExperimentalDiagnostics(validationMeta.experimentalDiagnostics),
+      durationReview: {
+        targetDurationSec: normalizeFiniteNumber(durationReview.targetDurationSec),
+        targetMinSec: normalizeFiniteNumber(durationReview.targetMinSec),
+        targetMaxSec: normalizeFiniteNumber(durationReview.targetMaxSec),
+        estimatedDurationSec: normalizeFiniteNumber(durationReview.estimatedDurationSec),
+        actualAudioDurationSec: normalizeFiniteNumber(durationReview.actualAudioDurationSec),
+        syncDurationSec: normalizeFiniteNumber(durationReview.syncDurationSec),
+        actualDeltaSec: normalizeFiniteNumber(durationReview.actualDeltaSec),
+        actualBand: normalizeNonEmptyString(durationReview.actualBand)
+      },
+      playbackInstanceCount: normalizeFiniteNumber(diagnostics.playbackInstanceCount),
+      uniqueSynthesisRequestCount: normalizeFiniteNumber(diagnostics.uniqueSynthesisRequestCount),
+      audioDurationMs: diagnosticsAudioDurationMs !== null ? diagnosticsAudioDurationMs : audioDurationMs,
+      syncDurationMs: diagnosticsSyncDurationMs !== null ? diagnosticsSyncDurationMs : syncDurationMs,
+      audioSyncDurationDeltaMs: normalizeFiniteNumber(diagnostics.durationDeltaMs),
+      artifacts: {
+        audioSrc: normalizeNonEmptyString(audio.src),
+        audioByteLength: normalizeFiniteNumber(audio.byteLength),
+        scriptSrc: normalizeNonEmptyString(script.src),
+        scriptByteLength: normalizeFiniteNumber(script.byteLength)
+      }
+    };
+  }
+
   function buildLessonRenderModel(lesson, options) {
     const generated = Boolean(options && options.generated);
     return {
@@ -225,6 +320,7 @@
     buildLessonRenderModel,
     buildTranscriptRenderModel,
     normalizeGeneratedResponse,
+    buildDeveloperReviewModel,
     SECTION_LABELS
   };
 

@@ -193,6 +193,38 @@ body {
   background: #fcfdff;
 }
 
+.developer-review {
+  margin-top: 0.95rem;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 0.55rem 0.65rem;
+  background: #fbfdff;
+}
+
+.developer-review > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.developer-review-grid {
+  margin: 0.75rem 0 0;
+  display: grid;
+  grid-template-columns: minmax(170px, 230px) 1fr;
+  gap: 0.38rem 0.8rem;
+}
+
+.developer-review-grid dt {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.developer-review-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .transcript-list {
   list-style: decimal;
   padding-left: 1.4rem;
@@ -254,5 +286,10 @@ body {
 
   .transcript-panel {
     max-height: 45vh;
+  }
+
+  .developer-review-grid {
+    grid-template-columns: 1fr;
+    gap: 0.22rem;
   }
 }

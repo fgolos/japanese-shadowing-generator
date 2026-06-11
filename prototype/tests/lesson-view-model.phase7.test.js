@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   buildTranscriptRenderModel,
-  normalizeGeneratedResponse
+  normalizeGeneratedResponse,
+  buildDeveloperReviewModel
 } = require("../scripts/lesson-view-model.js");
 
 function buildLessonFixture() {
@@ -80,6 +81,21 @@ test("normalizeGeneratedResponse keeps lesson/audio/script/sync and diagnostics"
     lesson: { title: "t", topic: "x", sections: [], segments: [] },
     validationMeta: {
       repairApplied: false,
+      requestedTopic: "週末",
+      calculatedEstimatedDurationSec: 292,
+      durationBand: "valid",
+      warningCodes: ["DURATION_WARNING"],
+      errorCodes: [],
+      durationReview: {
+        targetDurationSec: 300,
+        targetMinSec: 270,
+        targetMaxSec: 330,
+        estimatedDurationSec: 292,
+        actualAudioDurationSec: 305,
+        syncDurationSec: 304,
+        actualDeltaSec: 5,
+        actualBand: "valid"
+      },
       settings: {
         targetDurationSec: 300,
         learnerLevel: "genki_16",
@@ -91,7 +107,16 @@ test("normalizeGeneratedResponse keeps lesson/audio/script/sync and diagnostics"
     audio: { src: "/artifacts/req-12345678/lesson.mp3", downloadName: "lesson.mp3" },
     script: { src: "/artifacts/req-12345678/lesson.txt", downloadName: "lesson.txt" },
     sync: { sampleRate: 24000, durationMs: 1200, instances: [{ sourceSegmentId: "s1" }] },
-    diagnostics: { speechMode: "mock" }
+    diagnostics: {
+      generationMode: "mock",
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 42,
+      uniqueSynthesisRequestCount: 20,
+      mp3DurationMs: 305000,
+      syncDurationMs: 304000,
+      durationDeltaMs: 1000
+    }
   };
 
   const normalized = normalizeGeneratedResponse(payload);
@@ -102,7 +127,78 @@ test("normalizeGeneratedResponse keeps lesson/audio/script/sync and diagnostics"
   assert.equal(normalized.syncInstances.length, 1);
   assert.equal(normalized.diagnostics.speechMode, "mock");
   assert.equal(normalized.validationMeta.settings.targetDurationSec, 300);
+  assert.equal(normalized.validationMeta.durationReview.actualBand, "valid");
+  assert.equal(normalized.diagnostics.playbackInstanceCount, 42);
   assert.equal(normalized.hasRequiredAudioAndSync, true);
+});
+
+test("buildDeveloperReviewModel tolerates missing optional fields", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-1",
+    validationMeta: {},
+    diagnostics: {},
+    audio: {},
+    script: {},
+    sync: {}
+  });
+
+  assert.equal(review.requestId, "req-1");
+  assert.equal(review.generationMode, null);
+  assert.equal(review.requestedTopic, null);
+  assert.equal(review.durationReview.actualBand, null);
+  assert.equal(review.audioDurationMs, null);
+  assert.equal(review.syncDurationMs, null);
+  assert.deepEqual(review.warningCodes, []);
+  assert.deepEqual(review.errorCodes, []);
+  assert.equal(review.artifacts.audioSrc, null);
+  assert.equal(review.artifacts.scriptSrc, null);
+});
+
+test("buildDeveloperReviewModel includes key duration review fields", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-2",
+    validationMeta: {
+      requestedTopic: "週末",
+      settings: { targetDurationSec: 300 },
+      repairApplied: true,
+      calculatedEstimatedDurationSec: 292,
+      durationBand: "valid",
+      warningCodes: ["DURATION_WARNING"],
+      durationReview: {
+        targetDurationSec: 300,
+        targetMinSec: 270,
+        targetMaxSec: 330,
+        estimatedDurationSec: 292,
+        actualAudioDurationSec: 305,
+        syncDurationSec: 304,
+        actualDeltaSec: 5,
+        actualBand: "valid"
+      }
+    },
+    diagnostics: {
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 40,
+      uniqueSynthesisRequestCount: 18,
+      mp3DurationMs: 305000,
+      syncDurationMs: 304000,
+      durationDeltaMs: 1000
+    },
+    audio: { src: "/artifacts/req-2/lesson.mp3", byteLength: 1234 },
+    script: { src: "/artifacts/req-2/lesson.txt", byteLength: 4321 },
+    sync: { durationMs: 304000 }
+  });
+
+  assert.equal(review.durationReview.targetDurationSec, 300);
+  assert.equal(review.durationReview.targetMinSec, 270);
+  assert.equal(review.durationReview.targetMaxSec, 330);
+  assert.equal(review.durationReview.actualAudioDurationSec, 305);
+  assert.equal(review.durationReview.actualBand, "valid");
+  assert.equal(review.playbackInstanceCount, 40);
+  assert.equal(review.uniqueSynthesisRequestCount, 18);
+  assert.equal(review.audioDurationMs, 305000);
+  assert.equal(review.syncDurationMs, 304000);
+  assert.equal(review.audioSyncDurationDeltaMs, 1000);
 });
 
 test("normalizeGeneratedResponse flags missing audio/sync fields", () => {

@@ -147,9 +147,13 @@
     returnToCurrentBtn: document.getElementById("returnToCurrentBtn"),
     audioDownload: document.getElementById("audioDownload"),
     scriptDownload: document.getElementById("scriptDownload"),
+    developerReviewPanel: document.getElementById("developerReviewPanel"),
+    developerReviewGrid: document.getElementById("developerReviewGrid"),
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList")
   };
+
+  const REVIEW_PLACEHOLDER = "—";
 
   async function initialize() {
     bindEvents();
@@ -301,6 +305,7 @@
       dom.audioNotice.hidden = true;
       dom.audioDownload.hidden = false;
       dom.scriptDownload.hidden = false;
+      hideDeveloperReviewPanel();
 
       if (!state.milestone1AssetsLoaded) {
         await loadMockAssets();
@@ -324,7 +329,120 @@
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
+    hideDeveloperReviewPanel();
     dom.generateBtn.disabled = false;
+  }
+
+  function formatReviewValue(value, options) {
+    const cfg = options || {};
+
+    if (Array.isArray(value)) {
+      return value.length > 0 ? value.join(", ") : REVIEW_PLACEHOLDER;
+    }
+
+    if (typeof value === "boolean") {
+      return value ? "true" : "false";
+    }
+
+    if (Number.isFinite(value)) {
+      return cfg.unit ? `${value} ${cfg.unit}` : String(value);
+    }
+
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      return trimmed || REVIEW_PLACEHOLDER;
+    }
+
+    if (!value || typeof value !== "object") {
+      return REVIEW_PLACEHOLDER;
+    }
+
+    try {
+      return JSON.stringify(value);
+    } catch (_error) {
+      return REVIEW_PLACEHOLDER;
+    }
+  }
+
+  function buildSettingsSummary(settings) {
+    if (!settings || typeof settings !== "object") {
+      return REVIEW_PLACEHOLDER;
+    }
+
+    const keys = ["targetDurationSec", "learnerLevel", "lessonFocus", "repetitionIntensity", "pauseStyle"];
+    const pairs = keys
+      .filter((key) => Object.prototype.hasOwnProperty.call(settings, key))
+      .map((key) => `${key}=${String(settings[key])}`);
+
+    return pairs.length > 0 ? pairs.join(", ") : REVIEW_PLACEHOLDER;
+  }
+
+  function appendReviewRow(label, value, options) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+
+    const definition = document.createElement("dd");
+    definition.textContent = formatReviewValue(value, options);
+
+    dom.developerReviewGrid.appendChild(term);
+    dom.developerReviewGrid.appendChild(definition);
+  }
+
+  function hideDeveloperReviewPanel() {
+    if (!dom.developerReviewPanel || !dom.developerReviewGrid) {
+      return;
+    }
+
+    dom.developerReviewPanel.hidden = true;
+    dom.developerReviewPanel.open = false;
+    dom.developerReviewGrid.innerHTML = "";
+  }
+
+  function renderDeveloperReviewPanel(normalizedResponse) {
+    if (!dom.developerReviewPanel || !dom.developerReviewGrid) {
+      return;
+    }
+
+    const review = LessonViewModel.buildDeveloperReviewModel(normalizedResponse);
+    const durationReview = review.durationReview || {};
+
+    dom.developerReviewGrid.innerHTML = "";
+
+    appendReviewRow("Request ID", review.requestId);
+    appendReviewRow("Generation mode", review.generationMode);
+    appendReviewRow("Speech mode", review.speechMode);
+    appendReviewRow("Speech provider", review.speechProvider);
+    appendReviewRow("Requested topic", review.requestedTopic);
+    appendReviewRow("Settings used", buildSettingsSummary(review.settings));
+    appendReviewRow("Repair applied", review.repairApplied);
+    appendReviewRow("Calculated estimated duration", review.calculatedEstimatedDurationSec, { unit: "sec" });
+    appendReviewRow("Duration band", review.durationBand);
+    appendReviewRow("Warning codes", review.warningCodes);
+    appendReviewRow("Error codes", review.errorCodes);
+    appendReviewRow("Experimental diagnostics", review.experimentalDiagnosticsSummary);
+
+    appendReviewRow("Duration review target", durationReview.targetDurationSec, { unit: "sec" });
+    appendReviewRow("Duration review band", Number.isFinite(durationReview.targetMinSec) && Number.isFinite(durationReview.targetMaxSec)
+      ? `${durationReview.targetMinSec}..${durationReview.targetMaxSec} sec`
+      : REVIEW_PLACEHOLDER);
+    appendReviewRow("Duration review estimated", durationReview.estimatedDurationSec, { unit: "sec" });
+    appendReviewRow("Duration review actual audio", durationReview.actualAudioDurationSec, { unit: "sec" });
+    appendReviewRow("Duration review sync", durationReview.syncDurationSec, { unit: "sec" });
+    appendReviewRow("Duration review delta", durationReview.actualDeltaSec, { unit: "sec" });
+    appendReviewRow("Duration review band result", durationReview.actualBand);
+
+    appendReviewRow("Playback instance count", review.playbackInstanceCount);
+    appendReviewRow("Unique synthesis request count", review.uniqueSynthesisRequestCount);
+    appendReviewRow("MP3/audio duration", review.audioDurationMs, { unit: "ms" });
+    appendReviewRow("Sync duration", review.syncDurationMs, { unit: "ms" });
+    appendReviewRow("Audio/sync duration delta", review.audioSyncDurationDeltaMs, { unit: "ms" });
+    appendReviewRow("MP3 URL", review.artifacts && review.artifacts.audioSrc);
+    appendReviewRow("MP3 byte length", review.artifacts && review.artifacts.audioByteLength);
+    appendReviewRow("Script URL", review.artifacts && review.artifacts.scriptSrc);
+    appendReviewRow("Script byte length", review.artifacts && review.artifacts.scriptByteLength);
+
+    dom.developerReviewPanel.hidden = false;
+    dom.developerReviewPanel.open = false;
   }
 
   function setGenerationControlsEnabled(enabled) {
@@ -466,6 +584,7 @@
     dom.returnToCurrentBtn.hidden = true;
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
+    hideDeveloperReviewPanel();
   }
 
   function applyDownloadState() {
@@ -731,6 +850,7 @@
       dom.lessonView.hidden = false;
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
+      renderDeveloperReviewPanel(normalizedResponse);
 
       renderTranscript();
 
