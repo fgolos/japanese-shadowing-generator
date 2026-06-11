@@ -3,11 +3,11 @@
 
   const SECTION_LABELS = {
     introduction: "Introduction",
-    short_practice: "Short practice",
-    expanded_practice: "Expanded practice",
-    repeat_after: "Repeat-after practice",
+    short_practice: "Short Phrases",
+    expanded_practice: "Expanded Practice",
+    repeat_after: "Repeat After",
     shadowing: "Shadowing",
-    natural_speed: "Natural speed"
+    natural_speed: "Natural Speed"
   };
 
   function deriveSectionLabel(sectionType) {

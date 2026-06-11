@@ -624,7 +624,7 @@
   function renderTranscript() {
     dom.transcriptList.innerHTML = "";
 
-    const appendSegmentItem = function (line) {
+    const appendSegmentItem = function (list, line) {
       if (!line || !line.sourceSegmentId) {
         return;
       }
@@ -654,26 +654,47 @@
       });
 
       item.appendChild(button);
-      dom.transcriptList.appendChild(item);
+      list.appendChild(item);
     };
 
-    for (const section of state.transcriptSections) {
-      const headingItem = document.createElement("li");
-      headingItem.className = "section-heading-item";
+    // Track global item number for continuing numbering across sections
+    let itemNumber = 1;
 
+    for (const section of state.transcriptSections) {
+      // Render section heading
       const heading = document.createElement("h4");
       heading.className = "section-heading";
       heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
-      headingItem.appendChild(heading);
-      dom.transcriptList.appendChild(headingItem);
+      dom.transcriptList.appendChild(heading);
+
+      // Create per-section list with continuing start value
+      const list = document.createElement("ol");
+      list.className = "transcript-list";
+      if (itemNumber > 1) {
+        list.setAttribute("start", itemNumber);
+      }
 
       for (const line of section.transcriptLines || []) {
-        appendSegmentItem(line);
+        appendSegmentItem(list, line);
+        itemNumber++;
       }
+
+      dom.transcriptList.appendChild(list);
     }
 
-    for (const line of state.transcriptTrailingLines) {
-      appendSegmentItem(line);
+    // Render trailing lines (if any) in their own list with continuing numbering
+    if (state.transcriptTrailingLines.length > 0) {
+      const trailingList = document.createElement("ol");
+      trailingList.className = "transcript-list";
+      if (itemNumber > 1) {
+        trailingList.setAttribute("start", itemNumber);
+      }
+
+      for (const line of state.transcriptTrailingLines) {
+        appendSegmentItem(trailingList, line);
+      }
+
+      dom.transcriptList.appendChild(trailingList);
     }
 
     updateTranscriptButtonInteractivity();

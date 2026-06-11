@@ -193,6 +193,11 @@ body {
   background: #fcfdff;
 }
 
+.transcript-wrapper {
+  display: flex;
+  flex-direction: column;
+}
+
 .developer-review {
   margin-top: 0.95rem;
   border: 1px dashed var(--border);
@@ -231,21 +236,16 @@ body {
   margin: 0;
 }
 
-.segment-item {
-  margin: 0.2rem 0;
-}
-
-.section-heading-item {
-  list-style: none;
-  margin: 0.7rem 0 0.35rem;
-}
-
 .section-heading {
-  margin: 0;
+  margin: 0.7rem 0 0.35rem;
   font-size: 0.92rem;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.segment-item {
+  margin: 0.2rem 0;
 }
 
 .segment-button {

@@ -5,7 +5,7 @@ const { deriveSectionLabel, buildLessonRenderModel } = require("../../prototype/
 
 test("UI section-label mapping derives labels from type", () => {
   assert.equal(deriveSectionLabel("introduction"), "Introduction");
-  assert.equal(deriveSectionLabel("natural_speed"), "Natural speed");
+  assert.equal(deriveSectionLabel("natural_speed"), "Natural Speed");
 });
 
 test("generated lesson render model disables audio attachment", () => {
