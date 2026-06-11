@@ -8,6 +8,7 @@ const { validateLanguage } = require("./validators/languageValidator");
 const { validateTopic } = require("./validators/topicValidator");
 const { validateLevelSuitability } = require("./validators/levelValidator");
 const { validatePedagogicalStructure } = require("./validators/pedagogicalValidator");
+const { reviewNaturalness } = require("./validators/naturalnessValidator");
 const { estimateLessonDurationSec, classifyDuration } = require("./durationEstimator");
 const { mapUserMessage, classifySeverity } = require("./errorMapper");
 const { DURATION_BAND, ERROR_CODES } = require("./constants");
@@ -194,6 +195,8 @@ function createGenerateLessonService(env, options) {
 
     const levelRes = validateLevelSuitability(lesson);
 
+    const naturalnessRes = reviewNaturalness(lesson);
+
     const estimatedDurationSec = estimateLessonDurationSec(lesson);
     const durationClass = classifyDuration(estimatedDurationSec, settings.targetDurationSec);
     const warningCodes = [
@@ -219,6 +222,7 @@ function createGenerateLessonService(env, options) {
         metrics: (pedagogicalRes && pedagogicalRes.metrics) || {},
         caveat: "Experimental lexical-overlap diagnostics only. Do not treat as authoritative quality judgment."
       },
+      naturalnessReview: naturalnessRes,
       diagnostics,
       estimatedDurationSec,
       durationBand: durationClass.band,
@@ -242,6 +246,7 @@ function createGenerateLessonService(env, options) {
         errorCodes: [],
         warningCodes: validated.warnings || [],
         experimentalDiagnostics: validated.experimentalDiagnostics,
+        naturalnessReview: validated.naturalnessReview,
         topicValidationMode: validated.topicValidationMode,
         topicSignals: validated.topicSignals
       },

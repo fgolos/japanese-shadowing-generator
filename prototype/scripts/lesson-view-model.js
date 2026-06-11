@@ -244,6 +244,27 @@
     return `${kind} (${warnings} warning code${warnings === 1 ? "" : "s"})`;
   }
 
+  function summarizeNaturalnessReview(naturalnessReview) {
+    if (!naturalnessReview || typeof naturalnessReview !== "object") {
+      return null;
+    }
+
+    const warningCodes = Array.isArray(naturalnessReview.warningCodes)
+      ? naturalnessReview.warningCodes
+      : [];
+
+    if (warningCodes.length === 0) {
+      return null;
+    }
+
+    return {
+      warningCodeCount: warningCodes.length,
+      warningCodes: warningCodes,
+      findings: Array.isArray(naturalnessReview.findings) ? naturalnessReview.findings : [],
+      caveat: normalizeNonEmptyString(naturalnessReview.caveat) || ""
+    };
+  }
+
   function buildDeveloperReviewModel(normalizedResponse) {
     const response = normalizedResponse && typeof normalizedResponse === "object" ? normalizedResponse : {};
     const validationMeta = response.validationMeta && typeof response.validationMeta === "object"
@@ -278,6 +299,7 @@
       warningCodes: normalizeStringArray(validationMeta.warningCodes),
       errorCodes: normalizeStringArray(validationMeta.errorCodes),
       experimentalDiagnosticsSummary: summarizeExperimentalDiagnostics(validationMeta.experimentalDiagnostics),
+      naturalnessReviewSummary: summarizeNaturalnessReview(validationMeta.naturalnessReview),
       durationReview: {
         targetDurationSec: normalizeFiniteNumber(durationReview.targetDurationSec),
         targetMinSec: normalizeFiniteNumber(durationReview.targetMinSec),

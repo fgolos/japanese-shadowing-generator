@@ -237,3 +237,98 @@ test("buildTranscriptRenderModel uses sync.instances for repeat markers", () => 
   assert.equal(line.sourceSegmentId, "s1");
   assert.equal(line.repeatMarker, "x2");
 });
+
+test("buildDeveloperReviewModel includes naturalness review summary when present", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-3",
+    validationMeta: {
+      requestedTopic: "週末",
+      naturalnessReview: {
+        warningCodes: ["NATURALNESS_REPEATED_MASU_ENDINGS", "NATURALNESS_LOW_ENDING_VARIATION"],
+        findings: [
+          {
+            code: "NATURALNESS_REPEATED_MASU_ENDINGS",
+            severity: "review",
+            message: "ます ending found in 70% of segments."
+          },
+          {
+            code: "NATURALNESS_LOW_ENDING_VARIATION",
+            severity: "review",
+            message: "Only 1 distinct sentence ending type."
+          }
+        ],
+        caveat: "Heuristic review only."
+      }
+    },
+    diagnostics: {},
+    audio: {},
+    script: {},
+    sync: {}
+  });
+
+  assert.ok(review.naturalnessReviewSummary);
+  assert.equal(review.naturalnessReviewSummary.warningCodeCount, 2);
+  assert.deepEqual(review.naturalnessReviewSummary.warningCodes, [
+    "NATURALNESS_REPEATED_MASU_ENDINGS",
+    "NATURALNESS_LOW_ENDING_VARIATION"
+  ]);
+  assert.equal(review.naturalnessReviewSummary.findings.length, 2);
+  assert.equal(review.naturalnessReviewSummary.caveat, "Heuristic review only.");
+});
+
+test("buildDeveloperReviewModel returns null for naturalness review when no findings", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-4",
+    validationMeta: {
+      requestedTopic: "週末",
+      naturalnessReview: {
+        warningCodes: [],
+        findings: [],
+        caveat: "Heuristic review only."
+      }
+    },
+    diagnostics: {},
+    audio: {},
+    script: {},
+    sync: {}
+  });
+
+  assert.equal(review.naturalnessReviewSummary, null);
+});
+
+test("buildDeveloperReviewModel tolerates missing naturalness review field", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-5",
+    validationMeta: {
+      requestedTopic: "週末"
+      // No naturalnessReview field
+    },
+    diagnostics: {},
+    audio: {},
+    script: {},
+    sync: {}
+  });
+
+  assert.equal(review.naturalnessReviewSummary, null);
+});
+
+test("buildDeveloperReviewModel tolerates malformed naturalness review", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-6",
+    validationMeta: {
+      requestedTopic: "週末",
+      naturalnessReview: {
+        warningCodes: "not-an-array",  // Invalid
+        findings: null,  // Invalid
+        caveat: 123  // Invalid
+      }
+    },
+    diagnostics: {},
+    audio: {},
+    script: {},
+    sync: {}
+  });
+
+  // Should not crash, should return null
+  assert.equal(review.naturalnessReviewSummary, null);
+});

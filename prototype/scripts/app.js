@@ -405,6 +405,7 @@
 
     const review = LessonViewModel.buildDeveloperReviewModel(normalizedResponse);
     const durationReview = review.durationReview || {};
+    const naturalnessReviewSummary = review.naturalnessReviewSummary || {};
 
     dom.developerReviewGrid.innerHTML = "";
 
@@ -420,6 +421,17 @@
     appendReviewRow("Warning codes", review.warningCodes);
     appendReviewRow("Error codes", review.errorCodes);
     appendReviewRow("Experimental diagnostics", review.experimentalDiagnosticsSummary);
+
+    if (naturalnessReviewSummary.warningCodeCount && naturalnessReviewSummary.warningCodeCount > 0) {
+      appendReviewRow("Naturalness warnings", naturalnessReviewSummary.warningCodeCount);
+      appendReviewRow("Naturalness warning codes", naturalnessReviewSummary.warningCodes);
+      if (naturalnessReviewSummary.findings && naturalnessReviewSummary.findings.length > 0) {
+        const findingMessages = naturalnessReviewSummary.findings
+          .map(f => `${f.code}: ${f.message}`)
+          .join(" | ");
+        appendReviewRow("Naturalness findings", findingMessages);
+      }
+    }
 
     appendReviewRow("Duration review target", durationReview.targetDurationSec, { unit: "sec" });
     appendReviewRow("Duration review band", Number.isFinite(durationReview.targetMinSec) && Number.isFinite(durationReview.targetMaxSec)

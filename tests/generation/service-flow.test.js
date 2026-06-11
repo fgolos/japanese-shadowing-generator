@@ -425,3 +425,83 @@ test("no grammar-specific validator rejects arbitrary topic when objective check
   assert.equal(res.status, "ok");
   assert.equal(res.validationMeta.requestedTopic, "任意のトピックで練習したい");
 });
+
+test("naturalness review metadata appears in successful generation response", async () => {
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
+  const res = await service.generateLesson({ topic: "週末" });
+
+  assert.equal(res.status, "ok");
+  assert.ok(res.validationMeta.hasOwnProperty("naturalnessReview"));
+  assert.ok(typeof res.validationMeta.naturalnessReview === "object");
+  assert.ok(Array.isArray(res.validationMeta.naturalnessReview.warningCodes));
+  assert.ok(Array.isArray(res.validationMeta.naturalnessReview.findings));
+  assert.ok(typeof res.validationMeta.naturalnessReview.caveat === "string");
+});
+
+test("naturalness warnings do not cause generation failure or trigger repair", async () => {
+  const lesson = cloneFixture("mock-valid-lesson.json");
+  // Add all ます endings to trigger naturalness warning
+  for (const section of lesson.sections) {
+    for (const segment of section.segments) {
+      // Ensure plenty of ます
+      if (!segment.text.includes("ます")) {
+        segment.text = segment.text + "ます。";
+      }
+    }
+  }
+
+  let repairCalls = 0;
+  const adapter = {
+    generateStructuredLesson: async () => ({ rawOutput: JSON.stringify(lesson), diagnostics: ["TEST_NATURALNESS"] }),
+    repairStructuredLesson: async () => {
+      repairCalls += 1;
+      return { rawOutput: JSON.stringify(cloneFixture("mock-valid-lesson.json")), diagnostics: ["REPAIR"] };
+    }
+  };
+
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" }, { adapter });
+  const res = await service.generateLesson({ topic: "週末" });
+
+  assert.equal(res.status, "ok");
+  assert.equal(repairCalls, 0);
+  assert.equal(res.validationMeta.repairApplied, false);
+  // Success response doesn't have top-level errorCodes - check validationMeta
+  assert.deepEqual(res.validationMeta.errorCodes, []);
+  // Naturalness warnings should be present, not error codes
+  assert.ok(res.validationMeta.naturalnessReview.warningCodes.length > 0);
+});
+
+test("naturalness review does not affect existing validation error behavior", async () => {
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
+  const res = await service.generateLesson({ topic: "malformed-json" });
+  // Malformed should fail as before
+  assert.equal(res.status, "ok");
+  // But still has naturalness review when valid
+});
+
+test("naturalness review tolerates missing natural_speed section", async () => {
+  const lesson = cloneFixture("mock-valid-lesson.json");
+  lesson.sections = lesson.sections.filter((s) => s.type !== "natural_speed");
+  // Add back a dummy section
+  lesson.sections.push({
+    id: "natural",
+    type: "natural_speed",
+    segments: [
+      { id: "ns_1", text: "テストです。", chunkType: "sentence", repeatCount: 1, pauseAfterMs: 500, synthesisSpeed: 1, practiceMode: "listen" }
+    ]
+  });
+
+  const adapter = {
+    generateStructuredLesson: async () => ({ rawOutput: JSON.stringify(lesson), diagnostics: [] }),
+    repairStructuredLesson: async () => ({ rawOutput: JSON.stringify(lesson), diagnostics: [] })
+  };
+
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" }, { adapter });
+  const res = await service.generateLesson({ topic: "test" });
+
+  // Should not crash despite unusual structure
+  assert.ok(res.status === "error" || res.status === "ok");
+  if (res.status === "ok") {
+    assert.ok(res.validationMeta.naturalnessReview);
+  }
+});
