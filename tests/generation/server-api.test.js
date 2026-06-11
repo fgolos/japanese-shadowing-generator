@@ -76,6 +76,34 @@ test("server rejects oversized request body", async () => {
 test("Unicode ～ topic survives request parsing", async () => {
   const seen = { topic: null };
   const server = createAppServer({
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 1000 },
+      script: { txtBuffer: Buffer.from("ok", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 1000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
     service: {
       generateLesson: async ({ topic }) => {
         seen.topic = topic;

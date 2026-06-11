@@ -7,6 +7,12 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { loadEnvironment } = require("./config/environment");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
+const { generateMockAudioLessonPackage } = require("./generation/generateMockAudioLessonPackage");
+const {
+  createArtifactStore,
+  DEFAULT_SCRIPT_FALLBACK_NAME
+} = require("./generation/artifactStore");
+const { ERROR_CODES } = require("./generation/constants");
 
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
@@ -31,10 +37,27 @@ function logInfo(entry) {
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
   const service = (options && options.service) || createGenerateLessonService(process.env);
+  const artifactStore = (options && options.artifactStore) || createArtifactStore({
+    env: process.env,
+    repoRoot: path.join(__dirname, "..")
+  });
+  const generateAudioPackage = (options && options.generateAudioPackage) || generateMockAudioLessonPackage;
+
+  artifactStore.cleanupExpiredArtifacts().catch((error) => {
+    logInfo({
+      event: "artifact_cleanup_failed",
+      errorCode: (error && error.code) || ERROR_CODES.ARTIFACT_CLEANUP_FAILED
+    });
+  });
 
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+
+      if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
+        await serveArtifact(req, res, url.pathname, artifactStore);
+        return;
+      }
 
       if (req.method === "GET" && url.pathname === "/api/health") {
         sendJson(res, 200, { status: "ok" });
@@ -81,6 +104,91 @@ function createAppServer(options) {
         }
 
         const result = await service.generateLesson({ topic });
+
+        if (result.status === "ok") {
+          await artifactStore.cleanupExpiredArtifacts().catch((_error) => null);
+
+          let packageResult;
+          try {
+            packageResult = await generateAudioPackage(result.lesson, {
+              env: process.env,
+              speechMode: process.env.SPEECH_MODE
+            });
+          } catch (error) {
+            await artifactStore.removeRequestArtifacts(result.requestId).catch(() => null);
+            const errorCode = normalizeAudioErrorCode(error);
+            sendJson(res, 502, {
+              status: "error",
+              requestId: result.requestId,
+              retryable: true,
+              errorCodes: [errorCode],
+              userMessage: "Lesson script was generated, but audio package generation failed. Please retry."
+            });
+            return;
+          }
+
+          let artifactRecord;
+          try {
+            artifactRecord = await artifactStore.writeArtifacts({
+              requestId: result.requestId,
+              mp3Buffer: packageResult.audio.mp3Buffer,
+              scriptBuffer: packageResult.script.txtBuffer,
+              lessonTitle: result.lesson && result.lesson.title
+            });
+          } catch (_error) {
+            await artifactStore.removeRequestArtifacts(result.requestId).catch(() => null);
+            sendJson(res, 500, {
+              status: "error",
+              requestId: result.requestId,
+              retryable: true,
+              errorCodes: [ERROR_CODES.ARTIFACT_WRITE_FAILED],
+              userMessage: "Audio artifacts could not be stored. Please retry."
+            });
+            return;
+          }
+
+          const payload = {
+            ...result,
+            audio: {
+              src: artifactRecord.audioUrl,
+              downloadName: artifactRecord.audioDownloadName,
+              durationMs: packageResult.audio.durationMs,
+              byteLength: artifactRecord.audioByteLength,
+              contentType: artifactRecord.audioContentType
+            },
+            script: {
+              src: artifactRecord.scriptUrl,
+              downloadName: artifactRecord.scriptDownloadName,
+              byteLength: artifactRecord.scriptByteLength,
+              contentType: artifactRecord.scriptContentType
+            },
+            sync: packageResult.sync,
+            diagnostics: {
+              generationMode: String(process.env.GENERATION_MODE || "mock").trim().toLowerCase(),
+              speechMode: packageResult.diagnostics.speechMode,
+              provider: packageResult.diagnostics.speechMode === "azure" ? "azure_speech_rest" : "mock",
+              playbackInstanceCount: packageResult.diagnostics.playbackInstanceCount,
+              uniqueSynthesisRequestCount: packageResult.diagnostics.uniqueSynthesisRequestCount,
+              mp3DurationMs: packageResult.audio.durationMs,
+              syncDurationMs: packageResult.sync.durationMs,
+              durationDeltaMs: packageResult.diagnostics.durationDeltaMs
+            }
+          };
+
+          logInfo({
+            event: "generate_lesson",
+            requestId: result.requestId,
+            requestedTopic: (result.validationMeta && result.validationMeta.requestedTopic) || topic,
+            promptTopicLine: (result.validationMeta && result.validationMeta.promptTopicLine) || null,
+            topicMode: (result.validationMeta && result.validationMeta.topicValidationMode) || null,
+            status: payload.status,
+            errorCodes: payload.errorCodes || (payload.validationMeta && payload.validationMeta.errorCodes) || []
+          });
+
+          sendJson(res, 200, payload);
+          return;
+        }
+
         logInfo({
           event: "generate_lesson",
           requestId: result.requestId,
@@ -125,6 +233,158 @@ function sendJson(res, code, payload) {
     "Cache-Control": "no-store"
   });
   res.end(body);
+}
+
+function normalizeAudioErrorCode(error) {
+  const code = error && error.code;
+  if (!code) {
+    return ERROR_CODES.AUDIO_PACKAGE_GENERATION_FAILED;
+  }
+
+  const allowed = new Set([
+    ERROR_CODES.SPEECH_CONFIG_MISSING,
+    ERROR_CODES.SPEECH_SYNTHESIS_FAILED,
+    ERROR_CODES.MP3_ENCODING_FAILED,
+    ERROR_CODES.MP3_PROBE_FAILED,
+    ERROR_CODES.FFMPEG_NOT_AVAILABLE,
+    ERROR_CODES.FFPROBE_NOT_AVAILABLE,
+    ERROR_CODES.PACKAGE_GENERATION_FAILED
+  ]);
+
+  if (allowed.has(code)) {
+    return code;
+  }
+
+  return ERROR_CODES.AUDIO_PACKAGE_GENERATION_FAILED;
+}
+
+function parseByteRange(rangeHeader, size) {
+  if (!rangeHeader || typeof rangeHeader !== "string") {
+    return null;
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) {
+    return { invalid: true };
+  }
+
+  const startText = match[1];
+  const endText = match[2];
+
+  if (!startText && !endText) {
+    return { invalid: true };
+  }
+
+  let start;
+  let end;
+
+  if (!startText) {
+    const suffixLength = Number(endText);
+    if (!Number.isInteger(suffixLength) || suffixLength <= 0) {
+      return { invalid: true };
+    }
+    start = Math.max(size - suffixLength, 0);
+    end = size - 1;
+  } else {
+    start = Number(startText);
+    end = endText ? Number(endText) : size - 1;
+    if (!Number.isInteger(start) || !Number.isInteger(end)) {
+      return { invalid: true };
+    }
+  }
+
+  if (start < 0 || end < 0 || start > end || start >= size || end >= size) {
+    return { invalid: true };
+  }
+
+  return { start, end };
+}
+
+async function serveArtifact(req, res, pathname, artifactStore) {
+  const match = /^\/artifacts\/([^/]+)\/(lesson\.mp3|lesson\.txt)$/.exec(pathname);
+  if (!match) {
+    sendJson(res, 404, {
+      status: "error",
+      retryable: false,
+      errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
+      userMessage: "Artifact not found."
+    });
+    return;
+  }
+
+  const requestId = match[1];
+  const fileName = match[2];
+
+  let artifact;
+  try {
+    artifact = await artifactStore.statArtifact(requestId, fileName);
+  } catch (_error) {
+    sendJson(res, 404, {
+      status: "error",
+      retryable: false,
+      errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
+      userMessage: "Artifact not found."
+    });
+    return;
+  }
+
+  if (fileName === "lesson.txt") {
+    res.writeHead(200, {
+      "Content-Type": artifact.contentType,
+      "Content-Length": artifact.stat.size,
+      "Content-Disposition": `attachment; filename="${DEFAULT_SCRIPT_FALLBACK_NAME}"`
+    });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(artifact.filePath).pipe(res);
+    return;
+  }
+
+  const parsedRange = parseByteRange(req.headers.range, artifact.stat.size);
+  if (parsedRange && parsedRange.invalid) {
+    res.writeHead(416, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Range": `bytes */${artifact.stat.size}`,
+      "Accept-Ranges": "bytes"
+    });
+    res.end(JSON.stringify({
+      status: "error",
+      retryable: false,
+      errorCodes: [ERROR_CODES.ARTIFACT_INVALID_RANGE],
+      userMessage: "Requested byte range is invalid."
+    }));
+    return;
+  }
+
+  if (parsedRange) {
+    const start = parsedRange.start;
+    const end = parsedRange.end;
+    res.writeHead(206, {
+      "Content-Type": artifact.contentType,
+      "Content-Range": `bytes ${start}-${end}/${artifact.stat.size}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": end - start + 1
+    });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(artifact.filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, {
+    "Content-Type": artifact.contentType,
+    "Content-Length": artifact.stat.size,
+    "Accept-Ranges": "bytes"
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  fs.createReadStream(artifact.filePath).pipe(res);
 }
 
 async function readJsonBody(req, maxBytes) {
@@ -227,5 +487,7 @@ module.exports = {
   createAppServer,
   startServer,
   readJsonBody,
-  MAX_REQUEST_BODY_BYTES
+  MAX_REQUEST_BODY_BYTES,
+  parseByteRange,
+  normalizeAudioErrorCode
 };

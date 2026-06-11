@@ -59,20 +59,14 @@ GENERATION_MODE=mock
 ```
 
 Mock mode works when `.env` is absent or when `.env` sets `GENERATION_MODE=mock`.
+- Milestone 3 Phase 6 backend integration is complete for generated lesson artifacts (MP3 + TXT) and sync metadata responses.
 
 ## Run Milestone 2 (same-origin)
-
-From repository root:
-
-```powershell
-npm run dev
-```
 
 Open:
 
 ```text
-http://localhost:3000
-```
+- Frontend/player integration for generated artifacts.
 
 Server endpoints:
 
@@ -115,14 +109,23 @@ Run all tests:
 
 ```powershell
 npm test
-```
-
+- `GET /artifacts/:requestId/lesson.mp3`
+- `GET /artifacts/:requestId/lesson.txt`
 ## Security notes
 
 - No secrets in frontend code.
-- `.env.example` contains placeholders only.
-- Default logs include request IDs and validation error codes only.
-- Full prompts, full model outputs, secrets, and auth headers are not logged by default.
+- `SPEECH_MODE=mock` (default) generates deterministic lesson audio artifacts without Azure credentials.
+- `SPEECH_MODE=azure` enables Azure Speech REST synthesis and requires `AZURE_SPEECH_KEY`, plus either `AZURE_SPEECH_REGION` or `AZURE_SPEECH_ENDPOINT`, and `AZURE_SPEECH_VOICE`.
+
+Generated lesson API response now includes:
+
+- `audio` metadata with artifact URL (`/artifacts/{requestId}/lesson.mp3`), duration, size, and content type.
+- `script` metadata with artifact URL (`/artifacts/{requestId}/lesson.txt`), size, and content type.
+- `sync` sample-based timing map.
+- `diagnostics` for generation/speech mode and duration consistency.
+
+Artifacts are stored under runtime-local ephemeral storage (`runtime/artifacts/{requestId}` by default).
+Old artifact directories are cleaned up opportunistically using `ARTIFACT_TTL_MS`.
 
 ## Real provider mode
 
