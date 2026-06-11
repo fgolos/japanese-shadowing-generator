@@ -1,0 +1,197 @@
+"use strict";
+
+const { ERROR_CODES } = require("./constants");
+const { FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
+
+// Sub-millisecond tolerance for comparing the final endSample-derived duration to totalDurationMs.
+const SAMPLE_DURATION_TOLERANCE_MS = 0.5;
+
+function createError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function assertFiniteField(record, field, instanceId) {
+  if (!Number.isFinite(record[field])) {
+    throw createError(
+      ERROR_CODES.TIMING_MAP_INVALID,
+      `Timing record for instance ${instanceId} has non-finite field: ${field}`
+    );
+  }
+}
+
+function buildTimingMap(lesson, playbackInstances, timingRecords, totalDurationMs) {
+  if (!Array.isArray(playbackInstances) || playbackInstances.length === 0) {
+    throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "playbackInstances must be a non-empty array.");
+  }
+  if (!Array.isArray(timingRecords)) {
+    throw createError(ERROR_CODES.TIMING_MAP_INVALID, "timingRecords must be an array.");
+  }
+  if (!Number.isFinite(totalDurationMs) || totalDurationMs <= 0) {
+    throw createError(ERROR_CODES.TIMING_MAP_INVALID, "totalDurationMs must be a positive finite number.");
+  }
+
+  // Reject count mismatch early.
+  if (timingRecords.length !== playbackInstances.length) {
+    throw createError(
+      ERROR_CODES.TIMING_MAP_INVALID,
+      `timingRecords count (${timingRecords.length}) does not equal playbackInstances count (${playbackInstances.length}).`
+    );
+  }
+
+  // Build lookup of known playback instance IDs; reject duplicates.
+  const knownInstanceIds = new Set();
+  for (const inst of playbackInstances) {
+    const id = String((inst && inst.instanceId) || "").trim();
+    if (!id) {
+      continue;
+    }
+    if (knownInstanceIds.has(id)) {
+      throw createError(
+        ERROR_CODES.DUPLICATE_PLAYBACK_INSTANCE_ID,
+        `Duplicate playback instance id in playbackInstances: ${id}`
+      );
+    }
+    knownInstanceIds.add(id);
+  }
+
+  // Build timing record lookup; reject blank IDs, unknown IDs, duplicates, and invalid numeric fields.
+  const recordByInstanceId = new Map();
+  for (const record of timingRecords) {
+    const id = String((record && record.instanceId) || "").trim();
+    if (!id) {
+      throw createError(ERROR_CODES.TIMING_MAP_INVALID, "Timing record has a missing or blank instanceId.");
+    }
+    if (!knownInstanceIds.has(id)) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Timing record references unknown instanceId: ${id}`
+      );
+    }
+    if (recordByInstanceId.has(id)) {
+      throw createError(
+        ERROR_CODES.DUPLICATE_TIMING_RECORD,
+        `Duplicate timing record for instance: ${id}`
+      );
+    }
+
+    // Validate all numeric fields are finite.
+    const numericFields = ["playbackIndex", "startSample", "speechEndSample", "endSample", "startMs", "speechEndMs", "endMs"];
+    for (const field of numericFields) {
+      assertFiniteField(record, field, id);
+    }
+
+    // Validate within-record sample ordering.
+    if (record.startSample >= record.speechEndSample) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Timing record for instance ${id}: startSample (${record.startSample}) must be less than speechEndSample (${record.speechEndSample}).`
+      );
+    }
+    if (record.speechEndSample > record.endSample) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Timing record for instance ${id}: speechEndSample (${record.speechEndSample}) must be <= endSample (${record.endSample}).`
+      );
+    }
+
+    recordByInstanceId.set(id, record);
+  }
+
+  // Build index of sectionId/sectionType from playbackInstances.
+  const instById = new Map();
+  for (const inst of playbackInstances) {
+    const id = String((inst && inst.instanceId) || "").trim();
+    if (id) {
+      instById.set(id, inst);
+    }
+  }
+
+  // Walk the ordered playback instances and assemble the map with strict continuity checks.
+  const instances = [];
+  let prevEndSample = null;
+
+  for (let i = 0; i < playbackInstances.length; i += 1) {
+    const inst = playbackInstances[i];
+    const instanceId = String((inst && inst.instanceId) || "").trim();
+
+    if (!instanceId) {
+      throw createError(ERROR_CODES.TIMING_MAP_INVALID, `Missing instanceId at playback index ${i}.`);
+    }
+
+    const record = recordByInstanceId.get(instanceId);
+    if (!record) {
+      throw createError(
+        ERROR_CODES.MISSING_TIMING_RECORD,
+        `Missing timing record for instance: ${instanceId}`
+      );
+    }
+
+    if (record.playbackIndex !== i) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Timing record playbackIndex (${record.playbackIndex}) does not match expected (${i}) for instance: ${instanceId}`
+      );
+    }
+
+    // First record must start at sample 0.
+    if (i === 0 && record.startSample !== 0) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `First timing record must start at sample 0, got ${record.startSample}.`
+      );
+    }
+
+    // Each subsequent record must start exactly where the previous record ended (no gaps, no overlaps).
+    if (i > 0 && record.startSample !== prevEndSample) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Gap or overlap between timing records at instance ${instanceId}: expected startSample ${prevEndSample}, got ${record.startSample}.`
+      );
+    }
+
+    prevEndSample = record.endSample;
+
+    instances.push({
+      instanceId,
+      sourceSegmentId: record.sourceSegmentId,
+      sectionId: inst.sectionId || null,
+      sectionType: inst.sectionType || null,
+      playbackIndex: record.playbackIndex,
+      occurrence: record.occurrence,
+      startMs: record.startMs,
+      speechEndMs: record.speechEndMs,
+      endMs: record.endMs,
+      startSample: record.startSample,
+      speechEndSample: record.speechEndSample,
+      endSample: record.endSample,
+      requestedPauseAfterMs: record.requestedPauseAfterMs,
+      actualPauseAfterMs: record.actualPauseAfterMs,
+      synthesisKey: record.synthesisKey
+    });
+  }
+
+  // Validate that the final endSample matches totalDurationMs within a sub-millisecond tolerance.
+  if (instances.length > 0) {
+    const finalEndSample = instances[instances.length - 1].endSample;
+    const derivedDurationMs = (finalEndSample * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
+    const deltaMs = Math.abs(derivedDurationMs - totalDurationMs);
+    if (deltaMs > SAMPLE_DURATION_TOLERANCE_MS) {
+      throw createError(
+        ERROR_CODES.TIMING_MAP_INVALID,
+        `Final endSample derived duration (${derivedDurationMs.toFixed(4)}ms) does not match totalDurationMs (${totalDurationMs}ms), delta: ${deltaMs.toFixed(4)}ms.`
+      );
+    }
+  }
+
+  return {
+    sampleRate: FIXED_WAV_PCM_FORMAT.sampleRate,
+    durationMs: totalDurationMs,
+    instances
+  };
+}
+
+module.exports = {
+  buildTimingMap
+};
