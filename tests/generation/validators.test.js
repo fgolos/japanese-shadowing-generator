@@ -110,15 +110,19 @@ test("duration calculation returns deterministic integer seconds", () => {
   assert.ok(sec > 0);
 });
 
-test("duration band classification works for valid, repairable, hard", () => {
-  assert.equal(classifyDuration(300).band, DURATION_BAND.VALID);
-  assert.equal(classifyDuration(260).band, DURATION_BAND.REPAIRABLE);
-  assert.equal(classifyDuration(350).band, DURATION_BAND.REPAIRABLE);
-  assert.equal(classifyDuration(200).band, DURATION_BAND.REPAIRABLE);
-  assert.equal(classifyDuration(400).band, DURATION_BAND.REPAIRABLE);
-  assert.equal(classifyDuration(500).band, DURATION_BAND.HARD_ERROR);
-  assert.equal(classifyDuration(59).band, DURATION_BAND.HARD_ERROR);
-  assert.equal(classifyDuration(260).code, ERROR_CODES.DURATION_WARNING);
+test("duration band classification works for 3, 5, and 7 minute targets", () => {
+  assert.equal(classifyDuration(180, 180).band, DURATION_BAND.VALID);
+  assert.equal(classifyDuration(300, 300).band, DURATION_BAND.VALID);
+  assert.equal(classifyDuration(420, 420).band, DURATION_BAND.VALID);
+
+  assert.equal(classifyDuration(150, 180).band, DURATION_BAND.REPAIRABLE);
+  assert.equal(classifyDuration(260, 300).band, DURATION_BAND.REPAIRABLE);
+  assert.equal(classifyDuration(500, 420).band, DURATION_BAND.REPAIRABLE);
+
+  assert.equal(classifyDuration(90, 180).band, DURATION_BAND.HARD_ERROR);
+  assert.equal(classifyDuration(59, 300).band, DURATION_BAND.HARD_ERROR);
+  assert.equal(classifyDuration(600, 420).band, DURATION_BAND.HARD_ERROR);
+  assert.equal(classifyDuration(260, 300).code, ERROR_CODES.DURATION_WARNING);
 });
 
 test("model-provided estimatedDurationSec is ignored by service parser path", () => {

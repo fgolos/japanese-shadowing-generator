@@ -38,7 +38,7 @@ function createProviderAdapter(env) {
     const promptTopicLine = buildPromptTopicLine(requestedTopic);
     return callRealProvider({
       env,
-      prompt: buildGeneratePrompt(requestedTopic),
+      prompt: buildGeneratePrompt(requestedTopic, input && input.settings),
       diagnostics: [`PROMPT_TOPIC_LINE:${promptTopicLine}`],
       promptKind: "generation",
       requestedTopic
@@ -64,7 +64,7 @@ function createProviderAdapter(env) {
     const promptTopicLine = buildPromptTopicLine(requestedTopic);
     return callRealProvider({
       env,
-      prompt: buildRepairPrompt(requestedTopic, validationErrors, rawOutput, repairContext),
+      prompt: buildRepairPrompt(requestedTopic, validationErrors, rawOutput, repairContext, input && input.settings),
       diagnostics: [`PROMPT_TOPIC_LINE:${promptTopicLine}`],
       promptKind: "repair",
       requestedTopic

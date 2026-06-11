@@ -1,12 +1,23 @@
 "use strict";
 
 const { SECTION_ORDER } = require("./constants");
+const {
+  normalizeGenerationSettings,
+  getTargetDurationBand,
+  getLearnerLevelGuidance,
+  getLessonFocusGuidance,
+  getRepetitionGuidance,
+  getPauseStyleGuidance
+} = require("./generationSettings");
 
 function buildPromptTopicLine(requestedTopic) {
   return `requestedTopic: ${String(requestedTopic || "").trim()}`;
 }
 
-function buildGeneratePrompt(requestedTopic) {
+function buildGeneratePrompt(requestedTopic, rawSettings) {
+  const settings = normalizeGenerationSettings(rawSettings);
+  const durationBand = getTargetDurationBand(settings.targetDurationSec);
+  const targetMinutes = Math.round(settings.targetDurationSec / 60);
   const topicLine = buildPromptTopicLine(requestedTopic);
   const schemaSnippet = [
     "{",
@@ -39,11 +50,23 @@ function buildGeneratePrompt(requestedTopic) {
     "You are generating a Japanese shadowing lesson as STRICT JSON for Milestone 2.",
     "Return JSON only. Do not output prose, markdown, code fences, or explanations.",
     "",
+    "REQUEST SETTINGS:",
+    `- requestedTopic: ${String(requestedTopic || "").trim()}`,
+    `- targetDurationSec: ${settings.targetDurationSec}`,
+    `- targetDurationBandSec: ${durationBand.minSec}..${durationBand.maxSec}`,
+    `- learnerLevel: ${settings.learnerLevel}`,
+    `- lessonFocus: ${settings.lessonFocus}`,
+    `- repetitionIntensity: ${settings.repetitionIntensity}`,
+    `- pauseStyle: ${settings.pauseStyle}`,
+    "",
     "TARGET PEDAGOGY:",
-    "- Difficulty: approximately Genki Lesson 16.",
+    `- Difficulty guidance: ${getLearnerLevelGuidance(settings.learnerLevel)}`,
     "- Spoken text language: Japanese only.",
-    "- Target duration: approximately five minutes (close to 300 seconds).",
+    `- Target duration: approximately ${targetMinutes} minutes (${settings.targetDurationSec} seconds), aiming for ${durationBand.minSec}..${durationBand.maxSec} seconds.`,
     "- Progression: controlled repetition -> expanded practice -> repeat-after -> shadowing -> natural recap.",
+    `- Lesson focus guidance: ${getLessonFocusGuidance(settings.lessonFocus)}`,
+    `- Repetition guidance: ${getRepetitionGuidance(settings.repetitionIntensity)}`,
+    `- Pause guidance: ${getPauseStyleGuidance(settings.pauseStyle)}`,
     "- Use one coherent everyday context across all sections.",
     "- Reuse and expand a small core vocabulary set.",
     "- New vocabulary should decrease in later sections.",
@@ -105,6 +128,7 @@ function buildGeneratePrompt(requestedTopic) {
     schemaSnippet,
     "",
     topicLine,
+    `requestedSettings: ${JSON.stringify(settings)}`,
     `Repeat requestedTopic for strict alignment: ${String(requestedTopic || "").trim()}`
   ].join("\n");
 }

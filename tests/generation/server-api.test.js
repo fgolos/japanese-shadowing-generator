@@ -74,7 +74,7 @@ test("server rejects oversized request body", async () => {
 });
 
 test("Unicode ～ topic survives request parsing", async () => {
-  const seen = { topic: null };
+  const seen = { topic: null, settings: null };
   const server = createAppServer({
     artifactStore: {
       cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
@@ -105,8 +105,9 @@ test("Unicode ～ topic survives request parsing", async () => {
       }
     }),
     service: {
-      generateLesson: async ({ topic }) => {
+      generateLesson: async ({ topic, settings }) => {
         seen.topic = topic;
+        seen.settings = settings;
         return {
           status: "ok",
           requestId: "test-request-id",
@@ -132,6 +133,122 @@ test("Unicode ～ topic survives request parsing", async () => {
 
     assert.equal(res.statusCode, 200);
     assert.equal(seen.topic, "～たり～たりする");
+    assert.equal(seen.settings, undefined);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server accepts optional settings payload", async () => {
+  const seen = { topic: null, settings: null };
+  const server = createAppServer({
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 1000 },
+      script: { txtBuffer: Buffer.from("ok", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 1000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic, settings }) => {
+        seen.topic = topic;
+        seen.settings = settings;
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
+          validationMeta: { requestedTopic: topic, promptTopicLine: `requestedTopic: ${topic}`, repairApplied: false, errorCodes: [] },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const body = JSON.stringify({
+      topic: "週末",
+      settings: {
+        targetDurationSec: 420,
+        learnerLevel: "lower_intermediate",
+        lessonFocus: "conversation_flow",
+        repetitionIntensity: "heavy",
+        pauseStyle: "long"
+      }
+    });
+
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      body,
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(seen.topic, "週末");
+    assert.equal(seen.settings.targetDurationSec, 420);
+    assert.equal(seen.settings.learnerLevel, "lower_intermediate");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server rejects invalid explicit generation settings", async () => {
+  const server = createAppServer({
+    generateAudioPackage: async () => {
+      throw new Error("audio package must not run for invalid settings");
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const body = JSON.stringify({
+      topic: "週末",
+      settings: {
+        targetDurationSec: 999,
+        learnerLevel: "invalid"
+      }
+    });
+
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      body,
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 400);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("INVALID_GENERATION_SETTINGS"));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -12,19 +12,29 @@ const { estimateLessonDurationSec, classifyDuration } = require("./durationEstim
 const { mapUserMessage, classifySeverity } = require("./errorMapper");
 const { DURATION_BAND, ERROR_CODES } = require("./constants");
 const { buildPromptTopicLine } = require("./promptBuilder");
+const {
+  normalizeGenerationSettings,
+  validateAndNormalizeGenerationSettings,
+  getTargetDurationBand
+} = require("./generationSettings");
 
 function createGenerateLessonService(env, options) {
   const adapter = (options && options.adapter) || createProviderAdapter(env);
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
+    const requestId = crypto.randomUUID();
+    const settingsValidation = validateAndNormalizeGenerationSettings(input && input.settings);
+    const normalizedSettings = settingsValidation.ok
+      ? settingsValidation.settings
+      : normalizeGenerationSettings(undefined);
     const generationInput = {
       ...input,
       requestedTopic,
-      topic: requestedTopic
+      topic: requestedTopic,
+      settings: normalizedSettings
     };
 
-    const requestId = crypto.randomUUID();
     const baseMeta = {
       requestId,
       repairApplied: false,
@@ -32,21 +42,39 @@ function createGenerateLessonService(env, options) {
       warningCodes: [],
       errorCodes: [],
       requestedTopic,
+      normalizedSettings,
       promptTopicLine: buildPromptTopicLine(requestedTopic)
     };
+
+    if (!settingsValidation.ok) {
+      return buildFailurePayload(
+        baseMeta,
+        [settingsValidation.code || ERROR_CODES.INVALID_GENERATION_SETTINGS],
+        {
+          estimatedDurationSec: null,
+          durationBand: null,
+          topicValidationMode: null,
+          diagnostics: settingsValidation.diagnostics || []
+        },
+        {
+          retryable: false,
+          userMessage: mapUserMessage([ERROR_CODES.INVALID_GENERATION_SETTINGS])
+        }
+      );
+    }
 
     try {
       const generated = await adapter.generateStructuredLesson(generationInput);
       baseMeta.diagnostics.push(...generated.diagnostics);
       applySafeDiagnostics(baseMeta, generated.diagnostics);
 
-      const initial = validateRawOutput(requestedTopic, generated.rawOutput);
+      const initial = validateRawOutput(requestedTopic, generated.rawOutput, normalizedSettings);
       if (initial.ok) {
         const payload = buildSuccessPayload(initial, baseMeta, false);
         return payload;
       }
 
-      const durationRepair = decideDurationRepair(initial);
+      const durationRepair = decideDurationRepair(initial, normalizedSettings);
       const severities = new Set(initial.errorCodes.map(classifySeverity));
       const hasBlockingHard = initial.errorCodes.some((code) => {
         if (code === ERROR_CODES.DURATION_HARD) {
@@ -71,14 +99,15 @@ function createGenerateLessonService(env, options) {
         generated.rawOutput,
         {
           durationAction: durationRepair.action,
-          estimatedDurationSec: initial.estimatedDurationSec
+          estimatedDurationSec: initial.estimatedDurationSec,
+          targetDurationBand: getTargetDurationBand(normalizedSettings.targetDurationSec)
         }
       );
       baseMeta.repairApplied = true;
       baseMeta.diagnostics.push(...repaired.diagnostics);
       applySafeDiagnostics(baseMeta, repaired.diagnostics);
 
-      const repairedResult = validateRawOutput(requestedTopic, repaired.rawOutput);
+      const repairedResult = validateRawOutput(requestedTopic, repaired.rawOutput, normalizedSettings);
       if (repairedResult.ok) {
         return buildSuccessPayload(repairedResult, baseMeta, true);
       }
@@ -98,9 +127,10 @@ function createGenerateLessonService(env, options) {
     }
   }
 
-  function validateRawOutput(inputTopic, rawOutput) {
+  function validateRawOutput(inputTopic, rawOutput, normalizedSettings) {
     const errorCodes = [];
     const diagnostics = [];
+    const settings = normalizeGenerationSettings(normalizedSettings);
 
     const stripped = stripMarkdownFence(rawOutput);
     if (!stripped) {
@@ -165,7 +195,7 @@ function createGenerateLessonService(env, options) {
     const levelRes = validateLevelSuitability(lesson);
 
     const estimatedDurationSec = estimateLessonDurationSec(lesson);
-    const durationClass = classifyDuration(estimatedDurationSec);
+    const durationClass = classifyDuration(estimatedDurationSec, settings.targetDurationSec);
     const warningCodes = [
       ...(levelRes.warnings || []),
       ...((pedagogicalRes && pedagogicalRes.warningCodes) || [])
@@ -204,6 +234,7 @@ function createGenerateLessonService(env, options) {
       lesson: validated.lesson,
       validationMeta: {
         requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
         promptTopicLine: baseMeta.promptTopicLine,
         calculatedEstimatedDurationSec: validated.estimatedDurationSec,
         durationBand: validated.durationBand || DURATION_BAND.VALID,
@@ -220,23 +251,26 @@ function createGenerateLessonService(env, options) {
     };
   }
 
-  function buildFailurePayload(baseMeta, errorCodes, meta) {
+  function buildFailurePayload(baseMeta, errorCodes, meta, options) {
     const uniqueCodes = Array.from(new Set(errorCodes));
     const details = meta || {};
+    const payloadOptions = options || {};
     return {
       status: "error",
       requestId: baseMeta.requestId,
-      retryable: true,
+      retryable: typeof payloadOptions.retryable === "boolean" ? payloadOptions.retryable : true,
       errorCodes: uniqueCodes,
-      userMessage: mapUserMessage(uniqueCodes),
+      userMessage: payloadOptions.userMessage || mapUserMessage(uniqueCodes),
       validationMeta: {
         requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
         promptTopicLine: baseMeta.promptTopicLine,
         topicValidationMode: details.topicValidationMode || null,
         calculatedEstimatedDurationSec: typeof details.estimatedDurationSec === "number" ? details.estimatedDurationSec : null,
         durationBand: details.durationBand || null,
         repairApplied: baseMeta.repairApplied,
-        errorCodes: uniqueCodes
+        errorCodes: uniqueCodes,
+        diagnostics: details.diagnostics || []
       }
     };
   }
@@ -250,10 +284,12 @@ function createGenerateLessonService(env, options) {
     }
   }
 
-  function decideDurationRepair(validated) {
+  function decideDurationRepair(validated, normalizedSettings) {
     const sec = validated && typeof validated.estimatedDurationSec === "number"
       ? validated.estimatedDurationSec
       : null;
+    const settings = normalizeGenerationSettings(normalizedSettings);
+    const targetBand = getTargetDurationBand(settings.targetDurationSec);
 
     const hasDurationError = Array.isArray(validated && validated.errorCodes)
       && validated.errorCodes.includes(ERROR_CODES.DURATION_HARD);
@@ -266,11 +302,11 @@ function createGenerateLessonService(env, options) {
       return { canRepair: false, action: null };
     }
 
-    if (sec < 270) {
+    if (sec < targetBand.minSec) {
       return { canRepair: true, action: "expand" };
     }
 
-    if (sec > 330) {
+    if (sec > targetBand.maxSec) {
       return { canRepair: true, action: "shorten" };
     }
 

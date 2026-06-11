@@ -12,6 +12,9 @@ function mapUserMessage(errorCodes) {
   if (errorCodes.includes(ERROR_CODES.REPAIR_FAILED)) {
     return "The generated lesson format was invalid after one repair attempt. Please retry.";
   }
+  if (errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS)) {
+    return "Generation settings are invalid. Please correct your settings and try again.";
+  }
   return "Could not generate a valid lesson script. Your topic was preserved. Please retry.";
 }
 

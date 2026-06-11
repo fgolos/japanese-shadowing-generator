@@ -103,7 +103,7 @@ function createAppServer(options) {
           return;
         }
 
-        const result = await service.generateLesson({ topic });
+        const result = await service.generateLesson({ topic, settings: body.settings });
 
         if (result.status === "ok") {
           await artifactStore.cleanupExpiredArtifacts().catch((_error) => null);
@@ -199,7 +199,9 @@ function createAppServer(options) {
           errorCodes: result.errorCodes || (result.validationMeta && result.validationMeta.errorCodes) || []
         });
 
-        sendJson(res, result.status === "ok" ? 200 : 422, result);
+        const isInvalidSettings = Array.isArray(result.errorCodes)
+          && result.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
+        sendJson(res, result.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, result);
         return;
       }
 

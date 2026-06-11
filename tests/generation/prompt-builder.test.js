@@ -4,12 +4,22 @@ const assert = require("node:assert/strict");
 const { buildGeneratePrompt, buildPromptTopicLine } = require("../../server/generation/promptBuilder");
 
 test("generation prompt includes complete Milestone 2 constraints", () => {
-  const prompt = buildGeneratePrompt("～たり～たりする");
+  const prompt = buildGeneratePrompt("～たり～たりする", {
+    targetDurationSec: 420,
+    learnerLevel: "lower_intermediate",
+    lessonFocus: "conversation_flow",
+    repetitionIntensity: "heavy",
+    pauseStyle: "long"
+  });
 
   assert.ok(prompt.includes("STRICT JSON"));
   assert.ok(prompt.includes("Return JSON only"));
-  assert.ok(prompt.includes("Genki Lesson 16"));
-  assert.ok(prompt.includes("five minutes"));
+  assert.ok(prompt.includes("targetDurationSec: 420"));
+  assert.ok(prompt.includes("targetDurationBandSec: 380..470"));
+  assert.ok(prompt.includes("learnerLevel: lower_intermediate"));
+  assert.ok(prompt.includes("lessonFocus: conversation_flow"));
+  assert.ok(prompt.includes("repetitionIntensity: heavy"));
+  assert.ok(prompt.includes("pauseStyle: long"));
   assert.ok(prompt.includes("section order"));
   assert.ok(prompt.includes("introduction"));
   assert.ok(prompt.includes("short_practice"));
@@ -32,6 +42,7 @@ test("generation prompt includes complete Milestone 2 constraints", () => {
   assert.ok(prompt.includes("Do not include estimatedDurationSec"));
   assert.ok(prompt.includes("Japanese only"));
   assert.ok(prompt.includes("Repeat requestedTopic for strict alignment"));
+  assert.ok(prompt.includes("requestedSettings:"));
 });
 
 test("Unicode ～ input survives prompt construction", () => {

@@ -32,6 +32,84 @@ test("successful generation in mock mode", async () => {
   assert.equal(res.status, "ok");
   assert.equal(res.validationMeta.repairApplied, false);
   assert.equal(Array.isArray(res.lesson.sections), true);
+  assert.deepEqual(res.validationMeta.settings, {
+    targetDurationSec: 300,
+    learnerLevel: "genki_16",
+    lessonFocus: "balanced",
+    repetitionIntensity: "standard",
+    pauseStyle: "standard"
+  });
+});
+
+test("service accepts valid settings and echoes normalized values", async () => {
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
+  const res = await service.generateLesson({
+    topic: "週末",
+    settings: {
+      targetDurationSec: 300,
+      learnerLevel: "lower_intermediate",
+      lessonFocus: "vocabulary_reuse",
+      repetitionIntensity: "heavy",
+      pauseStyle: "long"
+    }
+  });
+
+  assert.equal(res.status, "ok");
+  assert.deepEqual(res.validationMeta.settings, {
+    targetDurationSec: 300,
+    learnerLevel: "lower_intermediate",
+    lessonFocus: "vocabulary_reuse",
+    repetitionIntensity: "heavy",
+    pauseStyle: "long"
+  });
+});
+
+test("service accepts partial settings and defaults missing values", async () => {
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
+  const res = await service.generateLesson({
+    topic: "週末",
+    settings: {
+      targetDurationSec: 180,
+      lessonFocus: "conversation_flow"
+    }
+  });
+
+  assert.equal(res.status, "ok");
+  assert.deepEqual(res.validationMeta.settings, {
+    targetDurationSec: 180,
+    learnerLevel: "genki_16",
+    lessonFocus: "conversation_flow",
+    repetitionIntensity: "standard",
+    pauseStyle: "standard"
+  });
+});
+
+test("service rejects invalid explicit settings and skips provider call", async () => {
+  let providerCalled = false;
+  const adapter = {
+    generateStructuredLesson: async () => {
+      providerCalled = true;
+      return { rawOutput: "{}", diagnostics: [] };
+    },
+    repairStructuredLesson: async () => {
+      providerCalled = true;
+      return { rawOutput: "{}", diagnostics: [] };
+    }
+  };
+
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" }, { adapter });
+  const res = await service.generateLesson({
+    topic: "週末",
+    settings: {
+      targetDurationSec: 111,
+      learnerLevel: "bad"
+    }
+  });
+
+  assert.equal(res.status, "error");
+  assert.equal(res.retryable, false);
+  assert.ok(res.errorCodes.includes("INVALID_GENERATION_SETTINGS"));
+  assert.equal(providerCalled, false);
 });
 
 test("repair-success fixture no longer auto-repairs on warning-only deviations", async () => {

@@ -1,6 +1,7 @@
 "use strict";
 
 const { DURATION_BAND, ERROR_CODES } = require("./constants");
+const { getTargetDurationBand } = require("./generationSettings");
 
 const BASE_MS_PER_CHAR = 170;
 
@@ -28,13 +29,17 @@ function estimateLessonDurationSec(lesson) {
   return Math.round(totalMs / 1000);
 }
 
-function classifyDuration(sec) {
-  if (sec >= 270 && sec <= 330) {
+function classifyDuration(sec, targetDurationSec) {
+  const band = getTargetDurationBand(targetDurationSec);
+
+  if (sec >= band.minSec && sec <= band.maxSec) {
     return { band: DURATION_BAND.VALID, code: null };
   }
-  if ((sec >= 180 && sec <= 269) || (sec >= 331 && sec <= 450)) {
+
+  if ((sec >= band.repairableMinSec && sec < band.minSec) || (sec > band.maxSec && sec <= band.repairableMaxSec)) {
     return { band: DURATION_BAND.REPAIRABLE, code: ERROR_CODES.DURATION_WARNING };
   }
+
   return { band: DURATION_BAND.HARD_ERROR, code: ERROR_CODES.DURATION_HARD };
 }
 
