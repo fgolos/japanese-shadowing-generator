@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/episode-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "episodeType",
+    "title",
+    "topic",
+    "language",
+    "learnerBoundary",
+    "speakerMap",
+    "sections",
+    "generationWarnings"
+  ],
+  "properties": {
+    "formatVersion": {
+      "const": "episode_v1"
+    },
+    "episodeType": {
+      "type": "string",
+      "enum": [
+        "shadowing",
+        "podcast_drill",
+        "monologue",
+        "vocabulary_drill"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "language": {
+      "const": "ja"
+    },
+    "learnerBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["boundaryText", "bannedConcepts", "grammarFocus"],
+      "properties": {
+        "boundaryText": {
+          "type": ["string", "null"]
+        },
+        "bannedConcepts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "grammarFocus": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "speakerMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["narrator_en", "speaker_male_ja", "speaker_female_ja"],
+      "properties": {
+        "narrator_en": {
+          "type": ["string", "null"]
+        },
+        "speaker_male_ja": {
+          "type": ["string", "null"]
+        },
+        "speaker_female_ja": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "generationWarnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "steps"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "role",
+        "text",
+        "chunkType",
+        "repeatCount",
+        "pauseAfterMs",
+        "synthesisSpeed",
+        "interaction",
+        "expectsLearnerResponse"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": ["narrator_en", "speaker_male_ja", "speaker_female_ja"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speechText": {
+          "type": ["string", "null"]
+        },
+        "pronunciation_kana": {
+          "type": ["string", "null"]
+        },
+        "chunkType": {
+          "type": "string",
+          "enum": ["phrase", "sentence"]
+        },
+        "repeatCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "pauseAfterMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "synthesisSpeed": {
+          "type": "number",
+          "minimum": 0.75,
+          "maximum": 1.25
+        },
+        "interaction": {
+          "type": "string",
+          "enum": ["listen", "repeat", "answer", "shadow"]
+        },
+        "expectsLearnerResponse": {
+          "type": "boolean"
+        },
+        "pausePromptLabel": {
+          "type": ["string", "null"]
+        }
+      }
+    }
+  }
+}
