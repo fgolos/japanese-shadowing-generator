@@ -157,6 +157,48 @@ body {
   margin: 0.3rem 0;
 }
 
+.library-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.library-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.library-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.6rem 0.7rem;
+  background: #fbfdff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.library-item-title {
+  font-weight: 600;
+}
+
+.library-item-meta {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.library-item-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .controls-row,
 .seek-row,
 .download-row {

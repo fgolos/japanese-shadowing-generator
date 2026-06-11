@@ -67,11 +67,83 @@
     };
   }
 
+  function utf8ByteLength(text) {
+    const value = String(text || "");
+    if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
+      return Buffer.byteLength(value, "utf8");
+    }
+    return new TextEncoder().encode(value).length;
+  }
+
+  function buildBase64AudioDataUrl(base64Audio, contentType) {
+    const base64 = String(base64Audio || "").trim();
+    if (!base64) {
+      return "";
+    }
+    const mime = String(contentType || "audio/mpeg").trim() || "audio/mpeg";
+    return "data:" + mime + ";base64," + base64;
+  }
+
+  function buildScriptDataUrl(scriptText) {
+    const text = String(scriptText || "");
+    return "data:text/plain;charset=utf-8," + encodeURIComponent(text);
+  }
+
+  function normalizeLibraryLessonResponse(payload) {
+    const input = payload && typeof payload === "object" ? payload : {};
+    const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
+    const sync = input.sync && typeof input.sync === "object" ? input.sync : { instances: [] };
+    const diagnostics = input.diagnostics && typeof input.diagnostics === "object" ? input.diagnostics : {};
+    const validationMeta = input.validationMeta && typeof input.validationMeta === "object"
+      ? Object.assign({}, input.validationMeta)
+      : {};
+    const settings = input.settings && typeof input.settings === "object" ? input.settings : null;
+    if (settings) {
+      validationMeta.settings = Object.assign({}, settings);
+    }
+
+    const audio = input.audio && typeof input.audio === "object" ? input.audio : {};
+    const scriptText = String(input.scriptText || "");
+    const lessonId = String(input.lessonId || "").trim();
+    const requestId = String(metadata.generationRequestId || lessonId || "").trim() || null;
+
+    const durationCandidate = Number.isFinite(diagnostics.mp3DurationMs)
+      ? diagnostics.mp3DurationMs
+      : Number.isFinite(sync.durationMs)
+        ? sync.durationMs
+        : null;
+
+    return {
+      status: "ok",
+      requestId,
+      lesson: input.lesson || null,
+      validationMeta,
+      diagnostics,
+      audio: {
+        src: buildBase64AudioDataUrl(audio.base64, audio.contentType),
+        durationMs: durationCandidate,
+        byteLength: Number.isFinite(audio.byteLength) ? audio.byteLength : null,
+        contentType: String(audio.contentType || "audio/mpeg").trim() || "audio/mpeg",
+        downloadName: "lesson.mp3"
+      },
+      script: {
+        src: buildScriptDataUrl(scriptText),
+        byteLength: utf8ByteLength(scriptText),
+        contentType: "text/plain; charset=utf-8",
+        downloadName: "lesson.txt"
+      },
+      sync
+    };
+  }
+
   const appApi = {
     DEFAULT_GENERATION_SETTINGS,
     SUPPORTED_GENERATION_SETTINGS,
     normalizeGenerationSettings,
-    buildGenerationRequestPayload
+    buildGenerationRequestPayload,
+    buildBase64AudioDataUrl,
+    buildScriptDataUrl,
+    normalizeLibraryLessonResponse
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -99,6 +171,8 @@
     audioMeta: null,
     scriptMeta: null,
     diagnostics: null,
+    libraryLessons: [],
+    currentLoadedLibraryLessonId: null,
     isGenerating: false,
     autoScrollEnabled: true,
     manualScrollSuspendedByUser: false,
@@ -123,6 +197,10 @@
     repetitionIntensitySelect: document.getElementById("repetitionIntensitySelect"),
     pauseStyleSelect: document.getElementById("pauseStyleSelect"),
     generateBtn: document.getElementById("generateBtn"),
+    libraryPanel: document.getElementById("libraryPanel"),
+    refreshLibraryBtn: document.getElementById("refreshLibraryBtn"),
+    libraryStatus: document.getElementById("libraryStatus"),
+    libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
     progressText: document.getElementById("progressText"),
@@ -163,6 +241,9 @@
     }
     dom.modeSelect.value = state.mode;
     await applyMode();
+    if (state.mode === "m2") {
+      await refreshLibraryLessons();
+    }
   }
 
   function bindEvents() {
@@ -172,6 +253,12 @@
     });
 
     dom.generateBtn.addEventListener("click", onGenerateClicked);
+
+    if (dom.refreshLibraryBtn) {
+      dom.refreshLibraryBtn.addEventListener("click", async function () {
+        await refreshLibraryLessons();
+      });
+    }
 
     dom.playPauseBtn.addEventListener("click", function () {
       if (!hasLoadedAudio()) {
@@ -306,6 +393,9 @@
       dom.audioDownload.hidden = false;
       dom.scriptDownload.hidden = false;
       hideDeveloperReviewPanel();
+      if (dom.libraryPanel) {
+        dom.libraryPanel.hidden = true;
+      }
 
       if (!state.milestone1AssetsLoaded) {
         await loadMockAssets();
@@ -330,7 +420,248 @@
     dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
     hideDeveloperReviewPanel();
+    if (dom.libraryPanel) {
+      dom.libraryPanel.hidden = false;
+    }
     dom.generateBtn.disabled = false;
+    await refreshLibraryLessons();
+  }
+
+  function setLibraryStatus(message) {
+    if (!dom.libraryStatus) {
+      return;
+    }
+    dom.libraryStatus.textContent = String(message || "");
+  }
+
+  function formatLibrarySavedAt(savedAt) {
+    const value = String(savedAt || "").trim();
+    if (!value) {
+      return "unknown save date";
+    }
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) {
+      return value;
+    }
+    return date.toLocaleString();
+  }
+
+  function renderLibraryLessons() {
+    if (!dom.libraryList) {
+      return;
+    }
+
+    dom.libraryList.innerHTML = "";
+    const lessons = Array.isArray(state.libraryLessons) ? state.libraryLessons : [];
+
+    if (lessons.length === 0) {
+      setLibraryStatus("No saved lessons yet.");
+      return;
+    }
+
+    setLibraryStatus("Saved lessons: " + lessons.length);
+
+    for (const lesson of lessons) {
+      const item = document.createElement("li");
+      item.className = "library-item";
+
+      const info = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "library-item-title";
+      title.textContent = String(lesson.title || "Untitled lesson");
+
+      const meta = document.createElement("div");
+      meta.className = "library-item-meta";
+      meta.textContent = "Topic: " + String(lesson.topic || "(none)") + " | Saved: " + formatLibrarySavedAt(lesson.savedAt);
+
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const actions = document.createElement("div");
+      actions.className = "library-item-actions";
+
+      const loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "button";
+      loadBtn.textContent = "Load";
+      loadBtn.addEventListener("click", async function () {
+        await loadLibraryLesson(String(lesson.lessonId || ""));
+      });
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "button";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", async function () {
+        await deleteLibraryLesson(String(lesson.lessonId || ""));
+      });
+
+      actions.appendChild(loadBtn);
+      actions.appendChild(deleteBtn);
+
+      item.appendChild(info);
+      item.appendChild(actions);
+      dom.libraryList.appendChild(item);
+    }
+  }
+
+  async function refreshLibraryLessons() {
+    if (!dom.libraryList) {
+      return;
+    }
+
+    setLibraryStatus("Loading saved lessons...");
+    try {
+      const response = await fetch("/api/library/lessons");
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok" || !Array.isArray(payload.lessons)) {
+        setLibraryStatus("Could not load saved lessons.");
+        state.libraryLessons = [];
+        renderLibraryLessons();
+        return;
+      }
+
+      state.libraryLessons = payload.lessons;
+      renderLibraryLessons();
+    } catch (_error) {
+      setLibraryStatus("Could not load saved lessons.");
+      state.libraryLessons = [];
+      renderLibraryLessons();
+    }
+  }
+
+  async function loadLibraryLesson(lessonId) {
+    const normalizedId = String(lessonId || "").trim();
+    if (!normalizedId) {
+      return;
+    }
+
+    setLibraryStatus("Loading lesson...");
+    clearErrors();
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId));
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        showErrors([
+          payload && payload.userMessage ? payload.userMessage : "Could not load saved lesson.",
+          "Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none")
+        ]);
+        setLibraryStatus("Could not load saved lesson.");
+        return;
+      }
+
+      const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(
+        normalizeLibraryLessonResponse(payload)
+      );
+
+      if (!normalizedResponse.lesson) {
+        showErrors(["Saved lesson is missing required lesson payload."]);
+        setLibraryStatus("Could not load saved lesson.");
+        return;
+      }
+
+      resetLoadedLessonState();
+      state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
+      state.sync = normalizedResponse.sync;
+      state.syncInstances = buildSyncInstancesForCurrentLesson();
+      state.audioMeta = normalizedResponse.audio;
+      state.scriptMeta = normalizedResponse.script;
+      state.diagnostics = normalizedResponse.diagnostics;
+      state.currentLoadedLibraryLessonId = normalizedId;
+
+      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
+      state.transcriptSections = transcriptModel.sections;
+      state.transcriptTrailingLines = transcriptModel.trailingLines;
+
+      dom.lessonTitle.textContent = state.lesson.title;
+      dom.lessonTopic.textContent = state.lesson.topic;
+      state.enteredTopic = (normalizedResponse.validationMeta && normalizedResponse.validationMeta.requestedTopic)
+        ? normalizedResponse.validationMeta.requestedTopic
+        : state.lesson.topic;
+      dom.enteredTopicLabel.textContent = state.enteredTopic || "(loaded from library)";
+      dom.lessonView.hidden = false;
+
+      showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
+      renderDeveloperReviewPanel(normalizedResponse);
+      renderTranscript();
+      applyDownloadState();
+
+      if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
+        dom.playerWrap.hidden = true;
+        dom.audioNotice.hidden = false;
+        dom.audioNotice.textContent = "Saved lesson text is available, but audio playback metadata was incomplete.";
+        if (state.syncInstances.length === 0) {
+          normalizedResponse.missingSyncFields.push("sync.instances (empty)");
+        }
+        showPhase6MissingFieldsError(normalizedResponse);
+        setLibraryStatus("Loaded lesson with incomplete playback metadata.");
+        return;
+      }
+
+      dom.playerWrap.hidden = false;
+      dom.audioNotice.hidden = true;
+
+      state.audioReady = false;
+      dom.audio.src = normalizedResponse.audio.src;
+      dom.audio.load();
+
+      setLibraryStatus("Loaded lesson: " + state.lesson.title);
+    } catch (_error) {
+      showErrors(["Could not load saved lesson."]);
+      setLibraryStatus("Could not load saved lesson.");
+    }
+  }
+
+  async function deleteLibraryLesson(lessonId) {
+    const normalizedId = String(lessonId || "").trim();
+    if (!normalizedId) {
+      return;
+    }
+
+    setLibraryStatus("Deleting lesson...");
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
+        method: "DELETE"
+      });
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        showErrors([
+          payload && payload.userMessage ? payload.userMessage : "Could not delete saved lesson.",
+          "Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none")
+        ]);
+        setLibraryStatus("Could not delete saved lesson.");
+        return;
+      }
+
+      await refreshLibraryLessons();
+      if (state.currentLoadedLibraryLessonId === normalizedId) {
+        setLibraryStatus("Deleted lesson from library. The currently loaded lesson remains open until you switch.");
+      }
+    } catch (_error) {
+      showErrors(["Could not delete saved lesson."]);
+      setLibraryStatus("Could not delete saved lesson.");
+    }
   }
 
   function formatReviewValue(value, options) {
@@ -584,6 +915,7 @@
     state.audioMeta = null;
     state.scriptMeta = null;
     state.diagnostics = null;
+    state.currentLoadedLibraryLessonId = null;
     state.manualScrollSuspendedByUser = false;
     state.isProgrammaticScroll = false;
     state.manualScrollIntent = false;
@@ -910,6 +1242,8 @@
       state.audioReady = false;
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
+
+      refreshLibraryLessons().catch(() => null);
     } catch (_error) {
       showErrors([
         "Could not generate a valid lesson. Your topic was preserved. Please retry.",

@@ -84,6 +84,15 @@
       <button id="generateBtn" class="button primary" type="button" disabled>Generate Lesson</button>
     </section>
 
+    <section id="libraryPanel" class="card" aria-labelledby="libraryHeading">
+      <div class="library-header-row">
+        <h2 id="libraryHeading">Saved library lessons</h2>
+        <button id="refreshLibraryBtn" class="button" type="button">Refresh</button>
+      </div>
+      <p id="libraryStatus" class="status">Loading saved lessons...</p>
+      <ul id="libraryList" class="library-list" aria-live="polite"></ul>
+    </section>
+
     <section id="errorPanel" class="card error" hidden aria-live="assertive">
       <h2>Generation issue</h2>
       <p>Please review the details below and retry.</p>
