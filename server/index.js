@@ -69,6 +69,90 @@ function createAppServer(options) {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/api/library/lessons") {
+        try {
+          const lessons = await libraryStore.listLessons();
+          sendJson(res, 200, {
+            status: "ok",
+            lessons
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      const lessonPathMatch = /^\/api\/library\/lessons\/([^/]+)$/.exec(url.pathname);
+      if (lessonPathMatch && req.method === "GET") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonPathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        try {
+          const record = await libraryStore.readLesson(lessonId);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: record.lessonId,
+            lesson: record.lesson,
+            sync: record.sync,
+            scriptText: record.scriptText,
+            audio: {
+              contentType: "audio/mpeg",
+              byteLength: record.audioByteLength,
+              base64: record.audioBuffer.toString("base64")
+            },
+            metadata: record.metadata,
+            settings: record.settings,
+            diagnostics: record.diagnostics,
+            validationMeta: record.validationMeta
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      if (lessonPathMatch && req.method === "DELETE") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonPathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        try {
+          const result = await libraryStore.deleteLesson(lessonId);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: result.lessonId
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/api/generate-lesson") {
         let body;
         try {
@@ -276,6 +360,45 @@ function sendJson(res, code, payload) {
     "Cache-Control": "no-store"
   });
   res.end(body);
+}
+
+function sendLibraryApiError(res, error) {
+  const code = error && error.code;
+  if (!code || !String(code).startsWith("LIBRARY_")) {
+    return false;
+  }
+
+  if (code === "LIBRARY_LESSON_NOT_FOUND") {
+    sendJson(res, 404, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "Lesson was not found."
+    });
+    return true;
+  }
+
+  if (
+    code === "LIBRARY_INVALID_LESSON_ID"
+    || code === "LIBRARY_PATH_TRAVERSAL_DETECTED"
+    || code === "LIBRARY_INVALID_INPUT"
+  ) {
+    sendJson(res, 400, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "Library request is invalid."
+    });
+    return true;
+  }
+
+  sendJson(res, 500, {
+    status: "error",
+    retryable: true,
+    errorCodes: [code],
+    userMessage: "Library operation failed."
+  });
+  return true;
 }
 
 function normalizeAudioErrorCode(error) {

@@ -900,3 +900,196 @@ test("server waits for library save rejection and still returns success", async 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("server lists saved lessons from library store", async () => {
+  const mockLessons = [
+    {
+      lessonId: "11111111-1111-1111-1111-111111111111",
+      title: "Weekend plans",
+      topic: "週末",
+      savedAt: "2026-06-11T12:00:00.000Z"
+    }
+  ];
+
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => mockLessons,
+      readLesson: async () => {
+        throw new Error("not used");
+      },
+      deleteLesson: async () => {
+        throw new Error("not used");
+      },
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(port, "GET", "/api/library/lessons");
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.deepEqual(parsed.lessons, mockLessons);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server returns library lesson detail by lessonId", async () => {
+  let seenLessonId = null;
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async (lessonId) => {
+        seenLessonId = lessonId;
+        return {
+          lessonId,
+          lesson: { title: "Saved", topic: "旅行", language: "ja", sections: [], generationWarnings: [] },
+          sync: { sampleRate: 24000, durationMs: 1000, instances: [] },
+          scriptText: "script text",
+          audioBuffer: Buffer.from([1, 2, 3]),
+          audioByteLength: 3,
+          metadata: { lessonId, generationRequestId: "req-1", savedAt: "2026-06-11T12:00:00.000Z" },
+          settings: { targetDurationSec: 300 },
+          diagnostics: { generationMode: "mock", speechMode: "mock" },
+          validationMeta: { repairApplied: false, errorCodes: [] }
+        };
+      },
+      deleteLesson: async () => ({ lessonId: "x" }),
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "11111111-1111-1111-1111-111111111111";
+
+  try {
+    const res = await httpRequest(port, "GET", `/api/library/lessons/${lessonId}`);
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(seenLessonId, lessonId);
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(parsed.scriptText, "script text");
+    assert.equal(parsed.audio.byteLength, 3);
+    assert.equal(parsed.audio.contentType, "audio/mpeg");
+    assert.equal(parsed.audio.base64, "AQID");
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.sync);
+    assert.ok(parsed.metadata);
+    assert.ok(parsed.settings);
+    assert.ok(parsed.diagnostics);
+    assert.ok(parsed.validationMeta);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server deletes library lesson by lessonId", async () => {
+  let seenLessonId = null;
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async () => {
+        throw new Error("not used");
+      },
+      deleteLesson: async (lessonId) => {
+        seenLessonId = lessonId;
+        return { lessonId };
+      },
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "11111111-1111-1111-1111-111111111111";
+
+  try {
+    const res = await httpRequest(port, "DELETE", `/api/library/lessons/${lessonId}`);
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(seenLessonId, lessonId);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server returns 404 for missing library lesson detail", async () => {
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async () => {
+        const error = new Error("missing");
+        error.code = "LIBRARY_LESSON_NOT_FOUND";
+        throw error;
+      },
+      deleteLesson: async () => ({ lessonId: "x" }),
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(port, "GET", "/api/library/lessons/11111111-1111-1111-1111-111111111111");
+    assert.equal(res.statusCode, 404);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("LIBRARY_LESSON_NOT_FOUND"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server returns 400 for invalid library lessonId", async () => {
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async () => {
+        const error = new Error("invalid");
+        error.code = "LIBRARY_INVALID_LESSON_ID";
+        throw error;
+      },
+      deleteLesson: async () => ({ lessonId: "x" }),
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(port, "GET", "/api/library/lessons/not-a-uuid");
+    assert.equal(res.statusCode, 400);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("LIBRARY_INVALID_LESSON_ID"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
