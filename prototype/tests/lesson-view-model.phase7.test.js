@@ -78,7 +78,16 @@ test("normalizeGeneratedResponse keeps lesson/audio/script/sync and diagnostics"
     status: "ok",
     requestId: "req-12345678",
     lesson: { title: "t", topic: "x", sections: [], segments: [] },
-    validationMeta: { repairApplied: false },
+    validationMeta: {
+      repairApplied: false,
+      settings: {
+        targetDurationSec: 300,
+        learnerLevel: "genki_16",
+        lessonFocus: "balanced",
+        repetitionIntensity: "standard",
+        pauseStyle: "standard"
+      }
+    },
     audio: { src: "/artifacts/req-12345678/lesson.mp3", downloadName: "lesson.mp3" },
     script: { src: "/artifacts/req-12345678/lesson.txt", downloadName: "lesson.txt" },
     sync: { sampleRate: 24000, durationMs: 1200, instances: [{ sourceSegmentId: "s1" }] },
@@ -92,6 +101,7 @@ test("normalizeGeneratedResponse keeps lesson/audio/script/sync and diagnostics"
   assert.equal(normalized.script.src, "/artifacts/req-12345678/lesson.txt");
   assert.equal(normalized.syncInstances.length, 1);
   assert.equal(normalized.diagnostics.speechMode, "mock");
+  assert.equal(normalized.validationMeta.settings.targetDurationSec, 300);
   assert.equal(normalized.hasRequiredAudioAndSync, true);
 });
 
@@ -106,4 +116,28 @@ test("normalizeGeneratedResponse flags missing audio/sync fields", () => {
   assert.equal(normalized.hasRequiredAudioAndSync, false);
   assert.ok(normalized.missingAudioFields.includes("audio.src"));
   assert.ok(normalized.missingSyncFields.includes("sync.instances"));
+});
+
+test("buildTranscriptRenderModel uses sync.instances for repeat markers", () => {
+  const lesson = {
+    title: "週末",
+    topic: "週末",
+    sections: [
+      {
+        type: "repeat_after",
+        label: "Repeat",
+        segments: [{ id: "s1", text: "明日は買い物に行きます。" }]
+      }
+    ],
+    segments: [{ id: "s1", text: "明日は買い物に行きます。" }]
+  };
+
+  const model = buildTranscriptRenderModel(lesson, [
+    { instanceId: "i1", sourceSegmentId: "s1" },
+    { instanceId: "i2", sourceSegmentId: "s1" }
+  ]);
+
+  const line = model.sections[0].transcriptLines[0];
+  assert.equal(line.sourceSegmentId, "s1");
+  assert.equal(line.repeatMarker, "x2");
 });

@@ -18,13 +18,69 @@
       <h2 id="generateHeading">Generate lesson</h2>
       <label for="modeSelect" class="label">Mode</label>
       <select id="modeSelect" class="select" aria-describedby="modeHelp">
-        <option value="m2" selected>Milestone 3 generation (API + audio)</option>
+        <option value="m2" selected>Generated lesson (API + audio)</option>
         <option value="m1">Milestone 1 static regression</option>
       </select>
       <p id="modeHelp" class="help-text">Use Milestone 1 mode only for static regression checks.</p>
       <label for="topicInput" class="label">Topic</label>
       <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
       <p id="topicHelp" class="help-text">This prototype always returns one sample lesson for any entered topic.</p>
+
+      <div class="settings-grid" aria-label="Generation settings">
+        <div>
+          <label for="targetDurationSelect" class="label">Target duration</label>
+          <select id="targetDurationSelect" class="select">
+            <option value="180">3 minutes</option>
+            <option value="300" selected>5 minutes</option>
+            <option value="420">7 minutes</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="learnerLevelSelect" class="label">Learner level</label>
+          <select id="learnerLevelSelect" class="select">
+            <option value="beginner_review">Beginner review</option>
+            <option value="genki_16" selected>Genki Lesson 16</option>
+            <option value="lower_intermediate">Lower intermediate</option>
+            <option value="intermediate">Intermediate</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="lessonFocusSelect" class="label">Lesson focus</label>
+          <select id="lessonFocusSelect" class="select">
+            <option value="balanced" selected>Balanced</option>
+            <option value="grammar_pattern">Grammar pattern</option>
+            <option value="conversation_flow">Conversation flow</option>
+            <option value="vocabulary_reuse">Vocabulary reuse</option>
+            <option value="natural_recap">Natural recap</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="advanced-settings">
+        <summary>Advanced settings (optional)</summary>
+        <div class="settings-grid advanced-grid">
+          <div>
+            <label for="repetitionIntensitySelect" class="label">Repetition intensity</label>
+            <select id="repetitionIntensitySelect" class="select">
+              <option value="light">Light</option>
+              <option value="standard" selected>Standard</option>
+              <option value="heavy">Heavy</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="pauseStyleSelect" class="label">Pause style</label>
+            <select id="pauseStyleSelect" class="select">
+              <option value="short">Shorter pauses</option>
+              <option value="standard" selected>Standard pauses</option>
+              <option value="long">Longer repeat-after pauses</option>
+            </select>
+          </div>
+        </div>
+      </details>
+
       <button id="generateBtn" class="button primary" type="button" disabled>Generate Lesson</button>
     </section>
 

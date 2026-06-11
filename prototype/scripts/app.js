@@ -1,6 +1,89 @@
 ﻿"use strict";
 
-(function () {
+(function (globalScope) {
+  const DEFAULT_GENERATION_SETTINGS = {
+    targetDurationSec: 300,
+    learnerLevel: "genki_16",
+    lessonFocus: "balanced",
+    repetitionIntensity: "standard",
+    pauseStyle: "standard"
+  };
+
+  const SUPPORTED_GENERATION_SETTINGS = {
+    targetDurationSec: [180, 300, 420],
+    learnerLevel: ["beginner_review", "genki_16", "lower_intermediate", "intermediate"],
+    lessonFocus: ["balanced", "grammar_pattern", "conversation_flow", "vocabulary_reuse", "natural_recap"],
+    repetitionIntensity: ["light", "standard", "heavy"],
+    pauseStyle: ["short", "standard", "long"]
+  };
+
+  function normalizeEnumSetting(value, allowed, fallback) {
+    const normalized = String(value || "").trim().toLowerCase();
+    if (allowed.includes(normalized)) {
+      return normalized;
+    }
+    return fallback;
+  }
+
+  function normalizeTargetDuration(value) {
+    const numeric = Number(value);
+    if (SUPPORTED_GENERATION_SETTINGS.targetDurationSec.includes(numeric)) {
+      return numeric;
+    }
+    return DEFAULT_GENERATION_SETTINGS.targetDurationSec;
+  }
+
+  function normalizeGenerationSettings(rawSettings) {
+    const input = rawSettings && typeof rawSettings === "object" ? rawSettings : {};
+    return {
+      targetDurationSec: normalizeTargetDuration(input.targetDurationSec),
+      learnerLevel: normalizeEnumSetting(
+        input.learnerLevel,
+        SUPPORTED_GENERATION_SETTINGS.learnerLevel,
+        DEFAULT_GENERATION_SETTINGS.learnerLevel
+      ),
+      lessonFocus: normalizeEnumSetting(
+        input.lessonFocus,
+        SUPPORTED_GENERATION_SETTINGS.lessonFocus,
+        DEFAULT_GENERATION_SETTINGS.lessonFocus
+      ),
+      repetitionIntensity: normalizeEnumSetting(
+        input.repetitionIntensity,
+        SUPPORTED_GENERATION_SETTINGS.repetitionIntensity,
+        DEFAULT_GENERATION_SETTINGS.repetitionIntensity
+      ),
+      pauseStyle: normalizeEnumSetting(
+        input.pauseStyle,
+        SUPPORTED_GENERATION_SETTINGS.pauseStyle,
+        DEFAULT_GENERATION_SETTINGS.pauseStyle
+      )
+    };
+  }
+
+  function buildGenerationRequestPayload(topic, rawSettings) {
+    return {
+      topic: String(topic || "").trim(),
+      settings: normalizeGenerationSettings(rawSettings)
+    };
+  }
+
+  const appApi = {
+    DEFAULT_GENERATION_SETTINGS,
+    SUPPORTED_GENERATION_SETTINGS,
+    normalizeGenerationSettings,
+    buildGenerationRequestPayload
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = appApi;
+  }
+
+  globalScope.PrototypeApp = appApi;
+
+  if (typeof document === "undefined") {
+    return;
+  }
+
   const state = {
     mode: "m2",
     lesson: null,
@@ -33,6 +116,12 @@
   const dom = {
     modeSelect: document.getElementById("modeSelect"),
     topicInput: document.getElementById("topicInput"),
+    topicHelp: document.getElementById("topicHelp"),
+    targetDurationSelect: document.getElementById("targetDurationSelect"),
+    learnerLevelSelect: document.getElementById("learnerLevelSelect"),
+    lessonFocusSelect: document.getElementById("lessonFocusSelect"),
+    repetitionIntensitySelect: document.getElementById("repetitionIntensitySelect"),
+    pauseStyleSelect: document.getElementById("pauseStyleSelect"),
     generateBtn: document.getElementById("generateBtn"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
@@ -204,8 +293,9 @@
     dom.repairStatus.hidden = true;
 
     if (state.mode === "m1") {
+      setGenerationControlsEnabled(false);
       dom.sampleModeNote.textContent = "Sample mode: any topic returns the same static lesson.";
-      document.getElementById("topicHelp").textContent =
+      dom.topicHelp.textContent =
         "This prototype always returns one sample lesson for any entered topic.";
       dom.playerWrap.hidden = false;
       dom.audioNotice.hidden = true;
@@ -219,10 +309,11 @@
       return;
     }
 
+    setGenerationControlsEnabled(true);
     dom.sampleModeNote.textContent =
-      "Milestone 3 mode: generation uses same-origin POST /api/generate-lesson and includes audio artifacts."
+      "Generated lesson mode: requests use same-origin POST /api/generate-lesson and include audio artifacts."
       + " Use Milestone 1 mode for static regression only.";
-    document.getElementById("topicHelp").textContent =
+    dom.topicHelp.textContent =
       "Enter a Japanese, English, or Russian topic to generate a structured Japanese lesson with MP3 + sync.";
 
     resetLoadedLessonState();
@@ -234,6 +325,22 @@
     dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
     dom.generateBtn.disabled = false;
+  }
+
+  function setGenerationControlsEnabled(enabled) {
+    const controls = [
+      dom.targetDurationSelect,
+      dom.learnerLevelSelect,
+      dom.lessonFocusSelect,
+      dom.repetitionIntensitySelect,
+      dom.pauseStyleSelect
+    ];
+
+    for (const control of controls) {
+      if (control) {
+        control.disabled = !enabled;
+      }
+    }
   }
 
   async function loadMockAssets() {
@@ -514,6 +621,16 @@
     ]);
   }
 
+  function getSelectedGenerationSettingsFromDom() {
+    return {
+      targetDurationSec: dom.targetDurationSelect ? Number(dom.targetDurationSelect.value) : undefined,
+      learnerLevel: dom.learnerLevelSelect ? dom.learnerLevelSelect.value : undefined,
+      lessonFocus: dom.lessonFocusSelect ? dom.lessonFocusSelect.value : undefined,
+      repetitionIntensity: dom.repetitionIntensitySelect ? dom.repetitionIntensitySelect.value : undefined,
+      pauseStyle: dom.pauseStyleSelect ? dom.pauseStyleSelect.value : undefined
+    };
+  }
+
   async function onGenerateClicked() {
     if (state.isGenerating) {
       return;
@@ -559,13 +676,17 @@
   async function generateMilestone2Lesson() {
     try {
       resetLoadedLessonState();
+      const requestPayload = buildGenerationRequestPayload(
+        state.enteredTopic,
+        getSelectedGenerationSettingsFromDom()
+      );
 
       const response = await fetch("/api/generate-lesson", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ topic: state.enteredTopic })
+        body: JSON.stringify(requestPayload)
       });
 
       let payload = null;
@@ -784,4 +905,4 @@
   }
 
   initialize();
-})();
+})(typeof window !== "undefined" ? window : globalThis);
