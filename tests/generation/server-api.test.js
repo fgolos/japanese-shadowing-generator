@@ -94,9 +94,9 @@ test("Unicode ～ topic survives request parsing", async () => {
       }
     },
     generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 1000 },
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 305000 },
       script: { txtBuffer: Buffer.from("ok", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 1000, instances: [] },
+      sync: { sampleRate: 24000, durationMs: 304000, instances: [] },
       diagnostics: {
         speechMode: "mock",
         playbackInstanceCount: 0,
@@ -112,7 +112,14 @@ test("Unicode ～ topic survives request parsing", async () => {
           status: "ok",
           requestId: "test-request-id",
           lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
-          validationMeta: { requestedTopic: topic, promptTopicLine: `requestedTopic: ${topic}`, repairApplied: false, errorCodes: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `requestedTopic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 292,
+            settings: { targetDurationSec: 300 }
+          },
           userMessage: "ok"
         };
       }
@@ -134,6 +141,85 @@ test("Unicode ～ topic survives request parsing", async () => {
     assert.equal(res.statusCode, 200);
     assert.equal(seen.topic, "～たり～たりする");
     assert.equal(seen.settings, undefined);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server response includes duration review metadata after audio generation", async () => {
+  const server = createAppServer({
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/test-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/test-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 305000 },
+      script: { txtBuffer: Buffer.from("ok", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 304000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 1000
+      }
+    }),
+    service: {
+      generateLesson: async ({ topic }) => {
+        return {
+          status: "ok",
+          requestId: "test-request-id",
+          lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `requestedTopic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 292,
+            settings: { targetDurationSec: 300 }
+          },
+          userMessage: "ok"
+        };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "週末" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.deepEqual(parsed.validationMeta.durationReview, {
+      targetDurationSec: 300,
+      targetMinSec: 270,
+      targetMaxSec: 330,
+      estimatedDurationSec: 292,
+      actualAudioDurationSec: 305,
+      syncDurationSec: 304,
+      actualDeltaSec: 5,
+      actualBand: "valid"
+    });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

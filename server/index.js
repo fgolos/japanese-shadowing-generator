@@ -8,6 +8,7 @@ const { URL } = require("node:url");
 const { loadEnvironment } = require("./config/environment");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
 const { generateMockAudioLessonPackage } = require("./generation/generateMockAudioLessonPackage");
+const { buildDurationReview } = require("./generation/durationReview");
 const {
   createArtifactStore,
   DEFAULT_SCRIPT_FALLBACK_NAME
@@ -149,6 +150,21 @@ function createAppServer(options) {
 
           const payload = {
             ...result,
+            validationMeta: {
+              ...result.validationMeta,
+              durationReview: buildDurationReview({
+                settings: result.validationMeta && result.validationMeta.settings,
+                estimatedDurationSec: result.validationMeta && result.validationMeta.calculatedEstimatedDurationSec,
+                actualAudioDurationSec: result && result.audio && Number.isFinite(result.audio.durationMs)
+                  ? result.audio.durationMs / 1000
+                  : packageResult && packageResult.audio && Number.isFinite(packageResult.audio.durationMs)
+                    ? packageResult.audio.durationMs / 1000
+                    : null,
+                syncDurationSec: packageResult && packageResult.sync && Number.isFinite(packageResult.sync.durationMs)
+                  ? packageResult.sync.durationMs / 1000
+                  : null
+              })
+            },
             audio: {
               src: artifactRecord.audioUrl,
               downloadName: artifactRecord.audioDownloadName,
