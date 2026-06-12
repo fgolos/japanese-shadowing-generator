@@ -610,6 +610,7 @@ test("internal gate off preserves existing legacy service behavior", async () =>
   assert.ok(res.lesson);
   assert.equal(typeof res.lesson.title, "string");
   assert.equal(res.validationMeta.generationPath, undefined);
+  assert.equal(res.generationResult, undefined);
 });
 
 test("internal gate on selects episode scaffolding branch", async () => {
@@ -653,14 +654,17 @@ test("episode branch returns episode playback steps instances and synthesis plan
   const res = await service.generateLesson(buildEpisodeScaffoldingInput());
 
   assert.equal(res.status, "ok");
-  assert.equal(res.episode.formatVersion, "episode_v1");
-  assert.equal(Array.isArray(res.playbackSteps), true);
-  assert.equal(Array.isArray(res.playbackInstances), true);
-  assert.equal(typeof res.synthesisPlan, "object");
-  assert.equal(Array.isArray(res.synthesisPlan.synthesisRequests), true);
+  assert.equal(typeof res.generationResult, "object");
+  assert.equal(res.generationResult.kind, "episode_v1_scaffolding");
+  assert.equal(res.generationResult.formatVersion, "episode_v1");
+  assert.equal(res.generationResult.episode.formatVersion, "episode_v1");
+  assert.equal(Array.isArray(res.generationResult.playbackSteps), true);
+  assert.equal(Array.isArray(res.generationResult.playbackInstances), true);
+  assert.equal(typeof res.generationResult.synthesisPlan, "object");
+  assert.equal(Array.isArray(res.generationResult.synthesisPlan.synthesisRequests), true);
 });
 
-test("episode branch uses role voice mapping and repeatCount expansion", async () => {
+test("episode branch uses role voice mapping repeatCount expansion and diagnostics counts", async () => {
   const service = createGenerateLessonService(
     { GENERATION_MODE: "mock" },
     {
@@ -673,13 +677,29 @@ test("episode branch uses role voice mapping and repeatCount expansion", async (
 
   assert.equal(res.status, "ok");
   assert.deepEqual(
-    res.playbackInstances.map((item) => item.instanceId),
+    res.generationResult.playbackInstances.map((item) => item.instanceId),
     ["step-1__1", "step-1__2", "step-2__1"]
   );
 
-  const reqByRole = new Map(res.synthesisPlan.synthesisRequests.map((item) => [item.role, item]));
+  const reqByRole = new Map(res.generationResult.synthesisPlan.synthesisRequests.map((item) => [item.role, item]));
   assert.equal(reqByRole.get("speaker_female_ja").voice, "ja-JP-NanamiNeural");
   assert.equal(reqByRole.get("narrator_en").voice, "en-US-JennyNeural");
+
+  assert.equal(res.generationResult.diagnostics.playbackStepCount, res.generationResult.playbackSteps.length);
+  assert.equal(res.generationResult.diagnostics.playbackInstanceCount, res.generationResult.playbackInstances.length);
+  assert.equal(
+    res.generationResult.diagnostics.uniqueSynthesisRequestCount,
+    res.generationResult.synthesisPlan.synthesisRequests.length
+  );
+  assert.deepEqual(
+    res.generationResult.diagnostics.compositionStages,
+    [
+      "episode_contract",
+      "playback_step_adapter",
+      "playback_instance_expander",
+      "episode_synthesis_planner"
+    ]
+  );
 });
 
 test("episode branch invalid contract fails clearly", async () => {
@@ -700,6 +720,13 @@ test("episode branch invalid contract fails clearly", async () => {
   assert.ok(res.errorCodes.includes("EPISODE_SCAFFOLDING_COMPOSITION_INVALID"));
   assert.equal(res.validationMeta.generationPath, "episode_scaffolding");
   assert.equal(res.validationMeta.episodeScaffoldingError.stage, "episode_contract");
+  assert.equal(res.generationResult.kind, "episode_v1_scaffolding");
+  assert.equal(res.generationResult.formatVersion, "episode_v1");
+  assert.equal(res.generationResult.episode, null);
+  assert.deepEqual(res.generationResult.playbackSteps, []);
+  assert.deepEqual(res.generationResult.playbackInstances, []);
+  assert.equal(res.generationResult.synthesisPlan, null);
+  assert.equal(res.generationResult.diagnostics.stage, "episode_contract");
 });
 
 test("episode branch missing role voice mapping fails clearly", async () => {
@@ -720,4 +747,40 @@ test("episode branch missing role voice mapping fails clearly", async () => {
   assert.ok(res.errorCodes.includes("EPISODE_SCAFFOLDING_COMPOSITION_INVALID"));
   assert.equal(res.validationMeta.generationPath, "episode_scaffolding");
   assert.equal(res.validationMeta.episodeScaffoldingError.stage, "episode_synthesis_planner");
+  assert.equal(res.generationResult.kind, "episode_v1_scaffolding");
+  assert.equal(res.generationResult.formatVersion, "episode_v1");
+  assert.equal(res.generationResult.diagnostics.stage, "episode_synthesis_planner");
+});
+
+test("episode generationResult does not expose audio script or sync fields", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+
+  assert.equal(res.status, "ok");
+  assert.equal(Object.prototype.hasOwnProperty.call(res.generationResult, "audio"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(res.generationResult, "script"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(res.generationResult, "sync"), false);
+});
+
+test("episode generationResult diagnostics do not include fake urls or library identifiers", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+  const diagnosticsJson = JSON.stringify(res.generationResult.diagnostics || {});
+
+  assert.equal(/https?:\/\//i.test(diagnosticsJson), false);
+  assert.equal(/lessonId|library|artifact/i.test(diagnosticsJson), false);
 });

@@ -20,6 +20,15 @@ const {
   getTargetDurationBand
 } = require("./generationSettings");
 
+const EPISODE_SCAFFOLDING_KIND = "episode_v1_scaffolding";
+const EPISODE_FORMAT_VERSION = "episode_v1";
+const EPISODE_COMPOSITION_STAGES = [
+  "episode_contract",
+  "playback_step_adapter",
+  "playback_instance_expander",
+  "episode_synthesis_planner"
+];
+
 function createGenerateLessonService(env, options) {
   const adapter = (options && options.adapter) || createProviderAdapter(env);
   const episodeMode = (options && options.episodeMode) || null;
@@ -296,13 +305,19 @@ function createGenerateLessonService(env, options) {
   }
 
   function buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta) {
+    const playbackSteps = Array.isArray(scaffoldingResult.playbackSteps)
+      ? scaffoldingResult.playbackSteps
+      : [];
+    const playbackInstances = Array.isArray(scaffoldingResult.playbackInstances)
+      ? scaffoldingResult.playbackInstances
+      : [];
+    const synthesisRequests = Array.isArray(scaffoldingResult.synthesisPlan && scaffoldingResult.synthesisPlan.synthesisRequests)
+      ? scaffoldingResult.synthesisPlan.synthesisRequests
+      : [];
+
     return {
       status: "ok",
       requestId: baseMeta.requestId,
-      episode: scaffoldingResult.episode,
-      playbackSteps: scaffoldingResult.playbackSteps,
-      playbackInstances: scaffoldingResult.playbackInstances,
-      synthesisPlan: scaffoldingResult.synthesisPlan,
       validationMeta: {
         requestedTopic: baseMeta.requestedTopic,
         settings: baseMeta.normalizedSettings,
@@ -312,6 +327,20 @@ function createGenerateLessonService(env, options) {
         repairApplied: false,
         errorCodes: [],
         warningCodes: []
+      },
+      generationResult: {
+        kind: EPISODE_SCAFFOLDING_KIND,
+        formatVersion: EPISODE_FORMAT_VERSION,
+        episode: scaffoldingResult.episode,
+        playbackSteps,
+        playbackInstances,
+        synthesisPlan: scaffoldingResult.synthesisPlan,
+        diagnostics: {
+          playbackStepCount: playbackSteps.length,
+          playbackInstanceCount: playbackInstances.length,
+          uniqueSynthesisRequestCount: synthesisRequests.length,
+          compositionStages: EPISODE_COMPOSITION_STAGES.slice()
+        }
       },
       userMessage: "Episode scaffolding composed successfully."
     };
@@ -338,6 +367,20 @@ function createGenerateLessonService(env, options) {
         episodeScaffoldingError: {
           stage,
           causeCode
+        }
+      },
+      generationResult: {
+        kind: EPISODE_SCAFFOLDING_KIND,
+        formatVersion: EPISODE_FORMAT_VERSION,
+        episode: null,
+        playbackSteps: [],
+        playbackInstances: [],
+        synthesisPlan: null,
+        diagnostics: {
+          stage,
+          errorCode: code,
+          causeCode,
+          message: String((error && error.message) || "Unknown episode scaffolding error")
         }
       }
     };
