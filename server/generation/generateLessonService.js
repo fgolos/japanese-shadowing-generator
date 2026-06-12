@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
+const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
 const { validateSchema } = require("./validators/schemaValidator");
 const { validateStructure } = require("./validators/structureValidator");
 const { validateLanguage } = require("./validators/languageValidator");
@@ -21,6 +22,8 @@ const {
 
 function createGenerateLessonService(env, options) {
   const adapter = (options && options.adapter) || createProviderAdapter(env);
+  const episodeMode = (options && options.episodeMode) || null;
+  const episodeComposer = (options && options.episodeComposer) || composeEpisodeScaffolding;
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
@@ -62,6 +65,18 @@ function createGenerateLessonService(env, options) {
           userMessage: mapUserMessage([ERROR_CODES.INVALID_GENERATION_SETTINGS])
         }
       );
+    }
+
+    if (episodeMode === "scaffolding") {
+      try {
+        const scaffoldingResult = episodeComposer(
+          generationInput,
+          resolveEpisodeSynthesisOptions(options)
+        );
+        return buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta);
+      } catch (error) {
+        return buildEpisodeScaffoldingFailurePayload(baseMeta, error);
+      }
     }
 
     try {
@@ -280,6 +295,54 @@ function createGenerateLessonService(env, options) {
     };
   }
 
+  function buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta) {
+    return {
+      status: "ok",
+      requestId: baseMeta.requestId,
+      episode: scaffoldingResult.episode,
+      playbackSteps: scaffoldingResult.playbackSteps,
+      playbackInstances: scaffoldingResult.playbackInstances,
+      synthesisPlan: scaffoldingResult.synthesisPlan,
+      validationMeta: {
+        requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
+        promptTopicLine: baseMeta.promptTopicLine,
+        generationPath: "episode_scaffolding",
+        repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
+        repairApplied: false,
+        errorCodes: [],
+        warningCodes: []
+      },
+      userMessage: "Episode scaffolding composed successfully."
+    };
+  }
+
+  function buildEpisodeScaffoldingFailurePayload(baseMeta, error) {
+    const code = (error && error.code) || ERROR_CODES.PROVIDER_ERROR;
+    const stage = (error && error.stage) || "episode_scaffolding";
+    const causeCode = (error && error.causeCode) || null;
+    return {
+      status: "error",
+      requestId: baseMeta.requestId,
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "Episode scaffolding composition failed.",
+      validationMeta: {
+        requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
+        promptTopicLine: baseMeta.promptTopicLine,
+        generationPath: "episode_scaffolding",
+        repairApplied: false,
+        errorCodes: [code],
+        diagnostics: [String((error && error.message) || "Unknown episode scaffolding error")],
+        episodeScaffoldingError: {
+          stage,
+          causeCode
+        }
+      }
+    };
+  }
+
   function applySafeDiagnostics(baseMeta, diagnostics) {
     for (const item of diagnostics || []) {
       const text = String(item || "");
@@ -322,6 +385,29 @@ function createGenerateLessonService(env, options) {
     generateLesson,
     validateRawOutput,
     adapter
+  };
+}
+
+function resolveEpisodeSynthesisOptions(options) {
+  const input = options || {};
+  if (input.episodeSynthesisOptions && typeof input.episodeSynthesisOptions === "object") {
+    return input.episodeSynthesisOptions;
+  }
+
+  const roleVoiceMap = (input.roleVoiceMap && typeof input.roleVoiceMap === "object")
+    ? input.roleVoiceMap
+    : undefined;
+  const defaults = (input.synthesisDefaults && typeof input.synthesisDefaults === "object")
+    ? input.synthesisDefaults
+    : undefined;
+
+  if (!roleVoiceMap && !defaults) {
+    return undefined;
+  }
+
+  return {
+    roleVoiceMap,
+    defaults
   };
 }
 

@@ -26,6 +26,86 @@ function setUniformDurationShape(lesson, config) {
   return lesson;
 }
 
+const EPISODE_STEP_TEXT = "\u4eca\u65e5\u306f\u9031\u672b\u306e\u4e88\u5b9a\u3092\u8a71\u3057\u307e\u3059\u3002";
+const EPISODE_STEP_KANA = "\u304d\u3087\u3046\u306f\u3057\u3085\u3046\u307e\u3064\u306e\u3088\u3066\u3044\u3092\u306f\u306a\u3057\u307e\u3059\u3002";
+
+function buildEpisodeRoleOptions() {
+  return {
+    defaults: {
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      synthesisSettingsVersion: 1
+    },
+    roleVoiceMap: {
+      narrator_en: {
+        voice: "en-US-JennyNeural",
+        locale: "en-US"
+      },
+      speaker_male_ja: {
+        voice: "ja-JP-KeitaNeural"
+      },
+      speaker_female_ja: {
+        voice: "ja-JP-NanamiNeural"
+      }
+    }
+  };
+}
+
+function buildEpisodeScaffoldingInput() {
+  return {
+    topic: "\u9031\u672b",
+    episodeType: "podcast_drill",
+    title: "Weekend plans",
+    learnerBoundary: {
+      boundaryText: null,
+      bannedConcepts: [],
+      grammarFocus: null
+    },
+    speakerMap: {
+      narrator_en: null,
+      speaker_male_ja: null,
+      speaker_female_ja: null
+    },
+    sections: [
+      {
+        id: "sec-1",
+        type: "vocabulary_warmup",
+        steps: [
+          {
+            id: "step-1",
+            role: "speaker_female_ja",
+            text: EPISODE_STEP_TEXT,
+            speechText: null,
+            pronunciation_kana: EPISODE_STEP_KANA,
+            chunkType: "sentence",
+            repeatCount: 2,
+            pauseAfterMs: 500,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: null
+          },
+          {
+            id: "step-2",
+            role: "narrator_en",
+            text: "Now repeat once.",
+            speechText: "  Repeat once for timing.  ",
+            pronunciation_kana: "\u30ea\u30d4\u30fc\u30c8",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }
+        ]
+      }
+    ],
+    generationWarnings: []
+  };
+}
+
 test("successful generation in mock mode", async () => {
   const service = createGenerateLessonService({ GENERATION_MODE: "mock" });
   const res = await service.generateLesson({ topic: "～たり～たりする" });
@@ -504,4 +584,140 @@ test("naturalness review tolerates missing natural_speed section", async () => {
   if (res.status === "ok") {
     assert.ok(res.validationMeta.naturalnessReview);
   }
+});
+
+test("internal gate off preserves existing legacy service behavior", async () => {
+  let providerCalls = 0;
+  const adapter = {
+    generateStructuredLesson: async () => {
+      providerCalls += 1;
+      return {
+        rawOutput: loadFixture("mock-valid-lesson.json"),
+        diagnostics: []
+      };
+    },
+    repairStructuredLesson: async () => ({
+      rawOutput: loadFixture("mock-valid-lesson.json"),
+      diagnostics: []
+    })
+  };
+
+  const service = createGenerateLessonService({ GENERATION_MODE: "mock" }, { adapter });
+  const res = await service.generateLesson({ topic: "\u9031\u672b" });
+
+  assert.equal(res.status, "ok");
+  assert.equal(providerCalls, 1);
+  assert.ok(res.lesson);
+  assert.equal(typeof res.lesson.title, "string");
+  assert.equal(res.validationMeta.generationPath, undefined);
+});
+
+test("internal gate on selects episode scaffolding branch", async () => {
+  let providerCalls = 0;
+  const adapter = {
+    generateStructuredLesson: async () => {
+      providerCalls += 1;
+      return { rawOutput: "{}", diagnostics: [] };
+    },
+    repairStructuredLesson: async () => {
+      providerCalls += 1;
+      return { rawOutput: "{}", diagnostics: [] };
+    }
+  };
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      adapter,
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+
+  assert.equal(res.status, "ok");
+  assert.equal(providerCalls, 0);
+  assert.equal(res.validationMeta.generationPath, "episode_scaffolding");
+});
+
+test("episode branch returns episode playback steps instances and synthesis plan", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+
+  assert.equal(res.status, "ok");
+  assert.equal(res.episode.formatVersion, "episode_v1");
+  assert.equal(Array.isArray(res.playbackSteps), true);
+  assert.equal(Array.isArray(res.playbackInstances), true);
+  assert.equal(typeof res.synthesisPlan, "object");
+  assert.equal(Array.isArray(res.synthesisPlan.synthesisRequests), true);
+});
+
+test("episode branch uses role voice mapping and repeatCount expansion", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+
+  assert.equal(res.status, "ok");
+  assert.deepEqual(
+    res.playbackInstances.map((item) => item.instanceId),
+    ["step-1__1", "step-1__2", "step-2__1"]
+  );
+
+  const reqByRole = new Map(res.synthesisPlan.synthesisRequests.map((item) => [item.role, item]));
+  assert.equal(reqByRole.get("speaker_female_ja").voice, "ja-JP-NanamiNeural");
+  assert.equal(reqByRole.get("narrator_en").voice, "en-US-JennyNeural");
+});
+
+test("episode branch invalid contract fails clearly", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const invalid = buildEpisodeScaffoldingInput();
+  invalid.sections = [];
+
+  const res = await service.generateLesson(invalid);
+
+  assert.equal(res.status, "error");
+  assert.ok(res.errorCodes.includes("EPISODE_SCAFFOLDING_COMPOSITION_INVALID"));
+  assert.equal(res.validationMeta.generationPath, "episode_scaffolding");
+  assert.equal(res.validationMeta.episodeScaffoldingError.stage, "episode_contract");
+});
+
+test("episode branch missing role voice mapping fails clearly", async () => {
+  const roleOptions = buildEpisodeRoleOptions();
+  delete roleOptions.roleVoiceMap.narrator_en;
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: roleOptions
+    }
+  );
+
+  const res = await service.generateLesson(buildEpisodeScaffoldingInput());
+
+  assert.equal(res.status, "error");
+  assert.ok(res.errorCodes.includes("EPISODE_SCAFFOLDING_COMPOSITION_INVALID"));
+  assert.equal(res.validationMeta.generationPath, "episode_scaffolding");
+  assert.equal(res.validationMeta.episodeScaffoldingError.stage, "episode_synthesis_planner");
 });
