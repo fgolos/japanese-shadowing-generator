@@ -21,11 +21,11 @@ Implemented items:
 
 | Warning code | Description |
 |---|---|
-| `NATURALNESS_REPEATED_MASU_ENDINGS` | ます ending appears in more than 60% of segments, suggesting low variety in sentence endings |
+| `NATURALNESS_REPEATED_MASU_ENDINGS` | гЃѕгЃ™ ending appears in more than 60% of segments, suggesting low variety in sentence endings |
 | `NATURALNESS_LOW_ENDING_VARIATION` | Fewer than 3 distinct sentence-ending types detected across all segments |
-| `NATURALNESS_MISSING_PUNCTUATION` | More than 50% of segments (>10 chars) lack Japanese punctuation (、。etc.) |
+| `NATURALNESS_MISSING_PUNCTUATION` | More than 50% of segments (>10 chars) lack Japanese punctuation (гЂЃгЂ‚etc.) |
 | `NATURALNESS_OVERLY_LONG_SEGMENTS` | More than 2 segments exceed the speaking-length threshold (150 chars for introduction; 120 chars for all other sections) |
-| `NATURALNESS_TEXTBOOK_MARKERS` | More than 2 segments contain textbook grammar notation markers such as ～たり～たり, ～ている notation |
+| `NATURALNESS_TEXTBOOK_MARKERS` | More than 2 segments contain textbook grammar notation markers such as пЅћгЃџг‚ЉпЅћгЃџг‚Љ, пЅћгЃ¦гЃ„г‚‹ notation |
 | `NATURALNESS_ABRUPT_NATURAL_SPEED` | Natural speed section introduces more than 50% new vocabulary that was not seen in shadowing/repeat_after sections |
 
 All checks are simple token-level or character-level heuristics. No model calls are made.
@@ -41,7 +41,7 @@ All checks are simple token-level or character-level heuristics. No model calls 
         {
           "code": "NATURALNESS_REPEATED_MASU_ENDINGS",
           "severity": "review",
-          "message": "ます ending found in 70% of segments (7/10). Consider varying sentence endings for more natural pacing."
+          "message": "гЃѕгЃ™ ending found in 70% of segments (7/10). Consider varying sentence endings for more natural pacing."
         }
       ],
       "caveat": "Heuristic review only. Do not treat as authoritative Japanese correctness judgment."
@@ -133,7 +133,7 @@ Documentation:
 
 Not added in this phase:
 
-- Model-assisted review — no LLM calls for naturalness review
+- Model-assisted review вЂ” no LLM calls for naturalness review
 - Lesson rewriting or repair based on naturalness findings
 - Editing UI or manual review notes
 - Persistence, database, lesson library, or saved review corpus

@@ -111,8 +111,8 @@ Reason:
 
 ```json
 {
-  "title": "休みの日に何をしますか",
-  "topic": "～たり～たりする",
+  "title": "дј‘гЃїгЃ®ж—ҐгЃ«дЅ•г‚’гЃ—гЃѕгЃ™гЃ‹",
+  "topic": "пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹",
   "language": "ja",
   "sections": [
     {
@@ -121,7 +121,7 @@ Reason:
       "segments": [
         {
           "id": "seg_001",
-          "text": "今日は休みの日の過ごし方について練習します。",
+          "text": "д»Љж—ҐгЃЇдј‘гЃїгЃ®ж—ҐгЃ®йЃЋгЃ”гЃ—ж–№гЃ«гЃ¤гЃ„гЃ¦з·ґзї’гЃ—гЃѕгЃ™гЂ‚",
           "chunkType": "phrase",
           "repeatCount": 1,
           "pauseAfterMs": 450,
@@ -132,7 +132,7 @@ Reason:
     }
   ],
   "generationWarnings": [
-    "Contains possibly advanced vocabulary: 復習"
+    "Contains possibly advanced vocabulary: еѕ©зї’"
   ]
 }
 ```
@@ -268,7 +268,7 @@ Validation runs in layers; fail fast at schema layer, aggregate actionable messa
   6. natural_speed
 - every section has >= 1 segment.
 - segment text non-empty after trim.
-- no spoken sentence numbering patterns (e.g., "1.", "第1文").
+- no spoken sentence numbering patterns (e.g., "1.", "з¬¬1ж–‡").
 
 ### Layer 3: Language validation
 
@@ -449,9 +449,9 @@ Add tests for:
 
 Run generation for topics:
 
-- Japanese: ～たり～たりする
+- Japanese: пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
 - English: talking about things I did last weekend
-- Russian: как рассказать о своих планах на выходные
+- Russian: РєР°Рє СЂР°СЃСЃРєР°Р·Р°С‚СЊ Рѕ СЃРІРѕРёС… РїР»Р°РЅР°С… РЅР° РІС‹С…РѕРґРЅС‹Рµ
 
 For each:
 

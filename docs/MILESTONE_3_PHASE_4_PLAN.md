@@ -2,7 +2,7 @@
 
 ## Scope
 
-Phase 4 adds a server-side orchestration layer that takes a validated lesson JSON and returns a complete in-memory lesson audio package using the mock pipeline assembled in Phases 1–3.
+Phase 4 adds a server-side orchestration layer that takes a validated lesson JSON and returns a complete in-memory lesson audio package using the mock pipeline assembled in Phases 1вЂ“3.
 
 No API routes, frontend changes, artifact downloads, Azure credentials, or persistent storage are added in this phase.
 
@@ -10,15 +10,15 @@ No API routes, frontend changes, artifact downloads, Azure credentials, or persi
 
 ```
 validated lesson JSON
-  → expandPlaybackInstances        (Phase 1)
-  → buildSynthesisPlan             (Phase 1)
-  → synthesize each unique request (mock by default; provider-injectable)
-  → assembleLosslessLessonWav      (Phase 2)
-  → encodeAndProbeLessonMp3        (Phase 3)
-  → buildTimingMap                 (Phase 4)
-  → exportLessonScript             (Phase 4)
-  → validateLessonAudioPackage     (Phase 4)
-  → return complete package object
+  в†’ expandPlaybackInstances        (Phase 1)
+  в†’ buildSynthesisPlan             (Phase 1)
+  в†’ synthesize each unique request (mock by default; provider-injectable)
+  в†’ assembleLosslessLessonWav      (Phase 2)
+  в†’ encodeAndProbeLessonMp3        (Phase 3)
+  в†’ buildTimingMap                 (Phase 4)
+  в†’ exportLessonScript             (Phase 4)
+  в†’ validateLessonAudioPackage     (Phase 4)
+  в†’ return complete package object
 ```
 
 The orchestrator `generateMockAudioLessonPackage(lesson, options)` accepts an optional `synthesize` callback, defaulting to `synthesizeMockSpeechWav`. This keeps the orchestration provider-independent so Azure TTS can replace the mock later without rewriting the pipeline.
@@ -34,7 +34,7 @@ The orchestrator `generateMockAudioLessonPackage(lesson, options)` accepts an op
     instanceCount                // total playback instances mapped
   },
   audio: {
-    mp3Buffer,                   // Buffer — final MP3
+    mp3Buffer,                   // Buffer вЂ” final MP3
     contentType,                 // "audio/mpeg"
     durationMs,                  // probed from ffprobe
     byteLength,                  // mp3Buffer.length
@@ -79,7 +79,7 @@ Each instance entry carries:
   sectionType,           // lifted from playbackInstances
   playbackIndex,         // global 0-based position in audio
   occurrence,            // 1-based repeat number within the source segment
-  startMs,               // derived from startSample / sampleRate × 1000
+  startMs,               // derived from startSample / sampleRate Г— 1000
   speechEndMs,           // end of voiced audio; distinct from endMs when pause > 0
   endMs,                 // end including trailing pause
   startSample,
@@ -112,12 +112,12 @@ Topic: <topic>
 
 [<section heading>]
 
-<segment text> [×N if repeatCount > 1]
+<segment text> [Г—N if repeatCount > 1]
 ```
 
 Rules:
 - Each authoring segment appears exactly once.
-- A `×N` marker is added when `repeatCount > 1`; no marker for `repeatCount = 1`.
+- A `Г—N` marker is added when `repeatCount > 1`; no marker for `repeatCount = 1`.
 - Section headings use readable English labels (Introduction, Short practice, etc.).
 - Japanese text is written verbatim; no transliteration or translation.
 - Output is deterministic for identical input.

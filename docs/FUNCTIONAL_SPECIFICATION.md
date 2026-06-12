@@ -4,7 +4,7 @@
 
 **Document status:** Initial functional specification
 **Primary user:** A Japanese learner
-**Purpose:** Define what the application should do from the user’s perspective, without prescribing how it should be built.
+**Purpose:** Define what the application should do from the userвЂ™s perspective, without prescribing how it should be built.
 
 ---
 
@@ -15,7 +15,7 @@ The application generates complete Japanese shadowing lessons from a topic enter
 The user provides a grammar point, vocabulary topic, conversational situation, or other Japanese-learning subject, such as:
 
 ```text
-～たり～たりする
+пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
 ```
 
 The user then clicks a single button.
@@ -41,7 +41,7 @@ The application should minimize manual work. The user should not need to copy te
 The application should:
 
 * turn a short topic into a complete shadowing lesson;
-* generate lessons appropriate for the user’s Japanese level;
+* generate lessons appropriate for the userвЂ™s Japanese level;
 * create natural, clear Japanese audio;
 * structure lessons specifically for shadowing practice;
 * allow immediate use without mandatory editing;
@@ -94,18 +94,18 @@ The user:
 Example input:
 
 ```text
-～たり～たりする
+пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
 ```
 
 Example result:
 
 ```text
-Title: 休みの日に何をしますか
+Title: дј‘гЃїгЃ®ж—ҐгЃ«дЅ•г‚’гЃ—гЃѕгЃ™гЃ‹
 
 Audio duration: 5:12
 
 Script:
-休みの日は、本を読んだり、映画を見たりします。
+дј‘гЃїгЃ®ж—ҐгЃЇгЂЃжњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
 ...
 ```
 
@@ -191,7 +191,7 @@ The topic may be:
 Examples:
 
 ```text
-～たり～たりする
+пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
 ```
 
 ```text
@@ -203,7 +203,7 @@ At a Japanese restaurant
 ```
 
 ```text
-Difference between と思います and と言いました
+Difference between гЃЁжЂќгЃ„гЃѕгЃ™ and гЃЁиЁЂгЃ„гЃѕгЃ—гЃџ
 ```
 
 ```text
@@ -263,7 +263,7 @@ The application should initially use the following defaults.
 | Downloadable audio              | Yes                                      |
 | Downloadable script             | Yes                                      |
 
-The application should remember the user’s most recently used settings.
+The application should remember the userвЂ™s most recently used settings.
 
 ---
 
@@ -291,7 +291,7 @@ A short natural introduction may be included when useful.
 Example:
 
 ```text
-今日は、休みの日の過ごし方について話します。
+д»Љж—ҐгЃЇгЂЃдј‘гЃїгЃ®ж—ҐгЃ®йЃЋгЃ”гЃ—ж–№гЃ«гЃ¤гЃ„гЃ¦и©±гЃ—гЃѕгЃ™гЂ‚
 ```
 
 ---
@@ -303,11 +303,11 @@ The lesson should begin with short, easy examples using the target grammar or vo
 Example:
 
 ```text
-本を読んだりします。
+жњ¬г‚’иЄ­г‚“гЃ г‚ЉгЃ—гЃѕгЃ™гЂ‚
 ```
 
 ```text
-映画を見たりします。
+ж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
 ```
 
 Each sentence may be:
@@ -325,7 +325,7 @@ The same language should then appear in slightly longer sentences.
 Example:
 
 ```text
-休みの日は、本を読んだり、映画を見たりします。
+дј‘гЃїгЃ®ж—ҐгЃЇгЂЃжњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
 ```
 
 The lesson should gradually introduce:
@@ -889,7 +889,7 @@ Possible later features include:
 
 * private podcast feed;
 * offline lesson library;
-* recording the user’s own voice;
+* recording the userвЂ™s own voice;
 * comparing recorded speech with the generated audio;
 * pronunciation feedback;
 * word-level highlighting;
@@ -921,7 +921,7 @@ The first release should be considered functionally successful when the followin
 2. The user enters:
 
 ```text
-～たり～たりする
+пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
 ```
 
 3. The user clicks **Generate lesson** once.

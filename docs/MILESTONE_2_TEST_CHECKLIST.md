@@ -31,12 +31,12 @@ These smoke checks are local manual checks and are not real-provider quality val
 
 Manually reviewed generated lessons:
 
-- `～たり～たりする`: pass
+- `пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹`: pass
 - `talking about things I did last weekend`: pass
-- `как рассказать о планах на выходные`: pass
-- `旅行について話す`: pass with minor level/naturalness concern
+- `РєР°Рє СЂР°СЃСЃРєР°Р·Р°С‚СЊ Рѕ РїР»Р°РЅР°С… РЅР° РІС‹С…РѕРґРЅС‹Рµ`: pass
+- `ж—…иЎЊгЃ«гЃ¤гЃ„гЃ¦и©±гЃ™`: pass with minor level/naturalness concern
 - `ordering food at a Japanese restaurant`: pass structurally, minor naturalness issues
-- `～たことがある`: structurally coherent; requires human review for experiential-usage naturalness
+- `пЅћгЃџгЃ“гЃЁгЃЊгЃ‚г‚‹`: structurally coherent; requires human review for experiential-usage naturalness
 
 Manual review summary:
 

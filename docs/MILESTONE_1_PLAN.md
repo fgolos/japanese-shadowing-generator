@@ -136,8 +136,8 @@ Use two JSON files: lesson structure and sync timing.
 ```json
 {
   "lessonId": "mock-001",
-  "topic": "～たり～たりする",
-  "title": "休みの日に何をしますか",
+  "topic": "пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹",
+  "title": "дј‘гЃїгЃ®ж—ҐгЃ«дЅ•г‚’гЃ—гЃѕгЃ™гЃ‹",
   "audio": {
     "src": "assets/audio/lesson-sample.mp3",
     "declaredDurationSecMetadata": 75
@@ -157,17 +157,17 @@ Use two JSON files: lesson structure and sync timing.
   "segments": [
     {
       "id": "s1",
-      "text": "休みの日は、",
+      "text": "дј‘гЃїгЃ®ж—ҐгЃЇгЂЃ",
       "level": "phrase"
     },
     {
       "id": "s2",
-      "text": "本を読んだり、",
+      "text": "жњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃ",
       "level": "phrase"
     },
     {
       "id": "s3",
-      "text": "映画を見たりします。",
+      "text": "ж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚",
       "level": "phrase"
     }
   ]
