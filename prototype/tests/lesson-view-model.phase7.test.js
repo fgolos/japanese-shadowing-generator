@@ -490,3 +490,15 @@ test("episode transcript lines preserve section and step order with metadata and
   assert.ok(allLines[1].metaLabel.includes("role: narrator_en"));
   assert.ok(allLines[1].metaLabel.includes("interaction: listen"));
 });
+
+test("episode preview normalized state is transcript-only without legacy audio/sync assumptions", () => {
+  const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
+
+  assert.equal(normalized.responseKind, "episode_preview");
+  assert.equal(normalized.isEpisodePreview, true);
+  assert.equal(normalized.audio, null);
+  assert.equal(normalized.script, null);
+  assert.deepEqual(normalized.syncInstances, []);
+  assert.equal(normalized.hasRequiredAudioAndSync, false);
+  assert.equal(normalized.expectsLegacyAudioSync, false);
+});

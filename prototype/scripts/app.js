@@ -17,6 +17,11 @@
     pauseStyle: ["short", "standard", "long"]
   };
 
+  const GENERATION_FORMATS = {
+    LEGACY: "legacy",
+    PODCAST_DRILL_PREVIEW: "podcast_drill_preview"
+  };
+
   function normalizeEnumSetting(value, allowed, fallback) {
     const normalized = String(value || "").trim().toLowerCase();
     if (allowed.includes(normalized)) {
@@ -60,11 +65,18 @@
     };
   }
 
-  function buildGenerationRequestPayload(topic, rawSettings) {
-    return {
+  function buildGenerationRequestPayload(topic, rawSettings, generationFormat) {
+    const payload = {
       topic: String(topic || "").trim(),
       settings: normalizeGenerationSettings(rawSettings)
     };
+
+    if (generationFormat === GENERATION_FORMATS.PODCAST_DRILL_PREVIEW) {
+      payload.formatVersion = "episode_v1";
+      payload.episodeType = "podcast_drill";
+    }
+
+    return payload;
   }
 
   function utf8ByteLength(text) {
@@ -197,6 +209,7 @@
     lessonFocusSelect: document.getElementById("lessonFocusSelect"),
     repetitionIntensitySelect: document.getElementById("repetitionIntensitySelect"),
     pauseStyleSelect: document.getElementById("pauseStyleSelect"),
+    generationFormatSelect: document.getElementById("generationFormatSelect"),
     generateBtn: document.getElementById("generateBtn"),
     libraryPanel: document.getElementById("libraryPanel"),
     refreshLibraryBtn: document.getElementById("refreshLibraryBtn"),
@@ -394,6 +407,9 @@
       dom.audioDownload.hidden = false;
       dom.scriptDownload.hidden = false;
       hideDeveloperReviewPanel();
+      if (dom.generationFormatSelect) {
+        dom.generationFormatSelect.value = GENERATION_FORMATS.LEGACY;
+      }
       if (dom.libraryPanel) {
         dom.libraryPanel.hidden = true;
       }
@@ -795,7 +811,8 @@
       dom.learnerLevelSelect,
       dom.lessonFocusSelect,
       dom.repetitionIntensitySelect,
-      dom.pauseStyleSelect
+      dom.pauseStyleSelect,
+      dom.generationFormatSelect
     ];
 
     for (const control of controls) {
@@ -1122,6 +1139,14 @@
     };
   }
 
+  function getSelectedGenerationFormatFromDom() {
+    const value = dom.generationFormatSelect ? String(dom.generationFormatSelect.value || "").trim() : "";
+    if (value === GENERATION_FORMATS.PODCAST_DRILL_PREVIEW) {
+      return GENERATION_FORMATS.PODCAST_DRILL_PREVIEW;
+    }
+    return GENERATION_FORMATS.LEGACY;
+  }
+
   async function onGenerateClicked() {
     if (state.isGenerating) {
       return;
@@ -1169,7 +1194,8 @@
       resetLoadedLessonState();
       const requestPayload = buildGenerationRequestPayload(
         state.enteredTopic,
-        getSelectedGenerationSettingsFromDom()
+        getSelectedGenerationSettingsFromDom(),
+        getSelectedGenerationFormatFromDom()
       );
 
       const response = await fetch("/api/generate-lesson", {

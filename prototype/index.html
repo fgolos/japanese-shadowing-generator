@@ -26,6 +26,13 @@
       <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
       <p id="topicHelp" class="help-text">This prototype always returns one sample lesson for any entered topic.</p>
 
+      <label for="generationFormatSelect" class="label">Generation format</label>
+      <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
+        <option value="legacy" selected>Legacy generated lesson (audio + sync)</option>
+        <option value="podcast_drill_preview">Podcast drill preview (transcript only)</option>
+      </select>
+      <p id="generationFormatHelp" class="help-text">Legacy format is default. Podcast drill preview is an explicit transcript-only opt-in.</p>
+
       <div class="settings-grid" aria-label="Generation settings">
         <div>
           <label for="targetDurationSelect" class="label">Target duration</label>
