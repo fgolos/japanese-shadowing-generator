@@ -115,9 +115,10 @@ function buildMockPass1Output(topic) {
     dialogueLines: [
       `今日は${normalizedTopic}について話します。`,
       "朝は八時に起きます。",
-      "午後は友達と話します。"
+      "午後は友達と話します。",
+      "夜は本を読んだり、音楽を聞いたりします。"
     ],
-    anchorVocabulary: ["今日", "朝", "午後"],
+    anchorVocabulary: ["今日", "朝", "午後", "夜", "友達", "週末"],
     anchorGrammar: ["～ます", "～に"],
     diagnostics: ["mock_pass1_output"],
     warnings: []

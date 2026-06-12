@@ -34,7 +34,8 @@ function buildRoleOptions() {
 
 function buildEpisodeInput() {
   return {
-    episodeType: "podcast_drill",
+    format: "podcast_drill",
+    episode_type: "shadowing_marathon",
     title: "Weekend plans",
     topic: "\u9031\u672b",
     learnerBoundary: {
@@ -50,10 +51,30 @@ function buildEpisodeInput() {
     sections: [
       {
         id: "sec-1",
-        type: "vocabulary_warmup",
+        type: "setup",
         steps: [
           {
             id: "step-1",
+            role: "narrator_en",
+            text: "Today we practice weekend plans.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 100,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "phrase_warmup",
+        steps: [
+          {
+            id: "step-2",
             role: "speaker_female_ja",
             text: STEP_TEXT,
             speechText: null,
@@ -65,9 +86,15 @@ function buildEpisodeInput() {
             interaction: "repeat",
             expectsLearnerResponse: true,
             pausePromptLabel: null
-          },
+          }
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "sentence_build",
+        steps: [
           {
-            id: "step-2",
+            id: "step-3",
             role: "narrator_en",
             text: "Now repeat once.",
             speechText: "  Repeat once for timing.  ",
@@ -79,9 +106,15 @@ function buildEpisodeInput() {
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
-          },
+          }
+        ]
+      },
+      {
+        id: "sec-4",
+        type: "controlled_variation",
+        steps: [
           {
-            id: "step-3",
+            id: "step-4",
             role: "narrator_en",
             text: "  Great work.  ",
             speechText: "   ",
@@ -95,6 +128,46 @@ function buildEpisodeInput() {
             pausePromptLabel: null
           }
         ]
+      },
+      {
+        id: "sec-5",
+        type: "mini_dialogue",
+        steps: [
+          {
+            id: "step-5",
+            role: "speaker_male_ja",
+            text: "週末は何をしますか。",
+            speechText: null,
+            pronunciation_kana: "しゅうまつはなにをしますか。",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }
+        ]
+      },
+      {
+        id: "sec-6",
+        type: "final_natural_pass",
+        steps: [
+          {
+            id: "step-6",
+            role: "speaker_female_ja",
+            text: "週末は映画を見たり、本を読んだりします。",
+            speechText: null,
+            pronunciation_kana: "しゅうまつはえいがをみたり、ほんをよんだりします。",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "shadow",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "shadow"
+          }
+        ]
       }
     ],
     generationWarnings: []
@@ -106,8 +179,8 @@ test("valid episode_v1 composes through all scaffolding stages", () => {
 
   assert.equal(result.episode.formatVersion, "episode_v1");
   assert.equal(result.repeatExpansionDeferred, true);
-  assert.equal(result.playbackSteps.length, 3);
-  assert.equal(result.playbackInstances.length, 4);
+  assert.equal(result.playbackSteps.length, 6);
+  assert.equal(result.playbackInstances.length, 7);
   assert.ok(Array.isArray(result.synthesisPlan.synthesisRequests));
   assert.ok(Array.isArray(result.synthesisPlan.instanceToSynthesis));
 });
@@ -127,7 +200,7 @@ test("repeatCount creates expected playback instances", () => {
 
   assert.deepEqual(
     result.playbackInstances.map((item) => item.instanceId),
-    ["step-1__1", "step-1__2", "step-2__1", "step-3__1"]
+    ["step-1__1", "step-2__1", "step-2__2", "step-3__1", "step-4__1", "step-5__1", "step-6__1"]
   );
 });
 

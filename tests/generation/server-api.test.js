@@ -421,11 +421,12 @@ test("topic-only POST maps to canonical podcast drill real mode", async () => {
                 speaker_female_ja: null
               },
               sections: [
-                { id: "sec-1", type: "vocabulary_warmup", steps: [] },
-                { id: "sec-2", type: "grammar_sandwich", steps: [] },
-                { id: "sec-3", type: "flowing_dialogue", steps: [] },
-                { id: "sec-4", type: "active_challenge", steps: [] },
-                { id: "sec-5", type: "outro_challenge", steps: [] }
+                { id: "sec-1", type: "setup", steps: [] },
+                { id: "sec-2", type: "phrase_warmup", steps: [] },
+                { id: "sec-3", type: "sentence_build", steps: [] },
+                { id: "sec-4", type: "controlled_variation", steps: [] },
+                { id: "sec-5", type: "mini_dialogue", steps: [] },
+                { id: "sec-6", type: "final_natural_pass", steps: [] }
               ],
               generationWarnings: []
             },
@@ -710,8 +711,8 @@ test("episode opt-in with deterministic mode preserves preview payload behavior"
     assert.equal(parsed.episodeType, "podcast_drill");
     assert.equal(parsed.episodeGenerationMode, "deterministic");
     assert.ok(parsed.generationResult);
-    assert.equal(parsed.generationResult.episode.episodeType, "podcast_drill");
-    assert.equal(parsed.generationResult.episode.sections.length, 5);
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed.generationResult.episode, "episodeType"), false);
+    assert.equal(parsed.generationResult.episode.sections.length, 6);
     assert.equal(parsed.audio, undefined);
     assert.equal(parsed.script, undefined);
     assert.equal(parsed.sync, undefined);
@@ -757,13 +758,15 @@ test("episode opt-in with real mode returns episode_v1 payload and saves to libr
             formatVersion: "episode_v1",
             episode: {
               formatVersion: "episode_v1",
-              episodeType: "podcast_drill",
+              format: "podcast_drill",
+              episode_type: "shadowing_marathon",
               sections: [
-                { id: "s1", type: "vocabulary_warmup", steps: [] },
-                { id: "s2", type: "grammar_sandwich", steps: [] },
-                { id: "s3", type: "flowing_dialogue", steps: [] },
-                { id: "s4", type: "active_challenge", steps: [] },
-                { id: "s5", type: "outro_challenge", steps: [] }
+                { id: "s1", type: "setup", steps: [] },
+                { id: "s2", type: "phrase_warmup", steps: [] },
+                { id: "s3", type: "sentence_build", steps: [] },
+                { id: "s4", type: "controlled_variation", steps: [] },
+                { id: "s5", type: "mini_dialogue", steps: [] },
+                { id: "s6", type: "final_natural_pass", steps: [] }
               ],
               speakerMap: {},
               steps: []
@@ -825,9 +828,9 @@ test("episode opt-in with real mode returns episode_v1 payload and saves to libr
     assert.equal(parsed.episodeGenerationMode, "real");
     assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
     assert.equal(parsed.generationResult.episode.formatVersion, "episode_v1");
-    assert.equal(parsed.generationResult.episode.episodeType, "podcast_drill");
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed.generationResult.episode, "episodeType"), false);
     assert.equal(Array.isArray(parsed.generationResult.episode.sections), true);
-    assert.equal(parsed.generationResult.episode.sections.length, 5);
+    assert.equal(parsed.generationResult.episode.sections.length, 6);
     assert.equal(parsed.validationMeta.generationPath, "episode_podcast_drill_real");
     assert.equal(parsed.validationMeta.episodeGenerationMode, "real");
     assert.equal(parsed.audio, undefined);
@@ -868,13 +871,15 @@ test("episode real mode preserves audio and sync metadata when service provides 
           formatVersion: "episode_v1",
           episode: {
             formatVersion: "episode_v1",
-            episodeType: "podcast_drill",
+            format: "podcast_drill",
+            episode_type: "shadowing_marathon",
             sections: [
-              { id: "s1", type: "vocabulary_warmup", steps: [] },
-              { id: "s2", type: "grammar_sandwich", steps: [] },
-              { id: "s3", type: "flowing_dialogue", steps: [] },
-              { id: "s4", type: "active_challenge", steps: [] },
-              { id: "s5", type: "outro_challenge", steps: [] }
+              { id: "s1", type: "setup", steps: [] },
+              { id: "s2", type: "phrase_warmup", steps: [] },
+              { id: "s3", type: "sentence_build", steps: [] },
+              { id: "s4", type: "controlled_variation", steps: [] },
+              { id: "s5", type: "mini_dialogue", steps: [] },
+              { id: "s6", type: "final_natural_pass", steps: [] }
             ],
             speakerMap: {},
             steps: []

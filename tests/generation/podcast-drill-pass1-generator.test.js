@@ -245,9 +245,9 @@ test("Pass 1 generator generates mock output for topic", async () => {
     bannedConcepts: ["slang"]
   });
   assert.ok(Array.isArray(result.pass1Result.dialogueLines));
-  assert.ok(result.pass1Result.dialogueLines.length > 0);
+  assert.ok(result.pass1Result.dialogueLines.length >= 4);
   assert.ok(Array.isArray(result.pass1Result.anchorVocabulary));
-  assert.ok(result.pass1Result.anchorVocabulary.length > 0);
+  assert.ok(result.pass1Result.anchorVocabulary.length >= 6);
   assert.ok(Array.isArray(result.pass1Result.anchorGrammar));
   assert.ok(result.pass1Result.anchorGrammar.length > 0);
 });

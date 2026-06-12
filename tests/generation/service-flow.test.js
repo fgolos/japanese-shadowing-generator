@@ -29,11 +29,12 @@ function setUniformDurationShape(lesson, config) {
 const EPISODE_STEP_TEXT = "\u4eca\u65e5\u306f\u9031\u672b\u306e\u4e88\u5b9a\u3092\u8a71\u3057\u307e\u3059\u3002";
 const EPISODE_STEP_KANA = "\u304d\u3087\u3046\u306f\u3057\u3085\u3046\u307e\u3064\u306e\u3088\u3066\u3044\u3092\u306f\u306a\u3057\u307e\u3059\u3002";
 const PODCAST_DRILL_SECTION_TYPES = [
-  "vocabulary_warmup",
-  "grammar_sandwich",
-  "flowing_dialogue",
-  "active_challenge",
-  "outro_challenge"
+  "setup",
+  "phrase_warmup",
+  "sentence_build",
+  "controlled_variation",
+  "mini_dialogue",
+  "final_natural_pass"
 ];
 
 function buildEpisodeRoleOptions() {
@@ -62,6 +63,8 @@ function buildEpisodeScaffoldingInput() {
   return {
     topic: "\u9031\u672b",
     episodeType: "podcast_drill",
+    format: "podcast_drill",
+    episode_type: "shadowing_marathon",
     title: "Weekend plans",
     learnerBoundary: {
       boundaryText: null,
@@ -76,10 +79,30 @@ function buildEpisodeScaffoldingInput() {
     sections: [
       {
         id: "sec-1",
-        type: "vocabulary_warmup",
+        type: "setup",
         steps: [
           {
             id: "step-1",
+            role: "narrator_en",
+            text: "Today we practice weekend plans. Listen, then repeat.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 500,
+            synthesisSpeed: 0.95,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "phrase_warmup",
+        steps: [
+          {
+            id: "step-2",
             role: "speaker_female_ja",
             text: EPISODE_STEP_TEXT,
             speechText: null,
@@ -91,9 +114,15 @@ function buildEpisodeScaffoldingInput() {
             interaction: "repeat",
             expectsLearnerResponse: true,
             pausePromptLabel: null
-          },
+          }
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "sentence_build",
+        steps: [
           {
-            id: "step-2",
+            id: "step-3",
             role: "narrator_en",
             text: "Now repeat once.",
             speechText: "  Repeat once for timing.  ",
@@ -105,6 +134,66 @@ function buildEpisodeScaffoldingInput() {
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
+          }
+        ]
+      },
+      {
+        id: "sec-4",
+        type: "controlled_variation",
+        steps: [
+          {
+            id: "step-4",
+            role: "speaker_male_ja",
+            text: "週末は家で勉強したり、映画を見たりします。",
+            speechText: null,
+            pronunciation_kana: "しゅうまつはいえでべんきょうしたり、えいがをみたりします。",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 500,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          }
+        ]
+      },
+      {
+        id: "sec-5",
+        type: "mini_dialogue",
+        steps: [
+          {
+            id: "step-5",
+            role: "speaker_male_ja",
+            text: "週末は何をしますか。",
+            speechText: null,
+            pronunciation_kana: "しゅうまつはなにをしますか。",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }
+        ]
+      },
+      {
+        id: "sec-6",
+        type: "final_natural_pass",
+        steps: [
+          {
+            id: "step-6",
+            role: "speaker_female_ja",
+            text: "週末は映画を見たり、本を読んだりします。",
+            speechText: null,
+            pronunciation_kana: "しゅうまつはえいがをみたり、ほんをよんだりします。",
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 500,
+            synthesisSpeed: 1,
+            interaction: "shadow",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "shadow"
           }
         ]
       }
@@ -668,7 +757,7 @@ test("episode branch uses role voice mapping repeatCount expansion and diagnosti
   assert.equal(res.status, "ok");
   assert.deepEqual(
     res.generationResult.playbackInstances.map((item) => item.instanceId),
-    ["step-1__1", "step-1__2", "step-2__1"]
+    ["step-1__1", "step-2__1", "step-2__2", "step-3__1", "step-4__1", "step-5__1", "step-6__1"]
   );
 
   const reqByRole = new Map(res.generationResult.synthesisPlan.synthesisRequests.map((item) => [item.role, item]));
@@ -788,7 +877,7 @@ test("internal scaffolding mode builds deterministic podcast drill when sections
   const res = await service.generateLesson(buildPodcastDrillMinimalInput());
 
   assert.equal(res.status, "ok");
-  assert.equal(res.generationResult.episode.episodeType, "podcast_drill");
+  assert.equal(Object.prototype.hasOwnProperty.call(res.generationResult.episode, "episodeType"), false);
   assert.deepEqual(
     res.generationResult.episode.sections.map((section) => section.type),
     PODCAST_DRILL_SECTION_TYPES
@@ -801,7 +890,8 @@ test("deterministic builder runs only for gated podcast_drill without sections",
     builderCalls.push(input);
     return {
       formatVersion: "episode_v1",
-      episodeType: "podcast_drill",
+      format: "podcast_drill",
+      episode_type: "shadowing_marathon",
       title: "Podcast Drill: weekend plans",
       topic: "weekend plans",
       language: "ja",
@@ -818,12 +908,12 @@ test("deterministic builder runs only for gated podcast_drill without sections",
       sections: [
         {
           id: "sec-1",
-          type: "vocabulary_warmup",
+          type: "setup",
           steps: [
             {
               id: "step-1",
-              role: "speaker_female_ja",
-              text: "konnichiwa",
+              role: "narrator_en",
+              text: "intro",
               speechText: null,
               pronunciation_kana: null,
               chunkType: "sentence",
@@ -833,6 +923,106 @@ test("deterministic builder runs only for gated podcast_drill without sections",
               interaction: "listen",
               expectsLearnerResponse: false,
               pausePromptLabel: null
+            }
+          ]
+        },
+        {
+          id: "sec-2",
+          type: "phrase_warmup",
+          steps: [
+            {
+              id: "step-2",
+              role: "speaker_female_ja",
+              text: "週末",
+              speechText: null,
+              pronunciation_kana: "しゅうまつ",
+              chunkType: "phrase",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "repeat",
+              expectsLearnerResponse: true,
+              pausePromptLabel: "repeat"
+            }
+          ]
+        },
+        {
+          id: "sec-3",
+          type: "sentence_build",
+          steps: [
+            {
+              id: "step-3",
+              role: "speaker_male_ja",
+              text: "週末は映画を見たりします。",
+              speechText: null,
+              pronunciation_kana: "しゅうまつはえいがをみたりします。",
+              chunkType: "sentence",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "repeat",
+              expectsLearnerResponse: true,
+              pausePromptLabel: "repeat"
+            }
+          ]
+        },
+        {
+          id: "sec-4",
+          type: "controlled_variation",
+          steps: [
+            {
+              id: "step-4",
+              role: "speaker_female_ja",
+              text: "週末は本を読んだりします。",
+              speechText: null,
+              pronunciation_kana: "しゅうまつはほんをよんだりします。",
+              chunkType: "sentence",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "repeat",
+              expectsLearnerResponse: true,
+              pausePromptLabel: "repeat"
+            }
+          ]
+        },
+        {
+          id: "sec-5",
+          type: "mini_dialogue",
+          steps: [
+            {
+              id: "step-5",
+              role: "speaker_male_ja",
+              text: "週末は何をしますか。",
+              speechText: null,
+              pronunciation_kana: "しゅうまつはなにをしますか。",
+              chunkType: "sentence",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "listen",
+              expectsLearnerResponse: false,
+              pausePromptLabel: null
+            }
+          ]
+        },
+        {
+          id: "sec-6",
+          type: "final_natural_pass",
+          steps: [
+            {
+              id: "step-6",
+              role: "speaker_female_ja",
+              text: "週末は映画を見たり、本を読んだりします。",
+              speechText: null,
+              pronunciation_kana: "しゅうまつはえいがをみたり、ほんをよんだりします。",
+              chunkType: "sentence",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "shadow",
+              expectsLearnerResponse: true,
+              pausePromptLabel: "shadow"
             }
           ]
         }
@@ -924,8 +1114,13 @@ test("podcast_drill_real mode succeeds with injected real-style adapter Pass 1 a
           assert.equal(input.topic, "weekend plans");
           return {
             rawOutput: JSON.stringify({
-              dialogueLines: ["今日は何をしますか。", "午後は友達と話します。", "夜は本を読みます。"],
-              anchorVocabulary: ["今日", "午後", "友達", "夜", "本"],
+              dialogueLines: [
+                "今日は何をしますか。",
+                "午後は友達と話します。",
+                "夜は本を読みます。",
+                "朝は散歩します。"
+              ],
+              anchorVocabulary: ["今日", "午後", "友達", "夜", "本", "朝"],
               anchorGrammar: ["～ます", "～と"],
               diagnostics: ["adapter_pass1_ok"],
               warnings: []
@@ -958,6 +1153,6 @@ test("podcast_drill_real mode succeeds with injected real-style adapter Pass 1 a
   assert.equal(res.validationMeta.generationPath, "episode_podcast_drill_real");
   assert.equal(res.generationResult.kind, "episode_v1_podcast_drill_real");
   assert.equal(res.generationResult.episode.formatVersion, "episode_v1");
-  assert.equal(res.generationResult.episode.episodeType, "podcast_drill");
-  assert.equal(res.generationResult.episode.sections.length, 5);
+  assert.equal(Object.prototype.hasOwnProperty.call(res.generationResult.episode, "episodeType"), false);
+  assert.equal(res.generationResult.episode.sections.length, 6);
 });

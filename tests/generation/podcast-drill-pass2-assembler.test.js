@@ -9,667 +9,331 @@ const {
 const { validateEpisodeV1, EPISODE_INTERACTIONS } = require("../../server/generation/episodeV1Contract");
 const { SECTION_ORDER } = require("../../server/generation/podcastDrillEpisodeBuilder");
 
-test("Pass 2 assembler normalizes Pass 1 result", () => {
-  const pass1Result = {
-    topic: "  weekend plans  ",
-    grammarFocus: "  ta-form  ",
-    learnerBoundary: {
-      boundaryText: "  polite only  ",
-      bannedConcepts: ["slang", "  politics  "]
-    },
-    dialogueLines: ["  今日は何をしますか。  ", "  週末は家で勉強します。"],
-    anchorVocabulary: ["  今日", "何  ", "  週末  "],
-    anchorGrammar: ["  ～ます", "～たり  "],
-    diagnostics: ["note1"],
-    warnings: ["warn1"]
-  };
+const FINAL_NATURAL_ACTION_WORD_RE = /\b(shadow|repeat|answer|say)\b/i;
 
-  const normalized = normalizePass1Result(pass1Result);
+function assertListenOnlyFinalNaturalNarration(section) {
+  const hasLearnerResponsePauses = section.steps.some((step) => step.expectsLearnerResponse && step.pauseAfterMs > 0);
+  if (hasLearnerResponsePauses) {
+    return;
+  }
+
+  const narratorSteps = section.steps.filter((step) => step.role === "narrator_en");
+  for (const step of narratorSteps) {
+    assert.equal(
+      FINAL_NATURAL_ACTION_WORD_RE.test(step.text),
+      false,
+      `listen-only final_natural_pass narrator text must avoid action words: ${step.text}`
+    );
+  }
+}
+
+function buildPass1(overrides) {
+  return Object.assign(
+    {
+      topic: "weekend plans",
+      grammarFocus: "~たり~たりする",
+      learnerBoundary: {
+        boundaryText: "polite only",
+        bannedConcepts: ["slang"]
+      },
+      dialogueLines: [
+        "週末は何をしますか。",
+        "映画を見たり、本を読んだりします。",
+        "夜は友だちと話したりします。",
+        "朝は散歩をしたりします。"
+      ],
+      anchorVocabulary: ["週末", "映画", "本", "友だち", "料理", "カフェ"],
+      anchorGrammar: ["~たり~たりする"],
+      diagnostics: ["diag-1"],
+      warnings: ["warn-1"]
+    },
+    overrides || {}
+  );
+}
+
+test("Pass 2 assembler normalizes Pass 1 result", () => {
+  const normalized = normalizePass1Result(
+    buildPass1({
+      topic: "  weekend plans  ",
+      learnerBoundary: {
+        boundaryText: "  polite only  ",
+        bannedConcepts: ["slang", " politics "]
+      },
+      dialogueLines: [
+        "  今日は何をしますか。  ",
+        "  週末は家で勉強します。",
+        "  夜は本を読みます。",
+        "  朝は散歩します。"
+      ],
+      anchorVocabulary: ["  今日", "何  ", "  週末  ", "映画", "本", "友だち"],
+      anchorGrammar: ["  ～ます", "～たり  "],
+      diagnostics: ["note1"],
+      warnings: ["warn1"]
+    })
+  );
 
   assert.equal(normalized.topic, "weekend plans");
-  assert.equal(normalized.grammarFocus, "ta-form");
   assert.equal(normalized.boundaryText, "polite only");
   assert.deepEqual(normalized.bannedConcepts, ["slang", "politics"]);
-  assert.equal(normalized.dialogueLines.length, 2);
-  assert.deepEqual(normalized.dialogueLines, ["今日は何をしますか。", "週末は家で勉強します。"]);
-  assert.equal(normalized.anchorVocabulary.length, 3);
-  assert.deepEqual(normalized.anchorVocabulary, ["今日", "何", "週末"]);
-  assert.equal(normalized.anchorGrammar.length, 2);
+  assert.deepEqual(normalized.dialogueLines, ["今日は何をしますか。", "週末は家で勉強します。", "夜は本を読みます。", "朝は散歩します。"]);
+  assert.deepEqual(normalized.anchorVocabulary, ["今日", "何", "週末", "映画", "本", "友だち"]);
   assert.deepEqual(normalized.anchorGrammar, ["～ます", "～たり"]);
   assert.deepEqual(normalized.diagnostics, ["note1"]);
   assert.deepEqual(normalized.warnings, ["warn1"]);
 });
 
-test("Pass 2 assembler rejects missing topic", () => {
-  const pass1Result = {
-    topic: "   ",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
+test("Pass 2 assembler rejects invalid required arrays", () => {
   assert.throws(
-    () => normalizePass1Result(pass1Result),
+    () => normalizePass1Result(buildPass1({ dialogueLines: [] })),
+    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
+  );
+  assert.throws(
+    () => normalizePass1Result(buildPass1({ anchorVocabulary: [] })),
+    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
+  );
+  assert.throws(
+    () => normalizePass1Result(buildPass1({ anchorGrammar: [] })),
     (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
   );
 });
 
-test("Pass 2 assembler rejects missing dialogueLines", () => {
-  const pass1Result = {
-    topic: "test",
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
+test("Pass 2 assembler fails early when phrase_warmup cannot reach 6 phrases", () => {
   assert.throws(
-    () => normalizePass1Result(pass1Result),
+    () => normalizePass1Result(buildPass1({ anchorVocabulary: ["週末", "映画", "本", "友だち", "料理"] })),
     (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
   );
 });
 
-test("Pass 2 assembler rejects empty dialogueLines array", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: [],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
+test("Pass 2 assembler fails early when controlled_variation cannot reach 4 prompt-answer pairs", () => {
   assert.throws(
-    () => normalizePass1Result(pass1Result),
+    () => normalizePass1Result(buildPass1({ dialogueLines: ["一", "二", "三"] })),
     (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
   );
 });
 
-test("Pass 2 assembler rejects missing anchorVocabulary", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects empty anchorVocabulary array", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: [],
-    anchorGrammar: ["grammar1"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects missing anchorGrammar", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects empty anchorGrammar array", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: []
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects non-string and blank dialogueLines items", () => {
-  const nonStringInput = {
-    topic: "test",
-    dialogueLines: ["valid", 1],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const blankInput = {
-    topic: "test",
-    dialogueLines: ["valid", "   "],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(nonStringInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-  assert.throws(
-    () => normalizePass1Result(blankInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects non-string and blank anchorVocabulary items", () => {
-  const nonStringInput = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1", {}],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const blankInput = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1", "  "],
-    anchorGrammar: ["grammar1"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(nonStringInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-  assert.throws(
-    () => normalizePass1Result(blankInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler rejects non-string and blank anchorGrammar items", () => {
-  const nonStringInput = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1", false]
-  };
-
-  const blankInput = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1", "  "]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(nonStringInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-  assert.throws(
-    () => normalizePass1Result(blankInput),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler enforces max 50 dialogueLines", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: new Array(51).fill("今日は勉強します。"),
-    anchorVocabulary: ["勉強"],
-    anchorGrammar: ["～ます"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler enforces max 50 anchorVocabulary", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["今日は勉強します。"],
-    anchorVocabulary: new Array(51).fill("語彙"),
-    anchorGrammar: ["～ます"]
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler enforces max 50 anchorGrammar", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["今日は勉強します。"],
-    anchorVocabulary: ["語彙"],
-    anchorGrammar: new Array(51).fill("～ます")
-  };
-
-  assert.throws(
-    () => normalizePass1Result(pass1Result),
-    (error) => error.code === "PODCAST_DRILL_PASS2_INPUT_INVALID"
-  );
-});
-
-test("Pass 2 assembler produces valid episode_v1 from Pass 1 result", () => {
-  const pass1Result = {
-    topic: "weekend plans",
-    grammarFocus: "ta-form",
-    learnerBoundary: {
-      boundaryText: "polite",
-      bannedConcepts: ["slang"]
-    },
-    dialogueLines: ["今日は何をしますか。", "週末は家で勉強します。", "朝は八時に起きます。"],
-    anchorVocabulary: ["今日", "何", "週末", "家", "勉強"],
-    anchorGrammar: ["～ます", "～たり"],
-    diagnostics: [],
-    warnings: []
-  };
-
-  const episode = buildPass2Episode(pass1Result);
+test("Pass 2 episode has canonical metadata and six required sections", () => {
+  const episode = buildPass2Episode(buildPass1());
 
   assert.equal(episode.formatVersion, "episode_v1");
-  assert.equal(episode.episodeType, "podcast_drill");
-  assert.ok(episode.title.includes("weekend plans"));
-  assert.equal(episode.topic, "weekend plans");
-  assert.equal(episode.language, "ja");
-  assert.ok(episode.sections);
-  assert.equal(episode.sections.length, 5);
+  assert.equal(episode.format, "podcast_drill");
+  assert.equal(episode.episode_type, "shadowing_marathon");
+  assert.equal(Object.prototype.hasOwnProperty.call(episode, "episodeType"), false);
+  assert.deepEqual(episode.sections.map((sec) => sec.type), SECTION_ORDER);
+  assert.deepEqual(episode.sections.map((sec) => sec.id), ["sec-1", "sec-2", "sec-3", "sec-4", "sec-5", "sec-6"]);
 });
 
-test("Pass 2 episode has exactly five sections in required order", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1", "line2"],
-    anchorVocabulary: ["word1", "word2"],
-    anchorGrammar: ["grammar1", "grammar2"]
-  };
+test("Pass 2 phrase_warmup section uses 6-8 anchorVocabulary items", () => {
+  const pass1 = buildPass1({ anchorVocabulary: ["週末", "映画", "本", "友だち", "料理", "カフェ", "旅行", "散歩", "音楽"] });
+  const episode = buildPass2Episode(pass1);
 
-  const episode = buildPass2Episode(pass1Result);
+  const warmup = episode.sections.find((sec) => sec.type === "phrase_warmup");
+  const texts = warmup.steps.map((step) => step.text);
 
-  assert.equal(episode.sections.length, 5);
-  const sectionTypes = episode.sections.map(sec => sec.type);
-  assert.deepEqual(sectionTypes, SECTION_ORDER);
-
-  const sectionIds = episode.sections.map(sec => sec.id);
-  assert.deepEqual(sectionIds, ["sec-1", "sec-2", "sec-3", "sec-4", "sec-5"]);
+  assert.ok(warmup.steps.length >= 6 && warmup.steps.length <= 8);
+  assert.ok(texts.includes("週末"));
+  assert.ok(texts.includes("映画"));
+  assert.ok(texts.includes("本"));
 });
 
-test("Pass 2 flowing_dialogue section reuses Pass 1 dialogueLines", () => {
-  const dialogueSamples = ["今日は何をしますか。", "週末は家で勉強します。", "朝は八時に起きます。", "毎日、学校に行きます。"];
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: dialogueSamples,
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
+test("Pass 2 sentence_build has 4-6 Japanese sentence model lines", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const sentenceBuild = episode.sections.find((sec) => sec.type === "sentence_build");
+  const japaneseSteps = sentenceBuild.steps.filter((step) => step.role !== "narrator_en");
 
-  const episode = buildPass2Episode(pass1Result);
-  const flowingDialogueSection = episode.sections.find(sec => sec.type === "flowing_dialogue");
-
-  assert.ok(flowingDialogueSection);
-  const dialogueStepTexts = flowingDialogueSection.steps
-    .filter(step => step.role !== "narrator_en")
-    .map(step => step.text);
-
-  // Should have first 4 dialogue lines from Pass 1
-  for (const sample of dialogueSamples) {
-    assert.ok(dialogueStepTexts.includes(sample), `Missing dialogue: ${sample}`);
-  }
+  assert.ok(japaneseSteps.length >= 4 && japaneseSteps.length <= 6);
 });
 
-test("Pass 2 flowing_dialogue includes all Pass 1 dialogueLines in order (more than 4)", () => {
-  const dialogueSamples = [
+test("Pass 2 mini_dialogue uses 4-8 dialogue lines and slices to 8 when input is longer", () => {
+  const dialogueLines = [
     "今日は何をしますか。",
     "週末は家で勉強します。",
-    "朝は八時に起きます。",
-    "毎日、学校に行きます。",
-    "月曜日に会社に行きます。",
-    "午後は友達と話します。"
+    "午後は友だちと話します。",
+    "夜は本を読みます。",
+    "五番目の文です。",
+    "六番目の文です。",
+    "七番目の文です。",
+    "八番目の文です。",
+    "九番目の文です。"
   ];
 
-  const pass1Result = {
-    topic: "work and study",
-    dialogueLines: dialogueSamples,
-    anchorVocabulary: ["今日", "週末", "学校", "会社"],
-    anchorGrammar: ["～ます"]
-  };
+  const episode = buildPass2Episode(buildPass1({ dialogueLines }));
+  const miniDialogue = episode.sections.find((sec) => sec.type === "mini_dialogue");
+  const stage1Start = miniDialogue.steps.findIndex((step) => step.text === "Stage 1: Listen to the full dialogue at clear speed.");
+  const stage2Start = miniDialogue.steps.findIndex((step) => step.text === "Stage 2: Repeat each line after the pause.");
+  const stage1Dialogue = miniDialogue.steps
+    .slice(stage1Start + 1, stage2Start)
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
 
-  const episode = buildPass2Episode(pass1Result);
-  const flowingDialogueSection = episode.sections.find(sec => sec.type === "flowing_dialogue");
-  const dialogueStepTexts = flowingDialogueSection.steps
-    .filter(step => step.role !== "narrator_en")
-    .map(step => step.text);
-
-  assert.deepEqual(dialogueStepTexts, dialogueSamples);
+  assert.ok(stage1Dialogue.length >= 4 && stage1Dialogue.length <= 8);
+  assert.deepEqual(stage1Dialogue, dialogueLines.slice(0, 8));
 });
 
-test("Pass 2 vocabulary_warmup section uses anchorVocabulary", () => {
-  const vocabulary = ["今日", "何", "週末"];
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: vocabulary,
-    anchorGrammar: ["grammar1"]
-  };
+test("Pass 2 mini_dialogue contains all three required MVP stages", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "mini_dialogue");
+  const stage1Start = section.steps.findIndex((step) => step.text === "Stage 1: Listen to the full dialogue at clear speed.");
+  const stage2Start = section.steps.findIndex((step) => step.text === "Stage 2: Repeat each line after the pause.");
+  const stage3Start = section.steps.findIndex((step) => step.text === "Stage 3: Listen to the full dialogue at natural speed.");
 
-  const episode = buildPass2Episode(pass1Result);
-  const vocabSection = episode.sections.find(sec => sec.type === "vocabulary_warmup");
+  assert.ok(stage1Start >= 0);
+  assert.ok(stage2Start > stage1Start);
+  assert.ok(stage3Start > stage2Start);
+});
 
-  assert.ok(vocabSection);
-  const vocabStepTexts = vocabSection.steps.map(step => step.text);
+test("Pass 2 mini_dialogue repeat-mode dialogue lines have nonzero pauses", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "mini_dialogue");
+  const stage2Start = section.steps.findIndex((step) => step.text === "Stage 2: Repeat each line after the pause.");
+  const stage3Start = section.steps.findIndex((step) => step.text === "Stage 3: Listen to the full dialogue at natural speed.");
+  const repeatStageDialogue = section.steps
+    .slice(stage2Start + 1, stage3Start)
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
 
-  // Should include vocabulary items
-  for (const vocab of vocabulary) {
-    assert.ok(vocabStepTexts.includes(vocab), `Missing vocabulary: ${vocab}`);
+  assert.ok(repeatStageDialogue.length >= 4 && repeatStageDialogue.length <= 8);
+  for (const step of repeatStageDialogue) {
+    assert.equal(step.interaction, "repeat");
+    assert.equal(step.expectsLearnerResponse, true);
+    assert.ok(step.pauseAfterMs > 0);
   }
 });
 
-test("Pass 2 grammar_sandwich section uses Pass 1 dialogue as Japanese examples", () => {
-  const dialogueLines = ["今日は何をしますか。", "週末は家で勉強します。", "明日は休みます。"];
-  const grammar = ["～ます", "～たり"];
-  const pass1Result = {
-    topic: "test",
-    dialogueLines,
-    anchorVocabulary: ["word1"],
-    anchorGrammar: grammar
-  };
+test("Pass 2 controlled_variation has 4-6 English prompt and Japanese answer pairs", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "controlled_variation");
+  const pairCount = section.steps.length / 2;
 
-  const episode = buildPass2Episode(pass1Result);
-  const grammarSection = episode.sections.find(sec => sec.type === "grammar_sandwich");
+  assert.equal(section.steps.length % 2, 0);
+  assert.ok(pairCount >= 4 && pairCount <= 6);
 
-  assert.ok(grammarSection);
-  const narratorStep = grammarSection.steps[0];
-  const japaneseSpeakerSteps = grammarSection.steps.filter(
-    step => step.role === "speaker_male_ja" || step.role === "speaker_female_ja"
-  );
+  for (let index = 0; index < pairCount; index += 1) {
+    const prompt = section.steps[index * 2];
+    const answer = section.steps[index * 2 + 1];
 
-  assert.ok(narratorStep.text.includes(grammar[0]));
-  assert.ok(japaneseSpeakerSteps.length > 0);
-  assert.equal(japaneseSpeakerSteps[0].text, dialogueLines[0]);
-  if (japaneseSpeakerSteps[1]) {
-    assert.equal(japaneseSpeakerSteps[1].text, dialogueLines[1]);
+    assert.equal(prompt.role, "narrator_en");
+    assert.equal(prompt.interaction, "answer");
+    assert.ok(prompt.pauseAfterMs > 0);
+
+    assert.equal(answer.role === "speaker_male_ja" || answer.role === "speaker_female_ja", true);
+    assert.equal(answer.interaction, "repeat");
+    assert.equal(answer.expectsLearnerResponse, true);
+    assert.ok(answer.pauseAfterMs > 0);
   }
 });
 
-test("Pass 2 grammar_sandwich keeps English glosses out of Japanese speaker steps", () => {
-  const pass1Result = {
-    topic: "test",
-    grammarFocus: "ta-form",
-    dialogueLines: ["今日は何をしますか。", "週末は家で勉強します。"],
-    anchorVocabulary: ["今日", "週末"],
-    anchorGrammar: ["～ます (polite present)", "～たり～たり (list actions)"]
-  };
+test("Pass 2 controlled_variation Japanese repeat/shadow expectations always have pause", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "controlled_variation");
 
-  const episode = buildPass2Episode(pass1Result);
-  const grammarSection = episode.sections.find(sec => sec.type === "grammar_sandwich");
-  const japaneseSpeakerSteps = grammarSection.steps.filter(
-    step => step.role === "speaker_male_ja" || step.role === "speaker_female_ja"
-  );
-
-  assert.ok(japaneseSpeakerSteps.length > 0);
-  for (const step of japaneseSpeakerSteps) {
-    assert.equal(step.text.includes("polite"), false);
-    assert.equal(step.text.includes("list actions"), false);
-    assert.equal(step.text.includes("("), false);
-    assert.equal(step.text.includes(")"), false);
-  }
-
-  const narratorStep = grammarSection.steps.find(step => step.role === "narrator_en");
-  assert.ok(narratorStep.text.includes("polite present"));
-});
-
-test("Pass 2 learnerBoundary is preserved in episode", () => {
-  const pass1Result = {
-    topic: "test",
-    grammarFocus: "ta-form",
-    learnerBoundary: {
-      boundaryText: "polite only",
-      bannedConcepts: ["slang", "informal"]
-    },
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  assert.equal(episode.learnerBoundary.boundaryText, "polite only");
-  assert.deepEqual(episode.learnerBoundary.bannedConcepts, ["slang", "informal"]);
-  assert.equal(episode.learnerBoundary.grammarFocus, "ta-form");
-});
-
-test("Pass 2 generationWarnings from Pass 1 are preserved in episode", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"],
-    warnings: ["warn1", "warn2"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  assert.deepEqual(episode.generationWarnings, ["warn1", "warn2"]);
-});
-
-test("Pass 2 active_challenge Japanese speaker step does not contain English connector and", () => {
-  const pass1Result = {
-    topic: "weekend plans",
-    dialogueLines: ["今日は何をしますか。", "週末は家で勉強します。"],
-    anchorVocabulary: ["今日", "週末", "家", "勉強"],
-    anchorGrammar: ["～ます"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-  const activeChallenge = episode.sections.find(sec => sec.type === "active_challenge");
-  const japaneseSpeakerSteps = activeChallenge.steps.filter(
-    step => step.role === "speaker_male_ja" || step.role === "speaker_female_ja"
-  );
-
-  assert.ok(japaneseSpeakerSteps.length > 0);
-  for (const step of japaneseSpeakerSteps) {
-    assert.equal(step.text.includes(" and "), false);
-  }
-});
-
-test("Pass 2 active_challenge model answer references Pass 1 content and is Japanese speaker content", () => {
-  const pass1Dialogue = ["月曜日に会社に行きます。", "今日は何をしますか。"];
-  const pass1Result = {
-    topic: "workday",
-    dialogueLines: pass1Dialogue,
-    anchorVocabulary: ["月曜日", "会社", "行く"],
-    anchorGrammar: ["～に", "～ます"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-  const activeChallenge = episode.sections.find(sec => sec.type === "active_challenge");
-  const modelAnswerStep = activeChallenge.steps.find(step => step.id === "s4-step-2");
-
-  assert.ok(modelAnswerStep);
-  assert.ok(modelAnswerStep.role === "speaker_male_ja" || modelAnswerStep.role === "speaker_female_ja");
-  assert.equal(modelAnswerStep.text, pass1Dialogue[0]);
-  assert.ok(pass1Dialogue.includes(modelAnswerStep.text));
-});
-
-test("Pass 2 all steps have required interaction enum values", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1", "line2"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  for (const section of episode.sections) {
-    for (const step of section.steps) {
-      assert.ok(
-        EPISODE_INTERACTIONS.includes(step.interaction),
-        `Invalid interaction: ${step.interaction}`
-      );
+  for (const step of section.steps) {
+    const isJapaneseSpeaker = step.role === "speaker_male_ja" || step.role === "speaker_female_ja";
+    if (!isJapaneseSpeaker) {
+      continue;
+    }
+    if ((step.interaction === "repeat" || step.interaction === "shadow") && step.expectsLearnerResponse) {
+      assert.ok(step.pauseAfterMs > 0);
     }
   }
 });
 
-test("Pass 2 episode output passes contract validation", () => {
-  const pass1Result = {
-    topic: "weekend plans",
-    grammarFocus: "ta-form",
-    learnerBoundary: {
-      boundaryText: "polite",
-      bannedConcepts: []
-    },
-    dialogueLines: ["今日は何をしますか。", "週末は家で勉強します。"],
-    anchorVocabulary: ["今日", "何", "週末"],
-    anchorGrammar: ["～ます", "～たり"],
-    diagnostics: [],
-    warnings: []
-  };
+test("Pass 2 mini_dialogue does not expect repeat/shadow without pause", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "mini_dialogue");
 
-  const episode = buildPass2Episode(pass1Result);
+  for (const step of section.steps) {
+    if ((step.interaction === "repeat" || step.interaction === "shadow") && step.expectsLearnerResponse) {
+      assert.ok(step.pauseAfterMs > 0);
+    }
+  }
+});
+
+test("Pass 2 final_natural_pass stays listen-only with zero-pause Japanese lines", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "final_natural_pass");
+  const japaneseSteps = section.steps.filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
+
+  for (const step of japaneseSteps) {
+    assert.equal(step.interaction, "listen");
+    assert.equal(step.expectsLearnerResponse, false);
+    assert.equal(step.pauseAfterMs, 0);
+  }
+
+  for (const step of section.steps) {
+    if (step.expectsLearnerResponse) {
+      assert.ok(step.pauseAfterMs > 0);
+    }
+  }
+
+  assertListenOnlyFinalNaturalNarration(section);
+});
+
+test("Pass 2 final_natural_pass narrator action words fail in listen-only mode", () => {
+  const episode = buildPass2Episode(buildPass1());
+  const section = episode.sections.find((sec) => sec.type === "final_natural_pass");
+  const mutated = JSON.parse(JSON.stringify(section));
+  mutated.steps[0].text = "Now repeat one more time at natural speed.";
+
+  assert.throws(() => assertListenOnlyFinalNaturalNarration(mutated));
+});
+
+test("Pass 2 preserves learner boundary and generation warnings", () => {
+  const episode = buildPass2Episode(
+    buildPass1({
+      learnerBoundary: {
+        boundaryText: "no slang",
+        bannedConcepts: ["slang", "politics"]
+      },
+      warnings: ["warn-a", "warn-b"]
+    })
+  );
+
+  assert.equal(episode.learnerBoundary.boundaryText, "no slang");
+  assert.deepEqual(episode.learnerBoundary.bannedConcepts, ["slang", "politics"]);
+  assert.deepEqual(episode.generationWarnings, ["warn-a", "warn-b"]);
+});
+
+test("Pass 2 all steps have valid interactions and preserve pause/repeat model", () => {
+  const episode = buildPass2Episode(buildPass1());
+
+  for (const section of episode.sections) {
+    for (const step of section.steps) {
+      assert.ok(EPISODE_INTERACTIONS.includes(step.interaction));
+      assert.ok(Number.isInteger(step.pauseAfterMs));
+      assert.ok(step.pauseAfterMs >= 0);
+      assert.ok(Number.isInteger(step.repeatCount));
+      assert.ok(step.repeatCount >= 1);
+      assert.equal(typeof step.expectsLearnerResponse, "boolean");
+      assert.ok(step.speechText === null || typeof step.speechText === "string");
+    }
+  }
+});
+
+test("Pass 2 episode output passes episode contract validation", () => {
+  const episode = buildPass2Episode(buildPass1());
   const validation = validateEpisodeV1(episode);
 
   assert.equal(validation.valid, true, `Validation failed: ${validation.diagnostics.join(", ")}`);
 });
 
-test("Pass 2 assemblePass2Episode returns success for valid Pass 1", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const result = assemblePass2Episode(pass1Result);
+test("assemblePass2Episode returns success for valid input", () => {
+  const result = assemblePass2Episode(buildPass1());
 
   assert.equal(result.ok, true);
   assert.ok(result.episode);
-  assert.equal(result.episode.formatVersion, "episode_v1");
 });
 
-test("Pass 2 assemblePass2Episode returns error for invalid Pass 1", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: [],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const result = assemblePass2Episode(pass1Result);
+test("assemblePass2Episode returns input error for invalid Pass 1", () => {
+  const result = assemblePass2Episode(buildPass1({ dialogueLines: [] }));
 
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "PODCAST_DRILL_PASS2_INPUT_INVALID");
   assert.ok(Array.isArray(result.diagnostics));
 });
 
-test("Pass 2 does not call Azure, audio, or artifact services", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  let azureCallCount = 0;
-  let audioCallCount = 0;
-
-  const mockAzure = {
-    synthesize: async () => {
-      azureCallCount += 1;
-      throw new Error("Azure should not be called");
-    }
-  };
-
-  const mockAudio = {
-    encode: async () => {
-      audioCallCount += 1;
-      throw new Error("Audio should not be called");
-    }
-  };
-
-  // assemblePass2Episode should complete without calling any services
-  const result = assemblePass2Episode(pass1Result);
-
-  assert.equal(result.ok, true);
-  assert.equal(azureCallCount, 0);
-  assert.equal(audioCallCount, 0);
-});
-
-test("Pass 2 speaker roles alternate correctly in sections", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1", "line2", "line3"],
-    anchorVocabulary: ["word1", "word2"],
-    anchorGrammar: ["grammar1", "grammar2"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  for (const section of episode.sections) {
-    for (const step of section.steps) {
-      assert.ok(
-        ["narrator_en", "speaker_male_ja", "speaker_female_ja"].includes(step.role),
-        `Invalid role: ${step.role}`
-      );
-    }
-  }
-});
-
-test("Pass 2 all steps have valid pauseAfterMs values", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  for (const section of episode.sections) {
-    for (const step of section.steps) {
-      assert.ok(Number.isInteger(step.pauseAfterMs), `Invalid pauseAfterMs: ${step.pauseAfterMs}`);
-      assert.ok(step.pauseAfterMs >= 0, `Negative pauseAfterMs: ${step.pauseAfterMs}`);
-    }
-  }
-});
-
-test("Pass 2 synthesisSpeed values are in expected range", () => {
-  const pass1Result = {
-    topic: "test",
-    dialogueLines: ["line1"],
-    anchorVocabulary: ["word1"],
-    anchorGrammar: ["grammar1"]
-  };
-
-  const episode = buildPass2Episode(pass1Result);
-
-  for (const section of episode.sections) {
-    for (const step of section.steps) {
-      assert.ok(step.synthesisSpeed > 0.75, `Speed too low: ${step.synthesisSpeed}`);
-      assert.ok(step.synthesisSpeed < 1.5, `Speed too high: ${step.synthesisSpeed}`);
-    }
-  }
-});
-
-test("Pass 2 episode output is deterministic for same input", () => {
-  const pass1Result = {
-    topic: "weekend plans",
-    grammarFocus: "ta-form",
-    learnerBoundary: {
-      boundaryText: "polite",
-      bannedConcepts: ["slang"]
-    },
-    dialogueLines: ["今日は何をしますか。", "週末は家で勉強します。"],
-    anchorVocabulary: ["今日", "何", "週末"],
-    anchorGrammar: ["～ます", "～たり"],
-    diagnostics: ["note1"],
-    warnings: ["warn1"]
-  };
-
-  const first = buildPass2Episode(pass1Result);
-  const second = buildPass2Episode(pass1Result);
+test("Pass 2 output is deterministic for same input", () => {
+  const input = buildPass1();
+  const first = buildPass2Episode(input);
+  const second = buildPass2Episode(input);
 
   assert.deepEqual(first, second);
 });

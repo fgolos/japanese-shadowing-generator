@@ -9,11 +9,12 @@ function createError(code, message) {
 }
 
 const SECTION_TYPE_LABELS = {
-  vocabulary_warmup: "Vocabulary Warmup",
-  grammar_sandwich: "Grammar Sandwich",
-  flowing_dialogue: "Flowing Dialogue",
-  active_challenge: "Active Challenge",
-  outro_challenge: "Outro Challenge"
+  setup: "Setup",
+  phrase_warmup: "Phrase Warmup",
+  sentence_build: "Sentence Build",
+  controlled_variation: "Controlled Variation",
+  mini_dialogue: "Mini Dialogue",
+  final_natural_pass: "Final Natural Pass"
 };
 
 const ROLE_LABELS = {
@@ -48,7 +49,7 @@ function exportEpisodeScript(episode) {
     lines.push("");
   }
 
-  const episodeType = String(episode.episodeType || "").trim();
+  const episodeType = String(episode.episode_type || "").trim();
   if (episodeType) {
     lines.push(`Type: ${episodeType}`);
     lines.push("");

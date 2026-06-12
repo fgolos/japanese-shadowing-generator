@@ -1,11 +1,12 @@
 "use strict";
 
 const SECTION_ORDER = [
-  "vocabulary_warmup",
-  "grammar_sandwich",
-  "flowing_dialogue",
-  "active_challenge",
-  "outro_challenge"
+  "setup",
+  "phrase_warmup",
+  "sentence_build",
+  "controlled_variation",
+  "mini_dialogue",
+  "final_natural_pass"
 ];
 
 function isKanaLike(value) {
@@ -71,12 +72,33 @@ function normalizeBannedConcepts(value) {
 
 function buildPodcastDrillEpisode(input) {
   const normalized = normalizePodcastDrillInput(input);
-  const grammarLabel = normalized.grammarFocus || "core sentence rhythm";
+  const grammarLabel = normalized.grammarFocus || "natural sentence patterns";
+  const phraseWarmupPhrases = [
+    "映画を見たり",
+    "本を読んだり",
+    "友だちと話したり",
+    "料理をしたり",
+    "カフェに行ったり",
+    "家でゆっくりしたり"
+  ];
+  const sentenceBuildModels = [
+    "週末は映画を見たり、本を読んだりします。",
+    "休みの日は料理をしたり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。",
+    "朝は散歩をしたり、コーヒーを飲んだりします。"
+  ];
+  const miniDialogueLines = [
+    "週末は何をしますか。",
+    "午前は公園を歩いたりします。",
+    "午後は本を読んだり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。"
+  ];
 
   return {
     formatVersion: "episode_v1",
-    episodeType: "podcast_drill",
-    title: `Podcast Drill: ${normalized.topic}`,
+    format: "podcast_drill",
+    episode_type: "shadowing_marathon",
+    title: `Shadowing Marathon: ${normalized.topic}`,
     topic: normalized.topic,
     language: "ja",
     learnerBoundary: {
@@ -92,133 +114,89 @@ function buildPodcastDrillEpisode(input) {
     sections: [
       {
         id: "sec-1",
-        type: "vocabulary_warmup",
+        type: "setup",
         steps: [
           {
             id: "s1-step-1",
             role: "narrator_en",
-            text: `Warmup words for ${normalized.topic}. Listen then repeat.`,
+            text: `Today's shadowing topic is ${normalized.topic}. Listen first, then repeat after each pause.`,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
-            pauseAfterMs: 800,
+            pauseAfterMs: 700,
             synthesisSpeed: 0.9,
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
-          },
-          {
-            id: "s1-step-2",
-            role: "speaker_female_ja",
-            text: "今日の言葉を練習しましょう。",
-            speechText: null,
-            pronunciation_kana: isKanaLike(normalized.topic) ? normalized.topic : null,
-            chunkType: "sentence",
-            repeatCount: 2,
-            pauseAfterMs: 1400,
-            synthesisSpeed: 0.88,
-            interaction: "repeat",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "repeat"
           }
         ]
       },
       {
         id: "sec-2",
-        type: "grammar_sandwich",
+        type: "phrase_warmup",
+        steps: phraseWarmupPhrases.map((phrase, index) => ({
+          id: `s2-step-${index + 1}`,
+          role: index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja",
+          text: phrase,
+          speechText: null,
+          pronunciation_kana: null,
+          chunkType: "phrase",
+          repeatCount: 2,
+          pauseAfterMs: 1000,
+          synthesisSpeed: 0.9,
+          interaction: "repeat",
+          expectsLearnerResponse: true,
+          pausePromptLabel: "repeat"
+        }))
+      },
+      {
+        id: "sec-3",
+        type: "sentence_build",
         steps: [
           {
-            id: "s2-step-1",
+            id: "s3-step-1",
             role: "narrator_en",
-            text: `Use ${grammarLabel} in one short response.`,
+            text: `Build one sentence using ${grammarLabel}.`,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
-            pauseAfterMs: 1800,
+            pauseAfterMs: 1500,
             synthesisSpeed: 0.9,
             interaction: "answer",
             expectsLearnerResponse: true,
             pausePromptLabel: "answer"
           },
-          {
-            id: "s2-step-2",
-            role: "speaker_male_ja",
-            text: "模範答えを聞いて繰り返しましょう。",
-            speechText: null,
-            pronunciation_kana: "もはんこたえをきいてくりかえしましょう。",
-            chunkType: "sentence",
-            repeatCount: 2,
-            pauseAfterMs: 1200,
-            synthesisSpeed: 0.9,
-            interaction: "repeat",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "repeat"
-          }
-        ]
-      },
-      {
-        id: "sec-3",
-        type: "flowing_dialogue",
-        steps: [
-          {
-            id: "s3-step-1",
-            role: "speaker_male_ja",
-            text: "今朝は予定を確認しました。",
-            speechText: null,
-            pronunciation_kana: "けさはよていをかくにんしました。",
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.95,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          },
-          {
-            id: "s3-step-2",
-            role: "speaker_female_ja",
-            text: "午後に友達と話します。",
-            speechText: null,
-            pronunciation_kana: "ごごにともだちとはなします。",
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.95,
-            interaction: "shadow",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "shadow"
-          },
-          {
-            id: "s3-step-3",
-            role: "narrator_en",
-            text: "Great. Repeat the dialogue line by line.",
+          ...sentenceBuildModels.map((line, index) => ({
+            id: `s3-step-${index + 2}`,
+            role: index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja",
+            text: line,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 1000,
-            synthesisSpeed: 0.95,
+            repeatCount: 2,
+            pauseAfterMs: 1200,
+            synthesisSpeed: 0.92,
             interaction: "repeat",
             expectsLearnerResponse: true,
             pausePromptLabel: "repeat"
-          }
+          }))
         ]
       },
       {
         id: "sec-4",
-        type: "active_challenge",
+        type: "controlled_variation",
         steps: [
           {
             id: "s4-step-1",
             role: "narrator_en",
-            text: "Answer in Japanese using one sentence.",
+            text: "Prompt one: keep the pattern and change the subject.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
-            pauseAfterMs: 2200,
+            pauseAfterMs: 1800,
             synthesisSpeed: 0.95,
             interaction: "answer",
             expectsLearnerResponse: true,
@@ -226,12 +204,96 @@ function buildPodcastDrillEpisode(input) {
           },
           {
             id: "s4-step-2",
-            role: "speaker_female_ja",
-            text: "私は今日は家で勉強します。",
+            role: "speaker_male_ja",
+            text: "平日は早く起きたり、電車で通勤したりします。",
             speechText: null,
-            pronunciation_kana: "わたしはきょうはいえでべんきょうします。",
+            pronunciation_kana: null,
             chunkType: "sentence",
-            repeatCount: 2,
+            repeatCount: 1,
+            pauseAfterMs: 1400,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          },
+          {
+            id: "s4-step-3",
+            role: "narrator_en",
+            text: "Prompt two: use the same structure with another activity.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1800,
+            synthesisSpeed: 0.95,
+            interaction: "answer",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "answer"
+          },
+          {
+            id: "s4-step-4",
+            role: "speaker_female_ja",
+            text: "夜は音楽を聞いたり、日記を書いたりします。",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1400,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          },
+          {
+            id: "s4-step-5",
+            role: "narrator_en",
+            text: "Prompt three: keep the grammar frame and vary the context.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1800,
+            synthesisSpeed: 0.95,
+            interaction: "answer",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "answer"
+          },
+          {
+            id: "s4-step-6",
+            role: "speaker_male_ja",
+            text: "休日は公園を歩いたり、写真を撮ったりします。",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1400,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          },
+          {
+            id: "s4-step-7",
+            role: "narrator_en",
+            text: "Prompt four: finish with one more polite variation.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1800,
+            synthesisSpeed: 0.95,
+            interaction: "answer",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "answer"
+          },
+          {
+            id: "s4-step-8",
+            role: "speaker_female_ja",
+            text: "朝はニュースを見たり、メモを書いたりします。",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
             pauseAfterMs: 1400,
             synthesisSpeed: 0.95,
             interaction: "repeat",
@@ -242,35 +304,125 @@ function buildPodcastDrillEpisode(input) {
       },
       {
         id: "sec-5",
-        type: "outro_challenge",
+        type: "mini_dialogue",
         steps: [
           {
             id: "s5-step-1",
             role: "narrator_en",
-            text: "Fast recap. No translation this time.",
+            text: "Stage 1: Listen to the full dialogue at clear speed.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 300,
+            synthesisSpeed: 0.95,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: `s5-step-${index + 2}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
             pauseAfterMs: 0,
-            synthesisSpeed: 1.05,
+            synthesisSpeed: 0.94,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          })),
+          {
+            id: `s5-step-${miniDialogueLines.length + 2}`,
+            role: "narrator_en",
+            text: "Stage 2: Repeat each line after the pause.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 600,
+            synthesisSpeed: 0.95,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: `s5-step-${miniDialogueLines.length + index + 3}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1100,
+            synthesisSpeed: 0.94,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          })),
+          {
+            id: `s5-step-${miniDialogueLines.length * 2 + 3}`,
+            role: "narrator_en",
+            text: "Stage 3: Listen to the full dialogue at natural speed.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 300,
+            synthesisSpeed: 0.97,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: `s5-step-${miniDialogueLines.length * 2 + index + 4}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          }))
+        ]
+      },
+      {
+        id: "sec-6",
+        type: "final_natural_pass",
+        steps: [
+          {
+            id: "s6-step-1",
+            role: "narrator_en",
+            text: "Now listen one more time at natural speed.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 400,
+            synthesisSpeed: 1,
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
           },
           {
-            id: "s5-step-2",
+            id: "s6-step-2",
             role: "speaker_male_ja",
-            text: "最後にもう一度速く言いましょう。",
+            text: "休みの日は映画を見たり、本を読んだり、友だちと話したりします。",
             speechText: null,
-            pronunciation_kana: "さいごにもういちどはやくいいましょう。",
+            pronunciation_kana: "やすみのひはえいがをみたり、ほんをよんだり、ともだちとはなしたりします。",
             chunkType: "sentence",
             repeatCount: 1,
             pauseAfterMs: 0,
-            synthesisSpeed: 1.05,
-            interaction: "shadow",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "shadow"
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
           }
         ]
       }

@@ -4,279 +4,219 @@ const assert = require("node:assert/strict");
 const {
   buildEpisodeV1,
   validateEpisodeV1,
-  EPISODE_TYPES
+  EPISODE_TYPES,
+  EPISODE_CANONICAL_FORMAT,
+  EPISODE_CANONICAL_TYPE,
+  SHADOWING_MARATHON_SECTION_ORDER
 } = require("../../server/generation/episodeV1Contract");
 
-const TOPIC_WEEKEND = "\u9031\u672b";
-const WEEKEND_SENTENCE = "\u4eca\u65e5\u306f\u9031\u672b\u306e\u4e88\u5b9a\u3092\u8a71\u3057\u307e\u3059\u3002";
-const TEST_TEXT = "\u30c6\u30b9\u30c8";
-const WEEKEND_MOVIE_SENTENCE = "\u9031\u672b\u306f\u6620\u753b\u3092\u898b\u307e\u3059\u3002";
-const WEEKEND_KANA = "\u3057\u3085\u3046\u307e\u3064";
-
-function buildValidMinimalEpisode(overrides) {
-  const input = Object.assign({
-    episodeType: "shadowing",
-    title: "Test episode",
-    topic: TOPIC_WEEKEND,
-    sections: [
-      {
-        id: "sec-1",
-        type: "intro",
-        steps: [
-          {
-            id: "step-1",
-            role: "speaker_male_ja",
-            text: WEEKEND_SENTENCE,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 500,
-            synthesisSpeed: 1,
-            interaction: "listen",
-            expectsLearnerResponse: false
-          }
-        ]
-      }
-    ]
-  }, overrides || {});
-
-  return buildEpisodeV1(input);
+function buildStep(id, role, text) {
+  return {
+    id,
+    role,
+    text,
+    speechText: null,
+    pronunciation_kana: role === "narrator_en" ? null : "てすと",
+    chunkType: "sentence",
+    repeatCount: 1,
+    pauseAfterMs: 500,
+    synthesisSpeed: 1,
+    interaction: role === "narrator_en" ? "listen" : "repeat",
+    expectsLearnerResponse: role !== "narrator_en",
+    pausePromptLabel: role === "narrator_en" ? null : "repeat"
+  };
 }
 
-test("valid minimal episode_v1 passes", () => {
-  const episode = buildValidMinimalEpisode();
+function buildCanonicalSections() {
+  const stepRoles = [
+    "narrator_en",
+    "speaker_female_ja",
+    "speaker_male_ja",
+    "narrator_en",
+    "speaker_female_ja",
+    "speaker_male_ja"
+  ];
+
+  return SHADOWING_MARATHON_SECTION_ORDER.map((type, index) => ({
+    id: `sec-${index + 1}`,
+    type,
+    steps: [buildStep(`step-${index + 1}`, stepRoles[index], `Line ${index + 1}`)]
+  }));
+}
+
+function buildValidEpisode(overrides) {
+  const episode = buildEpisodeV1(
+    Object.assign(
+      {
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
+        title: "Shadowing Marathon",
+        topic: "週末",
+        sections: buildCanonicalSections(),
+        generationWarnings: []
+      },
+      overrides || {}
+    )
+  );
+
+  return episode;
+}
+
+test("supports only canonical episodeType", () => {
+  assert.deepEqual(EPISODE_TYPES, ["podcast_drill"]);
+  assert.equal(EPISODE_CANONICAL_FORMAT, "podcast_drill");
+  assert.equal(EPISODE_CANONICAL_TYPE, "shadowing_marathon");
+});
+
+test("valid canonical episode passes contract", () => {
+  const episode = buildValidEpisode();
   const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, true);
+  assert.equal(episode.formatVersion, "episode_v1");
+  assert.equal(episode.format, "podcast_drill");
+  assert.equal(episode.episode_type, "shadowing_marathon");
+  assert.equal(Object.prototype.hasOwnProperty.call(episode, "episodeType"), false);
+});
+
+test("episodeType is not required on canonical episode objects", () => {
+  const episode = buildValidEpisode();
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(episode, "episodeType"), false);
+});
+
+test("legacy section names fail validation", () => {
+  const oldSections = [
+    "vocabulary_warmup",
+    "grammar_sandwich",
+    "flowing_dialogue",
+    "active_challenge",
+    "outro_challenge",
+    "final_natural_pass"
+  ].map((type, index) => ({
+    id: `sec-${index + 1}`,
+    type,
+    steps: [buildStep(`legacy-step-${index + 1}`, "speaker_male_ja", "テスト")]
+  }));
+
+  const episode = buildValidEpisode({ sections: oldSections });
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/type")));
+});
+
+test("incorrect section order fails validation", () => {
+  const sections = buildCanonicalSections();
+  const swapped = [sections[0], sections[2], sections[1], sections[3], sections[4], sections[5]];
+
+  const episode = buildValidEpisode({ sections: swapped });
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/1/type")));
+});
+
+test("raw episode missing format fails validation", () => {
+  const episode = buildValidEpisode();
+  delete episode.format;
+
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("must have required property 'format'")));
+});
+
+test("raw episode missing episode_type fails validation", () => {
+  const episode = buildValidEpisode();
+  delete episode.episode_type;
+
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("must have required property 'episode_type'")));
+});
+
+test("wrong format fails validation", () => {
+  const episode = buildValidEpisode({ format: "not_podcast_drill" });
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/format")));
+});
+
+test("wrong episode_type fails validation", () => {
+  const episode = buildValidEpisode({ episode_type: "not_shadowing_marathon" });
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/episode_type")));
+});
+
+test("exact six-section order passes validation", () => {
+  const result = validateEpisodeV1(buildValidEpisode());
   assert.equal(result.valid, true);
 });
 
-test("supports expected episodeType values", () => {
-  assert.deepEqual(EPISODE_TYPES, ["shadowing", "podcast_drill", "monologue", "vocabulary_drill"]);
-});
+test("buildEpisodeV1 keeps explicit step playback attributes", () => {
+  const inputStep = {
+    id: "step-1",
+    role: "speaker_female_ja",
+    text: "今日は映画を見たりします。",
+    speechText: "きょうはえいがをみたりします。",
+    pronunciation_kana: "きょうはえいがをみたりします。",
+    chunkType: "sentence",
+    repeatCount: 2,
+    pauseAfterMs: 1400,
+    synthesisSpeed: 0.92,
+    interaction: "shadow",
+    expectsLearnerResponse: true,
+    pausePromptLabel: "shadow"
+  };
 
-test("invalid episodeType fails validation", () => {
-  const episode = buildValidMinimalEpisode({ episodeType: "unknown_type" });
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("episodeType")));
-});
-
-test("missing sections fails validation", () => {
-  const episode = buildValidMinimalEpisode({ sections: [] });
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("sections")));
-});
-
-test("missing learnerBoundary fails validation", () => {
-  const episode = buildValidMinimalEpisode();
-  delete episode.learnerBoundary;
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("learnerBoundary")));
-});
-
-test("missing speakerMap fails validation", () => {
-  const episode = buildValidMinimalEpisode();
-  delete episode.speakerMap;
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("speakerMap")));
-});
-
-test("missing steps fails validation", () => {
-  const episode = buildValidMinimalEpisode({
+  const episode = buildValidEpisode({
     sections: [
       {
         id: "sec-1",
-        type: "intro",
-        steps: []
-      }
-    ]
-  });
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("steps")));
-});
-
-test("invalid role fails validation", () => {
-  const episode = buildValidMinimalEpisode({
-    sections: [
+        type: "setup",
+        steps: [buildStep("setup-1", "narrator_en", "Intro")]
+      },
       {
-        id: "sec-1",
-        type: "intro",
-        steps: [
-          {
-            id: "step-1",
-            role: "teacher_ja",
-            text: TEST_TEXT,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 1,
-            interaction: "listen",
-            expectsLearnerResponse: false
-          }
-        ]
-      }
-    ]
-  });
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("role")));
-});
-
-test("mixed English and Japanese steps are allowed by role", () => {
-  const episode = buildValidMinimalEpisode({
-    episodeType: "podcast_drill",
-    sections: [
+        id: "sec-2",
+        type: "phrase_warmup",
+        steps: [buildStep("warmup-1", "speaker_male_ja", "映画を見たり")]
+      },
       {
-        id: "sec-1",
-        type: "vocabulary_warmup",
-        steps: [
-          {
-            id: "step-1",
-            role: "narrator_en",
-            text: "Repeat after me: weekend plans.",
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 1200,
-            synthesisSpeed: 1,
-            interaction: "repeat",
-            expectsLearnerResponse: true
-          },
-          {
-            id: "step-2",
-            role: "speaker_female_ja",
-            text: WEEKEND_MOVIE_SENTENCE,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 600,
-            synthesisSpeed: 0.95,
-            interaction: "listen",
-            expectsLearnerResponse: false
-          }
-        ]
-      }
-    ]
-  });
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, true);
-});
-
-test("speechText and pronunciation_kana fields are accepted", () => {
-  const episode = buildValidMinimalEpisode({
-    episodeType: "podcast_drill",
-    sections: [
+        id: "sec-3",
+        type: "sentence_build",
+        steps: [inputStep]
+      },
       {
-        id: "sec-1",
-        type: "vocabulary_warmup",
-        steps: [
-          {
-            id: "step-1",
-            role: "speaker_male_ja",
-            text: TOPIC_WEEKEND,
-            speechText: WEEKEND_KANA,
-            pronunciation_kana: WEEKEND_KANA,
-            chunkType: "phrase",
-            repeatCount: 2,
-            pauseAfterMs: 900,
-            synthesisSpeed: 0.9,
-            interaction: "repeat",
-            expectsLearnerResponse: true
-          }
-        ]
-      }
-    ]
-  });
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, true);
-});
-
-test("pronunciation_kana accepts readable kana text", () => {
-  const episode = buildValidMinimalEpisode({
-    episodeType: "podcast_drill",
-    topic: TOPIC_WEEKEND,
-    sections: [
+        id: "sec-4",
+        type: "controlled_variation",
+        steps: [buildStep("variation-1", "speaker_female_ja", "本を読んだりします。")]
+      },
       {
-        id: "sec-1",
-        type: "vocabulary_warmup",
-        steps: [
-          {
-            id: "step-1",
-            role: "speaker_male_ja",
-            text: TOPIC_WEEKEND,
-            speechText: WEEKEND_KANA,
-            pronunciation_kana: WEEKEND_KANA,
-            chunkType: "phrase",
-            repeatCount: 1,
-            pauseAfterMs: 700,
-            synthesisSpeed: 1,
-            interaction: "repeat",
-            expectsLearnerResponse: true
-          }
-        ]
-      }
-    ]
-  });
-
-  const result = validateEpisodeV1(episode);
-  assert.equal(result.valid, true);
-  assert.equal(episode.sections[0].steps[0].pronunciation_kana, WEEKEND_KANA);
-});
-
-test("buildEpisodeV1 does not generate podcast drill sections when absent", () => {
-  const episode = buildEpisodeV1({
-    episodeType: "podcast_drill",
-    title: "Podcast Drill",
-    topic: TOPIC_WEEKEND
-  });
-
-  assert.equal(episode.episodeType, "podcast_drill");
-  assert.deepEqual(episode.sections, []);
-
-  const validation = validateEpisodeV1(episode);
-  assert.equal(validation.valid, false);
-  assert.ok(validation.diagnostics.some((line) => line.includes("sections")));
-});
-
-test("pre-shaped sections are normalized and validated without synthesis side effects", () => {
-  const episode = buildEpisodeV1({
-    episodeType: "podcast_drill",
-    title: "Podcast Drill",
-    topic: TOPIC_WEEKEND,
-    sections: [
+        id: "sec-5",
+        type: "mini_dialogue",
+        steps: [buildStep("dialogue-1", "speaker_male_ja", "週末は何をしますか。")]
+      },
       {
-        id: " sec-1 ",
-        type: "vocabulary_warmup",
-        steps: [
-          {
-            id: " step-1 ",
-            role: "narrator_en",
-            text: "  Repeat after me.  ",
-            speechText: "  repeat after me  ",
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 1000,
-            synthesisSpeed: 1,
-            interaction: "repeat",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "repeat"
-          }
-        ]
+        id: "sec-6",
+        type: "final_natural_pass",
+        steps: [buildStep("final-1", "speaker_female_ja", "映画を見たり、本を読んだりします。")]
       }
     ]
   });
 
-  assert.equal(episode.sections.length, 1);
-  assert.equal(episode.sections[0].id, "sec-1");
-  assert.equal(episode.sections[0].steps[0].id, "step-1");
-  assert.equal(episode.sections[0].steps[0].text, "Repeat after me.");
-  assert.equal(episode.sections[0].steps[0].speechText, "  repeat after me  ");
+  const step = episode.sections[2].steps[0];
+  assert.equal(step.pauseAfterMs, 1400);
+  assert.equal(step.repeatCount, 2);
+  assert.equal(step.interaction, "shadow");
+  assert.equal(step.expectsLearnerResponse, true);
+  assert.equal(step.speechText, "きょうはえいがをみたりします。");
 
   const validation = validateEpisodeV1(episode);
   assert.equal(validation.valid, true);

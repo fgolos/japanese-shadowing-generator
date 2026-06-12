@@ -5,7 +5,8 @@
   "additionalProperties": false,
   "required": [
     "formatVersion",
-    "episodeType",
+    "format",
+    "episode_type",
     "title",
     "topic",
     "language",
@@ -18,14 +19,11 @@
     "formatVersion": {
       "const": "episode_v1"
     },
-    "episodeType": {
-      "type": "string",
-      "enum": [
-        "shadowing",
-        "podcast_drill",
-        "monologue",
-        "vocabulary_drill"
-      ]
+    "format": {
+      "const": "podcast_drill"
+    },
+    "episode_type": {
+      "const": "shadowing_marathon"
     },
     "title": {
       "type": "string",
@@ -76,10 +74,95 @@
     },
     "sections": {
       "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/section"
-      }
+      "minItems": 6,
+      "maxItems": 6,
+      "prefixItems": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "setup"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "phrase_warmup"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "sentence_build"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "controlled_variation"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "mini_dialogue"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/section"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "final_natural_pass"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "items": false
     },
     "generationWarnings": {
       "type": "array",
