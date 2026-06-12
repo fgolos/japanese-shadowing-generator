@@ -181,9 +181,10 @@ async function synthesizeAzureSpeechWav(synthesisInput, options) {
   const resolvedConfig = assertAzureSpeechConfigForUse(
     resolveAzureSpeechConfig({
       ...(cfg.speechConfig || {}),
-      voice: (cfg.speechConfig && cfg.speechConfig.voice) || synthesisInput.voice,
-      locale: (cfg.speechConfig && cfg.speechConfig.locale) || synthesisInput.locale,
-      outputFormat: (cfg.speechConfig && cfg.speechConfig.outputFormat) || synthesisInput.outputFormat,
+      // Per-request planning values must win over global defaults for podcast-drill role voices.
+      voice: synthesisInput.voice || (cfg.speechConfig && cfg.speechConfig.voice),
+      locale: synthesisInput.locale || (cfg.speechConfig && cfg.speechConfig.locale),
+      outputFormat: synthesisInput.outputFormat || (cfg.speechConfig && cfg.speechConfig.outputFormat),
       env: cfg.env
     })
   );

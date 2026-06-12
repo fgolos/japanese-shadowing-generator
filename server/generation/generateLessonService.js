@@ -7,6 +7,7 @@ const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generator");
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
+const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
 const { validateSchema } = require("./validators/schemaValidator");
 const { validateStructure } = require("./validators/structureValidator");
 const { validateLanguage } = require("./validators/languageValidator");
@@ -43,6 +44,10 @@ function createGenerateLessonService(env, options) {
     || createPodcastDrillPass1Generator(env, { adapter });
   const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
     || { assemblePass2Episode };
+  const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
+    || generatePodcastDrillAudioPackage;
+  const artifactStore = (options && options.artifactStore) || null;
+  const episodeSynthesisOptions = (options && options.episodeSynthesisOptions) || null;
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
@@ -146,8 +151,64 @@ function createGenerateLessonService(env, options) {
       try {
         const scaffoldingResult = episodeComposer(
           pass2Result.episode,
-          resolveEpisodeSynthesisOptions(options)
+          resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
         );
+
+        // If audioGenerator is available, generate audio and artifacts
+        if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
+          try {
+            const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
+              env,
+              speechMode: env.SPEECH_MODE,
+              ffmpegPath: env.FFMPEG_PATH,
+              ffprobePath: env.FFPROBE_PATH,
+              mp3Bitrate: env.MP3_BITRATE
+            });
+
+            let artifactRecord;
+            try {
+              artifactRecord = await artifactStore.writeArtifacts({
+                requestId: baseMeta.requestId,
+                mp3Buffer: audioPackage.audio.mp3Buffer,
+                scriptBuffer: audioPackage.script.txtBuffer,
+                lessonTitle: scaffoldingResult.episode.title
+              });
+            } catch (_error) {
+              await artifactStore.removeRequestArtifacts(baseMeta.requestId).catch(() => null);
+              return buildEpisodePodcastDrillRealFailurePayload(
+                baseMeta,
+                ERROR_CODES.ARTIFACT_WRITE_FAILED,
+                "artifact_write",
+                ["Failed to write audio artifacts"],
+                pass1Result.pass1Result.warnings || [],
+                pass1Result.pass1Result.diagnostics || []
+              );
+            }
+
+            return buildEpisodePodcastDrillRealSuccessPayloadWithAudio(
+              scaffoldingResult,
+              audioPackage,
+              artifactRecord,
+              baseMeta,
+              {
+                pass1Diagnostics: pass1Result.pass1Result.diagnostics || [],
+                pass1Warnings: pass1Result.pass1Result.warnings || []
+              }
+            );
+          } catch (audioError) {
+            const audioErrorCode = (audioError && audioError.code) || ERROR_CODES.PACKAGE_GENERATION_FAILED;
+            return buildEpisodePodcastDrillRealFailurePayload(
+              baseMeta,
+              audioErrorCode,
+              "audio_generation",
+              [String((audioError && audioError.message) || "Audio generation failed")],
+              pass1Result.pass1Result.warnings || [],
+              pass1Result.pass1Result.diagnostics || []
+            );
+          }
+        }
+
+        // If no audioGenerator, return transcript-only payload
         return buildEpisodePodcastDrillRealSuccessPayload(
           scaffoldingResult,
           baseMeta,
@@ -511,6 +572,78 @@ function createGenerateLessonService(env, options) {
         }
       },
       userMessage: "Podcast drill transcript generated successfully."
+    };
+  }
+
+  function buildEpisodePodcastDrillRealSuccessPayloadWithAudio(scaffoldingResult, audioPackage, artifactRecord, baseMeta, details) {
+    const payloadDetails = details || {};
+    const playbackSteps = Array.isArray(scaffoldingResult.playbackSteps)
+      ? scaffoldingResult.playbackSteps
+      : [];
+    const playbackInstances = Array.isArray(scaffoldingResult.playbackInstances)
+      ? scaffoldingResult.playbackInstances
+      : [];
+    const synthesisRequests = Array.isArray(scaffoldingResult.synthesisPlan && scaffoldingResult.synthesisPlan.synthesisRequests)
+      ? scaffoldingResult.synthesisPlan.synthesisRequests
+      : [];
+    const episodeWarnings = Array.isArray(scaffoldingResult.episode && scaffoldingResult.episode.generationWarnings)
+      ? scaffoldingResult.episode.generationWarnings
+      : [];
+
+    return {
+      status: "ok",
+      requestId: baseMeta.requestId,
+      validationMeta: {
+        requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
+        promptTopicLine: baseMeta.promptTopicLine,
+        generationPath: "episode_podcast_drill_real",
+        episodeGenerationMode: "real",
+        repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
+        repairApplied: false,
+        errorCodes: [],
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+      },
+      generationResult: {
+        kind: EPISODE_PODCAST_DRILL_REAL_KIND,
+        formatVersion: EPISODE_FORMAT_VERSION,
+        episode: scaffoldingResult.episode,
+        playbackSteps,
+        playbackInstances,
+        synthesisPlan: scaffoldingResult.synthesisPlan,
+        diagnostics: {
+          playbackStepCount: playbackSteps.length,
+          playbackInstanceCount: playbackInstances.length,
+          uniqueSynthesisRequestCount: synthesisRequests.length,
+          compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+        }
+      },
+      audio: artifactRecord ? {
+        src: artifactRecord.audioUrl,
+        downloadName: artifactRecord.audioDownloadName,
+        durationMs: audioPackage.audio.durationMs,
+        byteLength: artifactRecord.audioByteLength,
+        contentType: artifactRecord.audioContentType
+      } : null,
+      script: artifactRecord ? {
+        src: artifactRecord.scriptUrl,
+        downloadName: artifactRecord.scriptDownloadName,
+        byteLength: artifactRecord.scriptByteLength,
+        contentType: artifactRecord.scriptContentType
+      } : null,
+      sync: audioPackage.sync,
+      diagnostics: {
+        generationMode: String(env.GENERATION_MODE || "mock").trim().toLowerCase(),
+        speechMode: audioPackage.diagnostics.speechMode,
+        provider: audioPackage.diagnostics.speechMode === "azure" ? "azure_speech_rest" : "mock",
+        playbackInstanceCount: audioPackage.diagnostics.playbackInstanceCount,
+        uniqueSynthesisRequestCount: audioPackage.diagnostics.uniqueSynthesisRequestCount,
+        mp3DurationMs: audioPackage.audio.durationMs,
+        syncDurationMs: audioPackage.sync.durationMs,
+        durationDeltaMs: audioPackage.diagnostics.durationDeltaMs
+      },
+      userMessage: "Podcast drill with audio generated successfully."
     };
   }
 

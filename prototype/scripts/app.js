@@ -1,69 +1,10 @@
 ﻿"use strict";
 
 (function (globalScope) {
-  const DEFAULT_GENERATION_SETTINGS = {
-    targetDurationSec: 300,
-    learnerLevel: "genki_16",
-    lessonFocus: "balanced",
-    repetitionIntensity: "standard",
-    pauseStyle: "standard"
-  };
-
-  const SUPPORTED_GENERATION_SETTINGS = {
-    targetDurationSec: [180, 300, 420],
-    learnerLevel: ["beginner_review", "genki_16", "lower_intermediate", "intermediate"],
-    lessonFocus: ["balanced", "grammar_pattern", "conversation_flow", "vocabulary_reuse", "natural_recap"],
-    repetitionIntensity: ["light", "standard", "heavy"],
-    pauseStyle: ["short", "standard", "long"]
-  };
-
   const GENERATION_FORMATS = {
-    LEGACY: "legacy",
-    PODCAST_DRILL_PREVIEW: "podcast_drill_preview"
+    PODCAST_DRILL_REAL: "podcast_drill_real",
+    PODCAST_DRILL_DETERMINISTIC: "podcast_drill_deterministic"
   };
-
-  function normalizeEnumSetting(value, allowed, fallback) {
-    const normalized = String(value || "").trim().toLowerCase();
-    if (allowed.includes(normalized)) {
-      return normalized;
-    }
-    return fallback;
-  }
-
-  function normalizeTargetDuration(value) {
-    const numeric = Number(value);
-    if (SUPPORTED_GENERATION_SETTINGS.targetDurationSec.includes(numeric)) {
-      return numeric;
-    }
-    return DEFAULT_GENERATION_SETTINGS.targetDurationSec;
-  }
-
-  function normalizeGenerationSettings(rawSettings) {
-    const input = rawSettings && typeof rawSettings === "object" ? rawSettings : {};
-    return {
-      targetDurationSec: normalizeTargetDuration(input.targetDurationSec),
-      learnerLevel: normalizeEnumSetting(
-        input.learnerLevel,
-        SUPPORTED_GENERATION_SETTINGS.learnerLevel,
-        DEFAULT_GENERATION_SETTINGS.learnerLevel
-      ),
-      lessonFocus: normalizeEnumSetting(
-        input.lessonFocus,
-        SUPPORTED_GENERATION_SETTINGS.lessonFocus,
-        DEFAULT_GENERATION_SETTINGS.lessonFocus
-      ),
-      repetitionIntensity: normalizeEnumSetting(
-        input.repetitionIntensity,
-        SUPPORTED_GENERATION_SETTINGS.repetitionIntensity,
-        DEFAULT_GENERATION_SETTINGS.repetitionIntensity
-      ),
-      pauseStyle: normalizeEnumSetting(
-        input.pauseStyle,
-        SUPPORTED_GENERATION_SETTINGS.pauseStyle,
-        DEFAULT_GENERATION_SETTINGS.pauseStyle
-      )
-    };
-  }
 
   function resolveResponseKind(normalizedResponse) {
     const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
@@ -72,18 +13,19 @@
     return kind || "legacy_lesson";
   }
 
-  function buildGenerationRequestPayload(topic, rawSettings, generationFormat) {
-    const payload = {
+  function buildGenerationRequestPayload(topic, generationFormat) {
+    const format = generationFormat === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
+      ? GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
+      : GENERATION_FORMATS.PODCAST_DRILL_REAL;
+
+    return {
       topic: String(topic || "").trim(),
-      settings: normalizeGenerationSettings(rawSettings)
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      episodeGenerationMode: format === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
+        ? "deterministic"
+        : "real"
     };
-
-    if (generationFormat === GENERATION_FORMATS.PODCAST_DRILL_PREVIEW) {
-      payload.formatVersion = "episode_v1";
-      payload.episodeType = "podcast_drill";
-    }
-
-    return payload;
   }
 
   function resolveDownloadState(audioMeta, scriptMeta) {
@@ -176,6 +118,46 @@
       }
 
       const episodeRequestId = String(input.requestId || metadataForEpisode.generationRequestId || input.lessonId || "").trim() || null;
+
+      const hasEmbeddedAudio = Boolean(input.audio && typeof input.audio === "object" && typeof input.audio.base64 === "string" && input.audio.base64.trim());
+      const hasEmbeddedSync = Boolean(input.sync && typeof input.sync === "object" && Array.isArray(input.sync.instances));
+      const hasEmbeddedScript = typeof input.scriptText === "string" && input.scriptText.length > 0;
+
+      if (hasEmbeddedAudio || hasEmbeddedSync || hasEmbeddedScript) {
+        const syncForEpisode = input.sync && typeof input.sync === "object" ? input.sync : { instances: [] };
+        const audioForEpisode = input.audio && typeof input.audio === "object" ? input.audio : {};
+        const durationCandidateForEpisode = Number.isFinite(episodeDiagnostics.mp3DurationMs)
+          ? episodeDiagnostics.mp3DurationMs
+          : Number.isFinite(syncForEpisode.durationMs)
+            ? syncForEpisode.durationMs
+            : null;
+
+        return {
+          status: "ok",
+          requestId: episodeRequestId,
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          episodeGenerationMode: normalizedEpisodeMode,
+          generationResult: input.generationResult,
+          validationMeta: validationMetaForEpisode,
+          diagnostics: episodeDiagnostics,
+          audio: {
+            src: buildBase64AudioDataUrl(audioForEpisode.base64, audioForEpisode.contentType),
+            durationMs: durationCandidateForEpisode,
+            byteLength: Number.isFinite(audioForEpisode.byteLength) ? audioForEpisode.byteLength : null,
+            contentType: String(audioForEpisode.contentType || "audio/mpeg").trim() || "audio/mpeg",
+            downloadName: "lesson.mp3"
+          },
+          script: {
+            src: buildScriptDataUrl(String(input.scriptText || "")),
+            byteLength: utf8ByteLength(String(input.scriptText || "")),
+            contentType: "text/plain; charset=utf-8",
+            downloadName: "lesson.txt"
+          },
+          sync: syncForEpisode
+        };
+      }
+
       return {
         status: "ok",
         requestId: episodeRequestId,
@@ -234,9 +216,7 @@
   }
 
   const appApi = {
-    DEFAULT_GENERATION_SETTINGS,
-    SUPPORTED_GENERATION_SETTINGS,
-    normalizeGenerationSettings,
+    GENERATION_FORMATS,
     buildGenerationRequestPayload,
     resolveResponseKind,
     resolveDownloadState,
@@ -256,14 +236,12 @@
   }
 
   const state = {
-    mode: "m2",
     lesson: null,
     sync: null,
     syncInstances: [],
     transcriptSections: [],
     transcriptTrailingLines: [],
     assetsReady: false,
-    milestone1AssetsLoaded: false,
     enteredTopic: "",
     activeSegmentId: null,
     audioReady: false,
@@ -281,21 +259,15 @@
   };
 
   const progressStages = [
-    "Creating the lesson script",
-    "Preparing the audio",
-    "Synchronizing the transcript",
+    "Generating episode transcript",
+    "Validating episode contract",
+    "Preparing transcript view",
     "Finalizing your lesson"
   ];
 
   const dom = {
-    modeSelect: document.getElementById("modeSelect"),
     topicInput: document.getElementById("topicInput"),
     topicHelp: document.getElementById("topicHelp"),
-    targetDurationSelect: document.getElementById("targetDurationSelect"),
-    learnerLevelSelect: document.getElementById("learnerLevelSelect"),
-    lessonFocusSelect: document.getElementById("lessonFocusSelect"),
-    repetitionIntensitySelect: document.getElementById("repetitionIntensitySelect"),
-    pauseStyleSelect: document.getElementById("pauseStyleSelect"),
     generationFormatSelect: document.getElementById("generationFormatSelect"),
     generateBtn: document.getElementById("generateBtn"),
     libraryPanel: document.getElementById("libraryPanel"),
@@ -336,23 +308,11 @@
 
   async function initialize() {
     bindEvents();
-    const mode = new URLSearchParams(window.location.search).get("mode");
-    if (mode === "m1" || mode === "m2") {
-      state.mode = mode;
-    }
-    dom.modeSelect.value = state.mode;
     await applyMode();
-    if (state.mode === "m2") {
-      await refreshLibraryLessons();
-    }
+    await refreshLibraryLessons();
   }
 
   function bindEvents() {
-    dom.modeSelect.addEventListener("change", async function () {
-      state.mode = dom.modeSelect.value;
-      await applyMode();
-    });
-
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
     if (dom.refreshLibraryBtn) {
@@ -419,9 +379,6 @@
     dom.audio.addEventListener("loadedmetadata", function () {
       state.audioReady = Number.isFinite(dom.audio.duration) && dom.audio.duration > 0;
       dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
-      if (state.mode === "m1" && state.lesson && state.sync) {
-        validateAndFinalizeAssets();
-      }
       updateTranscriptButtonInteractivity();
       syncNow();
     });
@@ -484,36 +441,15 @@
     dom.lessonView.hidden = true;
     dom.repairStatus.hidden = true;
 
-    if (state.mode === "m1") {
-      setGenerationControlsEnabled(false);
-      dom.sampleModeNote.textContent = "Sample mode: any topic returns the same static lesson.";
-      dom.topicHelp.textContent =
-        "This prototype always returns one sample lesson for any entered topic.";
-      dom.playerWrap.hidden = false;
-      dom.audioNotice.hidden = true;
-      dom.audioDownload.hidden = false;
-      dom.scriptDownload.hidden = false;
-      hideDeveloperReviewPanel();
-      if (dom.generationFormatSelect) {
-        dom.generationFormatSelect.value = GENERATION_FORMATS.LEGACY;
-      }
-      if (dom.libraryPanel) {
-        dom.libraryPanel.hidden = true;
-      }
-
-      if (!state.milestone1AssetsLoaded) {
-        await loadMockAssets();
-      }
-      dom.generateBtn.disabled = !state.assetsReady;
-      return;
-    }
-
     setGenerationControlsEnabled(true);
     dom.sampleModeNote.textContent =
-      "Generated lesson mode: requests use same-origin POST /api/generate-lesson and include audio artifacts."
-      + " Use Milestone 1 mode for static regression only.";
+      "Generated lesson mode: requests use same-origin POST /api/generate-lesson for real podcast-drill transcripts.";
     dom.topicHelp.textContent =
-      "Enter a Japanese, English, or Russian topic to generate a structured Japanese lesson with MP3 + sync.";
+      "Enter a Japanese, English, or Russian topic to generate a structured podcast-drill transcript.";
+
+    if (dom.generationFormatSelect) {
+      dom.generationFormatSelect.value = GENERATION_FORMATS.PODCAST_DRILL_REAL;
+    }
 
     resetLoadedLessonState();
     state.assetsReady = true;
@@ -528,7 +464,6 @@
       dom.libraryPanel.hidden = false;
     }
     dom.generateBtn.disabled = false;
-    await refreshLibraryLessons();
   }
 
   function setLibraryStatus(message) {
@@ -665,10 +600,14 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors([
-          payload && payload.userMessage ? payload.userMessage : "Could not load saved lesson.",
-          "Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none")
-        ]);
+        const errorLines = [
+          payload && payload.userMessage ? payload.userMessage : "Could not load saved lesson."
+        ];
+        if (payload && payload.errorMessage) {
+          errorLines.push("Details: " + payload.errorMessage);
+        }
+        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
+        showErrors(errorLines);
         setLibraryStatus("Could not load saved lesson.");
         return;
       }
@@ -768,10 +707,14 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors([
-          payload && payload.userMessage ? payload.userMessage : "Could not delete saved lesson.",
-          "Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none")
-        ]);
+        const errorLines = [
+          payload && payload.userMessage ? payload.userMessage : "Could not delete saved lesson."
+        ];
+        if (payload && payload.errorMessage) {
+          errorLines.push("Details: " + payload.errorMessage);
+        }
+        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
+        showErrors(errorLines);
         setLibraryStatus("Could not delete saved lesson.");
         return;
       }
@@ -912,11 +855,6 @@
 
   function setGenerationControlsEnabled(enabled) {
     const controls = [
-      dom.targetDurationSelect,
-      dom.learnerLevelSelect,
-      dom.lessonFocusSelect,
-      dom.repetitionIntensitySelect,
-      dom.pauseStyleSelect,
       dom.generationFormatSelect
     ];
 
@@ -925,64 +863,6 @@
         control.disabled = !enabled;
       }
     }
-  }
-
-  async function loadMockAssets() {
-    try {
-      resetLoadedLessonState();
-
-      const responses = await Promise.all([
-        fetch("data/lesson.mock.json"),
-        fetch("data/sync.mock.json")
-      ]);
-
-      if (!responses[0].ok || !responses[1].ok) {
-        throw new Error("Could not load local mock JSON files.");
-      }
-
-      state.lesson = await responses[0].json();
-      state.sync = await responses[1].json();
-      state.syncInstances = buildSyncInstancesForCurrentLesson();
-
-      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
-      state.transcriptSections = transcriptModel.sections;
-      state.transcriptTrailingLines = transcriptModel.trailingLines;
-
-      state.milestone1AssetsLoaded = true;
-
-      dom.lessonTitle.textContent = state.lesson.title;
-      dom.lessonTopic.textContent = state.lesson.topic;
-      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
-      dom.audio.src = state.lesson.audio.src;
-      dom.audioDownload.download = "lesson-sample.mp3";
-      dom.audioDownload.href = state.lesson.audio.src;
-      dom.audioDownload.textContent = "Download MP3";
-      dom.scriptDownload.download = "lesson-script.txt";
-      dom.scriptDownload.href = "assets/downloads/lesson-script.txt";
-      dom.scriptDownload.textContent = "Download script";
-      dom.playerWrap.hidden = false;
-      dom.audioNotice.hidden = true;
-
-      renderTranscript();
-      updateTranscriptButtonInteractivity();
-      dom.audio.load();
-    } catch (error) {
-      showErrors(["Failed to load local mock assets.", String(error.message || error)]);
-    }
-  }
-
-  function validateAndFinalizeAssets() {
-    const validation = ShadowingSync.validateSyncData(state.lesson, state.sync, dom.audio.duration);
-    if (!validation.valid) {
-      state.assetsReady = false;
-      dom.generateBtn.disabled = true;
-      showErrors(validation.errors);
-      return;
-    }
-
-    state.assetsReady = true;
-    dom.generateBtn.disabled = false;
-    clearErrors();
   }
 
   function flattenSections(sections) {
@@ -1236,30 +1116,16 @@
     ]);
   }
 
-  function getSelectedGenerationSettingsFromDom() {
-    return {
-      targetDurationSec: dom.targetDurationSelect ? Number(dom.targetDurationSelect.value) : undefined,
-      learnerLevel: dom.learnerLevelSelect ? dom.learnerLevelSelect.value : undefined,
-      lessonFocus: dom.lessonFocusSelect ? dom.lessonFocusSelect.value : undefined,
-      repetitionIntensity: dom.repetitionIntensitySelect ? dom.repetitionIntensitySelect.value : undefined,
-      pauseStyle: dom.pauseStyleSelect ? dom.pauseStyleSelect.value : undefined
-    };
-  }
-
   function getSelectedGenerationFormatFromDom() {
     const value = dom.generationFormatSelect ? String(dom.generationFormatSelect.value || "").trim() : "";
-    if (value === GENERATION_FORMATS.PODCAST_DRILL_PREVIEW) {
-      return GENERATION_FORMATS.PODCAST_DRILL_PREVIEW;
+    if (value === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC) {
+      return GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC;
     }
-    return GENERATION_FORMATS.LEGACY;
+    return GENERATION_FORMATS.PODCAST_DRILL_REAL;
   }
 
   async function onGenerateClicked() {
     if (state.isGenerating) {
-      return;
-    }
-
-    if (state.mode === "m1" && !state.assetsReady) {
       return;
     }
 
@@ -1268,30 +1134,9 @@
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
-    dom.progressText.textContent = "Generating lesson and audio package. This can take longer than text-only generation.";
+    dom.progressText.textContent = "Generating podcast-drill transcript.";
     dom.repairStatus.hidden = true;
     clearErrors();
-
-    if (state.mode === "m1") {
-      dom.sampleModeNote.textContent =
-        "Sample mode: any topic returns the same static lesson."
-        + (state.enteredTopic ? " Entered topic: " + state.enteredTopic : "");
-
-      for (const stage of progressStages) {
-        dom.progressText.textContent = stage;
-        await new Promise(function (resolve) {
-          setTimeout(resolve, 700);
-        });
-      }
-
-      dom.progressPanel.hidden = true;
-      dom.lessonView.hidden = false;
-      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
-      dom.generateBtn.disabled = false;
-      state.isGenerating = false;
-      syncNow();
-      return;
-    }
 
     await generateMilestone2Lesson();
   }
@@ -1301,7 +1146,6 @@
       resetLoadedLessonState();
       const requestPayload = buildGenerationRequestPayload(
         state.enteredTopic,
-        getSelectedGenerationSettingsFromDom(),
         getSelectedGenerationFormatFromDom()
       );
 
@@ -1325,10 +1169,14 @@
       }
 
       if (!response.ok || payload.status !== "ok") {
-        showErrors([
-          payload.userMessage || "Could not generate a valid lesson. Your topic was preserved. Please retry.",
-          "Error codes: " + String((payload.errorCodes || []).join(", ") || "none")
-        ]);
+        const errorLines = [
+          payload.userMessage || "Could not generate a valid lesson. Your topic was preserved. Please retry."
+        ];
+        if (payload.errorMessage) {
+          errorLines.push("Details: " + payload.errorMessage);
+        }
+        errorLines.push("Error codes: " + String((payload.errorCodes || []).join(", ") || "none"));
+        showErrors(errorLines);
         return;
       }
 
@@ -1480,10 +1328,6 @@
     const tag = (event.target && event.target.tagName ? event.target.tagName : "").toLowerCase();
     const editable = event.target && event.target.isContentEditable;
     if (editable || tag === "input" || tag === "textarea" || tag === "select") {
-      return;
-    }
-
-    if (state.mode !== "m1") {
       return;
     }
 

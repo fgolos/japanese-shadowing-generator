@@ -12,6 +12,8 @@
 
   const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
   const EPISODE_PREVIEW_TYPE = "podcast_drill";
+  const EPISODE_PREVIEW_KIND = "episode_v1_scaffolding";
+  const EPISODE_REAL_KIND = "episode_v1_podcast_drill_real";
 
   function deriveSectionLabel(sectionType) {
     return SECTION_LABELS[sectionType] || "Section";
@@ -238,6 +240,81 @@
       };
     }
 
+    if (isEpisodeRealPayload(input)) {
+      const generationResult = input.generationResult;
+      const episode = generationResult && generationResult.episode ? generationResult.episode : null;
+      const lesson = episode ? normalizeEpisodePreviewLesson(episode) : null;
+
+      const missingAudioFields = [];
+      const missingSyncFields = [];
+      const audio = input.audio ? input.audio : null;
+      if (!audio || typeof audio.src !== "string" || !audio.src.trim()) {
+        missingAudioFields.push("audio.src");
+      }
+
+      const sync = input.sync ? input.sync : null;
+      if (!sync || !Array.isArray(sync.instances)) {
+        missingSyncFields.push("sync.instances");
+      }
+
+      // Some saved episode real records are transcript-only snapshots with no media fields.
+      // Downgrade these to preview behavior so loading works without hard audio errors.
+      if (missingAudioFields.length > 0 || missingSyncFields.length > 0) {
+        const transcriptOnlyDiagnostics = input.diagnostics && typeof input.diagnostics === "object"
+          ? Object.assign({}, input.diagnostics)
+          : {};
+
+        if (!normalizeNonEmptyString(transcriptOnlyDiagnostics.speechMode)) {
+          transcriptOnlyDiagnostics.speechMode = "transcript_only";
+        }
+        if (!normalizeNonEmptyString(transcriptOnlyDiagnostics.provider)) {
+          transcriptOnlyDiagnostics.provider = "transcript_only";
+        }
+
+        return {
+          responseKind: "episode_preview",
+          isEpisodePreview: true,
+          formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+          episodeType: EPISODE_PREVIEW_TYPE,
+          lesson,
+          validationMeta: input.validationMeta || null,
+          requestId: input.requestId || null,
+          episodeGenerationMode: normalizeNonEmptyString(input.episodeGenerationMode),
+          diagnostics: transcriptOnlyDiagnostics,
+          audio: null,
+          script: null,
+          sync: { instances: [] },
+          syncInstances: [],
+          generationResult: generationResult || null,
+          missingAudioFields: [],
+          missingSyncFields: [],
+          hasRequiredAudioAndSync: false,
+          expectsLegacyAudioSync: false
+        };
+      }
+
+      return {
+        responseKind: "episode_real",
+        isEpisodePreview: false,
+        formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+        episodeType: EPISODE_PREVIEW_TYPE,
+        lesson,
+        validationMeta: input.validationMeta || null,
+        requestId: input.requestId || null,
+        episodeGenerationMode: normalizeNonEmptyString(input.episodeGenerationMode),
+        diagnostics: input.diagnostics || (generationResult && generationResult.diagnostics) || null,
+        audio,
+        script: input.script || null,
+        sync,
+        syncInstances: sync && Array.isArray(sync.instances) ? sync.instances : [],
+        generationResult: generationResult || null,
+        missingAudioFields,
+        missingSyncFields,
+        hasRequiredAudioAndSync: missingAudioFields.length === 0 && missingSyncFields.length === 0,
+        expectsLegacyAudioSync: false
+      };
+    }
+
     const missingAudioFields = [];
     const missingSyncFields = [];
 
@@ -273,12 +350,37 @@
   }
 
   function isEpisodePreviewPayload(payload) {
+    const generationResult = payload && payload.generationResult && typeof payload.generationResult === "object"
+      ? payload.generationResult
+      : null;
+    const kind = generationResult && typeof generationResult.kind === "string"
+      ? generationResult.kind.trim()
+      : "";
+
     return payload
       && payload.formatVersion === EPISODE_PREVIEW_FORMAT_VERSION
       && payload.episodeType === EPISODE_PREVIEW_TYPE
-      && payload.generationResult
-      && payload.generationResult.episode
-      && Array.isArray(payload.generationResult.episode.sections);
+      && kind === EPISODE_PREVIEW_KIND
+      && generationResult
+      && generationResult.episode
+      && Array.isArray(generationResult.episode.sections);
+  }
+
+  function isEpisodeRealPayload(payload) {
+    const generationResult = payload && payload.generationResult && typeof payload.generationResult === "object"
+      ? payload.generationResult
+      : null;
+    const kind = generationResult && typeof generationResult.kind === "string"
+      ? generationResult.kind.trim()
+      : "";
+
+    return payload
+      && payload.formatVersion === EPISODE_PREVIEW_FORMAT_VERSION
+      && payload.episodeType === EPISODE_PREVIEW_TYPE
+      && kind === EPISODE_REAL_KIND
+      && generationResult
+      && generationResult.episode
+      && Array.isArray(generationResult.episode.sections);
   }
 
   function normalizeEpisodePreviewLesson(episode) {

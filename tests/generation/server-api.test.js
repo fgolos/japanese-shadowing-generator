@@ -1,8 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 const { createAppServer } = require("../../server/index");
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
+const { createLibraryStore } = require("../../server/generation/libraryStore");
 
 function httpRequest(port, method, route, body, headers) {
   return new Promise((resolve, reject) => {
@@ -38,6 +42,14 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function createTempLibraryStore() {
+  return createLibraryStore({ libraryRoot: makeTempDir("server-api-test-lib-") });
+}
+
 function buildEpisodeRoleOptions() {
   return {
     defaults: {
@@ -61,7 +73,7 @@ function buildEpisodeRoleOptions() {
 }
 
 test("server rejects malformed JSON request body", async () => {
-  const server = createAppServer();
+  const server = createAppServer({ libraryStore: createTempLibraryStore() });
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
 
@@ -83,7 +95,7 @@ test("server rejects malformed JSON request body", async () => {
 });
 
 test("server rejects oversized request body", async () => {
-  const server = createAppServer();
+  const server = createAppServer({ libraryStore: createTempLibraryStore() });
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
 
@@ -106,56 +118,51 @@ test("server rejects oversized request body", async () => {
   }
 });
 
-test("Unicode ～ topic survives request parsing", async () => {
+test("Unicode ～ topic survives request parsing for canonical podcast-drill real mode", async () => {
   const seen = { topic: null, settings: null };
   const server = createAppServer({
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 305000 },
-      script: { txtBuffer: Buffer.from("ok", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 304000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic, settings }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, settings, formatVersion, episodeType, episodeGenerationMode }) => {
         seen.topic = topic;
         seen.settings = settings;
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Unicode",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
             promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 292,
             settings: { targetDurationSec: 300 }
           },
           userMessage: "ok"
         };
       }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-1", savedAt: new Date().toISOString() })
     }
   });
   await new Promise((resolve) => server.listen(0, resolve));
@@ -174,58 +181,62 @@ test("Unicode ～ topic survives request parsing", async () => {
     assert.equal(res.statusCode, 200);
     assert.equal(seen.topic, "～たり～たりする");
     assert.equal(seen.settings, undefined);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("server response includes duration review metadata after audio generation", async () => {
+test("server response includes canonical episode diagnostics metadata", async () => {
   const server = createAppServer({
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 305000 },
-      script: { txtBuffer: Buffer.from("ok", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 304000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 1000
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
             promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 292,
             settings: { targetDurationSec: 300 }
+          },
+          diagnostics: {
+            generationMode: "mock",
+            speechMode: "transcript_only",
+            provider: "transcript_only"
           },
           userMessage: "ok"
         };
       }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-2", savedAt: new Date().toISOString() })
     }
   });
 
@@ -243,64 +254,54 @@ test("server response includes duration review metadata after audio generation",
 
     assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
-    assert.deepEqual(parsed.validationMeta.durationReview, {
-      targetDurationSec: 300,
-      targetMinSec: 270,
-      targetMaxSec: 330,
-      estimatedDurationSec: 292,
-      actualAudioDurationSec: 305,
-      syncDurationSec: 304,
-      actualDeltaSec: 5,
-      actualBand: "valid"
-    });
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.diagnostics.speechMode, "transcript_only");
+    assert.equal(parsed.diagnostics.provider, "transcript_only");
+    assert.ok(parsed.generationResult);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("server accepts optional settings payload", async () => {
+test("server accepts optional settings payload in canonical podcast-drill real mode", async () => {
   const seen = { topic: null, settings: null };
   const server = createAppServer({
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 1000 },
-      script: { txtBuffer: Buffer.from("ok", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 1000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic, settings }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, settings, formatVersion, episodeType, episodeGenerationMode }) => {
         seen.topic = topic;
         seen.settings = settings;
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "t", topic: "t", language: "ja", topicSignals: ["た", "り"], sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: { requestedTopic: topic, promptTopicLine: `requestedTopic: ${topic}`, repairApplied: false, errorCodes: [] },
           userMessage: "ok"
         };
       }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-3", savedAt: new Date().toISOString() })
     }
   });
 
@@ -331,6 +332,9 @@ test("server accepts optional settings payload", async () => {
     assert.equal(seen.topic, "週末");
     assert.equal(seen.settings.targetDurationSec, 420);
     assert.equal(seen.settings.learnerLevel, "lower_intermediate");
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -373,64 +377,96 @@ test("server rejects invalid explicit generation settings", async () => {
   }
 });
 
-test("legacy default POST response remains unchanged when no format opt-in is provided", async () => {
-  let legacyCalls = 0;
+test("topic-only POST maps to canonical podcast drill real mode", async () => {
   let previewCalls = 0;
+  let realCalls = 0;
 
   const server = createAppServer({
-    service: {
-      generateLesson: async ({ topic }) => {
-        legacyCalls += 1;
-        return {
-          status: "ok",
-          requestId: "legacy-request-id",
-          lesson: { title: "Test", topic, language: "ja", sections: [], generationWarnings: [] },
-          validationMeta: {
-            requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
-            repairApplied: false,
-            errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
-            settings: { targetDurationSec: 60 }
-          },
-          userMessage: "ok"
-        };
-      }
-    },
     serviceEpisodePreview: {
       generateLesson: async () => {
         previewCalls += 1;
-        throw new Error("preview service should not be called");
+        throw new Error("deterministic preview service should not be called");
+      }
+    },
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
+        realCalls += 1;
+        assert.equal(topic, "週末");
+        assert.equal(formatVersion, "episode_v1");
+        assert.equal(episodeType, "podcast_drill");
+        assert.equal(episodeGenerationMode, "real");
+        return {
+          status: "ok",
+          requestId: "episode-real-request-id",
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: 週末",
+              topic,
+              language: "ja",
+              learnerBoundary: {
+                boundaryText: null,
+                bannedConcepts: [],
+                grammarFocus: null
+              },
+              speakerMap: {
+                narrator_en: null,
+                speaker_male_ja: null,
+                speaker_female_ja: null
+              },
+              sections: [
+                { id: "sec-1", type: "vocabulary_warmup", steps: [] },
+                { id: "sec-2", type: "grammar_sandwich", steps: [] },
+                { id: "sec-3", type: "flowing_dialogue", steps: [] },
+                { id: "sec-4", type: "active_challenge", steps: [] },
+                { id: "sec-5", type: "outro_challenge", steps: [] }
+              ],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: {
+              playbackStepCount: 0,
+              playbackInstanceCount: 0,
+              uniqueSynthesisRequestCount: 0,
+              compositionStages: [
+                "episode_contract",
+                "playback_step_adapter",
+                "playback_instance_expander",
+                "episode_synthesis_planner"
+              ]
+            }
+          },
+          validationMeta: {
+            requestedTopic: topic,
+            generationPath: "episode_podcast_drill_real",
+            episodeGenerationMode: "real",
+            errorCodes: [],
+            warningCodes: []
+          },
+          diagnostics: {
+            generationMode: "mock",
+            speechMode: "transcript_only",
+            provider: "transcript_only"
+          },
+          userMessage: "Podcast drill transcript generated successfully."
+        };
       }
     },
     artifactStore: {
       cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/legacy-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/legacy-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
       removeRequestArtifacts: async () => null,
       statArtifact: async () => {
         throw new Error("not needed");
       }
     },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
     libraryStore: {
       saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
     }
@@ -451,11 +487,14 @@ test("legacy default POST response remains unchanged when no format opt-in is pr
     assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.status, "ok");
-    assert.ok(parsed.lesson);
-    assert.ok(parsed.audio);
-    assert.ok(parsed.script);
-    assert.ok(parsed.sync);
-    assert.equal(legacyCalls, 1);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.script, undefined);
+    assert.equal(parsed.sync, undefined);
+    assert.equal(realCalls, 1);
     assert.equal(previewCalls, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -586,7 +625,8 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
       JSON.stringify({
         topic: "週末",
         formatVersion: "episode_v1",
-        episodeType: "podcast_drill"
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "deterministic"
       }),
       { "Content-Type": "application/json; charset=utf-8" }
     );
@@ -682,12 +722,13 @@ test("episode opt-in with deterministic mode preserves preview payload behavior"
   }
 });
 
-test("episode opt-in with real mode returns transcript-only episode_v1 payload", async () => {
+test("episode opt-in with real mode returns episode_v1 payload and saves to library", async () => {
   const previousGenerationMode = process.env.GENERATION_MODE;
   process.env.GENERATION_MODE = "mock";
 
   let legacyCalls = 0;
   let previewCalls = 0;
+  let realCalls = 0;
   let artifactWrites = 0;
   let librarySaves = 0;
 
@@ -702,6 +743,39 @@ test("episode opt-in with real mode returns transcript-only episode_v1 payload",
       generateLesson: async () => {
         previewCalls += 1;
         throw new Error("deterministic preview service should not run for episode real mode");
+      }
+    },
+    serviceEpisodePreviewReal: {
+      generateLesson: async (options) => {
+        realCalls += 1;
+        // Mock implementation that returns a valid episode_v1 podcast_drill structure
+        return {
+          status: "ok",
+          requestId: "test-real-request",
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              episodeType: "podcast_drill",
+              sections: [
+                { id: "s1", type: "vocabulary_warmup", steps: [] },
+                { id: "s2", type: "grammar_sandwich", steps: [] },
+                { id: "s3", type: "flowing_dialogue", steps: [] },
+                { id: "s4", type: "active_challenge", steps: [] },
+                { id: "s5", type: "outro_challenge", steps: [] }
+              ],
+              speakerMap: {},
+              steps: []
+            },
+            playbackInstances: [],
+            synthesisPlan: null
+          },
+          validationMeta: {
+            generationPath: "episode_podcast_drill_real",
+            episodeGenerationMode: "real"
+          }
+        };
       }
     },
     artifactStore: {
@@ -762,7 +836,7 @@ test("episode opt-in with real mode returns transcript-only episode_v1 payload",
     assert.equal(legacyCalls, 0);
     assert.equal(previewCalls, 0);
     assert.equal(artifactWrites, 0);
-    assert.equal(librarySaves, 0);
+    assert.equal(librarySaves, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (typeof previousGenerationMode === "undefined") {
@@ -770,6 +844,141 @@ test("episode opt-in with real mode returns transcript-only episode_v1 payload",
     } else {
       process.env.GENERATION_MODE = previousGenerationMode;
     }
+  }
+});
+
+test("episode real mode preserves audio and sync metadata when service provides them", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "episode-real-media-"));
+  const artifactDir = path.join(tempDir, "artifacts");
+  fs.mkdirSync(artifactDir, { recursive: true });
+  fs.writeFileSync(path.join(artifactDir, "lesson.mp3"), Buffer.from([1, 2, 3]));
+  fs.writeFileSync(path.join(artifactDir, "lesson.txt"), "speaker_female_ja: 旅行", "utf8");
+
+  const savedPackages = [];
+  const server = createAppServer({
+    serviceEpisodePreviewReal: {
+      generateLesson: async () => ({
+        status: "ok",
+        requestId: "test-real-with-audio",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real",
+        generationResult: {
+          kind: "episode_v1_podcast_drill_real",
+          formatVersion: "episode_v1",
+          episode: {
+            formatVersion: "episode_v1",
+            episodeType: "podcast_drill",
+            sections: [
+              { id: "s1", type: "vocabulary_warmup", steps: [] },
+              { id: "s2", type: "grammar_sandwich", steps: [] },
+              { id: "s3", type: "flowing_dialogue", steps: [] },
+              { id: "s4", type: "active_challenge", steps: [] },
+              { id: "s5", type: "outro_challenge", steps: [] }
+            ],
+            speakerMap: {},
+            steps: []
+          },
+          playbackInstances: [],
+          synthesisPlan: null
+        },
+        audio: {
+          src: "/artifacts/test-real-with-audio/lesson.mp3",
+          downloadName: "lesson.mp3"
+        },
+        script: {
+          src: "/artifacts/test-real-with-audio/lesson.txt",
+          downloadName: "lesson.txt"
+        },
+        sync: {
+          sampleRate: 24000,
+          durationMs: 1200,
+          instances: [{ sourceSegmentId: "s1" }]
+        },
+        diagnostics: {
+          generationMode: "mock",
+          speechMode: "mock",
+          provider: "mock",
+          mp3DurationMs: 1200,
+          syncDurationMs: 1200,
+          durationDeltaMs: 0
+        },
+        validationMeta: {
+          generationPath: "episode_podcast_drill_real",
+          episodeGenerationMode: "real"
+        }
+      })
+    },
+    serviceEpisodePreview: {
+      generateLesson: async () => {
+        throw new Error("deterministic preview service should not run for episode real mode");
+      }
+    },
+    service: {
+      generateLesson: async () => {
+        throw new Error("legacy service should not be called for episode real mode");
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      getArtifactPaths: () => ({
+        mp3Path: path.join(artifactDir, "lesson.mp3"),
+        scriptPath: path.join(artifactDir, "lesson.txt")
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    libraryStore: {
+      saveLessonPackage: async (pkg) => {
+        savedPackages.push(pkg);
+        return { lessonId: "episode-real-lib-1", savedAt: new Date().toISOString() };
+      },
+      listLessons: async () => [],
+      readLesson: async () => {
+        throw new Error("not needed");
+      },
+      deleteLesson: async () => ({ lessonId: "x" })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "weekend plans",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+    assert.equal(parsed.audio.src, "/artifacts/test-real-with-audio/lesson.mp3");
+    assert.equal(parsed.script.src, "/artifacts/test-real-with-audio/lesson.txt");
+    assert.equal(parsed.sync.sampleRate, 24000);
+    assert.equal(Array.isArray(parsed.sync.instances), true);
+    assert.equal(parsed.sync.instances.length, 1);
+    assert.equal(savedPackages.length, 1);
+    assert.equal(savedPackages[0].storageKind, "episode_real_package");
+    assert.ok(savedPackages[0].generationResult);
+    assert.ok(savedPackages[0].sync);
+    assert.ok(Buffer.isBuffer(savedPackages[0].audioBuffer));
+    assert.equal(savedPackages[0].scriptText, "speaker_female_ja: 旅行");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
 
@@ -934,8 +1143,7 @@ test("server rejects unsupported episode opt-in combinations with 400", async ()
       { topic: "週末", episodeType: "podcast_drill" },
       { topic: "週末", formatVersion: "episode_v2", episodeType: "podcast_drill" },
       { topic: "週末", formatVersion: "episode_v1", episodeType: "shadowing" },
-      { topic: "週末", formatVersion: "episode_v1", episodeType: "podcast_drill", episodeGenerationMode: "future" },
-      { topic: "週末", episodeGenerationMode: "deterministic" }
+      { topic: "週末", formatVersion: "episode_v1", episodeType: "podcast_drill", episodeGenerationMode: "future" }
     ];
 
     for (const body of invalidBodies) {
@@ -962,7 +1170,7 @@ test("server rejects unsupported episode opt-in combinations with 400", async ()
   }
 });
 
-test("server auto-saves successful generation to library", async () => {
+test("server auto-saves successful canonical episode generation to library", async () => {
   const savedPackages = [];
 
   const mockLibraryStore = {
@@ -974,47 +1182,44 @@ test("server auto-saves successful generation to library", async () => {
 
   const server = createAppServer({
     libraryStore: mockLibraryStore,
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
+            promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
+          },
+          diagnostics: {
+            generationMode: "mock",
+            speechMode: "transcript_only",
+            provider: "transcript_only"
           },
           userMessage: "ok"
         };
@@ -1038,11 +1243,10 @@ test("server auto-saves successful generation to library", async () => {
     assert.equal(savedPackages.length, 1, "Library save should be called once");
 
     const saved = savedPackages[0];
-    assert.ok(saved.lesson, "Package must include lesson");
-    assert.ok(saved.sync, "Package must include sync");
-    assert.equal(saved.scriptText, "script text", "Package must include script text");
-    assert.ok(Buffer.isBuffer(saved.audioBuffer), "Package must include audio buffer");
-    assert.equal(saved.audioBuffer.length, 3, "Audio buffer should be 3 bytes");
+    assert.equal(saved.formatVersion, "episode_v1");
+    assert.equal(saved.episodeType, "podcast_drill");
+    assert.equal(saved.storageKind, "episode_scaffold_preview");
+    assert.ok(saved.generationResult, "Package must include generationResult");
     assert.ok(saved.settings, "Package must include settings");
     assert.ok(saved.diagnostics, "Package must include diagnostics");
     assert.ok(saved.validationMeta, "Package must include validationMeta");
@@ -1052,54 +1256,51 @@ test("server auto-saves successful generation to library", async () => {
   }
 });
 
-test("server generates backwards-compatible response with auto-save", async () => {
+test("server returns canonical episode response with auto-save", async () => {
   const server = createAppServer({
     libraryStore: {
       saveLessonPackage: async () => {
         return { lessonId: "test-lesson-id", savedAt: new Date().toISOString() };
       }
     },
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
+            promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
+          },
+          diagnostics: {
+            generationMode: "mock",
+            speechMode: "transcript_only",
+            provider: "transcript_only"
           },
           userMessage: "ok"
         };
@@ -1122,75 +1323,63 @@ test("server generates backwards-compatible response with auto-save", async () =
     assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
 
-    // Verify response structure is backwards-compatible
     assert.equal(parsed.status, "ok");
     assert.ok(parsed.requestId);
-    assert.ok(parsed.lesson);
-    assert.ok(parsed.audio);
-    assert.ok(parsed.audio.src);
-    assert.ok(parsed.audio.durationMs);
-    assert.ok(parsed.script);
-    assert.ok(parsed.script.src);
-    assert.ok(parsed.sync);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.ok(parsed.generationResult);
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
     assert.ok(parsed.diagnostics);
     assert.ok(parsed.validationMeta);
 
-    // Diagnostics should include the standard fields (sanitized)
     assert.equal(parsed.diagnostics.generationMode, "mock");
-    assert.equal(parsed.diagnostics.speechMode, "mock");
+    assert.equal(parsed.diagnostics.speechMode, "transcript_only");
     assert.ok(!parsed.diagnostics.apiKey, "API keys should not be in response");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("server generation succeeds even if library save fails", async () => {
+test("server generation succeeds even if canonical library save fails", async () => {
   const server = createAppServer({
     libraryStore: {
       saveLessonPackage: async () => {
         throw new Error("Intentional library save failure for testing");
       }
     },
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
+            promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
           },
           userMessage: "ok"
@@ -1215,9 +1404,10 @@ test("server generation succeeds even if library save fails", async () => {
     assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.status, "ok");
-    assert.ok(parsed.lesson);
-    assert.ok(parsed.audio);
-    assert.ok(parsed.script);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.ok(parsed.generationResult);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -1318,7 +1508,7 @@ test("library save receives sanitized diagnostics from response", async () => {
   }
 });
 
-test("server waits for library save resolution before sending success response", async () => {
+test("server waits for canonical library save resolution before sending success response", async () => {
   const saveStarted = createDeferred();
   const saveDeferred = createDeferred();
 
@@ -1329,46 +1519,38 @@ test("server waits for library save resolution before sending success response",
         return saveDeferred.promise;
       }
     },
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
+            promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
           },
           userMessage: "ok"
@@ -1403,18 +1585,17 @@ test("server waits for library save resolution before sending success response",
 
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.status, "ok");
-    assert.ok(parsed.lesson);
-    assert.ok(parsed.audio);
-    assert.ok(parsed.script);
-    assert.ok(parsed.sync);
-    assert.ok(parsed.diagnostics);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.ok(parsed.generationResult);
     assert.ok(parsed.validationMeta);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("server waits for library save rejection and still returns success", async () => {
+test("server waits for canonical library save rejection and still returns success", async () => {
   const saveStarted = createDeferred();
   const saveDeferred = createDeferred();
 
@@ -1425,46 +1606,38 @@ test("server waits for library save rejection and still returns success", async 
         return saveDeferred.promise;
       }
     },
-    artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
-    },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
-            promptTopicLine: `topic: ${topic}`,
+            promptTopicLine: `requestedTopic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
           },
           userMessage: "ok"
@@ -1502,11 +1675,10 @@ test("server waits for library save rejection and still returns success", async 
 
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.status, "ok");
-    assert.ok(parsed.lesson);
-    assert.ok(parsed.audio);
-    assert.ok(parsed.script);
-    assert.ok(parsed.sync);
-    assert.ok(parsed.diagnostics);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.ok(parsed.generationResult);
     assert.ok(parsed.validationMeta);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -1662,6 +1834,76 @@ test("server returns episode preview library detail without legacy audio/script/
     assert.equal(parsed.audio, undefined);
     assert.equal(parsed.scriptText, undefined);
     assert.equal(parsed.sync, undefined);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server returns episode real library detail with media and sync fields", async () => {
+  let seenLessonId = null;
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async (lessonId) => {
+        seenLessonId = lessonId;
+        return {
+          lessonId,
+          storageKind: "episode_real_package",
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              episodeType: "podcast_drill",
+              title: "Podcast Drill: Travel",
+              topic: "travel",
+              language: "ja",
+              sections: []
+            }
+          },
+          sync: {
+            sampleRate: 24000,
+            durationMs: 1200,
+            instances: [{ sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 }]
+          },
+          scriptText: "speaker_female_ja: 旅行",
+          audioBuffer: Buffer.from([1, 2, 3]),
+          audioByteLength: 3,
+          metadata: { lessonId, generationRequestId: "req-episode-real-1", storageKind: "episode_real_package" },
+          settings: { targetDurationSec: 300 },
+          diagnostics: { generationMode: "real", speechMode: "mock" },
+          validationMeta: { repairApplied: false, errorCodes: [] }
+        };
+      },
+      deleteLesson: async () => ({ lessonId: "x" }),
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "22222222-2222-2222-2222-222222222222";
+
+  try {
+    const res = await httpRequest(port, "GET", `/api/library/lessons/${lessonId}`);
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(seenLessonId, lessonId);
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.ok(parsed.generationResult);
+    assert.ok(parsed.sync);
+    assert.equal(parsed.scriptText, "speaker_female_ja: 旅行");
+    assert.ok(parsed.audio);
+    assert.equal(parsed.audio.byteLength, 3);
+    assert.equal(parsed.audio.base64, "AQID");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

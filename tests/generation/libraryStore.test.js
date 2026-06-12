@@ -120,6 +120,73 @@ function buildEpisodePreviewPackage(overrides) {
   };
 }
 
+function buildEpisodeRealPackage(overrides) {
+  return {
+    storageKind: "episode_real_package",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_podcast_drill_real",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: Travel (Real)",
+        topic: "travel",
+        language: "ja",
+        sections: [
+          {
+            id: "sec-1",
+            type: "vocabulary_warmup",
+            steps: [
+              {
+                id: "step-1",
+                role: "speaker_female_ja",
+                text: "旅行",
+                repeatCount: 1,
+                interaction: "repeat"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: 1200,
+      instances: [{ sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 }]
+    },
+    scriptText: "speaker_female_ja: 旅行",
+    audioBuffer: Buffer.from([1, 2, 3, 4]),
+    settings: {
+      targetDurationSec: 300,
+      learnerLevel: "genki_16"
+    },
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 1,
+      uniqueSynthesisRequestCount: 1,
+      mp3DurationMs: 1200,
+      syncDurationMs: 1200,
+      durationDeltaMs: 0
+    },
+    validationMeta: {
+      requestedTopic: "travel",
+      calculatedEstimatedDurationSec: 300,
+      durationReview: {
+        actualAudioDurationSec: 1,
+        actualBand: "valid"
+      },
+      errorCodes: [],
+      warningCodes: []
+    },
+    requestId: "req-episode-real-001",
+    ...overrides
+  };
+}
+
 test("library store: first save creates index and lesson folder", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
@@ -692,4 +759,33 @@ test("library store: malformed episode preview package is rejected", async () =>
       (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
     );
   }
+});
+
+test("library store: episode real save persists media and read returns playback-ready payload", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const saved = await store.saveLessonPackage(buildEpisodeRealPackage());
+  const lessonDir = path.join(tempDir, saved.lessonId);
+  assert.ok(fs.existsSync(path.join(lessonDir, "generation-result.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "sync.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "script.txt")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "audio.mp3")));
+
+  const index = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(index.lessons.length, 1);
+  assert.equal(index.lessons[0].storageKind, "episode_real_package");
+  assert.equal(index.lessons[0].formatVersion, "episode_v1");
+  assert.equal(index.lessons[0].episodeType, "podcast_drill");
+
+  const readResult = await store.readLesson(saved.lessonId);
+  assert.equal(readResult.storageKind, "episode_real_package");
+  assert.equal(readResult.formatVersion, "episode_v1");
+  assert.equal(readResult.episodeType, "podcast_drill");
+  assert.ok(readResult.generationResult);
+  assert.ok(readResult.sync);
+  assert.equal(readResult.scriptText, "speaker_female_ja: 旅行");
+  assert.ok(Buffer.isBuffer(readResult.audioBuffer));
+  assert.equal(readResult.audioByteLength, 4);
+  assert.equal(readResult.lesson, undefined);
 });

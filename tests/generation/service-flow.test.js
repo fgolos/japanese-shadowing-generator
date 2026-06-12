@@ -603,33 +603,6 @@ test("naturalness review tolerates missing natural_speed section", async () => {
   }
 });
 
-test("internal gate off preserves existing legacy service behavior", async () => {
-  let providerCalls = 0;
-  const adapter = {
-    generateStructuredLesson: async () => {
-      providerCalls += 1;
-      return {
-        rawOutput: loadFixture("mock-valid-lesson.json"),
-        diagnostics: []
-      };
-    },
-    repairStructuredLesson: async () => ({
-      rawOutput: loadFixture("mock-valid-lesson.json"),
-      diagnostics: []
-    })
-  };
-
-  const service = createGenerateLessonService({ GENERATION_MODE: "mock" }, { adapter });
-  const res = await service.generateLesson({ topic: "\u9031\u672b" });
-
-  assert.equal(res.status, "ok");
-  assert.equal(providerCalls, 1);
-  assert.ok(res.lesson);
-  assert.equal(typeof res.lesson.title, "string");
-  assert.equal(res.validationMeta.generationPath, undefined);
-  assert.equal(res.generationResult, undefined);
-});
-
 test("internal gate on selects episode scaffolding branch", async () => {
   let providerCalls = 0;
   const adapter = {

@@ -3,6 +3,20 @@
 
   const MAX_TRAILING_SILENCE_MS = 2000;
 
+  function getInstanceSourceId(instance) {
+    const sourceSegmentId = String((instance && instance.sourceSegmentId) || "").trim();
+    if (sourceSegmentId) {
+      return sourceSegmentId;
+    }
+
+    const sourceStepId = String((instance && instance.sourceStepId) || "").trim();
+    if (sourceStepId) {
+      return sourceStepId;
+    }
+
+    return "";
+  }
+
   function findActiveSegmentIndex(segments, currentMs) {
     if (!Array.isArray(segments) || segments.length === 0) {
       return -1;
@@ -67,7 +81,15 @@
       return null;
     }
 
-    return currentMs < instance.speechEndMs ? instance : null;
+    if (currentMs >= instance.speechEndMs) {
+      return null;
+    }
+
+    const sourceId = getInstanceSourceId(instance);
+    return {
+      ...instance,
+      sourceSegmentId: sourceId || null
+    };
   }
 
   function getFirstInstanceForSource(syncInstances, sourceSegmentId) {
@@ -77,8 +99,11 @@
     }
 
     for (const instance of syncInstances) {
-      if (String((instance && instance.sourceSegmentId) || "").trim() === normalizedSource) {
-        return instance;
+      if (getInstanceSourceId(instance) === normalizedSource) {
+        return {
+          ...instance,
+          sourceSegmentId: normalizedSource
+        };
       }
     }
 
@@ -90,7 +115,7 @@
       return null;
     }
 
-    const sourceId = String(instance.sourceSegmentId || "").trim();
+    const sourceId = getInstanceSourceId(instance);
     if (!sourceId) {
       return null;
     }

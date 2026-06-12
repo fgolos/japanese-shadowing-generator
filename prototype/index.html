@@ -4,89 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Japanese Shadowing Generator - Milestone 3</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
   <main class="page">
     <header class="page-header">
       <h1>Japanese Shadowing Generator</h1>
-      <p class="subtitle">Milestone 3 playable generation prototype</p>
-      <p id="sampleModeNote" class="sample-note">Sample mode: any topic returns the same static lesson.</p>
+      <p class="subtitle">Podcast-drill transcript generation prototype</p>
+      <p id="sampleModeNote" class="sample-note">Generate real podcast-drill transcripts through the API.</p>
     </header>
 
     <section class="card" aria-labelledby="generateHeading">
       <h2 id="generateHeading">Generate lesson</h2>
-      <label for="modeSelect" class="label">Mode</label>
-      <select id="modeSelect" class="select" aria-describedby="modeHelp">
-        <option value="m2" selected>Generated lesson (API + audio)</option>
-        <option value="m1">Milestone 1 static regression</option>
-      </select>
-      <p id="modeHelp" class="help-text">Use Milestone 1 mode only for static regression checks.</p>
       <label for="topicInput" class="label">Topic</label>
       <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
-      <p id="topicHelp" class="help-text">This prototype always returns one sample lesson for any entered topic.</p>
+      <p id="topicHelp" class="help-text">Enter a topic to generate a real podcast-drill transcript.</p>
 
       <label for="generationFormatSelect" class="label">Generation format</label>
       <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
-        <option value="legacy" selected>Legacy generated lesson (audio + sync)</option>
-        <option value="podcast_drill_preview">Podcast drill preview (transcript only)</option>
+        <option value="podcast_drill_real" selected>Podcast drill transcript generation (real)</option>
       </select>
-      <p id="generationFormatHelp" class="help-text">Legacy format is default. Podcast drill preview is an explicit transcript-only opt-in.</p>
-
-      <div class="settings-grid" aria-label="Generation settings">
-        <div>
-          <label for="targetDurationSelect" class="label">Target duration</label>
-          <select id="targetDurationSelect" class="select">
-            <option value="180">3 minutes</option>
-            <option value="300" selected>5 minutes</option>
-            <option value="420">7 minutes</option>
-          </select>
-        </div>
-
-        <div>
-          <label for="learnerLevelSelect" class="label">Learner level</label>
-          <select id="learnerLevelSelect" class="select">
-            <option value="beginner_review">Beginner review</option>
-            <option value="genki_16" selected>Genki Lesson 16</option>
-            <option value="lower_intermediate">Lower intermediate</option>
-            <option value="intermediate">Intermediate</option>
-          </select>
-        </div>
-
-        <div>
-          <label for="lessonFocusSelect" class="label">Lesson focus</label>
-          <select id="lessonFocusSelect" class="select">
-            <option value="balanced" selected>Balanced</option>
-            <option value="grammar_pattern">Grammar pattern</option>
-            <option value="conversation_flow">Conversation flow</option>
-            <option value="vocabulary_reuse">Vocabulary reuse</option>
-            <option value="natural_recap">Natural recap</option>
-          </select>
-        </div>
-      </div>
-
-      <details class="advanced-settings">
-        <summary>Advanced settings (optional)</summary>
-        <div class="settings-grid advanced-grid">
-          <div>
-            <label for="repetitionIntensitySelect" class="label">Repetition intensity</label>
-            <select id="repetitionIntensitySelect" class="select">
-              <option value="light">Light</option>
-              <option value="standard" selected>Standard</option>
-              <option value="heavy">Heavy</option>
-            </select>
-          </div>
-
-          <div>
-            <label for="pauseStyleSelect" class="label">Pause style</label>
-            <select id="pauseStyleSelect" class="select">
-              <option value="short">Shorter pauses</option>
-              <option value="standard" selected>Standard pauses</option>
-              <option value="long">Longer repeat-after pauses</option>
-            </select>
-          </div>
-        </div>
-      </details>
+      <p id="generationFormatHelp" class="help-text">Additional podcast formats will be added here in later phases.</p>
 
       <button id="generateBtn" class="button primary" type="button" disabled>Generate Lesson</button>
     </section>

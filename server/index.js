@@ -7,8 +7,6 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { loadEnvironment } = require("./config/environment");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
-const { generateMockAudioLessonPackage } = require("./generation/generateMockAudioLessonPackage");
-const { buildDurationReview } = require("./generation/durationReview");
 const {
   createArtifactStore,
   DEFAULT_SCRIPT_FALLBACK_NAME
@@ -22,7 +20,9 @@ const MIME_BY_EXT = {
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
-  ".mp3": "audio/mpeg"
+  ".mp3": "audio/mpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon"
 };
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
@@ -61,7 +61,6 @@ function logInfo(entry) {
 
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
-  const service = (options && options.service) || createGenerateLessonService(process.env);
   const episodePreviewService = (options && options.serviceEpisodePreview) || createGenerateLessonService(
     process.env,
     {
@@ -69,21 +68,25 @@ function createAppServer(options) {
       episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
     }
   );
-  const episodePreviewRealService = (options && options.serviceEpisodePreviewReal) || createGenerateLessonService(
-    process.env,
-    {
-      episodeMode: "podcast_drill_real",
-      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
-    }
-  );
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: process.env,
     repoRoot: path.join(__dirname, "..")
   });
+  const episodePreviewRealService = (options && options.serviceEpisodePreviewReal) || createGenerateLessonService(
+    process.env,
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
+      artifactStore,
+      podcastDrillAudioGenerator: async (scaffoldingResult, audioOptions) => {
+        const { generatePodcastDrillAudioPackage } = require("./generation/generatePodcastDrillAudioPackage");
+        return generatePodcastDrillAudioPackage(scaffoldingResult, audioOptions);
+      }
+    }
+  );
   const libraryStore = (options && options.libraryStore) || createLibraryStore({
     repoRoot: path.join(__dirname, "..")
   });
-  const generateAudioPackage = (options && options.generateAudioPackage) || generateMockAudioLessonPackage;
 
   artifactStore.cleanupExpiredArtifacts().catch((error) => {
     logInfo({
@@ -146,6 +149,28 @@ function createAppServer(options) {
               formatVersion: record.formatVersion,
               episodeType: record.episodeType,
               generationResult: record.generationResult,
+              metadata: record.metadata,
+              settings: record.settings,
+              diagnostics: record.diagnostics,
+              validationMeta: record.validationMeta
+            });
+            return;
+          }
+
+          if (record && record.storageKind === "episode_real_package") {
+            sendJson(res, 200, {
+              status: "ok",
+              lessonId: record.lessonId,
+              formatVersion: record.formatVersion,
+              episodeType: record.episodeType,
+              generationResult: record.generationResult,
+              sync: record.sync,
+              scriptText: record.scriptText,
+              audio: {
+                contentType: "audio/mpeg",
+                byteLength: record.audioByteLength,
+                base64: record.audioBuffer.toString("base64")
+              },
               metadata: record.metadata,
               settings: record.settings,
               diagnostics: record.diagnostics,
@@ -263,191 +288,79 @@ function createAppServer(options) {
           return;
         }
 
-        if (mode.type === "episode_preview") {
-          const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
-            ? episodePreviewRealService
-            : episodePreviewService;
+        const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
+          ? episodePreviewRealService
+          : episodePreviewService;
 
-          const episodeResult = await selectedEpisodeService.generateLesson({
-            topic,
-            settings: body.settings,
-            formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
-            episodeType: EPISODE_PREVIEW_TYPE,
-            episodeGenerationMode: mode.episodeGenerationMode,
-            grammarFocus: normalizeOptionalString(body.grammarFocus),
-            learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
-            bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined
-          });
+        const episodeResult = await selectedEpisodeService.generateLesson({
+          topic,
+          settings: body.settings,
+          formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+          episodeType: EPISODE_PREVIEW_TYPE,
+          episodeGenerationMode: mode.episodeGenerationMode,
+          grammarFocus: normalizeOptionalString(body.grammarFocus),
+          learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
+          bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined
+        });
 
-          const payload = buildEpisodePreviewPayload(episodeResult, {
-            episodeGenerationMode: mode.episodeGenerationMode
-          });
+        const payload = buildEpisodePreviewPayload(episodeResult, {
+          episodeGenerationMode: mode.episodeGenerationMode
+        });
 
-          const shouldSaveEpisodePreview = payload.status === "ok"
-            && mode.episodeGenerationMode === EPISODE_GENERATION_MODE_DETERMINISTIC;
+        const shouldSaveEpisodePreview = payload.status === "ok";
 
-          if (shouldSaveEpisodePreview) {
-            try {
+        if (shouldSaveEpisodePreview) {
+          try {
+            const baseLibraryInput = {
+              formatVersion: payload.formatVersion,
+              episodeType: payload.episodeType,
+              generationResult: payload.generationResult,
+              settings: body.settings && typeof body.settings === "object" ? body.settings : {},
+              diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
+              validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
+              requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
+            };
+
+            const canPersistEpisodeRealMedia = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
+              && payload.audio
+              && payload.script
+              && payload.sync
+              && typeof artifactStore.getArtifactPaths === "function"
+              && typeof payload.requestId === "string"
+              && payload.requestId.trim();
+
+            if (canPersistEpisodeRealMedia) {
+              const artifactPaths = artifactStore.getArtifactPaths(payload.requestId);
+              const [audioBuffer, scriptText] = await Promise.all([
+                fsp.readFile(artifactPaths.mp3Path),
+                fsp.readFile(artifactPaths.scriptPath, "utf8")
+              ]);
+
               await libraryStore.saveLessonPackage({
-                storageKind: "episode_scaffold_preview",
-                formatVersion: payload.formatVersion,
-                episodeType: payload.episodeType,
-                generationResult: payload.generationResult,
-                settings: body.settings && typeof body.settings === "object" ? body.settings : {},
-                diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
-                validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
-                requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
+                ...baseLibraryInput,
+                storageKind: "episode_real_package",
+                sync: payload.sync,
+                scriptText,
+                audioBuffer
               });
-            } catch (error) {
-              logInfo({
-                event: "library_save_failed",
-                requestId: payload.requestId,
-                errorCode: (error && error.code) || "UNKNOWN_ERROR"
+            } else {
+              await libraryStore.saveLessonPackage({
+                ...baseLibraryInput,
+                storageKind: "episode_scaffold_preview"
               });
             }
-          }
-
-          const isInvalidSettings = Array.isArray(payload.errorCodes)
-            && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
-          sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);
-          return;
-        }
-
-        const result = await service.generateLesson({ topic, settings: body.settings });
-
-        if (result.status === "ok") {
-          await artifactStore.cleanupExpiredArtifacts().catch((_error) => null);
-
-          let packageResult;
-          try {
-            packageResult = await generateAudioPackage(result.lesson, {
-              env: process.env,
-              speechMode: process.env.SPEECH_MODE
-            });
           } catch (error) {
-            await artifactStore.removeRequestArtifacts(result.requestId).catch(() => null);
-            const errorCode = normalizeAudioErrorCode(error);
-            sendJson(res, 502, {
-              status: "error",
-              requestId: result.requestId,
-              retryable: true,
-              errorCodes: [errorCode],
-              userMessage: "Lesson script was generated, but audio package generation failed. Please retry."
-            });
-            return;
-          }
-
-          let artifactRecord;
-          try {
-            artifactRecord = await artifactStore.writeArtifacts({
-              requestId: result.requestId,
-              mp3Buffer: packageResult.audio.mp3Buffer,
-              scriptBuffer: packageResult.script.txtBuffer,
-              lessonTitle: result.lesson && result.lesson.title
-            });
-          } catch (_error) {
-            await artifactStore.removeRequestArtifacts(result.requestId).catch(() => null);
-            sendJson(res, 500, {
-              status: "error",
-              requestId: result.requestId,
-              retryable: true,
-              errorCodes: [ERROR_CODES.ARTIFACT_WRITE_FAILED],
-              userMessage: "Audio artifacts could not be stored. Please retry."
-            });
-            return;
-          }
-
-          const payload = {
-            ...result,
-            validationMeta: {
-              ...result.validationMeta,
-              durationReview: buildDurationReview({
-                settings: result.validationMeta && result.validationMeta.settings,
-                estimatedDurationSec: result.validationMeta && result.validationMeta.calculatedEstimatedDurationSec,
-                actualAudioDurationSec: result && result.audio && Number.isFinite(result.audio.durationMs)
-                  ? result.audio.durationMs / 1000
-                  : packageResult && packageResult.audio && Number.isFinite(packageResult.audio.durationMs)
-                    ? packageResult.audio.durationMs / 1000
-                    : null,
-                syncDurationSec: packageResult && packageResult.sync && Number.isFinite(packageResult.sync.durationMs)
-                  ? packageResult.sync.durationMs / 1000
-                  : null
-              })
-            },
-            audio: {
-              src: artifactRecord.audioUrl,
-              downloadName: artifactRecord.audioDownloadName,
-              durationMs: packageResult.audio.durationMs,
-              byteLength: artifactRecord.audioByteLength,
-              contentType: artifactRecord.audioContentType
-            },
-            script: {
-              src: artifactRecord.scriptUrl,
-              downloadName: artifactRecord.scriptDownloadName,
-              byteLength: artifactRecord.scriptByteLength,
-              contentType: artifactRecord.scriptContentType
-            },
-            sync: packageResult.sync,
-            diagnostics: {
-              generationMode: String(process.env.GENERATION_MODE || "mock").trim().toLowerCase(),
-              speechMode: packageResult.diagnostics.speechMode,
-              provider: packageResult.diagnostics.speechMode === "azure" ? "azure_speech_rest" : "mock",
-              playbackInstanceCount: packageResult.diagnostics.playbackInstanceCount,
-              uniqueSynthesisRequestCount: packageResult.diagnostics.uniqueSynthesisRequestCount,
-              mp3DurationMs: packageResult.audio.durationMs,
-              syncDurationMs: packageResult.sync.durationMs,
-              durationDeltaMs: packageResult.diagnostics.durationDeltaMs
-            }
-          };
-
-          // Attempt to save the lesson to the library (best-effort, awaited)
-          try {
-            await libraryStore.saveLessonPackage({
-              lesson: result.lesson,
-              sync: packageResult.sync,
-              scriptText: String(packageResult.script.txtBuffer || ""),
-              audioBuffer: packageResult.audio.mp3Buffer,
-              settings: (result.validationMeta && result.validationMeta.settings) || {},
-              diagnostics: payload.diagnostics,
-              validationMeta: result.validationMeta,
-              requestId: result.requestId
-            });
-          } catch (error) {
-            // Log library save failure without exposing secrets
             logInfo({
               event: "library_save_failed",
-              requestId: result.requestId,
+              requestId: payload.requestId,
               errorCode: (error && error.code) || "UNKNOWN_ERROR"
             });
           }
-
-          logInfo({
-            event: "generate_lesson",
-            requestId: result.requestId,
-            requestedTopic: (result.validationMeta && result.validationMeta.requestedTopic) || topic,
-            promptTopicLine: (result.validationMeta && result.validationMeta.promptTopicLine) || null,
-            topicMode: (result.validationMeta && result.validationMeta.topicValidationMode) || null,
-            status: payload.status,
-            errorCodes: payload.errorCodes || (payload.validationMeta && payload.validationMeta.errorCodes) || []
-          });
-
-          sendJson(res, 200, payload);
-          return;
         }
 
-        logInfo({
-          event: "generate_lesson",
-          requestId: result.requestId,
-          requestedTopic: (result.validationMeta && result.validationMeta.requestedTopic) || topic,
-          promptTopicLine: (result.validationMeta && result.validationMeta.promptTopicLine) || null,
-          topicMode: (result.validationMeta && result.validationMeta.topicValidationMode) || null,
-          status: result.status,
-          errorCodes: result.errorCodes || (result.validationMeta && result.validationMeta.errorCodes) || []
-        });
-
-        const isInvalidSettings = Array.isArray(result.errorCodes)
-          && result.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
-        sendJson(res, result.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, result);
+        const isInvalidSettings = Array.isArray(payload.errorCodes)
+          && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
+        sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);
         return;
       }
 
@@ -483,8 +396,15 @@ function sendJson(res, code, payload) {
   res.end(body);
 }
 
+function extractErrorMessage(error) {
+  if (!error) return "";
+  const message = error.message || error.toString();
+  return typeof message === "string" ? message.slice(0, 500) : "";
+}
+
 function sendLibraryApiError(res, error) {
   const code = error && error.code;
+  const errorMessage = extractErrorMessage(error);
   if (!code || !String(code).startsWith("LIBRARY_")) {
     return false;
   }
@@ -494,7 +414,8 @@ function sendLibraryApiError(res, error) {
       status: "error",
       retryable: false,
       errorCodes: [code],
-      userMessage: "Lesson was not found."
+      userMessage: "Lesson was not found.",
+      errorMessage
     });
     return true;
   }
@@ -508,7 +429,8 @@ function sendLibraryApiError(res, error) {
       status: "error",
       retryable: false,
       errorCodes: [code],
-      userMessage: "Library request is invalid."
+      userMessage: "Library request is invalid.",
+      errorMessage
     });
     return true;
   }
@@ -517,32 +439,10 @@ function sendLibraryApiError(res, error) {
     status: "error",
     retryable: true,
     errorCodes: [code],
-    userMessage: "Library operation failed."
+    userMessage: "Library operation failed.",
+    errorMessage
   });
   return true;
-}
-
-function normalizeAudioErrorCode(error) {
-  const code = error && error.code;
-  if (!code) {
-    return ERROR_CODES.AUDIO_PACKAGE_GENERATION_FAILED;
-  }
-
-  const allowed = new Set([
-    ERROR_CODES.SPEECH_CONFIG_MISSING,
-    ERROR_CODES.SPEECH_SYNTHESIS_FAILED,
-    ERROR_CODES.MP3_ENCODING_FAILED,
-    ERROR_CODES.MP3_PROBE_FAILED,
-    ERROR_CODES.FFMPEG_NOT_AVAILABLE,
-    ERROR_CODES.FFPROBE_NOT_AVAILABLE,
-    ERROR_CODES.PACKAGE_GENERATION_FAILED
-  ]);
-
-  if (allowed.has(code)) {
-    return code;
-  }
-
-  return ERROR_CODES.AUDIO_PACKAGE_GENERATION_FAILED;
 }
 
 function normalizeOptionalString(value) {
@@ -558,14 +458,19 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
   const normalizedEpisodeGenerationMode = normalizeEpisodeGenerationMode(episodeGenerationMode);
 
   if (!hasFormat && !hasEpisodeType) {
-    if (normalizedEpisodeGenerationMode.provided) {
-      return {
-        valid: false,
-        message:
-          "Unsupported generation mode. episodeGenerationMode is only supported with formatVersion=episode_v1 and episodeType=podcast_drill."
-      };
-    }
-    return { valid: true, type: "legacy" };
+    return {
+      valid: true,
+      type: "episode_preview",
+      episodeGenerationMode: normalizedEpisodeGenerationMode.value
+    };
+  }
+
+  if ((hasFormat && !hasEpisodeType) || (!hasFormat && hasEpisodeType)) {
+    return {
+      valid: false,
+      message:
+        "Unsupported generation mode. Provide both formatVersion=episode_v1 and episodeType=podcast_drill, or omit both to use canonical podcast drill real mode."
+    };
   }
 
   if (formatVersion === EPISODE_PREVIEW_FORMAT_VERSION && episodeType === EPISODE_PREVIEW_TYPE) {
@@ -587,7 +492,7 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
   return {
     valid: false,
     message:
-      "Unsupported generation mode. Use no format fields for legacy mode, or formatVersion=episode_v1 with episodeType=podcast_drill for preview mode."
+      "Unsupported generation mode. Use formatVersion=episode_v1 with episodeType=podcast_drill, or omit both to use canonical podcast drill real mode."
   };
 }
 
@@ -596,7 +501,7 @@ function normalizeEpisodeGenerationMode(value) {
     return {
       valid: true,
       provided: false,
-      value: EPISODE_GENERATION_MODE_DETERMINISTIC
+      value: EPISODE_GENERATION_MODE_REAL
     };
   }
 
@@ -609,7 +514,7 @@ function normalizeEpisodeGenerationMode(value) {
     return {
       valid: true,
       provided: false,
-      value: EPISODE_GENERATION_MODE_DETERMINISTIC
+      value: EPISODE_GENERATION_MODE_REAL
     };
   }
 
@@ -627,25 +532,40 @@ function normalizeEpisodeGenerationMode(value) {
 function buildEpisodePreviewPayload(result, options) {
   const payloadOptions = options && typeof options === "object" ? options : {};
   const episodeGenerationMode = payloadOptions.episodeGenerationMode || EPISODE_GENERATION_MODE_DETERMINISTIC;
+  const input = result && typeof result === "object" ? result : {};
   const base = {
-    status: result && result.status === "error" ? "error" : "ok",
-    requestId: result && result.requestId ? result.requestId : null,
-    userMessage: result && result.userMessage ? result.userMessage : "Episode preview generated.",
+    status: input.status === "error" ? "error" : "ok",
+    requestId: input.requestId ? input.requestId : null,
+    userMessage: input.userMessage ? input.userMessage : "Episode preview generated.",
     formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
     episodeType: EPISODE_PREVIEW_TYPE,
     episodeGenerationMode,
-    generationResult: result && Object.prototype.hasOwnProperty.call(result, "generationResult")
-      ? result.generationResult
+    generationResult: Object.prototype.hasOwnProperty.call(input, "generationResult")
+      ? input.generationResult
       : null
   };
 
-  if (result && result.validationMeta) {
-    base.validationMeta = result.validationMeta;
+  if (input.validationMeta) {
+    base.validationMeta = input.validationMeta;
   }
 
-  if (result && result.status === "error") {
-    base.retryable = typeof result.retryable === "boolean" ? result.retryable : false;
-    base.errorCodes = Array.isArray(result.errorCodes) ? result.errorCodes : [ERROR_CODES.PROVIDER_ERROR];
+  // Preserve optional real-mode media metadata when present.
+  if (Object.prototype.hasOwnProperty.call(input, "audio")) {
+    base.audio = input.audio;
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "script")) {
+    base.script = input.script;
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "sync")) {
+    base.sync = input.sync;
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "diagnostics")) {
+    base.diagnostics = input.diagnostics;
+  }
+
+  if (input.status === "error") {
+    base.retryable = typeof input.retryable === "boolean" ? input.retryable : false;
+    base.errorCodes = Array.isArray(input.errorCodes) ? input.errorCodes : [ERROR_CODES.PROVIDER_ERROR];
   }
 
   return base;
@@ -700,7 +620,8 @@ async function serveArtifact(req, res, pathname, artifactStore) {
       status: "error",
       retryable: false,
       errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
-      userMessage: "Artifact not found."
+      userMessage: "Artifact not found.",
+      errorMessage: "Artifact path format is invalid."
     });
     return;
   }
@@ -716,7 +637,8 @@ async function serveArtifact(req, res, pathname, artifactStore) {
       status: "error",
       retryable: false,
       errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
-      userMessage: "Artifact not found."
+      userMessage: "Artifact not found.",
+      errorMessage: extractErrorMessage(_error)
     });
     return;
   }
@@ -809,7 +731,10 @@ async function readJsonBody(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  const cleanPath = pathname === "/" ? "/index.html" : pathname;
+  let cleanPath = pathname === "/" ? "/index.html" : pathname;
+  if (cleanPath === "/favicon.ico") {
+    cleanPath = "/favicon.svg";
+  }
   const safePath = path.normalize(cleanPath).replace(/^([.]{2}[\\/])+/, "");
   const filePath = path.join(root, safePath);
 
@@ -882,7 +807,6 @@ module.exports = {
   readJsonBody,
   MAX_REQUEST_BODY_BYTES,
   parseByteRange,
-  normalizeAudioErrorCode,
   resolveGenerationRouteMode,
   buildEpisodePreviewPayload
 };

@@ -20,61 +20,11 @@ test("buildScriptDataUrl returns UTF-8 text data URL", () => {
   assert.ok(url.includes("%E3%81%93%E3%82%93"));
 });
 
-test("resolveResponseKind defaults to legacy and preserves episode preview kind", () => {
+test("resolveResponseKind defaults to canonical episode preview and preserves explicit kinds", () => {
   assert.equal(resolveResponseKind(null), "legacy_lesson");
   assert.equal(resolveResponseKind({}), "legacy_lesson");
   assert.equal(resolveResponseKind({ responseKind: "episode_preview" }), "episode_preview");
-  assert.equal(resolveResponseKind({ responseKind: "legacy_lesson" }), "legacy_lesson");
-});
-
-test("normalizeLibraryLessonResponse maps detail payload to generated-response shape", () => {
-  const normalized = normalizeLibraryLessonResponse({
-    lessonId: "11111111-1111-1111-1111-111111111111",
-    lesson: {
-      title: "Saved lesson",
-      topic: "週末",
-      language: "ja",
-      sections: [],
-      generationWarnings: []
-    },
-    sync: {
-      sampleRate: 24000,
-      durationMs: 60000,
-      instances: []
-    },
-    scriptText: "script text",
-    audio: {
-      contentType: "audio/mpeg",
-      byteLength: 3,
-      base64: "AQID"
-    },
-    metadata: {
-      generationRequestId: "request-1"
-    },
-    settings: {
-      targetDurationSec: 300
-    },
-    diagnostics: {
-      generationMode: "mock",
-      speechMode: "mock",
-      mp3DurationMs: 60000
-    },
-    validationMeta: {
-      requestedTopic: "週末",
-      repairApplied: false,
-      errorCodes: []
-    }
-  });
-
-  assert.equal(normalized.status, "ok");
-  assert.equal(normalized.requestId, "request-1");
-  assert.equal(normalized.lesson.title, "Saved lesson");
-  assert.equal(normalized.audio.src, "data:audio/mpeg;base64,AQID");
-  assert.equal(normalized.audio.byteLength, 3);
-  assert.equal(normalized.audio.durationMs, 60000);
-  assert.equal(normalized.script.contentType, "text/plain; charset=utf-8");
-  assert.ok(normalized.script.src.startsWith("data:text/plain;charset=utf-8,"));
-  assert.equal(normalized.validationMeta.settings.targetDurationSec, 300);
+  assert.equal(resolveResponseKind({ responseKind: "episode_real" }), "episode_real");
 });
 
 test("normalizeLibraryLessonResponse preserves episode preview library payload as transcript-only response", () => {
@@ -171,4 +121,59 @@ test("saved episode preview payload loads through normalization into transcript-
   assert.equal(transcript.sections[0].transcriptLines.length, 1);
   assert.equal(transcript.sections[0].transcriptLines[0].text, "レストラン");
   assert.equal(transcript.sections[0].transcriptLines[0].repeatMarker, "x2");
+});
+
+test("normalizeLibraryLessonResponse keeps media for episode real library detail payload", () => {
+  const normalized = normalizeLibraryLessonResponse({
+    lessonId: "44444444-4444-4444-4444-444444444444",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    generationResult: {
+      kind: "episode_v1_podcast_drill_real",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: Travel",
+        topic: "travel",
+        sections: []
+      }
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: 1200,
+      instances: [{ sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 }]
+    },
+    scriptText: "speaker_female_ja: 旅行",
+    audio: {
+      contentType: "audio/mpeg",
+      byteLength: 3,
+      base64: "AQID"
+    },
+    metadata: {
+      generationRequestId: "req-episode-real-1"
+    },
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "mock",
+      provider: "mock",
+      mp3DurationMs: 1200
+    },
+    validationMeta: {
+      requestedTopic: "travel",
+      errorCodes: []
+    }
+  });
+
+  assert.equal(normalized.status, "ok");
+  assert.equal(normalized.requestId, "req-episode-real-1");
+  assert.equal(normalized.episodeGenerationMode, "real");
+  assert.ok(normalized.generationResult);
+  assert.ok(normalized.audio);
+  assert.ok(normalized.script);
+  assert.ok(normalized.sync);
+  assert.equal(normalized.audio.src, "data:audio/mpeg;base64,AQID");
+  assert.equal(Array.isArray(normalized.sync.instances), true);
+  assert.equal(normalized.sync.instances.length, 1);
 });

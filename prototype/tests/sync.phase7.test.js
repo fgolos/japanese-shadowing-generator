@@ -47,3 +47,23 @@ test("mapInstanceToTranscriptLine finds matching line by source id", () => {
   assert.equal(mapped.text, "B");
   assert.equal(mapInstanceToTranscriptLine({ sourceSegmentId: "missing" }, transcriptLines), null);
 });
+
+test("helpers normalize sourceStepId to sourceSegmentId for episode timing instances", () => {
+  const stepInstances = [
+    { instanceId: "e1", sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 },
+    { instanceId: "e2", sourceStepId: "step-2", startMs: 1200, speechEndMs: 2000, endMs: 2400 }
+  ];
+
+  const active = findActivePlaybackInstance(stepInstances, 100);
+  assert.equal(active.sourceSegmentId, "step-1");
+
+  const first = getFirstInstanceForSource(stepInstances, "step-2");
+  assert.equal(first.instanceId, "e2");
+  assert.equal(first.sourceSegmentId, "step-2");
+
+  const mapped = mapInstanceToTranscriptLine(
+    { sourceStepId: "step-2" },
+    [{ sourceSegmentId: "step-2", text: "line" }]
+  );
+  assert.equal(mapped.text, "line");
+});

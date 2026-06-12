@@ -1,0 +1,105 @@
+"use strict";
+
+const { ERROR_CODES } = require("./constants");
+
+function createError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+const SECTION_TYPE_LABELS = {
+  vocabulary_warmup: "Vocabulary Warmup",
+  grammar_sandwich: "Grammar Sandwich",
+  flowing_dialogue: "Flowing Dialogue",
+  active_challenge: "Active Challenge",
+  outro_challenge: "Outro Challenge"
+};
+
+const ROLE_LABELS = {
+  narrator_en: "[EN]",
+  speaker_male_ja: "[JP Male]",
+  speaker_female_ja: "[JP Female]"
+};
+
+function repeatMarker(count) {
+  if (!Number.isInteger(count) || count <= 1) {
+    return "";
+  }
+  return ` ×${count}`;
+}
+
+function exportEpisodeScript(episode) {
+  if (!episode || typeof episode !== "object") {
+    throw createError(ERROR_CODES.SCRIPT_EXPORT_FAILED, "episode must be an object.");
+  }
+
+  const lines = [];
+
+  const title = String(episode.title || "").trim();
+  if (title) {
+    lines.push(title);
+    lines.push("");
+  }
+
+  const topic = String(episode.topic || "").trim();
+  if (topic) {
+    lines.push(`Topic: ${topic}`);
+    lines.push("");
+  }
+
+  const episodeType = String(episode.episodeType || "").trim();
+  if (episodeType) {
+    lines.push(`Type: ${episodeType}`);
+    lines.push("");
+  }
+
+  const sections = Array.isArray(episode.sections) ? episode.sections : [];
+  for (const section of sections) {
+    const sectionType = String((section && section.type) || "").trim();
+    const sectionLabel = SECTION_TYPE_LABELS[sectionType] || sectionType || "Section";
+    lines.push(`[${sectionLabel}]`);
+    lines.push("");
+
+    const steps = Array.isArray(section && section.steps) ? section.steps : [];
+    for (const step of steps) {
+      const text = String((step && step.text) || "").trim();
+      if (!text) {
+        continue;
+      }
+
+      const roleLabel = ROLE_LABELS[step.role] || "";
+      const count = step && typeof step.repeatCount === "number" ? step.repeatCount : 1;
+      const marker = repeatMarker(count);
+
+      const line = roleLabel ? `${roleLabel} ${text}${marker}` : `${text}${marker}`;
+      lines.push(line);
+      lines.push("");
+    }
+  }
+
+  // Trim trailing blank lines.
+  while (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+
+  const text = lines.join("\n");
+  if (!text) {
+    throw createError(ERROR_CODES.SCRIPT_EXPORT_FAILED, "Episode produced an empty script export.");
+  }
+
+  const txtBuffer = Buffer.from(text, "utf8");
+
+  return {
+    text,
+    txtBuffer,
+    contentType: "text/plain; charset=utf-8",
+    byteLength: txtBuffer.length
+  };
+}
+
+module.exports = {
+  exportEpisodeScript,
+  SECTION_TYPE_LABELS,
+  ROLE_LABELS
+};

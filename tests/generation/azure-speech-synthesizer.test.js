@@ -305,7 +305,7 @@ test("request headers and body are sent correctly", async () => {
   assert.ok(req.body.includes("<speak"));
 });
 
-test("provider diagnostics report configured voice locale and output format", async () => {
+test("provider diagnostics report effective per-request voice locale and output format", async () => {
   const wav = synthesizeMockSpeechWav(makeRequest()).wavBuffer;
   const customConfig = makeSpeechConfig({
     voice: "ja-JP-AoiNeural",
@@ -320,7 +320,88 @@ test("provider diagnostics report configured voice locale and output format", as
     fetchImpl
   });
 
-  assert.equal(result.diagnostics.voice, customConfig.voice);
-  assert.equal(result.diagnostics.locale, customConfig.locale);
-  assert.equal(result.diagnostics.outputFormat, customConfig.outputFormat);
+  assert.equal(result.diagnostics.voice, makeRequest().voice);
+  assert.equal(result.diagnostics.locale, makeRequest().locale);
+  assert.equal(result.diagnostics.outputFormat, makeRequest().outputFormat);
+});
+
+test("per-request narrator English voice is preserved over global Azure voice", async () => {
+  const wav = synthesizeMockSpeechWav(makeRequest()).wavBuffer;
+  const calls = [];
+
+  const fetchImpl = async (_url, options) => {
+    calls.push(options);
+    return makeSuccessResponse(wav);
+  };
+
+  const result = await synthesizeAzureSpeechWav(
+    {
+      synthesisKey: "syn_narrator_en",
+      text: "Now repeat after me.",
+      synthesisSpeed: 1,
+      voice: "en-US-JennyNeural",
+      locale: "en-US",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    },
+    {
+      speechConfig: makeSpeechConfig({
+        voice: "ja-JP-NanamiNeural",
+        locale: "ja-JP",
+        outputFormat: "riff-24khz-16bit-mono-pcm"
+      }),
+      fetchImpl
+    }
+  );
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers["X-Microsoft-OutputFormat"], "riff-24khz-16bit-mono-pcm");
+  assert.ok(calls[0].body.includes("en-US-JennyNeural"));
+  assert.equal(result.diagnostics.voice, "en-US-JennyNeural");
+  assert.equal(result.diagnostics.locale, "en-US");
+});
+
+test("per-request Japanese role voices remain distinct across requests", async () => {
+  const wav = synthesizeMockSpeechWav(makeRequest()).wavBuffer;
+  const ssmlBodies = [];
+
+  const fetchImpl = async (_url, options) => {
+    ssmlBodies.push(String(options.body || ""));
+    return makeSuccessResponse(wav);
+  };
+
+  const sharedConfig = makeSpeechConfig({
+    voice: "ja-JP-NanamiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm"
+  });
+
+  const male = await synthesizeAzureSpeechWav(
+    {
+      synthesisKey: "syn_male_ja",
+      text: "週末は何するの",
+      synthesisSpeed: 0.95,
+      voice: "ja-JP-KeitaNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    },
+    { speechConfig: sharedConfig, fetchImpl }
+  );
+
+  const female = await synthesizeAzureSpeechWav(
+    {
+      synthesisKey: "syn_female_ja",
+      text: "土曜は友達と会うよ",
+      synthesisSpeed: 0.95,
+      voice: "ja-JP-NanamiNeural",
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm"
+    },
+    { speechConfig: sharedConfig, fetchImpl }
+  );
+
+  assert.equal(ssmlBodies.length, 2);
+  assert.ok(ssmlBodies[0].includes("ja-JP-KeitaNeural"));
+  assert.ok(ssmlBodies[1].includes("ja-JP-NanamiNeural"));
+  assert.equal(male.diagnostics.voice, "ja-JP-KeitaNeural");
+  assert.equal(female.diagnostics.voice, "ja-JP-NanamiNeural");
 });

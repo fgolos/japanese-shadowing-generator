@@ -1,0 +1,48 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function readIndexHtml() {
+  const filePath = path.join(__dirname, "..", "index.html");
+  return fs.readFileSync(filePath, "utf8");
+}
+
+test("generation format control remains visible", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"generationFormatSelect\""));
+  assert.ok(html.includes("Generation format"));
+});
+
+test("mode selector and Milestone 1 static regression option are not exposed", () => {
+  const html = readIndexHtml();
+
+  assert.equal(html.includes("id=\"modeSelect\""), false);
+  assert.equal(html.includes("Milestone 1 static regression"), false);
+  assert.equal(html.includes("id=\"modeHelp\""), false);
+});
+
+test("legacy generated lesson option is not exposed in generation format control", () => {
+  const html = readIndexHtml();
+
+  assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
+});
+
+test("podcast drill real transcript generation is the default visible option", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("value=\"podcast_drill_real\" selected"));
+  assert.ok(html.includes("Podcast drill transcript generation (real)"));
+});
+
+test("removed settings controls are not exposed", () => {
+  const html = readIndexHtml();
+
+  assert.equal(html.includes("id=\"targetDurationSelect\""), false);
+  assert.equal(html.includes("id=\"learnerLevelSelect\""), false);
+  assert.equal(html.includes("id=\"lessonFocusSelect\""), false);
+  assert.equal(html.includes("id=\"repetitionIntensitySelect\""), false);
+  assert.equal(html.includes("id=\"pauseStyleSelect\""), false);
+  assert.equal(html.includes("Advanced settings (optional)"), false);
+});

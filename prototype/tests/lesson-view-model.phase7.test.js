@@ -432,25 +432,6 @@ function buildEpisodePreviewPayload() {
   };
 }
 
-test("normalizeGeneratedResponse preserves legacy lesson response shape", () => {
-  const payload = {
-    status: "ok",
-    requestId: "legacy-1",
-    lesson: { title: "Legacy", topic: "週末", sections: [], segments: [] },
-    audio: { src: "/artifacts/legacy-1/lesson.mp3" },
-    script: { src: "/artifacts/legacy-1/lesson.txt" },
-    sync: { instances: [] }
-  };
-
-  const normalized = normalizeGeneratedResponse(payload);
-  assert.equal(normalized.responseKind, "legacy_lesson");
-  assert.equal(normalized.isEpisodePreview, false);
-  assert.equal(normalized.lesson.title, "Legacy");
-  assert.equal(normalized.audio.src, "/artifacts/legacy-1/lesson.mp3");
-  assert.equal(normalized.script.src, "/artifacts/legacy-1/lesson.txt");
-  assert.equal(normalized.hasRequiredAudioAndSync, true);
-});
-
 test("normalizeGeneratedResponse maps episode preview payload to transcript-only lesson model", () => {
   const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
 
@@ -501,6 +482,75 @@ test("episode preview normalized state is transcript-only without legacy audio/s
   assert.deepEqual(normalized.syncInstances, []);
   assert.equal(normalized.hasRequiredAudioAndSync, false);
   assert.equal(normalized.expectsLegacyAudioSync, false);
+});
+
+test("normalizeGeneratedResponse keeps audio and sync for episode real payloads", () => {
+  const preview = buildEpisodePreviewPayload();
+  const payload = {
+    status: "ok",
+    requestId: "episode-real-req-1",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    generationResult: {
+      ...preview.generationResult,
+      kind: "episode_v1_podcast_drill_real"
+    },
+    audio: {
+      src: "/artifacts/episode-real-req-1/lesson.mp3",
+      downloadName: "lesson.mp3"
+    },
+    script: {
+      src: "/artifacts/episode-real-req-1/lesson.txt",
+      downloadName: "lesson.txt"
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: 1200,
+      instances: [{ sourceSegmentId: "s1" }]
+    }
+  };
+
+  const normalized = normalizeGeneratedResponse(payload);
+
+  assert.equal(normalized.responseKind, "episode_real");
+  assert.equal(normalized.isEpisodePreview, false);
+  assert.ok(normalized.lesson);
+  assert.equal(normalized.audio.src, "/artifacts/episode-real-req-1/lesson.mp3");
+  assert.equal(normalized.script.src, "/artifacts/episode-real-req-1/lesson.txt");
+  assert.equal(normalized.syncInstances.length, 1);
+  assert.equal(normalized.hasRequiredAudioAndSync, true);
+  assert.equal(normalized.expectsLegacyAudioSync, false);
+});
+
+test("episode real payload without media downgrades to transcript-only preview", () => {
+  const preview = buildEpisodePreviewPayload();
+  const payload = {
+    status: "ok",
+    requestId: "episode-real-transcript-only",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    generationResult: {
+      ...preview.generationResult,
+      kind: "episode_v1_podcast_drill_real"
+    },
+    diagnostics: {
+      generationMode: "real"
+    }
+  };
+
+  const normalized = normalizeGeneratedResponse(payload);
+
+  assert.equal(normalized.responseKind, "episode_preview");
+  assert.equal(normalized.isEpisodePreview, true);
+  assert.equal(normalized.audio, null);
+  assert.equal(normalized.script, null);
+  assert.deepEqual(normalized.syncInstances, []);
+  assert.equal(normalized.hasRequiredAudioAndSync, false);
+  assert.equal(normalized.expectsLegacyAudioSync, false);
+  assert.equal(normalized.diagnostics.speechMode, "transcript_only");
+  assert.equal(normalized.diagnostics.provider, "transcript_only");
 });
 
 test("buildDeveloperReviewModel fills episode preview mode metadata and duration target from settings", () => {
