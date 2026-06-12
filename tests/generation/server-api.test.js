@@ -445,6 +445,7 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
   let artifactWrites = 0;
   let librarySaves = 0;
   const savedPackages = [];
+  const previewInputs = [];
 
   const server = createAppServer({
     service: {
@@ -454,8 +455,9 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
       }
     },
     serviceEpisodePreview: {
-      generateLesson: async ({ topic, episodeType, formatVersion }) => {
+      generateLesson: async ({ topic, episodeType, formatVersion, episodeGenerationMode }) => {
         previewCalls += 1;
+        previewInputs.push({ topic, episodeType, formatVersion, episodeGenerationMode });
         return {
           status: "ok",
           requestId: "episode-preview-req",
@@ -572,6 +574,7 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
     assert.equal(parsed.requestId, "episode-preview-req");
     assert.equal(parsed.formatVersion, "episode_v1");
     assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "deterministic");
     assert.ok(parsed.generationResult);
     assert.equal(parsed.audio, undefined);
     assert.equal(parsed.script, undefined);
@@ -586,12 +589,14 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
     assert.equal(savedPackages[0].episodeType, "podcast_drill");
     assert.equal(savedPackages[0].requestId, "episode-preview-req");
     assert.ok(savedPackages[0].generationResult);
+    assert.equal(previewInputs.length, 1);
+    assert.equal(previewInputs[0].episodeGenerationMode, "deterministic");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("episode opt-in real preview route returns episode_v1 payload, skips artifact writes, and saves library entry", async () => {
+test("episode opt-in with deterministic mode preserves preview payload behavior", async () => {
   let artifactWrites = 0;
   let librarySaves = 0;
 
@@ -629,7 +634,8 @@ test("episode opt-in real preview route returns episode_v1 payload, skips artifa
       JSON.stringify({
         topic: "weekend plans",
         formatVersion: "episode_v1",
-        episodeType: "podcast_drill"
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "deterministic"
       }),
       { "Content-Type": "application/json; charset=utf-8" }
     );
@@ -639,6 +645,7 @@ test("episode opt-in real preview route returns episode_v1 payload, skips artifa
     assert.equal(parsed.status, "ok");
     assert.equal(parsed.formatVersion, "episode_v1");
     assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "deterministic");
     assert.ok(parsed.generationResult);
     assert.equal(parsed.generationResult.episode.episodeType, "podcast_drill");
     assert.equal(parsed.generationResult.episode.sections.length, 5);
@@ -647,6 +654,81 @@ test("episode opt-in real preview route returns episode_v1 payload, skips artifa
     assert.equal(parsed.sync, undefined);
     assert.equal(artifactWrites, 0);
     assert.equal(librarySaves, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("episode opt-in with real mode is accepted by contract and returns not implemented", async () => {
+  let legacyCalls = 0;
+  let previewCalls = 0;
+  let artifactWrites = 0;
+  let librarySaves = 0;
+
+  const server = createAppServer({
+    service: {
+      generateLesson: async () => {
+        legacyCalls += 1;
+        throw new Error("legacy service should not be called for real mode placeholder");
+      }
+    },
+    serviceEpisodePreview: {
+      generateLesson: async () => {
+        previewCalls += 1;
+        throw new Error("preview scaffolding service should not run for real mode placeholder");
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => {
+        artifactWrites += 1;
+        throw new Error("artifact writes should not run for real mode placeholder");
+      },
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => {
+      throw new Error("audio generation must not run for real mode placeholder");
+    },
+    libraryStore: {
+      saveLessonPackage: async () => {
+        librarySaves += 1;
+        return { lessonId: "episode-lib-real", savedAt: new Date().toISOString() };
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "weekend plans",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 501);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("EPISODE_GENERATION_MODE_NOT_IMPLEMENTED"));
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(legacyCalls, 0);
+    assert.equal(previewCalls, 0);
+    assert.equal(artifactWrites, 0);
+    assert.equal(librarySaves, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -685,7 +767,9 @@ test("server rejects unsupported episode opt-in combinations with 400", async ()
       { topic: "週末", formatVersion: "episode_v1" },
       { topic: "週末", episodeType: "podcast_drill" },
       { topic: "週末", formatVersion: "episode_v2", episodeType: "podcast_drill" },
-      { topic: "週末", formatVersion: "episode_v1", episodeType: "shadowing" }
+      { topic: "週末", formatVersion: "episode_v1", episodeType: "shadowing" },
+      { topic: "週末", formatVersion: "episode_v1", episodeType: "podcast_drill", episodeGenerationMode: "future" },
+      { topic: "週末", episodeGenerationMode: "deterministic" }
     ];
 
     for (const body of invalidBodies) {
