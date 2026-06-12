@@ -439,11 +439,12 @@ test("legacy default POST response remains unchanged when no format opt-in is pr
   }
 });
 
-test("episode opt-in returns preview payload without audio artifacts and does not save library", async () => {
+test("episode opt-in returns preview payload without audio artifacts and saves episode preview to library", async () => {
   let previewCalls = 0;
   let legacyCalls = 0;
   let artifactWrites = 0;
   let librarySaves = 0;
+  const savedPackages = [];
 
   const server = createAppServer({
     service: {
@@ -541,9 +542,10 @@ test("episode opt-in returns preview payload without audio artifacts and does no
       throw new Error("audio generation must not run for episode preview");
     },
     libraryStore: {
-      saveLessonPackage: async () => {
+      saveLessonPackage: async (pkg) => {
         librarySaves += 1;
-        throw new Error("library save must not run for episode preview");
+        savedPackages.push(pkg);
+        return { lessonId: "episode-lib-1", savedAt: new Date().toISOString() };
       }
     }
   });
@@ -577,13 +579,19 @@ test("episode opt-in returns preview payload without audio artifacts and does no
     assert.equal(previewCalls, 1);
     assert.equal(legacyCalls, 0);
     assert.equal(artifactWrites, 0);
-    assert.equal(librarySaves, 0);
+    assert.equal(librarySaves, 1);
+    assert.equal(savedPackages.length, 1);
+    assert.equal(savedPackages[0].storageKind, "episode_scaffold_preview");
+    assert.equal(savedPackages[0].formatVersion, "episode_v1");
+    assert.equal(savedPackages[0].episodeType, "podcast_drill");
+    assert.equal(savedPackages[0].requestId, "episode-preview-req");
+    assert.ok(savedPackages[0].generationResult);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("episode opt-in real preview route returns episode_v1 payload and skips artifact/library writes", async () => {
+test("episode opt-in real preview route returns episode_v1 payload, skips artifact writes, and saves library entry", async () => {
   let artifactWrites = 0;
   let librarySaves = 0;
 
@@ -605,7 +613,7 @@ test("episode opt-in real preview route returns episode_v1 payload and skips art
     libraryStore: {
       saveLessonPackage: async () => {
         librarySaves += 1;
-        throw new Error("library save must not run for real preview route");
+        return { lessonId: "episode-lib-2", savedAt: new Date().toISOString() };
       }
     }
   });
@@ -638,7 +646,7 @@ test("episode opt-in real preview route returns episode_v1 payload and skips art
     assert.equal(parsed.script, undefined);
     assert.equal(parsed.sync, undefined);
     assert.equal(artifactWrites, 0);
-    assert.equal(librarySaves, 0);
+    assert.equal(librarySaves, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -1344,6 +1352,66 @@ test("server returns library lesson detail by lessonId", async () => {
     assert.ok(parsed.settings);
     assert.ok(parsed.diagnostics);
     assert.ok(parsed.validationMeta);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server returns episode preview library detail without legacy audio/script/sync fields", async () => {
+  let seenLessonId = null;
+  const server = createAppServer({
+    libraryStore: {
+      listLessons: async () => [],
+      readLesson: async (lessonId) => {
+        seenLessonId = lessonId;
+        return {
+          lessonId,
+          storageKind: "episode_scaffold_preview",
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          generationResult: {
+            kind: "episode_v1_scaffolding",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              episodeType: "podcast_drill",
+              title: "Podcast Drill: Travel",
+              topic: "travel",
+              language: "ja",
+              sections: []
+            }
+          },
+          metadata: { lessonId, generationRequestId: "req-episode-1", storageKind: "episode_scaffold_preview" },
+          settings: { targetDurationSec: 300 },
+          diagnostics: { generationMode: "mock" },
+          validationMeta: { repairApplied: false, errorCodes: [] }
+        };
+      },
+      deleteLesson: async () => ({ lessonId: "x" }),
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "11111111-1111-1111-1111-111111111111";
+
+  try {
+    const res = await httpRequest(port, "GET", `/api/library/lessons/${lessonId}`);
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(seenLessonId, lessonId);
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.ok(parsed.generationResult);
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.scriptText, undefined);
+    assert.equal(parsed.sync, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

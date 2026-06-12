@@ -129,6 +129,22 @@ function createAppServer(options) {
 
         try {
           const record = await libraryStore.readLesson(lessonId);
+
+          if (record && record.storageKind === "episode_scaffold_preview") {
+            sendJson(res, 200, {
+              status: "ok",
+              lessonId: record.lessonId,
+              formatVersion: record.formatVersion,
+              episodeType: record.episodeType,
+              generationResult: record.generationResult,
+              metadata: record.metadata,
+              settings: record.settings,
+              diagnostics: record.diagnostics,
+              validationMeta: record.validationMeta
+            });
+            return;
+          }
+
           sendJson(res, 200, {
             status: "ok",
             lessonId: record.lessonId,
@@ -246,6 +262,28 @@ function createAppServer(options) {
           });
 
           const payload = buildEpisodePreviewPayload(episodeResult);
+
+          if (payload.status === "ok") {
+            try {
+              await libraryStore.saveLessonPackage({
+                storageKind: "episode_scaffold_preview",
+                formatVersion: payload.formatVersion,
+                episodeType: payload.episodeType,
+                generationResult: payload.generationResult,
+                settings: body.settings && typeof body.settings === "object" ? body.settings : {},
+                diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
+                validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
+                requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
+              });
+            } catch (error) {
+              logInfo({
+                event: "library_save_failed",
+                requestId: payload.requestId,
+                errorCode: (error && error.code) || "UNKNOWN_ERROR"
+              });
+            }
+          }
+
           const isInvalidSettings = Array.isArray(payload.errorCodes)
             && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
           sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);

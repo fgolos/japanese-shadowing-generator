@@ -65,6 +65,13 @@
     };
   }
 
+  function resolveResponseKind(normalizedResponse) {
+    const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
+      ? normalizedResponse.responseKind.trim()
+      : "";
+    return kind || "legacy_lesson";
+  }
+
   function buildGenerationRequestPayload(topic, rawSettings, generationFormat) {
     const payload = {
       topic: String(topic || "").trim(),
@@ -137,6 +144,28 @@
 
   function normalizeLibraryLessonResponse(payload) {
     const input = payload && typeof payload === "object" ? payload : {};
+
+    if (
+      input.formatVersion === "episode_v1"
+      && input.episodeType === "podcast_drill"
+      && input.generationResult
+      && input.generationResult.episode
+    ) {
+      const metadataForEpisode = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
+      const episodeRequestId = String(input.requestId || metadataForEpisode.generationRequestId || input.lessonId || "").trim() || null;
+      return {
+        status: "ok",
+        requestId: episodeRequestId,
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        generationResult: input.generationResult,
+        validationMeta: input.validationMeta && typeof input.validationMeta === "object"
+          ? Object.assign({}, input.validationMeta)
+          : {},
+        diagnostics: input.diagnostics && typeof input.diagnostics === "object" ? input.diagnostics : {}
+      };
+    }
+
     const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
     const sync = input.sync && typeof input.sync === "object" ? input.sync : { instances: [] };
     const diagnostics = input.diagnostics && typeof input.diagnostics === "object" ? input.diagnostics : {};
@@ -187,6 +216,7 @@
     SUPPORTED_GENERATION_SETTINGS,
     normalizeGenerationSettings,
     buildGenerationRequestPayload,
+    resolveResponseKind,
     resolveDownloadState,
     buildBase64AudioDataUrl,
     buildScriptDataUrl,
@@ -524,7 +554,13 @@
 
       const meta = document.createElement("div");
       meta.className = "library-item-meta";
-      meta.textContent = "Topic: " + String(lesson.topic || "(none)") + " | Saved: " + formatLibrarySavedAt(lesson.savedAt);
+      const formatVersion = String(lesson.formatVersion || "").trim().toLowerCase();
+      const episodeType = String(lesson.episodeType || "").trim().toLowerCase();
+      const isEpisodePreview = formatVersion === "episode_v1" && episodeType === "podcast_drill";
+      const lessonKindLabel = isEpisodePreview ? "Podcast drill preview" : "Generated lesson";
+      meta.textContent = "Type: " + lessonKindLabel
+        + " | Topic: " + String(lesson.topic || "(none)")
+        + " | Saved: " + formatLibrarySavedAt(lesson.savedAt);
 
       info.appendChild(title);
       info.appendChild(meta);
@@ -626,6 +662,7 @@
       }
 
       resetLoadedLessonState();
+      state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
       state.sync = normalizedResponse.sync;
       state.syncInstances = buildSyncInstancesForCurrentLesson();
@@ -650,6 +687,17 @@
       renderDeveloperReviewPanel(normalizedResponse);
       renderTranscript();
       applyDownloadState();
+
+      if (state.responseKind === "episode_preview") {
+        state.audioMeta = null;
+        state.scriptMeta = null;
+        applyDownloadState();
+        dom.playerWrap.hidden = true;
+        dom.audioNotice.hidden = false;
+        dom.audioNotice.textContent = "Episode preview mode: transcript only. Audio, sync, and downloads are not attached in this phase.";
+        setLibraryStatus("Loaded episode preview: " + state.lesson.title);
+        return;
+      }
 
       if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
         dom.playerWrap.hidden = true;
@@ -1268,7 +1316,7 @@
         return;
       }
 
-      state.responseKind = normalizedResponse.responseKind || "legacy_lesson";
+      state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
       state.sync = normalizedResponse.sync;
       state.syncInstances = buildSyncInstancesForCurrentLesson();
@@ -1297,6 +1345,7 @@
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
         dom.audioNotice.textContent = "Episode preview mode: transcript only. Audio, sync, and downloads are not attached in this phase.";
+        refreshLibraryLessons().catch(() => null);
         return;
       }
 

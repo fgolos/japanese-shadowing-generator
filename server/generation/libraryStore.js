@@ -18,6 +18,15 @@ const LIBRARY_ERROR_CODES = {
   PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED"
 };
 
+const STORAGE_KINDS = {
+  LEGACY: "legacy_lesson_package",
+  EPISODE_PREVIEW: "episode_scaffold_preview"
+};
+
+const LEGACY_FORMAT_VERSION = "shadowing_v1";
+const EPISODE_FORMAT_VERSION = "episode_v1";
+const EPISODE_TYPE_PODCAST_DRILL = "podcast_drill";
+
 function createError(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -74,7 +83,18 @@ function sanitizeDiagnostics(diagnostics) {
   return sanitized;
 }
 
-function validatePackageInput(input) {
+function normalizeStorageKind(input) {
+  const value = String(input && input.storageKind || "").trim();
+  if (!value) {
+    return STORAGE_KINDS.LEGACY;
+  }
+  if (value === STORAGE_KINDS.LEGACY || value === STORAGE_KINDS.EPISODE_PREVIEW) {
+    return value;
+  }
+  throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input storageKind is not supported.");
+}
+
+function validateLegacyPackageInput(input) {
   if (!input || typeof input !== "object") {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must be an object.");
   }
@@ -112,6 +132,121 @@ function validatePackageInput(input) {
   if (typeof requestId !== "string" || !requestId.trim()) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a non-empty requestId.");
   }
+}
+
+function validateEpisodePreviewPackageInput(input) {
+  if (!input || typeof input !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must be an object.");
+  }
+
+  const {
+    formatVersion,
+    episodeType,
+    generationResult,
+    settings,
+    diagnostics,
+    validationMeta,
+    requestId
+  } = input;
+
+  if (formatVersion !== EPISODE_FORMAT_VERSION) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview input must include formatVersion=episode_v1.");
+  }
+
+  if (episodeType !== EPISODE_TYPE_PODCAST_DRILL) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview input must include episodeType=podcast_drill.");
+  }
+
+  if (!generationResult || typeof generationResult !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview input must include generationResult object.");
+  }
+
+  if (!generationResult.episode || typeof generationResult.episode !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult must include episode object.");
+  }
+
+  if (!Array.isArray(generationResult.episode.sections)) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.sections must be an array.");
+  }
+
+  if (!settings || typeof settings !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a settings object.");
+  }
+
+  if (!diagnostics || typeof diagnostics !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a diagnostics object.");
+  }
+
+  if (!validationMeta || typeof validationMeta !== "object") {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a validationMeta object.");
+  }
+
+  if (typeof requestId !== "string" || !requestId.trim()) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a non-empty requestId.");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "audioBuffer") && Buffer.isBuffer(input.audioBuffer) && input.audioBuffer.length > 0) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview package must not include audioBuffer.");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "sync") && input.sync) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview package must not include sync.");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "scriptText") && String(input.scriptText || "").trim()) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview package must not include scriptText.");
+  }
+}
+
+function validatePackageInput(input) {
+  const storageKind = normalizeStorageKind(input);
+  if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+    validateEpisodePreviewPackageInput(input);
+  } else {
+    validateLegacyPackageInput(input);
+  }
+  return storageKind;
+}
+
+function buildIndexEntryForLegacyPackage(values) {
+  const { lessonId, requestId, lesson, validationMeta, nowIso } = values;
+  return {
+    lessonId,
+    generationRequestId: requestId,
+    formatVersion: LEGACY_FORMAT_VERSION,
+    episodeType: null,
+    storageKind: STORAGE_KINDS.LEGACY,
+    topic: lesson.topic || "",
+    title: lesson.title || "",
+    createdAt: nowIso,
+    savedAt: nowIso,
+    estimatedDurationSec: validationMeta && validationMeta.calculatedEstimatedDurationSec,
+    actualAudioDurationSec: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualAudioDurationSec,
+    actualBand: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand,
+    deletedAt: null
+  };
+}
+
+function buildIndexEntryForEpisodePreviewPackage(values) {
+  const { lessonId, requestId, generationResult, nowIso } = values;
+  const episode = generationResult && generationResult.episode && typeof generationResult.episode === "object"
+    ? generationResult.episode
+    : {};
+  return {
+    lessonId,
+    generationRequestId: requestId,
+    formatVersion: EPISODE_FORMAT_VERSION,
+    episodeType: EPISODE_TYPE_PODCAST_DRILL,
+    storageKind: STORAGE_KINDS.EPISODE_PREVIEW,
+    topic: typeof episode.topic === "string" ? episode.topic : "",
+    title: typeof episode.title === "string" ? episode.title : "",
+    createdAt: nowIso,
+    savedAt: nowIso,
+    estimatedDurationSec: null,
+    actualAudioDurationSec: null,
+    actualBand: null,
+    deletedAt: null
+  };
 }
 
 function createLibraryStore(options) {
@@ -184,9 +319,19 @@ function createLibraryStore(options) {
   }
 
   async function saveLessonPackage(input) {
-    validatePackageInput(input);
+    const storageKind = validatePackageInput(input);
 
-    const { lesson, sync, scriptText, audioBuffer, settings, diagnostics, validationMeta, requestId } = input;
+    const {
+      lesson,
+      sync,
+      scriptText,
+      audioBuffer,
+      generationResult,
+      settings,
+      diagnostics,
+      validationMeta,
+      requestId
+    } = input;
     
     // Generate and validate lessonId
     const lessonId = generateId();
@@ -225,11 +370,12 @@ function createLibraryStore(options) {
       }
 
       // Prepare files to write (do not write to input objects)
-      const lessonJson = Object.assign({}, lesson);
-      const syncJson = Object.assign({}, sync);
       const metadataJson = {
         lessonId: validatedId,
         generationRequestId: requestId,
+        storageKind,
+        formatVersion: storageKind === STORAGE_KINDS.EPISODE_PREVIEW ? EPISODE_FORMAT_VERSION : LEGACY_FORMAT_VERSION,
+        episodeType: storageKind === STORAGE_KINDS.EPISODE_PREVIEW ? EPISODE_TYPE_PODCAST_DRILL : null,
         savedAt: now_iso,
         savedByVersion: "1.0.0"
       };
@@ -238,11 +384,19 @@ function createLibraryStore(options) {
       const diagnosticsJson = sanitizeDiagnostics(diagnostics);
       const validationMetaJson = Object.assign({}, validationMeta);
 
-      // Write all files to temp directory
-      await fsp.writeFile(path.join(tempDir, "lesson.json"), JSON.stringify(lessonJson, null, 2), "utf8");
-      await fsp.writeFile(path.join(tempDir, "sync.json"), JSON.stringify(syncJson, null, 2), "utf8");
-      await fsp.writeFile(path.join(tempDir, "script.txt"), scriptText, "utf8");
-      await fsp.writeFile(path.join(tempDir, "audio.mp3"), audioBuffer);
+      // Write storage-kind-specific payload files to temp directory.
+      if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+        const generationResultJson = Object.assign({}, generationResult);
+        await fsp.writeFile(path.join(tempDir, "generation-result.json"), JSON.stringify(generationResultJson, null, 2), "utf8");
+      } else {
+        const lessonJson = Object.assign({}, lesson);
+        const syncJson = Object.assign({}, sync);
+        await fsp.writeFile(path.join(tempDir, "lesson.json"), JSON.stringify(lessonJson, null, 2), "utf8");
+        await fsp.writeFile(path.join(tempDir, "sync.json"), JSON.stringify(syncJson, null, 2), "utf8");
+        await fsp.writeFile(path.join(tempDir, "script.txt"), scriptText, "utf8");
+        await fsp.writeFile(path.join(tempDir, "audio.mp3"), audioBuffer);
+      }
+
       await fsp.writeFile(path.join(tempDir, "metadata.json"), JSON.stringify(metadataJson, null, 2), "utf8");
       await fsp.writeFile(path.join(tempDir, "settings.json"), JSON.stringify(settingsJson, null, 2), "utf8");
       await fsp.writeFile(path.join(tempDir, "diagnostics.json"), JSON.stringify(diagnosticsJson, null, 2), "utf8");
@@ -258,18 +412,20 @@ function createLibraryStore(options) {
 
       // Update index only after folder is successfully in place
       const index = await readIndex();
-      const lessonIndexEntry = {
-        lessonId: validatedId,
-        generationRequestId: requestId,
-        topic: lesson.topic || "",
-        title: lesson.title || "",
-        createdAt: now_iso,
-        savedAt: now_iso,
-        estimatedDurationSec: validationMeta && validationMeta.calculatedEstimatedDurationSec,
-        actualAudioDurationSec: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualAudioDurationSec,
-        actualBand: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand,
-        deletedAt: null
-      };
+      const lessonIndexEntry = storageKind === STORAGE_KINDS.EPISODE_PREVIEW
+        ? buildIndexEntryForEpisodePreviewPackage({
+            lessonId: validatedId,
+            requestId,
+            generationResult,
+            nowIso: now_iso
+          })
+        : buildIndexEntryForLegacyPackage({
+            lessonId: validatedId,
+            requestId,
+            lesson,
+            validationMeta,
+            nowIso: now_iso
+          });
 
       index.lessons.push(lessonIndexEntry);
       index.lastUpdatedAt = now_iso;
@@ -327,13 +483,36 @@ function createLibraryStore(options) {
         throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
       }
 
-      // Read all files
-      const [lessonContent, syncContent, scriptContent, audioBuffer, metadataContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
+      const metadataContent = await fsp.readFile(path.join(lessonDir, "metadata.json"), "utf8");
+      const metadata = JSON.parse(metadataContent);
+      const storageKind = normalizeStorageKind(metadata);
+
+      if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+        const [generationResultContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
+          fsp.readFile(path.join(lessonDir, "generation-result.json"), "utf8"),
+          fsp.readFile(path.join(lessonDir, "settings.json"), "utf8"),
+          fsp.readFile(path.join(lessonDir, "diagnostics.json"), "utf8"),
+          fsp.readFile(path.join(lessonDir, "validation-meta.json"), "utf8")
+        ]);
+
+        return {
+          lessonId: validatedId,
+          storageKind,
+          formatVersion: EPISODE_FORMAT_VERSION,
+          episodeType: EPISODE_TYPE_PODCAST_DRILL,
+          generationResult: JSON.parse(generationResultContent),
+          metadata,
+          settings: JSON.parse(settingsContent),
+          diagnostics: JSON.parse(diagnosticsContent),
+          validationMeta: JSON.parse(validationMetaContent)
+        };
+      }
+
+      const [lessonContent, syncContent, scriptContent, audioBuffer, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
         fsp.readFile(path.join(lessonDir, "lesson.json"), "utf8"),
         fsp.readFile(path.join(lessonDir, "sync.json"), "utf8"),
         fsp.readFile(path.join(lessonDir, "script.txt"), "utf8"),
         fsp.readFile(path.join(lessonDir, "audio.mp3")),
-        fsp.readFile(path.join(lessonDir, "metadata.json"), "utf8"),
         fsp.readFile(path.join(lessonDir, "settings.json"), "utf8"),
         fsp.readFile(path.join(lessonDir, "diagnostics.json"), "utf8"),
         fsp.readFile(path.join(lessonDir, "validation-meta.json"), "utf8")
@@ -341,14 +520,15 @@ function createLibraryStore(options) {
 
       const lesson = JSON.parse(lessonContent);
       const sync = JSON.parse(syncContent);
-      const metadata = JSON.parse(metadataContent);
       const settings = JSON.parse(settingsContent);
       const diagnostics = JSON.parse(diagnosticsContent);
       const validationMeta = JSON.parse(validationMetaContent);
 
-      // Return a structure suitable for API response layer
       return {
         lessonId: validatedId,
+        storageKind,
+        formatVersion: LEGACY_FORMAT_VERSION,
+        episodeType: null,
         lesson,
         sync,
         scriptText: scriptContent,
@@ -403,7 +583,8 @@ function createLibraryStore(options) {
     listLessons,
     readLesson,
     deleteLesson,
-    LIBRARY_ERROR_CODES
+    LIBRARY_ERROR_CODES,
+    STORAGE_KINDS
   };
 }
 

@@ -67,6 +67,59 @@ function buildTestPackage(overrides) {
   };
 }
 
+function buildEpisodePreviewPackage(overrides) {
+  return {
+    storageKind: "episode_scaffold_preview",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: Travel",
+        topic: "travel",
+        language: "ja",
+        sections: [
+          {
+            id: "sec-1",
+            type: "vocabulary_warmup",
+            steps: [
+              {
+                id: "step-1",
+                role: "speaker_female_ja",
+                text: "旅行",
+                repeatCount: 2,
+                interaction: "repeat"
+              }
+            ]
+          }
+        ]
+      },
+      diagnostics: {
+        playbackStepCount: 1,
+        playbackInstanceCount: 2,
+        uniqueSynthesisRequestCount: 1
+      }
+    },
+    settings: {
+      targetDurationSec: 300,
+      learnerLevel: "genki_16"
+    },
+    diagnostics: {
+      generationMode: "mock"
+    },
+    validationMeta: {
+      requestedTopic: "travel",
+      errorCodes: [],
+      warningCodes: []
+    },
+    requestId: "req-episode-001",
+    ...overrides
+  };
+}
+
 test("library store: first save creates index and lesson folder", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
@@ -553,4 +606,90 @@ test("library store: saved metadata includes requestId for traceability", async 
 
   assert.equal(metadata.generationRequestId, "req-trace-123");
   assert.equal(metadata.lessonId, result.lessonId);
+});
+
+test("library store: episode preview save writes transcript-only package and indexed metadata", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodePreviewPackage();
+  const result = await store.saveLessonPackage(pkg);
+  const lessonDir = path.join(tempDir, result.lessonId);
+
+  assert.ok(fs.existsSync(path.join(lessonDir, "generation-result.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "lesson.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "sync.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "script.txt")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "audio.mp3")));
+
+  const metadata = JSON.parse(fs.readFileSync(path.join(lessonDir, "metadata.json"), "utf8"));
+  assert.equal(metadata.storageKind, "episode_scaffold_preview");
+  assert.equal(metadata.formatVersion, "episode_v1");
+  assert.equal(metadata.episodeType, "podcast_drill");
+
+  const index = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(index.lessons.length, 1);
+  assert.equal(index.lessons[0].storageKind, "episode_scaffold_preview");
+  assert.equal(index.lessons[0].formatVersion, "episode_v1");
+  assert.equal(index.lessons[0].episodeType, "podcast_drill");
+  assert.equal(index.lessons[0].title, "Podcast Drill: Travel");
+  assert.equal(index.lessons[0].topic, "travel");
+});
+
+test("library store: episode preview read returns generationResult without legacy artifact fields", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodePreviewPackage();
+  const result = await store.saveLessonPackage(pkg);
+  const readResult = await store.readLesson(result.lessonId);
+
+  assert.equal(readResult.storageKind, "episode_scaffold_preview");
+  assert.equal(readResult.formatVersion, "episode_v1");
+  assert.equal(readResult.episodeType, "podcast_drill");
+  assert.ok(readResult.generationResult);
+  assert.equal(readResult.generationResult.episode.title, "Podcast Drill: Travel");
+
+  assert.equal(readResult.lesson, undefined);
+  assert.equal(readResult.sync, undefined);
+  assert.equal(readResult.scriptText, undefined);
+  assert.equal(readResult.audioBuffer, undefined);
+  assert.equal(readResult.audioByteLength, undefined);
+});
+
+test("library store: episode preview entries are listable and deletable", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const saved = await store.saveLessonPackage(buildEpisodePreviewPackage());
+  const listBeforeDelete = await store.listLessons();
+  assert.equal(listBeforeDelete.length, 1);
+  assert.equal(listBeforeDelete[0].lessonId, saved.lessonId);
+  assert.equal(listBeforeDelete[0].storageKind, "episode_scaffold_preview");
+
+  await store.deleteLesson(saved.lessonId);
+  const listAfterDelete = await store.listLessons();
+  assert.equal(listAfterDelete.length, 0);
+});
+
+test("library store: malformed episode preview package is rejected", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const badPackages = [
+    buildEpisodePreviewPackage({ generationResult: null }),
+    buildEpisodePreviewPackage({ generationResult: { episode: {} } }),
+    buildEpisodePreviewPackage({ formatVersion: "episode_v2" }),
+    buildEpisodePreviewPackage({ episodeType: "shadowing" }),
+    buildEpisodePreviewPackage({ audioBuffer: Buffer.from([1, 2, 3]) }),
+    buildEpisodePreviewPackage({ scriptText: "should not exist" }),
+    buildEpisodePreviewPackage({ sync: { instances: [] } })
+  ];
+
+  for (const badPackage of badPackages) {
+    await assert.rejects(
+      () => store.saveLessonPackage(badPackage),
+      (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
+    );
+  }
 });

@@ -4,8 +4,10 @@ const assert = require("node:assert/strict");
 const {
   buildBase64AudioDataUrl,
   buildScriptDataUrl,
+  resolveResponseKind,
   normalizeLibraryLessonResponse
 } = require("../scripts/app.js");
+const { normalizeGeneratedResponse, buildTranscriptRenderModel } = require("../scripts/lesson-view-model.js");
 
 test("buildBase64AudioDataUrl returns audio data URL", () => {
   const url = buildBase64AudioDataUrl("AQID", "audio/mpeg");
@@ -16,6 +18,13 @@ test("buildScriptDataUrl returns UTF-8 text data URL", () => {
   const url = buildScriptDataUrl("こんにちは");
   assert.ok(url.startsWith("data:text/plain;charset=utf-8,"));
   assert.ok(url.includes("%E3%81%93%E3%82%93"));
+});
+
+test("resolveResponseKind defaults to legacy and preserves episode preview kind", () => {
+  assert.equal(resolveResponseKind(null), "legacy_lesson");
+  assert.equal(resolveResponseKind({}), "legacy_lesson");
+  assert.equal(resolveResponseKind({ responseKind: "episode_preview" }), "episode_preview");
+  assert.equal(resolveResponseKind({ responseKind: "legacy_lesson" }), "legacy_lesson");
 });
 
 test("normalizeLibraryLessonResponse maps detail payload to generated-response shape", () => {
@@ -66,4 +75,95 @@ test("normalizeLibraryLessonResponse maps detail payload to generated-response s
   assert.equal(normalized.script.contentType, "text/plain; charset=utf-8");
   assert.ok(normalized.script.src.startsWith("data:text/plain;charset=utf-8,"));
   assert.equal(normalized.validationMeta.settings.targetDurationSec, 300);
+});
+
+test("normalizeLibraryLessonResponse preserves episode preview library payload as transcript-only response", () => {
+  const normalized = normalizeLibraryLessonResponse({
+    lessonId: "22222222-2222-2222-2222-222222222222",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: Weekend",
+        topic: "weekend",
+        sections: []
+      }
+    },
+    metadata: {
+      generationRequestId: "req-episode-7"
+    },
+    diagnostics: {
+      generationMode: "mock"
+    },
+    validationMeta: {
+      requestedTopic: "weekend",
+      errorCodes: []
+    }
+  });
+
+  assert.equal(normalized.status, "ok");
+  assert.equal(normalized.requestId, "req-episode-7");
+  assert.equal(normalized.formatVersion, "episode_v1");
+  assert.equal(normalized.episodeType, "podcast_drill");
+  assert.ok(normalized.generationResult);
+  assert.equal(normalized.generationResult.episode.title, "Podcast Drill: Weekend");
+  assert.equal(normalized.audio, undefined);
+  assert.equal(normalized.script, undefined);
+  assert.equal(normalized.sync, undefined);
+});
+
+test("saved episode preview payload loads through normalization into transcript-only render path", () => {
+  const libraryDetailPayload = {
+    lessonId: "33333333-3333-3333-3333-333333333333",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: Restaurant",
+        topic: "restaurant",
+        sections: [
+          {
+            id: "sec-1",
+            type: "vocabulary_warmup",
+            steps: [
+              {
+                id: "st-1",
+                text: "レストラン",
+                role: "speaker_female_ja",
+                interaction: "repeat",
+                repeatCount: 2
+              }
+            ]
+          }
+        ]
+      }
+    },
+    metadata: {
+      generationRequestId: "req-episode-9"
+    }
+  };
+
+  const normalizedLibrary = normalizeLibraryLessonResponse(libraryDetailPayload);
+  const normalizedResponse = normalizeGeneratedResponse(normalizedLibrary);
+  const resolvedResponseKind = resolveResponseKind(normalizedResponse);
+  const transcript = buildTranscriptRenderModel(normalizedResponse.lesson, normalizedResponse.syncInstances);
+
+  assert.equal(resolvedResponseKind, "episode_preview");
+  assert.equal(normalizedResponse.responseKind, "episode_preview");
+  assert.equal(normalizedResponse.isEpisodePreview, true);
+  assert.equal(normalizedResponse.audio, null);
+  assert.equal(normalizedResponse.script, null);
+  assert.equal(normalizedResponse.syncInstances.length, 0);
+  assert.equal(transcript.sections.length, 1);
+  assert.equal(transcript.sections[0].transcriptLines.length, 1);
+  assert.equal(transcript.sections[0].transcriptLines[0].text, "レストラン");
+  assert.equal(transcript.sections[0].transcriptLines[0].repeatMarker, "x2");
 });
