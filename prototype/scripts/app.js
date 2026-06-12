@@ -152,17 +152,39 @@
       && input.generationResult.episode
     ) {
       const metadataForEpisode = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
+      const validationMetaForEpisode = input.validationMeta && typeof input.validationMeta === "object"
+        ? Object.assign({}, input.validationMeta)
+        : {};
+      const explicitEpisodeMode = String(
+        input.episodeGenerationMode
+        || validationMetaForEpisode.episodeGenerationMode
+        || ""
+      ).trim();
+      const normalizedEpisodeMode = explicitEpisodeMode || null;
+      const episodeDiagnostics = input.diagnostics && typeof input.diagnostics === "object"
+        ? Object.assign({}, input.diagnostics)
+        : {};
+
+      if (!episodeDiagnostics.generationMode && normalizedEpisodeMode) {
+        episodeDiagnostics.generationMode = normalizedEpisodeMode;
+      }
+      if (!episodeDiagnostics.speechMode) {
+        episodeDiagnostics.speechMode = "transcript_only";
+      }
+      if (!episodeDiagnostics.provider) {
+        episodeDiagnostics.provider = "transcript_only";
+      }
+
       const episodeRequestId = String(input.requestId || metadataForEpisode.generationRequestId || input.lessonId || "").trim() || null;
       return {
         status: "ok",
         requestId: episodeRequestId,
         formatVersion: "episode_v1",
         episodeType: "podcast_drill",
+        episodeGenerationMode: normalizedEpisodeMode,
         generationResult: input.generationResult,
-        validationMeta: input.validationMeta && typeof input.validationMeta === "object"
-          ? Object.assign({}, input.validationMeta)
-          : {},
-        diagnostics: input.diagnostics && typeof input.diagnostics === "object" ? input.diagnostics : {}
+        validationMeta: validationMetaForEpisode,
+        diagnostics: episodeDiagnostics
       };
     }
 

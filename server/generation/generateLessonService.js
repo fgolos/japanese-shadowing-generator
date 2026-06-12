@@ -4,6 +4,9 @@ const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
 const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
+const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generator");
+const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
+const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { validateSchema } = require("./validators/schemaValidator");
 const { validateStructure } = require("./validators/structureValidator");
 const { validateLanguage } = require("./validators/languageValidator");
@@ -22,6 +25,7 @@ const {
 } = require("./generationSettings");
 
 const EPISODE_SCAFFOLDING_KIND = "episode_v1_scaffolding";
+const EPISODE_PODCAST_DRILL_REAL_KIND = "episode_v1_podcast_drill_real";
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_COMPOSITION_STAGES = [
   "episode_contract",
@@ -35,6 +39,10 @@ function createGenerateLessonService(env, options) {
   const episodeMode = (options && options.episodeMode) || null;
   const episodeComposer = (options && options.episodeComposer) || composeEpisodeScaffolding;
   const podcastDrillEpisodeBuilder = (options && options.podcastDrillEpisodeBuilder) || buildPodcastDrillEpisode;
+  const podcastDrillPass1Generator = (options && options.podcastDrillPass1Generator)
+    || createPodcastDrillPass1Generator(env, { adapter });
+  const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
+    || { assemblePass2Episode };
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
@@ -91,6 +99,72 @@ function createGenerateLessonService(env, options) {
         return buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta);
       } catch (error) {
         return buildEpisodeScaffoldingFailurePayload(baseMeta, error);
+      }
+    }
+
+    if (episodeMode === "podcast_drill_real") {
+      const pass1Result = await podcastDrillPass1Generator.generatePass1({
+        topic: requestedTopic,
+        grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
+        learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
+        bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : []
+      });
+
+      if (!pass1Result.ok) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          pass1Result.errorCode || ERROR_CODES.PROVIDER_ERROR,
+          "pass1_generation",
+          pass1Result.diagnostics || []
+        );
+      }
+
+      const pass2Result = podcastDrillPass2Assembler.assemblePass2Episode(pass1Result.pass1Result);
+      if (!pass2Result.ok) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          pass2Result.errorCode || "PODCAST_DRILL_PASS2_ASSEMBLY_FAILED",
+          "pass2_assembly",
+          pass2Result.diagnostics || [],
+          pass1Result.pass1Result.warnings || [],
+          pass1Result.pass1Result.diagnostics || []
+        );
+      }
+
+      const contractValidation = validateEpisodeV1(pass2Result.episode);
+      if (!contractValidation.valid) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          "EPISODE_CONTRACT_INVALID",
+          "episode_contract",
+          contractValidation.diagnostics || [],
+          pass1Result.pass1Result.warnings || [],
+          pass1Result.pass1Result.diagnostics || []
+        );
+      }
+
+      try {
+        const scaffoldingResult = episodeComposer(
+          pass2Result.episode,
+          resolveEpisodeSynthesisOptions(options)
+        );
+        return buildEpisodePodcastDrillRealSuccessPayload(
+          scaffoldingResult,
+          baseMeta,
+          {
+            pass1Diagnostics: pass1Result.pass1Result.diagnostics || [],
+            pass1Warnings: pass1Result.pass1Result.warnings || []
+          }
+        );
+      } catch (error) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          (error && error.code) || ERROR_CODES.PROVIDER_ERROR,
+          (error && error.stage) || "episode_scaffolding",
+          [String((error && error.message) || "Episode scaffolding failed")],
+          pass1Result.pass1Result.warnings || [],
+          pass1Result.pass1Result.diagnostics || []
+        );
       }
     }
 
@@ -392,6 +466,96 @@ function createGenerateLessonService(env, options) {
     };
   }
 
+  function buildEpisodePodcastDrillRealSuccessPayload(scaffoldingResult, baseMeta, details) {
+    const payloadDetails = details || {};
+    const playbackSteps = Array.isArray(scaffoldingResult.playbackSteps)
+      ? scaffoldingResult.playbackSteps
+      : [];
+    const playbackInstances = Array.isArray(scaffoldingResult.playbackInstances)
+      ? scaffoldingResult.playbackInstances
+      : [];
+    const synthesisRequests = Array.isArray(scaffoldingResult.synthesisPlan && scaffoldingResult.synthesisPlan.synthesisRequests)
+      ? scaffoldingResult.synthesisPlan.synthesisRequests
+      : [];
+    const episodeWarnings = Array.isArray(scaffoldingResult.episode && scaffoldingResult.episode.generationWarnings)
+      ? scaffoldingResult.episode.generationWarnings
+      : [];
+
+    return {
+      status: "ok",
+      requestId: baseMeta.requestId,
+      validationMeta: {
+        requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
+        promptTopicLine: baseMeta.promptTopicLine,
+        generationPath: "episode_podcast_drill_real",
+        episodeGenerationMode: "real",
+        repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
+        repairApplied: false,
+        errorCodes: [],
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+      },
+      generationResult: {
+        kind: EPISODE_PODCAST_DRILL_REAL_KIND,
+        formatVersion: EPISODE_FORMAT_VERSION,
+        episode: scaffoldingResult.episode,
+        playbackSteps,
+        playbackInstances,
+        synthesisPlan: scaffoldingResult.synthesisPlan,
+        diagnostics: {
+          playbackStepCount: playbackSteps.length,
+          playbackInstanceCount: playbackInstances.length,
+          uniqueSynthesisRequestCount: synthesisRequests.length,
+          compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+        }
+      },
+      userMessage: "Podcast drill transcript generated successfully."
+    };
+  }
+
+  function buildEpisodePodcastDrillRealFailurePayload(baseMeta, errorCode, stage, diagnostics, warningCodes, pass1Diagnostics) {
+    const code = errorCode || ERROR_CODES.PROVIDER_ERROR;
+    const stageName = stage || "episode_podcast_drill_real";
+    const stageDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
+    return {
+      status: "error",
+      requestId: baseMeta.requestId,
+      retryable: isRetryableEpisodeRealError(code),
+      errorCodes: [code],
+      userMessage: "Podcast drill transcript generation failed.",
+      validationMeta: {
+        requestedTopic: baseMeta.requestedTopic,
+        settings: baseMeta.normalizedSettings,
+        promptTopicLine: baseMeta.promptTopicLine,
+        generationPath: "episode_podcast_drill_real",
+        episodeGenerationMode: "real",
+        repairApplied: false,
+        errorCodes: [code],
+        warningCodes: Array.isArray(warningCodes) ? warningCodes : [],
+        diagnostics: stageDiagnostics,
+        podcastDrillRealError: {
+          stage: stageName,
+          causeCode: code
+        }
+      },
+      generationResult: {
+        kind: EPISODE_PODCAST_DRILL_REAL_KIND,
+        formatVersion: EPISODE_FORMAT_VERSION,
+        episode: null,
+        playbackSteps: [],
+        playbackInstances: [],
+        synthesisPlan: null,
+        diagnostics: {
+          stage: stageName,
+          errorCode: code,
+          details: stageDiagnostics,
+          pass1Diagnostics: Array.isArray(pass1Diagnostics) ? pass1Diagnostics : []
+        }
+      }
+    };
+  }
+
   function applySafeDiagnostics(baseMeta, diagnostics) {
     for (const item of diagnostics || []) {
       const text = String(item || "");
@@ -435,6 +599,18 @@ function createGenerateLessonService(env, options) {
     validateRawOutput,
     adapter
   };
+}
+
+function normalizeOptionalText(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function isRetryableEpisodeRealError(code) {
+  return code === ERROR_CODES.PROVIDER_ERROR || code === ERROR_CODES.TIMEOUT;
 }
 
 function resolveEpisodeSynthesisOptions(options) {

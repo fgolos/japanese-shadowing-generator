@@ -30,7 +30,6 @@ const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
 const EPISODE_PREVIEW_TYPE = "podcast_drill";
 const EPISODE_GENERATION_MODE_DETERMINISTIC = "deterministic";
 const EPISODE_GENERATION_MODE_REAL = "real";
-const EPISODE_GENERATION_MODE_NOT_IMPLEMENTED_CODE = "EPISODE_GENERATION_MODE_NOT_IMPLEMENTED";
 const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   defaults: {
     locale: "ja-JP",
@@ -67,6 +66,13 @@ function createAppServer(options) {
     process.env,
     {
       episodeMode: "scaffolding",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
+    }
+  );
+  const episodePreviewRealService = (options && options.serviceEpisodePreviewReal) || createGenerateLessonService(
+    process.env,
+    {
+      episodeMode: "podcast_drill_real",
       episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
     }
   );
@@ -257,21 +263,12 @@ function createAppServer(options) {
           return;
         }
 
-        if (mode.type === "episode_preview_real_not_implemented") {
-          sendJson(res, 501, {
-            status: "error",
-            retryable: false,
-            errorCodes: [EPISODE_GENERATION_MODE_NOT_IMPLEMENTED_CODE],
-            userMessage: "Episode generation mode 'real' is not implemented yet.",
-            formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
-            episodeType: EPISODE_PREVIEW_TYPE,
-            episodeGenerationMode: EPISODE_GENERATION_MODE_REAL
-          });
-          return;
-        }
-
         if (mode.type === "episode_preview") {
-          const episodeResult = await episodePreviewService.generateLesson({
+          const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
+            ? episodePreviewRealService
+            : episodePreviewService;
+
+          const episodeResult = await selectedEpisodeService.generateLesson({
             topic,
             settings: body.settings,
             formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
@@ -286,7 +283,10 @@ function createAppServer(options) {
             episodeGenerationMode: mode.episodeGenerationMode
           });
 
-          if (payload.status === "ok") {
+          const shouldSaveEpisodePreview = payload.status === "ok"
+            && mode.episodeGenerationMode === EPISODE_GENERATION_MODE_DETERMINISTIC;
+
+          if (shouldSaveEpisodePreview) {
             try {
               await libraryStore.saveLessonPackage({
                 storageKind: "episode_scaffold_preview",
@@ -577,18 +577,10 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
       };
     }
 
-    if (normalizedEpisodeGenerationMode.value === EPISODE_GENERATION_MODE_REAL) {
-      return {
-        valid: true,
-        type: "episode_preview_real_not_implemented",
-        episodeGenerationMode: EPISODE_GENERATION_MODE_REAL
-      };
-    }
-
     return {
       valid: true,
       type: "episode_preview",
-      episodeGenerationMode: EPISODE_GENERATION_MODE_DETERMINISTIC
+      episodeGenerationMode: normalizedEpisodeGenerationMode.value
     };
   }
 

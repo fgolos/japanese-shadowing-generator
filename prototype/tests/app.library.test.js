@@ -96,6 +96,7 @@ test("normalizeLibraryLessonResponse preserves episode preview library payload a
     metadata: {
       generationRequestId: "req-episode-7"
     },
+    episodeGenerationMode: "deterministic",
     diagnostics: {
       generationMode: "mock"
     },
@@ -109,8 +110,12 @@ test("normalizeLibraryLessonResponse preserves episode preview library payload a
   assert.equal(normalized.requestId, "req-episode-7");
   assert.equal(normalized.formatVersion, "episode_v1");
   assert.equal(normalized.episodeType, "podcast_drill");
+  assert.equal(normalized.episodeGenerationMode, "deterministic");
   assert.ok(normalized.generationResult);
   assert.equal(normalized.generationResult.episode.title, "Podcast Drill: Weekend");
+  assert.equal(normalized.diagnostics.generationMode, "mock");
+  assert.equal(normalized.diagnostics.speechMode, "transcript_only");
+  assert.equal(normalized.diagnostics.provider, "transcript_only");
   assert.equal(normalized.audio, undefined);
   assert.equal(normalized.script, undefined);
   assert.equal(normalized.sync, undefined);

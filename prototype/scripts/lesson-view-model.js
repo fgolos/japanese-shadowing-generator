@@ -224,6 +224,7 @@
         lesson,
         validationMeta: input.validationMeta || null,
         requestId: input.requestId || null,
+        episodeGenerationMode: normalizeNonEmptyString(input.episodeGenerationMode),
         diagnostics: input.diagnostics || (generationResult && generationResult.diagnostics) || null,
         audio: null,
         script: null,
@@ -258,6 +259,7 @@
       lesson: input.lesson || null,
       validationMeta: input.validationMeta || null,
       requestId: input.requestId || null,
+      episodeGenerationMode: normalizeNonEmptyString(input.episodeGenerationMode),
       diagnostics: input.diagnostics || null,
       audio,
       script: input.script || null,
@@ -388,11 +390,18 @@
 
   function buildDeveloperReviewModel(normalizedResponse) {
     const response = normalizedResponse && typeof normalizedResponse === "object" ? normalizedResponse : {};
+    const isEpisodePreview = response.responseKind === "episode_preview" || response.isEpisodePreview === true;
     const validationMeta = response.validationMeta && typeof response.validationMeta === "object"
       ? response.validationMeta
       : {};
     const diagnostics = response.diagnostics && typeof response.diagnostics === "object"
       ? response.diagnostics
+      : {};
+    const generationResult = response.generationResult && typeof response.generationResult === "object"
+      ? response.generationResult
+      : {};
+    const generationResultEpisode = generationResult.episode && typeof generationResult.episode === "object"
+      ? generationResult.episode
       : {};
     const durationReview = validationMeta.durationReview && typeof validationMeta.durationReview === "object"
       ? validationMeta.durationReview
@@ -406,25 +415,57 @@
     const audioDurationMs = normalizeFiniteNumber(audio.durationMs);
     const diagnosticsSyncDurationMs = normalizeFiniteNumber(diagnostics.syncDurationMs);
     const syncDurationMs = normalizeFiniteNumber(sync.durationMs);
+    const generationMode = normalizeNonEmptyString(diagnostics.generationMode)
+      || normalizeNonEmptyString(response.episodeGenerationMode)
+      || normalizeNonEmptyString(validationMeta.episodeGenerationMode)
+      || (isEpisodePreview ? "episode_preview" : null);
+    const speechMode = normalizeNonEmptyString(diagnostics.speechMode)
+      || (isEpisodePreview ? "transcript_only" : null);
+    const speechProvider = normalizeNonEmptyString(diagnostics.provider)
+      || (isEpisodePreview ? "transcript_only" : null);
+    const requestedTopic = normalizeNonEmptyString(validationMeta.requestedTopic)
+      || normalizeNonEmptyString(response.lesson && response.lesson.topic);
+    const settings = validationMeta.settings && typeof validationMeta.settings === "object"
+      ? validationMeta.settings
+      : null;
+    const settingsTargetDurationSec = normalizeFiniteNumber(settings && settings.targetDurationSec);
+    const durationReviewTargetSec = normalizeFiniteNumber(durationReview.targetDurationSec);
+    const resolvedDurationTargetSec = durationReviewTargetSec !== null
+      ? durationReviewTargetSec
+      : settingsTargetDurationSec;
+    const resolvedDurationMinSec = normalizeFiniteNumber(durationReview.targetMinSec) !== null
+      ? normalizeFiniteNumber(durationReview.targetMinSec)
+      : Number.isFinite(resolvedDurationTargetSec)
+        ? Math.round(resolvedDurationTargetSec * 0.9)
+        : null;
+    const resolvedDurationMaxSec = normalizeFiniteNumber(durationReview.targetMaxSec) !== null
+      ? normalizeFiniteNumber(durationReview.targetMaxSec)
+      : Number.isFinite(resolvedDurationTargetSec)
+        ? Math.round(resolvedDurationTargetSec * 1.1)
+        : null;
+    const warningCodes = normalizeStringArray(validationMeta.warningCodes).length > 0
+      ? normalizeStringArray(validationMeta.warningCodes)
+      : normalizeStringArray(generationResultEpisode.generationWarnings);
 
     return {
       requestId: normalizeNonEmptyString(response.requestId),
-      generationMode: normalizeNonEmptyString(diagnostics.generationMode),
-      speechMode: normalizeNonEmptyString(diagnostics.speechMode),
-      speechProvider: normalizeNonEmptyString(diagnostics.provider),
-      requestedTopic: normalizeNonEmptyString(validationMeta.requestedTopic),
-      settings: validationMeta.settings && typeof validationMeta.settings === "object" ? validationMeta.settings : null,
+      generationMode,
+      speechMode,
+      speechProvider,
+      requestedTopic,
+      settings,
       repairApplied: typeof validationMeta.repairApplied === "boolean" ? validationMeta.repairApplied : null,
-      calculatedEstimatedDurationSec: normalizeFiniteNumber(validationMeta.calculatedEstimatedDurationSec),
+      calculatedEstimatedDurationSec: normalizeFiniteNumber(validationMeta.calculatedEstimatedDurationSec)
+        || normalizeFiniteNumber(durationReview.estimatedDurationSec),
       durationBand: normalizeNonEmptyString(validationMeta.durationBand),
-      warningCodes: normalizeStringArray(validationMeta.warningCodes),
+      warningCodes,
       errorCodes: normalizeStringArray(validationMeta.errorCodes),
       experimentalDiagnosticsSummary: summarizeExperimentalDiagnostics(validationMeta.experimentalDiagnostics),
       naturalnessReviewSummary: summarizeNaturalnessReview(validationMeta.naturalnessReview),
       durationReview: {
-        targetDurationSec: normalizeFiniteNumber(durationReview.targetDurationSec),
-        targetMinSec: normalizeFiniteNumber(durationReview.targetMinSec),
-        targetMaxSec: normalizeFiniteNumber(durationReview.targetMaxSec),
+        targetDurationSec: resolvedDurationTargetSec,
+        targetMinSec: resolvedDurationMinSec,
+        targetMaxSec: resolvedDurationMaxSec,
         estimatedDurationSec: normalizeFiniteNumber(durationReview.estimatedDurationSec),
         actualAudioDurationSec: normalizeFiniteNumber(durationReview.actualAudioDurationSec),
         syncDurationSec: normalizeFiniteNumber(durationReview.syncDurationSec),

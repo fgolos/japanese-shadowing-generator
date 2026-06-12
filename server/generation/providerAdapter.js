@@ -78,12 +78,50 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function generatePass1(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const pass1Input = source.input && typeof source.input === "object" ? source.input : {};
+    const requestedTopic = getRequestedTopic(pass1Input);
+
+    if (mode === "mock") {
+      return {
+        rawOutput: buildMockPass1Output(requestedTopic),
+        diagnostics: [`PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`, "MOCK_PASS1_GENERATION"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: [`PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`],
+      promptKind: "pass1_generation",
+      requestedTopic
+    });
+  }
+
   return {
     generateStructuredLesson,
     repairStructuredLesson,
+    generatePass1,
     stripMarkdownFence,
     mode
   };
+}
+
+function buildMockPass1Output(topic) {
+  const normalizedTopic = String(topic || "").trim() || "general";
+  return JSON.stringify({
+    dialogueLines: [
+      `今日は${normalizedTopic}について話します。`,
+      "朝は八時に起きます。",
+      "午後は友達と話します。"
+    ],
+    anchorVocabulary: ["今日", "朝", "午後"],
+    anchorGrammar: ["～ます", "～に"],
+    diagnostics: ["mock_pass1_output"],
+    warnings: []
+  });
 }
 
 function runMockScenario(topic) {

@@ -502,3 +502,34 @@ test("episode preview normalized state is transcript-only without legacy audio/s
   assert.equal(normalized.hasRequiredAudioAndSync, false);
   assert.equal(normalized.expectsLegacyAudioSync, false);
 });
+
+test("buildDeveloperReviewModel fills episode preview mode metadata and duration target from settings", () => {
+  const normalized = normalizeGeneratedResponse({
+    ...buildEpisodePreviewPayload(),
+    episodeGenerationMode: "real",
+    validationMeta: {
+      requestedTopic: "ordering food at a cafe",
+      settings: {
+        targetDurationSec: 300,
+        learnerLevel: "genki_16",
+        lessonFocus: "balanced",
+        repetitionIntensity: "standard",
+        pauseStyle: "standard"
+      },
+      warningCodes: [],
+      errorCodes: []
+    }
+  });
+
+  const review = buildDeveloperReviewModel(normalized);
+
+  assert.equal(review.generationMode, "real");
+  assert.equal(review.speechMode, "transcript_only");
+  assert.equal(review.speechProvider, "transcript_only");
+  assert.equal(review.requestedTopic, "ordering food at a cafe");
+  assert.equal(review.durationReview.targetDurationSec, 300);
+  assert.equal(review.durationReview.targetMinSec, 270);
+  assert.equal(review.durationReview.targetMaxSec, 330);
+  assert.equal(review.artifacts.audioSrc, null);
+  assert.equal(review.artifacts.scriptSrc, null);
+});

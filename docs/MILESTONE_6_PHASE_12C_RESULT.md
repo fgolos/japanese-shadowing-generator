@@ -1,49 +1,83 @@
-# Milestone 6 Phase 12C Result
+# Milestone 6 Phase 12C Result: Real Podcast-Drill Transcript Generation Slice
 
-## Scope
-Pass 2 podcast-drill assembler hardening for internal generation flow.
+Date: 2026-06-12
 
-## Pass 2 assembler purpose
-- Consume Pass 1 structured output.
-- Assemble a valid `episode_v1` object with `episodeType: podcast_drill`.
-- Keep Pass 2 internal-only (no public API integration in this phase).
+## Scope Completed
 
-## Expected Pass 1 input
-- `topic`: non-empty string.
-- `dialogueLines`: array of 1 to 50 non-blank strings.
-- `anchorVocabulary`: array of 1 to 50 non-blank strings.
-- `anchorGrammar`: array of 1 to 50 non-blank strings.
-- Optional: `grammarFocus`, `learnerBoundary`, `diagnostics`, `warnings`.
+Delivered a complete opt-in vertical transcript-generation path for `episode_v1` `podcast_drill` requests.
 
-## Generated episode structure
-Pass 2 generates exactly five sections in order:
-1. `vocabulary_warmup`
-2. `grammar_sandwich`
-3. `flowing_dialogue`
-4. `active_challenge`
-5. `outro_challenge`
+Implemented path now supports:
 
-## Role-language boundary
-- `narrator_en` may include English instructional text and grammar labels.
-- `speaker_male_ja` and `speaker_female_ja` steps must contain learner-facing Japanese target content.
-- In `grammar_sandwich`, Japanese speaker examples are sourced from Pass 1 dialogue lines, not raw grammar gloss labels.
+1. API opt-in mode selection through `episodeGenerationMode` for episode requests.
+2. Real podcast-drill transcript generation flow:
+	- Pass 1 generation using existing `podcastDrillPass1Generator`.
+	- Pass 2 assembly using existing `podcastDrillPass2Assembler`.
+	- Episode composition into shared playback/synthesis scaffolding output.
+3. Contract validation and clear failure semantics when Pass 1 or Pass 2 fail.
+4. Transcript-only episode response envelope suitable for preview/review.
 
-## Validation behavior
-- Input normalization is strict: non-string, blank, missing, or oversized required arrays fail fast.
-- Errors return `PODCAST_DRILL_PASS2_INPUT_INVALID`.
-- Assembled episode is validated with `validateEpisodeV1` before success output.
+Legacy lesson generation behavior remains unchanged.
 
-## Boundary in this phase
-- Transcript-only assembly output.
-- No audio generation.
-- No artifact route integration.
-- No frontend integration.
-- No Azure provider behavior changes.
+## Request/Mode Behavior
 
-## Current limitations
-- Grammar pedagogy is template-based and deterministic.
-- Japanese quality relies on Pass 1 dialogue quality.
-- No adaptive difficulty logic in Pass 2 yet.
+`POST /api/generate-lesson` now behaves as follows:
 
-## Next likely phase
-- Improve pedagogical variation inside section templates while preserving episode contract validity and role-language boundaries.
+1. Legacy request (no `formatVersion`/`episodeType`) routes to legacy generation and audio packaging as before.
+2. Episode request (`formatVersion: "episode_v1"`, `episodeType: "podcast_drill"`) with:
+	- `episodeGenerationMode: "deterministic"` or omitted: deterministic preview path.
+	- `episodeGenerationMode: "real"`: real transcript-generation path (Pass 1 + Pass 2).
+
+Library persistence boundary in this slice:
+
+1. Deterministic episode preview persistence behavior remains unchanged.
+2. Real podcast-drill transcript generation returns the response payload but is not auto-saved to the library in Phase 12.
+
+No silent fallback from real mode to deterministic mode is performed.
+
+## Real Mode Response Shape
+
+Successful real podcast-drill response includes:
+
+1. `formatVersion`, `episodeType`, `episodeGenerationMode`.
+2. `generationResult` with:
+	- `kind: "episode_v1_podcast_drill_real"`
+	- `episode` object (`episode_v1`, `podcast_drill`, five sections)
+	- `playbackSteps`, `playbackInstances`, `synthesisPlan`
+	- diagnostics counts and composition stage details
+3. `validationMeta` with generation path, warning codes, and mode metadata.
+
+Error responses include clear stage/error context for:
+
+1. Pass 1 generation failure.
+2. Pass 2 assembly/validation failure.
+3. Episode scaffolding/contract composition failure.
+
+## Validation and Diagnostics
+
+Real mode enforces:
+
+1. Pass 1 structured output validity.
+2. Pass 2 assembled episode validity.
+3. `episode_v1` contract validation before composing final scaffolding payload.
+
+Warnings from Pass 1 are carried into `validationMeta.warningCodes` where applicable.
+
+## Tests Added/Updated
+
+Updated API tests now cover:
+
+1. Real mode success (transcript-only, no legacy media fields).
+2. Pass 1 failure path.
+3. Pass 2 validation/assembly failure path.
+4. Existing deterministic episode mode behavior remains valid.
+5. Invalid episode mode combinations still return clear `UNSUPPORTED_GENERATION_MODE` errors.
+
+## Explicitly Deferred (Not Implemented in This Slice)
+
+1. Audio generation for `episode_v1` podcast drills.
+2. MP3/script/sync artifact generation for podcast-drill real mode.
+3. Frontend redesign.
+4. Persistence redesign, database work, accounts/auth.
+5. Saved lesson library persistence for real podcast-drill generation.
+6. Streaming/background generation and deployment concerns.
+7. Phase 13 features.

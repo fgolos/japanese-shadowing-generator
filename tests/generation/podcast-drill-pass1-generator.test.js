@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createPodcastDrillPass1Generator } = require("../../server/generation/podcastDrillPass1Generator");
+const { createProviderAdapter } = require("../../server/generation/providerAdapter");
 
 test("Pass 1 generator normalizes and validates input", async () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
@@ -425,4 +426,69 @@ test("Pass 1 generator does not call Azure or audio packaging", async () => {
   assert.equal(result.ok, true);
   assert.equal(azureCallCount, 0);
   assert.equal(audioCallCount, 0);
+});
+
+test("Pass 1 generator with default real-mode provider adapter uses generatePass1 path", async () => {
+  const originalFetch = global.fetch;
+  let fetchCalls = 0;
+
+  global.fetch = async (url, options) => {
+    fetchCalls += 1;
+    assert.equal(url, "https://example.local/v1/chat/completions");
+    assert.equal(options && options.method, "POST");
+
+    const parsedBody = JSON.parse(String(options && options.body));
+    assert.equal(parsedBody.model, "test-model");
+    assert.equal(Array.isArray(parsedBody.messages), true);
+    assert.ok(parsedBody.messages[1].content.includes("Pass 1 dialogue material"));
+
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                dialogueLines: ["今日は何をしますか。", "午後は友達と話します。"],
+                anchorVocabulary: ["今日", "午後", "友達"],
+                anchorGrammar: ["～ます", "～と"],
+                diagnostics: [],
+                warnings: []
+              })
+            }
+          }
+        ]
+      })
+    };
+  };
+
+  try {
+    const adapter = createProviderAdapter({
+      GENERATION_MODE: "real",
+      MODEL_PROVIDER: "openai_compatible",
+      MODEL_BASE_URL: "https://example.local/v1/chat/completions",
+      MODEL_API_KEY: "test-key",
+      MODEL_NAME: "test-model"
+    });
+
+    assert.equal(typeof adapter.generatePass1, "function");
+
+    const generator = createPodcastDrillPass1Generator(
+      { GENERATION_MODE: "real" },
+      { adapter }
+    );
+
+    const result = await generator.generatePass1({
+      topic: "weekend plans",
+      grammarFocus: null,
+      learnerBoundaryText: null,
+      bannedConcepts: []
+    });
+
+    assert.equal(fetchCalls, 1);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.pass1Result.dialogueLines, ["今日は何をしますか。", "午後は友達と話します。"]);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

@@ -934,3 +934,57 @@ test("explicit pre-shaped sections bypass deterministic builder and compose unch
   assert.equal(res.generationResult.episode.sections[0].id, "pre-shaped-section");
   assert.equal(res.generationResult.episode.sections[0].steps[0].id, "pre-shaped-step");
 });
+
+test("podcast_drill_real mode succeeds with injected real-style adapter Pass 1 and no network", async () => {
+  let pass1Calls = 0;
+  let legacyGenerateCalls = 0;
+  let legacyRepairCalls = 0;
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async ({ prompt, input }) => {
+          pass1Calls += 1;
+          assert.ok(typeof prompt === "string");
+          assert.ok(prompt.includes("Pass 1 dialogue material"));
+          assert.equal(input.topic, "weekend plans");
+          return {
+            rawOutput: JSON.stringify({
+              dialogueLines: ["今日は何をしますか。", "午後は友達と話します。", "夜は本を読みます。"],
+              anchorVocabulary: ["今日", "午後", "友達", "夜", "本"],
+              anchorGrammar: ["～ます", "～と"],
+              diagnostics: ["adapter_pass1_ok"],
+              warnings: []
+            })
+          };
+        },
+        generateStructuredLesson: async () => {
+          legacyGenerateCalls += 1;
+          throw new Error("legacy generateStructuredLesson should not run in podcast_drill_real mode");
+        },
+        repairStructuredLesson: async () => {
+          legacyRepairCalls += 1;
+          throw new Error("legacy repairStructuredLesson should not run in podcast_drill_real mode");
+        }
+      },
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson({
+    topic: "weekend plans",
+    episodeType: "podcast_drill"
+  });
+
+  assert.equal(pass1Calls, 1);
+  assert.equal(legacyGenerateCalls, 0);
+  assert.equal(legacyRepairCalls, 0);
+  assert.equal(res.status, "ok");
+  assert.equal(res.validationMeta.generationPath, "episode_podcast_drill_real");
+  assert.equal(res.generationResult.kind, "episode_v1_podcast_drill_real");
+  assert.equal(res.generationResult.episode.formatVersion, "episode_v1");
+  assert.equal(res.generationResult.episode.episodeType, "podcast_drill");
+  assert.equal(res.generationResult.episode.sections.length, 5);
+});

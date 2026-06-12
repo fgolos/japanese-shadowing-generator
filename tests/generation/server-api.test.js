@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createAppServer } = require("../../server/index");
+const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
 
 function httpRequest(port, method, route, body, headers) {
   return new Promise((resolve, reject) => {
@@ -35,6 +36,28 @@ function createDeferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function buildEpisodeRoleOptions() {
+  return {
+    defaults: {
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      synthesisSettingsVersion: 1
+    },
+    roleVoiceMap: {
+      narrator_en: {
+        voice: "en-US-JennyNeural",
+        locale: "en-US"
+      },
+      speaker_male_ja: {
+        voice: "ja-JP-KeitaNeural"
+      },
+      speaker_female_ja: {
+        voice: "ja-JP-NanamiNeural"
+      }
+    }
+  };
 }
 
 test("server rejects malformed JSON request body", async () => {
@@ -659,7 +682,10 @@ test("episode opt-in with deterministic mode preserves preview payload behavior"
   }
 });
 
-test("episode opt-in with real mode is accepted by contract and returns not implemented", async () => {
+test("episode opt-in with real mode returns transcript-only episode_v1 payload", async () => {
+  const previousGenerationMode = process.env.GENERATION_MODE;
+  process.env.GENERATION_MODE = "mock";
+
   let legacyCalls = 0;
   let previewCalls = 0;
   let artifactWrites = 0;
@@ -669,20 +695,20 @@ test("episode opt-in with real mode is accepted by contract and returns not impl
     service: {
       generateLesson: async () => {
         legacyCalls += 1;
-        throw new Error("legacy service should not be called for real mode placeholder");
+        throw new Error("legacy service should not be called for episode real mode");
       }
     },
     serviceEpisodePreview: {
       generateLesson: async () => {
         previewCalls += 1;
-        throw new Error("preview scaffolding service should not run for real mode placeholder");
+        throw new Error("deterministic preview service should not run for episode real mode");
       }
     },
     artifactStore: {
       cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
       writeArtifacts: async () => {
         artifactWrites += 1;
-        throw new Error("artifact writes should not run for real mode placeholder");
+        throw new Error("artifact writes should not run for episode transcript mode");
       },
       removeRequestArtifacts: async () => null,
       statArtifact: async () => {
@@ -690,7 +716,7 @@ test("episode opt-in with real mode is accepted by contract and returns not impl
       }
     },
     generateAudioPackage: async () => {
-      throw new Error("audio generation must not run for real mode placeholder");
+      throw new Error("audio generation must not run for episode transcript mode");
     },
     libraryStore: {
       saveLessonPackage: async () => {
@@ -717,18 +743,158 @@ test("episode opt-in with real mode is accepted by contract and returns not impl
       { "Content-Type": "application/json; charset=utf-8" }
     );
 
-    assert.equal(res.statusCode, 501);
+    assert.equal(res.statusCode, 200);
     const parsed = JSON.parse(res.body);
-    assert.equal(parsed.status, "error");
-    assert.equal(parsed.retryable, false);
-    assert.ok(parsed.errorCodes.includes("EPISODE_GENERATION_MODE_NOT_IMPLEMENTED"));
+    assert.equal(parsed.status, "ok");
     assert.equal(parsed.formatVersion, "episode_v1");
     assert.equal(parsed.episodeType, "podcast_drill");
     assert.equal(parsed.episodeGenerationMode, "real");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+    assert.equal(parsed.generationResult.episode.formatVersion, "episode_v1");
+    assert.equal(parsed.generationResult.episode.episodeType, "podcast_drill");
+    assert.equal(Array.isArray(parsed.generationResult.episode.sections), true);
+    assert.equal(parsed.generationResult.episode.sections.length, 5);
+    assert.equal(parsed.validationMeta.generationPath, "episode_podcast_drill_real");
+    assert.equal(parsed.validationMeta.episodeGenerationMode, "real");
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.script, undefined);
+    assert.equal(parsed.sync, undefined);
     assert.equal(legacyCalls, 0);
     assert.equal(previewCalls, 0);
     assert.equal(artifactWrites, 0);
     assert.equal(librarySaves, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    if (typeof previousGenerationMode === "undefined") {
+      delete process.env.GENERATION_MODE;
+    } else {
+      process.env.GENERATION_MODE = previousGenerationMode;
+    }
+  }
+});
+
+test("episode real mode returns clear error when Pass 1 fails", async () => {
+  const realService = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      podcastDrillPass1Generator: {
+        generatePass1: async () => ({
+          ok: false,
+          errorCode: "PODCAST_DRILL_PASS1_INVALID_JSON",
+          diagnostics: ["PODCAST_DRILL_PASS1_INVALID_JSON"]
+        })
+      }
+    }
+  );
+
+  const server = createAppServer({
+    serviceEpisodePreviewReal: realService,
+    generateAudioPackage: async () => {
+      throw new Error("audio generation must not run for podcast drill transcript errors");
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "weekend plans",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 422);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.ok(parsed.errorCodes.includes("PODCAST_DRILL_PASS1_INVALID_JSON"));
+    assert.equal(parsed.validationMeta.episodeGenerationMode, "real");
+    assert.equal(parsed.validationMeta.podcastDrillRealError.stage, "pass1_generation");
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+    assert.equal(parsed.generationResult.episode, null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("episode real mode returns clear error when Pass 2 validation fails and preserves warnings", async () => {
+  const realService = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      podcastDrillPass1Generator: {
+        generatePass1: async () => ({
+          ok: true,
+          pass1Result: {
+            topic: "weekend plans",
+            grammarFocus: null,
+            learnerBoundary: {
+              boundaryText: null,
+              bannedConcepts: []
+            },
+            dialogueLines: ["今日は何をしますか。"],
+            anchorVocabulary: ["今日"],
+            anchorGrammar: ["～ます"],
+            diagnostics: ["pass1_ok"],
+            warnings: ["PASS1_WARNING_TEST"]
+          }
+        })
+      },
+      podcastDrillPass2Assembler: {
+        assemblePass2Episode: () => ({
+          ok: false,
+          errorCode: "PODCAST_DRILL_PASS2_EPISODE_INVALID",
+          diagnostics: ["/sections must have required shape"]
+        })
+      }
+    }
+  );
+
+  const server = createAppServer({
+    serviceEpisodePreviewReal: realService,
+    generateAudioPackage: async () => {
+      throw new Error("audio generation must not run for podcast drill transcript errors");
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "weekend plans",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 422);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.ok(parsed.errorCodes.includes("PODCAST_DRILL_PASS2_EPISODE_INVALID"));
+    assert.equal(parsed.validationMeta.episodeGenerationMode, "real");
+    assert.equal(parsed.validationMeta.podcastDrillRealError.stage, "pass2_assembly");
+    assert.deepEqual(parsed.validationMeta.warningCodes, ["PASS1_WARNING_TEST"]);
+    assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.script, undefined);
+    assert.equal(parsed.sync, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
