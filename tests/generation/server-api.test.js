@@ -350,6 +350,360 @@ test("server rejects invalid explicit generation settings", async () => {
   }
 });
 
+test("legacy default POST response remains unchanged when no format opt-in is provided", async () => {
+  let legacyCalls = 0;
+  let previewCalls = 0;
+
+  const server = createAppServer({
+    service: {
+      generateLesson: async ({ topic }) => {
+        legacyCalls += 1;
+        return {
+          status: "ok",
+          requestId: "legacy-request-id",
+          lesson: { title: "Test", topic, language: "ja", sections: [], generationWarnings: [] },
+          validationMeta: {
+            requestedTopic: topic,
+            promptTopicLine: `topic: ${topic}`,
+            repairApplied: false,
+            errorCodes: [],
+            calculatedEstimatedDurationSec: 60,
+            settings: { targetDurationSec: 60 }
+          },
+          userMessage: "ok"
+        };
+      }
+    },
+    serviceEpisodePreview: {
+      generateLesson: async () => {
+        previewCalls += 1;
+        throw new Error("preview service should not be called");
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => ({
+        audioUrl: "/artifacts/legacy-request-id/lesson.mp3",
+        scriptUrl: "/artifacts/legacy-request-id/lesson.txt",
+        audioByteLength: 3,
+        scriptByteLength: 2,
+        audioContentType: "audio/mpeg",
+        scriptContentType: "text/plain; charset=utf-8",
+        audioDownloadName: "lesson.mp3",
+        scriptDownloadName: "lesson.txt"
+      }),
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => ({
+      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
+      script: { txtBuffer: Buffer.from("script text", "utf8") },
+      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
+      diagnostics: {
+        speechMode: "mock",
+        playbackInstanceCount: 0,
+        uniqueSynthesisRequestCount: 0,
+        durationDeltaMs: 0
+      }
+    }),
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({ topic: "週末" }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.ok(parsed.lesson);
+    assert.ok(parsed.audio);
+    assert.ok(parsed.script);
+    assert.ok(parsed.sync);
+    assert.equal(legacyCalls, 1);
+    assert.equal(previewCalls, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("episode opt-in returns preview payload without audio artifacts and does not save library", async () => {
+  let previewCalls = 0;
+  let legacyCalls = 0;
+  let artifactWrites = 0;
+  let librarySaves = 0;
+
+  const server = createAppServer({
+    service: {
+      generateLesson: async () => {
+        legacyCalls += 1;
+        throw new Error("legacy service should not be called");
+      }
+    },
+    serviceEpisodePreview: {
+      generateLesson: async ({ topic, episodeType, formatVersion }) => {
+        previewCalls += 1;
+        return {
+          status: "ok",
+          requestId: "episode-preview-req",
+          userMessage: "Episode preview generated.",
+          validationMeta: {
+            requestedTopic: topic,
+            generationPath: "episode_scaffolding",
+            errorCodes: [],
+            warningCodes: []
+          },
+          generationResult: {
+            kind: "episode_v1_scaffolding",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Podcast Drill: 週末",
+              topic,
+              language: "ja",
+              learnerBoundary: {
+                boundaryText: null,
+                bannedConcepts: [],
+                grammarFocus: null
+              },
+              speakerMap: {
+                narrator_en: null,
+                speaker_male_ja: null,
+                speaker_female_ja: null
+              },
+              sections: [
+                {
+                  id: "sec-1",
+                  type: "vocabulary_warmup",
+                  steps: [
+                    {
+                      id: "s1",
+                      role: "narrator_en",
+                      text: "Warmup",
+                      speechText: null,
+                      pronunciation_kana: null,
+                      chunkType: "sentence",
+                      repeatCount: 1,
+                      pauseAfterMs: 0,
+                      synthesisSpeed: 1,
+                      interaction: "listen",
+                      expectsLearnerResponse: false,
+                      pausePromptLabel: null
+                    }
+                  ]
+                }
+              ],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: {
+              playbackStepCount: 0,
+              playbackInstanceCount: 0,
+              uniqueSynthesisRequestCount: 0,
+              compositionStages: [
+                "episode_contract",
+                "playback_step_adapter",
+                "playback_instance_expander",
+                "episode_synthesis_planner"
+              ]
+            }
+          }
+        };
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => {
+        artifactWrites += 1;
+        throw new Error("artifact writes should not run for episode preview");
+      },
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => {
+      throw new Error("audio generation must not run for episode preview");
+    },
+    libraryStore: {
+      saveLessonPackage: async () => {
+        librarySaves += 1;
+        throw new Error("library save must not run for episode preview");
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "週末",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.requestId, "episode-preview-req");
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.ok(parsed.generationResult);
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.script, undefined);
+    assert.equal(parsed.sync, undefined);
+    assert.equal(previewCalls, 1);
+    assert.equal(legacyCalls, 0);
+    assert.equal(artifactWrites, 0);
+    assert.equal(librarySaves, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("episode opt-in real preview route returns episode_v1 payload and skips artifact/library writes", async () => {
+  let artifactWrites = 0;
+  let librarySaves = 0;
+
+  const server = createAppServer({
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
+      writeArtifacts: async () => {
+        artifactWrites += 1;
+        throw new Error("artifact writes should not run for real preview route");
+      },
+      removeRequestArtifacts: async () => null,
+      statArtifact: async () => {
+        throw new Error("not needed");
+      }
+    },
+    generateAudioPackage: async () => {
+      throw new Error("audio generation must not run for real preview route");
+    },
+    libraryStore: {
+      saveLessonPackage: async () => {
+        librarySaves += 1;
+        throw new Error("library save must not run for real preview route");
+      }
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        topic: "weekend plans",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill"
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.formatVersion, "episode_v1");
+    assert.equal(parsed.episodeType, "podcast_drill");
+    assert.ok(parsed.generationResult);
+    assert.equal(parsed.generationResult.episode.episodeType, "podcast_drill");
+    assert.equal(parsed.generationResult.episode.sections.length, 5);
+    assert.equal(parsed.audio, undefined);
+    assert.equal(parsed.script, undefined);
+    assert.equal(parsed.sync, undefined);
+    assert.equal(artifactWrites, 0);
+    assert.equal(librarySaves, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server rejects unsupported episode opt-in combinations with 400", async () => {
+  let legacyCalls = 0;
+  let previewCalls = 0;
+
+  const server = createAppServer({
+    service: {
+      generateLesson: async () => {
+        legacyCalls += 1;
+        throw new Error("legacy service should not be called for invalid mode");
+      }
+    },
+    serviceEpisodePreview: {
+      generateLesson: async () => {
+        previewCalls += 1;
+        throw new Error("preview service should not be called for invalid mode");
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const invalidBodies = [
+      { topic: "週末", formatVersion: "episode_v1" },
+      { topic: "週末", episodeType: "podcast_drill" },
+      { topic: "週末", formatVersion: "episode_v2", episodeType: "podcast_drill" },
+      { topic: "週末", formatVersion: "episode_v1", episodeType: "shadowing" }
+    ];
+
+    for (const body of invalidBodies) {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-lesson",
+        JSON.stringify(body),
+        { "Content-Type": "application/json; charset=utf-8" }
+      );
+
+      assert.equal(res.statusCode, 400);
+      const parsed = JSON.parse(res.body);
+      assert.equal(parsed.status, "error");
+      assert.equal(parsed.retryable, false);
+      assert.ok(Array.isArray(parsed.errorCodes));
+      assert.ok(parsed.errorCodes.includes("UNSUPPORTED_GENERATION_MODE"));
+    }
+
+    assert.equal(legacyCalls, 0);
+    assert.equal(previewCalls, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("server auto-saves successful generation to library", async () => {
   const savedPackages = [];
 

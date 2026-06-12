@@ -26,6 +26,27 @@ const MIME_BY_EXT = {
 };
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
+const EPISODE_PREVIEW_TYPE = "podcast_drill";
+const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
+  defaults: {
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm",
+    synthesisSettingsVersion: 1
+  },
+  roleVoiceMap: {
+    narrator_en: {
+      voice: "en-US-JennyNeural",
+      locale: "en-US"
+    },
+    speaker_male_ja: {
+      voice: "ja-JP-KeitaNeural"
+    },
+    speaker_female_ja: {
+      voice: "ja-JP-NanamiNeural"
+    }
+  }
+};
 
 function logInfo(entry) {
   const out = {
@@ -39,6 +60,13 @@ function logInfo(entry) {
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
   const service = (options && options.service) || createGenerateLessonService(process.env);
+  const episodePreviewService = (options && options.serviceEpisodePreview) || createGenerateLessonService(
+    process.env,
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
+    }
+  );
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: process.env,
     repoRoot: path.join(__dirname, "..")
@@ -189,6 +217,38 @@ function createAppServer(options) {
             errorCodes: ["INPUT_TOPIC_REQUIRED"],
             userMessage: "Please enter a topic before generating a lesson."
           });
+          return;
+        }
+
+        const requestedFormatVersion = normalizeOptionalString(body.formatVersion);
+        const requestedEpisodeType = normalizeOptionalString(body.episodeType);
+        const mode = resolveGenerationRouteMode(requestedFormatVersion, requestedEpisodeType);
+
+        if (!mode.valid) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["UNSUPPORTED_GENERATION_MODE"],
+            userMessage: mode.message
+          });
+          return;
+        }
+
+        if (mode.type === "episode_preview") {
+          const episodeResult = await episodePreviewService.generateLesson({
+            topic,
+            settings: body.settings,
+            formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+            episodeType: EPISODE_PREVIEW_TYPE,
+            grammarFocus: normalizeOptionalString(body.grammarFocus),
+            learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
+            bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined
+          });
+
+          const payload = buildEpisodePreviewPayload(episodeResult);
+          const isInvalidSettings = Array.isArray(payload.errorCodes)
+            && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
+          sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);
           return;
         }
 
@@ -424,6 +484,56 @@ function normalizeAudioErrorCode(error) {
   return ERROR_CODES.AUDIO_PACKAGE_GENERATION_FAILED;
 }
 
+function normalizeOptionalString(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.trim();
+}
+
+function resolveGenerationRouteMode(formatVersion, episodeType) {
+  const hasFormat = Boolean(formatVersion);
+  const hasEpisodeType = Boolean(episodeType);
+
+  if (!hasFormat && !hasEpisodeType) {
+    return { valid: true, type: "legacy" };
+  }
+
+  if (formatVersion === EPISODE_PREVIEW_FORMAT_VERSION && episodeType === EPISODE_PREVIEW_TYPE) {
+    return { valid: true, type: "episode_preview" };
+  }
+
+  return {
+    valid: false,
+    message:
+      "Unsupported generation mode. Use no format fields for legacy mode, or formatVersion=episode_v1 with episodeType=podcast_drill for preview mode."
+  };
+}
+
+function buildEpisodePreviewPayload(result) {
+  const base = {
+    status: result && result.status === "error" ? "error" : "ok",
+    requestId: result && result.requestId ? result.requestId : null,
+    userMessage: result && result.userMessage ? result.userMessage : "Episode preview generated.",
+    formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+    episodeType: EPISODE_PREVIEW_TYPE,
+    generationResult: result && Object.prototype.hasOwnProperty.call(result, "generationResult")
+      ? result.generationResult
+      : null
+  };
+
+  if (result && result.validationMeta) {
+    base.validationMeta = result.validationMeta;
+  }
+
+  if (result && result.status === "error") {
+    base.retryable = typeof result.retryable === "boolean" ? result.retryable : false;
+    base.errorCodes = Array.isArray(result.errorCodes) ? result.errorCodes : [ERROR_CODES.PROVIDER_ERROR];
+  }
+
+  return base;
+}
+
 function parseByteRange(rangeHeader, size) {
   if (!rangeHeader || typeof rangeHeader !== "string") {
     return null;
@@ -655,5 +765,7 @@ module.exports = {
   readJsonBody,
   MAX_REQUEST_BODY_BYTES,
   parseByteRange,
-  normalizeAudioErrorCode
+  normalizeAudioErrorCode,
+  resolveGenerationRouteMode,
+  buildEpisodePreviewPayload
 };
