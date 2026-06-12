@@ -170,6 +170,7 @@
     audioReady: false,
     audioMeta: null,
     scriptMeta: null,
+    responseKind: "legacy_lesson",
     diagnostics: null,
     libraryLessons: [],
     currentLoadedLibraryLessonId: null,
@@ -914,6 +915,7 @@
     state.audioReady = false;
     state.audioMeta = null;
     state.scriptMeta = null;
+    state.responseKind = "legacy_lesson";
     state.diagnostics = null;
     state.currentLoadedLibraryLessonId = null;
     state.manualScrollSuspendedByUser = false;
@@ -968,8 +970,13 @@
       button.type = "button";
       button.className = "segment-button";
       button.dataset.segmentId = line.sourceSegmentId;
-      button.textContent = line.repeatMarker ? line.text + " (" + line.repeatMarker + ")" : line.text;
-      button.setAttribute("aria-label", "Segment: " + line.text);
+      const labelParts = [line.text];
+      if (line.metaLabel) {
+        labelParts.push("[" + line.metaLabel + "]");
+      }
+      const label = labelParts.join(" ");
+      button.textContent = line.repeatMarker ? label + " (" + line.repeatMarker + ")" : label;
+      button.setAttribute("aria-label", "Segment: " + label);
 
       button.addEventListener("click", function () {
         if (!hasLoadedAudio()) {
@@ -1198,6 +1205,7 @@
         return;
       }
 
+      state.responseKind = normalizedResponse.responseKind || "legacy_lesson";
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
       state.sync = normalizedResponse.sync;
       state.syncInstances = buildSyncInstancesForCurrentLesson();
@@ -1218,6 +1226,16 @@
       renderDeveloperReviewPanel(normalizedResponse);
 
       renderTranscript();
+
+      if (state.responseKind === "episode_preview") {
+        state.audioMeta = null;
+        state.scriptMeta = null;
+        applyDownloadState();
+        dom.playerWrap.hidden = true;
+        dom.audioNotice.hidden = false;
+        dom.audioNotice.textContent = "Episode preview mode: transcript only. Audio, sync, and downloads are not attached in this phase.";
+        return;
+      }
 
       if (!normalizedResponse.script || !normalizedResponse.script.src) {
         state.scriptMeta = buildGeneratedScriptFallback(state.lesson);

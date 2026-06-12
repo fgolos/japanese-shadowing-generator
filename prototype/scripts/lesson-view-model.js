@@ -10,8 +10,23 @@
     natural_speed: "Natural Speed"
   };
 
+  const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
+  const EPISODE_PREVIEW_TYPE = "podcast_drill";
+
   function deriveSectionLabel(sectionType) {
     return SECTION_LABELS[sectionType] || "Section";
+  }
+
+  function deriveEpisodeSectionLabel(sectionType) {
+    const normalized = String(sectionType || "").trim();
+    if (!normalized) {
+      return "Section";
+    }
+
+    return normalized
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
   }
 
   function normalizeSegmentId(segment) {
@@ -84,9 +99,25 @@
       Number.isFinite(repeatFromInstances) && repeatFromInstances > 0 ? repeatFromInstances : 1
     );
 
+    const role = typeof (segment && segment.role) === "string" ? segment.role.trim() : "";
+    const interaction = typeof (segment && segment.interaction) === "string" ? segment.interaction.trim() : "";
+    const metaParts = [];
+    if (role) {
+      metaParts.push(`role: ${role}`);
+    }
+    if (interaction) {
+      metaParts.push(`interaction: ${interaction}`);
+    }
+    if (repeatCount > 1 && (role || interaction)) {
+      metaParts.push(`repeat: ${repeatCount}`);
+    }
+
     return {
       sourceSegmentId,
       text,
+      role: role || null,
+      interaction: interaction || null,
+      metaLabel: metaParts.join(" | "),
       repeatCount,
       repeatMarker: repeatCount > 1 ? `x${repeatCount}` : ""
     };
@@ -179,31 +210,121 @@
   }
 
   function normalizeGeneratedResponse(payload) {
+    const input = payload && typeof payload === "object" ? payload : {};
+
+    if (isEpisodePreviewPayload(input)) {
+      const generationResult = input.generationResult;
+      const episode = generationResult && generationResult.episode ? generationResult.episode : null;
+      const lesson = episode ? normalizeEpisodePreviewLesson(episode) : null;
+      return {
+        responseKind: "episode_preview",
+        isEpisodePreview: true,
+        formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
+        episodeType: EPISODE_PREVIEW_TYPE,
+        lesson,
+        validationMeta: input.validationMeta || null,
+        requestId: input.requestId || null,
+        diagnostics: input.diagnostics || (generationResult && generationResult.diagnostics) || null,
+        audio: null,
+        script: null,
+        sync: { instances: [] },
+        syncInstances: [],
+        generationResult: generationResult || null,
+        missingAudioFields: [],
+        missingSyncFields: [],
+        hasRequiredAudioAndSync: false,
+        expectsLegacyAudioSync: false
+      };
+    }
+
     const missingAudioFields = [];
     const missingSyncFields = [];
 
-    const audio = payload && payload.audio ? payload.audio : null;
+    const audio = input.audio ? input.audio : null;
     if (!audio || typeof audio.src !== "string" || !audio.src.trim()) {
       missingAudioFields.push("audio.src");
     }
 
-    const sync = payload && payload.sync ? payload.sync : null;
+    const sync = input.sync ? input.sync : null;
     if (!sync || !Array.isArray(sync.instances)) {
       missingSyncFields.push("sync.instances");
     }
 
     return {
-      lesson: payload && payload.lesson ? payload.lesson : null,
-      validationMeta: payload && payload.validationMeta ? payload.validationMeta : null,
-      requestId: payload ? payload.requestId : null,
-      diagnostics: payload && payload.diagnostics ? payload.diagnostics : null,
-      audio: audio,
-      script: payload && payload.script ? payload.script : null,
-      sync: sync,
+      responseKind: "legacy_lesson",
+      isEpisodePreview: false,
+      formatVersion: null,
+      episodeType: null,
+      lesson: input.lesson || null,
+      validationMeta: input.validationMeta || null,
+      requestId: input.requestId || null,
+      diagnostics: input.diagnostics || null,
+      audio,
+      script: input.script || null,
+      sync,
       syncInstances: sync && Array.isArray(sync.instances) ? sync.instances : [],
       missingAudioFields,
       missingSyncFields,
-      hasRequiredAudioAndSync: missingAudioFields.length === 0 && missingSyncFields.length === 0
+      hasRequiredAudioAndSync: missingAudioFields.length === 0 && missingSyncFields.length === 0,
+      expectsLegacyAudioSync: true
+    };
+  }
+
+  function isEpisodePreviewPayload(payload) {
+    return payload
+      && payload.formatVersion === EPISODE_PREVIEW_FORMAT_VERSION
+      && payload.episodeType === EPISODE_PREVIEW_TYPE
+      && payload.generationResult
+      && payload.generationResult.episode
+      && Array.isArray(payload.generationResult.episode.sections);
+  }
+
+  function normalizeEpisodePreviewLesson(episode) {
+    const source = episode && typeof episode === "object" ? episode : {};
+    const sourceSections = Array.isArray(source.sections) ? source.sections : [];
+    const sections = [];
+    const segments = [];
+
+    for (let sectionIndex = 0; sectionIndex < sourceSections.length; sectionIndex += 1) {
+      const section = sourceSections[sectionIndex] && typeof sourceSections[sectionIndex] === "object"
+        ? sourceSections[sectionIndex]
+        : {};
+      const sourceSteps = Array.isArray(section.steps) ? section.steps : [];
+      const normalizedSectionSegments = [];
+
+      for (let stepIndex = 0; stepIndex < sourceSteps.length; stepIndex += 1) {
+        const step = sourceSteps[stepIndex] && typeof sourceSteps[stepIndex] === "object"
+          ? sourceSteps[stepIndex]
+          : {};
+        const id = normalizeNonEmptyString(step.id)
+          || `episode-step-${sectionIndex + 1}-${stepIndex + 1}`;
+        const repeatCount = Number.isFinite(step.repeatCount) && step.repeatCount > 0
+          ? Math.floor(step.repeatCount)
+          : 1;
+        const segment = {
+          id,
+          text: String(step.text || ""),
+          repeatCount,
+          role: normalizeNonEmptyString(step.role),
+          interaction: normalizeNonEmptyString(step.interaction)
+        };
+        normalizedSectionSegments.push(segment);
+        segments.push(segment);
+      }
+
+      sections.push({
+        id: normalizeNonEmptyString(section.id) || `episode-section-${sectionIndex + 1}`,
+        type: normalizeNonEmptyString(section.type) || "section",
+        label: deriveEpisodeSectionLabel(section.type),
+        segments: normalizedSectionSegments
+      });
+    }
+
+    return {
+      title: normalizeNonEmptyString(source.title) || "Episode Preview",
+      topic: normalizeNonEmptyString(source.topic) || "",
+      sections,
+      segments
     };
   }
 

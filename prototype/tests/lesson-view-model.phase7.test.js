@@ -332,3 +332,161 @@ test("buildDeveloperReviewModel tolerates malformed naturalness review", () => {
   // Should not crash, should return null
   assert.equal(review.naturalnessReviewSummary, null);
 });
+
+function buildEpisodePreviewPayload() {
+  return {
+    status: "ok",
+    requestId: "preview-req-1",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: {
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Podcast Drill: weekend plans",
+        topic: "weekend plans",
+        language: "ja",
+        sections: [
+          {
+            id: "sec-1",
+            type: "vocabulary_warmup",
+            steps: [
+              {
+                id: "s1",
+                role: "speaker_female_ja",
+                text: "週末は映画を見ます。",
+                interaction: "repeat",
+                repeatCount: 2
+              }
+            ]
+          },
+          {
+            id: "sec-2",
+            type: "grammar_sandwich",
+            steps: [
+              {
+                id: "s2",
+                role: "narrator_en",
+                text: "Use たり〜たり for examples.",
+                interaction: "listen",
+                repeatCount: 1
+              }
+            ]
+          },
+          {
+            id: "sec-3",
+            type: "flowing_dialogue",
+            steps: [
+              {
+                id: "s3",
+                role: "speaker_male_ja",
+                text: "土曜日は散歩したり、本を読んだりします。",
+                interaction: "listen",
+                repeatCount: 1
+              }
+            ]
+          },
+          {
+            id: "sec-4",
+            type: "active_challenge",
+            steps: [
+              {
+                id: "s4",
+                role: "speaker_female_ja",
+                text: "あなたの週末の予定を言ってください。",
+                interaction: "prompt",
+                repeatCount: 1
+              }
+            ]
+          },
+          {
+            id: "sec-5",
+            type: "outro_challenge",
+            steps: [
+              {
+                id: "s5",
+                role: "narrator_en",
+                text: "Great job. Review and repeat once more.",
+                interaction: "listen",
+                repeatCount: 1
+              }
+            ]
+          }
+        ],
+        generationWarnings: []
+      },
+      playbackSteps: [],
+      playbackInstances: [],
+      synthesisPlan: {
+        synthesisRequests: [],
+        instanceToSynthesis: []
+      },
+      diagnostics: {
+        playbackStepCount: 5,
+        playbackInstanceCount: 6,
+        uniqueSynthesisRequestCount: 5
+      }
+    }
+  };
+}
+
+test("normalizeGeneratedResponse preserves legacy lesson response shape", () => {
+  const payload = {
+    status: "ok",
+    requestId: "legacy-1",
+    lesson: { title: "Legacy", topic: "週末", sections: [], segments: [] },
+    audio: { src: "/artifacts/legacy-1/lesson.mp3" },
+    script: { src: "/artifacts/legacy-1/lesson.txt" },
+    sync: { instances: [] }
+  };
+
+  const normalized = normalizeGeneratedResponse(payload);
+  assert.equal(normalized.responseKind, "legacy_lesson");
+  assert.equal(normalized.isEpisodePreview, false);
+  assert.equal(normalized.lesson.title, "Legacy");
+  assert.equal(normalized.audio.src, "/artifacts/legacy-1/lesson.mp3");
+  assert.equal(normalized.script.src, "/artifacts/legacy-1/lesson.txt");
+  assert.equal(normalized.hasRequiredAudioAndSync, true);
+});
+
+test("normalizeGeneratedResponse maps episode preview payload to transcript-only lesson model", () => {
+  const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
+
+  assert.equal(normalized.responseKind, "episode_preview");
+  assert.equal(normalized.isEpisodePreview, true);
+  assert.equal(normalized.formatVersion, "episode_v1");
+  assert.equal(normalized.episodeType, "podcast_drill");
+  assert.ok(normalized.lesson);
+  assert.equal(normalized.lesson.sections.length, 5);
+  assert.equal(normalized.audio, null);
+  assert.equal(normalized.script, null);
+  assert.deepEqual(normalized.syncInstances, []);
+  assert.equal(normalized.hasRequiredAudioAndSync, false);
+  assert.equal(normalized.expectsLegacyAudioSync, false);
+});
+
+test("episode transcript lines preserve section and step order with metadata and repeat markers", () => {
+  const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
+  const model = buildTranscriptRenderModel(normalized.lesson, normalized.syncInstances);
+
+  assert.deepEqual(
+    model.sections.map((section) => section.type),
+    [
+      "vocabulary_warmup",
+      "grammar_sandwich",
+      "flowing_dialogue",
+      "active_challenge",
+      "outro_challenge"
+    ]
+  );
+
+  const allLines = model.sections.flatMap((section) => section.transcriptLines);
+  assert.deepEqual(allLines.map((line) => line.sourceSegmentId), ["s1", "s2", "s3", "s4", "s5"]);
+  assert.ok(allLines[0].metaLabel.includes("role: speaker_female_ja"));
+  assert.ok(allLines[0].metaLabel.includes("interaction: repeat"));
+  assert.equal(allLines[0].repeatMarker, "x2");
+  assert.ok(allLines[1].metaLabel.includes("role: narrator_en"));
+  assert.ok(allLines[1].metaLabel.includes("interaction: listen"));
+});
