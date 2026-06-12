@@ -28,6 +28,13 @@ function setUniformDurationShape(lesson, config) {
 
 const EPISODE_STEP_TEXT = "\u4eca\u65e5\u306f\u9031\u672b\u306e\u4e88\u5b9a\u3092\u8a71\u3057\u307e\u3059\u3002";
 const EPISODE_STEP_KANA = "\u304d\u3087\u3046\u306f\u3057\u3085\u3046\u307e\u3064\u306e\u3088\u3066\u3044\u3092\u306f\u306a\u3057\u307e\u3059\u3002";
+const PODCAST_DRILL_SECTION_TYPES = [
+  "vocabulary_warmup",
+  "grammar_sandwich",
+  "flowing_dialogue",
+  "active_challenge",
+  "outro_challenge"
+];
 
 function buildEpisodeRoleOptions() {
   return {
@@ -103,6 +110,16 @@ function buildEpisodeScaffoldingInput() {
       }
     ],
     generationWarnings: []
+  };
+}
+
+function buildPodcastDrillMinimalInput() {
+  return {
+    topic: "  weekend plans  ",
+    episodeType: "podcast_drill",
+    grammarFocus: "  ta-form  ",
+    learnerBoundaryText: "  keep it polite  ",
+    bannedConcepts: [" slang ", "slang", " politics "]
   };
 }
 
@@ -712,6 +729,7 @@ test("episode branch invalid contract fails clearly", async () => {
   );
 
   const invalid = buildEpisodeScaffoldingInput();
+  invalid.episodeType = "shadowing";
   invalid.sections = [];
 
   const res = await service.generateLesson(invalid);
@@ -783,4 +801,136 @@ test("episode generationResult diagnostics do not include fake urls or library i
 
   assert.equal(/https?:\/\//i.test(diagnosticsJson), false);
   assert.equal(/lessonId|library|artifact/i.test(diagnosticsJson), false);
+});
+
+test("internal scaffolding mode builds deterministic podcast drill when sections are absent", async () => {
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions()
+    }
+  );
+
+  const res = await service.generateLesson(buildPodcastDrillMinimalInput());
+
+  assert.equal(res.status, "ok");
+  assert.equal(res.generationResult.episode.episodeType, "podcast_drill");
+  assert.deepEqual(
+    res.generationResult.episode.sections.map((section) => section.type),
+    PODCAST_DRILL_SECTION_TYPES
+  );
+});
+
+test("deterministic builder runs only for gated podcast_drill without sections", async () => {
+  const builderCalls = [];
+  const builder = (input) => {
+    builderCalls.push(input);
+    return {
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      title: "Podcast Drill: weekend plans",
+      topic: "weekend plans",
+      language: "ja",
+      learnerBoundary: {
+        boundaryText: null,
+        bannedConcepts: [],
+        grammarFocus: null
+      },
+      speakerMap: {
+        narrator_en: null,
+        speaker_male_ja: null,
+        speaker_female_ja: null
+      },
+      sections: [
+        {
+          id: "sec-1",
+          type: "vocabulary_warmup",
+          steps: [
+            {
+              id: "step-1",
+              role: "speaker_female_ja",
+              text: "konnichiwa",
+              speechText: null,
+              pronunciation_kana: null,
+              chunkType: "sentence",
+              repeatCount: 1,
+              pauseAfterMs: 0,
+              synthesisSpeed: 1,
+              interaction: "listen",
+              expectsLearnerResponse: false,
+              pausePromptLabel: null
+            }
+          ]
+        }
+      ],
+      generationWarnings: []
+    };
+  };
+
+  const gatedService = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      podcastDrillEpisodeBuilder: builder
+    }
+  );
+
+  await gatedService.generateLesson({ topic: "weekend plans", episodeType: "podcast_drill" });
+  assert.equal(builderCalls.length, 1);
+
+  const providerAdapter = {
+    generateStructuredLesson: async () => ({ rawOutput: loadFixture("mock-valid-lesson.json"), diagnostics: [] }),
+    repairStructuredLesson: async () => ({ rawOutput: loadFixture("mock-valid-lesson.json"), diagnostics: [] })
+  };
+  const gateOffService = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      adapter: providerAdapter,
+      podcastDrillEpisodeBuilder: builder
+    }
+  );
+
+  await gateOffService.generateLesson({ topic: "weekend plans", episodeType: "podcast_drill" });
+  assert.equal(builderCalls.length, 1);
+
+  const nonPodcastService = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      podcastDrillEpisodeBuilder: builder
+    }
+  );
+
+  const res = await nonPodcastService.generateLesson(buildEpisodeScaffoldingInput());
+  assert.equal(res.status, "ok");
+  assert.equal(builderCalls.length, 1);
+});
+
+test("explicit pre-shaped sections bypass deterministic builder and compose unchanged", async () => {
+  let builderCalled = false;
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "mock" },
+    {
+      episodeMode: "scaffolding",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      podcastDrillEpisodeBuilder: () => {
+        builderCalled = true;
+        throw new Error("builder should not run");
+      }
+    }
+  );
+
+  const input = buildEpisodeScaffoldingInput();
+  input.sections[0].id = "pre-shaped-section";
+  input.sections[0].steps[0].id = "pre-shaped-step";
+
+  const res = await service.generateLesson(input);
+
+  assert.equal(res.status, "ok");
+  assert.equal(builderCalled, false);
+  assert.equal(res.generationResult.episode.sections[0].id, "pre-shaped-section");
+  assert.equal(res.generationResult.episode.sections[0].steps[0].id, "pre-shaped-step");
 });

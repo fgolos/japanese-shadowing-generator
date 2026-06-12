@@ -227,3 +227,57 @@ test("pronunciation_kana accepts readable kana text", () => {
   assert.equal(result.valid, true);
   assert.equal(episode.sections[0].steps[0].pronunciation_kana, WEEKEND_KANA);
 });
+
+test("buildEpisodeV1 does not generate podcast drill sections when absent", () => {
+  const episode = buildEpisodeV1({
+    episodeType: "podcast_drill",
+    title: "Podcast Drill",
+    topic: TOPIC_WEEKEND
+  });
+
+  assert.equal(episode.episodeType, "podcast_drill");
+  assert.deepEqual(episode.sections, []);
+
+  const validation = validateEpisodeV1(episode);
+  assert.equal(validation.valid, false);
+  assert.ok(validation.diagnostics.some((line) => line.includes("sections")));
+});
+
+test("pre-shaped sections are normalized and validated without synthesis side effects", () => {
+  const episode = buildEpisodeV1({
+    episodeType: "podcast_drill",
+    title: "Podcast Drill",
+    topic: TOPIC_WEEKEND,
+    sections: [
+      {
+        id: " sec-1 ",
+        type: "vocabulary_warmup",
+        steps: [
+          {
+            id: " step-1 ",
+            role: "narrator_en",
+            text: "  Repeat after me.  ",
+            speechText: "  repeat after me  ",
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1000,
+            synthesisSpeed: 1,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          }
+        ]
+      }
+    ]
+  });
+
+  assert.equal(episode.sections.length, 1);
+  assert.equal(episode.sections[0].id, "sec-1");
+  assert.equal(episode.sections[0].steps[0].id, "step-1");
+  assert.equal(episode.sections[0].steps[0].text, "Repeat after me.");
+  assert.equal(episode.sections[0].steps[0].speechText, "  repeat after me  ");
+
+  const validation = validateEpisodeV1(episode);
+  assert.equal(validation.valid, true);
+});

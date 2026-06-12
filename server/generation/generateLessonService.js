@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
+const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { validateSchema } = require("./validators/schemaValidator");
 const { validateStructure } = require("./validators/structureValidator");
 const { validateLanguage } = require("./validators/languageValidator");
@@ -33,6 +34,7 @@ function createGenerateLessonService(env, options) {
   const adapter = (options && options.adapter) || createProviderAdapter(env);
   const episodeMode = (options && options.episodeMode) || null;
   const episodeComposer = (options && options.episodeComposer) || composeEpisodeScaffolding;
+  const podcastDrillEpisodeBuilder = (options && options.podcastDrillEpisodeBuilder) || buildPodcastDrillEpisode;
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
@@ -78,8 +80,12 @@ function createGenerateLessonService(env, options) {
 
     if (episodeMode === "scaffolding") {
       try {
-        const scaffoldingResult = episodeComposer(
+        const episodeScaffoldingInput = resolveEpisodeScaffoldingInput(
           generationInput,
+          podcastDrillEpisodeBuilder
+        );
+        const scaffoldingResult = episodeComposer(
+          episodeScaffoldingInput,
           resolveEpisodeSynthesisOptions(options)
         );
         return buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta);
@@ -452,6 +458,27 @@ function resolveEpisodeSynthesisOptions(options) {
     roleVoiceMap,
     defaults
   };
+}
+
+function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder) {
+  const source = input && typeof input === "object" ? input : {};
+  const episodeType = source.episodeType;
+  const sections = Array.isArray(source.sections) ? source.sections : [];
+
+  if (episodeType !== "podcast_drill" || sections.length > 0) {
+    return input;
+  }
+
+  const learnerBoundary = (source.learnerBoundary && typeof source.learnerBoundary === "object")
+    ? source.learnerBoundary
+    : {};
+
+  return podcastDrillEpisodeBuilder({
+    topic: source.requestedTopic || source.topic,
+    grammarFocus: source.grammarFocus || learnerBoundary.grammarFocus,
+    learnerBoundaryText: source.learnerBoundaryText || learnerBoundary.boundaryText,
+    bannedConcepts: source.bannedConcepts || learnerBoundary.bannedConcepts
+  });
 }
 
 module.exports = {
