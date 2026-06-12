@@ -79,6 +79,40 @@
     return payload;
   }
 
+  function resolveDownloadState(audioMeta, scriptMeta) {
+    const hasAudioLink = audioMeta && typeof audioMeta.src === "string" && audioMeta.src.trim();
+    const hasScriptLink = scriptMeta && typeof scriptMeta.src === "string" && scriptMeta.src.trim();
+
+    return {
+      audio: hasAudioLink
+        ? {
+            visible: true,
+            href: audioMeta.src,
+            downloadName: audioMeta.downloadName || "lesson.mp3",
+            text: "Download MP3"
+          }
+        : {
+            visible: false,
+            href: "",
+            downloadName: "",
+            text: "Download MP3"
+          },
+      script: hasScriptLink
+        ? {
+            visible: true,
+            href: scriptMeta.src,
+            downloadName: scriptMeta.downloadName || "lesson.txt",
+            text: "Download script"
+          }
+        : {
+            visible: false,
+            href: "",
+            downloadName: "",
+            text: "Download script"
+          }
+    };
+  }
+
   function utf8ByteLength(text) {
     const value = String(text || "");
     if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
@@ -153,6 +187,7 @@
     SUPPORTED_GENERATION_SETTINGS,
     normalizeGenerationSettings,
     buildGenerationRequestPayload,
+    resolveDownloadState,
     buildBase64AudioDataUrl,
     buildScriptDataUrl,
     normalizeLibraryLessonResponse
@@ -951,24 +986,26 @@
   }
 
   function applyDownloadState() {
-    const hasAudioLink = state.audioMeta && typeof state.audioMeta.src === "string" && state.audioMeta.src.trim();
-    if (hasAudioLink) {
-      dom.audioDownload.hidden = false;
-      dom.audioDownload.href = state.audioMeta.src;
-      dom.audioDownload.download = state.audioMeta.downloadName || "lesson.mp3";
-      dom.audioDownload.textContent = "Download MP3";
+    const view = resolveDownloadState(state.audioMeta, state.scriptMeta);
+
+    dom.audioDownload.hidden = !view.audio.visible;
+    dom.audioDownload.textContent = view.audio.text;
+    if (view.audio.visible) {
+      dom.audioDownload.href = view.audio.href;
+      dom.audioDownload.download = view.audio.downloadName;
     } else {
-      dom.audioDownload.hidden = true;
+      dom.audioDownload.removeAttribute("href");
+      dom.audioDownload.removeAttribute("download");
     }
 
-    const hasScriptLink = state.scriptMeta && typeof state.scriptMeta.src === "string" && state.scriptMeta.src.trim();
-    if (hasScriptLink) {
-      dom.scriptDownload.hidden = false;
-      dom.scriptDownload.href = state.scriptMeta.src;
-      dom.scriptDownload.download = state.scriptMeta.downloadName || "lesson.txt";
-      dom.scriptDownload.textContent = "Download script";
+    dom.scriptDownload.hidden = !view.script.visible;
+    dom.scriptDownload.textContent = view.script.text;
+    if (view.script.visible) {
+      dom.scriptDownload.href = view.script.href;
+      dom.scriptDownload.download = view.script.downloadName;
     } else {
-      dom.scriptDownload.hidden = true;
+      dom.scriptDownload.removeAttribute("href");
+      dom.scriptDownload.removeAttribute("download");
     }
   }
 

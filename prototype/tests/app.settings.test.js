@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 
 const {
   buildGenerationRequestPayload,
-  normalizeGenerationSettings
+  normalizeGenerationSettings,
+  resolveDownloadState
 } = require("../scripts/app.js");
 
 test("buildGenerationRequestPayload uses backend-aligned default settings", () => {
@@ -80,4 +81,35 @@ test("buildGenerationRequestPayload adds episode preview opt-in fields", () => {
     repetitionIntensity: "standard",
     pauseStyle: "standard"
   });
+});
+
+test("resolveDownloadState exposes links for legacy lesson payloads", () => {
+  const state = resolveDownloadState(
+    { src: "/artifacts/r1/lesson.mp3", downloadName: "lesson.mp3" },
+    { src: "/artifacts/r1/lesson.txt", downloadName: "lesson.txt" }
+  );
+
+  assert.equal(state.audio.visible, true);
+  assert.equal(state.audio.href, "/artifacts/r1/lesson.mp3");
+  assert.equal(state.audio.downloadName, "lesson.mp3");
+  assert.equal(state.script.visible, true);
+  assert.equal(state.script.href, "/artifacts/r1/lesson.txt");
+  assert.equal(state.script.downloadName, "lesson.txt");
+});
+
+test("resolveDownloadState clears stale legacy links for transcript-only preview", () => {
+  const legacyState = resolveDownloadState(
+    { src: "/artifacts/r2/lesson.mp3", downloadName: "lesson.mp3" },
+    { src: "/artifacts/r2/lesson.txt", downloadName: "lesson.txt" }
+  );
+  assert.equal(legacyState.audio.visible, true);
+  assert.equal(legacyState.script.visible, true);
+
+  const previewState = resolveDownloadState(null, null);
+  assert.equal(previewState.audio.visible, false);
+  assert.equal(previewState.audio.href, "");
+  assert.equal(previewState.audio.downloadName, "");
+  assert.equal(previewState.script.visible, false);
+  assert.equal(previewState.script.href, "");
+  assert.equal(previewState.script.downloadName, "");
 });
