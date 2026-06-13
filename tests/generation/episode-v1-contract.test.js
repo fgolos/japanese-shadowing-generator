@@ -28,36 +28,131 @@ function buildStep(id, role, text) {
 }
 
 function buildCanonicalSections() {
-  const stepRoles = [
-    "narrator_en",
-    "speaker_female_ja",
-    "speaker_male_ja",
-    "narrator_en",
-    "speaker_female_ja",
-    "speaker_male_ja"
+  const phraseLines = [
+    "映画を見たり",
+    "本を読んだり",
+    "料理をしたり",
+    "友だちと話したり",
+    "家でゆっくりしたり",
+    "カフェに行ったり"
+  ];
+  const sentenceLines = [
+    "週末は映画を見たり、本を読んだりします。",
+    "休みの日は料理をしたり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。",
+    "朝は散歩をしたり、コーヒーを飲んだりします。"
+  ];
+  const miniDialogueLines = [
+    "週末は何をしますか。",
+    "午前は公園を歩いたりします。",
+    "午後は本を読んだり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。"
   ];
 
-  return SHADOWING_MARATHON_SECTION_ORDER.map((type, index) => ({
-    id: `sec-${index + 1}`,
-    type,
-    steps: [buildStep(`step-${index + 1}`, stepRoles[index], `Line ${index + 1}`)]
-  }));
+  return [
+    {
+      id: "sec-1",
+      type: "setup",
+      steps: [buildStep("s1-step-1", "narrator_en", "Today we practice natural weekend activity patterns.")]
+    },
+    {
+      id: "sec-2",
+      type: "phrase_warmup",
+      steps: phraseLines.map((line, index) => ({
+        ...buildStep(`s2-step-${index + 1}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+        chunkType: "phrase"
+      }))
+    },
+    {
+      id: "sec-3",
+      type: "sentence_build",
+      steps: [
+        buildStep("s3-step-1", "narrator_en", "Build one natural sentence with the same pattern."),
+        ...sentenceLines.map((line, index) => ({
+          ...buildStep(`s3-step-${index + 2}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+          chunkType: "sentence"
+        }))
+      ]
+    },
+    {
+      id: "sec-4",
+      type: "controlled_variation",
+      steps: sentenceLines.flatMap((line, index) => [
+        buildStep(`s4-step-${index * 2 + 1}`, "narrator_en", `Say: ${["On weekends, I watch movies and read books.", "At night, I listen to music and write in my journal.", "On holidays, I walk in the park and drink coffee.", "In the morning, I check the news and write notes."][index]}`),
+        {
+          ...buildStep(`s4-step-${index * 2 + 2}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+          interaction: "repeat",
+          expectsLearnerResponse: true,
+          pauseAfterMs: 1200
+        }
+      ])
+    },
+    {
+      id: "sec-5",
+      type: "mini_dialogue",
+      steps: [
+        buildStep("s5-step-1", "narrator_en", "Stage 1: Listen to the full dialogue at clear speed."),
+        ...miniDialogueLines.map((line, index) => ({
+          ...buildStep(`s5-step-${index + 2}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+          interaction: "listen",
+          expectsLearnerResponse: false,
+          pauseAfterMs: 0,
+          synthesisSpeed: 0.94
+        })),
+        buildStep("s5-step-6", "narrator_en", "Stage 2: Repeat each line after the pause."),
+        ...miniDialogueLines.map((line, index) => ({
+          ...buildStep(`s5-step-${index + 7}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+          interaction: "repeat",
+          expectsLearnerResponse: true,
+          pauseAfterMs: 1200,
+          synthesisSpeed: 0.94
+        })),
+        buildStep("s5-step-11", "narrator_en", "Stage 3: Listen to the full dialogue at natural speed."),
+        ...miniDialogueLines.map((line, index) => ({
+          ...buildStep(`s5-step-${index + 12}`, index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja", line),
+          interaction: "listen",
+          expectsLearnerResponse: false,
+          pauseAfterMs: 0,
+          synthesisSpeed: 1
+        }))
+      ]
+    },
+    {
+      id: "sec-6",
+      type: "final_natural_pass",
+      steps: [
+        buildStep("s6-step-1", "narrator_en", "Now listen one more time at natural speed."),
+        {
+          ...buildStep("s6-step-2", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。"),
+          interaction: "listen",
+          expectsLearnerResponse: false,
+          pauseAfterMs: 0,
+          synthesisSpeed: 1
+        }
+      ]
+    }
+  ];
 }
 
 function buildValidEpisode(overrides) {
-  const episode = buildEpisodeV1(
-    Object.assign(
-      {
-        format: "podcast_drill",
-        episode_type: "shadowing_marathon",
-        title: "Shadowing Marathon",
-        topic: "週末",
-        sections: buildCanonicalSections(),
-        generationWarnings: []
-      },
-      overrides || {}
-    )
+  const baseData = Object.assign(
+    {
+      format: "podcast_drill",
+      episode_type: "shadowing_marathon",
+      title: "Shadowing Marathon",
+      topic: "週末",
+      sections: buildCanonicalSections(),
+      generationWarnings: []
+    },
+    overrides || {}
   );
+
+  // Update setup narration to include topic, matching real builder behavior
+  if (baseData.sections && baseData.sections[0] && baseData.sections[0].steps && baseData.sections[0].steps[0]) {
+    baseData.sections[0].steps[0].text = `Today's shadowing topic: ${baseData.topic}. Listen first, then repeat after each pause.`;
+  }
+
+  const episode = buildEpisodeV1(baseData);
 
   return episode;
 }
@@ -176,42 +271,10 @@ test("buildEpisodeV1 keeps explicit step playback attributes", () => {
     pausePromptLabel: "shadow"
   };
 
-  const episode = buildValidEpisode({
-    sections: [
-      {
-        id: "sec-1",
-        type: "setup",
-        steps: [buildStep("setup-1", "narrator_en", "Intro")]
-      },
-      {
-        id: "sec-2",
-        type: "phrase_warmup",
-        steps: [buildStep("warmup-1", "speaker_male_ja", "映画を見たり")]
-      },
-      {
-        id: "sec-3",
-        type: "sentence_build",
-        steps: [inputStep]
-      },
-      {
-        id: "sec-4",
-        type: "controlled_variation",
-        steps: [buildStep("variation-1", "speaker_female_ja", "本を読んだりします。")]
-      },
-      {
-        id: "sec-5",
-        type: "mini_dialogue",
-        steps: [buildStep("dialogue-1", "speaker_male_ja", "週末は何をしますか。")]
-      },
-      {
-        id: "sec-6",
-        type: "final_natural_pass",
-        steps: [buildStep("final-1", "speaker_female_ja", "映画を見たり、本を読んだりします。")]
-      }
-    ]
-  });
+  const episode = buildValidEpisode();
+  episode.sections[2].steps[1] = inputStep;
 
-  const step = episode.sections[2].steps[0];
+  const step = episode.sections[2].steps[1];
   assert.equal(step.pauseAfterMs, 1400);
   assert.equal(step.repeatCount, 2);
   assert.equal(step.interaction, "shadow");
@@ -220,4 +283,87 @@ test("buildEpisodeV1 keeps explicit step playback attributes", () => {
 
   const validation = validateEpisodeV1(episode);
   assert.equal(validation.valid, true);
+});
+
+test("controlled_variation must alternate Say prompt then Japanese answer", () => {
+  const episode = buildValidEpisode();
+  episode.sections[3].steps[0].text = "Prompt one: reuse the same pattern.";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/3/steps/0/text")));
+});
+
+test("Japanese learner response steps require pauseAfterMs > 0", () => {
+  const episode = buildValidEpisode();
+  episode.sections[3].steps[1].pauseAfterMs = 0;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("pauseAfterMs")));
+});
+
+test("controlled_variation rejects listen-only Japanese answers after Say prompt", () => {
+  const episode = buildValidEpisode();
+  episode.sections[3].steps[1].interaction = "listen";
+  episode.sections[3].steps[1].expectsLearnerResponse = false;
+  episode.sections[3].steps[1].pauseAfterMs = 0;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/3/steps/1/interaction")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/3/steps/1/expectsLearnerResponse")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/3/steps/1/pauseAfterMs")));
+});
+
+test("English stage instruction under Japanese speaker role fails validation", () => {
+  const episode = buildValidEpisode();
+  episode.sections[4].steps[0].role = "speaker_male_ja";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("Japanese speaker steps must contain Japanese characters")));
+});
+
+test("mini_dialogue requires three MVP stages", () => {
+  const episode = buildValidEpisode();
+  episode.sections[4].steps = episode.sections[4].steps.filter((step) => Number(step.synthesisSpeed) !== 1);
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("mini_dialogue")));
+});
+
+test("listen-only final_natural_pass rejects narrator action words", () => {
+  const episode = buildValidEpisode();
+  episode.sections[5].steps[0].text = "Now shadow and repeat one more time.";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("final_natural_pass")));
+});
+
+test("setup includes the episode topic", () => {
+  const episode = buildValidEpisode();
+  const setupStep = episode.sections[0].steps[0];
+  assert.ok(setupStep.text.includes(episode.topic), "setup narration must include the episode topic");
+});
+
+test("Japanese topic in setup narration does not break validation", () => {
+  const episode = buildValidEpisode();
+  episode.topic = "～たり～たりする";
+  episode.sections[0].steps[0].text = `Today's shadowing topic: ${episode.topic}. Listen first, then repeat after each pause.`;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, true, "Japanese topic in setup should be allowed");
+});
+
+test("English-only text under Japanese speaker role fails validation", () => {
+  const episode = buildValidEpisode();
+  episode.sections[2].steps[0].role = "speaker_male_ja";
+  episode.sections[2].steps[0].text = "This is English only";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("Japanese speaker steps must contain Japanese characters")));
 });

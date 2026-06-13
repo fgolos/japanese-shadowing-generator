@@ -138,7 +138,7 @@ function buildSetupSection(normalized) {
       {
         id: "s1-step-1",
         role: "narrator_en",
-        text: `Today's shadowing topic is ${normalized.topic}. Listen first, then repeat after each pause.`,
+        text: `Today's shadowing topic: ${normalized.topic}. Listen first, then repeat after each pause.`,
         speechText: null,
         pronunciation_kana: null,
         chunkType: "sentence",
@@ -190,7 +190,7 @@ function buildSentenceBuildSection(normalized, grammarLabel) {
       {
         id: "s3-step-1",
         role: "narrator_en",
-        text: `Build one sentence using ${grammarLabel}.${grammarHint}`,
+        text: "Build one sentence using the same pattern.",
         speechText: null,
         pronunciation_kana: null,
         chunkType: "sentence",
@@ -228,12 +228,12 @@ function buildControlledVariationSection(normalized) {
   }
 
   const promptTemplates = [
-    "Prompt one: reuse the same pattern with a new subject.",
-    "Prompt two: keep the structure and change only the activity.",
-    "Prompt three: answer with another natural daily example.",
-    "Prompt four: keep the grammar pattern and vary the context.",
-    "Prompt five: make one more variation in polite style.",
-    "Prompt six: give a final variation with the same frame."
+    "Say: On weekends, I watch movies and read books.",
+    "Say: In the evening, I listen to music and write in my journal.",
+    "Say: On holidays, I take a walk and drink coffee.",
+    "Say: In the morning, I check the news and write notes.",
+    "Say: At home, I cook and talk with friends.",
+    "Say: On quiet days, I read novels and relax at home."
   ];
 
   const steps = samples.flatMap((sample, index) => {

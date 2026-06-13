@@ -125,6 +125,8 @@ test("controlled_variation contains 4-6 English prompt and Japanese answer pairs
     assert.equal(prompt.role, "narrator_en");
     assert.equal(prompt.interaction, "answer");
     assert.ok(prompt.pauseAfterMs > 0);
+    assert.equal(/^Say:/i.test(prompt.text), true);
+    assert.equal(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(prompt.text), false);
 
     assert.equal(answer.role === "speaker_male_ja" || answer.role === "speaker_female_ja", true);
     assert.equal(answer.interaction === "repeat" || answer.interaction === "shadow", true);
@@ -316,3 +318,13 @@ test("bannedConcepts propagate into learnerBoundary", () => {
 
   assert.deepEqual(episode.learnerBoundary.bannedConcepts, ["slang", "politics"]);
 });
+
+test("deterministic builder setup narration includes the provided topic", () => {
+  const episode = buildPodcastDrillEpisode({ topic: "～たり～たりする" });
+  const setupSection = episode.sections.find((section) => section.type === "setup");
+  const setupText = setupSection.steps[0].text;
+
+  assert.ok(setupText.includes("～たり～たりする"), "setup narration must include the topic");
+  assert.ok(setupText.includes("shadowing topic:"), "setup should mention 'shadowing topic'");
+});
+

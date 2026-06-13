@@ -119,7 +119,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s1-step-1",
             role: "narrator_en",
-            text: `Today's shadowing topic is ${normalized.topic}. Listen first, then repeat after each pause.`,
+            text: `Today's shadowing topic: ${normalized.topic}. Listen first, then repeat after each pause.`,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -157,7 +157,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s3-step-1",
             role: "narrator_en",
-            text: `Build one sentence using ${grammarLabel}.`,
+            text: "Build one sentence using the same pattern.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -191,7 +191,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s4-step-1",
             role: "narrator_en",
-            text: "Prompt one: keep the pattern and change the subject.",
+            text: "Say: On weekdays, I get up early and commute by train.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -219,7 +219,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s4-step-3",
             role: "narrator_en",
-            text: "Prompt two: use the same structure with another activity.",
+            text: "Say: At night, I listen to music and write in my journal.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -247,7 +247,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s4-step-5",
             role: "narrator_en",
-            text: "Prompt three: keep the grammar frame and vary the context.",
+            text: "Say: On holidays, I walk in the park and take photos.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -275,7 +275,7 @@ function buildPodcastDrillEpisode(input) {
           {
             id: "s4-step-7",
             role: "narrator_en",
-            text: "Prompt four: finish with one more polite variation.",
+            text: "Say: In the morning, I watch the news and write notes.",
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",

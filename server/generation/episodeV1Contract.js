@@ -18,6 +18,14 @@ const SHADOWING_MARATHON_SECTION_ORDER = [
 ];
 const EPISODE_ROLES = ["narrator_en", "speaker_male_ja", "speaker_female_ja"];
 const EPISODE_INTERACTIONS = ["listen", "repeat", "answer", "shadow"];
+const LEGACY_SECTION_NAMES = [
+  "vocabulary_warmup",
+  "grammar_sandwich",
+  "flowing_dialogue",
+  "active_challenge",
+  "outro_challenge"
+];
+const FINAL_NARRATOR_ACTION_WORD_RE = /\b(shadow|repeat|answer|say|respond|speak)\b/i;
 
 const schemaPath = path.join(__dirname, "schema", "episode-v1.schema.json");
 const episodeSchema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
@@ -120,16 +128,183 @@ function validateShadowingMarathonSections(episode) {
   for (let index = 0; index < SHADOWING_MARATHON_SECTION_ORDER.length; index += 1) {
     const expectedType = SHADOWING_MARATHON_SECTION_ORDER[index];
     const section = sections[index] || {};
+    if (LEGACY_SECTION_NAMES.includes(section.type)) {
+      diagnostics.push(`/sections/${index}/type must not use legacy section name ${section.type}`);
+    }
     if (section.type !== expectedType) {
       diagnostics.push(`/sections/${index}/type must be ${expectedType}`);
     }
   }
+
+  const phraseWarmup = sections[1] || {};
+  const phraseWarmupJapaneseSteps = getJapaneseSteps(phraseWarmup).filter((step) => step.chunkType === "phrase");
+  if (phraseWarmupJapaneseSteps.length < 6 || phraseWarmupJapaneseSteps.length > 8) {
+    diagnostics.push("/sections/1/steps must include 6-8 Japanese phrase steps for phrase_warmup");
+  }
+
+  const sentenceBuild = sections[2] || {};
+  const sentenceBuildJapaneseSteps = getJapaneseSteps(sentenceBuild).filter((step) => step.chunkType === "sentence");
+  if (sentenceBuildJapaneseSteps.length < 4 || sentenceBuildJapaneseSteps.length > 6) {
+    diagnostics.push("/sections/2/steps must include 4-6 Japanese sentence steps for sentence_build");
+  }
+
+  const controlledVariation = sections[3] || {};
+  validateControlledVariation(controlledVariation, diagnostics);
+
+  const miniDialogue = sections[4] || {};
+  validateMiniDialogueStages(miniDialogue, diagnostics);
+
+  const finalNaturalPass = sections[5] || {};
+  validateFinalNaturalPassNarration(finalNaturalPass, diagnostics);
+
+  validateLearnerResponsePauseRules(sections, diagnostics);
+  validateRoleLanguageRules(sections, diagnostics);
 
   if (diagnostics.length > 0) {
     return { valid: false, diagnostics };
   }
 
   return { valid: true, diagnostics: [] };
+}
+
+function getJapaneseSteps(section) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  return steps.filter((step) => step && (step.role === "speaker_male_ja" || step.role === "speaker_female_ja"));
+}
+
+function containsJapaneseCharacters(text) {
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(String(text || ""));
+}
+
+function validateControlledVariation(section, diagnostics) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  if (steps.length % 2 !== 0) {
+    diagnostics.push("/sections/3/steps must alternate prompt-answer pairs with even step count");
+    return;
+  }
+
+  const pairCount = Math.floor(steps.length / 2);
+  if (pairCount < 4 || pairCount > 6) {
+    diagnostics.push("/sections/3/steps must include 4-6 controlled_variation prompt-answer pairs");
+  }
+
+  for (let index = 0; index < pairCount; index += 1) {
+    const promptStep = steps[index * 2] || {};
+    const answerStep = steps[index * 2 + 1] || {};
+
+    if (promptStep.role !== "narrator_en") {
+      diagnostics.push(`/sections/3/steps/${index * 2}/role must be narrator_en`);
+    }
+    const promptText = String(promptStep.text || "").trim();
+    if (!/^say:/i.test(promptText)) {
+      diagnostics.push(`/sections/3/steps/${index * 2}/text must use short Say:-style English prompt`);
+    }
+    if (containsJapaneseCharacters(promptText)) {
+      diagnostics.push(`/sections/3/steps/${index * 2}/text must be English-only prompt`);
+    }
+
+    const isJapaneseSpeaker = answerStep.role === "speaker_male_ja" || answerStep.role === "speaker_female_ja";
+    if (!isJapaneseSpeaker) {
+      diagnostics.push(`/sections/3/steps/${index * 2 + 1}/role must be Japanese speaker`);
+      continue;
+    }
+    if (!(answerStep.interaction === "repeat" || answerStep.interaction === "shadow" || answerStep.interaction === "answer")) {
+      diagnostics.push(`/sections/3/steps/${index * 2 + 1}/interaction must be repeat, shadow, or answer`);
+    }
+    if (answerStep.expectsLearnerResponse !== true) {
+      diagnostics.push(`/sections/3/steps/${index * 2 + 1}/expectsLearnerResponse must be true`);
+    }
+    if (Number(answerStep.pauseAfterMs) <= 0) {
+      diagnostics.push(`/sections/3/steps/${index * 2 + 1}/pauseAfterMs must be > 0`);
+    }
+    if (!containsJapaneseCharacters(answerStep.text)) {
+      diagnostics.push(`/sections/3/steps/${index * 2 + 1}/text must contain Japanese characters`);
+    }
+  }
+}
+
+function validateMiniDialogueStages(section, diagnostics) {
+  const japaneseSteps = getJapaneseSteps(section);
+  const clearStage = japaneseSteps.filter((step) =>
+    step.interaction === "listen"
+    && step.expectsLearnerResponse === false
+    && Number(step.pauseAfterMs) === 0
+    && Number(step.synthesisSpeed) <= 0.96
+  );
+  const repeatStage = japaneseSteps.filter((step) =>
+    (step.interaction === "repeat" || step.interaction === "shadow" || step.interaction === "answer")
+    && step.expectsLearnerResponse === true
+    && Number(step.pauseAfterMs) > 0
+  );
+  const naturalStage = japaneseSteps.filter((step) =>
+    step.interaction === "listen"
+    && step.expectsLearnerResponse === false
+    && Number(step.pauseAfterMs) === 0
+    && Number(step.synthesisSpeed) >= 0.99
+  );
+
+  const baseLineCount = Math.min(clearStage.length, repeatStage.length, naturalStage.length);
+  if (baseLineCount < 4 || baseLineCount > 8) {
+    diagnostics.push("/sections/4/steps must support 4-8 mini_dialogue lines across clear/repeat/natural stages");
+  }
+
+  if (clearStage.length === 0 || repeatStage.length === 0 || naturalStage.length === 0) {
+    diagnostics.push("/sections/4/steps must include clear full dialogue, repeat mode with pauses, and natural full dialogue stages");
+  }
+}
+
+function validateFinalNaturalPassNarration(section, diagnostics) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  const japaneseSteps = getJapaneseSteps(section);
+  const hasLearnerResponsePauses = japaneseSteps.some((step) => step.expectsLearnerResponse && Number(step.pauseAfterMs) > 0);
+  if (hasLearnerResponsePauses) {
+    return;
+  }
+
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index] || {};
+    if (step.role !== "narrator_en") {
+      continue;
+    }
+    const text = String(step.text || "").trim();
+    if (FINAL_NARRATOR_ACTION_WORD_RE.test(text)) {
+      diagnostics.push(`/sections/5/steps/${index}/text must not ask learner action words in listen-only final_natural_pass`);
+    }
+  }
+}
+
+function validateLearnerResponsePauseRules(sections, diagnostics) {
+  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+    const section = sections[sectionIndex] || {};
+    const steps = Array.isArray(section.steps) ? section.steps : [];
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex] || {};
+      const isJapaneseSpeaker = step.role === "speaker_male_ja" || step.role === "speaker_female_ja";
+      const isLearnerResponseInteraction = step.interaction === "repeat" || step.interaction === "shadow" || step.interaction === "answer";
+      if (!isJapaneseSpeaker || !isLearnerResponseInteraction || !step.expectsLearnerResponse) {
+        continue;
+      }
+      if (Number(step.pauseAfterMs) <= 0) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/pauseAfterMs must be > 0 for Japanese ${step.interaction} steps expecting learner response`);
+      }
+    }
+  }
+}
+
+function validateRoleLanguageRules(sections, diagnostics) {
+  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+    const section = sections[sectionIndex] || {};
+    const steps = Array.isArray(section.steps) ? section.steps : [];
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex] || {};
+      const text = String(step.text || "");
+
+      const isJapaneseSpeaker = step.role === "speaker_male_ja" || step.role === "speaker_female_ja";
+      if (isJapaneseSpeaker && !containsJapaneseCharacters(text)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/text Japanese speaker steps must contain Japanese characters`);
+      }
+    }
+  }
 }
 
 function validateEpisodeV1(episode) {

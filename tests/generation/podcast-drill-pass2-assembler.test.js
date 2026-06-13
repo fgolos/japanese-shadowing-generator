@@ -213,6 +213,8 @@ test("Pass 2 controlled_variation has 4-6 English prompt and Japanese answer pai
     assert.equal(prompt.role, "narrator_en");
     assert.equal(prompt.interaction, "answer");
     assert.ok(prompt.pauseAfterMs > 0);
+    assert.equal(/^Say:/i.test(prompt.text), true);
+    assert.equal(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(prompt.text), false);
 
     assert.equal(answer.role === "speaker_male_ja" || answer.role === "speaker_female_ja", true);
     assert.equal(answer.interaction, "repeat");
@@ -337,3 +339,14 @@ test("Pass 2 output is deterministic for same input", () => {
 
   assert.deepEqual(first, second);
 });
+
+test("Pass 2 setup narration includes the provided topic", () => {
+  const pass1 = buildPass1({ topic: "～たり～たりする" });
+  const episode = buildPass2Episode(pass1);
+  const setupSection = episode.sections.find((section) => section.type === "setup");
+  const setupText = setupSection.steps[0].text;
+
+  assert.ok(setupText.includes("～たり～たりする"), "Pass 2 setup narration must include the topic");
+  assert.ok(setupText.includes("shadowing topic:"), "Pass 2 setup should mention 'shadowing topic'");
+});
+

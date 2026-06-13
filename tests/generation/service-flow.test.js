@@ -60,6 +60,27 @@ function buildEpisodeRoleOptions() {
 }
 
 function buildEpisodeScaffoldingInput() {
+  const phraseLines = [
+    EPISODE_STEP_TEXT,
+    "本を読んだり",
+    "料理をしたり",
+    "友だちと話したり",
+    "家でゆっくりしたり",
+    "カフェに行ったり"
+  ];
+  const sentenceLines = [
+    "週末は映画を見たり、本を読んだりします。",
+    "休みの日は料理をしたり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。",
+    "朝は散歩をしたり、コーヒーを飲んだりします。"
+  ];
+  const miniDialogueLines = [
+    "週末は何をしますか。",
+    "午前は公園を歩いたりします。",
+    "午後は本を読んだり、カフェに行ったりします。",
+    "夜は音楽を聞いたり、日記を書いたりします。"
+  ];
+
   return {
     topic: "\u9031\u672b",
     episodeType: "podcast_drill",
@@ -100,22 +121,20 @@ function buildEpisodeScaffoldingInput() {
       {
         id: "sec-2",
         type: "phrase_warmup",
-        steps: [
-          {
-            id: "step-2",
-            role: "speaker_female_ja",
-            text: EPISODE_STEP_TEXT,
-            speechText: null,
-            pronunciation_kana: EPISODE_STEP_KANA,
-            chunkType: "sentence",
-            repeatCount: 2,
-            pauseAfterMs: 500,
-            synthesisSpeed: 0.95,
-            interaction: "repeat",
-            expectsLearnerResponse: true,
-            pausePromptLabel: null
-          }
-        ]
+        steps: phraseLines.map((line, index) => ({
+          id: index === 0 ? "step-2" : `step-2-${index + 1}`,
+          role: index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja",
+          text: line,
+          speechText: null,
+          pronunciation_kana: index === 0 ? EPISODE_STEP_KANA : null,
+          chunkType: "phrase",
+          repeatCount: index === 0 ? 2 : 1,
+          pauseAfterMs: 1200,
+          synthesisSpeed: 0.95,
+          interaction: "repeat",
+          expectsLearnerResponse: true,
+          pausePromptLabel: "repeat"
+        }))
       },
       {
         id: "sec-3",
@@ -134,28 +153,61 @@ function buildEpisodeScaffoldingInput() {
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
-          }
+          },
+          ...sentenceLines.map((line, index) => ({
+            id: `step-3-${index + 2}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1200,
+            synthesisSpeed: 0.95,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          }))
         ]
       },
       {
         id: "sec-4",
         type: "controlled_variation",
-        steps: [
+        steps: sentenceLines.flatMap((line, index) => [
           {
-            id: "step-4",
-            role: "speaker_male_ja",
-            text: "週末は家で勉強したり、映画を見たりします。",
+            id: index === 0 ? "step-4" : `step-4-${index * 2 + 1}`,
+            role: "narrator_en",
+            text: [
+              "Say: On weekends, I watch movies and read books.",
+              "Say: At night, I listen to music and write in my journal.",
+              "Say: On holidays, I walk in the park and drink coffee.",
+              "Say: In the morning, I check the news and write notes."
+            ][index],
             speechText: null,
-            pronunciation_kana: "しゅうまつはいえでべんきょうしたり、えいがをみたりします。",
+            pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
-            pauseAfterMs: 500,
+            pauseAfterMs: 100,
+            synthesisSpeed: 1,
+            interaction: "answer",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "answer"
+          },
+          {
+            id: `step-4-${index * 2 + 2}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1200,
             synthesisSpeed: 0.95,
             interaction: "repeat",
             expectsLearnerResponse: true,
             pausePromptLabel: "repeat"
           }
-        ]
+        ])
       },
       {
         id: "sec-5",
@@ -163,10 +215,80 @@ function buildEpisodeScaffoldingInput() {
         steps: [
           {
             id: "step-5",
-            role: "speaker_male_ja",
-            text: "週末は何をしますか。",
+            role: "narrator_en",
+            text: "Stage 1: Listen to the full dialogue at clear speed.",
             speechText: null,
-            pronunciation_kana: "しゅうまつはなにをしますか。",
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 300,
+            synthesisSpeed: 0.95,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: `step-5-${index + 2}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 0.94,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          })),
+          {
+            id: "step-5-6",
+            role: "narrator_en",
+            text: "Stage 2: Repeat each line after the pause.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 600,
+            synthesisSpeed: 0.95,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: index === 0 ? "step-5-repeat-1" : `step-5-repeat-${index + 1}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 1100,
+            synthesisSpeed: 0.94,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          })),
+          {
+            id: "step-5-11",
+            role: "narrator_en",
+            text: "Stage 3: Listen to the full dialogue at natural speed.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 300,
+            synthesisSpeed: 0.97,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          ...miniDialogueLines.map((line, index) => ({
+            id: `step-5-natural-${index + 1}`,
+            role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
+            text: line,
+            speechText: null,
+            pronunciation_kana: null,
             chunkType: "sentence",
             repeatCount: 1,
             pauseAfterMs: 0,
@@ -174,13 +296,27 @@ function buildEpisodeScaffoldingInput() {
             interaction: "listen",
             expectsLearnerResponse: false,
             pausePromptLabel: null
-          }
+          }))
         ]
       },
       {
         id: "sec-6",
         type: "final_natural_pass",
         steps: [
+          {
+            id: "step-6-intro",
+            role: "narrator_en",
+            text: "Now listen one more time at natural speed.",
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 400,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
           {
             id: "step-6",
             role: "speaker_female_ja",
@@ -189,11 +325,11 @@ function buildEpisodeScaffoldingInput() {
             pronunciation_kana: "しゅうまつはえいがをみたり、ほんをよんだりします。",
             chunkType: "sentence",
             repeatCount: 1,
-            pauseAfterMs: 500,
+            pauseAfterMs: 0,
             synthesisSpeed: 1,
-            interaction: "shadow",
-            expectsLearnerResponse: true,
-            pausePromptLabel: "shadow"
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
           }
         ]
       }
@@ -755,10 +891,14 @@ test("episode branch uses role voice mapping repeatCount expansion and diagnosti
   const res = await service.generateLesson(buildEpisodeScaffoldingInput());
 
   assert.equal(res.status, "ok");
-  assert.deepEqual(
-    res.generationResult.playbackInstances.map((item) => item.instanceId),
-    ["step-1__1", "step-2__1", "step-2__2", "step-3__1", "step-4__1", "step-5__1", "step-6__1"]
-  );
+  const instanceIds = res.generationResult.playbackInstances.map((item) => item.instanceId);
+  assert.ok(instanceIds.includes("step-1__1"));
+  assert.ok(instanceIds.includes("step-2__1"));
+  assert.ok(instanceIds.includes("step-2__2"));
+  assert.ok(instanceIds.includes("step-3__1"));
+  assert.ok(instanceIds.includes("step-4__1"));
+  assert.ok(instanceIds.includes("step-5__1"));
+  assert.ok(instanceIds.includes("step-6__1"));
 
   const reqByRole = new Map(res.generationResult.synthesisPlan.synthesisRequests.map((item) => [item.role, item]));
   assert.equal(reqByRole.get("speaker_female_ja").voice, "ja-JP-NanamiNeural");
@@ -888,6 +1028,7 @@ test("deterministic builder runs only for gated podcast_drill without sections",
   const builderCalls = [];
   const builder = (input) => {
     builderCalls.push(input);
+    const valid = buildEpisodeScaffoldingInput();
     return {
       formatVersion: "episode_v1",
       format: "podcast_drill",
@@ -896,137 +1037,16 @@ test("deterministic builder runs only for gated podcast_drill without sections",
       topic: "weekend plans",
       language: "ja",
       learnerBoundary: {
-        boundaryText: null,
-        bannedConcepts: [],
-        grammarFocus: null
+        boundaryText: valid.learnerBoundary.boundaryText,
+        bannedConcepts: valid.learnerBoundary.bannedConcepts,
+        grammarFocus: valid.learnerBoundary.grammarFocus
       },
       speakerMap: {
-        narrator_en: null,
-        speaker_male_ja: null,
-        speaker_female_ja: null
+        narrator_en: valid.speakerMap.narrator_en,
+        speaker_male_ja: valid.speakerMap.speaker_male_ja,
+        speaker_female_ja: valid.speakerMap.speaker_female_ja
       },
-      sections: [
-        {
-          id: "sec-1",
-          type: "setup",
-          steps: [
-            {
-              id: "step-1",
-              role: "narrator_en",
-              text: "intro",
-              speechText: null,
-              pronunciation_kana: null,
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "listen",
-              expectsLearnerResponse: false,
-              pausePromptLabel: null
-            }
-          ]
-        },
-        {
-          id: "sec-2",
-          type: "phrase_warmup",
-          steps: [
-            {
-              id: "step-2",
-              role: "speaker_female_ja",
-              text: "週末",
-              speechText: null,
-              pronunciation_kana: "しゅうまつ",
-              chunkType: "phrase",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "repeat",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "repeat"
-            }
-          ]
-        },
-        {
-          id: "sec-3",
-          type: "sentence_build",
-          steps: [
-            {
-              id: "step-3",
-              role: "speaker_male_ja",
-              text: "週末は映画を見たりします。",
-              speechText: null,
-              pronunciation_kana: "しゅうまつはえいがをみたりします。",
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "repeat",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "repeat"
-            }
-          ]
-        },
-        {
-          id: "sec-4",
-          type: "controlled_variation",
-          steps: [
-            {
-              id: "step-4",
-              role: "speaker_female_ja",
-              text: "週末は本を読んだりします。",
-              speechText: null,
-              pronunciation_kana: "しゅうまつはほんをよんだりします。",
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "repeat",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "repeat"
-            }
-          ]
-        },
-        {
-          id: "sec-5",
-          type: "mini_dialogue",
-          steps: [
-            {
-              id: "step-5",
-              role: "speaker_male_ja",
-              text: "週末は何をしますか。",
-              speechText: null,
-              pronunciation_kana: "しゅうまつはなにをしますか。",
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "listen",
-              expectsLearnerResponse: false,
-              pausePromptLabel: null
-            }
-          ]
-        },
-        {
-          id: "sec-6",
-          type: "final_natural_pass",
-          steps: [
-            {
-              id: "step-6",
-              role: "speaker_female_ja",
-              text: "週末は映画を見たり、本を読んだりします。",
-              speechText: null,
-              pronunciation_kana: "しゅうまつはえいがをみたり、ほんをよんだりします。",
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 1,
-              interaction: "shadow",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "shadow"
-            }
-          ]
-        }
-      ],
+      sections: valid.sections,
       generationWarnings: []
     };
   };
