@@ -67,3 +67,23 @@ test("helpers normalize sourceStepId to sourceSegmentId for episode timing insta
   );
   assert.equal(mapped.text, "line");
 });
+
+test("episode timing pause window stays inactive while pause metadata is preserved", () => {
+  const stepInstances = [
+    {
+      instanceId: "e1",
+      sourceStepId: "step-1",
+      startMs: 0,
+      speechEndMs: 900,
+      endMs: 1200,
+      requestedPauseAfterMs: 300,
+      actualPauseAfterMs: 300
+    }
+  ];
+
+  assert.equal(findActivePlaybackInstance(stepInstances, 899).instanceId, "e1");
+  assert.equal(findActivePlaybackInstance(stepInstances, 900), null);
+  assert.equal(findActivePlaybackInstance(stepInstances, 1199), null);
+  assert.equal(stepInstances[0].requestedPauseAfterMs, 300);
+  assert.equal(stepInstances[0].actualPauseAfterMs, 300);
+});

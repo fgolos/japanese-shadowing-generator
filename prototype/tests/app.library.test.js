@@ -143,7 +143,14 @@ test("normalizeLibraryLessonResponse keeps media for episode real library detail
     sync: {
       sampleRate: 24000,
       durationMs: 1200,
-      instances: [{ sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 }]
+      instances: [{
+        sourceStepId: "step-1",
+        startMs: 0,
+        speechEndMs: 900,
+        endMs: 1200,
+        requestedPauseAfterMs: 300,
+        actualPauseAfterMs: 300
+      }]
     },
     scriptText: "speaker_female_ja: 旅行",
     audio: {
@@ -176,4 +183,6 @@ test("normalizeLibraryLessonResponse keeps media for episode real library detail
   assert.equal(normalized.audio.src, "data:audio/mpeg;base64,AQID");
   assert.equal(Array.isArray(normalized.sync.instances), true);
   assert.equal(normalized.sync.instances.length, 1);
+  assert.equal(normalized.sync.instances[0].requestedPauseAfterMs, 300);
+  assert.equal(normalized.sync.instances[0].actualPauseAfterMs, 300);
 });

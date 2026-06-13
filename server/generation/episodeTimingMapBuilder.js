@@ -21,6 +21,21 @@ function assertFiniteField(record, field, instanceId) {
   }
 }
 
+function resolveNonNegativePauseMs(value, fieldName, instanceId) {
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+
+  if (value < 0) {
+    throw createError(
+      ERROR_CODES.TIMING_MAP_INVALID,
+      `Timing record for instance ${instanceId} has negative ${fieldName}: ${value}`
+    );
+  }
+
+  return value;
+}
+
 function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalDurationMs) {
   if (!Array.isArray(playbackInstances) || playbackInstances.length === 0) {
     throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "playbackInstances must be a non-empty array.");
@@ -146,6 +161,14 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
 
     prevEndSample = record.endSample;
 
+    const requestedPauseAfterMs = resolveNonNegativePauseMs(record.requestedPauseAfterMs, "requestedPauseAfterMs", instanceId)
+      ?? resolveNonNegativePauseMs(inst.pauseAfterMs, "requestedPauseAfterMs", instanceId)
+      ?? 0;
+    const derivedActualPauseAfterMs = record.endMs - record.speechEndMs;
+    const actualPauseAfterMs = resolveNonNegativePauseMs(record.actualPauseAfterMs, "actualPauseAfterMs", instanceId)
+      ?? resolveNonNegativePauseMs(derivedActualPauseAfterMs, "actualPauseAfterMs", instanceId)
+      ?? 0;
+
     instances.push({
       instanceId,
       sourceStepId: inst.sourceStepId || null,
@@ -159,8 +182,8 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
       startSample: record.startSample,
       speechEndSample: record.speechEndSample,
       endSample: record.endSample,
-      requestedPauseAfterMs: inst.pauseAfterMs || 0,
-      actualPauseAfterMs: inst.pauseAfterMs || 0
+      requestedPauseAfterMs,
+      actualPauseAfterMs
     });
   }
 

@@ -144,12 +144,14 @@ function assembleLosslessEpisodeWav(input, options) {
     totalPcmBytes += speechPcm.length;
     currentSample += speechSampleCount;
 
-    // Insert pause.
+    // Insert pause and keep both requested and rendered pause duration for sync consumers.
     const pauseAfterMs = Number.isInteger(instance.pauseAfterMs) ? instance.pauseAfterMs : 0;
+    let actualPauseAfterMs = 0;
     if (pauseAfterMs > 0) {
       const silence = generateSilencePcm(pauseAfterMs, config.format);
       const silencePcm = silence.pcmBuffer;
       const silenceSampleCount = silence.sampleCount;
+      actualPauseAfterMs = silence.actualDurationMs;
       pcmParts.push(silencePcm);
       totalPcmBytes += silencePcm.length;
       currentSample += silenceSampleCount;
@@ -165,7 +167,9 @@ function assembleLosslessEpisodeWav(input, options) {
       endSample: pauseEndSample,
       startMs: (speechStartSample * 1000) / config.format.sampleRate,
       speechEndMs: (speechEndSample * 1000) / config.format.sampleRate,
-      endMs: (pauseEndSample * 1000) / config.format.sampleRate
+      endMs: (pauseEndSample * 1000) / config.format.sampleRate,
+      requestedPauseAfterMs: pauseAfterMs,
+      actualPauseAfterMs
     };
 
     timingRecords.push(timingRecord);

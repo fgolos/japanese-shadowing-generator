@@ -154,7 +154,14 @@ function buildEpisodeRealPackage(overrides) {
     sync: {
       sampleRate: 24000,
       durationMs: 1200,
-      instances: [{ sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 }]
+      instances: [{
+        sourceStepId: "step-1",
+        startMs: 0,
+        speechEndMs: 900,
+        endMs: 1200,
+        requestedPauseAfterMs: 300,
+        actualPauseAfterMs: 300
+      }]
     },
     scriptText: "speaker_female_ja: 旅行",
     audioBuffer: Buffer.from([1, 2, 3, 4]),
@@ -784,6 +791,8 @@ test("library store: episode real save persists media and read returns playback-
   assert.equal(readResult.episodeType, "podcast_drill");
   assert.ok(readResult.generationResult);
   assert.ok(readResult.sync);
+  assert.equal(readResult.sync.instances[0].requestedPauseAfterMs, 300);
+  assert.equal(readResult.sync.instances[0].actualPauseAfterMs, 300);
   assert.equal(readResult.scriptText, "speaker_female_ja: 旅行");
   assert.ok(Buffer.isBuffer(readResult.audioBuffer));
   assert.equal(readResult.audioByteLength, 4);
