@@ -343,28 +343,29 @@ function buildEpisodePreviewPayload() {
       kind: "episode_v1_scaffolding",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: weekend plans",
         topic: "weekend plans",
         language: "ja",
         sections: [
           {
             id: "sec-1",
-            type: "vocabulary_warmup",
+            type: "setup",
             steps: [
               {
                 id: "s1",
                 role: "speaker_female_ja",
                 text: "週末は映画を見ます。",
                 interaction: "repeat",
-                repeatCount: 2
+                repeatCount: 2,
+                pauseAfterMs: 600
               }
             ]
           },
           {
             id: "sec-2",
-            type: "grammar_sandwich",
+            type: "phrase_warmup",
             steps: [
               {
                 id: "s2",
@@ -377,7 +378,7 @@ function buildEpisodePreviewPayload() {
           },
           {
             id: "sec-3",
-            type: "flowing_dialogue",
+            type: "sentence_build",
             steps: [
               {
                 id: "s3",
@@ -390,7 +391,7 @@ function buildEpisodePreviewPayload() {
           },
           {
             id: "sec-4",
-            type: "active_challenge",
+            type: "controlled_variation",
             steps: [
               {
                 id: "s4",
@@ -403,7 +404,7 @@ function buildEpisodePreviewPayload() {
           },
           {
             id: "sec-5",
-            type: "outro_challenge",
+            type: "mini_dialogue",
             steps: [
               {
                 id: "s5",
@@ -411,6 +412,21 @@ function buildEpisodePreviewPayload() {
                 text: "Great job. Review and repeat once more.",
                 interaction: "listen",
                 repeatCount: 1
+              }
+            ]
+          },
+          {
+            id: "sec-6",
+            type: "final_natural_pass",
+            steps: [
+              {
+                id: "s6",
+                role: "speaker_female_ja",
+                text: "日曜日は料理したり、友だちに会ったりします。",
+                interaction: "shadow",
+                repeatCount: 1,
+                requestedPauseAfterMs: 800,
+                actualPauseAfterMs: 780
               }
             ]
           }
@@ -424,9 +440,9 @@ function buildEpisodePreviewPayload() {
         instanceToSynthesis: []
       },
       diagnostics: {
-        playbackStepCount: 5,
-        playbackInstanceCount: 6,
-        uniqueSynthesisRequestCount: 5
+        playbackStepCount: 6,
+        playbackInstanceCount: 7,
+        uniqueSynthesisRequestCount: 6
       }
     }
   };
@@ -440,7 +456,11 @@ test("normalizeGeneratedResponse maps episode preview payload to transcript-only
   assert.equal(normalized.formatVersion, "episode_v1");
   assert.equal(normalized.episodeType, "podcast_drill");
   assert.ok(normalized.lesson);
-  assert.equal(normalized.lesson.sections.length, 5);
+  assert.equal(normalized.lesson.sections.length, 6);
+  assert.equal(normalized.lesson.formatVersion, "episode_v1");
+  assert.equal(normalized.lesson.format, "podcast_drill");
+  assert.equal(normalized.lesson.episodeType, "podcast_drill");
+  assert.equal(normalized.lesson.episode_type, "shadowing_marathon");
   assert.equal(normalized.audio, null);
   assert.equal(normalized.script, null);
   assert.deepEqual(normalized.syncInstances, []);
@@ -455,21 +475,37 @@ test("episode transcript lines preserve section and step order with metadata and
   assert.deepEqual(
     model.sections.map((section) => section.type),
     [
-      "vocabulary_warmup",
-      "grammar_sandwich",
-      "flowing_dialogue",
-      "active_challenge",
-      "outro_challenge"
+      "setup",
+      "phrase_warmup",
+      "sentence_build",
+      "controlled_variation",
+      "mini_dialogue",
+      "final_natural_pass"
+    ]
+  );
+
+  assert.deepEqual(
+    model.sections.map((section) => section.label),
+    [
+      "setup",
+      "phrase_warmup",
+      "sentence_build",
+      "controlled_variation",
+      "mini_dialogue",
+      "final_natural_pass"
     ]
   );
 
   const allLines = model.sections.flatMap((section) => section.transcriptLines);
-  assert.deepEqual(allLines.map((line) => line.sourceSegmentId), ["s1", "s2", "s3", "s4", "s5"]);
+  assert.deepEqual(allLines.map((line) => line.sourceSegmentId), ["s1", "s2", "s3", "s4", "s5", "s6"]);
   assert.ok(allLines[0].metaLabel.includes("role: speaker_female_ja"));
   assert.ok(allLines[0].metaLabel.includes("interaction: repeat"));
   assert.equal(allLines[0].repeatMarker, "x2");
+  assert.ok(allLines[0].metaLabel.includes("pause: 600ms"));
   assert.ok(allLines[1].metaLabel.includes("role: narrator_en"));
   assert.ok(allLines[1].metaLabel.includes("interaction: listen"));
+  assert.ok(allLines[5].metaLabel.includes("requested_pause: 800ms"));
+  assert.ok(allLines[5].metaLabel.includes("actual_pause: 780ms"));
 });
 
 test("episode preview normalized state is transcript-only without legacy audio/sync assumptions", () => {
@@ -582,4 +618,61 @@ test("buildDeveloperReviewModel fills episode preview mode metadata and duration
   assert.equal(review.durationReview.targetMaxSec, 330);
   assert.equal(review.artifacts.audioSrc, null);
   assert.equal(review.artifacts.scriptSrc, null);
+});
+
+test("normalizeGeneratedResponse properly separates wrapper and canonical episode metadata without fallbacks", () => {
+  // Regression test: verify that formatVersion/episodeType (wrapper) never fallback to format/episode_type (canonical)
+  // and vice versa. Each metadata layer should be kept strictly separate with no cross-contamination.
+  
+  const payload = buildEpisodePreviewPayload();
+  
+  // Ensure the payload has the correct structure
+  assert.equal(payload.formatVersion, "episode_v1", "Wrapper: top-level formatVersion");
+  assert.equal(payload.episodeType, "podcast_drill", "Wrapper: top-level episodeType");
+  assert.equal(payload.generationResult.episode.format, "podcast_drill", "Canonical: episode.format");
+  assert.equal(payload.generationResult.episode.episode_type, "shadowing_marathon", "Canonical: episode.episode_type");
+  
+  const normalized = normalizeGeneratedResponse(payload);
+  
+  // Verify wrapper metadata is preserved as-is
+  assert.equal(normalized.formatVersion, "episode_v1", "Response wrapper: formatVersion");
+  assert.equal(normalized.episodeType, "podcast_drill", "Response wrapper: episodeType");
+  
+  // Verify lesson model has all four metadata fields with proper separation
+  assert.equal(normalized.lesson.formatVersion, "episode_v1", "Lesson wrapper: formatVersion");
+  assert.equal(normalized.lesson.episodeType, "podcast_drill", "Lesson wrapper: episodeType");
+  assert.equal(normalized.lesson.format, "podcast_drill", "Lesson canonical: format");
+  assert.equal(normalized.lesson.episode_type, "shadowing_marathon", "Lesson canonical: episode_type");
+  
+  // Verify no cross-copying happened (e.g., format !== formatVersion, episode_type !== episodeType)
+  assert.notEqual(normalized.lesson.format, normalized.lesson.formatVersion, 
+    "Canonical format should differ from wrapper formatVersion");
+  assert.notEqual(normalized.lesson.episode_type, normalized.lesson.episodeType,
+    "Canonical episode_type should differ from wrapper episodeType");
+});
+
+test("buildDeveloperReviewModel falls back to generationResult.episode for canonical metadata when lesson is absent", () => {
+  // Prove that buildDeveloperReviewModel can extract canonical format and episode_type
+  // from generationResult.episode as a fallback when response.lesson is missing or incomplete.
+  // Wrapper metadata must still only come from response/lesson, never from generationResult.
+  
+  const payload = buildEpisodePreviewPayload();
+  const normalized = normalizeGeneratedResponse(payload);
+  
+  // Create a review model from a response with no lesson but with generationResult.episode
+  const reviewModel = buildDeveloperReviewModel({
+    responseKind: "episode_preview",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: normalized.generationResult
+    // Intentionally omit .lesson to test fallback to generationResult.episode
+  });
+  
+  // Wrapper metadata must come from response level only
+  assert.equal(reviewModel.formatVersion, "episode_v1", "Wrapper: formatVersion from response");
+  assert.equal(reviewModel.episodeType, "podcast_drill", "Wrapper: episodeType from response");
+  
+  // Canonical metadata should fall back to generationResult.episode
+  assert.equal(reviewModel.format, "podcast_drill", "Canonical: format from generationResult.episode fallback");
+  assert.equal(reviewModel.episode_type, "shadowing_marathon", "Canonical: episode_type from generationResult.episode fallback");
 });

@@ -36,8 +36,8 @@ test("normalizeLibraryLessonResponse preserves episode preview library payload a
       kind: "episode_v1_scaffolding",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: Weekend",
         topic: "weekend",
         sections: []
@@ -80,14 +80,14 @@ test("saved episode preview payload loads through normalization into transcript-
       kind: "episode_v1_scaffolding",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: Restaurant",
         topic: "restaurant",
         sections: [
           {
             id: "sec-1",
-            type: "vocabulary_warmup",
+            type: "setup",
             steps: [
               {
                 id: "st-1",
@@ -119,8 +119,35 @@ test("saved episode preview payload loads through normalization into transcript-
   assert.equal(normalizedResponse.syncInstances.length, 0);
   assert.equal(transcript.sections.length, 1);
   assert.equal(transcript.sections[0].transcriptLines.length, 1);
+  assert.equal(transcript.sections[0].label, "setup");
   assert.equal(transcript.sections[0].transcriptLines[0].text, "レストラン");
   assert.equal(transcript.sections[0].transcriptLines[0].repeatMarker, "x2");
+});
+
+test("normalizeLibraryLessonResponse properly separates wrapper and canonical episode metadata", () => {
+  const normalized = normalizeLibraryLessonResponse({
+    lessonId: "55555555-5555-5555-5555-555555555555",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: {
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
+        title: "Podcast Drill: Errands",
+        topic: "errands",
+        sections: []
+      }
+    },
+    metadata: {
+      generationRequestId: "req-episode-canonical"
+    }
+  });
+
+  assert.equal(normalized.status, "ok");
+  assert.equal(normalized.formatVersion, "episode_v1");
+  assert.equal(normalized.episodeType, "podcast_drill");
 });
 
 test("normalizeLibraryLessonResponse keeps media for episode real library detail payload", () => {
@@ -133,8 +160,8 @@ test("normalizeLibraryLessonResponse keeps media for episode real library detail
       kind: "episode_v1_podcast_drill_real",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: Travel",
         topic: "travel",
         sections: []

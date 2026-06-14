@@ -14,6 +14,14 @@
   const EPISODE_PREVIEW_TYPE = "podcast_drill";
   const EPISODE_PREVIEW_KIND = "episode_v1_scaffolding";
   const EPISODE_REAL_KIND = "episode_v1_podcast_drill_real";
+  const EPISODE_SECTION_LABELS = {
+    setup: "setup",
+    phrase_warmup: "phrase_warmup",
+    sentence_build: "sentence_build",
+    controlled_variation: "controlled_variation",
+    mini_dialogue: "mini_dialogue",
+    final_natural_pass: "final_natural_pass"
+  };
 
   function deriveSectionLabel(sectionType) {
     return SECTION_LABELS[sectionType] || "Section";
@@ -23,6 +31,10 @@
     const normalized = String(sectionType || "").trim();
     if (!normalized) {
       return "Section";
+    }
+
+    if (Object.prototype.hasOwnProperty.call(EPISODE_SECTION_LABELS, normalized)) {
+      return EPISODE_SECTION_LABELS[normalized];
     }
 
     return normalized
@@ -114,11 +126,31 @@
       metaParts.push(`repeat: ${repeatCount}`);
     }
 
+    const requestedPauseAfterMs = Number(segment && segment.requestedPauseAfterMs);
+    const actualPauseAfterMs = Number(segment && segment.actualPauseAfterMs);
+    const pauseAfterMs = Number(segment && segment.pauseAfterMs);
+    const pauseLabelParts = [];
+    if (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0) {
+      pauseLabelParts.push(`requested_pause: ${requestedPauseAfterMs}ms`);
+    }
+    if (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0) {
+      pauseLabelParts.push(`actual_pause: ${actualPauseAfterMs}ms`);
+    }
+    if (pauseLabelParts.length === 0 && Number.isFinite(pauseAfterMs) && pauseAfterMs > 0) {
+      pauseLabelParts.push(`pause: ${pauseAfterMs}ms`);
+    }
+    if (pauseLabelParts.length > 0) {
+      metaParts.push(pauseLabelParts.join(" | "));
+    }
+
     return {
       sourceSegmentId,
       text,
       role: role || null,
       interaction: interaction || null,
+      pauseAfterMs: Number.isFinite(pauseAfterMs) ? pauseAfterMs : null,
+      requestedPauseAfterMs: Number.isFinite(requestedPauseAfterMs) ? requestedPauseAfterMs : null,
+      actualPauseAfterMs: Number.isFinite(actualPauseAfterMs) ? actualPauseAfterMs : null,
       metaLabel: metaParts.join(" | "),
       repeatCount,
       repeatMarker: repeatCount > 1 ? `x${repeatCount}` : ""
@@ -410,7 +442,17 @@
           text: String(step.text || ""),
           repeatCount,
           role: normalizeNonEmptyString(step.role),
-          interaction: normalizeNonEmptyString(step.interaction)
+          interaction: normalizeNonEmptyString(step.interaction),
+          expectsLearnerResponse: typeof step.expectsLearnerResponse === "boolean"
+            ? step.expectsLearnerResponse
+            : null,
+          pauseAfterMs: Number.isFinite(step.pauseAfterMs) ? step.pauseAfterMs : null,
+          requestedPauseAfterMs: Number.isFinite(step.requestedPauseAfterMs)
+            ? step.requestedPauseAfterMs
+            : null,
+          actualPauseAfterMs: Number.isFinite(step.actualPauseAfterMs)
+            ? step.actualPauseAfterMs
+            : null
         };
         normalizedSectionSegments.push(segment);
         segments.push(segment);
@@ -424,9 +466,21 @@
       });
     }
 
+    // Wrapper metadata (API envelope)
+    const wrapperFormatVersion = normalizeNonEmptyString(source.formatVersion) || EPISODE_PREVIEW_FORMAT_VERSION;
+    const wrapperEpisodeType = normalizeNonEmptyString(source.episodeType) || EPISODE_PREVIEW_TYPE;
+
+    // Canonical episode metadata (inside episode object)
+    const canonicalFormat = normalizeNonEmptyString(source.format) || "podcast_drill";
+    const canonicalEpisodeType = normalizeNonEmptyString(source.episode_type) || "shadowing_marathon";
+
     return {
       title: normalizeNonEmptyString(source.title) || "Episode Preview",
       topic: normalizeNonEmptyString(source.topic) || "",
+      formatVersion: wrapperFormatVersion,
+      episodeType: wrapperEpisodeType,
+      format: canonicalFormat,
+      episode_type: canonicalEpisodeType,
       sections,
       segments
     };
@@ -505,6 +559,19 @@
     const generationResultEpisode = generationResult.episode && typeof generationResult.episode === "object"
       ? generationResult.episode
       : {};
+    const lesson = response.lesson && typeof response.lesson === "object" ? response.lesson : {};
+
+    // Wrapper metadata from response or lesson
+    const reviewFormatVersion = normalizeNonEmptyString(response.formatVersion)
+      || normalizeNonEmptyString(lesson.formatVersion);
+    const reviewEpisodeType = normalizeNonEmptyString(response.episodeType)
+      || normalizeNonEmptyString(lesson.episodeType);
+
+    // Canonical episode metadata from lesson, fallback to generationResult.episode
+    const reviewFormat = normalizeNonEmptyString(lesson.format)
+      || normalizeNonEmptyString(generationResultEpisode.format);
+    const reviewEpisodeTypeCanonical = normalizeNonEmptyString(lesson.episode_type)
+      || normalizeNonEmptyString(generationResultEpisode.episode_type);
     const durationReview = validationMeta.durationReview && typeof validationMeta.durationReview === "object"
       ? validationMeta.durationReview
       : {};
@@ -551,6 +618,10 @@
 
     return {
       requestId: normalizeNonEmptyString(response.requestId),
+      formatVersion: reviewFormatVersion,
+      episodeType: reviewEpisodeType,
+      format: reviewFormat,
+      episode_type: reviewEpisodeTypeCanonical,
       generationMode,
       speechMode,
       speechProvider,

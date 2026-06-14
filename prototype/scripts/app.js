@@ -86,10 +86,13 @@
 
   function normalizeLibraryLessonResponse(payload) {
     const input = payload && typeof payload === "object" ? payload : {};
+    // Wrapper metadata ONLY - no fallback to canonical fields
+    const formatVersion = String(input.formatVersion || "").trim();
+    const episodeType = String(input.episodeType || "").trim();
 
     if (
-      input.formatVersion === "episode_v1"
-      && input.episodeType === "podcast_drill"
+      formatVersion === "episode_v1"
+      && episodeType === "podcast_drill"
       && input.generationResult
       && input.generationResult.episode
     ) {
@@ -806,6 +809,10 @@
     dom.developerReviewGrid.innerHTML = "";
 
     appendReviewRow("Request ID", review.requestId);
+    appendReviewRow("Format version", review.formatVersion);
+    appendReviewRow("Episode type", review.episodeType);
+    appendReviewRow("Canonical format", review.format);
+    appendReviewRow("Canonical episode type", review.episode_type);
     appendReviewRow("Generation mode", review.generationMode);
     appendReviewRow("Speech mode", review.speechMode);
     appendReviewRow("Speech provider", review.speechProvider);
@@ -1080,9 +1087,22 @@
 
   function mapApiLessonToUiLesson(lessonPayload) {
     const renderModel = LessonViewModel.buildLessonRenderModel(lessonPayload, { generated: true });
+    
+    // Wrapper metadata
+    const wrapperFormatVersion = String((lessonPayload && lessonPayload.formatVersion) || "").trim() || null;
+    const wrapperEpisodeType = String((lessonPayload && lessonPayload.episodeType) || "").trim() || null;
+    
+    // Canonical episode metadata
+    const canonicalFormat = String((lessonPayload && lessonPayload.format) || "").trim() || null;
+    const canonicalEpisodeType = String((lessonPayload && lessonPayload.episode_type) || "").trim() || null;
+
     return {
       title: lessonPayload.title,
       topic: lessonPayload.topic,
+      formatVersion: wrapperFormatVersion,
+      episodeType: wrapperEpisodeType,
+      format: canonicalFormat,
+      episode_type: canonicalEpisodeType,
       sections: renderModel.sections,
       segments: flattenSections(renderModel.sections)
     };
