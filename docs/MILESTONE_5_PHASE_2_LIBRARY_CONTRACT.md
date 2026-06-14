@@ -56,7 +56,7 @@ On successful `POST /api/generate-lesson`, the response shape is:
         "segments": [
           {
             "id": "seg-1",
-            "text": "д»Љж—ҐгЃЇйЂ±жњ«гЃ®дє€е®љгЃ«гЃ¤гЃ„гЃ¦и©±гЃ—гЃѕгЃ™гЂ‚",
+            "text": "今日は週末の予定について話します。",
             "chunkType": "sentence",
             "repeatCount": 1,
             "pauseAfterMs": 800,
@@ -183,7 +183,7 @@ app_data_root/
 ```json
 {
   "title": "What I do on weekends",
-  "topic": "йЂ±жњ«гЃ®дє€е®љ",
+  "topic": "週末の予定",
   "language": "ja",
   "sections": [],
   "generationWarnings": []
@@ -240,7 +240,7 @@ Notes:
     {
       "lessonId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
       "generationRequestId": "req-uuid-from-generation",
-      "topic": "йЂ±жњ«гЃ®дє€е®љ",
+      "topic": "週末の予定",
       "title": "What I do on weekends",
       "createdAt": "2026-06-11T14:25:00.000Z",
       "savedAt": "2026-06-11T14:25:05.000Z",

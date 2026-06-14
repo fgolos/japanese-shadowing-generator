@@ -15,7 +15,7 @@ The application generates complete Japanese shadowing lessons from a topic enter
 The user provides a grammar point, vocabulary topic, conversational situation, or other Japanese-learning subject, such as:
 
 ```text
-пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
+～たり～たりする
 ```
 
 The user then clicks a single button.
@@ -94,18 +94,18 @@ The user:
 Example input:
 
 ```text
-пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
+～たり～たりする
 ```
 
 Example result:
 
 ```text
-Title: дј‘гЃїгЃ®ж—ҐгЃ«дЅ•г‚’гЃ—гЃѕгЃ™гЃ‹
+Title: 休みの日に何をしますか
 
 Audio duration: 5:12
 
 Script:
-дј‘гЃїгЃ®ж—ҐгЃЇгЂЃжњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
+休みの日は、本を読んだり、映画を見たりします。
 ...
 ```
 
@@ -191,7 +191,7 @@ The topic may be:
 Examples:
 
 ```text
-пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
+～たり～たりする
 ```
 
 ```text
@@ -203,7 +203,7 @@ At a Japanese restaurant
 ```
 
 ```text
-Difference between гЃЁжЂќгЃ„гЃѕгЃ™ and гЃЁиЁЂгЃ„гЃѕгЃ—гЃџ
+Difference between と思います and と言いました
 ```
 
 ```text
@@ -291,7 +291,7 @@ A short natural introduction may be included when useful.
 Example:
 
 ```text
-д»Љж—ҐгЃЇгЂЃдј‘гЃїгЃ®ж—ҐгЃ®йЃЋгЃ”гЃ—ж–№гЃ«гЃ¤гЃ„гЃ¦и©±гЃ—гЃѕгЃ™гЂ‚
+今日は、休みの日の過ごし方について話します。
 ```
 
 ---
@@ -303,11 +303,11 @@ The lesson should begin with short, easy examples using the target grammar or vo
 Example:
 
 ```text
-жњ¬г‚’иЄ­г‚“гЃ г‚ЉгЃ—гЃѕгЃ™гЂ‚
+本を読んだりします。
 ```
 
 ```text
-ж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
+映画を見たりします。
 ```
 
 Each sentence may be:
@@ -325,7 +325,7 @@ The same language should then appear in slightly longer sentences.
 Example:
 
 ```text
-дј‘гЃїгЃ®ж—ҐгЃЇгЂЃжњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃж з”»г‚’и¦‹гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚
+休みの日は、本を読んだり、映画を見たりします。
 ```
 
 The lesson should gradually introduce:
@@ -921,7 +921,7 @@ The first release should be considered functionally successful when the followin
 2. The user enters:
 
 ```text
-пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
+～たり～たりする
 ```
 
 3. The user clicks **Generate lesson** once.

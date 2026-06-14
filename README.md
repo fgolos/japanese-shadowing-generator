@@ -93,3 +93,10 @@ Artifacts are stored in local ephemeral storage (`runtime/artifacts` by default)
 
 For milestone-level implementation details and checklists, see `docs/`.
 For the final Milestone 3 wrap-up, see `docs/MILESTONE_3_RESULT.md` and `docs/MILESTONE_3_MANUAL_TEST_CHECKLIST.md`.
+
+## UTF-8 hygiene for Japanese text
+
+- Japanese text in this repo should always be UTF-8.
+- Terminal mojibake is not, by itself, proof that files are corrupted.
+- Before changing Japanese text, run `npm run check:mojibake`.
+- In PowerShell, use UTF-8 console settings when inspecting Japanese text.

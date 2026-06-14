@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node server/index.js",
     "start": "node server/index.js",
+    "check:mojibake": "node scripts/check-mojibake.js",
     "test:m1": "node --test \"prototype/tests/*.test.js\"",
     "test:m2": "node --test \"tests/generation/*.test.js\"",
     "test": "npm run test:m1 && npm run test:m2"

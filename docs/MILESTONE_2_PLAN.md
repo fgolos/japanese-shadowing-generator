@@ -111,8 +111,8 @@ Reason:
 
 ```json
 {
-  "title": "дј‘гЃїгЃ®ж—ҐгЃ«дЅ•г‚’гЃ—гЃѕгЃ™гЃ‹",
-  "topic": "пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹",
+  "title": "休みの日に何をしますか",
+  "topic": "～たり～たりする",
   "language": "ja",
   "sections": [
     {
@@ -121,7 +121,7 @@ Reason:
       "segments": [
         {
           "id": "seg_001",
-          "text": "д»Љж—ҐгЃЇдј‘гЃїгЃ®ж—ҐгЃ®йЃЋгЃ”гЃ—ж–№гЃ«гЃ¤гЃ„гЃ¦з·ґзї’гЃ—гЃѕгЃ™гЂ‚",
+          "text": "今日は休みの日の過ごし方について練習します。",
           "chunkType": "phrase",
           "repeatCount": 1,
           "pauseAfterMs": 450,
@@ -449,9 +449,9 @@ Add tests for:
 
 Run generation for topics:
 
-- Japanese: пЅћгЃџг‚ЉпЅћгЃџг‚ЉгЃ™г‚‹
+- Japanese: ～たり～たりする
 - English: talking about things I did last weekend
-- Russian: РєР°Рє СЂР°СЃСЃРєР°Р·Р°С‚СЊ Рѕ СЃРІРѕРёС… РїР»Р°РЅР°С… РЅР° РІС‹С…РѕРґРЅС‹Рµ
+- Russian: как рассказать о своих планах на выходные
 
 For each:
 
