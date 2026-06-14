@@ -7,6 +7,8 @@ const {
   EPISODE_TYPES,
   EPISODE_CANONICAL_FORMAT,
   EPISODE_CANONICAL_TYPE,
+  EPISODE_CANONICAL_TYPES,
+  PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER,
   SHADOWING_MARATHON_SECTION_ORDER
 } = require("../../server/generation/episodeV1Contract");
 
@@ -157,10 +159,61 @@ function buildValidEpisode(overrides) {
   return episode;
 }
 
+function buildValidProgressiveEpisode(overrides) {
+  return buildEpisodeV1(Object.assign({
+    format: "podcast_drill",
+    episode_type: "progressive_grammar_drill",
+    title: "Progressive Grammar Drill",
+    topic: "〜たり〜たりする",
+    learnerBoundary: {
+      boundaryText: "Level: genki_16",
+      bannedConcepts: [],
+      grammarFocus: "〜たり〜たりする"
+    },
+    speakerMap: {
+      narrator_en: null,
+      speaker_male_ja: null,
+      speaker_female_ja: null
+    },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_setup",
+        steps: [
+          buildStep("bs-step-1", "narrator_en", "Today we will practise this grammar pattern."),
+          {
+            ...buildStep("bs-step-2", "speaker_female_ja", "〜たり〜たりする"),
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pauseAfterMs: 0
+          },
+          buildStep("bs-step-3", "narrator_en", "You will hear each sentence twice. Repeat during the pauses.")
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "progressive_sentences",
+        steps: [
+          buildStep("ps-step-1-en", "narrator_en", "I do two actions on weekends."),
+          {
+            ...buildStep("ps-step-1-ja", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。"),
+            repeatCount: 2,
+            pauseAfterMs: 3200,
+            interaction: "repeat",
+            expectsLearnerResponse: true
+          }
+        ]
+      }
+    ],
+    generationWarnings: []
+  }, overrides || {}));
+}
+
 test("supports only canonical episodeType", () => {
   assert.deepEqual(EPISODE_TYPES, ["podcast_drill"]);
   assert.equal(EPISODE_CANONICAL_FORMAT, "podcast_drill");
   assert.equal(EPISODE_CANONICAL_TYPE, "shadowing_marathon");
+  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["shadowing_marathon", "progressive_grammar_drill"]);
 });
 
 test("valid canonical episode passes contract", () => {
@@ -253,6 +306,55 @@ test("wrong episode_type fails validation", () => {
 test("exact six-section order passes validation", () => {
   const result = validateEpisodeV1(buildValidEpisode());
   assert.equal(result.valid, true);
+});
+
+test("schema accepts progressive_grammar_drill with required two sections", () => {
+  const episode = buildValidProgressiveEpisode();
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, true);
+  assert.equal(episode.episode_type, "progressive_grammar_drill");
+  assert.deepEqual(episode.sections.map((section) => section.type), PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER);
+});
+
+test("progressive_grammar_drill required section order is enforced", () => {
+  const episode = buildValidProgressiveEpisode({
+    sections: [
+      buildValidProgressiveEpisode().sections[1],
+      buildValidProgressiveEpisode().sections[0]
+    ]
+  });
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/type")));
+});
+
+test("progressive brief_setup enforces language separation", () => {
+  const episode = buildValidProgressiveEpisode();
+  episode.sections[0].steps[0].text = "Today we will practise this grammar pattern. 〜たり〜たりする";
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("narrator_en steps must not contain Japanese text")));
+});
+
+test("progressive_sentences rejects generic instruction narrator phrases", () => {
+  const episode = buildValidProgressiveEpisode();
+  episode.sections[1].steps[0].text = "Let's start with a simple pattern sentence.";
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("must be a direct meaning/translation")));
+});
+
+test("progressive_sentences rejects Japanese meta grammar-talk lines", () => {
+  const episode = buildValidProgressiveEpisode();
+  episode.sections[1].steps[1].text = "この文について、短く話します。";
+  const result = validateEpisodeV1(episode);
+
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("must not include Japanese grammar-meta term")));
 });
 
 test("buildEpisodeV1 keeps explicit step playback attributes", () => {

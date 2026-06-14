@@ -752,7 +752,7 @@ test("library store: episode preview rejects wrong canonical episode_type", asyn
   wrongType.generationResult.episode.episode_type = "podcast_drill";
   await assert.rejects(
     () => store.saveLessonPackage(wrongType),
-    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon'")
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'")
   );
 });
 
@@ -776,7 +776,7 @@ test("library store: episode real rejects wrong canonical episode_type", async (
   wrongType.generationResult.episode.episode_type = "podcast_drill";
   await assert.rejects(
     () => store.saveLessonPackage(wrongType),
-    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon'")
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'")
   );
 });
 
@@ -810,4 +810,76 @@ test("library store: episode real save persists media and read returns playback-
   assert.ok(Buffer.isBuffer(readResult.audioBuffer));
   assert.equal(readResult.audioByteLength, 4);
   assert.equal(readResult.lesson, undefined);
+});
+
+test("library store: progressive drill save/reload preserves speaker and pause data", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const progressive = buildEpisodePreviewPackage();
+  progressive.generationResult.episode.episode_type = "progressive_grammar_drill";
+  progressive.generationResult.episode.sections = [
+    {
+      id: "sec-1",
+      type: "brief_setup",
+      steps: [
+        {
+          id: "bs-step-1",
+          role: "narrator_en",
+          text: "Today we will practise this grammar pattern.",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
+        },
+        {
+          id: "bs-step-2",
+          role: "speaker_female_ja",
+          text: "〜たり〜たりする",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
+        },
+        {
+          id: "bs-step-3",
+          role: "narrator_en",
+          text: "You will hear each sentence twice. Repeat during the pauses.",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
+        }
+      ]
+    },
+    {
+      id: "sec-2",
+      type: "progressive_sentences",
+      steps: [
+        {
+          id: "ps-step-1-en",
+          role: "narrator_en",
+          text: "I do two actions on weekends.",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
+        },
+        {
+          id: "ps-step-1-ja",
+          role: "speaker_male_ja",
+          text: "週末は映画を見たり、本を読んだりします。",
+          repeatCount: 2,
+          interaction: "repeat",
+          pauseAfterMs: 3400
+        }
+      ]
+    }
+  ];
+
+  const saved = await store.saveLessonPackage(progressive);
+  const readResult = await store.readLesson(saved.lessonId);
+
+  const sentenceStep = readResult.generationResult.episode.sections[1].steps[1];
+  assert.equal(readResult.generationResult.episode.episode_type, "progressive_grammar_drill");
+  assert.equal(sentenceStep.role, "speaker_male_ja");
+  assert.equal(sentenceStep.repeatCount, 2);
+  assert.equal(sentenceStep.pauseAfterMs, 3400);
+  assert.equal(sentenceStep.text, "週末は映画を見たり、本を読んだりします。");
 });

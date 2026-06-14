@@ -178,7 +178,11 @@ test("Unicode ～ topic survives request parsing for canonical podcast-drill rea
       { "Content-Type": "application/json; charset=utf-8" }
     );
 
-    assert.equal(res.statusCode, 200);
+    if (res.statusCode !== 200) {
+      process.stdout.write(`\nDEBUG progressive route response: ${res.body}\n`);
+    }
+
+    assert.equal(res.statusCode, 200, res.body);
     assert.equal(seen.topic, "～たり～たりする");
     assert.equal(seen.settings, undefined);
     const parsed = JSON.parse(res.body);
@@ -335,6 +339,155 @@ test("server accepts optional settings payload in canonical podcast-drill real m
     const parsed = JSON.parse(res.body);
     assert.equal(parsed.episodeGenerationMode, "real");
     assert.equal(parsed.generationResult.kind, "episode_v1_podcast_drill_real");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server forwards progressive_grammar_drill selection and grammar target", async () => {
+  const seen = {};
+  const server = createAppServer({
+    serviceEpisodePreviewReal: {
+      generateLesson: async (input) => {
+        Object.assign(seen, input);
+        return {
+          status: "ok",
+          requestId: "test-progressive",
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          episodeGenerationMode: "real",
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              format: "podcast_drill",
+              episode_type: "progressive_grammar_drill",
+              title: "Progressive Grammar Drill",
+              topic: "〜たり〜たりする",
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "〜たり〜たりする" },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [
+                { id: "sec-1", type: "brief_setup", steps: [] },
+                { id: "sec-2", type: "progressive_sentences", steps: [] }
+              ],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
+          validationMeta: { requestedTopic: input.topic, promptTopicLine: "requestedTopic: x", repairApplied: false, errorCodes: [] },
+          userMessage: "ok"
+        };
+      }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-progressive", savedAt: new Date().toISOString() })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const body = JSON.stringify({
+      topic: "〜たり〜たりする",
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      episodeGenerationMode: "real",
+      canonicalEpisodeType: "progressive_grammar_drill",
+      grammarTarget: "〜たり〜たりする"
+    });
+
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      body,
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(seen.canonicalEpisodeType, "progressive_grammar_drill");
+    assert.equal(seen.grammarTarget, "〜たり〜たりする");
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.generationResult.episode.episode_type, "progressive_grammar_drill");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("progressive real route calls progressive pass1 and returns pair-based episode", async () => {
+  let progressivePass1Calls = 0;
+  const injectedFirstPair = {
+    englishMeaning: "UNIQUE ENGLISH MEANING: I alternate study and rest.",
+    japaneseSentence: "私は勉強したり、休んだりします。",
+    estimatedJapaneseSpeechDurationMs: 4700
+  };
+  const progressiveGrammarDrillPass1Generator = {
+    generatePass1: async () => {
+      progressivePass1Calls += 1;
+      return {
+        ok: true,
+        pass1Result: {
+          sentencePairs: [
+            injectedFirstPair,
+            { englishMeaning: "In the morning, I walk and drink coffee.", japaneseSentence: "朝は散歩したり、コーヒーを飲んだりします。", estimatedJapaneseSpeechDurationMs: 2500 },
+            { englishMeaning: "At night, I listen to music and write my diary.", japaneseSentence: "夜は音楽を聞いたり、日記を書いたりします。", estimatedJapaneseSpeechDurationMs: 2500 },
+            { englishMeaning: "On holidays, I cook and meet friends.", japaneseSentence: "休みの日は料理をしたり、友だちに会ったりします。", estimatedJapaneseSpeechDurationMs: 2800 }
+          ],
+          diagnostics: [],
+          warnings: []
+        }
+      };
+    }
+  };
+
+  const server = createAppServer({
+    serviceEpisodePreviewReal: createGenerateLessonService(process.env, {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: buildEpisodeRoleOptions(),
+      progressiveGrammarDrillPass1Generator,
+      podcastDrillAudioGenerator: null
+    }),
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-progressive-route", savedAt: new Date().toISOString() })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const body = JSON.stringify({
+      topic: "～たり～たりする",
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      episodeGenerationMode: "real",
+      canonicalEpisodeType: "progressive_grammar_drill",
+      grammarTarget: "～たり～たりする",
+      learnerLevel: "genki_16"
+    });
+
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      body,
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.generationResult.episode.episode_type, "progressive_grammar_drill");
+    assert.equal(parsed.generationResult.episode.sections[1].steps[0].text, injectedFirstPair.englishMeaning);
+    assert.equal(parsed.generationResult.episode.sections[1].steps[1].text, injectedFirstPair.japaneseSentence);
+    assert.equal(progressivePass1Calls, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

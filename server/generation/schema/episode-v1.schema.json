@@ -23,7 +23,8 @@
       "const": "podcast_drill"
     },
     "episode_type": {
-      "const": "shadowing_marathon"
+      "type": "string",
+      "enum": ["shadowing_marathon", "progressive_grammar_drill"]
     },
     "title": {
       "type": "string",
@@ -74,95 +75,9 @@
     },
     "sections": {
       "type": "array",
-      "minItems": 6,
-      "maxItems": 6,
-      "prefixItems": [
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "setup"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "phrase_warmup"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "sentence_build"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "controlled_variation"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "mini_dialogue"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "allOf": [
-            {
-              "$ref": "#/$defs/section"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "final_natural_pass"
-                }
-              }
-            }
-          ]
-        }
-      ],
-      "items": false
+      "items": {
+        "$ref": "#/$defs/section"
+      }
     },
     "generationWarnings": {
       "type": "array",
@@ -171,6 +86,162 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "shadowing_marathon"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "setup"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "phrase_warmup"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "sentence_build"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "controlled_variation"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "mini_dialogue"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "final_natural_pass"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "progressive_grammar_drill"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_setup"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "progressive_sentences"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "section": {
       "type": "object",

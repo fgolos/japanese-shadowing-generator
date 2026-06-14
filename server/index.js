@@ -298,6 +298,11 @@ function createAppServer(options) {
           formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
           episodeType: EPISODE_PREVIEW_TYPE,
           episodeGenerationMode: mode.episodeGenerationMode,
+          canonicalEpisodeType: normalizeOptionalString(body.canonicalEpisodeType),
+          grammarTarget: normalizeOptionalString(body.grammarTarget),
+          learnerLevel: normalizeOptionalString(body.learnerLevel),
+          targetDurationSec: Number.isFinite(Number(body.targetDurationSec)) ? Number(body.targetDurationSec) : undefined,
+          topicPreferences: Array.isArray(body.topicPreferences) ? body.topicPreferences : undefined,
           grammarFocus: normalizeOptionalString(body.grammarFocus),
           learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
           bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined

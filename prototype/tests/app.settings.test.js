@@ -30,6 +30,17 @@ test("buildGenerationRequestPayload keeps real episode mode for explicit real se
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "settings"), false);
 });
 
+test("buildGenerationRequestPayload can select progressive_grammar_drill", () => {
+  const payload = buildGenerationRequestPayload(
+    "〜たり〜たりする",
+    GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL
+  );
+
+  assert.equal(payload.episodeGenerationMode, "real");
+  assert.equal(payload.canonicalEpisodeType, "progressive_grammar_drill");
+  assert.equal(payload.grammarTarget, "〜たり〜たりする");
+});
+
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {
   const state = resolveDownloadState(
     { src: "/artifacts/r1/lesson.mp3", downloadName: "lesson.mp3" },

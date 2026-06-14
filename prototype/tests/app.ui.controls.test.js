@@ -41,6 +41,13 @@ test("podcast drill real transcript generation is the default visible option", (
   assert.ok(html.includes("Generating and checking your episode..."));
 });
 
+test("progressive grammar drill option is visible", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("value=\"progressive_grammar_drill_real\""));
+  assert.ok(html.includes("Progressive grammar drill (real)"));
+});
+
 test("removed settings controls are not exposed", () => {
   const html = readIndexHtml();
 

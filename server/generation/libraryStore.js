@@ -25,6 +25,7 @@ const STORAGE_KINDS = {
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_TYPE_PODCAST_DRILL = "podcast_drill";
+const EPISODE_CANONICAL_TYPES = new Set(["shadowing_marathon", "progressive_grammar_drill"]);
 
 function createError(code, message) {
   const error = new Error(message);
@@ -93,6 +94,29 @@ function normalizeStorageKind(input) {
   throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input storageKind is not supported.");
 }
 
+function assertEpisodeStepsPreservedForStorage(episode, inputLabel) {
+  const sections = Array.isArray(episode && episode.sections) ? episode.sections : [];
+  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+    const section = sections[sectionIndex] || {};
+    const steps = Array.isArray(section.steps) ? section.steps : [];
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex] || {};
+      if (typeof step.text !== "string") {
+        throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `${inputLabel} must preserve step text.`);
+      }
+      if (typeof step.role !== "string") {
+        throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `${inputLabel} must preserve step role.`);
+      }
+      if (Object.prototype.hasOwnProperty.call(step, "repeatCount") && (!Number.isInteger(step.repeatCount) || step.repeatCount < 1)) {
+        throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `${inputLabel} must preserve integer repeatCount >= 1.`);
+      }
+      if (Object.prototype.hasOwnProperty.call(step, "pauseAfterMs") && (!Number.isInteger(step.pauseAfterMs) || step.pauseAfterMs < 0)) {
+        throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `${inputLabel} must preserve integer pauseAfterMs >= 0.`);
+      }
+    }
+  }
+}
+
 
 
 function validateEpisodePreviewPackageInput(input) {
@@ -130,13 +154,15 @@ function validateEpisodePreviewPackageInput(input) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.format must be 'podcast_drill'.");
   }
 
-  if (generationResult.episode.episode_type !== "shadowing_marathon") {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'shadowing_marathon'.");
+  if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.sections must be an array.");
   }
+
+  assertEpisodeStepsPreservedForStorage(generationResult.episode, "Episode preview generationResult.episode");
 
   if (!settings || typeof settings !== "object") {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a settings object.");
@@ -205,13 +231,15 @@ function validateEpisodeRealPackageInput(input) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.format must be 'podcast_drill'.");
   }
 
-  if (generationResult.episode.episode_type !== "shadowing_marathon") {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'shadowing_marathon'.");
+  if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.sections must be an array.");
   }
+
+  assertEpisodeStepsPreservedForStorage(generationResult.episode, "Episode real generationResult.episode");
 
   if (!sync || typeof sync !== "object" || !Array.isArray(sync.instances)) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real input must include sync.instances array.");

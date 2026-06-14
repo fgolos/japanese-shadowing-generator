@@ -531,6 +531,58 @@ test("episode transcript lines preserve section and step order with metadata and
   assert.ok(allLines[5].metaLabel.includes("actual_pause: 780ms"));
 });
 
+test("progressive transcript lines show repeat count and pause duration", () => {
+  const payload = buildEpisodePreviewPayload();
+  payload.generationResult.episode.episode_type = "progressive_grammar_drill";
+  payload.generationResult.episode.sections = [
+    {
+      id: "sec-1",
+      type: "brief_setup",
+      steps: [
+        {
+          id: "bs-1",
+          role: "narrator_en",
+          text: "Today we will practise this grammar pattern.",
+          interaction: "listen",
+          repeatCount: 1,
+          pauseAfterMs: 0
+        }
+      ]
+    },
+    {
+      id: "sec-2",
+      type: "progressive_sentences",
+      steps: [
+        {
+          id: "ps-1-en",
+          role: "narrator_en",
+          text: "I do two actions on weekends.",
+          interaction: "listen",
+          repeatCount: 1,
+          pauseAfterMs: 0
+        },
+        {
+          id: "ps-1-ja",
+          role: "speaker_male_ja",
+          text: "週末は映画を見たり、本を読んだりします。",
+          interaction: "repeat",
+          repeatCount: 2,
+          pauseAfterMs: 3300
+        }
+      ]
+    }
+  ];
+
+  const normalized = normalizeGeneratedResponse(payload);
+  const model = buildTranscriptRenderModel(normalized.lesson, normalized.syncInstances);
+  const allLines = model.sections.flatMap((section) => section.transcriptLines);
+  const jpLine = allLines.find((line) => line.sourceSegmentId === "ps-1-ja");
+
+  assert.equal(jpLine.repeatMarker, "x2");
+  assert.ok(jpLine.metaLabel.includes("repeat: 2"));
+  assert.ok(jpLine.metaLabel.includes("pause: 3300ms"));
+});
+
 test("transcript-only episode state omits audio/sync attachment assumptions", () => {
   const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
 

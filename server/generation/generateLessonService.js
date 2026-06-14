@@ -4,6 +4,8 @@ const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
 const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
+const { buildProgressiveGrammarDrillEpisode } = require("./progressiveGrammarDrillEpisodeBuilder");
+const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGrammarDrillPass1Generator");
 const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generator");
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
@@ -29,8 +31,12 @@ function createGenerateLessonService(env, options) {
   const episodeMode = (options && options.episodeMode) || null;
   const episodeComposer = (options && options.episodeComposer) || composeEpisodeScaffolding;
   const podcastDrillEpisodeBuilder = (options && options.podcastDrillEpisodeBuilder) || buildPodcastDrillEpisode;
+  const progressiveGrammarDrillEpisodeBuilder = (options && options.progressiveGrammarDrillEpisodeBuilder)
+    || buildProgressiveGrammarDrillEpisode;
   const podcastDrillPass1Generator = (options && options.podcastDrillPass1Generator)
     || createPodcastDrillPass1Generator(env, { adapter });
+  const progressiveGrammarDrillPass1Generator = (options && options.progressiveGrammarDrillPass1Generator)
+    || createProgressiveGrammarDrillPass1Generator(env, { adapter });
   const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
     || { assemblePass2Episode };
   const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
@@ -49,6 +55,7 @@ function createGenerateLessonService(env, options) {
       ...input,
       requestedTopic,
       topic: requestedTopic,
+      canonicalEpisodeType: resolveCanonicalEpisodeType(input),
       settings: normalizedSettings
     };
 
@@ -74,7 +81,8 @@ function createGenerateLessonService(env, options) {
       try {
         const episodeScaffoldingInput = resolveEpisodeScaffoldingInput(
           generationInput,
-          podcastDrillEpisodeBuilder
+          podcastDrillEpisodeBuilder,
+          progressiveGrammarDrillEpisodeBuilder
         );
         const scaffoldingResult = episodeComposer(
           episodeScaffoldingInput,
@@ -87,6 +95,114 @@ function createGenerateLessonService(env, options) {
     }
 
     if (episodeMode === "podcast_drill_real") {
+      if (generationInput.canonicalEpisodeType === "progressive_grammar_drill") {
+        const progressivePass1Result = await progressiveGrammarDrillPass1Generator.generatePass1({
+          topic: requestedTopic,
+          grammarTarget: normalizeOptionalText(generationInput.grammarTarget)
+            || normalizeOptionalText(generationInput.grammarFocus),
+          learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
+            || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
+          targetDurationSec: generationInput.targetDurationSec
+            || (generationInput.settings && generationInput.settings.targetDurationSec),
+          topicPreferences: Array.isArray(generationInput.topicPreferences) ? generationInput.topicPreferences : []
+        });
+
+        if (!progressivePass1Result.ok) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            progressivePass1Result.errorCode || ERROR_CODES.PROVIDER_ERROR,
+            "progressive_pass1_generation",
+            progressivePass1Result.diagnostics || []
+          );
+        }
+
+        try {
+          const episodeInput = resolveEpisodeScaffoldingInput(
+            {
+              ...generationInput,
+              sentencePairs: progressivePass1Result.pass1Result.sentencePairs
+            },
+            podcastDrillEpisodeBuilder,
+            progressiveGrammarDrillEpisodeBuilder
+          );
+          const scaffoldingResult = episodeComposer(
+            episodeInput,
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+          );
+
+          if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
+            try {
+              const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
+                env,
+                speechMode: env.SPEECH_MODE,
+                ffmpegPath: env.FFMPEG_PATH,
+                ffprobePath: env.FFPROBE_PATH,
+                mp3Bitrate: env.MP3_BITRATE
+              });
+
+              let artifactRecord;
+              try {
+                artifactRecord = await artifactStore.writeArtifacts({
+                  requestId: baseMeta.requestId,
+                  mp3Buffer: audioPackage.audio.mp3Buffer,
+                  scriptBuffer: audioPackage.script.txtBuffer,
+                  lessonTitle: scaffoldingResult.episode.title
+                });
+              } catch (_error) {
+                await artifactStore.removeRequestArtifacts(baseMeta.requestId).catch(() => null);
+                return buildEpisodePodcastDrillRealFailurePayload(
+                  baseMeta,
+                  ERROR_CODES.ARTIFACT_WRITE_FAILED,
+                  "artifact_write",
+                  ["Failed to write audio artifacts"],
+                  [],
+                  []
+                );
+              }
+
+              return buildEpisodePodcastDrillRealSuccessPayloadWithAudio(
+                scaffoldingResult,
+                audioPackage,
+                artifactRecord,
+                baseMeta,
+                {
+                  pass1Diagnostics: progressivePass1Result.pass1Result.diagnostics || [],
+                  pass1Warnings: progressivePass1Result.pass1Result.warnings || []
+                }
+              );
+            } catch (audioError) {
+              const audioErrorCode = (audioError && audioError.code) || ERROR_CODES.PACKAGE_GENERATION_FAILED;
+              return buildEpisodePodcastDrillRealFailurePayload(
+                baseMeta,
+                audioErrorCode,
+                "audio_generation",
+                [String((audioError && audioError.message) || "Audio generation failed")],
+                [],
+                []
+              );
+            }
+          }
+
+          return buildEpisodePodcastDrillRealSuccessPayload(
+            scaffoldingResult,
+            baseMeta,
+            {
+              pass1Diagnostics: progressivePass1Result.pass1Result.diagnostics || [],
+              pass1Warnings: progressivePass1Result.pass1Result.warnings || []
+            }
+          );
+        } catch (error) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            (error && error.code) || ERROR_CODES.PROVIDER_ERROR,
+            (error && error.stage) || "episode_scaffolding",
+            [String((error && error.message) || "Episode scaffolding failed")],
+            [],
+            []
+          );
+        }
+      }
+
       const pass1Result = await podcastDrillPass1Generator.generatePass1({
         topic: requestedTopic,
         grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
@@ -526,9 +642,10 @@ function resolveEpisodeSynthesisOptions(options) {
   };
 }
 
-function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder) {
+function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder, progressiveGrammarDrillEpisodeBuilder) {
   const source = input && typeof input === "object" ? input : {};
   const episodeType = source.episodeType;
+  const canonicalEpisodeType = resolveCanonicalEpisodeType(source);
   const sections = Array.isArray(source.sections) ? source.sections : [];
 
   if (episodeType !== "podcast_drill" || sections.length > 0) {
@@ -539,12 +656,43 @@ function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder) {
     ? source.learnerBoundary
     : {};
 
+  if (canonicalEpisodeType === "progressive_grammar_drill") {
+    return progressiveGrammarDrillEpisodeBuilder({
+      topic: source.requestedTopic || source.topic,
+      grammarTarget: source.grammarTarget || source.grammarFocus || learnerBoundary.grammarFocus,
+      learnerLevel: source.learnerLevel || (source.settings && source.settings.learnerLevel),
+      targetDurationSec: source.targetDurationSec || (source.settings && source.settings.targetDurationSec),
+      topicPreferences: source.topicPreferences,
+      bannedConcepts: source.bannedConcepts || learnerBoundary.bannedConcepts,
+      sentencePairs: source.sentencePairs
+    });
+  }
+
   return podcastDrillEpisodeBuilder({
     topic: source.requestedTopic || source.topic,
     grammarFocus: source.grammarFocus || learnerBoundary.grammarFocus,
     learnerBoundaryText: source.learnerBoundaryText || learnerBoundary.boundaryText,
     bannedConcepts: source.bannedConcepts || learnerBoundary.bannedConcepts
   });
+}
+
+function resolveCanonicalEpisodeType(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const candidates = [
+    source.canonicalEpisodeType,
+    source.episodeCanonicalType,
+    source.episode_type
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") {
+      continue;
+    }
+    const normalized = candidate.trim().toLowerCase();
+    if (normalized === "progressive_grammar_drill") {
+      return "progressive_grammar_drill";
+    }
+  }
+  return "shadowing_marathon";
 }
 
 module.exports = {

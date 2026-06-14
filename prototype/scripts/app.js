@@ -3,7 +3,8 @@
 (function (globalScope) {
   const GENERATION_FORMATS = {
     PODCAST_DRILL_REAL: "podcast_drill_real",
-    PODCAST_DRILL_DETERMINISTIC: "podcast_drill_deterministic"
+    PODCAST_DRILL_DETERMINISTIC: "podcast_drill_deterministic",
+    PROGRESSIVE_GRAMMAR_DRILL_REAL: "progressive_grammar_drill_real"
   };
 
   function resolveResponseKind(normalizedResponse) {
@@ -13,12 +14,14 @@
     return kind || "legacy_lesson";
   }
 
-  function buildGenerationRequestPayload(topic, generationFormat) {
+  function buildGenerationRequestPayload(topic, generationFormat, options) {
     const format = generationFormat === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
       ? GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
-      : GENERATION_FORMATS.PODCAST_DRILL_REAL;
+      : generationFormat === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL
+        ? GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL
+        : GENERATION_FORMATS.PODCAST_DRILL_REAL;
 
-    return {
+    const payload = {
       topic: String(topic || "").trim(),
       formatVersion: "episode_v1",
       episodeType: "podcast_drill",
@@ -26,6 +29,26 @@
         ? "deterministic"
         : "real"
     };
+
+    if (format === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL) {
+      const input = options && typeof options === "object" ? options : {};
+      const grammarTarget = String(input.grammarTarget || topic || "").trim();
+      if (grammarTarget) {
+        payload.grammarTarget = grammarTarget;
+      }
+      if (typeof input.learnerLevel === "string" && input.learnerLevel.trim()) {
+        payload.learnerLevel = input.learnerLevel.trim();
+      }
+      if (Number.isFinite(Number(input.targetDurationSec))) {
+        payload.targetDurationSec = Number(input.targetDurationSec);
+      }
+      if (Array.isArray(input.topicPreferences)) {
+        payload.topicPreferences = input.topicPreferences;
+      }
+      payload.canonicalEpisodeType = "progressive_grammar_drill";
+    }
+
+    return payload;
   }
 
   function resolveDownloadState(audioMeta, scriptMeta) {
@@ -1140,6 +1163,9 @@
     const value = dom.generationFormatSelect ? String(dom.generationFormatSelect.value || "").trim() : "";
     if (value === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC) {
       return GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC;
+    }
+    if (value === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL) {
+      return GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
     }
     return GENERATION_FORMATS.PODCAST_DRILL_REAL;
   }
