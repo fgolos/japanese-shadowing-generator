@@ -1,20 +1,10 @@
 "use strict";
 
-const fs = require("node:fs");
-const path = require("node:path");
-const { buildGeneratePrompt, buildPromptTopicLine } = require("./promptBuilder");
-const { buildRepairPrompt } = require("./repairPromptBuilder");
 const { ERROR_CODES } = require("./constants");
-const { estimateLessonDurationSec } = require("./durationEstimator");
 
-const fixturesDir = path.join(__dirname, "..", "fixtures");
-
-function loadFixture(name) {
-  return fs.readFileSync(path.join(fixturesDir, name), "utf8");
-}
-
-function loadFixtureJson(name) {
-  return JSON.parse(loadFixture(name));
+function buildPromptTopicLine(topic) {
+  const normalized = String(topic || "").trim();
+  return `requestedTopic: ${normalized}`;
 }
 
 function stripMarkdownFence(raw) {
@@ -28,54 +18,6 @@ function createProviderAdapter(env) {
 
   function getRequestedTopic(input) {
     return String((input && (input.requestedTopic || input.topic)) || "").trim();
-  }
-
-  async function generateStructuredLesson(input) {
-    const requestedTopic = getRequestedTopic(input);
-    if (mode === "mock") {
-      const mock = runMockScenario(requestedTopic);
-      return {
-        ...mock,
-        diagnostics: [...(mock.diagnostics || []), `PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`]
-      };
-    }
-
-    const promptTopicLine = buildPromptTopicLine(requestedTopic);
-    return callRealProvider({
-      env,
-      prompt: buildGeneratePrompt(requestedTopic, input && input.settings),
-      diagnostics: [`PROMPT_TOPIC_LINE:${promptTopicLine}`],
-      promptKind: "generation",
-      requestedTopic
-    });
-  }
-
-  async function repairStructuredLesson(input, validationErrors, rawOutput, repairContext) {
-    const requestedTopic = getRequestedTopic(input);
-    if (mode === "mock") {
-      const t = requestedTopic.toLowerCase();
-      if (t.includes("repair-failure")) {
-        return {
-          rawOutput: loadFixture("mock-repair-failure.json"),
-          diagnostics: ["MOCK_REPAIR_FAILURE", `PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`]
-        };
-      }
-
-      const durationAwareOutput = buildMockRepairOutputForDuration(repairContext);
-      return {
-        rawOutput: durationAwareOutput,
-        diagnostics: ["MOCK_REPAIR_SUCCESS", `PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`]
-      };
-    }
-
-    const promptTopicLine = buildPromptTopicLine(requestedTopic);
-    return callRealProvider({
-      env,
-      prompt: buildRepairPrompt(requestedTopic, validationErrors, rawOutput, repairContext, input && input.settings),
-      diagnostics: [`PROMPT_TOPIC_LINE:${promptTopicLine}`],
-      promptKind: "repair",
-      requestedTopic
-    });
   }
 
   async function generatePass1(request) {
@@ -101,8 +43,6 @@ function createProviderAdapter(env) {
   }
 
   return {
-    generateStructuredLesson,
-    repairStructuredLesson,
     generatePass1,
     stripMarkdownFence,
     mode
@@ -123,96 +63,6 @@ function buildMockPass1Output(topic) {
     diagnostics: ["mock_pass1_output"],
     warnings: []
   });
-}
-
-function runMockScenario(topic) {
-  const t = String(topic || "").toLowerCase();
-  if (t.includes("malformed")) {
-    return { rawOutput: loadFixture("mock-malformed-output.txt"), diagnostics: ["MOCK_SCENARIO_MALFORMED"] };
-  }
-  if (t.includes("repair-success")) {
-    return { rawOutput: loadFixture("mock-duration-repairable.json"), diagnostics: ["MOCK_SCENARIO_REPAIR_SUCCESS"] };
-  }
-  if (t.includes("repair-failure")) {
-    return { rawOutput: loadFixture("mock-malformed-output.txt"), diagnostics: ["MOCK_SCENARIO_REPAIR_FAILURE"] };
-  }
-  if (String(topic || "").includes("たり")) {
-    return { rawOutput: loadFixture("mock-valid-grammar.json"), diagnostics: ["MOCK_SCENARIO_VALID_GRAMMAR"] };
-  }
-  return { rawOutput: loadFixture("mock-valid-lesson.json"), diagnostics: ["MOCK_SCENARIO_VALID"] };
-}
-
-function buildMockRepairOutputForDuration(repairContext) {
-  const baseLesson = loadFixtureJson("mock-repair-success.json");
-  const durationAction = repairContext && repairContext.durationAction;
-  const targetBand = repairContext && repairContext.targetDurationBand;
-
-  if (durationAction !== "expand" || !targetBand || typeof targetBand.minSec !== "number") {
-    return JSON.stringify(baseLesson);
-  }
-
-  const lesson = JSON.parse(JSON.stringify(baseLesson));
-  const preferredSectionOrder = [
-    "repeat_after",
-    "shadowing",
-    "expanded_practice",
-    "short_practice",
-    "natural_speed",
-    "introduction"
-  ];
-
-  const segments = [];
-  for (const sectionType of preferredSectionOrder) {
-    for (const section of lesson.sections || []) {
-      if (section.type !== sectionType) {
-        continue;
-      }
-      for (const segment of section.segments || []) {
-        if (segment && typeof segment === "object") {
-          segments.push(segment);
-        }
-      }
-    }
-  }
-
-  let estimatedSec = estimateLessonDurationSec(lesson);
-  if (estimatedSec >= targetBand.minSec) {
-    return JSON.stringify(lesson);
-  }
-
-  const maxSec = typeof targetBand.maxSec === "number" ? targetBand.maxSec : targetBand.minSec + 90;
-  let cursor = 0;
-  let steps = 0;
-
-  while (estimatedSec < targetBand.minSec && steps < 500 && segments.length > 0) {
-    const segment = segments[cursor % segments.length];
-    const currentRepeat = Number(segment.repeatCount) || 1;
-    const currentPauseMs = Number(segment.pauseAfterMs) || 0;
-
-    let changed = false;
-    if (currentRepeat < 4) {
-      segment.repeatCount = currentRepeat + 1;
-      changed = true;
-    } else if (currentPauseMs < 4000) {
-      segment.pauseAfterMs = Math.min(4000, currentPauseMs + 200);
-      changed = true;
-    }
-
-    if (changed) {
-      const nextEstimated = estimateLessonDurationSec(lesson);
-      if (nextEstimated > maxSec) {
-        segment.repeatCount = currentRepeat;
-        segment.pauseAfterMs = currentPauseMs;
-      } else {
-        estimatedSec = nextEstimated;
-      }
-    }
-
-    cursor += 1;
-    steps += 1;
-  }
-
-  return JSON.stringify(lesson);
 }
 
 function getProviderName(env) {

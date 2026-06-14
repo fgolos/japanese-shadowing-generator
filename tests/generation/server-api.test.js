@@ -553,7 +553,7 @@ test("episode opt-in returns preview payload without audio artifacts and saves e
               sections: [
                 {
                   id: "sec-1",
-                  type: "vocabulary_warmup",
+                  type: "phrase_warmup",
                   steps: [
                     {
                       id: "s1",

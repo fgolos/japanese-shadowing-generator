@@ -20,7 +20,7 @@ function buildEpisode(overrides) {
     sections: [
       {
         id: "sec-1",
-        type: "vocabulary_warmup",
+        type: "phrase_warmup",
         steps: [
           {
             id: "step-1",
@@ -52,7 +52,7 @@ function buildEpisode(overrides) {
       },
       {
         id: "sec-2",
-        type: "active_challenge",
+        type: "controlled_variation",
         steps: [
           {
             id: "step-3",

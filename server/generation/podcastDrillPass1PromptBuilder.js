@@ -3,7 +3,7 @@
 /**
  * Pass 1 prompt builder for podcast drill core dialogue/scenario generation.
  * Focuses on generating coherent Japanese dialogue material with vocabulary/grammar anchors.
- * Kept separate from legacy shadowing_v1 prompts.
+ * Kept separate from episode assembly prompts.
  */
 
 function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts) {

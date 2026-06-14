@@ -11,61 +11,6 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function buildTestPackage(overrides) {
-  return {
-    lesson: {
-      title: "Test Lesson",
-      topic: "test topic",
-      language: "ja",
-      sections: [],
-      generationWarnings: []
-    },
-    sync: {
-      sampleRate: 24000,
-      durationMs: 60000,
-      instances: []
-    },
-    scriptText: "Test script text",
-    audioBuffer: Buffer.from([1, 2, 3, 4, 5]),
-    settings: {
-      targetDurationSec: 60,
-      learnerLevel: "genki_16",
-      lessonFocus: "balanced",
-      repetitionIntensity: "standard",
-      pauseStyle: "standard"
-    },
-    diagnostics: {
-      generationMode: "mock",
-      speechMode: "mock",
-      provider: "mock",
-      playbackInstanceCount: 0,
-      uniqueSynthesisRequestCount: 0,
-      mp3DurationMs: 60000,
-      syncDurationMs: 60000,
-      durationDeltaMs: 0
-    },
-    validationMeta: {
-      requestedTopic: "test topic",
-      durationReview: {
-        targetDurationSec: 60,
-        targetMinSec: 45,
-        targetMaxSec: 75,
-        estimatedDurationSec: 58,
-        actualAudioDurationSec: 60,
-        syncDurationSec: 60,
-        actualDeltaSec: 0,
-        actualBand: "valid"
-      },
-      calculatedEstimatedDurationSec: 58,
-      durationBand: "valid",
-      repairApplied: false,
-      errorCodes: [],
-      warningCodes: []
-    },
-    requestId: "req-test-001",
-    ...overrides
-  };
-}
 
 function buildEpisodePreviewPackage(overrides) {
   return {
@@ -76,18 +21,31 @@ function buildEpisodePreviewPackage(overrides) {
       kind: "episode_v1_scaffolding",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: Travel",
         topic: "travel",
         language: "ja",
         sections: [
           {
             id: "sec-1",
-            type: "vocabulary_warmup",
+            type: "setup",
             steps: [
               {
                 id: "step-1",
+                role: "narrator_en",
+                text: "In this lesson, we will talk about travel.",
+                repeatCount: 1,
+                interaction: "listen"
+              }
+            ]
+          },
+          {
+            id: "sec-2",
+            type: "phrase_warmup",
+            steps: [
+              {
+                id: "step-2",
                 role: "speaker_female_ja",
                 text: "旅行",
                 repeatCount: 2,
@@ -98,9 +56,9 @@ function buildEpisodePreviewPackage(overrides) {
         ]
       },
       diagnostics: {
-        playbackStepCount: 1,
-        playbackInstanceCount: 2,
-        uniqueSynthesisRequestCount: 1
+        playbackStepCount: 2,
+        playbackInstanceCount: 3,
+        uniqueSynthesisRequestCount: 2
       }
     },
     settings: {
@@ -129,22 +87,37 @@ function buildEpisodeRealPackage(overrides) {
       kind: "episode_v1_podcast_drill_real",
       formatVersion: "episode_v1",
       episode: {
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
+        format: "podcast_drill",
+        episode_type: "shadowing_marathon",
         title: "Podcast Drill: Travel (Real)",
         topic: "travel",
         language: "ja",
         sections: [
           {
             id: "sec-1",
-            type: "vocabulary_warmup",
+            type: "setup",
+            steps: [
+              {
+                id: "step-0",
+                role: "narrator_en",
+                text: "In this lesson, we will talk about travel.",
+                repeatCount: 1,
+                interaction: "listen",
+                pauseAfterMs: 0
+              }
+            ]
+          },
+          {
+            id: "sec-2",
+            type: "phrase_warmup",
             steps: [
               {
                 id: "step-1",
                 role: "speaker_female_ja",
                 text: "旅行",
                 repeatCount: 1,
-                interaction: "repeat"
+                interaction: "repeat",
+                pauseAfterMs: 300
               }
             ]
           }
@@ -163,7 +136,7 @@ function buildEpisodeRealPackage(overrides) {
         actualPauseAfterMs: 300
       }]
     },
-    scriptText: "speaker_female_ja: 旅行",
+    scriptText: "narrator_en: In this lesson, we will talk about travel.\nspeaker_female_ja: 旅行",
     audioBuffer: Buffer.from([1, 2, 3, 4]),
     settings: {
       targetDurationSec: 300,
@@ -194,11 +167,11 @@ function buildEpisodeRealPackage(overrides) {
   };
 }
 
-test("library store: first save creates index and lesson folder", async () => {
+test("library store: first save creates index and episode preview folder", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
   const result = await store.saveLessonPackage(pkg);
 
   assert.ok(result.lessonId);
@@ -212,11 +185,12 @@ test("library store: first save creates index and lesson folder", async () => {
   const lessonDir = path.join(tempDir, result.lessonId);
   assert.ok(fs.existsSync(lessonDir));
 
-  // Verify all files exist
-  assert.ok(fs.existsSync(path.join(lessonDir, "lesson.json")));
-  assert.ok(fs.existsSync(path.join(lessonDir, "sync.json")));
-  assert.ok(fs.existsSync(path.join(lessonDir, "script.txt")));
-  assert.ok(fs.existsSync(path.join(lessonDir, "audio.mp3")));
+  // Verify episode-specific files exist (no lesson.json, sync.json, script.txt, or audio.mp3 for preview)
+  assert.ok(fs.existsSync(path.join(lessonDir, "generation-result.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "lesson.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "sync.json")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "script.txt")));
+  assert.ok(!fs.existsSync(path.join(lessonDir, "audio.mp3")));
   assert.ok(fs.existsSync(path.join(lessonDir, "metadata.json")));
   assert.ok(fs.existsSync(path.join(lessonDir, "settings.json")));
   assert.ok(fs.existsSync(path.join(lessonDir, "diagnostics.json")));
@@ -228,16 +202,17 @@ test("library store: first save creates index and lesson folder", async () => {
   assert.equal(indexContent.lessons.length, 1);
   assert.equal(indexContent.lessons[0].lessonId, result.lessonId);
   assert.equal(indexContent.lessons[0].generationRequestId, pkg.requestId);
-  assert.equal(indexContent.lessons[0].topic, pkg.lesson.topic);
-  assert.equal(indexContent.lessons[0].title, pkg.lesson.title);
+  assert.equal(indexContent.lessons[0].formatVersion, "episode_v1");
+  assert.equal(indexContent.lessons[0].episodeType, "podcast_drill");
+  assert.equal(indexContent.lessons[0].storageKind, "episode_scaffold_preview");
 });
 
-test("library store: second save appends distinct lesson to index", async () => {
+test("library store: second save appends distinct episode to index", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg1 = buildTestPackage({ requestId: "req-1", lesson: { ...buildTestPackage().lesson, title: "Lesson 1" } });
-  const pkg2 = buildTestPackage({ requestId: "req-2", lesson: { ...buildTestPackage().lesson, title: "Lesson 2" } });
+  const pkg1 = buildEpisodePreviewPackage({ requestId: "req-1" });
+  const pkg2 = buildEpisodePreviewPackage({ requestId: "req-2" });
 
   const result1 = await store.saveLessonPackage(pkg1);
   const result2 = await store.saveLessonPackage(pkg2);
@@ -250,7 +225,7 @@ test("library store: second save appends distinct lesson to index", async () => 
   assert.equal(indexContent.lessons[1].generationRequestId, pkg2.requestId);
 });
 
-test("library store: list returns lessons sorted newest first", async () => {
+test("library store: list returns episodes sorted newest first", async () => {
   const tempDir = makeTempDir("lib-store-");
   let callCount = 0;
   const store = createLibraryStore({
@@ -262,9 +237,9 @@ test("library store: list returns lessons sorted newest first", async () => {
     }
   });
 
-  const pkg1 = buildTestPackage({ requestId: "req-1" });
-  const pkg2 = buildTestPackage({ requestId: "req-2" });
-  const pkg3 = buildTestPackage({ requestId: "req-3" });
+  const pkg1 = buildEpisodePreviewPackage({ requestId: "req-1" });
+  const pkg2 = buildEpisodePreviewPackage({ requestId: "req-2" });
+  const pkg3 = buildEpisodePreviewPackage({ requestId: "req-3" });
 
   const result1 = await store.saveLessonPackage(pkg1);
   const result2 = await store.saveLessonPackage(pkg2);
@@ -277,40 +252,28 @@ test("library store: list returns lessons sorted newest first", async () => {
   assert.equal(list[2].lessonId, result1.lessonId); // oldest
 });
 
-test("library store: read returns complete lesson data", async () => {
+test("library store: read returns complete episode preview data", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage({
-    lesson: {
-      title: "Read Test Lesson",
-      topic: "read test",
-      language: "ja",
-      sections: [{ id: "s1", type: "introduction", segments: [] }],
-      generationWarnings: []
-    }
-  });
+  const pkg = buildEpisodePreviewPackage();
 
   const saveResult = await store.saveLessonPackage(pkg);
   const readResult = await store.readLesson(saveResult.lessonId);
 
   assert.equal(readResult.lessonId, saveResult.lessonId);
-  assert.equal(readResult.lesson.title, pkg.lesson.title);
-  assert.equal(readResult.lesson.topic, pkg.lesson.topic);
-  assert.equal(readResult.sync.sampleRate, pkg.sync.sampleRate);
-  assert.equal(readResult.scriptText, pkg.scriptText);
-  assert.deepEqual(readResult.audioBuffer, pkg.audioBuffer);
-  assert.equal(readResult.metadata.generationRequestId, pkg.requestId);
-  assert.deepEqual(readResult.settings, pkg.settings);
-  assert.deepEqual(readResult.diagnostics, pkg.diagnostics);
-  assert.deepEqual(readResult.validationMeta, pkg.validationMeta);
+  assert.equal(readResult.formatVersion, "episode_v1");
+  assert.equal(readResult.episodeType, "podcast_drill");
+  assert.equal(readResult.storageKind, "episode_scaffold_preview");
+  assert.ok(readResult.generationResult);
+  assert.ok(readResult.generationResult.episode);
 });
 
 test("library store: delete removes lesson and list no longer includes it", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
   const result = await store.saveLessonPackage(pkg);
   const lessonId = result.lessonId;
 
@@ -352,15 +315,16 @@ test("library store: rejects invalid package input", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const validPkg = buildTestPackage();
+  // Missing storageKind is invalid
   const invalidTests = [
     { input: null, desc: "null input" },
-    { input: {}, desc: "missing lesson" },
-    { input: { lesson: validPkg.lesson }, desc: "missing sync" },
-    { input: { lesson: validPkg.lesson, sync: validPkg.sync }, desc: "missing scriptText" },
-    { input: { lesson: validPkg.lesson, sync: validPkg.sync, scriptText: "" }, desc: "empty scriptText" },
-    { input: { ...validPkg, audioBuffer: Buffer.alloc(0) }, desc: "empty audioBuffer" },
-    { input: { ...validPkg, requestId: "" }, desc: "empty requestId" }
+    { input: {}, desc: "missing storageKind" },
+    { input: { storageKind: "", formatVersion: "episode_v1", episodeType: "podcast_drill" }, desc: "empty storageKind" },
+    { input: buildEpisodePreviewPackage({ formatVersion: null }), desc: "missing formatVersion" },
+    { input: buildEpisodePreviewPackage({ episodeType: null }), desc: "missing episodeType" },
+    { input: buildEpisodePreviewPackage({ generationResult: null }), desc: "missing generationResult" },
+    { input: buildEpisodePreviewPackage({ formatVersion: "episode_v2" }), desc: "wrong formatVersion" },
+    { input: buildEpisodePreviewPackage({ episodeType: "legacy" }), desc: "wrong episodeType" }
   ];
 
   for (const test of invalidTests) {
@@ -368,7 +332,7 @@ test("library store: rejects invalid package input", async () => {
       await store.saveLessonPackage(test.input);
       assert.fail(`Should have rejected: ${test.desc}`);
     } catch (error) {
-      assert.ok(error.code === LIBRARY_ERROR_CODES.INVALID_INPUT);
+      assert.ok(error.code === LIBRARY_ERROR_CODES.INVALID_INPUT, `${test.desc} should fail with INVALID_INPUT, got ${error.code}`);
     }
   }
 });
@@ -377,15 +341,13 @@ test("library store: does not mutate input package", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage();
-  const lessonBefore = JSON.stringify(pkg.lesson);
-  const syncBefore = JSON.stringify(pkg.sync);
+  const pkg = buildEpisodePreviewPackage();
+  const generationResultBefore = JSON.stringify(pkg.generationResult);
   const settingsBefore = JSON.stringify(pkg.settings);
 
   await store.saveLessonPackage(pkg);
 
-  assert.equal(JSON.stringify(pkg.lesson), lessonBefore);
-  assert.equal(JSON.stringify(pkg.sync), syncBefore);
+  assert.equal(JSON.stringify(pkg.generationResult), generationResultBefore);
   assert.equal(JSON.stringify(pkg.settings), settingsBefore);
 });
 
@@ -399,7 +361,7 @@ test("library store: collision detection preserves existing lesson folder", asyn
     generateId: () => fixedLessonId
   });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
   
   // First save succeeds
   const result1 = await store.saveLessonPackage(pkg);
@@ -424,7 +386,7 @@ test("library store: collision detection preserves existing lesson folder", asyn
 
   // Verify original lesson folder is intact
   assert.ok(fs.existsSync(lessonDir));
-  assert.ok(fs.existsSync(path.join(lessonDir, "lesson.json")));
+  assert.ok(fs.existsSync(path.join(lessonDir, "generation-result.json")));
 
   // Verify temp folders are cleaned up (no .tmp- folders remain)
   const files = fs.readdirSync(tempDir);
@@ -449,7 +411,7 @@ test("library store: partial write cleanup removes temp folder and no final fold
     }
   });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
 
   // Attempt save should fail
   try {
@@ -492,7 +454,7 @@ test("library store: rename failure cleanup removes temp folder only", async () 
     }
   });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
 
   // Attempt save should fail
   try {
@@ -525,7 +487,7 @@ test("library store: diagnostics do not include secrets", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage({
+  const pkg = buildEpisodePreviewPackage({
     diagnostics: {
       generationMode: "real",
       speechMode: "azure",
@@ -613,7 +575,7 @@ test("library store: rejects invalid generated ID", async () => {
     generateId: () => "not-a-uuid"  // Invalid format
   });
 
-  const pkg = buildTestPackage();
+  const pkg = buildEpisodePreviewPackage();
 
   try {
     await store.saveLessonPackage(pkg);
@@ -672,7 +634,7 @@ test("library store: saved metadata includes requestId for traceability", async 
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
 
-  const pkg = buildTestPackage({ requestId: "req-trace-123" });
+  const pkg = buildEpisodePreviewPackage({ requestId: "req-trace-123" });
   const result = await store.saveLessonPackage(pkg);
 
   const metadataPath = path.join(tempDir, result.lessonId, "metadata.json");
@@ -680,6 +642,8 @@ test("library store: saved metadata includes requestId for traceability", async 
 
   assert.equal(metadata.generationRequestId, "req-trace-123");
   assert.equal(metadata.lessonId, result.lessonId);
+  assert.equal(metadata.formatVersion, "episode_v1");
+  assert.equal(metadata.episodeType, "podcast_drill");
 });
 
 test("library store: episode preview save writes transcript-only package and indexed metadata", async () => {
@@ -768,6 +732,54 @@ test("library store: malformed episode preview package is rejected", async () =>
   }
 });
 
+test("library store: episode preview rejects wrong canonical format", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const wrongFormat = buildEpisodePreviewPackage();
+  wrongFormat.generationResult.episode.format = "shadowing_marathon";
+  await assert.rejects(
+    () => store.saveLessonPackage(wrongFormat),
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("format must be 'podcast_drill'")
+  );
+});
+
+test("library store: episode preview rejects wrong canonical episode_type", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const wrongType = buildEpisodePreviewPackage();
+  wrongType.generationResult.episode.episode_type = "podcast_drill";
+  await assert.rejects(
+    () => store.saveLessonPackage(wrongType),
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon'")
+  );
+});
+
+test("library store: episode real rejects wrong canonical format", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const wrongFormat = buildEpisodeRealPackage();
+  wrongFormat.generationResult.episode.format = "shadowing_marathon";
+  await assert.rejects(
+    () => store.saveLessonPackage(wrongFormat),
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("format must be 'podcast_drill'")
+  );
+});
+
+test("library store: episode real rejects wrong canonical episode_type", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const wrongType = buildEpisodeRealPackage();
+  wrongType.generationResult.episode.episode_type = "podcast_drill";
+  await assert.rejects(
+    () => store.saveLessonPackage(wrongType),
+    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon'")
+  );
+});
+
 test("library store: episode real save persists media and read returns playback-ready payload", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
@@ -793,7 +805,8 @@ test("library store: episode real save persists media and read returns playback-
   assert.ok(readResult.sync);
   assert.equal(readResult.sync.instances[0].requestedPauseAfterMs, 300);
   assert.equal(readResult.sync.instances[0].actualPauseAfterMs, 300);
-  assert.equal(readResult.scriptText, "speaker_female_ja: 旅行");
+  assert.ok(readResult.scriptText.includes("speaker_female_ja"));
+  assert.ok(readResult.scriptText.includes("旅行"));
   assert.ok(Buffer.isBuffer(readResult.audioBuffer));
   assert.equal(readResult.audioByteLength, 4);
   assert.equal(readResult.lesson, undefined);

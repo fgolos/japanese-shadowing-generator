@@ -16,19 +16,13 @@ test("markdown-fenced JSON is stripped", () => {
   assert.equal(stripMarkdownFence(raw), "{\"ok\":true}");
 });
 
-test("malformed output fixture returns deterministic mock scenario", async () => {
+test("mock Pass1 output is deterministic", async () => {
   const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
-  const res = await adapter.generateStructuredLesson({ topic: "malformed" });
-  assert.ok(res.rawOutput.includes("```json"));
-});
-
-test("repair success and failure fixtures are deterministic", async () => {
-  const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
-  const ok = await adapter.repairStructuredLesson({ topic: "repair-success" }, [], "{}");
-  assert.ok(ok.rawOutput.includes("週末の過ごし方"));
-
-  const fail = await adapter.repairStructuredLesson({ topic: "repair-failure" }, [], "{}");
-  assert.ok(fail.rawOutput.includes("修復失敗"));
+  const res = await adapter.generatePass1({
+    prompt: "test",
+    input: { topic: "週末" }
+  });
+  assert.ok(res.rawOutput.includes("dialogueLines"));
 });
 
 test("timeout user-facing error mapping", () => {
@@ -97,7 +91,10 @@ test("azure provider request uses api-key header", async () => {
       REQUEST_TIMEOUT_MS: "1000"
     });
 
-    await adapter.generateStructuredLesson({ topic: "週末" });
+    await adapter.generatePass1({
+      prompt: "pass1 prompt",
+      input: { topic: "週末" }
+    });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].options.headers["api-key"], "test-key");
     assert.equal(typeof calls[0].options.headers.Authorization, "undefined");
@@ -130,7 +127,10 @@ test("azure responses endpoint uses model+input payload", async () => {
       REQUEST_TIMEOUT_MS: "1000"
     });
 
-    await adapter.generateStructuredLesson({ topic: "週末" });
+    await adapter.generatePass1({
+      prompt: "pass1 prompt",
+      input: { topic: "週末" }
+    });
     assert.equal(calls.length, 1);
     const payload = JSON.parse(calls[0].options.body);
     assert.equal(payload.model, "gpt-4.1");

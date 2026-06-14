@@ -15,7 +15,7 @@ function buildPlaybackSteps() {
     {
       stepId: "step-1",
       sectionId: "sec-1",
-      sectionType: "vocabulary_warmup",
+      sectionType: "phrase_warmup",
       playbackOrder: 0,
       role: "speaker_female_ja",
       text: STEP_TEXT,
@@ -30,7 +30,7 @@ function buildPlaybackSteps() {
     {
       stepId: "step-2",
       sectionId: "sec-2",
-      sectionType: "flowing_dialogue",
+      sectionType: "mini_dialogue",
       playbackOrder: 1,
       role: "narrator_en",
       text: "Repeat once.",
@@ -77,7 +77,7 @@ test("role, display text, and speakableText are preserved", () => {
 
   assert.equal(first.sourceStepId, "step-1");
   assert.equal(first.sectionId, "sec-1");
-  assert.equal(first.sectionType, "vocabulary_warmup");
+  assert.equal(first.sectionType, "phrase_warmup");
   assert.equal(first.occurrence, 1);
   assert.equal(first.role, "speaker_female_ja");
   assert.equal(first.text, STEP_TEXT);

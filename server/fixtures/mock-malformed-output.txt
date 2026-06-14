@@ -1,3 +1,0 @@
-```json
-{ "title": "壊れた出力", "topic": "週末", "language": "ja", "sections": [
-```
