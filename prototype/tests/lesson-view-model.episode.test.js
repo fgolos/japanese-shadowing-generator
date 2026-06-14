@@ -531,7 +531,7 @@ test("episode transcript lines preserve section and step order with metadata and
   assert.ok(allLines[5].metaLabel.includes("actual_pause: 780ms"));
 });
 
-test("episode preview normalized state is transcript-only without legacy audio/sync assumptions", () => {
+test("transcript-only episode state omits audio/sync attachment assumptions", () => {
   const normalized = normalizeGeneratedResponse(buildEpisodePreviewPayload());
 
   assert.equal(normalized.responseKind, "episode_preview");
@@ -612,7 +612,7 @@ test("episode real payload without media downgrades to transcript-only preview",
   assert.equal(normalized.diagnostics.provider, "transcript_only");
 });
 
-test("buildDeveloperReviewModel fills episode preview mode metadata and duration target from settings", () => {
+test("buildDeveloperReviewModel fills transcript-only episode metadata and duration target from settings", () => {
   const normalized = normalizeGeneratedResponse({
     ...buildEpisodePreviewPayload(),
     episodeGenerationMode: "real",

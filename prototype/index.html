@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Japanese Shadowing Generator - Milestone 3</title>
+  <title>Japanese Shadowing Generator - Shadowing Marathon</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="styles/main.css">
@@ -12,12 +12,12 @@
   <main class="page">
     <header class="page-header">
       <h1>Japanese Shadowing Generator</h1>
-      <p class="subtitle">Podcast-drill transcript generation prototype</p>
-      <p id="sampleModeNote" class="sample-note">Generate real podcast-drill transcripts through the API.</p>
+      <p class="subtitle">Shadowing Marathon podcast drill prototype</p>
+      <p id="sampleModeNote" class="sample-note">Generate playback-ready podcast drill episodes through the API.</p>
     </header>
 
     <section class="card" aria-labelledby="generateHeading">
-      <h2 id="generateHeading">Generate lesson</h2>
+      <h2 id="generateHeading">Generate episode</h2>
       <label for="topicInput" class="label">Topic</label>
       <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
       <p id="topicHelp" class="help-text">Enter a topic to generate a real podcast-drill transcript.</p>
@@ -26,17 +26,17 @@
       <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
         <option value="podcast_drill_real" selected>Podcast drill transcript generation (real)</option>
       </select>
-      <p id="generationFormatHelp" class="help-text">Additional podcast formats will be added here in later phases.</p>
+      <p id="generationFormatHelp" class="help-text">Generates Shadowing Marathon podcast drill episodes.</p>
 
-      <button id="generateBtn" class="button primary" type="button" disabled>Generate Lesson</button>
+      <button id="generateBtn" class="button primary" type="button" disabled>Generate Episode</button>
     </section>
 
     <section id="libraryPanel" class="card" aria-labelledby="libraryHeading">
       <div class="library-header-row">
-        <h2 id="libraryHeading">Saved library lessons</h2>
+        <h2 id="libraryHeading">Saved episodes</h2>
         <button id="refreshLibraryBtn" class="button" type="button">Refresh</button>
       </div>
-      <p id="libraryStatus" class="status">Loading saved lessons...</p>
+      <p id="libraryStatus" class="status">Loading saved episodes...</p>
       <ul id="libraryList" class="library-list" aria-live="polite"></ul>
     </section>
 
@@ -48,13 +48,13 @@
 
     <section id="progressPanel" class="card" hidden aria-live="polite">
       <h2>Generation in progress</h2>
-      <p id="progressText">Generating and checking your lesson...</p>
+      <p id="progressText">Generating and checking your episode...</p>
     </section>
 
     <section id="lessonView" class="card" hidden>
       <header class="lesson-header">
-        <h2 id="lessonTitle">Lesson</h2>
-        <p><strong>Lesson topic:</strong> <span id="lessonTopic"></span></p>
+        <h2 id="lessonTitle">Episode</h2>
+        <p><strong>Episode topic:</strong> <span id="lessonTopic"></span></p>
         <p><strong>Entered topic:</strong> <span id="enteredTopicLabel"></span></p>
         <p id="repairStatus" class="status" hidden></p>
       </header>

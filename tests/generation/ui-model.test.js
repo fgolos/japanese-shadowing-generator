@@ -8,7 +8,7 @@ test("UI section-label mapping derives labels from type", () => {
   assert.equal(deriveSectionLabel("natural_speed"), "Natural Speed");
 });
 
-test("generated lesson render model disables audio attachment", () => {
+test("playback-ready episode render model disables audio attachment", () => {
   const lesson = {
     title: "x",
     topic: "y",
@@ -16,5 +16,5 @@ test("generated lesson render model disables audio attachment", () => {
   };
   const model = buildLessonRenderModel(lesson, { generated: true });
   assert.equal(model.audioEnabled, false);
-  assert.ok(model.audioNotice.includes("Milestone 3"));
+  assert.equal(model.audioNotice, "Audio is attached for playback-ready episodes.");
 });

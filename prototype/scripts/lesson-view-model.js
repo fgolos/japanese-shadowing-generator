@@ -1,15 +1,6 @@
 (function (globalScope) {
   "use strict";
 
-  const SECTION_LABELS = {
-    introduction: "Introduction",
-    short_practice: "Short Phrases",
-    expanded_practice: "Expanded Practice",
-    repeat_after: "Repeat After",
-    shadowing: "Shadowing",
-    natural_speed: "Natural Speed"
-  };
-
   const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
   const EPISODE_PREVIEW_TYPE = "podcast_drill";
   const EPISODE_PREVIEW_KIND = "episode_v1_scaffolding";
@@ -24,7 +15,15 @@
   };
 
   function deriveSectionLabel(sectionType) {
-    return SECTION_LABELS[sectionType] || "Section";
+    const normalized = String(sectionType || "").trim();
+    if (!normalized) {
+      return "Section";
+    }
+
+    return normalized
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
   }
 
   function deriveEpisodeSectionLabel(sectionType) {
@@ -694,7 +693,7 @@
     return {
       generated,
       audioEnabled: !generated,
-      audioNotice: generated ? "Audio is provided in Milestone 3 generated responses." : "",
+      audioNotice: generated ? "Audio is attached for playback-ready episodes." : "",
       sections: (lesson.sections || []).map((section) => ({
         ...section,
         derivedLabel: deriveSectionLabel(section.type)
@@ -707,8 +706,7 @@
     buildLessonRenderModel,
     buildTranscriptRenderModel,
     normalizeGeneratedResponse,
-    buildDeveloperReviewModel,
-    SECTION_LABELS
+    buildDeveloperReviewModel
   };
 
   if (typeof module !== "undefined" && module.exports) {

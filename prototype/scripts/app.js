@@ -265,7 +265,7 @@
     "Generating episode transcript",
     "Validating episode contract",
     "Preparing transcript view",
-    "Finalizing your lesson"
+    "Finalizing your episode"
   ];
 
   const dom = {
@@ -390,8 +390,8 @@
       state.audioReady = false;
       updateTranscriptButtonInteractivity();
       showErrors([
-        "Audio could not be loaded for this generated lesson.",
-        "Please generate again or switch to Milestone 1 sample mode to verify local playback."
+        "Audio could not be loaded for this playback-ready episode.",
+        "Please generate again to refresh audio and playback metadata."
       ]);
     });
 
@@ -446,7 +446,7 @@
 
     setGenerationControlsEnabled(true);
     dom.sampleModeNote.textContent =
-      "Generated lesson mode: requests use same-origin POST /api/generate-lesson for real podcast-drill transcripts.";
+      "Playback-ready episode mode: requests use same-origin POST /api/generate-lesson for real podcast-drill generation.";
     dom.topicHelp.textContent =
       "Enter a Japanese, English, or Russian topic to generate a structured podcast-drill transcript.";
 
@@ -458,7 +458,7 @@
     state.assetsReady = true;
     dom.playerWrap.hidden = true;
     dom.audioNotice.hidden = false;
-    dom.audioNotice.textContent = "Generate a lesson to load audio and transcript sync.";
+    dom.audioNotice.textContent = "Generate an episode to load audio and transcript sync.";
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
@@ -497,11 +497,11 @@
     const lessons = Array.isArray(state.libraryLessons) ? state.libraryLessons : [];
 
     if (lessons.length === 0) {
-      setLibraryStatus("No saved lessons yet.");
+      setLibraryStatus("No saved episodes yet.");
       return;
     }
 
-    setLibraryStatus("Saved lessons: " + lessons.length);
+    setLibraryStatus("Saved episodes: " + lessons.length);
 
     for (const lesson of lessons) {
       const item = document.createElement("li");
@@ -510,14 +510,14 @@
       const info = document.createElement("div");
       const title = document.createElement("div");
       title.className = "library-item-title";
-      title.textContent = String(lesson.title || "Untitled lesson");
+      title.textContent = String(lesson.title || "Untitled episode");
 
       const meta = document.createElement("div");
       meta.className = "library-item-meta";
       const formatVersion = String(lesson.formatVersion || "").trim().toLowerCase();
       const episodeType = String(lesson.episodeType || "").trim().toLowerCase();
       const isEpisodePreview = formatVersion === "episode_v1" && episodeType === "podcast_drill";
-      const lessonKindLabel = isEpisodePreview ? "Podcast drill preview" : "Generated lesson";
+      const lessonKindLabel = isEpisodePreview ? "Transcript-only episode" : "Playback-ready episode";
       meta.textContent = "Type: " + lessonKindLabel
         + " | Topic: " + String(lesson.topic || "(none)")
         + " | Saved: " + formatLibrarySavedAt(lesson.savedAt);
@@ -558,7 +558,7 @@
       return;
     }
 
-    setLibraryStatus("Loading saved lessons...");
+    setLibraryStatus("Loading saved episodes...");
     try {
       const response = await fetch("/api/library/lessons");
       let payload = null;
@@ -569,7 +569,7 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok" || !Array.isArray(payload.lessons)) {
-        setLibraryStatus("Could not load saved lessons.");
+        setLibraryStatus("Could not load saved episodes.");
         state.libraryLessons = [];
         renderLibraryLessons();
         return;
@@ -578,7 +578,7 @@
       state.libraryLessons = payload.lessons;
       renderLibraryLessons();
     } catch (_error) {
-      setLibraryStatus("Could not load saved lessons.");
+      setLibraryStatus("Could not load saved episodes.");
       state.libraryLessons = [];
       renderLibraryLessons();
     }
@@ -590,7 +590,7 @@
       return;
     }
 
-    setLibraryStatus("Loading lesson...");
+    setLibraryStatus("Loading episode...");
     clearErrors();
 
     try {
@@ -604,14 +604,14 @@
 
       if (!response.ok || !payload || payload.status !== "ok") {
         const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not load saved lesson."
+          payload && payload.userMessage ? payload.userMessage : "Could not load saved episode."
         ];
         if (payload && payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
         }
         errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
         showErrors(errorLines);
-        setLibraryStatus("Could not load saved lesson.");
+        setLibraryStatus("Could not load saved episode.");
         return;
       }
 
@@ -620,8 +620,8 @@
       );
 
       if (!normalizedResponse.lesson) {
-        showErrors(["Saved lesson is missing required lesson payload."]);
-        setLibraryStatus("Could not load saved lesson.");
+        showErrors(["Saved episode is missing required episode payload."]);
+        setLibraryStatus("Could not load saved episode.");
         return;
       }
 
@@ -658,7 +658,7 @@
         applyDownloadState();
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Episode preview mode: transcript only. Audio, sync, and downloads are not attached in this phase.";
+        dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
         setLibraryStatus("Loaded episode preview: " + state.lesson.title);
         return;
       }
@@ -666,12 +666,12 @@
       if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Saved lesson text is available, but audio playback metadata was incomplete.";
+        dom.audioNotice.textContent = "Saved episode text is available, but audio playback metadata was incomplete.";
         if (state.syncInstances.length === 0) {
           normalizedResponse.missingSyncFields.push("sync.instances (empty)");
         }
         showPhase6MissingFieldsError(normalizedResponse);
-        setLibraryStatus("Loaded lesson with incomplete playback metadata.");
+        setLibraryStatus("Loaded episode with incomplete playback metadata.");
         return;
       }
 
@@ -682,10 +682,10 @@
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
-      setLibraryStatus("Loaded lesson: " + state.lesson.title);
+      setLibraryStatus("Loaded episode: " + state.lesson.title);
     } catch (_error) {
-      showErrors(["Could not load saved lesson."]);
-      setLibraryStatus("Could not load saved lesson.");
+      showErrors(["Could not load saved episode."]);
+      setLibraryStatus("Could not load saved episode.");
     }
   }
 
@@ -695,7 +695,7 @@
       return;
     }
 
-    setLibraryStatus("Deleting lesson...");
+    setLibraryStatus("Deleting episode...");
 
     try {
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
@@ -711,24 +711,24 @@
 
       if (!response.ok || !payload || payload.status !== "ok") {
         const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not delete saved lesson."
+          payload && payload.userMessage ? payload.userMessage : "Could not delete saved episode."
         ];
         if (payload && payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
         }
         errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
         showErrors(errorLines);
-        setLibraryStatus("Could not delete saved lesson.");
+        setLibraryStatus("Could not delete saved episode.");
         return;
       }
 
       await refreshLibraryLessons();
       if (state.currentLoadedLibraryLessonId === normalizedId) {
-        setLibraryStatus("Deleted lesson from library. The currently loaded lesson remains open until you switch.");
+        setLibraryStatus("Deleted episode from library. The currently loaded episode remains open until you switch.");
       }
     } catch (_error) {
-      showErrors(["Could not delete saved lesson."]);
-      setLibraryStatus("Could not delete saved lesson.");
+      showErrors(["Could not delete saved episode."]);
+      setLibraryStatus("Could not delete saved episode.");
     }
   }
 
@@ -1063,7 +1063,7 @@
 
   function buildGeneratedScriptFallback(lessonModel) {
     const exportLines = [];
-    exportLines.push("Title: " + (lessonModel.title || "Lesson"));
+    exportLines.push("Title: " + (lessonModel.title || "Episode"));
     exportLines.push("Topic: " + (lessonModel.topic || ""));
     exportLines.push("");
 
@@ -1111,7 +1111,7 @@
   function showRepairStatus(validationMeta, diagnostics) {
     const details = [];
     if (validationMeta && validationMeta.repairApplied) {
-      details.push("Repair was applied once before finalizing this lesson.");
+      details.push("Repair was applied once before finalizing this episode.");
     }
     if (diagnostics && diagnostics.speechMode) {
       details.push("Speech mode: " + diagnostics.speechMode + ".");
@@ -1130,7 +1130,7 @@
   function showPhase6MissingFieldsError(normalizedResponse) {
     const fields = normalizedResponse.missingAudioFields.concat(normalizedResponse.missingSyncFields);
     showErrors([
-      "Lesson script was generated, but required audio playback metadata is incomplete.",
+      "Episode script was generated, but required audio playback metadata is incomplete.",
       "Missing fields: " + fields.join(", "),
       "Try generating again."
     ]);
@@ -1154,7 +1154,7 @@
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
-    dom.progressText.textContent = "Generating podcast-drill transcript.";
+    dom.progressText.textContent = "Generating podcast-drill episode.";
     dom.repairStatus.hidden = true;
     clearErrors();
 
@@ -1190,7 +1190,7 @@
 
       if (!response.ok || payload.status !== "ok") {
         const errorLines = [
-          payload.userMessage || "Could not generate a valid lesson. Your topic was preserved. Please retry."
+          payload.userMessage || "Could not generate a valid episode. Your topic was preserved. Please retry."
         ];
         if (payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
@@ -1202,7 +1202,7 @@
 
       const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
       if (!normalizedResponse.lesson) {
-        showErrors(["Generation succeeded but lesson payload is missing."]);
+        showErrors(["Generation succeeded but episode payload is missing."]);
         return;
       }
 
@@ -1234,7 +1234,7 @@
         applyDownloadState();
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Episode preview mode: transcript only. Audio, sync, and downloads are not attached in this phase.";
+        dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
         refreshLibraryLessons().catch(() => null);
         return;
       }
@@ -1248,7 +1248,7 @@
       if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Lesson text is available, but audio playback metadata was incomplete.";
+        dom.audioNotice.textContent = "Episode text is available, but audio playback metadata was incomplete.";
         if (state.syncInstances.length === 0) {
           normalizedResponse.missingSyncFields.push("sync.instances (empty)");
         }
@@ -1266,7 +1266,7 @@
       refreshLibraryLessons().catch(() => null);
     } catch (_error) {
       showErrors([
-        "Could not generate a valid lesson. Your topic was preserved. Please retry.",
+        "Could not generate a valid episode. Your topic was preserved. Please retry.",
         "Network or server error occurred while contacting /api/generate-lesson."
       ]);
     } finally {

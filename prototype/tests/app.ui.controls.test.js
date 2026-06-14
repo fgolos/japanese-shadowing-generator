@@ -13,9 +13,11 @@ test("generation format control remains visible", () => {
 
   assert.ok(html.includes("id=\"generationFormatSelect\""));
   assert.ok(html.includes("Generation format"));
+  assert.ok(html.includes("Generate episode"));
+  assert.ok(html.includes("Generate Episode"));
 });
 
-test("mode selector and Milestone 1 static regression option are not exposed", () => {
+test("mode selector and removed static regression option are not exposed", () => {
   const html = readIndexHtml();
 
   assert.equal(html.includes("id=\"modeSelect\""), false);
@@ -23,7 +25,7 @@ test("mode selector and Milestone 1 static regression option are not exposed", (
   assert.equal(html.includes("id=\"modeHelp\""), false);
 });
 
-test("legacy generated lesson option is not exposed in generation format control", () => {
+test("obsolete generated-lesson option is not exposed in generation format control", () => {
   const html = readIndexHtml();
 
   assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
@@ -34,6 +36,9 @@ test("podcast drill real transcript generation is the default visible option", (
 
   assert.ok(html.includes("value=\"podcast_drill_real\" selected"));
   assert.ok(html.includes("Podcast drill transcript generation (real)"));
+  assert.ok(html.includes("Saved episodes"));
+  assert.ok(html.includes("Episode topic:"));
+  assert.ok(html.includes("Generating and checking your episode..."));
 });
 
 test("removed settings controls are not exposed", () => {

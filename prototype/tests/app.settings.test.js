@@ -30,7 +30,7 @@ test("buildGenerationRequestPayload keeps real episode mode for explicit real se
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "settings"), false);
 });
 
-test("resolveDownloadState exposes links for legacy lesson payloads", () => {
+test("resolveDownloadState exposes links for playback-ready episode payloads", () => {
   const state = resolveDownloadState(
     { src: "/artifacts/r1/lesson.mp3", downloadName: "lesson.mp3" },
     { src: "/artifacts/r1/lesson.txt", downloadName: "lesson.txt" }
@@ -44,13 +44,13 @@ test("resolveDownloadState exposes links for legacy lesson payloads", () => {
   assert.equal(state.script.downloadName, "lesson.txt");
 });
 
-test("resolveDownloadState clears stale legacy links for transcript-only preview", () => {
-  const legacyState = resolveDownloadState(
+test("resolveDownloadState clears stale links for transcript-only episodes", () => {
+  const playbackReadyState = resolveDownloadState(
     { src: "/artifacts/r2/lesson.mp3", downloadName: "lesson.mp3" },
     { src: "/artifacts/r2/lesson.txt", downloadName: "lesson.txt" }
   );
-  assert.equal(legacyState.audio.visible, true);
-  assert.equal(legacyState.script.visible, true);
+  assert.equal(playbackReadyState.audio.visible, true);
+  assert.equal(playbackReadyState.script.visible, true);
 
   const previewState = resolveDownloadState(null, null);
   assert.equal(previewState.audio.visible, false);
