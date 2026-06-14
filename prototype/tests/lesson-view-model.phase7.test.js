@@ -201,6 +201,29 @@ test("buildDeveloperReviewModel includes key duration review fields", () => {
   assert.equal(review.audioSyncDurationDeltaMs, 1000);
 });
 
+test("buildDeveloperReviewModel derives duration review values from diagnostics when durationReview is missing", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-2b",
+    validationMeta: {
+      settings: { targetDurationSec: 300 }
+    },
+    diagnostics: {
+      mp3DurationMs: 247542.625,
+      syncDurationMs: 247542.625
+    },
+    audio: { durationMs: 247542.625 },
+    sync: { durationMs: 247542.625 }
+  });
+
+  assert.equal(review.durationReview.targetDurationSec, 300);
+  assert.equal(review.durationReview.targetMinSec, 270);
+  assert.equal(review.durationReview.targetMaxSec, 330);
+  assert.equal(review.durationReview.actualAudioDurationSec, 248);
+  assert.equal(review.durationReview.syncDurationSec, 248);
+  assert.equal(review.durationReview.actualDeltaSec, -52);
+  assert.equal(review.durationReview.actualBand, "short");
+});
+
 test("normalizeGeneratedResponse flags missing audio/sync fields", () => {
   const normalized = normalizeGeneratedResponse({
     status: "ok",

@@ -612,6 +612,36 @@
       : Number.isFinite(resolvedDurationTargetSec)
         ? Math.round(resolvedDurationTargetSec * 1.1)
         : null;
+    const resolvedEstimatedDurationSec = normalizeFiniteNumber(durationReview.estimatedDurationSec);
+    const resolvedActualAudioDurationSec = normalizeFiniteNumber(durationReview.actualAudioDurationSec) !== null
+      ? normalizeFiniteNumber(durationReview.actualAudioDurationSec)
+      : Number.isFinite(diagnosticsAudioDurationMs)
+        ? Math.round(diagnosticsAudioDurationMs / 1000)
+        : Number.isFinite(audioDurationMs)
+          ? Math.round(audioDurationMs / 1000)
+          : null;
+    const resolvedSyncDurationSec = normalizeFiniteNumber(durationReview.syncDurationSec) !== null
+      ? normalizeFiniteNumber(durationReview.syncDurationSec)
+      : Number.isFinite(diagnosticsSyncDurationMs)
+        ? Math.round(diagnosticsSyncDurationMs / 1000)
+        : Number.isFinite(syncDurationMs)
+          ? Math.round(syncDurationMs / 1000)
+          : null;
+    const resolvedActualDeltaSec = normalizeFiniteNumber(durationReview.actualDeltaSec) !== null
+      ? normalizeFiniteNumber(durationReview.actualDeltaSec)
+      : Number.isFinite(resolvedActualAudioDurationSec) && Number.isFinite(resolvedDurationTargetSec)
+        ? Math.round(resolvedActualAudioDurationSec - resolvedDurationTargetSec)
+        : null;
+    const resolvedActualBand = normalizeNonEmptyString(durationReview.actualBand)
+      || (Number.isFinite(resolvedActualAudioDurationSec)
+        && Number.isFinite(resolvedDurationMinSec)
+        && Number.isFinite(resolvedDurationMaxSec)
+        ? (resolvedActualAudioDurationSec < resolvedDurationMinSec
+          ? "short"
+          : resolvedActualAudioDurationSec > resolvedDurationMaxSec
+            ? "long"
+            : "valid")
+        : null);
     const warningCodes = normalizeStringArray(validationMeta.warningCodes).length > 0
       ? normalizeStringArray(validationMeta.warningCodes)
       : normalizeStringArray(generationResultEpisode.generationWarnings);
@@ -629,7 +659,7 @@
       settings,
       repairApplied: typeof validationMeta.repairApplied === "boolean" ? validationMeta.repairApplied : null,
       calculatedEstimatedDurationSec: normalizeFiniteNumber(validationMeta.calculatedEstimatedDurationSec)
-        || normalizeFiniteNumber(durationReview.estimatedDurationSec),
+        || resolvedEstimatedDurationSec,
       durationBand: normalizeNonEmptyString(validationMeta.durationBand),
       warningCodes,
       errorCodes: normalizeStringArray(validationMeta.errorCodes),
@@ -639,11 +669,11 @@
         targetDurationSec: resolvedDurationTargetSec,
         targetMinSec: resolvedDurationMinSec,
         targetMaxSec: resolvedDurationMaxSec,
-        estimatedDurationSec: normalizeFiniteNumber(durationReview.estimatedDurationSec),
-        actualAudioDurationSec: normalizeFiniteNumber(durationReview.actualAudioDurationSec),
-        syncDurationSec: normalizeFiniteNumber(durationReview.syncDurationSec),
-        actualDeltaSec: normalizeFiniteNumber(durationReview.actualDeltaSec),
-        actualBand: normalizeNonEmptyString(durationReview.actualBand)
+        estimatedDurationSec: resolvedEstimatedDurationSec,
+        actualAudioDurationSec: resolvedActualAudioDurationSec,
+        syncDurationSec: resolvedSyncDurationSec,
+        actualDeltaSec: resolvedActualDeltaSec,
+        actualBand: resolvedActualBand
       },
       playbackInstanceCount: normalizeFiniteNumber(diagnostics.playbackInstanceCount),
       uniqueSynthesisRequestCount: normalizeFiniteNumber(diagnostics.uniqueSynthesisRequestCount),
