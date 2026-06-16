@@ -42,8 +42,31 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function generateRubyAnnotations(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const input = source.input && typeof source.input === "object" ? source.input : {};
+    const requestedTopic = String(input.requestedTopic || "").trim();
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify({ items: [] }),
+        diagnostics: ["MOCK_RUBY_ANNOTATION"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["RUBY_ANNOTATION_REQUEST"],
+      promptKind: "ruby_annotation",
+      requestedTopic
+    });
+  }
+
   return {
     generatePass1,
+    generateRubyAnnotations,
     stripMarkdownFence,
     mode
   };

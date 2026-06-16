@@ -213,6 +213,90 @@
     };
   }
 
+  function appendSanitizedRubyNodes(targetParent, sourceParent, inRubyContext, state, ownerDocument) {
+    const nodes = sourceParent && sourceParent.childNodes ? sourceParent.childNodes : [];
+
+    for (const node of nodes) {
+      if (!node) {
+        continue;
+      }
+
+      if (node.nodeType === 3) {
+        targetParent.appendChild(ownerDocument.createTextNode(node.nodeValue || ""));
+        continue;
+      }
+
+      if (node.nodeType !== 1) {
+        continue;
+      }
+
+      const tagName = String(node.tagName || "").toLowerCase();
+
+      if (tagName === "ruby") {
+        const rubyElement = ownerDocument.createElement("ruby");
+        appendSanitizedRubyNodes(rubyElement, node, true, state, ownerDocument);
+        targetParent.appendChild(rubyElement);
+        state.hasRubyMarkup = true;
+        continue;
+      }
+
+      if (tagName === "rt" || tagName === "rp") {
+        if (!inRubyContext) {
+          targetParent.appendChild(ownerDocument.createTextNode(node.textContent || ""));
+          continue;
+        }
+
+        const rubyChild = ownerDocument.createElement(tagName);
+        appendSanitizedRubyNodes(rubyChild, node, true, state, ownerDocument);
+        if (!rubyChild.childNodes.length) {
+          rubyChild.textContent = node.textContent || "";
+        }
+        targetParent.appendChild(rubyChild);
+        continue;
+      }
+
+      targetParent.appendChild(ownerDocument.createTextNode(node.textContent || ""));
+    }
+  }
+
+  function renderSafeRubyText(container, value) {
+    if (!container) {
+      return;
+    }
+
+    const text = String(value || "");
+    const ownerDocument = container.ownerDocument || (typeof document !== "undefined" ? document : null);
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+
+    if (!ownerDocument || typeof ownerDocument.createElement !== "function") {
+      container.textContent = text;
+      return;
+    }
+
+    const maybeRuby = /<\/?(?:ruby|rt|rp)\b/i.test(text);
+    if (!maybeRuby) {
+      container.textContent = text;
+      return;
+    }
+
+    const template = ownerDocument.createElement("template");
+    template.innerHTML = text;
+
+    const fragment = ownerDocument.createDocumentFragment();
+    const state = { hasRubyMarkup: false };
+    appendSanitizedRubyNodes(fragment, template.content || template, false, state, ownerDocument);
+
+    if (!state.hasRubyMarkup) {
+      container.textContent = text;
+      return;
+    }
+
+    container.appendChild(fragment);
+  }
+
   function buildRepeatProgressBySource(syncInstances, currentMs) {
     const progress = new Map();
     if (!Array.isArray(syncInstances) || !Number.isFinite(currentMs)) {
@@ -446,6 +530,7 @@
     summarizeArtifactSource,
     buildTranscriptRoleBadge,
     buildTranscriptRepeatBadge,
+    renderSafeRubyText,
     buildTranscriptDebugEntries,
     buildRepeatProgressBySource,
     normalizeLibraryLessonResponse
@@ -1347,7 +1432,7 @@
 
       const textSpan = document.createElement("span");
       textSpan.className = "segment-text";
-      textSpan.textContent = label;
+      renderSafeRubyText(textSpan, label);
       textWrap.appendChild(textSpan);
 
       if (repeatBadge.visible) {

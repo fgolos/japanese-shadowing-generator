@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
+const { annotateEpisodeTextWithRuby } = require("./episodeRubyAnnotator");
 const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { buildProgressiveGrammarDrillEpisode } = require("./progressiveGrammarDrillEpisodeBuilder");
 const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGrammarDrillPass1Generator");
@@ -41,8 +42,27 @@ function createGenerateLessonService(env, options) {
     || { assemblePass2Episode };
   const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
     || generatePodcastDrillAudioPackage;
+  const rubyAnnotator = (options && options.rubyAnnotator) || annotateEpisodeTextWithRuby;
   const artifactStore = (options && options.artifactStore) || null;
   const episodeSynthesisOptions = (options && options.episodeSynthesisOptions) || null;
+
+  async function maybeAnnotateRuby(scaffoldingResult, generationInput) {
+    if (!scaffoldingResult || !rubyAnnotator || typeof rubyAnnotator !== "function") {
+      return scaffoldingResult;
+    }
+    if (!adapter || typeof adapter.generateRubyAnnotations !== "function" || adapter.mode === "mock") {
+      return scaffoldingResult;
+    }
+
+    try {
+      return await rubyAnnotator(scaffoldingResult, {
+        adapter,
+        requestedTopic: String((generationInput && generationInput.requestedTopic) || "").trim()
+      });
+    } catch (_error) {
+      return scaffoldingResult;
+    }
+  }
 
   async function generateLesson(input) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
@@ -84,10 +104,11 @@ function createGenerateLessonService(env, options) {
           podcastDrillEpisodeBuilder,
           progressiveGrammarDrillEpisodeBuilder
         );
-        const scaffoldingResult = episodeComposer(
+        const scaffoldingResultRaw = await episodeComposer(
           episodeScaffoldingInput,
           resolveEpisodeSynthesisOptions(options)
         );
+        const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
         return buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta);
       } catch (error) {
         return buildEpisodeScaffoldingFailurePayload(baseMeta, error);
@@ -125,10 +146,11 @@ function createGenerateLessonService(env, options) {
             podcastDrillEpisodeBuilder,
             progressiveGrammarDrillEpisodeBuilder
           );
-          const scaffoldingResult = episodeComposer(
+          const scaffoldingResultRaw = await episodeComposer(
             episodeInput,
             resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
           );
+          const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
 
           if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
             try {
@@ -244,10 +266,11 @@ function createGenerateLessonService(env, options) {
       }
 
       try {
-        const scaffoldingResult = episodeComposer(
+        const scaffoldingResultRaw = await episodeComposer(
           pass2Result.episode,
           resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
         );
+        const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
 
         // If audioGenerator is available, generate audio and artifacts
         if (artifactStore && typeof podcastDrillAudioGenerator === "function") {

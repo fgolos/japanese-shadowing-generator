@@ -461,6 +461,18 @@ body {
   line-height: 1.42;
 }
 
+/* Ruby tag styling for furigana */
+.segment-text ruby {
+  ruby-align: space-around;
+}
+
+.segment-text rt {
+  font-size: 0.56em;
+  font-weight: normal;
+  font-style: normal;
+  letter-spacing: 0;
+}
+
 .segment-role-icon {
   display: inline-grid;
   position: relative;
