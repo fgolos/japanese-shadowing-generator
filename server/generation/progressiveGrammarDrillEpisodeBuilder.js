@@ -49,6 +49,21 @@ function normalizeTargetDurationSec(value) {
   return Math.round(numeric);
 }
 
+function buildJapaneseGrammarCue(grammarTarget, fallbackSentence) {
+  const source = String(grammarTarget || "").trim();
+  const normalized = (source.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF々ヶー〜～]+/g) || []).join(" ").trim();
+  if (normalized) {
+    return normalized;
+  }
+
+  const fallback = String(fallbackSentence || "").trim();
+  if (fallback) {
+    return fallback;
+  }
+
+  return "この形";
+}
+
 function normalizeProgressiveGrammarDrillInput(input) {
   const source = input && typeof input === "object" ? input : {};
   const grammarTarget = normalizeOptionalText(source.grammarTarget || source.grammarFocus);
@@ -151,6 +166,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
   const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
   const selected = sentenceSeed.slice(0, sentenceCount);
+  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence);
 
   const sentenceSteps = [];
   for (let index = 0; index < selected.length; index += 1) {
@@ -231,7 +247,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
           {
             id: "bs-step-2",
             role: "speaker_female_ja",
-            text: normalized.grammarTarget,
+            text: setupGrammarCue,
             speechText: null,
             pronunciation_kana: null,
             chunkType: "sentence",
@@ -301,5 +317,6 @@ module.exports = {
   MAX_PAUSE_MS,
   normalizeProgressiveGrammarDrillInput,
   calculateProgressivePauseMs,
+  buildJapaneseGrammarCue,
   buildProgressiveGrammarDrillEpisode
 };

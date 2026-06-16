@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   buildProgressiveGrammarDrillEpisode,
+  buildJapaneseGrammarCue,
   calculateProgressivePauseMs,
   MIN_PAUSE_MS,
   MAX_PAUSE_MS
@@ -155,4 +156,21 @@ test("uses sentencePair estimated duration when computing pauseAfterMs", () => {
   assert.equal(firstJapaneseStep.text, "短い文です。");
   assert.equal(firstJapaneseStep.pauseAfterMs, calculateProgressivePauseMs("短い文です。", 4500));
   assert.equal(firstJapaneseStep.pauseAfterMs, 7200);
+});
+
+test("mixed-language grammarTarget is sanitized for Japanese setup cue and still composes", () => {
+  assert.equal(buildJapaneseGrammarCue("V ～た form", "食べた。"), "～た");
+
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "V ～た form",
+    grammarTarget: "V ～た form",
+    learnerLevel: "genki_16"
+  });
+
+  assert.equal(episode.sections[0].steps[1].role, "speaker_female_ja");
+  assert.equal(episode.sections[0].steps[1].text, "～た");
+  assert.equal(/[A-Za-z]/.test(episode.sections[0].steps[1].text), false);
+
+  const composed = composeEpisodeScaffolding(episode, buildRoleOptions());
+  assert.equal(composed.episode.episode_type, "progressive_grammar_drill");
 });

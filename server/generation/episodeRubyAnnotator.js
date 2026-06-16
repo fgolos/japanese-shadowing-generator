@@ -28,6 +28,20 @@ function stripRuby(text) {
     .trim();
 }
 
+function extractRubySpeakableText(text) {
+  if (typeof text !== "string" || !/<ruby>/i.test(text)) {
+    return "";
+  }
+
+  return text
+    .replace(
+      /<ruby>\s*([\s\S]*?)\s*<rt>\s*([\s\S]*?)\s*<\/rt>\s*(?:<rp>[\s\S]*?<\/rp>\s*)*<\/ruby>/gi,
+      (_match, _base, reading) => String(reading || "").trim()
+    )
+    .replace(/<\/?(ruby|rt|rp)>/gi, "")
+    .trim();
+}
+
 function buildRubyPrompt(items) {
   return [
     "Return JSON only.",
@@ -122,7 +136,10 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
       continue;
     }
 
-    byStepId.set(stepId, rubyText);
+    byStepId.set(stepId, {
+      rubyText,
+      speechText: extractRubySpeakableText(rubyText)
+    });
   }
 
   if (byStepId.size === 0) {
@@ -131,25 +148,88 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
 
   const nextPlaybackSteps = playbackSteps.map((step) => {
     const stepId = String(step && step.stepId || "").trim();
-    if (!byStepId.has(stepId)) {
+    const updated = byStepId.get(stepId);
+    if (!updated) {
       return step;
     }
-    return {
+
+    const nextStep = {
       ...step,
-      text: byStepId.get(stepId)
+      text: updated.rubyText
     };
+
+    if (updated.speechText) {
+      nextStep.speechText = updated.speechText;
+    }
+
+    return nextStep;
   });
+
+  const speakableByStepId = new Map(
+    Array.from(byStepId.entries())
+      .filter((entry) => entry[1] && entry[1].speechText)
+      .map((entry) => [entry[0], entry[1].speechText])
+  );
 
   const nextPlaybackInstances = playbackInstances.map((instance) => {
     const stepId = String(instance && instance.sourceStepId || "").trim();
-    if (!byStepId.has(stepId)) {
+    const updated = byStepId.get(stepId);
+    if (!updated) {
       return instance;
     }
-    return {
+
+    const nextInstance = {
       ...instance,
-      text: byStepId.get(stepId)
+      text: updated.rubyText
     };
+
+    const speakable = speakableByStepId.get(stepId);
+    if (speakable) {
+      nextInstance.speakableText = speakable;
+    }
+
+    return nextInstance;
   });
+
+  const instanceSpeakableById = new Map(
+    nextPlaybackInstances
+      .filter((instance) => {
+        const stepId = String(instance && instance.sourceStepId || "").trim();
+        return stepId && speakableByStepId.has(stepId);
+      })
+      .map((instance) => [instance.instanceId, instance.speakableText])
+  );
+
+  const synthesisPlan = source.synthesisPlan && typeof source.synthesisPlan === "object"
+    ? source.synthesisPlan
+    : null;
+
+  const nextSynthesisPlan = synthesisPlan
+    ? {
+      ...synthesisPlan,
+      synthesisRequests: (Array.isArray(synthesisPlan.synthesisRequests) ? synthesisPlan.synthesisRequests : [])
+        .map((request) => {
+          const playbackInstanceIds = Array.isArray(request && request.playbackInstanceIds)
+            ? request.playbackInstanceIds
+            : [];
+
+          const mappedSpeakable = Array.from(new Set(
+            playbackInstanceIds
+              .map((instanceId) => instanceSpeakableById.get(instanceId))
+              .filter((value) => typeof value === "string" && value.trim())
+          ));
+
+          if (mappedSpeakable.length !== 1) {
+            return request;
+          }
+
+          return {
+            ...request,
+            text: mappedSpeakable[0]
+          };
+        })
+    }
+    : synthesisPlan;
 
   const nextEpisode = episode && typeof episode === "object"
     ? {
@@ -158,13 +238,21 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
         ...section,
         steps: (Array.isArray(section.steps) ? section.steps : []).map((step) => {
           const stepId = String(step && step.id || "").trim();
-          if (!byStepId.has(stepId)) {
+          const updated = byStepId.get(stepId);
+          if (!updated) {
             return step;
           }
-          return {
+
+          const nextStep = {
             ...step,
-            text: byStepId.get(stepId)
+            text: updated.rubyText
           };
+
+          if (updated.speechText) {
+            nextStep.speechText = updated.speechText;
+          }
+
+          return nextStep;
         })
       }))
     }
@@ -174,7 +262,8 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
     ...source,
     episode: nextEpisode,
     playbackSteps: nextPlaybackSteps,
-    playbackInstances: nextPlaybackInstances
+    playbackInstances: nextPlaybackInstances,
+    synthesisPlan: nextSynthesisPlan
   };
 }
 
