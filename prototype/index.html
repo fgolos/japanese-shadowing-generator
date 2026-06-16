@@ -54,22 +54,24 @@
                 <th scope="col" class="col-plays">
                   <button id="librarySortPlays" class="library-sort-btn" type="button" data-sort-key="plays" aria-label="Sort by play count">Plays</button>
                 </th>
+                <th scope="col" class="col-favorite">
+                  <button id="librarySortFavorite" class="library-sort-btn" type="button" data-sort-key="favorite" aria-label="Sort by favorite">★</button>
+                </th>
               </tr>
             </thead>
             <tbody id="libraryList"></tbody>
             <tfoot>
               <tr class="library-table-footer-row">
                 <td id="libraryFooterSummary" class="library-cell library-footer-summary">0</td>
-                <td class="library-cell"></td>
-                <td class="library-cell"></td>
-                <td class="library-cell"></td>
-                <td class="library-cell"></td>
-                <td class="library-cell"></td>
                 <td class="library-cell">
-                  <div class="library-actions-footer-wrap">
-                    <button id="bulkDeleteBtn" class="button compact button-delete" type="button" disabled>Delete</button>
-                  </div>
+                  <button id="bulkDeleteBtn" class="button compact button-delete" type="button" disabled>Delete</button>
                 </td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
               </tr>
             </tfoot>
           </table>

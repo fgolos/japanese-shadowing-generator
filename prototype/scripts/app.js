@@ -1549,6 +1549,25 @@
       playsCell.className = "library-cell";
       playsCell.textContent = Number.isFinite(Number(stats.playCount)) ? String(Number(stats.playCount)) : "0";
 
+      const favoriteCell = document.createElement("td");
+      favoriteCell.className = "library-cell";
+      const favoriteBtn = document.createElement("button");
+      favoriteBtn.type = "button";
+      favoriteBtn.className = "library-favorite-toggle star-toggle-btn" + (isFavorite ? " is-favorite" : "");
+      favoriteBtn.textContent = isFavorite ? "★" : "☆";
+      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Unstar" : "Star") + " episode " + resolveLibraryLessonDisplayName(lesson));
+      favoriteBtn.setAttribute("title", isFavorite ? "Unstar" : "Star");
+      favoriteBtn.addEventListener("click", async function (event) {
+        event.stopPropagation();
+        const updated = await updateLibraryLesson(lessonId, {
+          isFavorite: !isFavorite
+        });
+        if (updated) {
+          renderLibraryLessons();
+        }
+      });
+      favoriteCell.appendChild(favoriteBtn);
+
       row.appendChild(selectCell);
       row.appendChild(typeCell);
       row.appendChild(titleCell);
@@ -1556,6 +1575,7 @@
       row.appendChild(transcriptCell);
       row.appendChild(audioCell);
       row.appendChild(playsCell);
+      row.appendChild(favoriteCell);
       
       // Add row click handler to load episode
       row.addEventListener("click", async function (event) {
@@ -1785,6 +1805,11 @@
       resetLoadedLessonState();
       state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
+      const loadedLessonId = String(normalizedId || "").trim();
+      const libraryEntry = (state.libraryLessons || []).find(function (entry) {
+        return String(entry && entry.lessonId || "").trim() === loadedLessonId;
+      });
+      state.lesson.isFavorite = Boolean(libraryEntry && libraryEntry.isFavorite);
       state.sync = normalizedResponse.sync;
       state.syncInstances = buildSyncInstancesForCurrentLesson();
       state.audioMeta = normalizedResponse.audio;

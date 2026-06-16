@@ -479,6 +479,12 @@ body {
   white-space: nowrap;
 }
 
+.library-table tbody tr td:nth-child(8),
+.library-table thead th.col-favorite {
+  text-align: center;
+  white-space: nowrap;
+}
+
 .library-sort-btn {
   border: 0;
   background: transparent;
@@ -629,6 +635,26 @@ body {
   min-width: 2.2rem;
   font-size: 1rem;
   line-height: 1;
+}
+
+.library-favorite-toggle {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  min-width: auto;
+  cursor: pointer;
+}
+
+.library-favorite-toggle:hover,
+.library-favorite-toggle:focus-visible {
+  background: transparent;
+  border-color: transparent;
+}
+
+.library-favorite-toggle:focus-visible {
+  outline: 2px solid #8dc2ff;
+  outline-offset: 2px;
 }
 
 .star-toggle-btn.is-favorite {
@@ -1119,6 +1145,7 @@ body {
 .library-actions-footer-wrap {
   display: flex;
   justify-content: flex-end;
+  width: 100%;
 }
 
 .segment-role-icon {
