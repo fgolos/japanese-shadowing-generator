@@ -54,11 +54,6 @@
                 <th scope="col" class="col-plays">
                   <button id="librarySortPlays" class="library-sort-btn" type="button" data-sort-key="plays" aria-label="Sort by play count">Plays</button>
                 </th>
-                <th scope="col" class="col-favorite">
-                  <button id="librarySortFavorite" class="library-sort-btn" type="button" data-sort-key="favorite" aria-label="Sort by favorite">Favorite</button>
-                </th>
-                <th scope="col" class="col-actions">
-                </th>
               </tr>
             </thead>
             <tbody id="libraryList"></tbody>
@@ -70,10 +65,8 @@
                 <td class="library-cell"></td>
                 <td class="library-cell"></td>
                 <td class="library-cell"></td>
-                <td class="library-cell"></td>
-                <td class="library-cell"></td>
-                <td class="library-cell library-cell-actions">
-                  <div class="library-actions-header-wrap">
+                <td class="library-cell">
+                  <div class="library-actions-footer-wrap">
                     <button id="bulkDeleteBtn" class="button compact button-delete" type="button" disabled>Delete</button>
                   </div>
                 </td>
@@ -158,6 +151,11 @@
             <span id="totalTime">0:00</span>
             <a id="audioDownload" class="button download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Download MP3" title="Download MP3">⬇ MP3</a>
             <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Download script" title="Download script">⬇ TXT</a>
+            <div class="episode-actions-group">
+              <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Rename episode" title="Rename">✎ Rename</button>
+              <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Star episode" title="Favorite">☆</button>
+              <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Delete episode" title="Delete">Delete</button>
+            </div>
           </div>
         </div>
 
@@ -174,6 +172,18 @@
 
     <div class="runtime-mode-badge-wrap" aria-live="polite">
       <p id="runtimeModeBadge" class="runtime-mode-badge" hidden></p>
+    </div>
+
+    <!-- Delete Confirmation Modal -->
+    <div id="deleteConfirmModal" class="modal-overlay" hidden>
+      <div class="modal-card">
+        <h3 class="modal-title">Delete Episodes?</h3>
+        <p id="deleteConfirmMessage" class="modal-message">Are you sure you want to delete this episode? This cannot be undone.</p>
+        <div class="modal-actions">
+          <button id="deleteConfirmCancel" class="button" type="button">Cancel</button>
+          <button id="deleteConfirmOk" class="button button-delete" type="button">Delete</button>
+        </div>
+      </div>
     </div>
   </main>
 

@@ -427,6 +427,58 @@ body {
   white-space: nowrap;
 }
 
+/* Column-specific header alignment */
+.col-type,
+.col-title {
+  text-align: left;
+}
+
+.col-transcript,
+.col-audio,
+.col-plays {
+  text-align: right;
+}
+
+.col-created {
+  text-align: left;
+}
+
+/* Column-specific cell alignment and text wrapping */
+.library-table tbody tr td:nth-child(2),
+.library-table thead th.col-type {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.library-table tbody tr td:nth-child(3),
+.library-table thead th.col-title {
+  text-align: left;
+}
+
+.library-table tbody tr td:nth-child(4),
+.library-table thead th.col-created {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.library-table tbody tr td:nth-child(5),
+.library-table thead th.col-transcript {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.library-table tbody tr td:nth-child(6),
+.library-table thead th.col-audio {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.library-table tbody tr td:nth-child(7),
+.library-table thead th.col-plays {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .library-sort-btn {
   border: 0;
   background: transparent;
@@ -539,7 +591,9 @@ body {
 }
 
 .library-cell-title {
+  flex: 1 1 260px;
   min-width: 260px;
+  text-align: left;
 }
 
 .library-table-title {
@@ -551,15 +605,6 @@ body {
   margin-top: 0.18rem;
   font-size: 0.8rem;
   color: #5a6e84;
-}
-
-.library-cell-actions {
-  min-width: 220px;
-}
-
-.library-cell-favorite {
-  text-align: center;
-  width: 84px;
 }
 
 .library-footer-summary {
@@ -606,12 +651,33 @@ body {
 
 .controls-row .button {
   white-space: nowrap;
+  min-height: 2.2rem;
+  line-height: 1;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+}
+
+.controls-row .button.compact {
+  min-height: 2.2rem;
+  font-size: inherit;
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+}
+
+.controls-row .download-btn {
+  min-height: 2.2rem;
+  line-height: 1;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
 }
 
 .play-pause-btn {
   min-width: 2.6rem;
   min-height: 2.2rem;
-  font-size: 1.34rem;
+  height: 2.2rem;
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+  font-size: 1.2rem;
   font-weight: 700;
   line-height: 1;
 }
@@ -643,7 +709,14 @@ body {
 
 .speed-btn {
   margin-left: auto;
-  min-width: 4.4rem;
+  min-height: 2.2rem;
+  min-width: 2.9rem;
+  width: 2.9rem;
+  line-height: 1;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
   color: #5b2c86;
   border-color: #d8c3ef;
   background: #f8f0ff;
@@ -890,14 +963,176 @@ body {
   letter-spacing: 0;
 }
 
+/* Delete confirmation modal */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-card {
+  background: white;
+  border-radius: 10px;
+  padding: 1.5rem;
+  max-width: 400px;
+  width: 90%;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+}
+
+.modal-title {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #172638;
+}
+
+.modal-message {
+  margin: 0 0 1.5rem 0;
+  color: #5a6e84;
+  line-height: 1.5;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 0.7rem;
+  justify-content: flex-end;
+}
+
+.modal-actions .button {
+  min-width: 100px;
+  padding: 0.5rem 1rem;
+}
+
+/* Episode action buttons in detail view */
+.episode-actions-group {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.episode-actions-group .button {
+  white-space: nowrap;
+  min-height: 2.2rem;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  font-size: inherit;
+}
+
+/* Jump buttons consistent width */
+#jumpBackBtn,
+#jumpForwardBtn {
+  min-height: 2.2rem;
+  min-width: 2.9rem;
+  width: 2.9rem;
+  line-height: 1;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
+
+/* Keep transport controls visually aligned with controls-row buttons */
+#jumpBackBtn,
+#jumpForwardBtn,
+#speedBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 2.2rem;
+  line-height: 1;
+  font-size: inherit;
+}
+
+/* Inline rename input */
+.episode-title-input {
+  font-size: 1rem;
+  padding: 0.5rem;
+  border: 2px solid #0b6bcb;
+  border-radius: 4px;
+  font-family: inherit;
+  color: #172638;
+  flex: 1;
+  min-width: 180px;
+}
+
+.episode-title-input:focus {
+  outline: none;
+  border-color: #084a8c;
+  box-shadow: 0 0 0 3px rgba(11, 107, 203, 0.1);
+}
+
+/* Update table column layout for responsive Topic column */
+.col-type {
+  width: 80px;
+  max-width: 80px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.col-title {
+  flex: 1 1 260px;
+  min-width: 260px;
+  text-align: left;
+}
+
+.col-created {
+  width: 100px;
+  max-width: 100px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.col-transcript {
+  width: 90px;
+  max-width: 90px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.col-audio {
+  width: 90px;
+  max-width: 90px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.col-plays {
+  width: 60px;
+  max-width: 60px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.library-table {
+  display: table;
+  width: 100%;
+  table-layout: auto;
+}
+
+.library-actions-footer-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .segment-role-icon {
   display: inline-grid;
   position: relative;
   align-items: center;
   justify-content: center;
+  flex: 0 0 1.55rem;
   width: 1.55rem;
   height: 1.55rem;
-  border-radius: 999px;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  padding: 0;
+  overflow: hidden;
   color: #4b5563;
   font-size: 0.7rem;
   font-weight: 800;

@@ -612,7 +612,11 @@
     isProgrammaticScroll: false,
     manualScrollIntent: false,
     activeSegmentInPause: false,
-    requestAutoPlay: false
+    requestAutoPlay: false,
+    pendingDeleteEpisodeId: null,
+    pendingDeleteEpisodeIds: [],
+    pendingDeleteEpisodeCount: 1,
+    isRenamingEpisode: false
   };
 
   const progressStages = [
@@ -670,7 +674,14 @@
     developerReviewPanel: document.getElementById("developerReviewPanel"),
     developerReviewGrid: document.getElementById("developerReviewGrid"),
     errorPanel: document.getElementById("errorPanel"),
-    errorList: document.getElementById("errorList")
+    errorList: document.getElementById("errorList"),
+    episodeRenameBtn: document.getElementById("episodeRenameBtn"),
+    episodeFavoriteBtn: document.getElementById("episodeFavoriteBtn"),
+    episodeDeleteBtn: document.getElementById("episodeDeleteBtn"),
+    deleteConfirmModal: document.getElementById("deleteConfirmModal"),
+    deleteConfirmMessage: document.getElementById("deleteConfirmMessage"),
+    deleteConfirmCancel: document.getElementById("deleteConfirmCancel"),
+    deleteConfirmOk: document.getElementById("deleteConfirmOk")
   };
 
   // View management for single-page Library -> Generate -> Play flow.
@@ -1050,6 +1061,36 @@
     if (dom.bulkDeleteBtn) {
       dom.bulkDeleteBtn.addEventListener("click", async function () {
         await bulkDeleteSelectedLessons();
+      });
+    }
+
+    if (dom.episodeRenameBtn) {
+      dom.episodeRenameBtn.addEventListener("click", function () {
+        startEpisodeRenameEdit();
+      });
+    }
+
+    if (dom.episodeFavoriteBtn) {
+      dom.episodeFavoriteBtn.addEventListener("click", async function () {
+        await toggleEpisodeFavorite();
+      });
+    }
+
+    if (dom.episodeDeleteBtn) {
+      dom.episodeDeleteBtn.addEventListener("click", function () {
+        showEpisodeDeleteConfirm();
+      });
+    }
+
+    if (dom.deleteConfirmCancel) {
+      dom.deleteConfirmCancel.addEventListener("click", function () {
+        hideDeleteConfirmModal();
+      });
+    }
+
+    if (dom.deleteConfirmOk) {
+      dom.deleteConfirmOk.addEventListener("click", async function () {
+        await confirmEpisodeDelete();
       });
     }
 
@@ -1508,45 +1549,6 @@
       playsCell.className = "library-cell";
       playsCell.textContent = Number.isFinite(Number(stats.playCount)) ? String(Number(stats.playCount)) : "0";
 
-      const favoriteCell = document.createElement("td");
-      favoriteCell.className = "library-cell library-cell-favorite";
-
-      const actionsCell = document.createElement("td");
-      actionsCell.className = "library-cell library-cell-actions";
-      const actions = document.createElement("div");
-      actions.className = "library-table-actions";
-
-      const starBtn = document.createElement("button");
-      starBtn.type = "button";
-      starBtn.className = "button compact star-toggle-btn" + (isFavorite ? " is-favorite" : "");
-      starBtn.textContent = isFavorite ? "★" : "☆";
-      starBtn.title = isFavorite ? "Unstar" : "Star";
-      starBtn.setAttribute("aria-label", isFavorite ? "Unstar episode" : "Star episode");
-      starBtn.addEventListener("click", async function () {
-        const ok = await updateLibraryLesson(lessonId, { isFavorite: !isFavorite });
-        if (!ok) {
-          return;
-        }
-        renderLibraryLessons();
-        setLibraryStatus(!isFavorite ? "Episode starred." : "Episode unstarred.");
-      });
-
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "button compact button-delete";
-      deleteBtn.textContent = "Delete";
-      deleteBtn.addEventListener("click", async function (event) {
-        event.stopPropagation();
-        const confirmed = window.confirm("Are you sure you want to delete this episode?");
-        if (confirmed) {
-          await deleteLibraryLesson(String(lesson.lessonId || ""));
-        }
-      });
-
-      favoriteCell.appendChild(starBtn);
-      actions.appendChild(deleteBtn);
-      actionsCell.appendChild(actions);
-
       row.appendChild(selectCell);
       row.appendChild(typeCell);
       row.appendChild(titleCell);
@@ -1554,8 +1556,6 @@
       row.appendChild(transcriptCell);
       row.appendChild(audioCell);
       row.appendChild(playsCell);
-      row.appendChild(favoriteCell);
-      row.appendChild(actionsCell);
       
       // Add row click handler to load episode
       row.addEventListener("click", async function (event) {
@@ -1697,61 +1697,9 @@
       return;
     }
 
-    const confirmed = globalScope.confirm("Delete " + selectedIds.length + " selected episodes?");
-    if (!confirmed) {
-      return;
-    }
-
-    setLibraryStatus("Deleting " + selectedIds.length + " episodes...");
-
-    let deletedCount = 0;
-    const failedIds = [];
-
-    for (const lessonId of selectedIds) {
-      try {
-        const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
-          method: "DELETE"
-        });
-
-        let payload = null;
-        try {
-          payload = await response.json();
-        } catch (_error) {
-          payload = null;
-        }
-
-        if (!response.ok || !payload || payload.status !== "ok") {
-          failedIds.push(lessonId);
-          continue;
-        }
-
-        deletedCount += 1;
-        state.librarySelectedLessonIds.delete(lessonId);
-      } catch (_error) {
-        failedIds.push(lessonId);
-      }
-    }
-
-    await refreshLibraryLessons();
-
-    if (failedIds.length > 0) {
-      showErrors([
-        "Some selected episodes could not be deleted.",
-        "Failed IDs: " + failedIds.join(", ")
-      ]);
-    }
-
-    if (deletedCount > 0 && failedIds.length === 0) {
-      setLibraryStatus("Deleted " + deletedCount + " episodes.");
-      return;
-    }
-
-    if (deletedCount > 0) {
-      setLibraryStatus("Deleted " + deletedCount + " episodes. " + failedIds.length + " failed.");
-      return;
-    }
-
-    setLibraryStatus("Could not delete selected episodes.");
+    state.pendingDeleteEpisodeIds = selectedIds;
+    state.pendingDeleteEpisodeId = null;
+    showDeleteConfirmModal(selectedIds.length, null);
   }
 
   async function incrementLibraryLessonPlayCount(lessonId) {
@@ -1850,6 +1798,7 @@
       state.transcriptTrailingLines = transcriptModel.trailingLines;
 
       dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
+      updateEpisodeFavoriteBtnState();
       state.enteredTopic = (normalizedResponse.validationMeta && normalizedResponse.validationMeta.requestedTopic)
         ? normalizedResponse.validationMeta.requestedTopic
         : state.lesson.topic;
@@ -1944,6 +1893,247 @@
       showErrors(["Could not delete saved episode."]);
       setLibraryStatus("Could not delete saved episode.");
     }
+  }
+
+  function showDeleteConfirmModal(episodeCount, episodeId) {
+    const count = Number(episodeCount) || 1;
+    if (dom.deleteConfirmMessage) {
+      if (count === 1) {
+        dom.deleteConfirmMessage.textContent = "Are you sure you want to delete this episode? This cannot be undone.";
+      } else {
+        dom.deleteConfirmMessage.textContent = "Are you sure you want to delete " + count + " selected episodes? This cannot be undone.";
+      }
+    }
+    state.pendingDeleteEpisodeId = episodeId;
+    state.pendingDeleteEpisodeCount = count;
+    if (dom.deleteConfirmModal) {
+      dom.deleteConfirmModal.hidden = false;
+    }
+  }
+
+  function hideDeleteConfirmModal() {
+    state.pendingDeleteEpisodeId = null;
+    state.pendingDeleteEpisodeIds = [];
+    state.pendingDeleteEpisodeCount = 1;
+    if (dom.deleteConfirmModal) {
+      dom.deleteConfirmModal.hidden = true;
+    }
+  }
+
+  async function confirmEpisodeDelete() {
+    // Capture state before clearing modal
+    const bulkIds = state.pendingDeleteEpisodeIds && state.pendingDeleteEpisodeIds.length > 0 ? state.pendingDeleteEpisodeIds.slice() : null;
+    const singleId = state.pendingDeleteEpisodeId;
+    hideDeleteConfirmModal();
+    
+    if (bulkIds) {
+      // Bulk delete
+      setLibraryStatus("Deleting " + bulkIds.length + " episodes...");
+
+      let deletedCount = 0;
+      const failedIds = [];
+
+      for (const lessonId of bulkIds) {
+        try {
+          const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
+            method: "DELETE"
+          });
+
+          let payload = null;
+          try {
+            payload = await response.json();
+          } catch (_error) {
+            payload = null;
+          }
+
+          if (!response.ok || !payload || payload.status !== "ok") {
+            failedIds.push(lessonId);
+            continue;
+          }
+
+          deletedCount += 1;
+          state.librarySelectedLessonIds.delete(lessonId);
+        } catch (_error) {
+          failedIds.push(lessonId);
+        }
+      }
+
+      await refreshLibraryLessons();
+
+      if (failedIds.length > 0) {
+        showErrors([
+          "Some selected episodes could not be deleted.",
+          "Failed IDs: " + failedIds.join(", ")
+        ]);
+      }
+
+      if (deletedCount > 0 && failedIds.length === 0) {
+        setLibraryStatus("Deleted " + deletedCount + " episodes.");
+        return;
+      }
+
+      if (deletedCount > 0) {
+        setLibraryStatus("Deleted " + deletedCount + " episodes. " + failedIds.length + " failed.");
+        return;
+      }
+
+      setLibraryStatus("Could not delete selected episodes.");
+      return;
+    }
+    
+    if (singleId) {
+      // Single delete from episode view
+      await deleteLibraryLesson(singleId);
+      if (state.currentLoadedLibraryLessonId === singleId) {
+        applyRoute({ view: "library", episodeId: null });
+        setLibraryStatus("Episode deleted. Returning to saved episodes.");
+      }
+    }
+  }
+
+  function startEpisodeRenameEdit() {
+    if (!dom.lessonTitle || state.isRenamingEpisode) {
+      return;
+    }
+
+    const currentTitle = dom.lessonTitle.textContent;
+    state.isRenamingEpisode = true;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "episode-title-input";
+    input.value = currentTitle;
+    input.maxLength = "200";
+
+    function finishEdit(save) {
+      state.isRenamingEpisode = false;
+      dom.lessonTitle.style.display = "";
+      if (input.parentNode) {
+        input.parentNode.removeChild(input);
+      }
+
+      if (!save || input.value.trim() === currentTitle) {
+        return;
+      }
+
+      const newName = input.value.trim();
+      if (!newName) {
+        setLibraryStatus("Episode name cannot be empty.");
+        return;
+      }
+
+      saveEpisodeRename(newName);
+    }
+
+    input.addEventListener("blur", function () {
+      finishEdit(true);
+    });
+
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finishEdit(true);
+      } else if (event.key === "Escape") {
+        finishEdit(false);
+      }
+    });
+
+    dom.lessonTitle.style.display = "none";
+    dom.lessonTitle.parentNode.insertBefore(input, dom.lessonTitle);
+    input.focus();
+    input.select();
+  }
+
+  async function saveEpisodeRename(newName) {
+    const episodeId = state.currentLoadedLibraryLessonId;
+    if (!episodeId) {
+      return;
+    }
+
+    setLibraryStatus("Renaming episode...");
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(episodeId), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: newName })
+      });
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        const errorLines = [
+          payload && payload.userMessage ? payload.userMessage : "Could not rename episode."
+        ];
+        if (payload && payload.errorMessage) {
+          errorLines.push("Details: " + payload.errorMessage);
+        }
+        showErrors(errorLines);
+        setLibraryStatus("Could not rename episode.");
+        dom.lessonTitle.style.display = "";
+        return;
+      }
+
+      dom.lessonTitle.textContent = newName;
+      dom.lessonTitle.style.display = "";
+      await refreshLibraryLessons();
+      setLibraryStatus("Episode renamed to: " + newName);
+    } catch (_error) {
+      showErrors(["Could not rename episode."]);
+      setLibraryStatus("Could not rename episode.");
+      dom.lessonTitle.style.display = "";
+    }
+  }
+
+  async function toggleEpisodeFavorite() {
+    const episodeId = state.currentLoadedLibraryLessonId;
+    const lesson = state.lesson;
+    if (!episodeId || !lesson) {
+      return;
+    }
+
+    const isFavorite = Boolean(lesson && lesson.isFavorite);
+    const newFavoriteState = !isFavorite;
+
+    const ok = await updateLibraryLesson(episodeId, { isFavorite: newFavoriteState });
+    if (!ok) {
+      return;
+    }
+
+    if (lesson) {
+      lesson.isFavorite = newFavoriteState;
+    }
+    updateEpisodeFavoriteBtnState();
+    await refreshLibraryLessons();
+    setLibraryStatus(newFavoriteState ? "Episode starred." : "Episode unstarred.");
+  }
+
+  function updateEpisodeFavoriteBtnState() {
+    if (!dom.episodeFavoriteBtn || !state.lesson) {
+      return;
+    }
+    const isFavorite = Boolean(state.lesson.isFavorite);
+    dom.episodeFavoriteBtn.textContent = isFavorite ? "★" : "☆";
+    dom.episodeFavoriteBtn.title = isFavorite ? "Unstar" : "Star";
+    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Unstar episode" : "Star episode");
+    if (isFavorite) {
+      dom.episodeFavoriteBtn.classList.add("is-favorite");
+    } else {
+      dom.episodeFavoriteBtn.classList.remove("is-favorite");
+    }
+  }
+
+  function showEpisodeDeleteConfirm() {
+    const episodeId = state.currentLoadedLibraryLessonId;
+    if (!episodeId) {
+      return;
+    }
+    showDeleteConfirmModal(1, episodeId);
   }
 
   function formatReviewValue(value, options) {
@@ -2554,6 +2744,7 @@
       state.transcriptTrailingLines = transcriptModel.trailingLines;
 
       dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
+      updateEpisodeFavoriteBtnState();
       dom.lessonView.hidden = false;
       openGeneratedEpisode(normalizedResponse);
 
