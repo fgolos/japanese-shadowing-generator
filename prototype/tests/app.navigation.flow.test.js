@@ -45,6 +45,15 @@ test("back/list buttons route to library via navigation intent", () => {
   assert.ok(source.includes("dom.backToLibraryFromPlayBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
 });
 
+test("topic input Enter key triggers generation through canonical click handler", () => {
+  const source = readAppSource();
+
+  assert.match(
+    source,
+    /dom\.topicInput\.addEventListener\("keydown", function \(event\) \{\s+if \(event\.key !== "Enter"\) \{\s+return;\s+\}\s+if \(event\.isComposing \|\| event\.keyCode === 229\) \{\s+return;\s+\}\s+event\.preventDefault\(\);\s+onGenerateClicked\(\);\s+\}\);/m
+  );
+});
+
 test("new action resets loaded playback state before opening create view", () => {
   const source = readAppSource();
 

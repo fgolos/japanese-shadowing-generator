@@ -986,6 +986,21 @@
   function bindEvents() {
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
+    if (dom.topicInput) {
+      dom.topicInput.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter") {
+          return;
+        }
+
+        if (event.isComposing || event.keyCode === 229) {
+          return;
+        }
+
+        event.preventDefault();
+        onGenerateClicked();
+      });
+    }
+
     if (dom.generateNewBtn) {
       dom.generateNewBtn.addEventListener("click", function () {
         openCreateEpisode();
