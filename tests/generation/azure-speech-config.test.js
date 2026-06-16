@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   resolveSpeechMode,
+  resolveSpeechProvider,
   resolveAzureSpeechConfig,
   assertAzureSpeechConfigForUse,
   buildAzureSpeechEndpoint
@@ -10,6 +11,17 @@ const {
 
 test("default speech mode is mock", () => {
   assert.equal(resolveSpeechMode({ env: {} }), "mock");
+  assert.equal(resolveSpeechProvider({ env: {} }), "mock");
+});
+
+test("real mode defaults provider to azure", () => {
+  assert.equal(resolveSpeechMode({ speechMode: "real", env: {} }), "real");
+  assert.equal(resolveSpeechProvider({ speechMode: "real", env: {} }), "azure");
+});
+
+test("legacy azure speech mode maps to real", () => {
+  assert.equal(resolveSpeechMode({ speechMode: "azure", env: {} }), "real");
+  assert.equal(resolveSpeechProvider({ speechMode: "azure", env: {} }), "azure");
 });
 
 test("azure mode missing key fails only on use", () => {
@@ -63,6 +75,13 @@ test("config module does not require env at import time", () => {
 test("invalid mode is rejected", () => {
   assert.throws(
     () => resolveSpeechMode({ speechMode: "bogus", env: {} }),
+    (error) => error && error.code === "SPEECH_MODE_INVALID"
+  );
+});
+
+test("invalid provider is rejected in real mode", () => {
+  assert.throws(
+    () => resolveSpeechProvider({ speechMode: "real", speechProvider: "bogus", env: {} }),
     (error) => error && error.code === "SPEECH_MODE_INVALID"
   );
 });

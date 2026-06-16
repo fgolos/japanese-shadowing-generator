@@ -109,6 +109,25 @@ function createAppServer(options) {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/api/runtime-modes") {
+        const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
+        const speechModeRaw = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
+        const speechMode = speechModeRaw === "azure" ? "real" : speechModeRaw;
+        const speechProvider = speechMode === "real"
+          ? String(process.env.SPEECH_PROVIDER || "azure").trim().toLowerCase()
+          : "mock";
+
+        sendJson(res, 200, {
+          status: "ok",
+          generationMode,
+          speechMode,
+          speechProvider,
+          isGenerationMock: generationMode === "mock",
+          isSpeechMock: speechMode === "mock"
+        });
+        return;
+      }
+
       if (req.method === "GET" && url.pathname === "/api/library/lessons") {
         try {
           const lessons = await libraryStore.listLessons();
@@ -222,6 +241,94 @@ function createAppServer(options) {
           sendJson(res, 200, {
             status: "ok",
             lessonId: result.lessonId
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      if (lessonPathMatch && req.method === "PATCH") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonPathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        let body;
+        try {
+          body = await readJsonBody(req, MAX_REQUEST_BODY_BYTES);
+        } catch (error) {
+          if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
+            sendJson(res, 413, {
+              status: "error",
+              retryable: false,
+              errorCodes: ["REQUEST_BODY_TOO_LARGE"],
+              userMessage: "Request body is too large."
+            });
+            return;
+          }
+
+          if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
+            sendJson(res, 400, {
+              status: "error",
+              retryable: false,
+              errorCodes: ["INVALID_JSON_REQUEST_BODY"],
+              userMessage: "Request body must be valid JSON."
+            });
+            return;
+          }
+
+          throw error;
+        }
+
+        try {
+          const updates = body || {};
+          const result = await libraryStore.updateLesson(lessonId, updates);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: result.lessonId,
+            displayName: result.displayName,
+            isFavorite: result.isFavorite
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      const lessonPlayPathMatch = /^\/api\/library\/lessons\/([^/]+)\/play$/.exec(url.pathname);
+      if (lessonPlayPathMatch && req.method === "POST") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonPlayPathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        try {
+          const result = await libraryStore.incrementLessonPlayCount(lessonId);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: result.lessonId,
+            playCount: result.playCount
           });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {

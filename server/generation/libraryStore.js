@@ -15,6 +15,7 @@ const LIBRARY_ERROR_CODES = {
   LESSON_NOT_FOUND: "LIBRARY_LESSON_NOT_FOUND",
   LESSON_READ_FAILED: "LIBRARY_LESSON_READ_FAILED",
   LESSON_DELETE_FAILED: "LIBRARY_LESSON_DELETE_FAILED",
+  LESSON_UPDATE_FAILED: "LIBRARY_LESSON_UPDATE_FAILED",
   PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED"
 };
 
@@ -283,48 +284,332 @@ function validatePackageInput(input) {
 
 
 function buildIndexEntryForEpisodePreviewPackage(values) {
-  const { lessonId, requestId, generationResult, nowIso } = values;
+  const { lessonId, requestId, generationResult, diagnostics, validationMeta, nowIso } = values;
   const episode = generationResult && generationResult.episode && typeof generationResult.episode === "object"
     ? generationResult.episode
     : {};
+  
+  const topic = typeof episode.topic === "string" ? episode.topic : "";
+  const title = typeof episode.title === "string" ? episode.title : "";
+  const canonicalEpisodeType = typeof episode.episode_type === "string" ? episode.episode_type : "";
+  const requestedTopic = String(validationMeta && validationMeta.requestedTopic || topic || "").trim();
+  const estimatedDurationSec = validationMeta && validationMeta.calculatedEstimatedDurationSec;
+  // Consolidate title and topic into displayName for simpler UI/data model
+  const displayName = [title, topic].filter(s => s.trim()).join(" - ") || "Episode";
+  
   return {
     lessonId,
     generationRequestId: requestId,
     formatVersion: EPISODE_FORMAT_VERSION,
     episodeType: EPISODE_TYPE_PODCAST_DRILL,
-    storageKind: STORAGE_KINDS.EPISODE_PREVIEW,
-    topic: typeof episode.topic === "string" ? episode.topic : "",
-    title: typeof episode.title === "string" ? episode.title : "",
-    createdAt: nowIso,
-    savedAt: nowIso,
-    estimatedDurationSec: null,
+    title,
+    topic,
+    estimatedDurationSec: Number.isFinite(Number(estimatedDurationSec)) ? Number(estimatedDurationSec) : null,
     actualAudioDurationSec: null,
     actualBand: null,
+    canonicalEpisodeType,
+    requestedTopic,
+    storageKind: STORAGE_KINDS.EPISODE_PREVIEW,
+    displayName,
+    createdAt: nowIso,
+    savedAt: nowIso,
+    isFavorite: false,
+    episodeStats: {
+      type: "transcript_only",
+      estimatedDurationSec: validationMeta && validationMeta.calculatedEstimatedDurationSec,
+      actualAudioDurationSec: null,
+      actualBand: null,
+      approxSizeBytes: Buffer.byteLength(JSON.stringify(generationResult || {}), "utf8"),
+      transcriptSizeBytes: null,
+      generationMode: String(diagnostics && diagnostics.generationMode || "").trim() || null,
+      speechMode: String(diagnostics && diagnostics.speechMode || "").trim() || null,
+      playCount: 0
+    },
     deletedAt: null
   };
 }
 
 function buildIndexEntryForEpisodeRealPackage(values) {
-  const { lessonId, requestId, generationResult, validationMeta, nowIso } = values;
+  const { lessonId, requestId, generationResult, sync, scriptText, audioBuffer, diagnostics, validationMeta, nowIso } = values;
   const episode = generationResult && generationResult.episode && typeof generationResult.episode === "object"
     ? generationResult.episode
     : {};
+
+  const topic = typeof episode.topic === "string" ? episode.topic : "";
+  const title = typeof episode.title === "string" ? episode.title : "";
+  const canonicalEpisodeType = typeof episode.episode_type === "string" ? episode.episode_type : "";
+  const requestedTopic = String(validationMeta && validationMeta.requestedTopic || topic || "").trim();
+  const syncInstances = Array.isArray(sync && sync.instances) ? sync.instances : [];
+  const syncDurationSec = syncInstances.reduce((maxSec, instance) => {
+    const endMs = Number(instance && instance.endMs);
+    if (!Number.isFinite(endMs) || endMs <= 0) {
+      return maxSec;
+    }
+    return Math.max(maxSec, endMs / 1000);
+  }, 0);
+  const estimatedDurationSec = (validationMeta && validationMeta.calculatedEstimatedDurationSec)
+    || (validationMeta && validationMeta.durationReview && validationMeta.durationReview.estimatedDurationSec)
+    || null;
+  const actualAudioDurationSec = (validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualAudioDurationSec)
+    || (syncDurationSec > 0 ? syncDurationSec : null)
+    || (diagnostics && Number.isFinite(Number(diagnostics.mp3DurationMs)) ? Number(diagnostics.mp3DurationMs) / 1000 : null);
+  const actualBand = validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand;
+  // Consolidate title and topic into displayName for simpler UI/data model
+  const displayName = [title, topic].filter(s => s.trim()).join(" - ") || "Episode";
 
   return {
     lessonId,
     generationRequestId: requestId,
     formatVersion: EPISODE_FORMAT_VERSION,
     episodeType: EPISODE_TYPE_PODCAST_DRILL,
+    title,
+    topic,
+    estimatedDurationSec: Number.isFinite(Number(estimatedDurationSec)) ? Number(estimatedDurationSec) : null,
+    actualAudioDurationSec: Number.isFinite(Number(actualAudioDurationSec)) ? Number(actualAudioDurationSec) : null,
+    actualBand: actualBand || null,
+    canonicalEpisodeType,
+    requestedTopic,
     storageKind: STORAGE_KINDS.EPISODE_REAL,
-    topic: typeof episode.topic === "string" ? episode.topic : "",
-    title: typeof episode.title === "string" ? episode.title : "",
+    displayName,
     createdAt: nowIso,
     savedAt: nowIso,
-    estimatedDurationSec: validationMeta && validationMeta.calculatedEstimatedDurationSec,
-    actualAudioDurationSec: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualAudioDurationSec,
-    actualBand: validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand,
+    isFavorite: false,
+    episodeStats: {
+      type: "playback_ready",
+      estimatedDurationSec: Number.isFinite(Number(estimatedDurationSec)) ? Number(estimatedDurationSec) : null,
+      actualAudioDurationSec: Number.isFinite(Number(actualAudioDurationSec)) ? Number(actualAudioDurationSec) : null,
+      actualBand: actualBand || null,
+      approxSizeBytes: (Buffer.isBuffer(audioBuffer) ? audioBuffer.length : 0)
+        + Buffer.byteLength(String(scriptText || ""), "utf8")
+        + Buffer.byteLength(JSON.stringify(sync || {}), "utf8")
+        + Buffer.byteLength(JSON.stringify(generationResult || {}), "utf8"),
+      transcriptSizeBytes: Buffer.byteLength(String(scriptText || ""), "utf8"),
+      generationMode: String(diagnostics && diagnostics.generationMode || "").trim() || null,
+      speechMode: String(diagnostics && diagnostics.speechMode || "").trim() || null,
+      playCount: 0
+    },
     deletedAt: null
   };
+}
+
+function resolveIndexEntryDisplayName(entry) {
+  const displayName = String(entry && entry.displayName || "").trim();
+  if (displayName) {
+    return displayName;
+  }
+
+  const title = String(entry && entry.title || "").trim();
+  const topic = String(entry && entry.topic || "").trim();
+  if (!title && !topic) {
+    return "Episode";
+  }
+  if (!title) {
+    return topic;
+  }
+  if (!topic) {
+    return title;
+  }
+  if (title.toLowerCase().includes(topic.toLowerCase())) {
+    return title;
+  }
+  return `${title} - ${topic}`;
+}
+
+function normalizeLibraryIndexEntry(entry) {
+  const normalized = Object.assign({}, entry);
+  normalized.displayName = resolveIndexEntryDisplayName(entry);
+  normalized.title = String(normalized.title || "").trim() || normalized.displayName;
+  normalized.topic = String(normalized.topic || "").trim()
+    || String(normalized.requestedTopic || "").trim()
+    || normalized.title;
+  normalized.requestedTopic = String(normalized.requestedTopic || "").trim() || normalized.topic;
+  normalized.canonicalEpisodeType = String(normalized.canonicalEpisodeType || "").trim() || "";
+  if (typeof normalized.isFavorite !== "boolean") {
+    normalized.isFavorite = false;
+  }
+  const currentStats = normalized.episodeStats && typeof normalized.episodeStats === "object"
+    ? normalized.episodeStats
+    : {};
+  normalized.episodeStats = {
+    type: currentStats.type || (normalized.storageKind === STORAGE_KINDS.EPISODE_PREVIEW ? "transcript_only" : "playback_ready"),
+    estimatedDurationSec: (Number.isFinite(Number(currentStats.estimatedDurationSec)) && Number(currentStats.estimatedDurationSec) > 0)
+      ? Number(currentStats.estimatedDurationSec)
+      : ((Number.isFinite(Number(normalized.estimatedDurationSec)) && Number(normalized.estimatedDurationSec) > 0)
+        ? Number(normalized.estimatedDurationSec)
+        : null),
+    actualAudioDurationSec: (Number.isFinite(Number(currentStats.actualAudioDurationSec)) && Number(currentStats.actualAudioDurationSec) > 0)
+      ? Number(currentStats.actualAudioDurationSec)
+      : ((Number.isFinite(Number(normalized.actualAudioDurationSec)) && Number(normalized.actualAudioDurationSec) > 0)
+        ? Number(normalized.actualAudioDurationSec)
+        : null),
+    actualBand: currentStats.actualBand || normalized.actualBand || null,
+    approxSizeBytes: Number.isFinite(Number(currentStats.approxSizeBytes)) ? Number(currentStats.approxSizeBytes) : null,
+    transcriptSizeBytes: Number.isFinite(Number(currentStats.transcriptSizeBytes)) ? Number(currentStats.transcriptSizeBytes) : null,
+    generationMode: String(currentStats.generationMode || "").trim() || null,
+    speechMode: String(currentStats.speechMode || "").trim() || null,
+    playCount: Number.isFinite(Number(currentStats.playCount)) ? Number(currentStats.playCount) : 0
+  };
+  return normalized;
+}
+
+async function enrichIndexEntryStatsFromFiles(entry, lessonDir) {
+  const normalized = normalizeLibraryIndexEntry(entry);
+  const stats = Object.assign({}, normalized.episodeStats || {});
+  let canonicalEpisodeType = String(normalized.canonicalEpisodeType || "").trim();
+  let requestedTopic = String(normalized.requestedTopic || "").trim();
+  let changed = false;
+
+  if (!canonicalEpisodeType || !requestedTopic) {
+    try {
+      const generationResultContent = await fsp.readFile(path.join(lessonDir, "generation-result.json"), "utf8");
+      const generationResultJson = JSON.parse(generationResultContent);
+      const episode = generationResultJson && generationResultJson.episode && typeof generationResultJson.episode === "object"
+        ? generationResultJson.episode
+        : {};
+
+      if (!canonicalEpisodeType) {
+        const nextCanonical = String(episode && episode.episode_type || "").trim();
+        if (nextCanonical) {
+          canonicalEpisodeType = nextCanonical;
+          changed = true;
+        }
+      }
+
+      if (!requestedTopic) {
+        const nextTopic = String(episode && episode.topic || "").trim();
+        if (nextTopic) {
+          requestedTopic = nextTopic;
+          changed = true;
+        }
+      }
+    } catch (_error) {
+      // best effort; skip if generation result is missing/invalid
+    }
+  }
+
+  if (!stats.generationMode || !stats.speechMode) {
+    try {
+      const diagnosticsContent = await fsp.readFile(path.join(lessonDir, "diagnostics.json"), "utf8");
+      const diagnosticsJson = JSON.parse(diagnosticsContent);
+      const generationMode = String(diagnosticsJson && diagnosticsJson.generationMode || "").trim();
+      const speechMode = String(diagnosticsJson && diagnosticsJson.speechMode || "").trim();
+      if (!stats.generationMode && generationMode) {
+        stats.generationMode = generationMode;
+        changed = true;
+      }
+      if (!stats.speechMode && speechMode) {
+        stats.speechMode = speechMode;
+        changed = true;
+      }
+    } catch (_error) {
+      // best effort; skip if diagnostics is missing/invalid
+    }
+  }
+
+  // Conservative fallback for old entries without diagnostics.
+  if (!stats.generationMode && normalized.storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+    stats.generationMode = "mock";
+    changed = true;
+  }
+
+  if (normalized.storageKind === STORAGE_KINDS.EPISODE_REAL) {
+    if (!Number.isFinite(Number(stats.approxSizeBytes)) || Number(stats.approxSizeBytes) <= 0) {
+      let totalSize = 0;
+      const statTargets = ["audio.mp3", "script.txt", "sync.json", "generation-result.json"];
+      for (const fileName of statTargets) {
+        try {
+          const info = await fsp.stat(path.join(lessonDir, fileName));
+          totalSize += Number(info.size || 0);
+        } catch (_error) {
+          // best effort; skip missing files
+        }
+      }
+      if (totalSize > 0) {
+        stats.approxSizeBytes = totalSize;
+        changed = true;
+      }
+    }
+
+    if (!Number.isFinite(Number(stats.transcriptSizeBytes)) || Number(stats.transcriptSizeBytes) <= 0) {
+      try {
+        const info = await fsp.stat(path.join(lessonDir, "script.txt"));
+        const transcriptSize = Number(info.size || 0);
+        if (transcriptSize > 0) {
+          stats.transcriptSizeBytes = transcriptSize;
+          changed = true;
+        }
+      } catch (_error) {
+        // best effort; skip if script.txt is missing
+      }
+    }
+
+    if (!Number.isFinite(Number(stats.estimatedDurationSec)) || Number(stats.estimatedDurationSec) <= 0
+      || !Number.isFinite(Number(stats.actualAudioDurationSec)) || Number(stats.actualAudioDurationSec) <= 0) {
+      try {
+        const validationMetaContent = await fsp.readFile(path.join(lessonDir, "validation-meta.json"), "utf8");
+        const validationMeta = JSON.parse(validationMetaContent);
+        const estimated = validationMeta && (validationMeta.calculatedEstimatedDurationSec
+          || (validationMeta.durationReview && validationMeta.durationReview.estimatedDurationSec));
+        const actual = validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualAudioDurationSec;
+
+        if ((!Number.isFinite(Number(stats.estimatedDurationSec)) || Number(stats.estimatedDurationSec) <= 0)
+          && Number.isFinite(Number(estimated)) && Number(estimated) > 0) {
+          stats.estimatedDurationSec = Number(estimated);
+          changed = true;
+        }
+        if ((!Number.isFinite(Number(stats.actualAudioDurationSec)) || Number(stats.actualAudioDurationSec) <= 0)
+          && Number.isFinite(Number(actual)) && Number(actual) > 0) {
+          stats.actualAudioDurationSec = Number(actual);
+          changed = true;
+        }
+      } catch (_error) {
+        // best effort; skip if validation-meta is missing/invalid
+      }
+
+      if (!Number.isFinite(Number(stats.actualAudioDurationSec)) || Number(stats.actualAudioDurationSec) <= 0) {
+        try {
+          const syncContent = await fsp.readFile(path.join(lessonDir, "sync.json"), "utf8");
+          const syncJson = JSON.parse(syncContent);
+          const syncInstances = Array.isArray(syncJson && syncJson.instances) ? syncJson.instances : [];
+          const syncDurationSec = syncInstances.reduce((maxSec, instance) => {
+            const endMs = Number(instance && instance.endMs);
+            if (!Number.isFinite(endMs) || endMs <= 0) {
+              return maxSec;
+            }
+            return Math.max(maxSec, endMs / 1000);
+          }, 0);
+          if (syncDurationSec > 0) {
+            stats.actualAudioDurationSec = syncDurationSec;
+            changed = true;
+          }
+        } catch (_error) {
+          // best effort; skip if sync is missing/invalid
+        }
+      }
+    }
+  }
+
+  if (normalized.storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+    if (!Number.isFinite(Number(stats.transcriptSizeBytes)) || Number(stats.transcriptSizeBytes) <= 0) {
+      try {
+        const info = await fsp.stat(path.join(lessonDir, "script.txt"));
+        const transcriptSize = Number(info.size || 0);
+        if (transcriptSize > 0) {
+          stats.transcriptSizeBytes = transcriptSize;
+          changed = true;
+        }
+      } catch (_error) {
+        // best effort; skip if script.txt is missing
+      }
+    }
+  }
+
+  const enriched = Object.assign({}, normalized, {
+    canonicalEpisodeType,
+    requestedTopic,
+    episodeStats: stats
+  });
+  return { entry: enriched, changed };
 }
 
 function createLibraryStore(options) {
@@ -516,12 +801,18 @@ function createLibraryStore(options) {
             lessonId: validatedId,
             requestId,
             generationResult,
+            diagnostics,
+            validationMeta,
             nowIso: now_iso
           })
         : buildIndexEntryForEpisodeRealPackage({
             lessonId: validatedId,
             requestId,
             generationResult,
+            sync,
+            scriptText,
+            audioBuffer,
+            diagnostics,
             validationMeta,
             nowIso: now_iso
           });
@@ -554,8 +845,33 @@ function createLibraryStore(options) {
   async function listLessons() {
     try {
       const index = await readIndex();
-      // Filter out deleted entries and sort by savedAt newest first
-      const active = (index.lessons || []).filter(entry => !entry.deletedAt);
+      const active = [];
+      let indexChanged = false;
+
+      for (let i = 0; i < (index.lessons || []).length; i += 1) {
+        const entry = index.lessons[i];
+        if (entry && entry.deletedAt) {
+          continue;
+        }
+
+        const lessonId = String(entry && entry.lessonId || "").trim();
+        const lessonDir = lessonId ? getLessonDir(lessonId) : null;
+        const enriched = lessonDir
+          ? await enrichIndexEntryStatsFromFiles(entry, lessonDir)
+          : { entry: normalizeLibraryIndexEntry(entry), changed: false };
+
+        active.push(enriched.entry);
+        if (enriched.changed) {
+          index.lessons[i] = enriched.entry;
+          indexChanged = true;
+        }
+      }
+
+      if (indexChanged) {
+        index.lastUpdatedAt = new Date(now()).toISOString();
+        await writeIndex(index);
+      }
+
       active.sort((a, b) => {
         const aTime = new Date(a.savedAt || a.createdAt || 0).getTime();
         const bTime = new Date(b.savedAt || b.createdAt || 0).getTime();
@@ -676,11 +992,104 @@ function createLibraryStore(options) {
     }
   }
 
+  async function updateLesson(lessonId, updates) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      
+      // Validate updates object
+      if (!updates || typeof updates !== "object") {
+        throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Updates object is required.");
+      }
+
+      // Validate displayName if provided
+      if ("displayName" in updates) {
+        if (typeof updates.displayName !== "string" || !updates.displayName.trim()) {
+          throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "displayName must be a non-empty string.");
+        }
+      }
+
+      // Validate isFavorite if provided
+      if ("isFavorite" in updates) {
+        if (typeof updates.isFavorite !== "boolean") {
+          throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "isFavorite must be a boolean.");
+        }
+      }
+
+      // Read index and find the lesson entry
+      const indexContent = await readIndex();
+      const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
+      
+      if (!lessonEntry) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+      }
+
+      // Apply updates
+      if ("displayName" in updates) {
+        lessonEntry.displayName = updates.displayName.trim();
+      }
+      if ("isFavorite" in updates) {
+        lessonEntry.isFavorite = updates.isFavorite;
+      }
+      
+      lessonEntry.savedAt = new Date(now()).toISOString();
+      indexContent.lastUpdatedAt = new Date(now()).toISOString();
+      
+      // Write updated index
+      await writeIndex(indexContent);
+
+      return {
+        lessonId: validatedId,
+        displayName: lessonEntry.displayName,
+        isFavorite: lessonEntry.isFavorite
+      };
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_UPDATE_FAILED, `Failed to update lesson: ${error && error.message}`);
+    }
+  }
+
+  async function incrementLessonPlayCount(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const indexContent = await readIndex();
+      const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
+
+      if (!lessonEntry) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+      }
+
+      const normalized = normalizeLibraryIndexEntry(lessonEntry);
+      const nextPlayCount = Number(normalized.episodeStats.playCount || 0) + 1;
+      normalized.episodeStats.playCount = nextPlayCount;
+
+      const targetIndex = (indexContent.lessons || []).findIndex(entry => entry.lessonId === validatedId);
+      if (targetIndex >= 0) {
+        indexContent.lessons[targetIndex] = normalized;
+      }
+      indexContent.lastUpdatedAt = new Date(now()).toISOString();
+      await writeIndex(indexContent);
+
+      return {
+        lessonId: validatedId,
+        playCount: nextPlayCount
+      };
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_UPDATE_FAILED, `Failed to increment lesson play count: ${error && error.message}`);
+    }
+  }
+
   return {
     saveLessonPackage,
     listLessons,
     readLesson,
     deleteLesson,
+    updateLesson,
+    incrementLessonPlayCount,
     LIBRARY_ERROR_CODES,
     STORAGE_KINDS
   };

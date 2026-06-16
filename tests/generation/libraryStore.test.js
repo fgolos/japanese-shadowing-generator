@@ -812,6 +812,65 @@ test("library store: episode real save persists media and read returns playback-
   assert.equal(readResult.lesson, undefined);
 });
 
+test("library store: episode real derives actualAudioDurationSec from sync endMs when validation duration is missing", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodeRealPackage({
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 2,
+      uniqueSynthesisRequestCount: 2,
+      mp3DurationMs: 0,
+      syncDurationMs: 2400,
+      durationDeltaMs: 0
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: 2400,
+      instances: [
+        {
+          sourceStepId: "step-1",
+          startMs: 0,
+          speechEndMs: 900,
+          endMs: 1200,
+          requestedPauseAfterMs: 300,
+          actualPauseAfterMs: 300
+        },
+        {
+          sourceStepId: "step-2",
+          startMs: 1200,
+          speechEndMs: 2000,
+          endMs: 2400,
+          requestedPauseAfterMs: 400,
+          actualPauseAfterMs: 400
+        }
+      ]
+    },
+    validationMeta: {
+      requestedTopic: "travel",
+      calculatedEstimatedDurationSec: 300,
+      durationReview: {
+        actualAudioDurationSec: null,
+        actualBand: "valid"
+      },
+      errorCodes: [],
+      warningCodes: []
+    }
+  });
+
+  const saved = await store.saveLessonPackage(pkg);
+  const index = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(index.lessons.length, 1);
+  assert.equal(index.lessons[0].actualAudioDurationSec, 2.4);
+  assert.equal(index.lessons[0].episodeStats.actualAudioDurationSec, 2.4);
+
+  const readResult = await store.readLesson(saved.lessonId);
+  assert.equal(readResult.metadata.lessonId, saved.lessonId);
+});
+
 test("library store: progressive drill save/reload preserves speaker and pause data", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });

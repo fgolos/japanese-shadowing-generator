@@ -59,7 +59,8 @@ Generation mode:
 Speech mode:
 
 - `SPEECH_MODE=mock`: deterministic synthetic audio used for testing.
-- `SPEECH_MODE=azure`: Azure Speech TTS.
+- `SPEECH_MODE=real` with `SPEECH_PROVIDER=azure`: Azure Speech TTS.
+- Legacy alias still accepted: `SPEECH_MODE=azure` (treated as `SPEECH_MODE=real`).
 
 Azure usage requirements:
 
@@ -73,7 +74,7 @@ Azure usage requirements:
 2. Start with mock generation + mock speech (`GENERATION_MODE=mock`, `SPEECH_MODE=mock`).
 3. Generate a lesson in the browser.
 4. Verify playback, transcript highlighting, click-to-seek, and MP3/TXT downloads.
-5. Optionally test Azure speech (`SPEECH_MODE=azure`).
+5. Optionally test Azure speech (`SPEECH_MODE=real`, `SPEECH_PROVIDER=azure`).
 6. Optionally test Azure lesson generation (`GENERATION_MODE=real` + Azure model settings).
 
 ## API and artifacts

@@ -3,6 +3,7 @@
 const { ERROR_CODES } = require("./constants");
 
 const DEFAULT_SPEECH_MODE = "mock";
+const DEFAULT_SPEECH_PROVIDER = "azure";
 const DEFAULT_AZURE_LOCALE = "ja-JP";
 const DEFAULT_AZURE_OUTPUT_FORMAT = "riff-24khz-16bit-mono-pcm";
 const DEFAULT_AZURE_REQUEST_TIMEOUT_MS = 30000;
@@ -31,13 +32,34 @@ function parsePositiveInteger(value, fallback) {
 function resolveSpeechMode(options) {
   const cfg = options || {};
   const env = cfg.env || process.env;
-  const mode = normalizeMode(cfg.speechMode || env.SPEECH_MODE || DEFAULT_SPEECH_MODE);
+  const rawMode = normalizeMode(cfg.speechMode || env.SPEECH_MODE || DEFAULT_SPEECH_MODE);
+  const mode = rawMode === "azure" ? "real" : rawMode;
 
-  if (mode !== "mock" && mode !== "azure") {
+  if (mode !== "mock" && mode !== "real") {
     throw createError(ERROR_CODES.SPEECH_MODE_INVALID, `Unsupported speech mode: ${mode}`);
   }
 
   return mode;
+}
+
+function resolveSpeechProvider(options) {
+  const cfg = options || {};
+  const env = cfg.env || process.env;
+  const mode = resolveSpeechMode({ speechMode: cfg.speechMode, env });
+
+  if (mode === "mock") {
+    return "mock";
+  }
+
+  const provider = String(cfg.speechProvider || env.SPEECH_PROVIDER || DEFAULT_SPEECH_PROVIDER)
+    .trim()
+    .toLowerCase();
+
+  if (provider !== "azure") {
+    throw createError(ERROR_CODES.SPEECH_MODE_INVALID, `Unsupported speech provider: ${provider}`);
+  }
+
+  return provider;
 }
 
 function buildAzureSpeechEndpoint(config) {
@@ -108,6 +130,7 @@ function assertAzureSpeechConfigForUse(config) {
 
 module.exports = {
   DEFAULT_SPEECH_MODE,
+  DEFAULT_SPEECH_PROVIDER,
   DEFAULT_AZURE_LOCALE,
   DEFAULT_AZURE_OUTPUT_FORMAT,
   DEFAULT_AZURE_REQUEST_TIMEOUT_MS,
@@ -115,6 +138,7 @@ module.exports = {
   DEFAULT_AZURE_RETRY_ATTEMPTS,
   DEFAULT_AZURE_USER_AGENT,
   resolveSpeechMode,
+  resolveSpeechProvider,
   resolveAzureSpeechConfig,
   assertAzureSpeechConfigForUse,
   buildAzureSpeechEndpoint

@@ -4,7 +4,7 @@ const { ERROR_CODES } = require("./constants");
 const { SPEECH_SYNTHESIS_DEFAULTS } = require("./speechSynthesisDefaults");
 const { synthesizeMockSpeechWav } = require("./mockSpeechSynthesizer");
 const { synthesizeSpeechRequest } = require("./speechSynthesisProvider");
-const { resolveSpeechMode, resolveAzureSpeechConfig } = require("./azureSpeechConfig");
+const { resolveSpeechMode, resolveSpeechProvider, resolveAzureSpeechConfig } = require("./azureSpeechConfig");
 const { synthesizeRequestsWithConcurrency } = require("./synthesizeRequestsWithConcurrency");
 const { assembleLosslessEpisodeWav } = require("./episodeAudioAssembler");
 const { encodeAndProbeLessonMp3 } = require("./encodeAndProbeLessonMp3");
@@ -19,14 +19,14 @@ function createError(code, message) {
   return error;
 }
 
-function resolveEffectiveEpisodeSynthesisDefaults(options, speechMode, azureSpeechConfig) {
+function resolveEffectiveEpisodeSynthesisDefaults(options, speechProvider, azureSpeechConfig) {
   const cfg = options || {};
   const baseDefaults = {
     ...SPEECH_SYNTHESIS_DEFAULTS,
     ...(cfg.synthesisDefaults || {})
   };
 
-  if (speechMode !== "azure") {
+  if (speechProvider !== "azure") {
     return baseDefaults;
   }
 
@@ -102,11 +102,18 @@ async function generatePodcastDrillAudioPackage(input, options) {
         speechMode: cfg.speechMode,
         env: cfg.env
       });
+    const speechProvider = hasInjectedSynthesize && typeof cfg.speechMode === "undefined"
+      ? "mock"
+      : resolveSpeechProvider({
+        speechMode: cfg.speechMode,
+        speechProvider: cfg.speechProvider,
+        env: cfg.env
+      });
     const azureSpeechConfig = resolveAzureSpeechConfig({
       ...(cfg.speechConfig || {}),
       env: cfg.env
     });
-    const effectiveSynthesisDefaults = resolveEffectiveEpisodeSynthesisDefaults(cfg, speechMode, azureSpeechConfig);
+    const effectiveSynthesisDefaults = resolveEffectiveEpisodeSynthesisDefaults(cfg, speechProvider, azureSpeechConfig);
 
   // 2. Synthesize each unique request exactly once.
   const synthesize = hasInjectedSynthesize
@@ -117,6 +124,7 @@ async function generatePodcastDrillAudioPackage(input, options) {
       }
       return synthesizeSpeechRequest(request, {
         speechMode,
+        speechProvider,
         speechConfig: azureSpeechConfig,
         env: cfg.env,
         fetchImpl: cfg.fetchImpl,
@@ -235,6 +243,7 @@ async function generatePodcastDrillAudioPackage(input, options) {
       durationDeltaMs: encoded.durationValidation.deltaMs,
       mockProvider: speechMode === "mock",
       speechMode,
+      speechProvider,
       synthesisProviderDiagnostics: synthesisResults.map((item) => ({
         synthesisKey: item && item.synthesisKey,
         ...(item && item.diagnostics ? item.diagnostics : {})

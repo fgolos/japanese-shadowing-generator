@@ -561,6 +561,11 @@
     responseKind: "legacy_lesson",
     diagnostics: null,
     libraryLessons: [],
+    librarySelectedLessonIds: new Set(),
+    libraryLastClickedLessonId: null,
+    librarySortKey: "created",
+    librarySortDirection: "desc",
+    libraryEditingLessonId: null,
     currentLoadedLibraryLessonId: null,
     isGenerating: false,
     autoScrollEnabled: false,
@@ -579,18 +584,30 @@
   ];
 
   const dom = {
+    page: document.querySelector(".page"),
+    libraryView: document.getElementById("libraryView"),
+    generateView: document.getElementById("generateView"),
+    playView: document.getElementById("playView"),
+    lessonView: document.getElementById("playView"),
+    libraryPanel: document.getElementById("libraryView"),
+    libraryHeaderTitle: document.getElementById("libraryHeaderTitle"),
+    runtimeModeBadge: document.getElementById("runtimeModeBadge"),
+    libraryFooterSummary: document.getElementById("libraryFooterSummary"),
+    librarySearch: document.getElementById("librarySearch"),
+    librarySortHeaders: document.querySelectorAll(".library-sort-btn"),
+    generateNewBtn: document.getElementById("generateNewBtn"),
+    backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
+    backToLibraryFromPlayBtn: document.getElementById("backToLibraryFromPlayBtn"),
     topicInput: document.getElementById("topicInput"),
     topicHelp: document.getElementById("topicHelp"),
     generationFormatSelect: document.getElementById("generationFormatSelect"),
     generateBtn: document.getElementById("generateBtn"),
-    libraryPanel: document.getElementById("libraryPanel"),
-    refreshLibraryBtn: document.getElementById("refreshLibraryBtn"),
-    libraryStatus: document.getElementById("libraryStatus"),
+    librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
+    bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
     progressText: document.getElementById("progressText"),
-    lessonView: document.getElementById("lessonView"),
     lessonTitle: document.getElementById("lessonTitle"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
     repairStatus: document.getElementById("repairStatus"),
@@ -615,6 +632,84 @@
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList")
   };
+
+  // View management for single-page Library -> Generate -> Play flow.
+  const viewManager = {
+    currentView: "library",
+    views: ["library", "generate", "play"],
+
+    getViewElement(viewName) {
+      if (viewName === "library") {
+        return dom.libraryView;
+      }
+      if (viewName === "generate") {
+        return dom.generateView;
+      }
+      if (viewName === "play") {
+        return dom.playView;
+      }
+      return null;
+    },
+
+    prefersReducedMotion() {
+      return Boolean(globalScope.matchMedia && globalScope.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    },
+
+    setCurrentView(viewName) {
+      if (!this.views.includes(viewName)) {
+        return;
+      }
+
+      if (this.currentView === viewName) {
+        return;
+      }
+
+      this.currentView = viewName;
+      if (dom.page) {
+        dom.page.setAttribute("data-view", viewName);
+      }
+
+      this.updateVisibility();
+    },
+
+    updateVisibility() {
+      for (const name of this.views) {
+        const element = this.getViewElement(name);
+        if (!element) {
+          continue;
+        }
+        const isActive = this.currentView === name;
+        element.hidden = !isActive;
+        element.classList.toggle("is-active", isActive);
+
+        if (!isActive) {
+          element.classList.remove("is-enter");
+          continue;
+        }
+
+        if (!this.prefersReducedMotion()) {
+          element.classList.remove("is-enter");
+          // Restart enter animation each time view changes.
+          void element.offsetWidth;
+          element.classList.add("is-enter");
+        }
+      }
+    },
+
+    showLibrary() {
+      this.setCurrentView("library");
+    },
+
+    showGenerate() {
+      this.setCurrentView("generate");
+    },
+
+    showPlay() {
+      this.setCurrentView("play");
+    }
+  };
+
+  viewManager.updateVisibility();
 
   const REVIEW_PLACEHOLDER = "—";
   const PLAYBACK_SPEEDS = [0.8, 1, 1.2, 1.5];
@@ -643,6 +738,11 @@
   }
 
   function getConsolidatedLessonHeading(lesson) {
+    const displayName = lesson && typeof lesson.displayName === "string" ? lesson.displayName.trim() : "";
+    if (displayName) {
+      return displayName;
+    }
+
     const title = lesson && typeof lesson.title === "string" ? lesson.title.trim() : "";
     const topic = lesson && typeof lesson.topic === "string" ? lesson.topic.trim() : "";
 
@@ -682,21 +782,124 @@
     bindEvents();
     setPlaybackRate(1);
     await applyMode();
+    await refreshRuntimeModeBadge();
     await refreshLibraryLessons();
-    if (Array.isArray(state.libraryLessons) && state.libraryLessons.length > 0) {
-      const newestLessonId = String(state.libraryLessons[0] && state.libraryLessons[0].lessonId || "").trim();
-      if (newestLessonId) {
-        await loadLibraryLesson(newestLessonId, { autoplay: false });
+    viewManager.showLibrary();
+  }
+
+  async function refreshRuntimeModeBadge() {
+    if (!dom.runtimeModeBadge) {
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/runtime-modes");
+      if (!response.ok) {
+        dom.runtimeModeBadge.hidden = true;
+        return;
       }
+
+      const payload = await response.json();
+      if (!payload || payload.status !== "ok") {
+        dom.runtimeModeBadge.hidden = true;
+        return;
+      }
+
+      const isGenerationMock = Boolean(payload.isGenerationMock);
+      const isSpeechMock = Boolean(payload.isSpeechMock);
+      if (!isGenerationMock && !isSpeechMock) {
+        dom.runtimeModeBadge.hidden = true;
+        return;
+      }
+
+      if (isGenerationMock && isSpeechMock) {
+        dom.runtimeModeBadge.textContent = "Mock generation + mock speech";
+      } else if (isGenerationMock) {
+        dom.runtimeModeBadge.textContent = "Mock generation";
+      } else {
+        dom.runtimeModeBadge.textContent = "Mock speech";
+      }
+
+      dom.runtimeModeBadge.hidden = false;
+    } catch (_error) {
+      dom.runtimeModeBadge.hidden = true;
     }
   }
 
   function bindEvents() {
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
-    if (dom.refreshLibraryBtn) {
-      dom.refreshLibraryBtn.addEventListener("click", async function () {
-        await refreshLibraryLessons();
+    if (dom.generateNewBtn) {
+      dom.generateNewBtn.addEventListener("click", function () {
+        viewManager.showGenerate();
+      });
+    }
+
+    if (dom.backToLibraryFromGenBtn) {
+      dom.backToLibraryFromGenBtn.addEventListener("click", function () {
+        viewManager.showLibrary();
+      });
+    }
+
+    if (dom.backToLibraryFromPlayBtn) {
+      dom.backToLibraryFromPlayBtn.addEventListener("click", function () {
+        if (dom.audio && !dom.audio.paused) {
+          dom.audio.pause();
+        }
+        viewManager.showLibrary();
+      });
+    }
+
+    if (dom.librarySearch) {
+      dom.librarySearch.addEventListener("input", function () {
+        renderLibraryLessons();
+      });
+    }
+
+    if (dom.librarySortHeaders && dom.librarySortHeaders.length) {
+      for (const sortHeader of dom.librarySortHeaders) {
+        sortHeader.addEventListener("click", function () {
+          const key = String(sortHeader.getAttribute("data-sort-key") || "").trim().toLowerCase();
+          if (!key) {
+            return;
+          }
+
+          if (state.librarySortKey === key) {
+            state.librarySortDirection = state.librarySortDirection === "asc" ? "desc" : "asc";
+          } else {
+            state.librarySortKey = key;
+            state.librarySortDirection = key === "created" ? "desc" : "asc";
+          }
+
+          renderLibraryLessons();
+        });
+      }
+    }
+
+    if (dom.librarySelectAllVisible) {
+      dom.librarySelectAllVisible.addEventListener("change", function () {
+        const visibleLessons = getVisibleLibraryLessons();
+        const shouldSelectAll = Boolean(dom.librarySelectAllVisible.checked);
+
+        for (const lesson of visibleLessons) {
+          const id = String(lesson && lesson.lessonId || "").trim();
+          if (!id) {
+            continue;
+          }
+          if (shouldSelectAll) {
+            state.librarySelectedLessonIds.add(id);
+          } else {
+            state.librarySelectedLessonIds.delete(id);
+          }
+        }
+
+        renderLibraryLessons();
+      });
+    }
+
+    if (dom.bulkDeleteBtn) {
+      dom.bulkDeleteBtn.addEventListener("click", async function () {
+        await bulkDeleteSelectedLessons();
       });
     }
 
@@ -795,6 +998,7 @@
     dom.progressPanel.hidden = true;
     dom.lessonView.hidden = true;
     dom.repairStatus.hidden = true;
+    viewManager.showLibrary();
 
     setGenerationControlsEnabled(true);
     if (dom.sampleModeNote) {
@@ -805,7 +1009,7 @@
       "Enter a Japanese, English, or Russian topic to generate a structured podcast-drill transcript.";
 
     if (dom.generationFormatSelect) {
-      dom.generationFormatSelect.value = GENERATION_FORMATS.PODCAST_DRILL_REAL;
+      dom.generationFormatSelect.value = GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
     }
 
     resetLoadedLessonState();
@@ -830,6 +1034,22 @@
     dom.libraryStatus.textContent = String(message || "");
   }
 
+  function updateLibraryFooterSummary() {
+    if (!dom.libraryFooterSummary) {
+      return;
+    }
+
+    const totalCount = Array.isArray(state.libraryLessons) ? state.libraryLessons.length : 0;
+    const selectedCount = state.librarySelectedLessonIds ? state.librarySelectedLessonIds.size : 0;
+
+    if (selectedCount > 0) {
+      dom.libraryFooterSummary.textContent = selectedCount + "/" + totalCount;
+      return;
+    }
+
+    dom.libraryFooterSummary.textContent = String(totalCount);
+  }
+
   function formatLibrarySavedAt(savedAt) {
     const value = String(savedAt || "").trim();
     if (!value) {
@@ -842,68 +1062,445 @@
     return date.toLocaleString();
   }
 
+  function formatLibraryDate(value) {
+    const normalized = String(value || "").trim();
+    if (!normalized) {
+      return "unknown";
+    }
+    const date = new Date(normalized);
+    if (!Number.isFinite(date.getTime())) {
+      return normalized;
+    }
+    return date.toLocaleString();
+  }
+
+  function formatDurationSeconds(seconds) {
+    const numeric = Number(seconds);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      return "n/a";
+    }
+    const totalSeconds = Math.round(numeric);
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    if (mins <= 0) {
+      return `${secs}s`;
+    }
+    return `${mins}m ${secs.toString().padStart(2, "0")}s`;
+  }
+
+  function formatByteSize(bytes) {
+    const numeric = Number(bytes);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      return "n/a";
+    }
+    const units = ["B", "KB", "MB", "GB"];
+    let value = numeric;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+    const decimals = value >= 10 || unitIndex === 0 ? 0 : 1;
+    return `${value.toFixed(decimals)} ${units[unitIndex]}`;
+  }
+
+  function resolveLibraryDuration(lesson) {
+    const stats = lesson && lesson.episodeStats && typeof lesson.episodeStats === "object"
+      ? lesson.episodeStats
+      : null;
+    if (stats && Number.isFinite(Number(stats.actualAudioDurationSec))) {
+      return Number(stats.actualAudioDurationSec);
+    }
+    if (stats && Number.isFinite(Number(stats.estimatedDurationSec))) {
+      return Number(stats.estimatedDurationSec);
+    }
+    return null;
+  }
+
+  function resolveLibraryLessonDisplayName(lesson) {
+    const displayName = String(lesson && lesson.displayName || "").trim();
+    if (displayName) {
+      return displayName;
+    }
+
+    const title = String(lesson && lesson.title || "").trim();
+    const topic = String(lesson && lesson.topic || "").trim();
+    if (!title && !topic) {
+      return "Untitled episode";
+    }
+    if (!title) {
+      return topic;
+    }
+    if (!topic) {
+      return title;
+    }
+    if (title.toLowerCase().includes(topic.toLowerCase())) {
+      return title;
+    }
+    return title + " - " + topic;
+  }
+
+  function resolveLibraryLessonTypeLabel(lesson) {
+    const canonicalType = String(lesson && lesson.canonicalEpisodeType || "").trim();
+    if (!canonicalType) {
+      return "Unknown";
+    }
+
+    const normalized = canonicalType.toLowerCase();
+    if (normalized === "progressive_grammar_drill") {
+      return "Grammar drill";
+    }
+    if (normalized === "shadowing_marathon") {
+      return "Shadowing marathon";
+    }
+
+    return canonicalType
+      .split("_")
+      .filter(Boolean)
+      .map(function (part) {
+        return part.charAt(0).toUpperCase() + part.slice(1);
+      })
+      .join(" ");
+  }
+
+  function resolveLibraryLessonRequestedTopic(lesson) {
+    const requestedTopic = String(lesson && lesson.requestedTopic || "").trim();
+    if (requestedTopic) {
+      return requestedTopic;
+    }
+    const topic = String(lesson && lesson.topic || "").trim();
+    return topic || "unknown";
+  }
+
+  function getVisibleLibraryLessons() {
+    const allLessons = Array.isArray(state.libraryLessons) ? state.libraryLessons.slice() : [];
+    const searchTerm = String(dom.librarySearch && dom.librarySearch.value || "").trim().toLowerCase();
+    const sortKey = String(state.librarySortKey || "created").trim().toLowerCase();
+    const sortDirection = String(state.librarySortDirection || "desc").trim().toLowerCase();
+
+    let lessons = allLessons;
+
+    if (searchTerm) {
+      lessons = lessons.filter(function (lesson) {
+        const displayName = resolveLibraryLessonDisplayName(lesson).toLowerCase();
+        return displayName.includes(searchTerm);
+      });
+    }
+
+    lessons.sort(function (a, b) {
+      let compareValue = 0;
+
+      if (sortKey === "type") {
+        compareValue = resolveLibraryLessonTypeLabel(a).localeCompare(resolveLibraryLessonTypeLabel(b));
+      } else if (sortKey === "topic") {
+        compareValue = resolveLibraryLessonRequestedTopic(a).localeCompare(resolveLibraryLessonRequestedTopic(b));
+      } else if (sortKey === "transcript") {
+        const aStats = a && a.episodeStats && typeof a.episodeStats === "object" ? a.episodeStats : {};
+        const bStats = b && b.episodeStats && typeof b.episodeStats === "object" ? b.episodeStats : {};
+        compareValue = Number(aStats.transcriptSizeBytes || 0) - Number(bStats.transcriptSizeBytes || 0);
+      } else if (sortKey === "audio") {
+        compareValue = Number(resolveLibraryDuration(a) || 0) - Number(resolveLibraryDuration(b) || 0);
+      } else if (sortKey === "plays") {
+        const aStats = a && a.episodeStats && typeof a.episodeStats === "object" ? a.episodeStats : {};
+        const bStats = b && b.episodeStats && typeof b.episodeStats === "object" ? b.episodeStats : {};
+        compareValue = Number(aStats.playCount || 0) - Number(bStats.playCount || 0);
+      } else if (sortKey === "favorite") {
+        compareValue = Number(Boolean(a && a.isFavorite)) - Number(Boolean(b && b.isFavorite));
+      } else {
+        const aTime = new Date(a && (a.savedAt || a.createdAt) || 0).getTime();
+        const bTime = new Date(b && (b.savedAt || b.createdAt) || 0).getTime();
+        compareValue = aTime - bTime;
+      }
+
+      return sortDirection === "asc" ? compareValue : -compareValue;
+    });
+
+    return lessons;
+  }
+
+  function updateLibrarySortIndicators() {
+    if (!dom.librarySortHeaders || !dom.librarySortHeaders.length) {
+      return;
+    }
+
+    for (const header of dom.librarySortHeaders) {
+      const key = String(header.getAttribute("data-sort-key") || "").trim().toLowerCase();
+      const isActive = key === state.librarySortKey;
+      const baseLabel = String(header.getAttribute("data-label") || header.textContent || "").replace(/\s[▲▼]$/, "");
+      if (!header.getAttribute("data-label")) {
+        header.setAttribute("data-label", baseLabel);
+      }
+      header.classList.toggle("is-active", isActive);
+      header.textContent = baseLabel + (isActive ? (state.librarySortDirection === "asc" ? " ▲" : " ▼") : "");
+    }
+  }
+
   function renderLibraryLessons() {
     if (!dom.libraryList) {
       return;
     }
 
     dom.libraryList.innerHTML = "";
-    const lessons = Array.isArray(state.libraryLessons) ? state.libraryLessons : [];
+    const lessons = getVisibleLibraryLessons();
+
+    syncLibraryBulkActions(lessons);
 
     if (lessons.length === 0) {
-      setLibraryStatus("No saved episodes yet.");
+      setLibraryStatus("No episodes match current search/filter.");
+      updateLibrarySortIndicators();
+      updateLibraryFooterSummary();
       return;
     }
 
     setLibraryStatus("Saved episodes: " + lessons.length);
+    updateLibrarySortIndicators();
+
+    const visibleLessonIds = lessons.map(function (lesson) {
+      return String(lesson && lesson.lessonId || "").trim();
+    }).filter(Boolean);
 
     for (const lesson of lessons) {
-      const item = document.createElement("li");
-      item.className = "library-item";
+      const lessonId = String(lesson && lesson.lessonId || "").trim();
+      const isFavorite = Boolean(lesson && lesson.isFavorite);
+      const isSelected = state.librarySelectedLessonIds.has(lessonId);
+      const row = document.createElement("tr");
+      row.className = "library-row";
 
-      const info = document.createElement("div");
+      const selectCell = document.createElement("td");
+      selectCell.className = "library-cell library-cell-select";
+
+      const selectWrap = document.createElement("label");
+      selectWrap.className = "library-table-select";
+      const selectCheckbox = document.createElement("input");
+      selectCheckbox.type = "checkbox";
+      selectCheckbox.checked = isSelected;
+      selectCheckbox.setAttribute("aria-label", "Select episode " + resolveLibraryLessonDisplayName(lesson));
+      selectCheckbox.addEventListener("click", function (event) {
+        event.preventDefault();
+
+        const currentlySelected = state.librarySelectedLessonIds.has(lessonId);
+        const nextSelected = !currentlySelected;
+        const anchorId = String(state.libraryLastClickedLessonId || "").trim();
+
+        if (event.shiftKey && anchorId && anchorId !== lessonId) {
+          const anchorIndex = visibleLessonIds.indexOf(anchorId);
+          const currentIndex = visibleLessonIds.indexOf(lessonId);
+
+          if (anchorIndex >= 0 && currentIndex >= 0) {
+            const fromIndex = Math.min(anchorIndex, currentIndex);
+            const toIndex = Math.max(anchorIndex, currentIndex);
+            for (let index = fromIndex; index <= toIndex; index += 1) {
+              const rangeId = visibleLessonIds[index];
+              if (!rangeId) {
+                continue;
+              }
+              if (nextSelected) {
+                state.librarySelectedLessonIds.add(rangeId);
+              } else {
+                state.librarySelectedLessonIds.delete(rangeId);
+              }
+            }
+          } else if (nextSelected) {
+            state.librarySelectedLessonIds.add(lessonId);
+          } else {
+            state.librarySelectedLessonIds.delete(lessonId);
+          }
+        } else if (nextSelected) {
+          state.librarySelectedLessonIds.add(lessonId);
+        } else {
+          state.librarySelectedLessonIds.delete(lessonId);
+        }
+
+        state.libraryLastClickedLessonId = lessonId;
+        renderLibraryLessons();
+      });
+      selectWrap.appendChild(selectCheckbox);
+      selectCell.appendChild(selectWrap);
+
+      const typeCell = document.createElement("td");
+      typeCell.className = "library-cell";
+      typeCell.textContent = resolveLibraryLessonTypeLabel(lesson);
+
+      const titleCell = document.createElement("td");
+      titleCell.className = "library-cell library-cell-title";
       const title = document.createElement("div");
-      title.className = "library-item-title";
-      title.textContent = String(lesson.title || "Untitled episode");
+      title.className = "library-table-title";
+      title.textContent = resolveLibraryLessonRequestedTopic(lesson);
+      titleCell.appendChild(title);
 
-      const meta = document.createElement("div");
-      meta.className = "library-item-meta";
-      const formatVersion = String(lesson.formatVersion || "").trim().toLowerCase();
-      const episodeType = String(lesson.episodeType || "").trim().toLowerCase();
-      const isEpisodePreview = formatVersion === "episode_v1" && episodeType === "podcast_drill";
-      const lessonKindLabel = isEpisodePreview ? "Transcript-only episode" : "Playback-ready episode";
-      meta.textContent = "Type: " + lessonKindLabel
-        + " | Topic: " + String(lesson.topic || "(none)")
-        + " | Saved: " + formatLibrarySavedAt(lesson.savedAt);
+      const createdCell = document.createElement("td");
+      createdCell.className = "library-cell";
+      createdCell.textContent = formatLibraryDate(lesson && lesson.createdAt);
 
-      info.appendChild(title);
-      info.appendChild(meta);
+      const stats = lesson && lesson.episodeStats && typeof lesson.episodeStats === "object"
+        ? lesson.episodeStats
+        : {};
 
+      const generationMode = String(stats.generationMode || "").toLowerCase();
+      const speechMode = String(stats.speechMode || "").toLowerCase();
+      const isTranscriptMock = generationMode === "mock";
+      const isAudioMock = speechMode === "mock";
+
+      const transcriptCell = document.createElement("td");
+      transcriptCell.className = "library-cell" + (isTranscriptMock ? " library-cell-mock" : "");
+      const transcriptSize = Number(stats.transcriptSizeBytes || 0);
+      transcriptCell.textContent = transcriptSize > 0 ? formatByteSize(transcriptSize) : "n/a";
+
+      const audioCell = document.createElement("td");
+      audioCell.className = "library-cell" + (isAudioMock ? " library-cell-mock" : "");
+      audioCell.textContent = formatDurationSeconds(resolveLibraryDuration(lesson));
+
+      const playsCell = document.createElement("td");
+      playsCell.className = "library-cell";
+      playsCell.textContent = Number.isFinite(Number(stats.playCount)) ? String(Number(stats.playCount)) : "0";
+
+      const favoriteCell = document.createElement("td");
+      favoriteCell.className = "library-cell library-cell-favorite";
+
+      const actionsCell = document.createElement("td");
+      actionsCell.className = "library-cell library-cell-actions";
       const actions = document.createElement("div");
-      actions.className = "library-item-actions";
+      actions.className = "library-table-actions";
 
-      const loadBtn = document.createElement("button");
-      loadBtn.type = "button";
-      loadBtn.className = "button";
-      loadBtn.textContent = "Load";
-      loadBtn.addEventListener("click", async function () {
-        await loadLibraryLesson(String(lesson.lessonId || ""));
+      const starBtn = document.createElement("button");
+      starBtn.type = "button";
+      starBtn.className = "button compact star-toggle-btn" + (isFavorite ? " is-favorite" : "");
+      starBtn.textContent = isFavorite ? "★" : "☆";
+      starBtn.title = isFavorite ? "Unstar" : "Star";
+      starBtn.setAttribute("aria-label", isFavorite ? "Unstar episode" : "Star episode");
+      starBtn.addEventListener("click", async function () {
+        const ok = await updateLibraryLesson(lessonId, { isFavorite: !isFavorite });
+        if (!ok) {
+          return;
+        }
+        renderLibraryLessons();
+        setLibraryStatus(!isFavorite ? "Episode starred." : "Episode unstarred.");
       });
 
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
-      deleteBtn.className = "button";
+      deleteBtn.className = "button compact button-delete";
       deleteBtn.textContent = "Delete";
-      deleteBtn.addEventListener("click", async function () {
-        await deleteLibraryLesson(String(lesson.lessonId || ""));
+      deleteBtn.addEventListener("click", async function (event) {
+        event.stopPropagation();
+        const confirmed = window.confirm("Are you sure you want to delete this episode?");
+        if (confirmed) {
+          await deleteLibraryLesson(String(lesson.lessonId || ""));
+        }
       });
 
-      actions.appendChild(loadBtn);
+      favoriteCell.appendChild(starBtn);
       actions.appendChild(deleteBtn);
+      actionsCell.appendChild(actions);
 
-      item.appendChild(info);
-      item.appendChild(actions);
-      dom.libraryList.appendChild(item);
+      row.appendChild(selectCell);
+      row.appendChild(typeCell);
+      row.appendChild(titleCell);
+      row.appendChild(createdCell);
+      row.appendChild(transcriptCell);
+      row.appendChild(audioCell);
+      row.appendChild(playsCell);
+      row.appendChild(favoriteCell);
+      row.appendChild(actionsCell);
+      
+      // Add row click handler to load episode
+      row.addEventListener("click", async function (event) {
+        // Don't load if clicking on interactive elements
+        if (event.target.closest("input, button, label, select")) {
+          return;
+        }
+        await loadLibraryLesson(String(lesson.lessonId || ""));
+      });
+      
+      dom.libraryList.appendChild(row);
+    }
+  }
+
+  function syncLibraryBulkActions(visibleLessons) {
+    const visibleIds = new Set((visibleLessons || []).map(function (lesson) {
+      return String(lesson && lesson.lessonId || "").trim();
+    }).filter(Boolean));
+
+    // Keep only selections that still exist in the loaded library list
+    const existingIds = new Set((state.libraryLessons || []).map(function (lesson) {
+      return String(lesson && lesson.lessonId || "").trim();
+    }).filter(Boolean));
+
+    for (const selectedId of state.librarySelectedLessonIds) {
+      if (!existingIds.has(selectedId)) {
+        state.librarySelectedLessonIds.delete(selectedId);
+      }
+    }
+
+    const selectedCount = state.librarySelectedLessonIds.size;
+
+    if (dom.bulkDeleteBtn) {
+      dom.bulkDeleteBtn.disabled = selectedCount === 0;
+    }
+
+    if (dom.librarySelectAllVisible) {
+      const visibleCount = visibleIds.size;
+      let selectedVisibleCount = 0;
+      for (const id of visibleIds) {
+        if (state.librarySelectedLessonIds.has(id)) {
+          selectedVisibleCount += 1;
+        }
+      }
+      dom.librarySelectAllVisible.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleCount;
+      dom.librarySelectAllVisible.checked = visibleCount > 0 && selectedVisibleCount === visibleCount;
+      dom.librarySelectAllVisible.disabled = visibleCount === 0;
+    }
+
+    updateLibraryFooterSummary();
+  }
+
+  async function updateLibraryLesson(lessonId, updates) {
+    const normalizedId = String(lessonId || "").trim();
+    if (!normalizedId) {
+      return false;
+    }
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(updates || {})
+      });
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        const errorLines = [
+          payload && payload.userMessage ? payload.userMessage : "Could not update saved episode."
+        ];
+        if (payload && payload.errorMessage) {
+          errorLines.push("Details: " + payload.errorMessage);
+        }
+        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
+        showErrors(errorLines);
+        setLibraryStatus("Could not update saved episode.");
+        return false;
+      }
+
+      state.libraryLessons = (state.libraryLessons || []).map(function (entry) {
+        if (String(entry && entry.lessonId || "").trim() !== normalizedId) {
+          return entry;
+        }
+        return Object.assign({}, entry, updates || {});
+      });
+
+      return true;
+    } catch (_error) {
+      showErrors(["Could not update saved episode."]);
+      setLibraryStatus("Could not update saved episode.");
+      return false;
     }
   }
 
@@ -930,11 +1527,113 @@
       }
 
       state.libraryLessons = payload.lessons;
+      syncLibraryBulkActions(getVisibleLibraryLessons());
       renderLibraryLessons();
     } catch (_error) {
       setLibraryStatus("Could not load saved episodes.");
       state.libraryLessons = [];
+      syncLibraryBulkActions([]);
       renderLibraryLessons();
+    }
+  }
+
+  async function bulkDeleteSelectedLessons() {
+    const selectedIds = Array.from(state.librarySelectedLessonIds || []);
+    if (selectedIds.length === 0) {
+      return;
+    }
+
+    const confirmed = globalScope.confirm("Delete " + selectedIds.length + " selected episodes?");
+    if (!confirmed) {
+      return;
+    }
+
+    setLibraryStatus("Deleting " + selectedIds.length + " episodes...");
+
+    let deletedCount = 0;
+    const failedIds = [];
+
+    for (const lessonId of selectedIds) {
+      try {
+        const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
+          method: "DELETE"
+        });
+
+        let payload = null;
+        try {
+          payload = await response.json();
+        } catch (_error) {
+          payload = null;
+        }
+
+        if (!response.ok || !payload || payload.status !== "ok") {
+          failedIds.push(lessonId);
+          continue;
+        }
+
+        deletedCount += 1;
+        state.librarySelectedLessonIds.delete(lessonId);
+      } catch (_error) {
+        failedIds.push(lessonId);
+      }
+    }
+
+    await refreshLibraryLessons();
+
+    if (failedIds.length > 0) {
+      showErrors([
+        "Some selected episodes could not be deleted.",
+        "Failed IDs: " + failedIds.join(", ")
+      ]);
+    }
+
+    if (deletedCount > 0 && failedIds.length === 0) {
+      setLibraryStatus("Deleted " + deletedCount + " episodes.");
+      return;
+    }
+
+    if (deletedCount > 0) {
+      setLibraryStatus("Deleted " + deletedCount + " episodes. " + failedIds.length + " failed.");
+      return;
+    }
+
+    setLibraryStatus("Could not delete selected episodes.");
+  }
+
+  async function incrementLibraryLessonPlayCount(lessonId) {
+    const normalizedId = String(lessonId || "").trim();
+    if (!normalizedId) {
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId) + "/play", {
+        method: "POST"
+      });
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        return;
+      }
+
+      const nextPlayCount = Number(payload.playCount || 0);
+      state.libraryLessons = (state.libraryLessons || []).map(function (entry) {
+        const entryId = String(entry && entry.lessonId || "").trim();
+        if (entryId !== normalizedId) {
+          return entry;
+        }
+        const stats = Object.assign({}, entry.episodeStats || {});
+        stats.playCount = nextPlayCount;
+        return Object.assign({}, entry, { episodeStats: stats });
+      });
+    } catch (_error) {
+      // best effort; do not block episode loading
     }
   }
 
@@ -990,6 +1689,7 @@
       state.scriptMeta = normalizedResponse.script;
       state.diagnostics = normalizedResponse.diagnostics;
       state.currentLoadedLibraryLessonId = normalizedId;
+      void incrementLibraryLessonPlayCount(normalizedId);
 
       const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
       state.transcriptSections = transcriptModel.sections;
@@ -1000,6 +1700,7 @@
         ? normalizedResponse.validationMeta.requestedTopic
         : state.lesson.topic;
       dom.lessonView.hidden = false;
+      viewManager.showPlay();
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);
@@ -1013,7 +1714,7 @@
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
         dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
-        setLibraryStatus("Loaded episode preview: " + state.lesson.title);
+        setLibraryStatus("Loaded episode preview: " + getConsolidatedLessonHeading(state.lesson));
         return;
       }
 
@@ -1037,7 +1738,7 @@
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
-      setLibraryStatus("Loaded episode: " + state.lesson.title);
+      setLibraryStatus("Loaded episode: " + getConsolidatedLessonHeading(state.lesson));
     } catch (_error) {
       showErrors(["Could not load saved episode."]);
       setLibraryStatus("Could not load saved episode.");
@@ -1077,6 +1778,7 @@
         return;
       }
 
+      state.librarySelectedLessonIds.delete(normalizedId);
       await refreshLibraryLessons();
       if (state.currentLoadedLibraryLessonId === normalizedId) {
         setLibraryStatus("Deleted episode from library. The currently loaded episode remains open until you switch.");
@@ -1610,10 +2312,13 @@
     if (value === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC) {
       return GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC;
     }
+    if (value === GENERATION_FORMATS.PODCAST_DRILL_REAL) {
+      return GENERATION_FORMATS.PODCAST_DRILL_REAL;
+    }
     if (value === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL) {
       return GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
     }
-    return GENERATION_FORMATS.PODCAST_DRILL_REAL;
+    return GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
   }
 
   async function onGenerateClicked() {
@@ -1626,6 +2331,7 @@
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
+    viewManager.showGenerate();
     dom.progressText.textContent = "Generating podcast-drill episode.";
     dom.repairStatus.hidden = true;
     clearErrors();
@@ -1692,6 +2398,7 @@
 
       dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
       dom.lessonView.hidden = false;
+      viewManager.showPlay();
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);

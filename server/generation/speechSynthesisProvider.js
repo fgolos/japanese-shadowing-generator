@@ -3,7 +3,7 @@
 const { ERROR_CODES } = require("./constants");
 const { synthesizeMockSpeechWav } = require("./mockSpeechSynthesizer");
 const { synthesizeAzureSpeechWav } = require("./azureSpeechSynthesizer");
-const { resolveSpeechMode, resolveAzureSpeechConfig } = require("./azureSpeechConfig");
+const { resolveSpeechMode, resolveSpeechProvider, resolveAzureSpeechConfig } = require("./azureSpeechConfig");
 
 function createError(code, message) {
   const error = new Error(message);
@@ -17,12 +17,17 @@ async function synthesizeSpeechRequest(request, options) {
     speechMode: cfg.speechMode,
     env: cfg.env
   });
+  const provider = resolveSpeechProvider({
+    speechMode: cfg.speechMode,
+    speechProvider: cfg.speechProvider,
+    env: cfg.env
+  });
 
   if (mode === "mock") {
     return synthesizeMockSpeechWav(request, cfg.mockOptions);
   }
 
-  if (mode === "azure") {
+  if (mode === "real" && provider === "azure") {
     return synthesizeAzureSpeechWav(request, {
       speechConfig: resolveAzureSpeechConfig({
         ...(cfg.speechConfig || {}),
@@ -34,7 +39,7 @@ async function synthesizeSpeechRequest(request, options) {
     });
   }
 
-  throw createError(ERROR_CODES.SPEECH_MODE_INVALID, `Unsupported speech mode: ${mode}`);
+  throw createError(ERROR_CODES.SPEECH_MODE_INVALID, `Unsupported speech mode/provider: ${mode}/${provider}`);
 }
 
 module.exports = {

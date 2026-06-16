@@ -13,7 +13,6 @@ test("generation format control remains visible", () => {
 
   assert.ok(html.includes("id=\"generationFormatSelect\""));
   assert.ok(html.includes("Generation format"));
-  assert.ok(html.includes("Generate episode"));
   assert.ok(html.includes("Generate Episode"));
 });
 
@@ -31,11 +30,14 @@ test("obsolete generated-lesson option is not exposed in generation format contr
   assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
 });
 
-test("podcast drill real transcript generation is the default visible option", () => {
+test("progressive grammar drill is the default visible option", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("value=\"podcast_drill_real\" selected"));
-  assert.ok(html.includes("Podcast drill transcript generation (real)"));
+  assert.ok(html.includes("id=\"generationFormatSelect\""));
+  assert.ok(html.includes("value=\"progressive_grammar_drill_real\" selected"));
+  assert.ok(html.includes("value=\"podcast_drill_real\""));
+  assert.ok(html.includes(">Grammar drill<"));
+  assert.ok(html.includes(">Podcast drill<"));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
@@ -54,7 +56,7 @@ test("progressive grammar drill option is visible", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("value=\"progressive_grammar_drill_real\""));
-  assert.ok(html.includes("Progressive grammar drill (real)"));
+  assert.ok(html.includes(">Grammar drill<"));
 });
 
 test("removed settings controls are not exposed", () => {

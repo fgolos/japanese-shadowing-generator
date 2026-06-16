@@ -9,78 +9,159 @@
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-  <main class="page">
-    <section id="lessonView" class="card" hidden>
-      <header class="lesson-header">
-        <h2 id="lessonTitle">Episode</h2>
-        <p id="repairStatus" class="status" hidden></p>
+  <main class="page" data-view="library">
+    <!-- Library View: Browse and manage saved episodes -->
+    <section id="libraryView" class="view library-view" aria-label="Library view - browse saved episodes">
+      <header class="library-header">
+        <div class="library-header-top">
+          <div class="library-header-meta">
+            <h1 id="libraryHeaderTitle">Saved episodes</h1>
+          </div>
+        </div>
+
+        <div class="search-box">
+          <input id="librarySearch" class="input" type="text" placeholder="Search episodes..." aria-label="Search episodes by name">
+          <button id="generateNewBtn" class="button primary library-new-btn" type="button" aria-label="Go to generate new episode">New</button>
+        </div>
       </header>
 
-      <p id="audioNotice" class="sample-note" hidden></p>
-
-      <div id="playerWrap" class="player-wrap">
-        <audio id="lessonAudio" preload="metadata"></audio>
-
-        <div class="controls-row">
-          <button id="playPauseBtn" class="button play-pause-btn is-paused" type="button" aria-label="Play audio" title="Play/Pause">▶</button>
-          <button id="jumpBackBtn" class="button" type="button" aria-label="Jump backward five seconds" title="Back 5 seconds">-5s</button>
-          <button id="jumpForwardBtn" class="button" type="button" aria-label="Jump forward five seconds" title="Forward 5 seconds">+5s</button>
-          <button id="speedBtn" class="button speed-btn" type="button" aria-label="Playback speed" title="Playback speed">1.0x</button>
-          <span id="currentTime">0:00</span>
-          <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek audio">
-          <span id="totalTime">0:00</span>
-          <a id="audioDownload" class="button download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Download MP3" title="Download MP3">⬇ MP3</a>
-          <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Download script" title="Download script">⬇ TXT</a>
+      <div class="library-content">
+        <div class="library-table-wrap" aria-live="polite" aria-label="Saved episodes table">
+          <table class="library-table">
+            <thead>
+              <tr>
+                <th scope="col" class="col-select">
+                  <label class="library-th-select" title="Select all visible episodes">
+                    <input id="librarySelectAllVisible" type="checkbox" aria-label="Select all visible episodes">
+                  </label>
+                </th>
+                <th scope="col" class="col-type">
+                  <button id="librarySortType" class="library-sort-btn" type="button" data-sort-key="type" aria-label="Sort by type">Type</button>
+                </th>
+                <th scope="col" class="col-title">
+                  <button id="librarySortTopic" class="library-sort-btn" type="button" data-sort-key="topic" aria-label="Sort by requested topic">Topic</button>
+                </th>
+                <th scope="col" class="col-created">
+                  <button id="librarySortCreated" class="library-sort-btn" type="button" data-sort-key="created" aria-label="Sort by created date">Created</button>
+                </th>
+                <th scope="col" class="col-transcript">
+                  <button id="librarySortTranscript" class="library-sort-btn" type="button" data-sort-key="transcript" aria-label="Sort by transcript size">Transcript</button>
+                </th>
+                <th scope="col" class="col-audio">
+                  <button id="librarySortAudio" class="library-sort-btn" type="button" data-sort-key="audio" aria-label="Sort by audio duration">Audio</button>
+                </th>
+                <th scope="col" class="col-plays">
+                  <button id="librarySortPlays" class="library-sort-btn" type="button" data-sort-key="plays" aria-label="Sort by play count">Plays</button>
+                </th>
+                <th scope="col" class="col-favorite">
+                  <button id="librarySortFavorite" class="library-sort-btn" type="button" data-sort-key="favorite" aria-label="Sort by favorite">Favorite</button>
+                </th>
+                <th scope="col" class="col-actions">
+                </th>
+              </tr>
+            </thead>
+            <tbody id="libraryList"></tbody>
+            <tfoot>
+              <tr class="library-table-footer-row">
+                <td id="libraryFooterSummary" class="library-cell library-footer-summary">0</td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell"></td>
+                <td class="library-cell library-cell-actions">
+                  <div class="library-actions-header-wrap">
+                    <button id="bulkDeleteBtn" class="button compact button-delete" type="button" disabled>Delete</button>
+                  </div>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </div>
-
-      <div id="transcriptPanel" class="transcript-panel" aria-label="Transcript panel">
-        <div id="transcriptList" class="transcript-wrapper"></div>
-      </div>
-
-      <details id="developerReviewPanel" class="developer-review" hidden>
-        <summary>Developer review/debug metadata</summary>
-        <dl id="developerReviewGrid" class="developer-review-grid"></dl>
-      </details>
     </section>
 
-    <aside id="rightRail" aria-label="Episode controls and saved episodes">
-      <section id="generatePanel" class="card" aria-labelledby="generateHeading">
-        <h2 id="generateHeading">Generate episode</h2>
-        <label for="topicInput" class="label">Topic</label>
-        <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
-        <p id="topicHelp" class="help-text">Enter a topic to generate a real podcast-drill transcript.</p>
+    <!-- Generate View: Create new episodes -->
+    <section id="generateView" class="view generate-view" aria-label="Generate view - create new episode" hidden>
+      <header class="generate-header">
+        <button id="backToLibraryFromGenBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">← Back</button>
+        <h1>Generate Episode</h1>
+      </header>
 
-        <label for="generationFormatSelect" class="label">Generation format</label>
-        <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
-          <option value="podcast_drill_real" selected>Podcast drill transcript generation (real)</option>
-          <option value="progressive_grammar_drill_real">Progressive grammar drill (real)</option>
-        </select>
-        <p id="generationFormatHelp" class="help-text">Generates Shadowing Marathon or progressive grammar drill podcast episodes.</p>
+      <div class="generate-content">
+        <div class="form-group">
+          <label for="topicInput" class="label">Topic</label>
+          <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
+          <p id="topicHelp" class="help-text">Enter a topic to generate a podcast drill transcript.</p>
+        </div>
+
+        <div class="form-group">
+          <label for="generationFormatSelect" class="label">Generation format</label>
+          <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
+            <option value="progressive_grammar_drill_real" selected>Grammar drill</option>
+            <option value="podcast_drill_real">Podcast drill</option>
+          </select>
+          <p id="generationFormatHelp" class="help-text">Choose the episode structure for generation.</p>
+        </div>
 
         <button id="generateBtn" class="button primary" type="button" disabled>Generate Episode</button>
+      </div>
+
+      <section id="errorPanel" class="card error" hidden aria-live="assertive">
+        <h2>Generation issue</h2>
+        <p>Please review the details below and retry.</p>
+        <ul id="errorList"></ul>
       </section>
 
-      <section id="libraryPanel" class="card" aria-labelledby="libraryHeading">
-        <div class="library-header-row">
-          <h2 id="libraryHeading">Saved episodes</h2>
-          <button id="refreshLibraryBtn" class="button" type="button">Refresh</button>
+      <section id="progressPanel" class="card" hidden aria-live="polite">
+        <h2>Generation in progress</h2>
+        <p id="progressText">Generating and checking your episode...</p>
+      </section>
+    </section>
+
+    <!-- Play View: Listen to episode -->
+    <section id="playView" class="view play-view" aria-label="Play view - listen to episode" hidden>
+      <header class="play-header">
+        <button id="backToLibraryFromPlayBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">← Back</button>
+        <h2 id="lessonTitle">Episode</h2>
+      </header>
+      <p id="repairStatus" class="status" hidden></p>
+
+      <div class="play-content">
+        <p id="audioNotice" class="sample-note" hidden></p>
+
+        <div id="playerWrap" class="player-wrap">
+          <audio id="lessonAudio" preload="metadata"></audio>
+
+          <div class="controls-row">
+            <button id="playPauseBtn" class="button play-pause-btn is-paused" type="button" aria-label="Play audio" title="Play/Pause">▶</button>
+            <button id="jumpBackBtn" class="button" type="button" aria-label="Jump backward five seconds" title="Back 5 seconds">-5s</button>
+            <button id="jumpForwardBtn" class="button" type="button" aria-label="Jump forward five seconds" title="Forward 5 seconds">+5s</button>
+            <button id="speedBtn" class="button speed-btn" type="button" aria-label="Playback speed" title="Playback speed">1.0x</button>
+            <span id="currentTime">0:00</span>
+            <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek audio">
+            <span id="totalTime">0:00</span>
+            <a id="audioDownload" class="button download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Download MP3" title="Download MP3">⬇ MP3</a>
+            <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Download script" title="Download script">⬇ TXT</a>
+          </div>
         </div>
-        <p id="libraryStatus" class="status">Loading saved episodes...</p>
-        <ul id="libraryList" class="library-list" aria-live="polite"></ul>
-      </section>
-    </aside>
 
-    <section id="errorPanel" class="card error" hidden aria-live="assertive">
-      <h2>Generation issue</h2>
-      <p>Please review the details below and retry.</p>
-      <ul id="errorList"></ul>
+        <div id="transcriptPanel" class="transcript-panel" aria-label="Transcript panel">
+          <div id="transcriptList" class="transcript-wrapper"></div>
+        </div>
+
+        <details id="developerReviewPanel" class="developer-review" hidden>
+          <summary>Developer review/debug metadata</summary>
+          <dl id="developerReviewGrid" class="developer-review-grid"></dl>
+        </details>
+      </div>
     </section>
 
-    <section id="progressPanel" class="card" hidden aria-live="polite">
-      <h2>Generation in progress</h2>
-      <p id="progressText">Generating and checking your episode...</p>
-    </section>
+    <div class="runtime-mode-badge-wrap" aria-live="polite">
+      <p id="runtimeModeBadge" class="runtime-mode-badge" hidden></p>
+    </div>
   </main>
 
   <script src="scripts/sync.js"></script>

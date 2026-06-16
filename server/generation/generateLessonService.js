@@ -157,6 +157,7 @@ function createGenerateLessonService(env, options) {
               const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
                 env,
                 speechMode: env.SPEECH_MODE,
+                speechProvider: env.SPEECH_PROVIDER,
                 ffmpegPath: env.FFMPEG_PATH,
                 ffprobePath: env.FFPROBE_PATH,
                 mp3Bitrate: env.MP3_BITRATE
@@ -278,6 +279,7 @@ function createGenerateLessonService(env, options) {
             const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
               env,
               speechMode: env.SPEECH_MODE,
+              speechProvider: env.SPEECH_PROVIDER,
               ffmpegPath: env.FFMPEG_PATH,
               ffprobePath: env.FFPROBE_PATH,
               mp3Bitrate: env.MP3_BITRATE
