@@ -12,18 +12,19 @@
   <main class="page" data-view="library">
     <!-- Library View: Browse and manage saved episodes -->
     <section id="libraryView" class="view library-view" aria-label="Library view - browse saved episodes">
-      <header class="library-header">
-        <div class="library-header-top">
-          <div class="library-header-meta">
-            <h1 id="libraryHeaderTitle">Saved episodes</h1>
-          </div>
+      <header class="header library-header">
+        <div class="header-left"></div>
+        <div class="header-center">
+          <h1 id="libraryHeaderTitle">Saved episodes</h1>
         </div>
-
-        <div class="search-box">
-          <input id="librarySearch" class="input" type="text" placeholder="Search episodes..." aria-label="Search episodes by name">
-          <button id="generateNewBtn" class="button primary library-new-btn" type="button" aria-label="Go to generate new episode">New</button>
+        <div class="header-right">
+          <button id="generateNewBtn" class="button primary" type="button" aria-label="Go to generate new episode">New</button>
         </div>
       </header>
+
+      <div class="search-box">
+        <input id="librarySearch" class="input" type="text" placeholder="Search episodes..." aria-label="Search episodes by name">
+      </div>
 
       <div class="library-content">
         <div class="library-table-wrap" aria-live="polite" aria-label="Saved episodes table">
@@ -85,9 +86,14 @@
 
     <!-- Generate View: Create new episodes -->
     <section id="generateView" class="view generate-view" aria-label="Generate view - create new episode" hidden>
-      <header class="generate-header">
-        <button id="backToLibraryFromGenBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">← Back</button>
-        <h1>Generate Episode</h1>
+      <header class="header generate-header">
+        <div class="header-left">
+          <button id="backToLibraryFromGenBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">Episodes</button>
+        </div>
+        <div class="header-center">
+          <h1>Generate Episode</h1>
+        </div>
+        <div class="header-right"></div>
       </header>
 
       <div class="generate-content">
@@ -123,9 +129,16 @@
 
     <!-- Play View: Listen to episode -->
     <section id="playView" class="view play-view" aria-label="Play view - listen to episode" hidden>
-      <header class="play-header">
-        <button id="backToLibraryFromPlayBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">← Back</button>
-        <h2 id="lessonTitle">Episode</h2>
+      <header class="header play-header">
+        <div class="header-left">
+          <button id="backToLibraryFromPlayBtn" class="button icon-button" type="button" aria-label="Back to saved episodes">Episodes</button>
+        </div>
+        <div class="header-center">
+          <h2 id="lessonTitle">Episode</h2>
+        </div>
+        <div class="header-right">
+          <button id="playNewBtn" class="button primary" type="button" aria-label="Create a new episode">New</button>
+        </div>
       </header>
       <p id="repairStatus" class="status" hidden></p>
 

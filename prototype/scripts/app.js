@@ -520,6 +520,38 @@
     };
   }
 
+  function resolveLibraryLessonIdForRequestId(libraryLessons, requestId) {
+    const normalizedRequestId = String(requestId || "").trim();
+    if (!normalizedRequestId || !Array.isArray(libraryLessons)) {
+      return null;
+    }
+
+    for (const lesson of libraryLessons) {
+      const lessonId = String(lesson && lesson.lessonId || "").trim();
+      if (!lessonId) {
+        continue;
+      }
+
+      const generationRequestId = String(lesson && lesson.generationRequestId || "").trim();
+      const lessonRequestId = String(lesson && lesson.requestId || "").trim();
+      if (generationRequestId === normalizedRequestId || lessonRequestId === normalizedRequestId) {
+        return lessonId;
+      }
+    }
+
+    return null;
+  }
+
+  function isLibraryLessonActive(currentLoadedLibraryLessonId, lessonId) {
+    const currentId = String(currentLoadedLibraryLessonId || "").trim();
+    const candidateId = String(lessonId || "").trim();
+    return Boolean(currentId) && Boolean(candidateId) && currentId === candidateId;
+  }
+
+  function isLibraryRowInteractiveTarget(target) {
+    return Boolean(target && typeof target.closest === "function" && target.closest("input, button, label, select, a"));
+  }
+
   const appApi = {
     GENERATION_FORMATS,
     buildGenerationRequestPayload,
@@ -533,7 +565,10 @@
     renderSafeRubyText,
     buildTranscriptDebugEntries,
     buildRepeatProgressBySource,
-    normalizeLibraryLessonResponse
+    normalizeLibraryLessonResponse,
+    resolveLibraryLessonIdForRequestId,
+    isLibraryLessonActive,
+    isLibraryRowInteractiveTarget
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -568,6 +603,10 @@
     libraryEditingLessonId: null,
     currentLoadedLibraryLessonId: null,
     isGenerating: false,
+    route: {
+      view: "library",
+      episodeId: null
+    },
     autoScrollEnabled: false,
     manualScrollSuspendedByUser: false,
     isProgrammaticScroll: false,
@@ -598,6 +637,7 @@
     generateNewBtn: document.getElementById("generateNewBtn"),
     backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
     backToLibraryFromPlayBtn: document.getElementById("backToLibraryFromPlayBtn"),
+    playNewBtn: document.getElementById("playNewBtn"),
     topicInput: document.getElementById("topicInput"),
     topicHelp: document.getElementById("topicHelp"),
     generationFormatSelect: document.getElementById("generationFormatSelect"),
@@ -714,6 +754,112 @@
   const REVIEW_PLACEHOLDER = "—";
   const PLAYBACK_SPEEDS = [0.8, 1, 1.2, 1.5];
 
+  function normalizeRoute(routeLike) {
+    if (!routeLike || typeof routeLike !== "object") {
+      return {
+        view: "library",
+        episodeId: null
+      };
+    }
+
+    const view = String(routeLike.view || "").trim().toLowerCase();
+    const normalizedView = (view === "library" || view === "create" || view === "episode")
+      ? view
+      : "library";
+    const episodeId = String(routeLike.episodeId || "").trim() || null;
+
+    return {
+      view: normalizedView,
+      episodeId
+    };
+  }
+
+  function applyRoute(routeLike) {
+    const nextRoute = normalizeRoute(routeLike);
+    state.route = nextRoute;
+
+    if (nextRoute.view === "library") {
+      viewManager.setCurrentView("library");
+      renderLibraryLessons();
+      return;
+    }
+
+    if (nextRoute.view === "create") {
+      viewManager.setCurrentView("generate");
+      return;
+    }
+
+    viewManager.setCurrentView("play");
+  }
+
+  function openLibrary(options) {
+    const shouldPauseAudio = !(options && options.pauseAudio === false);
+    if (shouldPauseAudio && dom.audio && !dom.audio.paused) {
+      dom.audio.pause();
+    }
+
+    applyRoute({
+      view: "library",
+      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
+    });
+  }
+
+  function resolveCreateEpisodeTopic(options) {
+    if (options && typeof options.topic === "string") {
+      return options.topic.trim();
+    }
+    return String(state.enteredTopic || "").trim();
+  }
+
+  function openCreateEpisode(options) {
+    const nextTopic = resolveCreateEpisodeTopic(options);
+
+    resetLoadedLessonState();
+    state.enteredTopic = nextTopic;
+    if (dom.topicInput) {
+      dom.topicInput.value = nextTopic;
+    }
+
+    applyRoute({
+      view: "create",
+      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
+    });
+  }
+
+  async function openEpisodeById(lessonId, options) {
+    await loadLibraryLesson(lessonId, options);
+  }
+
+  function openGeneratedEpisode(normalizedResponse) {
+    const generatedLessonId = String(normalizedResponse && normalizedResponse.lessonId || "").trim() || null;
+    state.currentLoadedLibraryLessonId = generatedLessonId;
+    applyRoute({
+      view: "episode",
+      episodeId: generatedLessonId
+    });
+  }
+
+  async function refreshLibraryAfterGeneration(normalizedResponse) {
+    const generatedRequestId = String(normalizedResponse && normalizedResponse.requestId || "").trim() || null;
+    await refreshLibraryLessons();
+
+    const resolvedLessonId = resolveLibraryLessonIdForRequestId(state.libraryLessons, generatedRequestId);
+    if (!resolvedLessonId) {
+      return null;
+    }
+
+    state.currentLoadedLibraryLessonId = resolvedLessonId;
+    if (state.route) {
+      state.route.episodeId = resolvedLessonId;
+    }
+
+    if (state.route && state.route.view === "library") {
+      renderLibraryLessons();
+    }
+
+    return resolvedLessonId;
+  }
+
   function formatPlaybackRate(rate) {
     return Number(rate).toFixed(1) + "x";
   }
@@ -784,7 +930,7 @@
     await applyMode();
     await refreshRuntimeModeBadge();
     await refreshLibraryLessons();
-    viewManager.showLibrary();
+    openLibrary();
   }
 
   async function refreshRuntimeModeBadge() {
@@ -831,22 +977,26 @@
 
     if (dom.generateNewBtn) {
       dom.generateNewBtn.addEventListener("click", function () {
-        viewManager.showGenerate();
+        openCreateEpisode();
       });
     }
 
     if (dom.backToLibraryFromGenBtn) {
       dom.backToLibraryFromGenBtn.addEventListener("click", function () {
-        viewManager.showLibrary();
+        openLibrary();
       });
     }
 
     if (dom.backToLibraryFromPlayBtn) {
       dom.backToLibraryFromPlayBtn.addEventListener("click", function () {
-        if (dom.audio && !dom.audio.paused) {
-          dom.audio.pause();
-        }
-        viewManager.showLibrary();
+        openLibrary();
+      });
+    }
+
+    if (dom.playNewBtn) {
+      dom.playNewBtn.addEventListener("click", function () {
+        const currentEpisodeTopic = state.lesson ? resolveLibraryLessonRequestedTopic(state.lesson) : state.enteredTopic;
+        openCreateEpisode({ topic: currentEpisodeTopic });
       });
     }
 
@@ -998,7 +1148,7 @@
     dom.progressPanel.hidden = true;
     dom.lessonView.hidden = true;
     dom.repairStatus.hidden = true;
-    viewManager.showLibrary();
+    openLibrary({ pauseAudio: false });
 
     setGenerationControlsEnabled(true);
     if (dom.sampleModeNote) {
@@ -1263,8 +1413,12 @@
       const lessonId = String(lesson && lesson.lessonId || "").trim();
       const isFavorite = Boolean(lesson && lesson.isFavorite);
       const isSelected = state.librarySelectedLessonIds.has(lessonId);
+      const isActive = isLibraryLessonActive(state.currentLoadedLibraryLessonId, lessonId);
       const row = document.createElement("tr");
-      row.className = "library-row";
+      row.className = "library-row" + (isActive ? " is-active" : "");
+      if (isActive) {
+        row.setAttribute("aria-current", "true");
+      }
 
       const selectCell = document.createElement("td");
       selectCell.className = "library-cell library-cell-select";
@@ -1406,10 +1560,10 @@
       // Add row click handler to load episode
       row.addEventListener("click", async function (event) {
         // Don't load if clicking on interactive elements
-        if (event.target.closest("input, button, label, select")) {
+        if (isLibraryRowInteractiveTarget(event.target)) {
           return;
         }
-        await loadLibraryLesson(String(lesson.lessonId || ""));
+        await openEpisodeById(String(lesson.lessonId || ""));
       });
       
       dom.libraryList.appendChild(row);
@@ -1700,7 +1854,10 @@
         ? normalizedResponse.validationMeta.requestedTopic
         : state.lesson.topic;
       dom.lessonView.hidden = false;
-      viewManager.showPlay();
+      applyRoute({
+        view: "episode",
+        episodeId: normalizedId
+      });
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);
@@ -2331,7 +2488,7 @@
     dom.generateBtn.disabled = true;
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
-    viewManager.showGenerate();
+    openCreateEpisode();
     dom.progressText.textContent = "Generating podcast-drill episode.";
     dom.repairStatus.hidden = true;
     clearErrors();
@@ -2398,7 +2555,7 @@
 
       dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
       dom.lessonView.hidden = false;
-      viewManager.showPlay();
+      openGeneratedEpisode(normalizedResponse);
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);
@@ -2412,7 +2569,7 @@
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
         dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
-        refreshLibraryLessons().catch(() => null);
+        refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
         return;
       }
 
@@ -2430,6 +2587,7 @@
           normalizedResponse.missingSyncFields.push("sync.instances (empty)");
         }
         showPhase6MissingFieldsError(normalizedResponse);
+        refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
         return;
       }
 
@@ -2441,7 +2599,7 @@
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
-      refreshLibraryLessons().catch(() => null);
+      refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
     } catch (_error) {
       showErrors([
         "Could not generate a valid episode. Your topic was preserved. Please retry.",

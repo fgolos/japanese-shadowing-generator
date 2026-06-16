@@ -10,7 +10,8 @@ const {
   buildTranscriptDebugEntries,
   buildRepeatProgressBySource,
   resolveResponseKind,
-  normalizeLibraryLessonResponse
+  normalizeLibraryLessonResponse,
+  resolveLibraryLessonIdForRequestId
 } = require("../scripts/app.js");
 const { normalizeGeneratedResponse, buildTranscriptRenderModel } = require("../scripts/lesson-view-model.js");
 
@@ -315,4 +316,27 @@ test("normalizeLibraryLessonResponse keeps media for episode real library detail
   assert.equal(normalized.sync.instances.length, 1);
   assert.equal(normalized.sync.instances[0].requestedPauseAfterMs, 300);
   assert.equal(normalized.sync.instances[0].actualPauseAfterMs, 300);
+});
+
+test("resolveLibraryLessonIdForRequestId matches by generationRequestId or requestId", () => {
+  const lessons = [
+    {
+      lessonId: "lesson-1",
+      generationRequestId: "req-1"
+    },
+    {
+      lessonId: "lesson-2",
+      requestId: "req-2"
+    },
+    {
+      lessonId: "lesson-3",
+      generationRequestId: "req-3"
+    }
+  ];
+
+  assert.equal(resolveLibraryLessonIdForRequestId(lessons, "req-1"), "lesson-1");
+  assert.equal(resolveLibraryLessonIdForRequestId(lessons, "req-2"), "lesson-2");
+  assert.equal(resolveLibraryLessonIdForRequestId(lessons, "missing"), null);
+  assert.equal(resolveLibraryLessonIdForRequestId([], "req-1"), null);
+  assert.equal(resolveLibraryLessonIdForRequestId(null, "req-1"), null);
 });

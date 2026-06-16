@@ -52,6 +52,21 @@ test("playback controls use compact speed button", () => {
   assert.equal(html.includes("id=\"speedSelect\""), false);
 });
 
+test("library and episode headers expose New actions", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"generateNewBtn\""));
+  assert.ok(html.includes("id=\"playNewBtn\""));
+});
+
+test("create and episode headers expose Episodes list actions", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"backToLibraryFromGenBtn\""));
+  assert.ok(html.includes("id=\"backToLibraryFromPlayBtn\""));
+  assert.ok(html.includes(">Episodes<"));
+});
+
 test("progressive grammar drill option is visible", () => {
   const html = readIndexHtml();
 

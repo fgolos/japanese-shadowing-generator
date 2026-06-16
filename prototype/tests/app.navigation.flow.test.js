@@ -1,0 +1,88 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const {
+  isLibraryLessonActive,
+  isLibraryRowInteractiveTarget
+} = require("../scripts/app.js");
+
+function readAppSource() {
+  const filePath = path.join(__dirname, "..", "scripts", "app.js");
+  return fs.readFileSync(filePath, "utf8");
+}
+
+test("intent-level navigation functions are defined", () => {
+  const source = readAppSource();
+
+  assert.ok(source.includes("function openLibrary(options)"));
+  assert.ok(source.includes("function openCreateEpisode(options)"));
+  assert.ok(source.includes("async function openEpisodeById(lessonId, options)"));
+  assert.ok(source.includes("function openGeneratedEpisode(normalizedResponse)"));
+});
+
+test("generation success path opens episode view via navigation intent", () => {
+  const source = readAppSource();
+
+  assert.ok(source.includes("openGeneratedEpisode(normalizedResponse);"));
+});
+
+test("generation refresh path remaps requestId to saved lessonId for active-row state", () => {
+  const source = readAppSource();
+
+  assert.ok(source.includes("async function refreshLibraryAfterGeneration(normalizedResponse)"));
+  assert.ok(source.includes("const resolvedLessonId = resolveLibraryLessonIdForRequestId(state.libraryLessons, generatedRequestId);"));
+  assert.ok(source.includes("state.currentLoadedLibraryLessonId = resolvedLessonId;"));
+  assert.ok(source.includes("state.route.episodeId = resolvedLessonId;"));
+  assert.ok(source.includes("refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);"));
+});
+
+test("back/list buttons route to library via navigation intent", () => {
+  const source = readAppSource();
+
+  assert.ok(source.includes("dom.backToLibraryFromGenBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
+  assert.ok(source.includes("dom.backToLibraryFromPlayBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
+});
+
+test("new action resets loaded playback state before opening create view", () => {
+  const source = readAppSource();
+
+  assert.match(
+    source,
+    /function openCreateEpisode\(options\) \{\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.topicInput\) \{\s+dom\.topicInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
+  );
+});
+
+test("play view New action carries the viewed episode topic into create view", () => {
+  const source = readAppSource();
+
+  assert.match(
+    source,
+    /dom\.playNewBtn\.addEventListener\("click", function \(\) \{\s+const currentEpisodeTopic = state\.lesson \? resolveLibraryLessonRequestedTopic\(state\.lesson\) : state\.enteredTopic;\s+openCreateEpisode\(\{ topic: currentEpisodeTopic \}\);/m
+  );
+});
+
+test("active library row helper tracks currentLoadedLibraryLessonId", () => {
+  assert.equal(isLibraryLessonActive("lesson-1", "lesson-1"), true);
+  assert.equal(isLibraryLessonActive("lesson-1", "lesson-2"), false);
+  assert.equal(isLibraryLessonActive(null, "lesson-2"), false);
+});
+
+test("library row interactive guard includes links", () => {
+  const anchorLikeTarget = {
+    closest(selector) {
+      return selector === "input, button, label, select, a" ? {} : null;
+    }
+  };
+
+  const plainTarget = {
+    closest() {
+      return null;
+    }
+  };
+
+  assert.equal(isLibraryRowInteractiveTarget(anchorLikeTarget), true);
+  assert.equal(isLibraryRowInteractiveTarget(plainTarget), false);
+  assert.equal(isLibraryRowInteractiveTarget(null), false);
+});
