@@ -619,12 +619,16 @@
     isRenamingEpisode: false
   };
 
-  const progressStages = [
-    "Generating episode transcript",
-    "Validating episode contract",
-    "Preparing transcript view",
-    "Finalizing your episode"
-  ];
+  const PROGRESS_STAGE_LABELS = {
+    validate_input: "Input validated",
+    generating_script: "Generating script",
+    script_generated: "Script generated",
+    composing_episode: "Composing episode",
+    episode_composed: "Episode composed",
+    generating_audio: "Generating audio",
+    audio_generated: "Audio generated",
+    saving_artifacts: "Saving artifacts"
+  };
 
   const dom = {
     page: document.querySelector(".page"),
@@ -652,6 +656,8 @@
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
     progressText: document.getElementById("progressText"),
+    progressActiveStage: document.getElementById("progressActiveStage"),
+    progressMilestoneLog: document.getElementById("progressMilestoneLog"),
     lessonTitle: document.getElementById("lessonTitle"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
     repairStatus: document.getElementById("repairStatus"),
@@ -2266,6 +2272,7 @@
     appendReviewRow("Duration band", review.durationBand);
     appendReviewRow("Warning codes", review.warningCodes);
     appendReviewRow("Error codes", review.errorCodes);
+    appendReviewRow("Generation milestones", formatGenerationMilestonesSummary(normalizedResponse && normalizedResponse.generationLog));
     appendReviewRow("Experimental diagnostics", review.experimentalDiagnosticsSummary);
 
     if (naturalnessReviewSummary.warningCodeCount && naturalnessReviewSummary.warningCodeCount > 0) {
@@ -2313,6 +2320,20 @@
 
     dom.developerReviewPanel.hidden = false;
     dom.developerReviewPanel.open = false;
+  }
+
+  function formatGenerationMilestonesSummary(generationLog) {
+    if (!Array.isArray(generationLog) || generationLog.length === 0) {
+      return REVIEW_PLACEHOLDER;
+    }
+
+    return generationLog
+      .map(function (entry) {
+        const label = getProgressStageLabel(entry && entry.stage);
+        const elapsed = formatProgressElapsedMs(entry && entry.elapsedMs);
+        return "[+" + elapsed + "] " + label;
+      })
+      .join(" | ");
   }
 
   function setGenerationControlsEnabled(enabled) {
@@ -2708,6 +2729,139 @@
     return GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
   }
 
+  function getProgressStageLabel(stage) {
+    const key = String(stage || "").trim();
+    if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
+      return PROGRESS_STAGE_LABELS[key];
+    }
+    return key || "Processing";
+  }
+
+  function formatProgressElapsedMs(elapsedMs) {
+    const ms = Number(elapsedMs);
+    if (!Number.isFinite(ms) || ms < 0) {
+      return "00:00.0";
+    }
+    const totalSec = ms / 1000;
+    const minutes = Math.floor(totalSec / 60);
+    const seconds = totalSec - minutes * 60;
+    const secText = seconds.toFixed(1).padStart(4, "0");
+    return String(minutes).padStart(2, "0") + ":" + secText;
+  }
+
+  function resetProgressDisplay() {
+    if (dom.progressText) {
+      dom.progressText.textContent = "Generating podcast-drill episode.";
+    }
+    if (dom.progressActiveStage) {
+      dom.progressActiveStage.hidden = true;
+      dom.progressActiveStage.textContent = "";
+    }
+    if (dom.progressMilestoneLog) {
+      dom.progressMilestoneLog.hidden = true;
+      dom.progressMilestoneLog.innerHTML = "";
+    }
+  }
+
+  function renderProgressMilestone(entry) {
+    if (!entry || !dom.progressMilestoneLog) {
+      return;
+    }
+
+    const label = getProgressStageLabel(entry.stage);
+    const elapsed = formatProgressElapsedMs(entry.elapsedMs);
+    if (dom.progressActiveStage) {
+      dom.progressActiveStage.hidden = false;
+      dom.progressActiveStage.textContent = "Current stage: " + label;
+    }
+
+    const item = document.createElement("li");
+    item.textContent = "[+" + elapsed + "] " + label;
+    dom.progressMilestoneLog.appendChild(item);
+    dom.progressMilestoneLog.hidden = false;
+  }
+
+  function renderProgressMilestonesFromLog(generationLog) {
+    if (!Array.isArray(generationLog) || generationLog.length === 0) {
+      return;
+    }
+
+    if (dom.progressMilestoneLog && dom.progressMilestoneLog.childElementCount > 0) {
+      return;
+    }
+
+    for (const entry of generationLog) {
+      renderProgressMilestone(entry);
+    }
+  }
+
+  async function requestGenerationWithProgress(requestPayload) {
+    const response = await fetch("/api/generate-lesson?streamProgress=1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(requestPayload)
+    });
+
+    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+    if (!response.body || contentType.includes("application/json")) {
+      return response.json();
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let resultPayload = null;
+
+    while (true) {
+      const chunkResult = await reader.read();
+      if (chunkResult.done) {
+        break;
+      }
+
+      buffer += decoder.decode(chunkResult.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          continue;
+        }
+
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch (_error) {
+          continue;
+        }
+
+        if (event.type === "milestone") {
+          renderProgressMilestone(event);
+          continue;
+        }
+
+        if (event.type === "result") {
+          resultPayload = event.payload || null;
+        }
+      }
+    }
+
+    if (!resultPayload && buffer.trim()) {
+      try {
+        const trailingEvent = JSON.parse(buffer.trim());
+        if (trailingEvent.type === "result") {
+          resultPayload = trailingEvent.payload || null;
+        }
+      } catch (_error) {
+        // Ignore malformed trailing chunk.
+      }
+    }
+
+    return resultPayload;
+  }
+
   async function onGenerateClicked() {
     if (state.isGenerating) {
       return;
@@ -2719,7 +2873,7 @@
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
     openCreateEpisode();
-    dom.progressText.textContent = "Generating podcast-drill episode.";
+    resetProgressDisplay();
     dom.repairStatus.hidden = true;
     clearErrors();
 
@@ -2734,33 +2888,17 @@
         getSelectedGenerationFormatFromDom()
       );
 
-      const response = await fetch("/api/generate-lesson", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(requestPayload)
-      });
+      const payload = await requestGenerationWithProgress(requestPayload);
+      renderProgressMilestonesFromLog(payload && payload.generationLog);
 
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        showErrors([
-          "Generation failed because the server returned an unreadable response.",
-          "Please retry."
-        ]);
-        return;
-      }
-
-      if (!response.ok || payload.status !== "ok") {
+      if (!payload || payload.status !== "ok") {
         const errorLines = [
-          payload.userMessage || "Could not generate a valid episode. Your topic was preserved. Please retry."
+          (payload && payload.userMessage) || "Could not generate a valid episode. Your topic was preserved. Please retry."
         ];
-        if (payload.errorMessage) {
+        if (payload && payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
         }
-        errorLines.push("Error codes: " + String((payload.errorCodes || []).join(", ") || "none"));
+        errorLines.push("Error codes: " + String(((payload && payload.errorCodes) || []).join(", ") || "none"));
         showErrors(errorLines);
         return;
       }

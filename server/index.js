@@ -398,8 +398,12 @@ function createAppServer(options) {
         const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
           ? episodePreviewRealService
           : episodePreviewService;
+        const streamProgress = url.searchParams.get("streamProgress") === "1";
+        const mockStageDelayMs = resolveMockStageDelayMs(body, {
+          streamProgress
+        });
 
-        const episodeResult = await selectedEpisodeService.generateLesson({
+        const generationInput = {
           topic,
           settings: body.settings,
           formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
@@ -413,7 +417,128 @@ function createAppServer(options) {
           grammarFocus: normalizeOptionalString(body.grammarFocus),
           learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
           bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined
-        });
+        };
+
+        const writeNdjsonEvent = (event) => {
+          res.write(`${JSON.stringify(event)}\n`);
+        };
+
+        if (streamProgress) {
+          res.writeHead(200, {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no"
+          });
+
+          try {
+            const episodeResult = await selectedEpisodeService.generateLesson(
+              generationInput,
+              {
+                mockStageDelayMs,
+                onProgress: (entry) => {
+                  writeNdjsonEvent({
+                    type: "milestone",
+                    stage: entry.stage,
+                    elapsedMs: entry.elapsedMs
+                  });
+                }
+              }
+            );
+
+            const payload = buildEpisodePreviewPayload(episodeResult, {
+              episodeGenerationMode: mode.episodeGenerationMode
+            });
+
+
+                  function resolveMockStageDelayMs(body, options) {
+                    const opts = options || {};
+                    if (!opts.streamProgress) {
+                      return 0;
+                    }
+
+                    const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
+                    const speechMode = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
+                    const isFullMock = generationMode === "mock" && speechMode === "mock";
+                    if (!isFullMock) {
+                      return 0;
+                    }
+
+                    const requestedDelay = Number(body && body.mockStageDelayMs);
+                    if (Number.isFinite(requestedDelay)) {
+                      return Math.max(0, Math.min(5000, Math.round(requestedDelay)));
+                    }
+
+                    return 350;
+                  }
+            const shouldSaveEpisodePreview = payload.status === "ok";
+
+            if (shouldSaveEpisodePreview) {
+              try {
+                const baseLibraryInput = {
+                  formatVersion: payload.formatVersion,
+                  episodeType: payload.episodeType,
+                  generationResult: payload.generationResult,
+                  settings: body.settings && typeof body.settings === "object" ? body.settings : {},
+                  diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
+                  validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
+                  requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
+                };
+
+                const canPersistEpisodeRealMedia = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
+                  && payload.audio
+                  && payload.script
+                  && payload.sync
+                  && typeof artifactStore.getArtifactPaths === "function"
+                  && typeof payload.requestId === "string"
+                  && payload.requestId.trim();
+
+                if (canPersistEpisodeRealMedia) {
+                  const artifactPaths = artifactStore.getArtifactPaths(payload.requestId);
+                  const [audioBuffer, scriptText] = await Promise.all([
+                    fsp.readFile(artifactPaths.mp3Path),
+                    fsp.readFile(artifactPaths.scriptPath, "utf8")
+                  ]);
+
+                  await libraryStore.saveLessonPackage({
+                    ...baseLibraryInput,
+                    storageKind: "episode_real_package",
+                    sync: payload.sync,
+                    scriptText,
+                    audioBuffer
+                  });
+                } else {
+                  await libraryStore.saveLessonPackage({
+                    ...baseLibraryInput,
+                    storageKind: "episode_scaffold_preview"
+                  });
+                }
+              } catch (error) {
+                logInfo({
+                  event: "library_save_failed",
+                  requestId: payload.requestId,
+                  errorCode: (error && error.code) || "UNKNOWN_ERROR"
+                });
+              }
+            }
+
+            writeNdjsonEvent({ type: "result", payload });
+          } catch (_error) {
+            writeNdjsonEvent({
+              type: "result",
+              payload: {
+                status: "error",
+                retryable: false,
+                errorCodes: [ERROR_CODES.PROVIDER_ERROR],
+                userMessage: "Internal server error"
+              }
+            });
+          }
+
+          res.end();
+          return;
+        }
+
+        const episodeResult = await selectedEpisodeService.generateLesson(generationInput);
 
         const payload = buildEpisodePreviewPayload(episodeResult, {
           episodeGenerationMode: mode.episodeGenerationMode
@@ -564,6 +689,27 @@ function normalizeOptionalString(value) {
   return value.trim();
 }
 
+function resolveMockStageDelayMs(body, options) {
+  const opts = options || {};
+  if (!opts.streamProgress) {
+    return 0;
+  }
+
+  const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
+  const speechMode = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
+  const isFullMock = generationMode === "mock" && speechMode === "mock";
+  if (!isFullMock) {
+    return 0;
+  }
+
+  const requestedDelay = Number(body && body.mockStageDelayMs);
+  if (Number.isFinite(requestedDelay)) {
+    return Math.max(0, Math.min(5000, Math.round(requestedDelay)));
+  }
+
+  return 350;
+}
+
 function resolveGenerationRouteMode(formatVersion, episodeType, episodeGenerationMode) {
   const hasFormat = Boolean(formatVersion);
   const hasEpisodeType = Boolean(episodeType);
@@ -673,6 +819,9 @@ function buildEpisodePreviewPayload(result, options) {
   }
   if (Object.prototype.hasOwnProperty.call(input, "diagnostics")) {
     base.diagnostics = input.diagnostics;
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "generationLog")) {
+    base.generationLog = input.generationLog;
   }
 
   if (input.status === "error") {

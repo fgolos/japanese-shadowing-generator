@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $apiUrl = "http://localhost:3000/api/generate-lesson"
+$streamApiUrl = "$apiUrl?streamProgress=1"
 $topicsFile = Join-Path $PSScriptRoot "topics.json"
 $outputDir = Join-Path $PSScriptRoot "results"
 
@@ -8,6 +9,19 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
 $topics = Get-Content $topicsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $summary = @()
+
+$stageLabelMap = @{
+    validate_input    = "Input validated"
+    generating_script = "Generating script"
+    script_generated  = "Script generated"
+    composing_episode = "Composing episode"
+    episode_composed  = "Episode composed"
+    generating_audio  = "Generating audio"
+    audio_generated   = "Audio generated"
+    saving_artifacts  = "Saving artifacts"
+}
+
+$httpClient = [System.Net.Http.HttpClient]::new()
 
 foreach ($item in $topics) {
     Write-Host ""
@@ -18,49 +32,64 @@ foreach ($item in $topics) {
     } | ConvertTo-Json -Compress
 
     $started = Get-Date
+    $lastActiveStageLine = ""
+
+    $response = $null
+    $streamError = $null
 
     try {
-        $response = Invoke-RestMethod `
-            -Uri $apiUrl `
-            -Method Post `
-            -ContentType "application/json; charset=utf-8" `
-            -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $streamApiUrl)
+        $request.Content = [System.Net.Http.StringContent]::new($body, [System.Text.Encoding]::UTF8, "application/json")
 
-        $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+        $httpResponse = $httpClient.SendAsync(
+            $request,
+            [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
+        ).GetAwaiter().GetResult()
 
-        $outputPath = Join-Path $outputDir "$($item.id).json"
+        $stream = $httpResponse.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
 
-        $response |
-            ConvertTo-Json -Depth 30 |
-            Set-Content -Path $outputPath -Encoding UTF8
+        while (($line = $reader.ReadLine()) -ne $null) {
+            if ([string]::IsNullOrWhiteSpace($line)) {
+                continue
+            }
 
-        $summary += [PSCustomObject]@{
-            Id = $item.id
-            Topic = $item.topic
-            Status = $response.status
-            Title = $response.lesson.title
-            EstimatedDurationSec = $response.validationMeta.calculatedEstimatedDurationSec
-            RepairApplied = $response.validationMeta.repairApplied
-            WarningCodes = ($response.validationMeta.warningCodes -join ", ")
-            ElapsedSec = $elapsed
-            File = "$($item.id).json"
+            $event = $line | ConvertFrom-Json
+            if ($event.type -eq "milestone") {
+                $ts = "{0:mm\:ss\.f}" -f [TimeSpan]::FromMilliseconds($event.elapsedMs)
+                $label = if ($stageLabelMap.ContainsKey($event.stage)) { $stageLabelMap[$event.stage] } else { $event.stage }
+                $activeStageLine = "  Active: $label"
+                $pad = [Math]::Max(0, $lastActiveStageLine.Length - $activeStageLine.Length)
+                Write-Host -NoNewline "`r$activeStageLine$(' ' * $pad)"
+                $lastActiveStageLine = $activeStageLine
+                Write-Host ""
+                Write-Host "  [+$ts] $label" -ForegroundColor DarkCyan
+                continue
+            }
+
+            if ($event.type -eq "result") {
+                $response = $event.payload
+            }
         }
 
-        Write-Host "Saved: $outputPath" -ForegroundColor Green
+        $reader.Dispose()
+        $stream.Dispose()
+        $httpResponse.Dispose()
+        $request.Dispose()
     }
     catch {
-        $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
-        $errorBody = $null
+        $streamError = $_.Exception.Message
+    }
 
-        try {
-            $reader = New-Object System.IO.StreamReader(
-                $_.Exception.Response.GetResponseStream()
-            )
-            $errorBody = $reader.ReadToEnd()
-        }
-        catch {
-            $errorBody = $_.Exception.Message
-        }
+    if ($lastActiveStageLine.Length -gt 0) {
+        $clearPad = ' ' * $lastActiveStageLine.Length
+        Write-Host -NoNewline "`r$clearPad`r"
+    }
+
+    $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+
+    if ($streamError -or -not $response) {
+        $errorBody = if ($streamError) { $streamError } else { "No result received from streamed request." }
 
         $errorPath = Join-Path $outputDir "$($item.id)-error.txt"
         $errorBody | Set-Content -Path $errorPath -Encoding UTF8
@@ -77,9 +106,57 @@ foreach ($item in $topics) {
             File = "$($item.id)-error.txt"
         }
 
-        Write-Host "Failed: $errorPath" -ForegroundColor Red
+        Write-Host "  Failed: $errorPath" -ForegroundColor Red
+    }
+    elseif ($response.status -eq "error") {
+        $errorBody = $response | ConvertTo-Json -Depth 30
+
+        $errorPath = Join-Path $outputDir "$($item.id)-error.txt"
+        $errorBody | Set-Content -Path $errorPath -Encoding UTF8
+
+        $summary += [PSCustomObject]@{
+            Id = $item.id
+            Topic = $item.topic
+            Status = "error"
+            Title = ""
+            EstimatedDurationSec = ""
+            RepairApplied = ""
+            WarningCodes = ""
+            ElapsedSec = $elapsed
+            File = "$($item.id)-error.txt"
+        }
+
+        Write-Host "  Failed: $errorPath" -ForegroundColor Red
+    }
+    else {
+        $outputPath = Join-Path $outputDir "$($item.id).json"
+        $response |
+            ConvertTo-Json -Depth 30 |
+            Set-Content -Path $outputPath -Encoding UTF8
+
+        $lessonTitle = if ($null -ne $response.generationResult -and $null -ne $response.generationResult.episode) {
+            $response.generationResult.episode.title
+        } else {
+            $response.lesson.title
+        }
+
+        $summary += [PSCustomObject]@{
+            Id = $item.id
+            Topic = $item.topic
+            Status = $response.status
+            Title = $lessonTitle
+            EstimatedDurationSec = $response.validationMeta.calculatedEstimatedDurationSec
+            RepairApplied = $response.validationMeta.repairApplied
+            WarningCodes = ($response.validationMeta.warningCodes -join ", ")
+            ElapsedSec = $elapsed
+            File = "$($item.id).json"
+        }
+
+        Write-Host "  Saved: $outputPath" -ForegroundColor Green
     }
 }
+
+$httpClient.Dispose()
 
 $summaryPath = Join-Path $outputDir "summary.csv"
 $summary | Export-Csv -Path $summaryPath -NoTypeInformation -Encoding UTF8

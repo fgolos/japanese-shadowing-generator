@@ -64,7 +64,42 @@ function createGenerateLessonService(env, options) {
     }
   }
 
-  async function generateLesson(input) {
+  async function generateLesson(input, runtimeOptions) {
+    const startMs = Date.now();
+    const generationLog = [];
+    const onProgress = runtimeOptions && typeof runtimeOptions.onProgress === "function"
+      ? runtimeOptions.onProgress
+      : null;
+    const requestedDelayMs = Number(runtimeOptions && runtimeOptions.mockStageDelayMs);
+    const generationMode = String(env.GENERATION_MODE || "mock").trim().toLowerCase();
+    const mockStageDelayMs = generationMode === "mock"
+      && Number.isFinite(requestedDelayMs)
+      && requestedDelayMs > 0
+      ? Math.round(requestedDelayMs)
+      : 0;
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const track = (stage) => {
+      const entry = { stage, elapsedMs: Date.now() - startMs };
+      generationLog.push(entry);
+      if (onProgress) {
+        try {
+          onProgress(entry);
+        } catch (_error) {
+          // Keep generation resilient even if progress consumer fails.
+        }
+      }
+    };
+    const trackStage = async (stage) => {
+      track(stage);
+      if (mockStageDelayMs > 0) {
+        await sleep(mockStageDelayMs);
+      }
+    };
+    const result = await _runGeneration(input, trackStage);
+    return Object.assign({}, result, { generationLog });
+  }
+
+  async function _runGeneration(input, trackStage) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
     const requestId = crypto.randomUUID();
     const settingsValidation = validateAndNormalizeGenerationSettings(input && input.settings);
@@ -97,6 +132,8 @@ function createGenerateLessonService(env, options) {
       );
     }
 
+    await trackStage("validate_input");
+
     if (episodeMode === "scaffolding") {
       try {
         const episodeScaffoldingInput = resolveEpisodeScaffoldingInput(
@@ -104,11 +141,13 @@ function createGenerateLessonService(env, options) {
           podcastDrillEpisodeBuilder,
           progressiveGrammarDrillEpisodeBuilder
         );
+        await trackStage("composing_episode");
         const scaffoldingResultRaw = await episodeComposer(
           episodeScaffoldingInput,
           resolveEpisodeSynthesisOptions(options)
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+        await trackStage("episode_composed");
         return buildEpisodeScaffoldingSuccessPayload(scaffoldingResult, baseMeta);
       } catch (error) {
         return buildEpisodeScaffoldingFailurePayload(baseMeta, error);
@@ -117,6 +156,7 @@ function createGenerateLessonService(env, options) {
 
     if (episodeMode === "podcast_drill_real") {
       if (generationInput.canonicalEpisodeType === "progressive_grammar_drill") {
+        await trackStage("generating_script");
         const progressivePass1Result = await progressiveGrammarDrillPass1Generator.generatePass1({
           topic: requestedTopic,
           grammarTarget: normalizeOptionalText(generationInput.grammarTarget)
@@ -137,6 +177,7 @@ function createGenerateLessonService(env, options) {
           );
         }
 
+        await trackStage("script_generated");
         try {
           const episodeInput = resolveEpisodeScaffoldingInput(
             {
@@ -146,14 +187,17 @@ function createGenerateLessonService(env, options) {
             podcastDrillEpisodeBuilder,
             progressiveGrammarDrillEpisodeBuilder
           );
+          await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             episodeInput,
             resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+          await trackStage("episode_composed");
 
           if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
             try {
+              await trackStage("generating_audio");
               const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
                 env,
                 speechMode: env.SPEECH_MODE,
@@ -162,8 +206,10 @@ function createGenerateLessonService(env, options) {
                 ffprobePath: env.FFPROBE_PATH,
                 mp3Bitrate: env.MP3_BITRATE
               });
+              await trackStage("audio_generated");
 
               let artifactRecord;
+              await trackStage("saving_artifacts");
               try {
                 artifactRecord = await artifactStore.writeArtifacts({
                   requestId: baseMeta.requestId,
@@ -226,6 +272,7 @@ function createGenerateLessonService(env, options) {
         }
       }
 
+      await trackStage("generating_script");
       const pass1Result = await podcastDrillPass1Generator.generatePass1({
         topic: requestedTopic,
         grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
@@ -242,6 +289,7 @@ function createGenerateLessonService(env, options) {
         );
       }
 
+      await trackStage("script_generated");
       const pass2Result = podcastDrillPass2Assembler.assemblePass2Episode(pass1Result.pass1Result);
       if (!pass2Result.ok) {
         return buildEpisodePodcastDrillRealFailurePayload(
@@ -266,16 +314,19 @@ function createGenerateLessonService(env, options) {
         );
       }
 
+      await trackStage("composing_episode");
       try {
         const scaffoldingResultRaw = await episodeComposer(
           pass2Result.episode,
           resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+        await trackStage("episode_composed");
 
         // If audioGenerator is available, generate audio and artifacts
         if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
           try {
+            await trackStage("generating_audio");
             const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
               env,
               speechMode: env.SPEECH_MODE,
@@ -284,8 +335,10 @@ function createGenerateLessonService(env, options) {
               ffprobePath: env.FFPROBE_PATH,
               mp3Bitrate: env.MP3_BITRATE
             });
+            await trackStage("audio_generated");
 
             let artifactRecord;
+            await trackStage("saving_artifacts");
             try {
               artifactRecord = await artifactStore.writeArtifacts({
                 requestId: baseMeta.requestId,
