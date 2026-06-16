@@ -61,26 +61,26 @@
             visible: true,
             href: audioMeta.src,
             downloadName: audioMeta.downloadName || "lesson.mp3",
-            text: "Download MP3"
+            text: "⬇ MP3"
           }
         : {
             visible: false,
             href: "",
             downloadName: "",
-            text: "Download MP3"
+            text: "⬇ MP3"
           },
       script: hasScriptLink
         ? {
             visible: true,
             href: scriptMeta.src,
             downloadName: scriptMeta.downloadName || "lesson.txt",
-            text: "Download script"
+            text: "⬇ TXT"
           }
         : {
             visible: false,
             href: "",
             downloadName: "",
-            text: "Download script"
+            text: "⬇ TXT"
           }
     };
   }
@@ -105,6 +105,201 @@
   function buildScriptDataUrl(scriptText) {
     const text = String(scriptText || "");
     return "data:text/plain;charset=utf-8," + encodeURIComponent(text);
+  }
+
+  function summarizeArtifactSource(src, options) {
+    const cfg = options || {};
+    const trimmed = String(src || "").trim();
+    const sourceLabel = String(cfg.sourceLabel || "Artifact").trim() || "Artifact";
+    const maxLength = Number.isFinite(cfg.maxLength) && cfg.maxLength > 20 ? Math.floor(cfg.maxLength) : 120;
+    const byteLength = Number.isFinite(cfg.byteLength) ? cfg.byteLength : null;
+
+    if (!trimmed) {
+      return "";
+    }
+
+    const dataUrlMatch = /^data:([^;,]+)(;base64)?,/i.exec(trimmed);
+    if (dataUrlMatch) {
+      const mime = dataUrlMatch[1] || "application/octet-stream";
+      const encodingSuffix = dataUrlMatch[2] ? ", base64" : "";
+      const sizeSuffix = byteLength !== null ? `, ${byteLength} bytes` : "";
+      return `${sourceLabel} embedded in data URL (${mime}${encodingSuffix}${sizeSuffix})`;
+    }
+
+    if (/^blob:/i.test(trimmed)) {
+      const sizeSuffix = byteLength !== null ? `, ${byteLength} bytes` : "";
+      return `${sourceLabel} blob URL (${sizeSuffix ? sizeSuffix.slice(2) : "in-memory"})`;
+    }
+
+    if (trimmed.length <= maxLength) {
+      return trimmed;
+    }
+
+    return `${trimmed.slice(0, maxLength - 3)}...`;
+  }
+
+  function formatPauseSeconds(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value <= 0) {
+      return "";
+    }
+
+    return (value / 1000).toFixed(2).replace(/\.00$/, "") + "s";
+  }
+
+  function toFriendlyTranscriptRole(role) {
+    const normalized = String(role || "").trim();
+    if (!normalized) {
+      return "";
+    }
+
+    const roleMap = {
+      speaker_female_ja: "Female speaker",
+      speaker_male_ja: "Male speaker",
+      narrator_en: "Narrator",
+      narrator_ja: "Narrator"
+    };
+
+    if (Object.prototype.hasOwnProperty.call(roleMap, normalized)) {
+      return roleMap[normalized];
+    }
+
+    return normalized
+      .split("_")
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+
+  function buildTranscriptRoleBadge(line) {
+    const rawRole = String(line && line.role || "").trim();
+    const role = toFriendlyTranscriptRole(rawRole);
+    if (role) {
+      const iconMap = {
+        speaker_female_ja: "F",
+        speaker_male_ja: "M",
+        narrator_en: "EN",
+        narrator_ja: "日"
+      };
+
+      return {
+        icon: iconMap[rawRole] || "◉",
+        label: role,
+        roleClass: rawRole || "unknown"
+      };
+    }
+
+    return {
+      icon: "◉",
+      label: "Speaker",
+      roleClass: "unknown"
+    };
+  }
+
+  function buildTranscriptRepeatBadge(line) {
+    const interaction = String(line && line.interaction || "").trim();
+    const repeatCount = Number(line && line.repeatCount);
+
+    if (interaction === "repeat" && Number.isFinite(repeatCount) && repeatCount > 1) {
+      return {
+        count: Math.floor(repeatCount),
+        visible: true
+      };
+    }
+
+    return {
+      count: 0,
+      visible: false
+    };
+  }
+
+  function buildRepeatProgressBySource(syncInstances, currentMs) {
+    const progress = new Map();
+    if (!Array.isArray(syncInstances) || !Number.isFinite(currentMs)) {
+      return progress;
+    }
+
+    for (const instance of syncInstances) {
+      const sourceId = String(
+        (instance && (instance.sourceSegmentId || instance.sourceStepId)) || ""
+      ).trim();
+      if (!sourceId) {
+        continue;
+      }
+
+      const startMs = Number(instance && instance.startMs);
+      const speechEndMs = Number(instance && instance.speechEndMs);
+      const endMs = Number(instance && instance.endMs);
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+        continue;
+      }
+
+      if (!progress.has(sourceId)) {
+        progress.set(sourceId, {
+          total: 0,
+          completed: 0,
+          activeIndex: -1,
+          activeInPause: false
+        });
+      }
+
+      const sourceProgress = progress.get(sourceId);
+      const occurrenceIndex = sourceProgress.total;
+      sourceProgress.total += 1;
+
+      if (currentMs >= endMs) {
+        sourceProgress.completed += 1;
+        continue;
+      }
+
+      if (sourceProgress.activeIndex < 0 && currentMs >= startMs && currentMs < endMs) {
+        sourceProgress.activeIndex = occurrenceIndex;
+        sourceProgress.activeInPause = Number.isFinite(speechEndMs) && currentMs >= speechEndMs;
+      }
+    }
+
+    return progress;
+  }
+
+  function buildTranscriptDebugEntries(line) {
+    const entries = [];
+    const role = String(line && line.role || "").trim();
+    const friendlyRole = toFriendlyTranscriptRole(role);
+    const interaction = String(line && line.interaction || "").trim();
+    const repeatCount = Number(line && line.repeatCount);
+    const requestedPauseAfterMs = Number(line && line.requestedPauseAfterMs);
+    const actualPauseAfterMs = Number(line && line.actualPauseAfterMs);
+    const pauseAfterMs = Number(line && line.pauseAfterMs);
+
+    if (role) {
+      entries.push("Role: " + role + (friendlyRole ? " (" + friendlyRole + ")" : ""));
+    }
+    if (interaction) {
+      entries.push("Interaction: " + interaction);
+    }
+    if (Number.isFinite(repeatCount) && repeatCount > 1) {
+      entries.push("Repeat count: x" + repeatCount);
+    }
+
+    const pauseEntries = [];
+    if (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0) {
+      pauseEntries.push("requested " + requestedPauseAfterMs + "ms");
+    }
+    if (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0) {
+      pauseEntries.push("actual " + actualPauseAfterMs + "ms");
+    }
+    if (!pauseEntries.length && Number.isFinite(pauseAfterMs) && pauseAfterMs > 0) {
+      pauseEntries.push("pause " + pauseAfterMs + "ms");
+    }
+    if (pauseEntries.length > 0) {
+      entries.push("Pause: " + pauseEntries.join(", "));
+    }
+
+    if (line && line.metaLabel) {
+      entries.push("Raw: " + line.metaLabel);
+    }
+
+    return entries;
   }
 
   function normalizeLibraryLessonResponse(payload) {
@@ -248,6 +443,11 @@
     resolveDownloadState,
     buildBase64AudioDataUrl,
     buildScriptDataUrl,
+    summarizeArtifactSource,
+    buildTranscriptRoleBadge,
+    buildTranscriptRepeatBadge,
+    buildTranscriptDebugEntries,
+    buildRepeatProgressBySource,
     normalizeLibraryLessonResponse
   };
 
@@ -278,10 +478,12 @@
     libraryLessons: [],
     currentLoadedLibraryLessonId: null,
     isGenerating: false,
-    autoScrollEnabled: true,
+    autoScrollEnabled: false,
     manualScrollSuspendedByUser: false,
     isProgrammaticScroll: false,
-    manualScrollIntent: false
+    manualScrollIntent: false,
+    activeSegmentInPause: false,
+    requestAutoPlay: false
   };
 
   const progressStages = [
@@ -305,7 +507,6 @@
     progressText: document.getElementById("progressText"),
     lessonView: document.getElementById("lessonView"),
     lessonTitle: document.getElementById("lessonTitle"),
-    lessonTopic: document.getElementById("lessonTopic"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
     repairStatus: document.getElementById("repairStatus"),
     audioNotice: document.getElementById("audioNotice"),
@@ -317,7 +518,7 @@
     totalTime: document.getElementById("totalTime"),
     jumpBackBtn: document.getElementById("jumpBackBtn"),
     jumpForwardBtn: document.getElementById("jumpForwardBtn"),
-    speedSelect: document.getElementById("speedSelect"),
+    speedBtn: document.getElementById("speedBtn"),
     transcriptList: document.getElementById("transcriptList"),
     transcriptPanel: document.getElementById("transcriptPanel"),
     autoScrollStatus: document.getElementById("autoScrollStatus"),
@@ -331,11 +532,78 @@
   };
 
   const REVIEW_PLACEHOLDER = "—";
+  const PLAYBACK_SPEEDS = [0.8, 1, 1.2, 1.5];
+
+  function formatPlaybackRate(rate) {
+    return Number(rate).toFixed(1) + "x";
+  }
+
+  function setPlaybackRate(rate) {
+    const numeric = Number(rate);
+    const safeRate = PLAYBACK_SPEEDS.includes(numeric) ? numeric : 1;
+    dom.audio.playbackRate = safeRate;
+    if (dom.speedBtn) {
+      const text = formatPlaybackRate(safeRate);
+      dom.speedBtn.textContent = text;
+      dom.speedBtn.title = "Playback speed: " + text + " (click to change)";
+      dom.speedBtn.setAttribute("aria-label", "Playback speed " + text + ". Click to change");
+    }
+  }
+
+  function cyclePlaybackRate() {
+    const current = Number(dom.audio.playbackRate || 1);
+    const index = PLAYBACK_SPEEDS.indexOf(current);
+    const nextRate = index >= 0 ? PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length] : 1;
+    setPlaybackRate(nextRate);
+  }
+
+  function getConsolidatedLessonHeading(lesson) {
+    const title = lesson && typeof lesson.title === "string" ? lesson.title.trim() : "";
+    const topic = lesson && typeof lesson.topic === "string" ? lesson.topic.trim() : "";
+
+    if (!title && !topic) {
+      return "Episode";
+    }
+    if (!title) {
+      return topic;
+    }
+    if (!topic) {
+      return title;
+    }
+    if (title.toLowerCase().includes(topic.toLowerCase())) {
+      return title;
+    }
+    return title + " - " + topic;
+  }
+
+  async function tryAutoPlayAfterLoad() {
+    if (!state.requestAutoPlay) {
+      return;
+    }
+
+    state.requestAutoPlay = false;
+    if (!hasLoadedAudio()) {
+      return;
+    }
+
+    try {
+      await dom.audio.play();
+    } catch (_error) {
+      // Autoplay can be blocked by browser policy; manual Play remains available.
+    }
+  }
 
   async function initialize() {
     bindEvents();
+    setPlaybackRate(1);
     await applyMode();
     await refreshLibraryLessons();
+    if (Array.isArray(state.libraryLessons) && state.libraryLessons.length > 0) {
+      const newestLessonId = String(state.libraryLessons[0] && state.libraryLessons[0].lessonId || "").trim();
+      if (newestLessonId) {
+        await loadLibraryLesson(newestLessonId, { autoplay: false });
+      }
+    }
   }
 
   function bindEvents() {
@@ -375,9 +643,11 @@
       syncNow();
     });
 
-    dom.speedSelect.addEventListener("change", function () {
-      dom.audio.playbackRate = Number(dom.speedSelect.value);
-    });
+    if (dom.speedBtn) {
+      dom.speedBtn.addEventListener("click", function () {
+        cyclePlaybackRate();
+      });
+    }
 
     dom.seekBar.addEventListener("input", function () {
       if (!Number.isFinite(dom.audio.duration) || dom.audio.duration <= 0) {
@@ -393,13 +663,19 @@
     dom.audio.addEventListener("seeked", syncNow);
 
     dom.audio.addEventListener("play", function () {
-      dom.playPauseBtn.textContent = "Pause";
+      dom.playPauseBtn.textContent = "⏸";
       dom.playPauseBtn.setAttribute("aria-label", "Pause audio");
+      dom.playPauseBtn.title = "Pause";
+      dom.playPauseBtn.classList.remove("is-paused");
+      dom.playPauseBtn.classList.add("is-playing");
     });
 
     dom.audio.addEventListener("pause", function () {
-      dom.playPauseBtn.textContent = "Play";
+      dom.playPauseBtn.textContent = "▶";
       dom.playPauseBtn.setAttribute("aria-label", "Play audio");
+      dom.playPauseBtn.title = "Play";
+      dom.playPauseBtn.classList.remove("is-playing");
+      dom.playPauseBtn.classList.add("is-paused");
     });
 
     dom.audio.addEventListener("loadedmetadata", function () {
@@ -407,6 +683,7 @@
       dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
       updateTranscriptButtonInteractivity();
       syncNow();
+      void tryAutoPlayAfterLoad();
     });
 
     dom.audio.addEventListener("error", function () {
@@ -425,39 +702,6 @@
       }
     });
 
-    const markManualScrollIntent = function () {
-      state.manualScrollIntent = true;
-    };
-
-    dom.transcriptPanel.addEventListener("wheel", markManualScrollIntent, { passive: true });
-    dom.transcriptPanel.addEventListener("touchstart", markManualScrollIntent, { passive: true });
-    dom.transcriptPanel.addEventListener("pointerdown", markManualScrollIntent, { passive: true });
-    dom.transcriptPanel.addEventListener("keydown", function (event) {
-      const keys = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", "Space"];
-      if (keys.includes(event.code)) {
-        markManualScrollIntent();
-      }
-    });
-
-    dom.transcriptPanel.addEventListener("scroll", function () {
-      // Show pause message for any non-programmatic scroll (user manual scrolling)
-      if (state.isProgrammaticScroll) {
-        return;
-      }
-
-      state.manualScrollIntent = false;
-      state.manualScrollSuspendedByUser = true;
-      dom.autoScrollStatus.hidden = false;
-      dom.returnToCurrentBtn.hidden = false;
-    }, { passive: true });
-
-    dom.returnToCurrentBtn.addEventListener("click", function () {
-      state.manualScrollSuspendedByUser = false;
-      dom.autoScrollStatus.hidden = true;
-      dom.returnToCurrentBtn.hidden = true;
-      scrollToActiveSegment();
-    });
-
     document.addEventListener("keydown", onGlobalKeyDown);
   }
 
@@ -468,8 +712,10 @@
     dom.repairStatus.hidden = true;
 
     setGenerationControlsEnabled(true);
-    dom.sampleModeNote.textContent =
-      "Playback-ready episode mode: requests use same-origin POST /api/generate-lesson for real podcast-drill generation.";
+    if (dom.sampleModeNote) {
+      dom.sampleModeNote.textContent =
+        "Generate or load an episode to start shadowing.";
+    }
     dom.topicHelp.textContent =
       "Enter a Japanese, English, or Russian topic to generate a structured podcast-drill transcript.";
 
@@ -607,11 +853,13 @@
     }
   }
 
-  async function loadLibraryLesson(lessonId) {
+  async function loadLibraryLesson(lessonId, options) {
     const normalizedId = String(lessonId || "").trim();
     if (!normalizedId) {
       return;
     }
+
+    const shouldAutoplay = !(options && typeof options === "object" && options.autoplay === false);
 
     setLibraryStatus("Loading episode...");
     clearErrors();
@@ -662,12 +910,10 @@
       state.transcriptSections = transcriptModel.sections;
       state.transcriptTrailingLines = transcriptModel.trailingLines;
 
-      dom.lessonTitle.textContent = state.lesson.title;
-      dom.lessonTopic.textContent = state.lesson.topic;
+      dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
       state.enteredTopic = (normalizedResponse.validationMeta && normalizedResponse.validationMeta.requestedTopic)
         ? normalizedResponse.validationMeta.requestedTopic
         : state.lesson.topic;
-      dom.enteredTopicLabel.textContent = state.enteredTopic || "(loaded from library)";
       dom.lessonView.hidden = false;
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
@@ -702,6 +948,7 @@
       dom.audioNotice.hidden = true;
 
       state.audioReady = false;
+      state.requestAutoPlay = shouldAutoplay;
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
@@ -837,7 +1084,6 @@
     appendReviewRow("Canonical format", review.format);
     appendReviewRow("Canonical episode type", review.episode_type);
     appendReviewRow("Generation mode", review.generationMode);
-    appendReviewRow("Speech mode", review.speechMode);
     appendReviewRow("Speech provider", review.speechProvider);
     appendReviewRow("Requested topic", review.requestedTopic);
     appendReviewRow("Settings used", buildSettingsSummary(review.settings));
@@ -874,9 +1120,21 @@
     appendReviewRow("MP3/audio duration", review.audioDurationMs, { unit: "ms" });
     appendReviewRow("Sync duration", review.syncDurationMs, { unit: "ms" });
     appendReviewRow("Audio/sync duration delta", review.audioSyncDurationDeltaMs, { unit: "ms" });
-    appendReviewRow("MP3 URL", review.artifacts && review.artifacts.audioSrc);
+    appendReviewRow(
+      "MP3 source",
+      summarizeArtifactSource(review.artifacts && review.artifacts.audioSrc, {
+        sourceLabel: "MP3",
+        byteLength: review.artifacts && review.artifacts.audioByteLength
+      })
+    );
     appendReviewRow("MP3 byte length", review.artifacts && review.artifacts.audioByteLength);
-    appendReviewRow("Script URL", review.artifacts && review.artifacts.scriptSrc);
+    appendReviewRow(
+      "Script source",
+      summarizeArtifactSource(review.artifacts && review.artifacts.scriptSrc, {
+        sourceLabel: "Script",
+        byteLength: review.artifacts && review.artifacts.scriptByteLength
+      })
+    );
     appendReviewRow("Script byte length", review.artifacts && review.artifacts.scriptByteLength);
 
     dom.developerReviewPanel.hidden = false;
@@ -933,6 +1191,40 @@
     return [];
   }
 
+  function findCurrentPlaybackInstanceIncludingPause(syncInstances, currentMs) {
+    if (!Array.isArray(syncInstances) || syncInstances.length === 0 || !Number.isFinite(currentMs)) {
+      return null;
+    }
+
+    let left = 0;
+    let right = syncInstances.length - 1;
+
+    while (left <= right) {
+      const mid = Math.floor((left + right) / 2);
+      const instance = syncInstances[mid] || {};
+      const startMs = Number(instance.startMs);
+      const endMs = Number(instance.endMs);
+
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+        return null;
+      }
+
+      if (currentMs < startMs) {
+        right = mid - 1;
+      } else if (currentMs >= endMs) {
+        left = mid + 1;
+      } else {
+        const sourceSegmentId = String((instance.sourceSegmentId || instance.sourceStepId) || "").trim();
+        return {
+          ...instance,
+          sourceSegmentId: sourceSegmentId || null
+        };
+      }
+    }
+
+    return null;
+  }
+
   function resetLoadedLessonState() {
     dom.audio.pause();
     dom.audio.removeAttribute("src");
@@ -953,13 +1245,19 @@
     state.manualScrollSuspendedByUser = false;
     state.isProgrammaticScroll = false;
     state.manualScrollIntent = false;
+    state.activeSegmentInPause = false;
+    state.requestAutoPlay = false;
 
     dom.currentTime.textContent = "0:00";
     dom.totalTime.textContent = "0:00";
     dom.seekBar.value = "0";
     dom.transcriptList.innerHTML = "";
-    dom.autoScrollStatus.hidden = true;
-    dom.returnToCurrentBtn.hidden = true;
+    if (dom.autoScrollStatus) {
+      dom.autoScrollStatus.hidden = true;
+    }
+    if (dom.returnToCurrentBtn) {
+      dom.returnToCurrentBtn.hidden = true;
+    }
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
     hideDeveloperReviewPanel();
@@ -970,6 +1268,8 @@
 
     dom.audioDownload.hidden = !view.audio.visible;
     dom.audioDownload.textContent = view.audio.text;
+    dom.audioDownload.setAttribute("aria-label", "Download MP3");
+    dom.audioDownload.title = "Download MP3";
     if (view.audio.visible) {
       dom.audioDownload.href = view.audio.href;
       dom.audioDownload.download = view.audio.downloadName;
@@ -980,6 +1280,8 @@
 
     dom.scriptDownload.hidden = !view.script.visible;
     dom.scriptDownload.textContent = view.script.text;
+    dom.scriptDownload.setAttribute("aria-label", "Download script");
+    dom.scriptDownload.title = "Download script";
     if (view.script.visible) {
       dom.scriptDownload.href = view.script.href;
       dom.scriptDownload.download = view.script.downloadName;
@@ -1004,15 +1306,73 @@
       button.type = "button";
       button.className = "segment-button";
       button.dataset.segmentId = line.sourceSegmentId;
-      const labelParts = [line.text];
-      if (line.metaLabel) {
-        labelParts.push("[" + line.metaLabel + "]");
-      }
-      const label = labelParts.join(" ");
-      button.textContent = line.repeatMarker ? label + " (" + line.repeatMarker + ")" : label;
-      button.setAttribute("aria-label", "Segment: " + label);
+      button.dataset.interaction = String(line.interaction || "").trim();
+      const label = line.text || "";
+      const roleBadge = buildTranscriptRoleBadge(line);
+      const repeatBadge = buildTranscriptRepeatBadge(line);
 
-      button.addEventListener("click", function () {
+      const leftRail = document.createElement("span");
+      leftRail.className = "segment-left-rail";
+
+      const icon = document.createElement("span");
+      icon.className = "segment-role-icon segment-role-" + roleBadge.roleClass;
+      icon.textContent = roleBadge.icon;
+      icon.setAttribute("aria-hidden", "true");
+      leftRail.appendChild(icon);
+
+      const ariaLabelParts = ["Segment: ", label || ""];
+      if (roleBadge.label) {
+        ariaLabelParts.push(". ", roleBadge.label);
+      }
+      if (repeatBadge.visible) {
+        ariaLabelParts.push(". Repeats: ", String(repeatBadge.count));
+      }
+      const debugEntries = buildTranscriptDebugEntries(line);
+      if (debugEntries.length > 0) {
+        const debugId = "segment-debug-" + String(line.sourceSegmentId || "segment").replace(/[^a-zA-Z0-9_-]/g, "-");
+        const debugText = debugEntries.join(" • ");
+
+        const debugDescription = document.createElement("span");
+        debugDescription.className = "sr-only";
+        debugDescription.id = debugId;
+        debugDescription.textContent = debugText;
+        button.appendChild(debugDescription);
+        button.setAttribute("aria-describedby", debugId);
+        icon.dataset.debug = debugText;
+        icon.title = debugText;
+      }
+
+      const textWrap = document.createElement("span");
+      textWrap.className = "segment-text-wrap";
+
+      const textSpan = document.createElement("span");
+      textSpan.className = "segment-text";
+      textSpan.textContent = label;
+      textWrap.appendChild(textSpan);
+
+      if (repeatBadge.visible) {
+        const repeatWrap = document.createElement("span");
+        repeatWrap.className = "segment-repeat-dots";
+        repeatWrap.dataset.segmentId = line.sourceSegmentId;
+        repeatWrap.dataset.repeatCount = String(repeatBadge.count);
+        repeatWrap.setAttribute("aria-hidden", "true");
+
+        for (let dotIndex = 0; dotIndex < repeatBadge.count; dotIndex += 1) {
+          const dot = document.createElement("span");
+          dot.className = "segment-repeat-dot is-pending";
+          dot.dataset.repeatIndex = String(dotIndex);
+          repeatWrap.appendChild(dot);
+        }
+
+        textWrap.appendChild(repeatWrap);
+      }
+
+      leftRail.appendChild(textWrap);
+      button.appendChild(leftRail);
+
+      button.setAttribute("aria-label", ariaLabelParts.join(""));
+
+      button.addEventListener("click", async function () {
         if (!hasLoadedAudio()) {
           return;
         }
@@ -1022,16 +1382,27 @@
           return;
         }
 
-        dom.audio.currentTime = targetInstance.startMs / 1000;
+        // Seek slightly inside the target segment to avoid boundary rounding selecting the previous row.
+        const targetMs = Math.max(0, Number(targetInstance.startMs) + 1);
+        dom.audio.currentTime = targetMs / 1000;
+        state.activeSegmentId = line.sourceSegmentId;
+        state.activeSegmentInPause = false;
+        updateTranscriptHighlight();
         syncNow();
+
+        if (dom.audio.paused) {
+          try {
+            await dom.audio.play();
+          } catch (_error) {
+            // Playback can be blocked by browser policy; user can press Play manually.
+          }
+        }
       });
 
       item.appendChild(button);
+
       list.appendChild(item);
     };
-
-    // Track global item number for continuing numbering across sections
-    let itemNumber = 1;
 
     for (const section of state.transcriptSections) {
       // Render section heading
@@ -1040,28 +1411,21 @@
       heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
       dom.transcriptList.appendChild(heading);
 
-      // Create per-section list with continuing start value
-      const list = document.createElement("ol");
+      // Create per-section list without line numbering
+      const list = document.createElement("ul");
       list.className = "transcript-list";
-      if (itemNumber > 1) {
-        list.setAttribute("start", itemNumber);
-      }
 
       for (const line of section.transcriptLines || []) {
         appendSegmentItem(list, line);
-        itemNumber++;
       }
 
       dom.transcriptList.appendChild(list);
     }
 
-    // Render trailing lines (if any) in their own list with continuing numbering
+    // Render trailing lines (if any) in their own list without numbering
     if (state.transcriptTrailingLines.length > 0) {
-      const trailingList = document.createElement("ol");
+      const trailingList = document.createElement("ul");
       trailingList.className = "transcript-list";
-      if (itemNumber > 1) {
-        trailingList.setAttribute("start", itemNumber);
-      }
 
       for (const line of state.transcriptTrailingLines) {
         appendSegmentItem(trailingList, line);
@@ -1135,9 +1499,6 @@
     const details = [];
     if (validationMeta && validationMeta.repairApplied) {
       details.push("Repair was applied once before finalizing this episode.");
-    }
-    if (diagnostics && diagnostics.speechMode) {
-      details.push("Speech mode: " + diagnostics.speechMode + ".");
     }
 
     if (details.length === 0) {
@@ -1244,9 +1605,7 @@
       state.transcriptSections = transcriptModel.sections;
       state.transcriptTrailingLines = transcriptModel.trailingLines;
 
-      dom.lessonTitle.textContent = state.lesson.title;
-      dom.lessonTopic.textContent = state.lesson.topic;
-      dom.enteredTopicLabel.textContent = state.enteredTopic || "(no topic entered)";
+      dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
       dom.lessonView.hidden = false;
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
@@ -1286,6 +1645,7 @@
       dom.audioNotice.hidden = true;
 
       state.audioReady = false;
+      state.requestAutoPlay = true;
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
@@ -1320,11 +1680,17 @@
     }
 
     const currentMs = dom.audio.currentTime * 1000;
-    const activeInstance = ShadowingSync.findActivePlaybackInstance(state.syncInstances, currentMs);
+    const activeInstance = findCurrentPlaybackInstanceIncludingPause(state.syncInstances, currentMs);
     const activeId = activeInstance ? activeInstance.sourceSegmentId : null;
+    const activeInPause = Boolean(
+      activeInstance
+      && Number.isFinite(activeInstance.speechEndMs)
+      && currentMs >= Number(activeInstance.speechEndMs)
+    );
 
-    if (activeId !== state.activeSegmentId) {
+    if (activeId !== state.activeSegmentId || activeInPause !== state.activeSegmentInPause) {
       state.activeSegmentId = activeId;
+      state.activeSegmentInPause = activeInPause;
       updateTranscriptHighlight();
 
       if (state.autoScrollEnabled && !state.manualScrollSuspendedByUser) {
@@ -1337,12 +1703,40 @@
     const buttons = dom.transcriptList.querySelectorAll(".segment-button");
     buttons.forEach(function (button) {
       const isActive = button.dataset.segmentId === state.activeSegmentId;
+      const isCallToAction = isActive
+        && state.activeSegmentInPause
+        && button.dataset.interaction === "repeat";
       button.classList.toggle("active", isActive);
+      button.classList.toggle("active-call", isCallToAction);
       if (isActive) {
         button.setAttribute("aria-current", "true");
       } else {
         button.removeAttribute("aria-current");
       }
+    });
+
+    const currentMs = Number(dom.audio && dom.audio.currentTime) * 1000;
+    const repeatProgressBySource = buildRepeatProgressBySource(state.syncInstances, currentMs);
+    const repeatGroups = dom.transcriptList.querySelectorAll(".segment-repeat-dots");
+    repeatGroups.forEach(function (group) {
+      const segmentId = String(group.dataset.segmentId || "").trim();
+      const repeatCount = Number(group.dataset.repeatCount || 0);
+      const sourceProgress = repeatProgressBySource.get(segmentId) || null;
+      const activeIndex = sourceProgress ? sourceProgress.activeIndex : -1;
+      const activeInPause = sourceProgress ? sourceProgress.activeInPause : false;
+      const completed = sourceProgress ? Math.min(sourceProgress.completed, repeatCount) : 0;
+
+      const dots = group.querySelectorAll(".segment-repeat-dot");
+      dots.forEach(function (dot) {
+        const dotIndex = Number(dot.dataset.repeatIndex || -1);
+        const isActiveDot = dotIndex === activeIndex;
+        const isDoneDot = dotIndex >= 0 && dotIndex < completed;
+
+        dot.classList.toggle("is-active", isActiveDot && !activeInPause);
+        dot.classList.toggle("is-active-pause", isActiveDot && activeInPause);
+        dot.classList.toggle("is-done", !isActiveDot && isDoneDot);
+        dot.classList.toggle("is-pending", !isActiveDot && !isDoneDot);
+      });
     });
   }
 

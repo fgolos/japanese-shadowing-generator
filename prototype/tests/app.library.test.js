@@ -4,6 +4,11 @@ const assert = require("node:assert/strict");
 const {
   buildBase64AudioDataUrl,
   buildScriptDataUrl,
+  summarizeArtifactSource,
+  buildTranscriptRoleBadge,
+  buildTranscriptRepeatBadge,
+  buildTranscriptDebugEntries,
+  buildRepeatProgressBySource,
   resolveResponseKind,
   normalizeLibraryLessonResponse
 } = require("../scripts/app.js");
@@ -18,6 +23,104 @@ test("buildScriptDataUrl returns UTF-8 text data URL", () => {
   const url = buildScriptDataUrl("こんにちは");
   assert.ok(url.startsWith("data:text/plain;charset=utf-8,"));
   assert.ok(url.includes("%E3%81%93%E3%82%93"));
+});
+
+test("summarizeArtifactSource describes embedded media without dumping full data URLs", () => {
+  assert.equal(
+    summarizeArtifactSource("data:audio/mpeg;base64,AQID", {
+      sourceLabel: "MP3",
+      byteLength: 3
+    }),
+    "MP3 embedded in data URL (audio/mpeg, base64, 3 bytes)"
+  );
+
+  assert.equal(
+    summarizeArtifactSource("/artifacts/request-1/lesson.mp3", {
+      sourceLabel: "MP3"
+    }),
+    "/artifacts/request-1/lesson.mp3"
+  );
+});
+
+test("buildTranscriptRoleBadge and debug entries split compact UI from drill-down metadata", () => {
+  const roleBadge = buildTranscriptRoleBadge({
+    role: "speaker_female_ja",
+    interaction: "repeat",
+    repeatCount: 2,
+    pauseAfterMs: 5980
+  });
+
+  const repeatBadge = buildTranscriptRepeatBadge({
+    role: "speaker_female_ja",
+    interaction: "repeat",
+    repeatCount: 2,
+    pauseAfterMs: 5980
+  });
+
+  const debugEntries = buildTranscriptDebugEntries({
+    role: "speaker_female_ja",
+    interaction: "repeat",
+    repeatCount: 2,
+    pauseAfterMs: 5980,
+    metaLabel: "role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
+  });
+
+  assert.deepEqual(roleBadge, {
+    icon: "F",
+    label: "Female speaker",
+    roleClass: "speaker_female_ja"
+  });
+  assert.deepEqual(repeatBadge, {
+    count: 2,
+    visible: true
+  });
+  assert.deepEqual(debugEntries, [
+    "Role: speaker_female_ja (Female speaker)",
+    "Interaction: repeat",
+    "Repeat count: x2",
+    "Pause: pause 5980ms",
+    "Raw: role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
+  ]);
+});
+
+test("buildRepeatProgressBySource tracks pending, active, and done repetition states", () => {
+  const syncInstances = [
+    { sourceSegmentId: "seg-a", startMs: 0, speechEndMs: 800, endMs: 1100 },
+    { sourceSegmentId: "seg-a", startMs: 1200, speechEndMs: 2000, endMs: 2300 },
+    { sourceSegmentId: "seg-a", startMs: 2400, speechEndMs: 3200, endMs: 3500 }
+  ];
+
+  const duringSecond = buildRepeatProgressBySource(syncInstances, 1500).get("seg-a");
+  assert.deepEqual(duringSecond, {
+    total: 3,
+    completed: 1,
+    activeIndex: 1,
+    activeInPause: false
+  });
+
+  const duringSecondPause = buildRepeatProgressBySource(syncInstances, 2100).get("seg-a");
+  assert.deepEqual(duringSecondPause, {
+    total: 3,
+    completed: 1,
+    activeIndex: 1,
+    activeInPause: true
+  });
+
+  const afterAll = buildRepeatProgressBySource(syncInstances, 3400).get("seg-a");
+  assert.deepEqual(afterAll, {
+    total: 3,
+    completed: 2,
+    activeIndex: 2,
+    activeInPause: true
+  });
+
+  const fullyDone = buildRepeatProgressBySource(syncInstances, 3600).get("seg-a");
+  assert.deepEqual(fullyDone, {
+    total: 3,
+    completed: 3,
+    activeIndex: -1,
+    activeInPause: false
+  });
 });
 
 test("resolveResponseKind defaults to canonical episode preview and preserves explicit kinds", () => {

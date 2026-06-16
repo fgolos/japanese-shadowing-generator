@@ -37,8 +37,17 @@ test("podcast drill real transcript generation is the default visible option", (
   assert.ok(html.includes("value=\"podcast_drill_real\" selected"));
   assert.ok(html.includes("Podcast drill transcript generation (real)"));
   assert.ok(html.includes("Saved episodes"));
-  assert.ok(html.includes("Episode topic:"));
+  assert.ok(html.includes("id=\"lessonTitle\""));
+  assert.equal(html.includes("id=\"lessonTopicLine\""), false);
+  assert.equal(html.includes("Episode topic:"), false);
   assert.ok(html.includes("Generating and checking your episode..."));
+});
+
+test("playback controls use compact speed button", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"speedBtn\""));
+  assert.equal(html.includes("id=\"speedSelect\""), false);
 });
 
 test("progressive grammar drill option is visible", () => {

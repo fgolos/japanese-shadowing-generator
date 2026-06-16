@@ -29,13 +29,19 @@ body {
 }
 
 .page {
-  max-width: 980px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 1rem;
+  padding: 0.45rem 1rem 1rem;
 }
 
 .page-header {
-  margin-bottom: 1rem;
+  margin-bottom: 0.45rem;
+}
+
+.page-header h1 {
+  margin: 0;
+  line-height: 1.1;
+  font-size: 1.55rem;
 }
 
 .subtitle {
@@ -57,6 +63,59 @@ body {
   border-radius: 12px;
   padding: 1rem;
   margin-bottom: 1rem;
+}
+
+#lessonView {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 0.85rem 0.85rem;
+}
+
+@media (min-width: 1080px) {
+  .page {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(320px, 390px);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  .page-header,
+  #errorPanel,
+  #progressPanel {
+    grid-column: 1 / -1;
+  }
+
+  #lessonView {
+    grid-column: 1;
+    grid-row: 2;
+    margin-bottom: 0;
+  }
+
+  #rightRail {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  #generatePanel {
+    margin-bottom: 0;
+    position: sticky;
+    top: 0.75rem;
+    z-index: 2;
+  }
+
+  #libraryPanel {
+    margin-bottom: 0;
+    max-height: calc(100vh - 12rem);
+    overflow: auto;
+  }
+
+  .transcript-panel {
+    max-height: 58vh;
+  }
 }
 
 .error {
@@ -158,7 +217,18 @@ body {
 }
 
 .lesson-header p {
-  margin: 0.3rem 0;
+  margin: 0.08rem 0;
+}
+
+.lesson-header h2 {
+  margin: 0;
+  line-height: 1.12;
+  font-size: 1.22rem;
+}
+
+.lesson-header {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .library-header-row {
@@ -203,25 +273,73 @@ body {
   gap: 0.5rem;
 }
 
-.controls-row,
-.seek-row,
-.download-row {
+.controls-row {
   display: flex;
   gap: 0.6rem;
   align-items: center;
-  margin-top: 0.8rem;
+  margin-top: 0.5rem;
+  flex-wrap: nowrap;
 }
 
-.inline-label {
+.controls-row .button {
+  white-space: nowrap;
+}
+
+.play-pause-btn {
+  min-width: 2.6rem;
+  min-height: 2.2rem;
+  font-size: 1.34rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.play-pause-btn.is-paused {
+  color: #0b6bcb;
+  border-color: rgba(11, 107, 203, 0.38);
+  background: #f4f9ff;
+}
+
+.play-pause-btn.is-playing {
+  color: #0e7a3f;
+  border-color: rgba(14, 122, 63, 0.42);
+  background: #ecf9f0;
+}
+
+.download-btn {
+  color: #0b4f9a;
+  border-color: #b4d2f5;
+  background: #edf5ff;
+  font-weight: 600;
+}
+
+.download-btn:hover,
+.download-btn:focus-visible {
+  background: #deedff;
+  border-color: #7cb0e6;
+}
+
+.speed-btn {
   margin-left: auto;
+  min-width: 4.4rem;
+  color: #5b2c86;
+  border-color: #d8c3ef;
+  background: #f8f0ff;
+  font-weight: 700;
 }
 
-.seek-row input[type="range"] {
+.speed-btn:hover,
+.speed-btn:focus-visible {
+  background: #f2e3ff;
+  border-color: #c9a8ea;
+}
+
+.controls-row input[type="range"] {
   flex: 1;
+  min-width: 180px;
 }
 
 .transcript-header {
-  margin-top: 1rem;
+  margin-top: 0.35rem;
 }
 
 .status {
@@ -230,13 +348,13 @@ body {
 }
 
 .transcript-panel {
-  margin-top: 0.75rem;
-  max-height: 310px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0.5rem;
-  background: #fcfdff;
+  margin-top: 0.3rem;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .transcript-wrapper {
@@ -245,7 +363,7 @@ body {
 }
 
 .developer-review {
-  margin-top: 0.95rem;
+  margin-top: 0.35rem;
   border: 1px dashed var(--border);
   border-radius: 10px;
   padding: 0.55rem 0.65rem;
@@ -277,52 +395,214 @@ body {
 }
 
 .transcript-list {
-  list-style: decimal;
-  padding-left: 1.4rem;
+  list-style: none;
+  padding-left: 0;
   margin: 0;
 }
 
 .section-heading {
-  margin: 0.7rem 0 0.35rem;
-  font-size: 0.92rem;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 0.34rem;
+  margin: 0.28rem 0 0.14rem;
+  font-size: 0.67rem;
+  color: #728091;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+
+.section-heading::before {
+  content: "";
+  flex: 0 0 1.1rem;
+  height: 1px;
+  border-radius: 999px;
+  background: rgba(11, 107, 203, 0.2);
 }
 
 .segment-item {
-  margin: 0.2rem 0;
+  margin: 0;
 }
 
 .segment-button {
   width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.62rem;
   text-align: left;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: 0;
+  padding: 0.2rem 0;
   background: transparent;
   color: var(--text);
   cursor: pointer;
 }
 
+.segment-left-rail {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1.8rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.48rem;
+}
+
+.segment-text-wrap {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.segment-text {
+  min-width: 0;
+  font-size: 1.2rem;
+  line-height: 1.42;
+}
+
+.segment-role-icon {
+  display: inline-grid;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 999px;
+  color: #4b5563;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.segment-role-icon[data-debug]:hover::after,
+.segment-button:focus-visible .segment-role-icon[data-debug]::after {
+  content: attr(data-debug);
+  position: absolute;
+  left: calc(100% + 0.45rem);
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: min(28rem, 70vw);
+  padding: 0.35rem 0.45rem;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: normal;
+  z-index: 3;
+}
+
+.segment-role-speaker_female_ja {
+  background: #fff0f5;
+  box-shadow: 0 0 0 1px rgba(255, 95, 150, 0.15) inset;
+}
+
+.segment-role-speaker_male_ja {
+  background: #eef5ff;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.15) inset;
+}
+
+.segment-role-narrator_en {
+  background: #eefaf2;
+  box-shadow: 0 0 0 1px rgba(37, 179, 107, 0.15) inset;
+}
+
+.segment-role-narrator_ja {
+  background: #fff6e7;
+  box-shadow: 0 0 0 1px rgba(231, 160, 31, 0.15) inset;
+}
+
+.segment-role-unknown {
+  background: #f3f4f6;
+  box-shadow: 0 0 0 1px rgba(107, 114, 128, 0.12) inset;
+}
+
+.segment-repeat-dots {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.24rem;
+  flex-shrink: 0;
+}
+
+.segment-repeat-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+  transition: background-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+.segment-repeat-dot.is-pending {
+  background: #e2e8f0;
+  box-shadow: 0 0 0 1px rgba(71, 85, 105, 0.28) inset;
+}
+
+.segment-repeat-dot.is-active {
+  background: #bddbff;
+  box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.24);
+  transform: scale(1.08);
+}
+
+.segment-repeat-dot.is-active-pause {
+  background: #7fb8ff;
+  box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.42);
+  transform: scale(1.18);
+}
+
+.segment-repeat-dot.is-done {
+  background: #84d8ad;
+  box-shadow: 0 0 0 1px rgba(37, 179, 107, 0.42) inset;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.segment-debug-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1rem;
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+}
+
 .segment-button.active {
-  background: var(--active-bg);
-  border-color: var(--active-border);
+  background: rgba(79, 140, 255, 0.06);
+  border-color: rgba(79, 140, 255, 0.16);
+  font-weight: 600;
+}
+
+.segment-button.active-call {
+  background: #e7f2ff;
+  border-color: #8ab7f5;
+  box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.22) inset;
   font-weight: 700;
 }
 
 @media (max-width: 700px) {
+  .page {
+    display: block;
+  }
+
+  #rightRail {
+    display: block;
+  }
+
   .controls-row {
     flex-wrap: wrap;
-  }
-
-  .inline-label {
-    margin-left: 0;
-  }
-
-  .download-row {
-    flex-direction: column;
-    align-items: stretch;
   }
 
   .button,
@@ -330,8 +610,12 @@ body {
     min-height: 44px;
   }
 
-  .transcript-panel {
-    max-height: 45vh;
+  .segment-button {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .segment-left-rail {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
   }
 
   .developer-review-grid {
