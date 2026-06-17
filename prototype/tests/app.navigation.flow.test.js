@@ -95,6 +95,19 @@ test("play view New action carries the viewed episode topic into create view", (
   );
 });
 
+test("library topic link keeps real href and intercepts only plain left-clicks for SPA episode navigation", () => {
+  const source = readAppSource();
+
+  assert.match(
+    source,
+    /topicLink\.href = routeToPath\(\{\s+view: "episode",\s+episodeId: lessonId\s+\}\);/m
+  );
+  assert.match(
+    source,
+    /topicLink\.addEventListener\("click", async function \(event\) \{\s+if \(event\.defaultPrevented\) \{\s+return;\s+\}\s+if \(event\.button !== 0 \|\| event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey\) \{\s+return;\s+\}\s+const target = String\(topicLink\.getAttribute\("target"\) \|\| ""\)\.trim\(\)\.toLowerCase\(\);\s+if \(target && target !== "_self"\) \{\s+return;\s+\}\s+event\.preventDefault\(\);\s+await openEpisodeById\(lessonId\);\s+\}\);/m
+  );
+});
+
 test("active library row helper tracks currentLoadedLibraryLessonId", () => {
   assert.equal(isLibraryLessonActive("lesson-1", "lesson-1"), true);
   assert.equal(isLibraryLessonActive("lesson-1", "lesson-2"), false);

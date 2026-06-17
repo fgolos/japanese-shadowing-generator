@@ -573,7 +573,7 @@ body {
 }
 
 .library-table tbody tr {
-  cursor: pointer;
+  cursor: default;
   transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
@@ -649,6 +649,16 @@ body {
 .library-table-title {
   font-weight: 600;
   color: #172638;
+}
+
+.library-table-topic-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.library-table-topic-link:hover,
+.library-table-topic-link:focus-visible {
+  color: #0d4a8a;
 }
 
 .library-table-sub {

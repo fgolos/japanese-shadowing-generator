@@ -1663,7 +1663,35 @@
       titleCell.className = "library-cell library-cell-title";
       const title = document.createElement("div");
       title.className = "library-table-title";
-      title.textContent = resolveLibraryLessonRequestedTopic(lesson);
+      const requestedTopic = resolveLibraryLessonRequestedTopic(lesson);
+      if (lessonId) {
+        const topicLink = document.createElement("a");
+        topicLink.className = "library-table-topic-link";
+        topicLink.href = routeToPath({
+          view: "episode",
+          episodeId: lessonId
+        });
+        topicLink.addEventListener("click", async function (event) {
+          if (event.defaultPrevented) {
+            return;
+          }
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+          }
+          const target = String(topicLink.getAttribute("target") || "").trim().toLowerCase();
+          if (target && target !== "_self") {
+            return;
+          }
+
+          event.preventDefault();
+          await openEpisodeById(lessonId);
+        });
+        topicLink.textContent = requestedTopic;
+        topicLink.setAttribute("aria-label", "Open episode " + resolveLibraryLessonDisplayName(lesson));
+        title.appendChild(topicLink);
+      } else {
+        title.textContent = requestedTopic;
+      }
       titleCell.appendChild(title);
 
       const createdCell = document.createElement("td");
@@ -1719,16 +1747,7 @@
       row.appendChild(audioCell);
       row.appendChild(playsCell);
       row.appendChild(favoriteCell);
-      
-      // Add row click handler to load episode
-      row.addEventListener("click", async function (event) {
-        // Don't load if clicking on interactive elements
-        if (isLibraryRowInteractiveTarget(event.target)) {
-          return;
-        }
-        await openEpisodeById(String(lesson.lessonId || ""));
-      });
-      
+
       dom.libraryList.appendChild(row);
     }
   }
