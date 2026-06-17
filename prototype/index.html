@@ -3,6 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <base href="/">
+  <script>
+    (function () {
+      var pathname = window.location && typeof window.location.pathname === "string"
+        ? window.location.pathname
+        : "/";
+      var root = document.documentElement;
+
+      if (/^\/episodes\/[^/]+$/.test(pathname)) {
+        root.classList.add("route-episode");
+        return;
+      }
+
+      if (pathname === "/create") {
+        root.classList.add("route-create");
+        return;
+      }
+
+      root.classList.add("route-library");
+    })();
+  </script>
   <title>Japanese Shadowing Generator - Shadowing Marathon</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">

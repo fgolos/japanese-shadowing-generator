@@ -794,9 +794,79 @@
     };
   }
 
-  function applyRoute(routeLike) {
+  // Convert a normalised route object to a URL path string.
+  function routeToPath(route) {
+    if (!route || route.view === "library") {
+      return "/";
+    }
+    if (route.view === "create") {
+      return "/create";
+    }
+    if (route.view === "episode" && route.episodeId) {
+      return "/episodes/" + encodeURIComponent(route.episodeId);
+    }
+    return "/";
+  }
+
+  // Parse a URL pathname back into a route object.
+  function pathToRoute(pathname) {
+    if (!pathname || pathname === "/" || pathname === "/library") {
+      return { view: "library", episodeId: null };
+    }
+    if (pathname === "/create") {
+      return { view: "create", episodeId: null };
+    }
+    const episodeMatch = /^\/episodes\/([^/]+)$/.exec(pathname);
+    if (episodeMatch) {
+      let episodeId = null;
+      try {
+        episodeId = decodeURIComponent(episodeMatch[1]);
+      } catch (_e) {
+        episodeId = episodeMatch[1];
+      }
+      return { view: "episode", episodeId };
+    }
+    return { view: "library", episodeId: null };
+  }
+
+  function applyDocumentRouteClass(route) {
+    if (!globalScope.document || !globalScope.document.documentElement) {
+      return;
+    }
+
+    const root = globalScope.document.documentElement;
+    root.classList.remove("route-library", "route-create", "route-episode");
+
+    if (!route || route.view === "library") {
+      root.classList.add("route-library");
+      return;
+    }
+
+    if (route.view === "create") {
+      root.classList.add("route-create");
+      return;
+    }
+
+    root.classList.add("route-episode");
+  }
+
+  // options.skipHistoryPush = true  → don't touch history at all
+  // options.historyMode = "replace" → use replaceState instead of pushState
+  function applyRoute(routeLike, options) {
     const nextRoute = normalizeRoute(routeLike);
     state.route = nextRoute;
+    applyDocumentRouteClass(nextRoute);
+
+    const skipHistoryPush = options && options.skipHistoryPush;
+    if (!skipHistoryPush && typeof globalScope.history !== "undefined") {
+      const targetPath = routeToPath(nextRoute);
+      const historyState = { view: nextRoute.view, episodeId: nextRoute.episodeId };
+      if (options && options.historyMode === "replace") {
+        globalScope.history.replaceState(historyState, "", targetPath);
+      } else {
+        globalScope.history.pushState(historyState, "", targetPath);
+      }
+    }
 
     if (nextRoute.view === "library") {
       viewManager.setCurrentView("library");
@@ -821,7 +891,7 @@
     applyRoute({
       view: "library",
       episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
-    });
+    }, options);
   }
 
   function resolveCreateEpisodeTopic(options) {
@@ -947,10 +1017,30 @@
   async function initialize() {
     bindEvents();
     setPlaybackRate(1);
-    await applyMode();
-    await refreshRuntimeModeBadge();
-    await refreshLibraryLessons();
-    openLibrary();
+
+    // Determine the target view from the URL before touching the DOM.
+    const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
+    const isEpisodeReload = initialRoute.view === "episode" && Boolean(initialRoute.episodeId);
+
+    // Record initial route in state/UI without creating a duplicate history entry.
+    applyRoute(initialRoute, { skipHistoryPush: true });
+
+    if (isEpisodeReload) {
+      // Set up state/controls without switching the visible view to library,
+      // so the user never sees the library list before the episode appears.
+      await applyMode({ skipViewSwitch: true, suppressEpisodePlaceholder: true });
+      // Fetch runtime badge and library data in the background — don't block episode load.
+      refreshRuntimeModeBadge();
+      refreshLibraryLessons();
+      // Load the episode directly, with autoplay, without pushing a new history entry.
+      await openEpisodeById(initialRoute.episodeId, { skipHistoryPush: true, autoplay: true });
+    } else {
+      await applyMode({ skipViewSwitch: true });
+      await refreshRuntimeModeBadge();
+      await refreshLibraryLessons();
+      // Replace the current history entry so the initial state is properly recorded.
+      applyRoute(initialRoute, { historyMode: "replace" });
+    }
   }
 
   async function refreshRuntimeModeBadge() {
@@ -993,6 +1083,20 @@
   }
 
   function bindEvents() {
+    // Restore view when the user navigates with browser Back / Forward.
+    globalScope.addEventListener("popstate", function (event) {
+      const routeFromState = event.state && (event.state.view === "library" || event.state.view === "create" || event.state.view === "episode")
+        ? event.state
+        : pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
+      const normalized = normalizeRoute(routeFromState);
+
+      applyRoute(normalized, { skipHistoryPush: true });
+
+      if (normalized.view === "episode" && normalized.episodeId) {
+        openEpisodeById(normalized.episodeId, { skipHistoryPush: true });
+      }
+    });
+
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
     if (dom.topicInput) {
@@ -1208,12 +1312,16 @@
     document.addEventListener("keydown", onGlobalKeyDown);
   }
 
-  async function applyMode() {
+  async function applyMode(options) {
+    const skipViewSwitch = options && options.skipViewSwitch;
+    const suppressEpisodePlaceholder = options && options.suppressEpisodePlaceholder;
     clearErrors();
     dom.progressPanel.hidden = true;
-    dom.lessonView.hidden = true;
+    dom.lessonView.hidden = suppressEpisodePlaceholder ? false : true;
     dom.repairStatus.hidden = true;
-    openLibrary({ pauseAudio: false });
+    if (!skipViewSwitch) {
+      openLibrary({ pauseAudio: false, skipHistoryPush: true });
+    }
 
     setGenerationControlsEnabled(true);
     if (dom.sampleModeNote) {
@@ -1230,8 +1338,10 @@
     resetLoadedLessonState();
     state.assetsReady = true;
     dom.playerWrap.hidden = true;
-    dom.audioNotice.hidden = false;
-    dom.audioNotice.textContent = "Generate an episode to load audio and transcript sync.";
+    dom.audioNotice.hidden = suppressEpisodePlaceholder ? true : false;
+    if (!suppressEpisodePlaceholder) {
+      dom.audioNotice.textContent = "Generate an episode to load audio and transcript sync.";
+    }
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
     dom.transcriptList.innerHTML = "";
@@ -1855,7 +1965,7 @@
       applyRoute({
         view: "episode",
         episodeId: normalizedId
-      });
+      }, options);
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);

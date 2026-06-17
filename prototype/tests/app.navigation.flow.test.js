@@ -45,6 +45,29 @@ test("back/list buttons route to library via navigation intent", () => {
   assert.ok(source.includes("dom.backToLibraryFromPlayBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
 });
 
+test("popstate restores route through applyRoute without history push", () => {
+  const source = readAppSource();
+  const popstateMatch = source.match(/globalScope\.addEventListener\("popstate", function \(event\) \{([\s\S]*?)\n    \}\);/m);
+
+  assert.ok(popstateMatch, "expected popstate handler to exist");
+  const popstateBlock = popstateMatch[1];
+
+  assert.match(
+    popstateBlock,
+    /applyRoute\(normalized, \{ skipHistoryPush: true \}\);/m
+  );
+  assert.ok(!/viewManager\.setCurrentView\(/.test(popstateBlock));
+});
+
+test("initialize preserves /create route during startup without opening library first", () => {
+  const source = readAppSource();
+
+  assert.match(
+    source,
+    /const initialRoute = pathToRoute\(globalScope\.location \? globalScope\.location\.pathname : "\/"\);[\s\S]*applyRoute\(initialRoute, \{ skipHistoryPush: true \}\);[\s\S]*await applyMode\(\{ skipViewSwitch: true \}\);/m
+  );
+});
+
 test("topic input Enter key triggers generation through canonical click handler", () => {
   const source = readAppSource();
 

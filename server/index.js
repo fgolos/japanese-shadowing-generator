@@ -1008,6 +1008,12 @@ async function serveStatic(req, res, pathname, root) {
   try {
     stat = await fsp.stat(filePath);
   } catch (_error) {
+    // If the path has no file extension it's an SPA client-side route — serve index.html
+    // so the browser can reload or share the URL and land on the correct view.
+    if (!path.extname(cleanPath)) {
+      await serveStatic(req, res, "/index.html", root);
+      return;
+    }
     sendJson(res, 404, { status: "error", message: "Not found" });
     return;
   }

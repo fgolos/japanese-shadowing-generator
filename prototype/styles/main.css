@@ -17,6 +17,34 @@
   box-sizing: border-box;
 }
 
+/* Prepaint route guard: prevent library flash on hard reload of deep links. */
+html.route-episode #libraryView,
+html.route-episode #generateView {
+  display: none !important;
+}
+
+html.route-episode #playView {
+  display: flex !important;
+}
+
+html.route-create #libraryView,
+html.route-create #playView {
+  display: none !important;
+}
+
+html.route-create #generateView {
+  display: flex !important;
+}
+
+html.route-library #generateView,
+html.route-library #playView {
+  display: none !important;
+}
+
+html.route-library #libraryView {
+  display: flex !important;
+}
+
 [hidden] {
   display: none !important;
 }
