@@ -64,9 +64,76 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function generateTextbookExerciseAnalysis(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const imageDataUrl = String(source.imageDataUrl || "").trim();
+    const imageMimeType = String(source.imageMimeType || "").trim().toLowerCase();
+    const input = source.input && typeof source.input === "object" ? source.input : {};
+    const requestedTopic = getRequestedTopic(input);
+
+    if (!imageDataUrl || !imageMimeType) {
+      const error = new Error("Textbook analysis requires imageDataUrl and imageMimeType.");
+      error.code = ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR;
+      throw error;
+    }
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify({
+          schemaVersion: "textbook_exercise_analysis_v1",
+          exerciseKind: "form_transformation",
+          confidence: 0.96,
+          objective: {
+            description: "Convert polite Japanese forms to plain forms while preserving tense and polarity.",
+            fromForm: "polite",
+            toForm: "plain",
+            mustPreserve: ["tense", "polarity"]
+          },
+          items: [
+            {
+              id: "item-1",
+              englishMeaning: "I watch movies on weekends.",
+              sourcePromptJa: "週末は映画を見ます。",
+              answerJa: "週末は映画を見る。"
+            },
+            {
+              id: "item-2",
+              englishMeaning: "I did not drink coffee this morning.",
+              sourcePromptJa: "今朝はコーヒーを飲みませんでした。",
+              answerJa: "今朝はコーヒーを飲まなかった。"
+            },
+            {
+              id: "item-3",
+              englishMeaning: "Tomorrow I will study Japanese.",
+              sourcePromptJa: "明日は日本語を勉強します。",
+              answerJa: "明日は日本語を勉強する。"
+            }
+          ],
+          ambiguities: [],
+          diagnostics: ["MOCK_TEXTBOOK_ANALYSIS_PROVIDER"]
+        }),
+        diagnostics: ["MOCK_TEXTBOOK_ANALYSIS_PROVIDER"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["TEXTBOOK_EXERCISE_ANALYSIS_REQUEST"],
+      promptKind: "textbook_exercise_analysis",
+      requestedTopic,
+      multimodal: {
+        imageDataUrl,
+        imageMimeType
+      }
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
+    generateTextbookExerciseAnalysis,
     stripMarkdownFence,
     mode
   };
@@ -92,7 +159,7 @@ function getProviderName(env) {
   return String(env.MODEL_PROVIDER || "openai_compatible").toLowerCase();
 }
 
-async function callRealProvider({ env, prompt, diagnostics, promptKind, requestedTopic }) {
+async function callRealProvider({ env, prompt, diagnostics, promptKind, requestedTopic, multimodal }) {
   const provider = getProviderName(env);
   const timeoutMs = Number(env.REQUEST_TIMEOUT_MS || 45000);
   const safeDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
@@ -104,8 +171,15 @@ async function callRealProvider({ env, prompt, diagnostics, promptKind, requeste
       timeoutMs,
       diagnostics: safeDiagnostics,
       promptKind,
-      requestedTopic
+      requestedTopic,
+      multimodal
     });
+  }
+
+  if (multimodal && multimodal.imageDataUrl) {
+    const error = new Error("Current provider does not support textbook image analysis.");
+    error.code = ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR;
+    throw error;
   }
 
   return callOpenAiCompatibleProvider({ env, prompt, timeoutMs, diagnostics: safeDiagnostics });
@@ -174,6 +248,31 @@ function shouldDebugModelPrompts(env) {
 }
 
 function logAzurePromptDebug(prefix, requestedTopic, requestBody) {
+  const redactImageData = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(redactImageData);
+    }
+    if (!value || typeof value !== "object") {
+      return value;
+    }
+
+    const clone = { ...value };
+    if (clone.type === "input_image" && typeof clone.image_url === "string") {
+      clone.image_url = "[redacted-image-data-url]";
+    }
+    if (clone.type === "image_url" && clone.image_url && typeof clone.image_url === "object") {
+      clone.image_url = {
+        ...clone.image_url,
+        url: "[redacted-image-data-url]"
+      };
+    }
+
+    for (const key of Object.keys(clone)) {
+      clone[key] = redactImageData(clone[key]);
+    }
+    return clone;
+  };
+
   const messagePayload = {
     requestedTopic: String(requestedTopic || ""),
     messages: requestBody && Array.isArray(requestBody.messages)
@@ -183,10 +282,10 @@ function logAzurePromptDebug(prefix, requestedTopic, requestBody) {
         : []
   };
 
-  process.stdout.write(`${prefix}\n${JSON.stringify(messagePayload, null, 2)}\n`);
+  process.stdout.write(`${prefix}\n${JSON.stringify(redactImageData(messagePayload), null, 2)}\n`);
 }
 
-async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, promptKind, requestedTopic }) {
+async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, promptKind, requestedTopic, multimodal }) {
   const url = buildAzureChatCompletionsUrl(env);
   const apiKey = String(env.AZURE_OPENAI_API_KEY || "").trim();
   const deployment = String(env.AZURE_OPENAI_DEPLOYMENT || "").trim();
@@ -202,18 +301,40 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
 
   try {
     const isResponsesApi = isAzureResponsesUrl(url);
+    const hasImage = Boolean(multimodal && typeof multimodal.imageDataUrl === "string" && multimodal.imageDataUrl.trim());
     const requestBody = isResponsesApi
       ? {
         model: deployment,
         input: [
-          { role: "system", content: "Return JSON only." },
-          { role: "user", content: prompt }
+          { role: "system", content: [{ type: "input_text", text: "Return JSON only." }] },
+          {
+            role: "user",
+            content: hasImage
+              ? [
+                { type: "input_text", text: prompt },
+                { type: "input_image", image_url: String(multimodal.imageDataUrl || "") }
+              ]
+              : [{ type: "input_text", text: prompt }]
+          }
         ]
       }
       : {
         messages: [
           { role: "system", content: "Return JSON only." },
-          { role: "user", content: prompt }
+          {
+            role: "user",
+            content: hasImage
+              ? [
+                { type: "text", text: prompt },
+                {
+                  type: "image_url",
+                  image_url: {
+                    url: String(multimodal.imageDataUrl || "")
+                  }
+                }
+              ]
+              : prompt
+          }
         ],
         temperature: 0.2
       };

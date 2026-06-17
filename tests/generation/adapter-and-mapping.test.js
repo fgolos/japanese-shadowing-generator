@@ -140,3 +140,40 @@ test("azure responses endpoint uses model+input payload", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("mock adapter exposes deterministic textbook analysis method", async () => {
+  const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
+  const result = await adapter.generateTextbookExerciseAnalysis({
+    prompt: "analyze",
+    imageDataUrl: "data:image/png;base64,AAAA",
+    imageMimeType: "image/png",
+    input: {}
+  });
+
+  const parsed = JSON.parse(result.rawOutput);
+  assert.equal(parsed.schemaVersion, "textbook_exercise_analysis_v1");
+  assert.equal(parsed.exerciseKind, "form_transformation");
+});
+
+test("textbook analysis does not silently fallback to text-only on non-azure provider", async () => {
+  const adapter = createProviderAdapter({
+    GENERATION_MODE: "real",
+    MODEL_PROVIDER: "openai_compatible",
+    MODEL_BASE_URL: "https://example.com/v1/chat/completions",
+    MODEL_API_KEY: "test-key",
+    MODEL_NAME: "test-model"
+  });
+
+  await assert.rejects(
+    adapter.generateTextbookExerciseAnalysis({
+      prompt: "analyze",
+      imageDataUrl: "data:image/png;base64,AAAA",
+      imageMimeType: "image/png",
+      input: {}
+    }),
+    (error) => {
+      assert.equal(error.code, ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR);
+      return true;
+    }
+  );
+});

@@ -79,6 +79,29 @@ test("buildGenerationRequestPayload sends targetDurationSec for progressive gram
   assert.equal(payload.canonicalEpisodeType, "progressive_grammar_drill");
 });
 
+test("buildGenerationRequestPayload includes textbook image and optional instruction", () => {
+  const payload = buildGenerationRequestPayload(
+    "",
+    GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
+    {
+      targetDurationSec: 300,
+      optionalInstruction: "focus on tense",
+      image: {
+        mimeType: "image/png",
+        dataUrl: "data:image/png;base64,AAAA"
+      }
+    }
+  );
+
+  assert.equal(payload.episodeGenerationMode, "real");
+  assert.equal(payload.canonicalEpisodeType, "textbook_exercise_drill");
+  assert.equal(payload.generationFormat, "textbook_exercise_drill_real");
+  assert.equal(payload.optionalInstruction, "focus on tense");
+  assert.equal(payload.image.mimeType, "image/png");
+  assert.equal(payload.image.dataUrl, "data:image/png;base64,AAAA");
+  assert.equal(payload.targetDurationSec, 300);
+});
+
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {
   const state = resolveDownloadState(
     { src: "/artifacts/r1/lesson.mp3", downloadName: "lesson.mp3" },

@@ -24,7 +24,7 @@
     },
     "episode_type": {
       "type": "string",
-      "enum": ["shadowing_marathon", "progressive_grammar_drill"]
+      "enum": ["shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]
     },
     "title": {
       "type": "string",
@@ -230,6 +230,111 @@
                     "properties": {
                       "type": {
                         "const": "progressive_sentences"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "textbook_exercise_drill"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_setup"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "guided_examples"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "transformation_drill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "contrast_drill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "active_challenge"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_outro"
                       }
                     }
                   }

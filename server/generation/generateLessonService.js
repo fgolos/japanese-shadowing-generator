@@ -8,6 +8,8 @@ const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { buildProgressiveGrammarDrillEpisode } = require("./progressiveGrammarDrillEpisodeBuilder");
 const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGrammarDrillPass1Generator");
 const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generator");
+const { createTextbookExerciseAnalyzer } = require("./textbookExerciseAnalyzer");
+const { createTextbookExerciseDrillGenerator } = require("./textbookExerciseDrillGenerator");
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
@@ -38,6 +40,10 @@ function createGenerateLessonService(env, options) {
     || createPodcastDrillPass1Generator(env, { adapter });
   const progressiveGrammarDrillPass1Generator = (options && options.progressiveGrammarDrillPass1Generator)
     || createProgressiveGrammarDrillPass1Generator(env, { adapter });
+  const textbookExerciseAnalyzer = (options && options.textbookExerciseAnalyzer)
+    || createTextbookExerciseAnalyzer(env, { adapter });
+  const textbookExerciseDrillGenerator = (options && options.textbookExerciseDrillGenerator)
+    || createTextbookExerciseDrillGenerator(env, { adapter });
   const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
     || { assemblePass2Episode };
   const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
@@ -156,6 +162,141 @@ function createGenerateLessonService(env, options) {
     }
 
     if (episodeMode === "podcast_drill_real") {
+      if (generationInput.canonicalEpisodeType === "textbook_exercise_drill") {
+        await trackStage("analyzing_textbook_exercise");
+        const analysisResult = await textbookExerciseAnalyzer.analyze({
+          image: generationInput.image,
+          optionalInstruction: normalizeOptionalText(generationInput.optionalInstruction),
+          minimumConfidence: Number(env.TEXTBOOK_ANALYSIS_MIN_CONFIDENCE || 0.65),
+          maxImageBytes: Number(env.TEXTBOOK_IMAGE_MAX_BYTES || 4 * 1024 * 1024)
+        });
+
+        if (!analysisResult.ok) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            analysisResult.errorCode || ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR,
+            "textbook_exercise_analysis",
+            analysisResult.diagnostics || []
+          );
+        }
+
+        await trackStage("textbook_analyzed");
+        await trackStage("generating_script");
+
+        const drillResult = await textbookExerciseDrillGenerator.generate({
+          analysis: analysisResult.analysis,
+          topic: requestedTopic || "Textbook exercise",
+          targetDurationSec: resolvedTargetDurationSec,
+          optionalInstruction: normalizeOptionalText(generationInput.optionalInstruction)
+        });
+
+        if (!drillResult.ok) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            drillResult.errorCode || ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+            "textbook_drill_generation",
+            drillResult.diagnostics || []
+          );
+        }
+
+        const contractValidation = validateEpisodeV1(drillResult.episode);
+        if (!contractValidation.valid) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+            "episode_contract",
+            contractValidation.diagnostics || []
+          );
+        }
+
+        await trackStage("script_generated");
+
+        try {
+          await trackStage("composing_episode");
+          const scaffoldingResultRaw = await episodeComposer(
+            drillResult.episode,
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+          );
+          const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+          await trackStage("episode_composed");
+
+          if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
+            try {
+              await trackStage("generating_audio");
+              const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
+                env,
+                speechMode: env.SPEECH_MODE,
+                speechProvider: env.SPEECH_PROVIDER,
+                ffmpegPath: env.FFMPEG_PATH,
+                ffprobePath: env.FFPROBE_PATH,
+                mp3Bitrate: env.MP3_BITRATE
+              });
+              await trackStage("audio_generated");
+
+              let artifactRecord;
+              await trackStage("saving_artifacts");
+              try {
+                artifactRecord = await artifactStore.writeArtifacts({
+                  requestId: baseMeta.requestId,
+                  mp3Buffer: audioPackage.audio.mp3Buffer,
+                  scriptBuffer: audioPackage.script.txtBuffer,
+                  lessonTitle: scaffoldingResult.episode.title
+                });
+              } catch (_error) {
+                await artifactStore.removeRequestArtifacts(baseMeta.requestId).catch(() => null);
+                return buildEpisodePodcastDrillRealFailurePayload(
+                  baseMeta,
+                  ERROR_CODES.ARTIFACT_WRITE_FAILED,
+                  "artifact_write",
+                  ["Failed to write audio artifacts"],
+                  [],
+                  []
+                );
+              }
+
+              return buildEpisodePodcastDrillRealSuccessPayloadWithAudio(
+                scaffoldingResult,
+                audioPackage,
+                artifactRecord,
+                baseMeta,
+                {
+                  pass1Diagnostics: ["TEXTBOOK_ANALYSIS_OK", ...(drillResult.diagnostics || [])],
+                  pass1Warnings: []
+                }
+              );
+            } catch (audioError) {
+              const audioErrorCode = (audioError && audioError.code) || ERROR_CODES.PACKAGE_GENERATION_FAILED;
+              return buildEpisodePodcastDrillRealFailurePayload(
+                baseMeta,
+                audioErrorCode,
+                "audio_generation",
+                [String((audioError && audioError.message) || "Audio generation failed")],
+                [],
+                []
+              );
+            }
+          }
+
+          return buildEpisodePodcastDrillRealSuccessPayload(
+            scaffoldingResult,
+            baseMeta,
+            {
+              pass1Diagnostics: ["TEXTBOOK_ANALYSIS_OK", ...(drillResult.diagnostics || [])],
+              pass1Warnings: []
+            }
+          );
+        } catch (error) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            (error && error.code) || ERROR_CODES.PROVIDER_ERROR,
+            (error && error.stage) || "episode_scaffolding",
+            [String((error && error.message) || "Episode scaffolding failed")],
+            [],
+            []
+          );
+        }
+      }
+
       if (generationInput.canonicalEpisodeType === "progressive_grammar_drill") {
         await trackStage("generating_script");
         const progressivePass1Result = await progressiveGrammarDrillPass1Generator.generatePass1({
@@ -778,7 +919,8 @@ function resolveCanonicalEpisodeType(input) {
   const candidates = [
     source.canonicalEpisodeType,
     source.episodeCanonicalType,
-    source.episode_type
+    source.episode_type,
+    source.generationFormat
   ];
   for (const candidate of candidates) {
     if (typeof candidate !== "string") {
@@ -787,6 +929,12 @@ function resolveCanonicalEpisodeType(input) {
     const normalized = candidate.trim().toLowerCase();
     if (normalized === "progressive_grammar_drill") {
       return "progressive_grammar_drill";
+    }
+    if (normalized === "textbook_exercise_drill") {
+      return "textbook_exercise_drill";
+    }
+    if (normalized === "textbook_exercise_drill_real") {
+      return "textbook_exercise_drill";
     }
   }
   return "shadowing_marathon";

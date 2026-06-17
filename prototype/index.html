@@ -122,8 +122,23 @@
           <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
             <option value="progressive_grammar_drill_real" selected>Grammar drill</option>
             <option value="podcast_drill_real">Podcast drill</option>
+            <option value="textbook_exercise_drill_real">Textbook exercise drill</option>
           </select>
           <p id="generationFormatHelp" class="help-text">Choose the episode structure for generation.</p>
+        </div>
+
+        <div id="textbookExerciseControls" class="form-group" hidden>
+          <label for="textbookImageInput" class="label">Textbook screenshot</label>
+          <input id="textbookImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="textbookImageHelp">
+          <p id="textbookImageHelp" class="help-text">Upload one PNG, JPEG, or WebP screenshot of the textbook exercise.</p>
+          <img id="textbookImagePreview" class="textbook-image-preview" alt="Textbook screenshot preview" hidden>
+          <div class="textbook-image-actions">
+            <button id="textbookImageReplaceBtn" class="button compact" type="button">Replace</button>
+            <button id="textbookImageRemoveBtn" class="button compact" type="button">Remove</button>
+          </div>
+
+          <label for="textbookOptionalInstruction" class="label">Optional instruction</label>
+          <textarea id="textbookOptionalInstruction" class="input" rows="3" placeholder="Optional instruction for focus or difficulty"></textarea>
         </div>
 
         <div class="form-group">

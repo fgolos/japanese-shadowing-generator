@@ -26,10 +26,12 @@ const MIME_BY_EXT = {
 };
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const MAX_TEXTBOOK_REQUEST_BODY_BYTES = Number(process.env.TEXTBOOK_REQUEST_BODY_MAX_BYTES || 6 * 1024 * 1024);
 const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
 const EPISODE_PREVIEW_TYPE = "podcast_drill";
 const EPISODE_GENERATION_MODE_DETERMINISTIC = "deterministic";
 const EPISODE_GENERATION_MODE_REAL = "real";
+const GENERATION_FORMAT_TEXTBOOK_EXERCISE_DRILL_REAL = "textbook_exercise_drill_real";
 const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   defaults: {
     locale: "ja-JP",
@@ -341,7 +343,7 @@ function createAppServer(options) {
       if (req.method === "POST" && url.pathname === "/api/generate-lesson") {
         let body;
         try {
-          body = await readJsonBody(req, MAX_REQUEST_BODY_BYTES);
+          body = await readGenerateLessonBody(req);
         } catch (error) {
           if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
             sendJson(res, 413, {
@@ -366,8 +368,9 @@ function createAppServer(options) {
           throw error;
         }
 
+        const isTextbookFormatRequest = isTextbookExerciseGenerationRequest(body);
         const topic = String(body.topic || "").trim();
-        if (!topic) {
+        if (!topic && !isTextbookFormatRequest) {
           sendJson(res, 400, {
             status: "error",
             retryable: false,
@@ -410,6 +413,14 @@ function createAppServer(options) {
           episodeType: EPISODE_PREVIEW_TYPE,
           episodeGenerationMode: mode.episodeGenerationMode,
           canonicalEpisodeType: normalizeOptionalString(body.canonicalEpisodeType),
+          generationFormat: normalizeOptionalString(body.generationFormat),
+          optionalInstruction: normalizeOptionalString(body.optionalInstruction),
+          image: body.image && typeof body.image === "object"
+            ? {
+              mimeType: normalizeOptionalString(body.image.mimeType),
+              dataUrl: typeof body.image.dataUrl === "string" ? body.image.dataUrl : ""
+            }
+            : undefined,
           grammarTarget: normalizeOptionalString(body.grammarTarget),
           learnerLevel: normalizeOptionalString(body.learnerLevel),
           targetDurationSec: Number.isFinite(Number(body.targetDurationSec)) ? Number(body.targetDurationSec) : undefined,
@@ -689,6 +700,30 @@ function normalizeOptionalString(value) {
   return value.trim();
 }
 
+function isTextbookExerciseGenerationRequest(body) {
+  const source = body && typeof body === "object" ? body : {};
+  const generationFormat = normalizeOptionalString(source.generationFormat).toLowerCase();
+  const canonicalEpisodeType = normalizeOptionalString(source.canonicalEpisodeType).toLowerCase();
+
+  return generationFormat === GENERATION_FORMAT_TEXTBOOK_EXERCISE_DRILL_REAL
+    || canonicalEpisodeType === "textbook_exercise_drill";
+}
+
+async function readGenerateLessonBody(req) {
+  const parsed = await readJsonBodyWithMetadata(req, MAX_TEXTBOOK_REQUEST_BODY_BYTES);
+  const body = parsed.body;
+  const byteLength = parsed.byteLength;
+  const isTextbookFormat = isTextbookExerciseGenerationRequest(body);
+
+  if (!isTextbookFormat && byteLength > MAX_REQUEST_BODY_BYTES) {
+    const err = new Error("Request body exceeds size limit.");
+    err.code = "REQUEST_BODY_TOO_LARGE";
+    throw err;
+  }
+
+  return body;
+}
+
 function resolveMockStageDelayMs(body, options) {
   const opts = options || {};
   if (!opts.streamProgress) {
@@ -964,6 +999,11 @@ async function serveArtifact(req, res, pathname, artifactStore) {
 }
 
 async function readJsonBody(req, maxBytes) {
+  const parsed = await readJsonBodyWithMetadata(req, maxBytes);
+  return parsed.body;
+}
+
+async function readJsonBodyWithMetadata(req, maxBytes) {
   const chunks = [];
   let total = 0;
 
@@ -979,11 +1019,17 @@ async function readJsonBody(req, maxBytes) {
 
   const raw = Buffer.concat(chunks).toString("utf8");
   if (!raw) {
-    return {};
+    return {
+      body: {},
+      byteLength: 0
+    };
   }
 
   try {
-    return JSON.parse(raw);
+    return {
+      body: JSON.parse(raw),
+      byteLength: total
+    };
   } catch (_error) {
     const err = new Error("Request body is not valid JSON.");
     err.code = "INVALID_JSON_REQUEST_BODY";

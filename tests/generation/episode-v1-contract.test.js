@@ -9,6 +9,7 @@ const {
   EPISODE_CANONICAL_TYPE,
   EPISODE_CANONICAL_TYPES,
   PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER,
+  TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER,
   SHADOWING_MARATHON_SECTION_ORDER
 } = require("../../server/generation/episodeV1Contract");
 
@@ -213,7 +214,90 @@ test("supports only canonical episodeType", () => {
   assert.deepEqual(EPISODE_TYPES, ["podcast_drill"]);
   assert.equal(EPISODE_CANONICAL_FORMAT, "podcast_drill");
   assert.equal(EPISODE_CANONICAL_TYPE, "shadowing_marathon");
-  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["shadowing_marathon", "progressive_grammar_drill"]);
+  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]);
+});
+
+test("schema accepts textbook_exercise_drill with required six sections", () => {
+  const episode = buildEpisodeV1({
+    format: "podcast_drill",
+    episode_type: "textbook_exercise_drill",
+    title: "Textbook exercise drill",
+    topic: "textbook",
+    learnerBoundary: {
+      boundaryText: null,
+      bannedConcepts: [],
+      grammarFocus: "form transformation"
+    },
+    speakerMap: {
+      narrator_en: null,
+      speaker_male_ja: null,
+      speaker_female_ja: null
+    },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_setup",
+        steps: [buildStep("s1", "narrator_en", "Setup")] 
+      },
+      {
+        id: "sec-2",
+        type: "guided_examples",
+        steps: [
+          buildStep("s2-1", "narrator_en", "Meaning."),
+          { ...buildStep("s2-2", "speaker_male_ja", "食べます。"), interaction: "answer", pauseAfterMs: 1200 },
+          buildStep("s2-3", "narrator_en", "Think."),
+          { ...buildStep("s2-4", "speaker_male_ja", "食べる。"), interaction: "repeat", pauseAfterMs: 1200 },
+          buildStep("s2-5", "narrator_en", "Repeat."),
+          { ...buildStep("s2-6", "speaker_male_ja", "食べる。"), interaction: "shadow", pauseAfterMs: 1200 },
+          buildStep("s2-7", "narrator_en", "Shadow.")
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "transformation_drill",
+        steps: [
+          buildStep("s3-1", "narrator_en", "Meaning."),
+          { ...buildStep("s3-2", "speaker_female_ja", "見ます。"), interaction: "answer", pauseAfterMs: 1200 },
+          buildStep("s3-3", "narrator_en", "Think."),
+          { ...buildStep("s3-4", "speaker_female_ja", "見る。"), interaction: "repeat", pauseAfterMs: 1200 },
+          buildStep("s3-5", "narrator_en", "Repeat."),
+          { ...buildStep("s3-6", "speaker_female_ja", "見る。"), interaction: "shadow", pauseAfterMs: 1200 },
+          buildStep("s3-7", "narrator_en", "Shadow.")
+        ]
+      },
+      {
+        id: "sec-4",
+        type: "contrast_drill",
+        steps: [
+          { ...buildStep("s4-1", "speaker_male_ja", "飲みます。"), interaction: "listen", expectsLearnerResponse: false },
+          { ...buildStep("s4-2", "speaker_male_ja", "飲む。"), interaction: "repeat", pauseAfterMs: 1000 }
+        ]
+      },
+      {
+        id: "sec-5",
+        type: "active_challenge",
+        steps: [
+          buildStep("s5-1", "narrator_en", "Meaning."),
+          { ...buildStep("s5-2", "speaker_male_ja", "行きます。"), interaction: "answer", pauseAfterMs: 1200 },
+          buildStep("s5-3", "narrator_en", "Think."),
+          { ...buildStep("s5-4", "speaker_male_ja", "行く。"), interaction: "repeat", pauseAfterMs: 1200 },
+          buildStep("s5-5", "narrator_en", "Repeat."),
+          { ...buildStep("s5-6", "speaker_male_ja", "行く。"), interaction: "shadow", pauseAfterMs: 1200 },
+          buildStep("s5-7", "narrator_en", "Shadow.")
+        ]
+      },
+      {
+        id: "sec-6",
+        type: "brief_outro",
+        steps: [buildStep("s6", "narrator_en", "Outro")]
+      }
+    ],
+    generationWarnings: []
+  });
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, true, result.diagnostics.join(" | "));
+  assert.deepEqual(episode.sections.map((section) => section.type), TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER);
 });
 
 test("valid canonical episode passes contract", () => {

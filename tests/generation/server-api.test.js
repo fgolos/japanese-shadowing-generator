@@ -118,6 +118,155 @@ test("server rejects oversized request body", async () => {
   }
 });
 
+test("server accepts oversized body only for textbook exercise generation format", async () => {
+  const seen = { input: null };
+  const server = createAppServer({
+    serviceEpisodePreviewReal: {
+      generateLesson: async (input) => {
+        seen.input = input;
+        return {
+          status: "ok",
+          requestId: "textbook-large-request",
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          episodeGenerationMode: "real",
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              format: "podcast_drill",
+              episode_type: "textbook_exercise_drill",
+              title: "Textbook",
+              topic: "Textbook exercise",
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: {}
+          },
+          userMessage: "ok"
+        };
+      }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-textbook-body", savedAt: new Date().toISOString() })
+    }
+  });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const largeDataUrl = "data:image/png;base64," + "A".repeat(80 * 1024);
+    const body = JSON.stringify({
+      topic: "",
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      episodeGenerationMode: "real",
+      canonicalEpisodeType: "textbook_exercise_drill",
+      generationFormat: "textbook_exercise_drill_real",
+      targetDurationSec: 300,
+      image: {
+        mimeType: "image/png",
+        dataUrl: largeDataUrl
+      }
+    });
+
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      body,
+      { "Content-Type": "application/json" }
+    );
+
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(seen.input.canonicalEpisodeType, "textbook_exercise_drill");
+    assert.equal(seen.input.image.mimeType, "image/png");
+    assert.ok(String(seen.input.image.dataUrl || "").startsWith("data:image/png;base64,"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("server allows missing topic for textbook exercise generation request", async () => {
+  const seen = { topic: null, generationFormat: null };
+  const server = createAppServer({
+    serviceEpisodePreviewReal: {
+      generateLesson: async (input) => {
+        seen.topic = input.topic;
+        seen.generationFormat = input.generationFormat;
+        return {
+          status: "ok",
+          requestId: "textbook-no-topic",
+          formatVersion: "episode_v1",
+          episodeType: "podcast_drill",
+          episodeGenerationMode: "real",
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              format: "podcast_drill",
+              episode_type: "textbook_exercise_drill",
+              title: "Textbook",
+              topic: "Textbook exercise",
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: {}
+          },
+          userMessage: "ok"
+        };
+      }
+    },
+    libraryStore: {
+      saveLessonPackage: async () => ({ lessonId: "saved-textbook-no-topic", savedAt: new Date().toISOString() })
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-lesson",
+      JSON.stringify({
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        episodeGenerationMode: "real",
+        canonicalEpisodeType: "textbook_exercise_drill",
+        generationFormat: "textbook_exercise_drill_real",
+        targetDurationSec: 300,
+        image: {
+          mimeType: "image/png",
+          dataUrl: "data:image/png;base64,AAAA"
+        }
+      }),
+      { "Content-Type": "application/json; charset=utf-8" }
+    );
+
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(seen.topic, "");
+    assert.equal(seen.generationFormat, "textbook_exercise_drill_real");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("Unicode ～ topic survives request parsing for canonical podcast-drill real mode", async () => {
   const seen = { topic: null, settings: null };
   const server = createAppServer({

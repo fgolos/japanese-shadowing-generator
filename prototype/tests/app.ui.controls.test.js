@@ -49,13 +49,26 @@ test("progressive grammar drill is the default visible option", () => {
   assert.ok(html.includes("id=\"generationFormatSelect\""));
   assert.ok(html.includes("value=\"progressive_grammar_drill_real\" selected"));
   assert.ok(html.includes("value=\"podcast_drill_real\""));
+  assert.ok(html.includes("value=\"textbook_exercise_drill_real\""));
   assert.ok(html.includes(">Grammar drill<"));
   assert.ok(html.includes(">Podcast drill<"));
+  assert.ok(html.includes(">Textbook exercise drill<"));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
   assert.ok(html.includes("Generating and checking your episode..."));
+});
+
+test("textbook controls are present for screenshot upload flow", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"textbookExerciseControls\""));
+  assert.ok(html.includes("id=\"textbookImageInput\""));
+  assert.ok(html.includes("id=\"textbookImagePreview\""));
+  assert.ok(html.includes("id=\"textbookImageReplaceBtn\""));
+  assert.ok(html.includes("id=\"textbookImageRemoveBtn\""));
+  assert.ok(html.includes("id=\"textbookOptionalInstruction\""));
 });
 
 test("playback controls use compact speed button", () => {

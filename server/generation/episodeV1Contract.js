@@ -7,7 +7,7 @@ const Ajv2020 = require("ajv/dist/2020");
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_CANONICAL_FORMAT = "podcast_drill";
 const EPISODE_CANONICAL_TYPE = "shadowing_marathon";
-const EPISODE_CANONICAL_TYPES = ["shadowing_marathon", "progressive_grammar_drill"];
+const EPISODE_CANONICAL_TYPES = ["shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"];
 const EPISODE_TYPES = [EPISODE_CANONICAL_FORMAT];
 const SHADOWING_MARATHON_SECTION_ORDER = [
   "setup",
@@ -18,6 +18,14 @@ const SHADOWING_MARATHON_SECTION_ORDER = [
   "final_natural_pass"
 ];
 const PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER = ["brief_setup", "progressive_sentences"];
+const TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER = [
+  "brief_setup",
+  "guided_examples",
+  "transformation_drill",
+  "contrast_drill",
+  "active_challenge",
+  "brief_outro"
+];
 const EPISODE_ROLES = ["narrator_en", "speaker_male_ja", "speaker_female_ja"];
 const EPISODE_INTERACTIONS = ["listen", "repeat", "answer", "shadow"];
 const LEGACY_SECTION_NAMES = [
@@ -450,6 +458,109 @@ function validateProgressiveSentences(section, diagnostics) {
   }
 }
 
+function validateTextbookTransformationPattern(section, sectionIndex, diagnostics) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  if (steps.length === 0 || steps.length % 7 !== 0) {
+    diagnostics.push(`/sections/${sectionIndex}/steps must contain 7-step transformation groups`);
+    return;
+  }
+
+  for (let index = 0; index < steps.length; index += 7) {
+    const meaning = steps[index] || {};
+    const prompt = steps[index + 1] || {};
+    const thinkCue = steps[index + 2] || {};
+    const answerSlow = steps[index + 3] || {};
+    const repeatCue = steps[index + 4] || {};
+    const answerNatural = steps[index + 5] || {};
+    const shadowCue = steps[index + 6] || {};
+
+    if (meaning.role !== "narrator_en" || containsJapaneseCharacters(meaning.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index}/text must be English-only narrator meaning`);
+    }
+    if (!isJapaneseSpeakerRole(prompt.role) || !containsJapaneseCharacters(prompt.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 1}/text must be Japanese source prompt`);
+    }
+    if (!prompt.expectsLearnerResponse || Number(prompt.pauseAfterMs) <= 0) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 1} must include thinking pause`);
+    }
+    if (thinkCue.role !== "narrator_en" || containsJapaneseCharacters(thinkCue.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 2}/text must be English-only think cue`);
+    }
+    if (!isJapaneseSpeakerRole(answerSlow.role) || !containsJapaneseCharacters(answerSlow.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 3}/text must be Japanese transformed answer`);
+    }
+    if (!(answerSlow.interaction === "repeat" || answerSlow.interaction === "answer") || Number(answerSlow.pauseAfterMs) <= 0) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 3} must include repetition pause`);
+    }
+    if (repeatCue.role !== "narrator_en" || containsJapaneseCharacters(repeatCue.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 4}/text must be English-only repeat cue`);
+    }
+    if (!isJapaneseSpeakerRole(answerNatural.role) || !containsJapaneseCharacters(answerNatural.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 5}/text must be Japanese transformed answer`);
+    }
+    if (String(answerSlow.text || "") !== String(answerNatural.text || "")) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 5}/text must repeat identical transformed answer`);
+    }
+    if (!(answerNatural.interaction === "shadow" || answerNatural.interaction === "repeat") || Number(answerNatural.pauseAfterMs) <= 0) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 5} must include shadowing pause`);
+    }
+    if (shadowCue.role !== "narrator_en" || containsJapaneseCharacters(shadowCue.text)) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${index + 6}/text must be English-only shadow cue`);
+    }
+  }
+}
+
+function validateTextbookExerciseDrillSections(episode) {
+  const sections = Array.isArray(episode && episode.sections) ? episode.sections : [];
+  if (sections.length !== TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER.length) {
+    return {
+      valid: false,
+      diagnostics: [
+        `/sections must contain exactly ${TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER.length} sections for textbook_exercise_drill`
+      ]
+    };
+  }
+
+  const diagnostics = [];
+  for (let index = 0; index < TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER.length; index += 1) {
+    const expectedType = TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER[index];
+    const section = sections[index] || {};
+    if (section.type !== expectedType) {
+      diagnostics.push(`/sections/${index}/type must be ${expectedType}`);
+    }
+  }
+
+  validateTextbookTransformationPattern(sections[1] || {}, 1, diagnostics);
+  validateTextbookTransformationPattern(sections[2] || {}, 2, diagnostics);
+  validateTextbookTransformationPattern(sections[4] || {}, 4, diagnostics);
+
+  const contrastSteps = Array.isArray(sections[3] && sections[3].steps) ? sections[3].steps : [];
+  for (let index = 0; index < contrastSteps.length; index += 1) {
+    const step = contrastSteps[index] || {};
+    if (!isJapaneseSpeakerRole(step.role) || !containsJapaneseCharacters(step.text)) {
+      diagnostics.push(`/sections/3/steps/${index}/text contrast_drill should be Japanese-only speaker steps`);
+    }
+  }
+
+  const allSteps = sections.flatMap((section) => Array.isArray(section.steps) ? section.steps : []);
+  for (let index = 0; index < allSteps.length; index += 1) {
+    const step = allSteps[index] || {};
+    const text = String(step.text || "");
+    if (step.role === "narrator_en" && containsJapaneseCharacters(text)) {
+      diagnostics.push(`/steps/${index}/text narrator_en steps must not contain Japanese text`);
+    }
+    if (isJapaneseSpeakerRole(step.role) && containsLatinLetters(text)) {
+      diagnostics.push(`/steps/${index}/text Japanese speaker steps must not contain English letters`);
+    }
+  }
+
+  if (diagnostics.length > 0) {
+    return { valid: false, diagnostics };
+  }
+
+  return { valid: true, diagnostics: [] };
+}
+
 function validateEpisodeV1(episode) {
   const ok = validate(episode);
   if (!ok) {
@@ -464,6 +575,8 @@ function validateEpisodeV1(episode) {
   let sectionValidation;
   if (canonicalType === "progressive_grammar_drill") {
     sectionValidation = validateProgressiveGrammarDrillSections(episode);
+  } else if (canonicalType === "textbook_exercise_drill") {
+    sectionValidation = validateTextbookExerciseDrillSections(episode);
   } else {
     sectionValidation = validateShadowingMarathonSections(episode);
   }
@@ -487,6 +600,7 @@ module.exports = {
   EPISODE_TYPES,
   SHADOWING_MARATHON_SECTION_ORDER,
   PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER,
+  TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER,
   EPISODE_ROLES,
   EPISODE_INTERACTIONS,
   buildEpisodeStep,

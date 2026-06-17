@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/textbook-exercise-analysis.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "exerciseKind",
+    "confidence",
+    "objective",
+    "items",
+    "ambiguities",
+    "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "textbook_exercise_analysis_v1"
+    },
+    "exerciseKind": {
+      "type": "string",
+      "enum": ["form_transformation"]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "fromForm", "toForm", "mustPreserve"],
+      "properties": {
+        "description": { "type": "string", "minLength": 1 },
+        "fromForm": { "type": "string", "minLength": 1 },
+        "toForm": { "type": "string", "minLength": 1 },
+        "mustPreserve": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "englishMeaning", "sourcePromptJa", "answerJa"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "englishMeaning": { "type": "string", "minLength": 1 },
+          "sourcePromptJa": { "type": "string", "minLength": 1 },
+          "answerJa": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "ambiguities": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}
