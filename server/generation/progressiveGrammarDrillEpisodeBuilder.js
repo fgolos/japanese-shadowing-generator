@@ -4,7 +4,27 @@ const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_setup", "progressive_sentences"];
 const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
-const MAX_PAUSE_MS = 8000;
+const MAX_PAUSE_MS = 10000;
+
+function resolveProgressiveDurationProfile(targetDurationSec) {
+  const sec = normalizeTargetDurationSec(targetDurationSec);
+  if (sec <= 180) {
+    return {
+      sentenceCount: 8,
+      pauseMultiplier: 1.1
+    };
+  }
+  if (sec <= 300) {
+    return {
+      sentenceCount: 12,
+      pauseMultiplier: 1.5
+    };
+  }
+  return {
+    sentenceCount: 17,
+    pauseMultiplier: 2.4
+  };
+}
 
 function normalizeOptionalText(value) {
   if (typeof value !== "string") {
@@ -106,8 +126,8 @@ function calculateProgressivePauseMs(japaneseSentence, estimatedSpeechDurationMs
 }
 
 function buildSentenceSeed(normalized) {
-  const usesTariPattern = normalized.grammarTarget.includes("たり");
-  if (usesTariPattern) {
+  const grammarTarget = String(normalized && normalized.grammarTarget || "");
+  if (grammarTarget.includes("たり")) {
     return [
       {
         meaning: "On weekends, I watch movies and read books.",
@@ -124,14 +144,6 @@ function buildSentenceSeed(normalized) {
       {
         meaning: "On holidays, I cook and meet friends.",
         sentence: "休みの日は料理をしたり、友だちに会ったりします。"
-      },
-      {
-        meaning: "After work, I study Japanese and review vocabulary.",
-        sentence: "仕事のあとで日本語を勉強したり、単語を復習したりします。"
-      },
-      {
-        meaning: "When I have time, I practice shadowing and record my voice.",
-        sentence: "時間があるときはシャドーイングをしたり、声を録音したりします。"
       }
     ];
   }
@@ -157,15 +169,75 @@ function buildSentenceSeed(normalized) {
 }
 
 function selectSentenceCount(targetDurationSec) {
-  const rough = Math.round(targetDurationSec / 50);
-  return Math.max(4, Math.min(8, rough));
+  return resolveProgressiveDurationProfile(targetDurationSec).sentenceCount;
+}
+
+function normalizeJapaneseSentenceText(value) {
+  return String(value || "").trim().replace(/[。！？.!?]+$/u, "").trim();
+}
+
+function extractWishPredicateSignature(sentence) {
+  const normalized = normalizeJapaneseSentenceText(sentence);
+  if (!normalized || !normalized.includes("といい")) {
+    return "";
+  }
+
+  const toIiIndex = normalized.indexOf("といい");
+  const head = toIiIndex >= 0 ? normalized.slice(0, toIiIndex) : normalized;
+  const withoutSubject = head.replace(/^[^はがをにでへも]*[はがをにでへも]/u, "").trim();
+  const collapsed = (withoutSubject || head)
+    .replace(/\s+/g, "")
+    // Normalize accidental repeated kana/kanji typing like "混んんで" -> "混んで"
+    .replace(/([ぁ-ゖァ-ヺ一-龯ー])\1+/gu, "$1");
+  return collapsed;
+}
+
+function expandSentencePairsToCount(pairs, count, normalized) {
+  if (!Array.isArray(pairs) || pairs.length === 0) {
+    return [];
+  }
+  const targetCount = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+
+  const deduped = [];
+  const seenSourceSentences = new Set();
+  const seenSourceSignatures = new Set();
+  for (const pair of pairs) {
+    const sentence = String(pair && pair.sentence || "").trim();
+    if (!sentence || seenSourceSentences.has(sentence)) {
+      continue;
+    }
+    const signature = extractWishPredicateSignature(sentence);
+    if (signature && seenSourceSignatures.has(signature)) {
+      continue;
+    }
+    seenSourceSentences.add(sentence);
+    if (signature) {
+      seenSourceSignatures.add(signature);
+    }
+    deduped.push(pair);
+  }
+
+  if (deduped.length >= targetCount) {
+    return deduped.slice(0, targetCount);
+  }
+
+  const expanded = deduped.slice();
+  const seenExpandedSentences = new Set(expanded.map((pair) => String(pair.sentence || "").trim()));
+  const seenWishPredicateSignatures = new Set(
+    expanded
+      .map((pair) => extractWishPredicateSignature(pair && pair.sentence))
+      .filter((signature) => signature)
+  );
+
+  return expanded.slice(0, targetCount);
 }
 
 function buildProgressiveGrammarDrillEpisode(input) {
   const normalized = normalizeProgressiveGrammarDrillInput(input);
+  const durationProfile = resolveProgressiveDurationProfile(normalized.targetDurationSec);
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
   const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
-  const selected = sentenceSeed.slice(0, sentenceCount);
+  const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
   const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence);
 
   const sentenceSteps = [];
@@ -173,7 +245,11 @@ function buildProgressiveGrammarDrillEpisode(input) {
     const entry = selected[index];
     const sentenceId = index + 1;
     const japaneseRole = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
-    const pauseAfterMs = calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
+    const basePauseMs = calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
+    const pauseAfterMs = Math.max(
+      MIN_PAUSE_MS,
+      Math.min(MAX_PAUSE_MS, Math.round(basePauseMs * durationProfile.pauseMultiplier))
+    );
 
     sentenceSteps.push({
       id: `ps-step-${sentenceId}-en`,

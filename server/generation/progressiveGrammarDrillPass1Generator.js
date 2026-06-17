@@ -5,6 +5,16 @@ const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
+    function resolveExpectedPairCount(targetDurationSec) {
+      if (targetDurationSec <= 180) {
+        return 8;
+      }
+      if (targetDurationSec <= 300) {
+        return 12;
+      }
+      return 17;
+    }
+
   const adapter = (options && options.adapter) || null;
   const mode = (env && env.GENERATION_MODE) || "mock";
 
@@ -35,7 +45,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     };
   }
 
-  function validateOutput(rawOutput) {
+  function validateOutput(rawOutput, expectedPairCount) {
     if (!rawOutput) {
       return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_EMPTY_OUTPUT" };
     }
@@ -47,7 +57,19 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_JSON" };
     }
 
-    if (!Array.isArray(parsed.sentencePairs) || parsed.sentencePairs.length < 4 || parsed.sentencePairs.length > 8) {
+    const explicitExpectedPairCount = parsed && typeof parsed === "object" && Number.isFinite(Number(parsed.targetPairCount))
+      ? Math.round(Number(parsed.targetPairCount))
+      : null;
+
+    if (!Array.isArray(parsed.sentencePairs) || parsed.sentencePairs.length < 4 || parsed.sentencePairs.length > 24) {
+      return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR_COUNT" };
+    }
+
+    const effectiveExpectedPairCount = Number.isFinite(Number(expectedPairCount))
+      ? Math.round(Number(expectedPairCount))
+      : explicitExpectedPairCount;
+
+    if (effectiveExpectedPairCount !== null && parsed.sentencePairs.length !== effectiveExpectedPairCount) {
       return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR_COUNT" };
     }
 
@@ -85,33 +107,45 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
   async function generatePass1(input) {
     const normalized = normalizeInput(input);
+    const expectedPairCount = resolveExpectedPairCount(normalized.targetDurationSec);
     const prompt = buildProgressiveGrammarDrillPass1Prompt(normalized);
 
     let rawOutput;
     if (mode === "mock" || !adapter) {
+      const basePairs = [
+        {
+          englishMeaning: "I speak naturally in daily conversation.",
+          japaneseSentence: "日常会話で自然に話します。",
+          estimatedJapaneseSpeechDurationMs: 2600
+        },
+        {
+          englishMeaning: "I want to speak smoothly at work and school.",
+          japaneseSentence: "仕事や学校でもなめらかに話したいです。",
+          estimatedJapaneseSpeechDurationMs: 2700
+        },
+        {
+          englishMeaning: "I stay mindful while speaking.",
+          japaneseSentence: "話すときに相手への伝わり方を意識します。",
+          estimatedJapaneseSpeechDurationMs: 2400
+        },
+        {
+          englishMeaning: "I communicate clearly in different situations.",
+          japaneseSentence: "いろいろな場面でわかりやすく伝えます。",
+          estimatedJapaneseSpeechDurationMs: 2500
+        }
+      ];
+      const pairs = [];
+      for (let index = 0; index < expectedPairCount; index += 1) {
+        const base = basePairs[index % basePairs.length];
+        pairs.push({
+          englishMeaning: `${base.englishMeaning} (${index + 1})`,
+          japaneseSentence: `${base.japaneseSentence}${index + 1}。`,
+          estimatedJapaneseSpeechDurationMs: base.estimatedJapaneseSpeechDurationMs
+        });
+      }
+
       rawOutput = JSON.stringify({
-        sentencePairs: [
-          {
-            englishMeaning: "On weekends, I watch movies and read books.",
-            japaneseSentence: "週末は映画を見たり、本を読んだりします。",
-            estimatedJapaneseSpeechDurationMs: 2600
-          },
-          {
-            englishMeaning: "In the morning, I do homework and listen to audio.",
-            japaneseSentence: "朝は宿題をしたり、音声を聞いたりします。",
-            estimatedJapaneseSpeechDurationMs: 2500
-          },
-          {
-            englishMeaning: "At night, I cook and write my diary.",
-            japaneseSentence: "夜は料理をしたり、日記を書いたりします。",
-            estimatedJapaneseSpeechDurationMs: 2500
-          },
-          {
-            englishMeaning: "On holidays, I walk in the park and take photos.",
-            japaneseSentence: "休みの日は公園を歩いたり、写真を撮ったりします。",
-            estimatedJapaneseSpeechDurationMs: 2800
-          }
-        ],
+        sentencePairs: pairs,
         diagnostics: ["mock_progressive_pairs"],
         warnings: []
       });
@@ -131,7 +165,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       }
     }
 
-    const validation = validateOutput(rawOutput);
+    const validation = validateOutput(rawOutput, expectedPairCount);
     if (!validation.valid) {
       return {
         ok: false,

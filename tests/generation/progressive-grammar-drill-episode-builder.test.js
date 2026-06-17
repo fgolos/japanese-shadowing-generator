@@ -98,11 +98,18 @@ test("pause calculation is deterministic and bounded", () => {
   assert.ok(longPause > shortPauseA);
 });
 
-test("regression: ～たり～たりする first pair is meaning + natural grammar sentence", () => {
+test("regression: provider pair is preserved as meaning + natural grammar sentence", () => {
   const episode = buildProgressiveGrammarDrillEpisode({
     topic: "週末",
     grammarTarget: "～たり～たりする",
-    learnerLevel: "genki_16"
+    learnerLevel: "genki_16",
+    sentencePairs: [
+      {
+        englishMeaning: "On weekends, I watch movies and read books.",
+        japaneseSentence: "週末は映画を見たり、本を読んだりします。",
+        estimatedJapaneseSpeechDurationMs: 2600
+      }
+    ]
   });
 
   const steps = episode.sections[1].steps;
@@ -121,6 +128,26 @@ test("regression: ～たり～たりする first pair is meaning + natural gramm
   assert.equal(firstJa.text.includes("例文"), false);
   assert.equal(firstJa.text.includes("パターン"), false);
   assert.equal(firstJa.text.includes("練習"), false);
+});
+
+test("fallback seed for ～たり～たりする produces natural たり sentences", () => {
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "週末",
+    grammarTarget: "～たり～たりする",
+    learnerLevel: "genki_16"
+  });
+
+  const japaneseLines = episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
+
+  assert.ok(japaneseLines.length > 0);
+  for (const line of japaneseLines) {
+    assert.equal(line.includes("たり"), true);
+    assert.equal(line.includes("文型"), false);
+    assert.equal(line.includes("練習"), false);
+    assert.equal(line.includes("パターン"), false);
+  }
 });
 
 test("uses sentencePair estimated duration when computing pauseAfterMs", () => {
@@ -154,8 +181,172 @@ test("uses sentencePair estimated duration when computing pauseAfterMs", () => {
 
   const firstJapaneseStep = episode.sections[1].steps[1];
   assert.equal(firstJapaneseStep.text, "短い文です。");
-  assert.equal(firstJapaneseStep.pauseAfterMs, calculateProgressivePauseMs("短い文です。", 4500));
-  assert.equal(firstJapaneseStep.pauseAfterMs, 7200);
+  assert.equal(firstJapaneseStep.pauseAfterMs, 10000);
+  assert.ok(firstJapaneseStep.pauseAfterMs > calculateProgressivePauseMs("短い文です。", 4500));
+});
+
+test("7-minute target keeps provider-first sentence count without builder fabrication", () => {
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "週末",
+    grammarTarget: "～たり～たりする",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    sentencePairs: [
+      {
+        englishMeaning: "First pair.",
+        japaneseSentence: "一つ目です。",
+        estimatedJapaneseSpeechDurationMs: 2400
+      },
+      {
+        englishMeaning: "Second pair.",
+        japaneseSentence: "二つ目です。",
+        estimatedJapaneseSpeechDurationMs: 2400
+      },
+      {
+        englishMeaning: "Third pair.",
+        japaneseSentence: "三つ目です。",
+        estimatedJapaneseSpeechDurationMs: 2400
+      },
+      {
+        englishMeaning: "Fourth pair.",
+        japaneseSentence: "四つ目です。",
+        estimatedJapaneseSpeechDurationMs: 2400
+      }
+    ]
+  });
+
+  const progressiveSteps = episode.sections[1].steps;
+  const japaneseSteps = progressiveSteps.filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
+
+  assert.equal(japaneseSteps.length, 4);
+  assert.ok(japaneseSteps[0].pauseAfterMs >= 9000 && japaneseSteps[0].pauseAfterMs <= 10000);
+  assert.ok(japaneseSteps[3].pauseAfterMs >= 9000 && japaneseSteps[3].pauseAfterMs <= 10000);
+});
+
+test("duration buckets calibrate pause scaling for 3, 5, and 7 minutes", () => {
+  const baseInput = {
+    topic: "週末",
+    grammarTarget: "～たり～たりする",
+    learnerLevel: "genki_16",
+    sentencePairs: [
+      { englishMeaning: "A.", japaneseSentence: "一つ目です。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "B.", japaneseSentence: "二つ目です。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "C.", japaneseSentence: "三つ目です。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "D.", japaneseSentence: "四つ目です。", estimatedJapaneseSpeechDurationMs: 2400 }
+    ]
+  };
+
+  const episode3 = buildProgressiveGrammarDrillEpisode({ ...baseInput, targetDurationSec: 180 });
+  const episode5 = buildProgressiveGrammarDrillEpisode({ ...baseInput, targetDurationSec: 300 });
+  const episode7 = buildProgressiveGrammarDrillEpisode({ ...baseInput, targetDurationSec: 420 });
+
+  const firstJaPause = (episode) => episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")[0]
+    .pauseAfterMs;
+
+  assert.ok(firstJaPause(episode3) > 0);
+  assert.ok(firstJaPause(episode5) >= firstJaPause(episode3));
+  assert.ok(firstJaPause(episode7) >= firstJaPause(episode5));
+});
+
+test("provider progressive sentences remain unique in Japanese text", () => {
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "週末",
+    grammarTarget: "～たり～たりする",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    sentencePairs: [
+      {
+        englishMeaning: "On weekends, I watch movies and read books.",
+        japaneseSentence: "週末は映画を見たり、本を読んだりします。",
+        estimatedJapaneseSpeechDurationMs: 2600
+      },
+      {
+        englishMeaning: "In the morning, I do homework and listen to audio.",
+        japaneseSentence: "朝は宿題をしたり、音声を聞いたりします。",
+        estimatedJapaneseSpeechDurationMs: 2500
+      },
+      {
+        englishMeaning: "At night, I cook and write my diary.",
+        japaneseSentence: "夜は料理をしたり、日記を書いたりします。",
+        estimatedJapaneseSpeechDurationMs: 2500
+      },
+      {
+        englishMeaning: "On holidays, I walk in the park and take photos.",
+        japaneseSentence: "休みの日は公園を歩いたり、写真を撮ったりします。",
+        estimatedJapaneseSpeechDurationMs: 2800
+      }
+    ]
+  });
+
+  const japaneseLines = episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
+
+  const unique = new Set(japaneseLines);
+  assert.equal(japaneseLines.length, 4);
+  assert.equal(unique.size, japaneseLines.length);
+});
+
+test("～といい target keeps provider Japanese lines grammar-consistent and unique", () => {
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "～といいですね・～といいね・～といいんですが・～といいんだけど",
+    grammarTarget: "～といいですね・～といいね・～といいんですが・～といいんだけど",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    sentencePairs: [
+      { englishMeaning: "I hope the weather is nice this weekend.", japaneseSentence: "週末は天気がいいといいですね。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope you can come tomorrow.", japaneseSentence: "明日来られるといいね。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "I hope the train is not crowded.", japaneseSentence: "電車が混んでいないといいんですが。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope we can finish the work today.", japaneseSentence: "今日中に仕事が終わるといいんだけど。", estimatedJapaneseSpeechDurationMs: 2800 },
+      { englishMeaning: "I hope the restaurant is open.", japaneseSentence: "その店が開いているといいですね。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "I hope I can sleep well tonight.", japaneseSentence: "今夜はよく眠れるといいんですが。", estimatedJapaneseSpeechDurationMs: 2500 }
+    ]
+  });
+
+  const japaneseLines = episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
+
+  assert.equal(japaneseLines.length, 6);
+  assert.equal(new Set(japaneseLines).size, 6);
+  for (const line of japaneseLines) {
+    assert.ok(line.includes("といい"));
+  }
+});
+
+test("～といい expansion avoids duplicate wish predicates", () => {
+  const episode = buildProgressiveGrammarDrillEpisode({
+    topic: "～といいですね・～といいね・～といいんですが・～といいんだけど",
+    grammarTarget: "～といいですね・～といいね・～といいんですが・～といいんだけど",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    sentencePairs: [
+      { englishMeaning: "I hope the weather is nice this weekend.", japaneseSentence: "今週末は天気がいいといいですね。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope you can come tomorrow.", japaneseSentence: "明日来られるといいね。", estimatedJapaneseSpeechDurationMs: 2400 },
+      { englishMeaning: "I hope the train is not crowded.", japaneseSentence: "電車が混んんでいないといいんですが。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope the store is still open.", japaneseSentence: "お店がまだ開いているといいんだけど。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope we can finish work early today.", japaneseSentence: "今日は仕事が早く終わるといいですね。", estimatedJapaneseSpeechDurationMs: 2600 },
+      { englishMeaning: "I hope the game starts on time.", japaneseSentence: "試合が時間どおりに始まるといいね。", estimatedJapaneseSpeechDurationMs: 2600 }
+    ]
+  });
+
+  const signature = (line) => {
+    const cleaned = String(line || "").trim().replace(/[。！？.!?]+$/u, "");
+    const toIiIndex = cleaned.indexOf("といい");
+    const head = toIiIndex >= 0 ? cleaned.slice(0, toIiIndex) : cleaned;
+    const withoutSubject = head.replace(/^[^はがをにでへも]*[はがをにでへも]/u, "").trim();
+    return (withoutSubject || head).replace(/\s+/g, "");
+  };
+
+  const japaneseLines = episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
+
+  const signatures = japaneseLines.map(signature).filter(Boolean);
+  const crowdedSignatureCount = signatures.filter((s) => s.includes("混んでいない") || s.includes("混んんでいない")).length;
+  assert.equal(new Set(signatures).size, signatures.length);
+  assert.equal(crowdedSignatureCount, 1);
 });
 
 test("mixed-language grammarTarget is sanitized for Japanese setup cue and still composes", () => {

@@ -8,6 +8,17 @@ const { buildCanonicalEpisodeV1, validateEpisodeV1 } = require("./episodeV1Contr
  * Internal module not exposed at public API.
  */
 
+function resolveAssemblerLimits(targetDurationSec) {
+  const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
+  if (sec <= 180) {
+    return { vocabLimit: 6, sentenceLimit: 4, variationLimit: 4, dialogueLimit: 5, recapLimit: 2, repeatCount: 2, pauseMultiplier: 1.0 };
+  }
+  if (sec <= 300) {
+    return { vocabLimit: 8, sentenceLimit: 6, variationLimit: 6, dialogueLimit: 7, recapLimit: 3, repeatCount: 2, pauseMultiplier: 1.5 };
+  }
+  return { vocabLimit: 10, sentenceLimit: 8, variationLimit: 8, dialogueLimit: 10, recapLimit: 4, repeatCount: 3, pauseMultiplier: 1.8 };
+}
+
 function normalizePass1Result(input) {
   const source = input && typeof input === "object" ? input : {};
 
@@ -98,18 +109,47 @@ function normalizeRequiredStringArray(input, fieldName) {
   return normalized;
 }
 
-function buildPass2Episode(pass1Result) {
+function expandItemsToCount(items, targetCount) {
+  const source = Array.isArray(items) ? items : [];
+  const count = Number.isFinite(targetCount) ? Math.max(0, Math.trunc(targetCount)) : 0;
+  if (source.length === 0 || count === 0) {
+    return source;
+  }
+  if (source.length >= count) {
+    return source;
+  }
+
+  const expanded = source.slice();
+  for (let index = source.length; index < count; index += 1) {
+    expanded.push(source[index % source.length]);
+  }
+  return expanded;
+}
+
+function buildPass2Episode(pass1Result, targetDurationSec) {
   const normalized = normalizePass1Result(pass1Result);
   const grammarLabel = normalized.grammarFocus || "natural sentence patterns";
+  const limits = resolveAssemblerLimits(targetDurationSec);
+  const requiredDialogueCount = Math.max(
+    limits.sentenceLimit,
+    limits.variationLimit,
+    limits.dialogueLimit,
+    limits.recapLimit
+  );
+  const expanded = {
+    ...normalized,
+    dialogueLines: expandItemsToCount(normalized.dialogueLines, requiredDialogueCount),
+    anchorVocabulary: expandItemsToCount(normalized.anchorVocabulary, limits.vocabLimit)
+  };
 
   const episode = buildCanonicalEpisodeV1({
-    title: `Shadowing Marathon: ${normalized.topic}`,
-    topic: normalized.topic,
+    title: `Shadowing Marathon: ${expanded.topic}`,
+    topic: expanded.topic,
     language: "ja",
     learnerBoundary: {
-      boundaryText: normalized.boundaryText,
-      bannedConcepts: normalized.bannedConcepts,
-      grammarFocus: normalized.grammarFocus
+      boundaryText: expanded.boundaryText,
+      bannedConcepts: expanded.bannedConcepts,
+      grammarFocus: expanded.grammarFocus
     },
     speakerMap: {
       narrator_en: null,
@@ -117,14 +157,14 @@ function buildPass2Episode(pass1Result) {
       speaker_female_ja: null
     },
     sections: [
-      buildSetupSection(normalized),
-      buildPhraseWarmupSection(normalized),
-      buildSentenceBuildSection(normalized, grammarLabel),
-      buildControlledVariationSection(normalized),
-      buildMiniDialogueSection(normalized),
-      buildFinalNaturalPassSection(normalized)
+      buildSetupSection(expanded),
+      buildPhraseWarmupSection(expanded, limits),
+      buildSentenceBuildSection(expanded, grammarLabel, limits),
+      buildControlledVariationSection(expanded, limits),
+      buildMiniDialogueSection(expanded, limits),
+      buildFinalNaturalPassSection(expanded, limits)
     ],
-    generationWarnings: normalized.warnings
+    generationWarnings: expanded.warnings
   });
 
   return episode;
@@ -153,8 +193,9 @@ function buildSetupSection(normalized) {
   };
 }
 
-function buildPhraseWarmupSection(normalized) {
-  const vocabSamples = normalized.anchorVocabulary.slice(0, 8);
+function buildPhraseWarmupSection(normalized, limits) {
+  const vocabSamples = normalized.anchorVocabulary.slice(0, limits.vocabLimit);
+  const pauseAfterMs = Math.round(1000 * limits.pauseMultiplier);
 
   return {
     id: "sec-2",
@@ -167,8 +208,8 @@ function buildPhraseWarmupSection(normalized) {
         speechText: null,
         pronunciation_kana: null,
         chunkType: "phrase",
-        repeatCount: 2,
-        pauseAfterMs: 1000,
+        repeatCount: limits.repeatCount,
+        pauseAfterMs,
         synthesisSpeed: 0.88,
         interaction: "repeat",
         expectsLearnerResponse: true,
@@ -178,10 +219,12 @@ function buildPhraseWarmupSection(normalized) {
   };
 }
 
-function buildSentenceBuildSection(normalized, grammarLabel) {
-  const exampleSentences = normalized.dialogueLines.slice(0, 6);
+function buildSentenceBuildSection(normalized, grammarLabel, limits) {
+  const exampleSentences = normalized.dialogueLines.slice(0, limits.sentenceLimit);
   const grammarLabels = normalized.anchorGrammar.slice(0, 2);
   const grammarHint = grammarLabels.length > 0 ? ` Focus pattern: ${grammarLabels.join(" / ")}.` : "";
+  const pauseAfterMs = Math.round(1200 * limits.pauseMultiplier);
+  const promptPauseMs = Math.round(1500 * limits.pauseMultiplier);
 
   return {
     id: "sec-3",
@@ -195,7 +238,7 @@ function buildSentenceBuildSection(normalized, grammarLabel) {
         pronunciation_kana: null,
         chunkType: "sentence",
         repeatCount: 1,
-        pauseAfterMs: 1500,
+        pauseAfterMs: promptPauseMs,
         synthesisSpeed: 0.9,
         interaction: "answer",
         expectsLearnerResponse: true,
@@ -208,8 +251,8 @@ function buildSentenceBuildSection(normalized, grammarLabel) {
         speechText: null,
         pronunciation_kana: null,
         chunkType: "sentence",
-        repeatCount: 2,
-        pauseAfterMs: 1200,
+        repeatCount: limits.repeatCount,
+        pauseAfterMs,
         synthesisSpeed: 0.92,
         interaction: "repeat",
         expectsLearnerResponse: true,
@@ -219,13 +262,16 @@ function buildSentenceBuildSection(normalized, grammarLabel) {
   };
 }
 
-function buildControlledVariationSection(normalized) {
-  const samples = normalized.dialogueLines.slice(0, 6);
+function buildControlledVariationSection(normalized, limits) {
+  const samples = normalized.dialogueLines.slice(0, limits.variationLimit);
   if (samples.length < 4) {
     const error = new Error("dialogueLines must contain at least 4 items for controlled_variation");
     error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
     throw error;
   }
+
+  const promptPauseMs = Math.round(1800 * limits.pauseMultiplier);
+  const answerPauseMs = Math.round(1400 * limits.pauseMultiplier);
 
   const promptTemplates = [
     "Say: On weekends, I watch movies and read books.",
@@ -233,7 +279,9 @@ function buildControlledVariationSection(normalized) {
     "Say: On holidays, I take a walk and drink coffee.",
     "Say: In the morning, I check the news and write notes.",
     "Say: At home, I cook and talk with friends.",
-    "Say: On quiet days, I read novels and relax at home."
+    "Say: On quiet days, I read novels and relax at home.",
+    "Say: After work, I go for a walk and listen to music.",
+    "Say: On rainy days, I stay inside and watch a film."
   ];
 
   const steps = samples.flatMap((sample, index) => {
@@ -247,7 +295,7 @@ function buildControlledVariationSection(normalized) {
         pronunciation_kana: null,
         chunkType: "sentence",
         repeatCount: 1,
-        pauseAfterMs: 1800,
+        pauseAfterMs: promptPauseMs,
         synthesisSpeed: 0.95,
         interaction: "answer",
         expectsLearnerResponse: true,
@@ -261,7 +309,7 @@ function buildControlledVariationSection(normalized) {
         pronunciation_kana: null,
         chunkType: "sentence",
         repeatCount: 1,
-        pauseAfterMs: 1400,
+        pauseAfterMs: answerPauseMs,
         synthesisSpeed: 0.95,
         interaction: "repeat",
         expectsLearnerResponse: true,
@@ -277,13 +325,15 @@ function buildControlledVariationSection(normalized) {
   };
 }
 
-function buildMiniDialogueSection(normalized) {
-  const dialogueSamples = normalized.dialogueLines.slice(0, 8);
+function buildMiniDialogueSection(normalized, limits) {
+  const dialogueSamples = normalized.dialogueLines.slice(0, limits.dialogueLimit);
   if (dialogueSamples.length < 4) {
     const error = new Error("dialogueLines must contain at least 4 items for mini_dialogue");
     error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
     throw error;
   }
+
+  const repeatPauseMs = Math.round(1100 * limits.pauseMultiplier);
 
   const stage1Intro = {
     id: "s5-step-1",
@@ -339,7 +389,7 @@ function buildMiniDialogueSection(normalized) {
     pronunciation_kana: null,
     chunkType: "sentence",
     repeatCount: 1,
-    pauseAfterMs: 1100,
+    pauseAfterMs: repeatPauseMs,
     synthesisSpeed: 0.94,
     interaction: "repeat",
     expectsLearnerResponse: true,
@@ -384,8 +434,8 @@ function buildMiniDialogueSection(normalized) {
   };
 }
 
-function buildFinalNaturalPassSection(normalized) {
-  const recap = normalized.dialogueLines.slice(0, 3);
+function buildFinalNaturalPassSection(normalized, limits) {
+  const recap = normalized.dialogueLines.slice(0, limits.recapLimit);
   return {
     id: "sec-6",
     type: "final_natural_pass",
@@ -422,10 +472,11 @@ function buildFinalNaturalPassSection(normalized) {
   };
 }
 
-function assemblePass2Episode(pass1Result) {
+function assemblePass2Episode(pass1Result, options) {
+  const targetDurationSec = options && Number.isFinite(Number(options.targetDurationSec)) ? Number(options.targetDurationSec) : undefined;
   let episode;
   try {
-    episode = buildPass2Episode(pass1Result);
+    episode = buildPass2Episode(pass1Result, targetDurationSec);
   } catch (error) {
     return {
       ok: false,

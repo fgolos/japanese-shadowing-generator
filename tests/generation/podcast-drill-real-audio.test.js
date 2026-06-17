@@ -46,5 +46,228 @@ test("podcast-drill real transcript-only generation works when no audio generato
   assert(!res.script, "Script should not be present when no generator provided");
 });
 
+test("service progressive real flow enforces exact duration-bucket pair count from adapter output", async () => {
+  const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
+    defaults: {
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      synthesisSettingsVersion: 1
+    },
+    roleVoiceMap: {
+      narrator_en: {
+        voice: "en-US-JennyNeural",
+        locale: "en-US"
+      },
+      speaker_male_ja: {
+        voice: "ja-JP-KeitaNeural"
+      },
+      speaker_female_ja: {
+        voice: "ja-JP-NanamiNeural"
+      }
+    }
+  };
+
+  const wishPredicates = [
+    "電車が時間どおりに来る",
+    "会議が予定どおりに終わる",
+    "天気が晴れる",
+    "資料が今日中に完成する",
+    "予約が取れる",
+    "荷物が明日届く",
+    "試験の結果がいい",
+    "店がまだ開いている",
+    "バスがすぐ来る",
+    "静かな席に座れる",
+    "発表がうまくいく",
+    "渋滞が少ない",
+    "友だちが参加できる",
+    "体調が早く良くなる",
+    "予算内で買える",
+    "操作が簡単に終わる",
+    "連絡が早く来る"
+  ];
+
+  const sentencePairs = wishPredicates.map((predicate, index) => ({
+    englishMeaning: `I hope item ${index + 1} goes well.`,
+    japaneseSentence: `${predicate}といいですね。`,
+    estimatedJapaneseSpeechDurationMs: 2500 + index
+  }));
+
+  const adapter = {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({
+        sentencePairs,
+        diagnostics: ["provider_ok"],
+        warnings: []
+      })
+    })
+  };
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    {
+      adapter,
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
+    }
+  );
+
+  const res = await service.generateLesson({
+    topic: "週末",
+    canonicalEpisodeType: "progressive_grammar_drill",
+    grammarTarget: "～といいですね",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real"
+  });
+
+  assert.equal(res.status, "ok", "Generation should succeed");
+  assert.equal(res.generationResult.kind, "episode_v1_podcast_drill_real");
+  assert.equal(res.generationResult.episode.episode_type, "progressive_grammar_drill");
+
+  const jaSteps = res.generationResult.episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
+
+  assert.equal(jaSteps.length, 17, "Progressive section should contain exact 7-minute bucket pair count");
+});
+
+test("service progressive real flow fails when provider returns 16 pairs for 7-minute target", async () => {
+  const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
+    defaults: {
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      synthesisSettingsVersion: 1
+    },
+    roleVoiceMap: {
+      narrator_en: {
+        voice: "en-US-JennyNeural",
+        locale: "en-US"
+      },
+      speaker_male_ja: {
+        voice: "ja-JP-KeitaNeural"
+      },
+      speaker_female_ja: {
+        voice: "ja-JP-NanamiNeural"
+      }
+    }
+  };
+
+  const wishPredicates = [
+    "電車が時間どおりに来る",
+    "会議が予定どおりに終わる",
+    "天気が晴れる",
+    "資料が今日中に完成する",
+    "予約が取れる",
+    "荷物が明日届く",
+    "試験の結果がいい",
+    "店がまだ開いている",
+    "バスがすぐ来る",
+    "静かな席に座れる",
+    "発表がうまくいく",
+    "渋滞が少ない",
+    "友だちが参加できる",
+    "体調が早く良くなる",
+    "予算内で買える",
+    "操作が簡単に終わる"
+  ];
+
+  const sentencePairs = wishPredicates.map((predicate, index) => ({
+    englishMeaning: `I hope item ${index + 1} goes well.`,
+    japaneseSentence: `${predicate}といいですね。`,
+    estimatedJapaneseSpeechDurationMs: 2500 + index
+  }));
+
+  const adapter = {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({
+        sentencePairs,
+        diagnostics: ["provider_ok"],
+        warnings: []
+      })
+    })
+  };
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    {
+      adapter,
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
+    }
+  );
+
+  const res = await service.generateLesson({
+    topic: "週末",
+    canonicalEpisodeType: "progressive_grammar_drill",
+    grammarTarget: "～といいですね",
+    learnerLevel: "genki_16",
+    targetDurationSec: 420,
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real"
+  });
+
+  assert.equal(res.status, "error", "Generation should fail for mismatched pair count");
+  assert.ok(Array.isArray(res.errorCodes));
+  assert.equal(res.errorCodes.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR_COUNT"), true);
+  assert.equal(res.generationResult.kind, "episode_v1_podcast_drill_real");
+  assert.equal(res.generationResult.diagnostics.stage, "progressive_pass1_generation");
+  assert.equal(res.generationResult.diagnostics.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR_COUNT");
+});
+
+test("podcast drill service resolves targetDurationSec from settings for pass1 and pass2", async () => {
+  let seenPass1TargetDurationSec = null;
+  let seenPass2TargetDurationSec = null;
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    {
+      episodeMode: "podcast_drill_real",
+      podcastDrillPass1Generator: {
+        generatePass1: async (input) => {
+          seenPass1TargetDurationSec = input && input.targetDurationSec;
+          return {
+            ok: true,
+            pass1Result: {
+              diagnostics: [],
+              warnings: []
+            }
+          };
+        }
+      },
+      podcastDrillPass2Assembler: {
+        assemblePass2Episode: (_pass1Result, options) => {
+          seenPass2TargetDurationSec = options && options.targetDurationSec;
+          return {
+            ok: false,
+            errorCode: "PODCAST_DRILL_PASS2_TEST_STOP",
+            diagnostics: ["intentional_stop_after_target_duration_assert"]
+          };
+        }
+      }
+    }
+  );
+
+  const res = await service.generateLesson({
+    topic: "weekend plans",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    settings: {
+      targetDurationSec: 420,
+      learnerLevel: "genki_16"
+    }
+  });
+
+  assert.equal(seenPass1TargetDurationSec, 420);
+  assert.equal(seenPass2TargetDurationSec, 420);
+  assert.equal(res.status, "error");
+  assert.equal(res.generationResult.diagnostics.stage, "pass2_assembly");
+});
+
 module.exports = {};
 

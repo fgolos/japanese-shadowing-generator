@@ -156,6 +156,7 @@ test("Pass 2 mini_dialogue uses 4-8 dialogue lines and slices to 8 when input is
     "九番目の文です。"
   ];
 
+  // Default targetDurationSec (undefined → 300s / 5 min) gives dialogueLimit 7
   const episode = buildPass2Episode(buildPass1({ dialogueLines }));
   const miniDialogue = episode.sections.find((sec) => sec.type === "mini_dialogue");
   const stage1Start = miniDialogue.steps.findIndex((step) => step.text === "Stage 1: Listen to the full dialogue at clear speed.");
@@ -165,8 +166,30 @@ test("Pass 2 mini_dialogue uses 4-8 dialogue lines and slices to 8 when input is
     .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
     .map((step) => step.text);
 
-  assert.ok(stage1Dialogue.length >= 4 && stage1Dialogue.length <= 8);
-  assert.deepEqual(stage1Dialogue, dialogueLines.slice(0, 8));
+  assert.ok(stage1Dialogue.length >= 4 && stage1Dialogue.length <= 10);
+  assert.deepEqual(stage1Dialogue, dialogueLines.slice(0, 7));
+});
+
+test("Pass 2 mini_dialogue expands dialogue pool for 7-minute target when provider returns few lines", () => {
+  const dialogueLines = [
+    "今日は何をしますか。",
+    "週末は家で勉強します。",
+    "午後は友だちと話します。",
+    "夜は本を読みます。"
+  ];
+
+  const episode = buildPass2Episode(buildPass1({ dialogueLines }), 420);
+  const miniDialogue = episode.sections.find((sec) => sec.type === "mini_dialogue");
+  const stage1Start = miniDialogue.steps.findIndex((step) => step.text === "Stage 1: Listen to the full dialogue at clear speed.");
+  const stage2Start = miniDialogue.steps.findIndex((step) => step.text === "Stage 2: Repeat each line after the pause.");
+  const stage1Dialogue = miniDialogue.steps
+    .slice(stage1Start + 1, stage2Start)
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text);
+
+  assert.equal(stage1Dialogue.length, 10);
+  assert.deepEqual(stage1Dialogue.slice(0, 4), dialogueLines);
+  assert.deepEqual(stage1Dialogue.slice(4, 8), dialogueLines);
 });
 
 test("Pass 2 mini_dialogue contains all three required MVP stages", () => {

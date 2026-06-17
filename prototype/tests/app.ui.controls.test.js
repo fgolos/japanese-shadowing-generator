@@ -16,6 +16,19 @@ test("generation format control remains visible", () => {
   assert.ok(html.includes("Generate Episode"));
 });
 
+test("duration selector exposes 3, 5, and 7 minute options with 5 as default", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"durationSelect\""));
+  assert.ok(html.includes("Episode length"));
+  assert.ok(html.includes("value=\"180\""));
+  assert.ok(html.includes("value=\"300\" selected"));
+  assert.ok(html.includes("value=\"420\""));
+  assert.ok(html.includes(">3 minutes<"));
+  assert.ok(html.includes(">5 minutes<"));
+  assert.ok(html.includes(">7 minutes<"));
+});
+
 test("mode selector and removed static regression option are not exposed", () => {
   const html = readIndexHtml();
 

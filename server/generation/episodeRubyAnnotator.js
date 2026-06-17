@@ -33,13 +33,19 @@ function extractRubySpeakableText(text) {
     return "";
   }
 
-  return text
-    .replace(
-      /<ruby>\s*([\s\S]*?)\s*<rt>\s*([\s\S]*?)\s*<\/rt>\s*(?:<rp>[\s\S]*?<\/rp>\s*)*<\/ruby>/gi,
-      (_match, _base, reading) => String(reading || "").trim()
-    )
-    .replace(/<\/?(ruby|rt|rp)>/gi, "")
-    .trim();
+  // Pass the original Japanese text (kanji + kana) to Azure TTS by stripping
+  // only the ruby markup while keeping the base layer intact.
+  //
+  // Why not extract pure kana readings?
+  // Kana-only strings lose word-boundary information. In extracted kana, a word
+  // like はやく placed after particle が produces the sequence がはやく, and Azure
+  // TTS — correctly applying Japanese particle rules — reads は as ワ, giving
+  // わやく instead of the correct はやく.
+  //
+  // With the original kanji+kana text (お子さんが早く…), Azure's Japanese
+  // language model knows 早く is a word and reads its は as は, while still
+  // reading a standalone particle は (明日は天気が…) correctly as ワ.
+  return stripRuby(text);
 }
 
 function buildRubyPrompt(items) {

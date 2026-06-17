@@ -30,17 +30,19 @@
         : "real"
     };
 
+    const input = options && typeof options === "object" ? options : {};
+
+    if (Number.isFinite(Number(input.targetDurationSec))) {
+      payload.targetDurationSec = Number(input.targetDurationSec);
+    }
+
     if (format === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL) {
-      const input = options && typeof options === "object" ? options : {};
       const grammarTarget = String(input.grammarTarget || topic || "").trim();
       if (grammarTarget) {
         payload.grammarTarget = grammarTarget;
       }
       if (typeof input.learnerLevel === "string" && input.learnerLevel.trim()) {
         payload.learnerLevel = input.learnerLevel.trim();
-      }
-      if (Number.isFinite(Number(input.targetDurationSec))) {
-        payload.targetDurationSec = Number(input.targetDurationSec);
       }
       if (Array.isArray(input.topicPreferences)) {
         payload.topicPreferences = input.topicPreferences;
@@ -649,6 +651,7 @@
     topicInput: document.getElementById("topicInput"),
     topicHelp: document.getElementById("topicHelp"),
     generationFormatSelect: document.getElementById("generationFormatSelect"),
+    durationSelect: document.getElementById("durationSelect"),
     generateBtn: document.getElementById("generateBtn"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
@@ -2729,6 +2732,12 @@
     return GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
   }
 
+  function getSelectedDurationSecFromDom() {
+    const VALID_DURATIONS = [180, 300, 420];
+    const raw = dom.durationSelect ? Number(dom.durationSelect.value) : NaN;
+    return VALID_DURATIONS.includes(raw) ? raw : 300;
+  }
+
   function getProgressStageLabel(stage) {
     const key = String(stage || "").trim();
     if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
@@ -2885,7 +2894,8 @@
       resetLoadedLessonState();
       const requestPayload = buildGenerationRequestPayload(
         state.enteredTopic,
-        getSelectedGenerationFormatFromDom()
+        getSelectedGenerationFormatFromDom(),
+        { targetDurationSec: getSelectedDurationSecFromDom() }
       );
 
       const payload = await requestGenerationWithProgress(requestPayload);

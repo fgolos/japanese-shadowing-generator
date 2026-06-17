@@ -6,7 +6,19 @@
  * Kept separate from episode assembly prompts.
  */
 
-function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts) {
+function resolveContentTargets(targetDurationSec) {
+  const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
+  if (sec <= 180) {
+    return { dialogueLines: "5-6", vocabItems: "6-8", phraseChunks: "6", sentences: "4", variations: "4", miniDialogueLines: "4-5" };
+  }
+  if (sec <= 300) {
+    return { dialogueLines: "8-10", vocabItems: "10-12", phraseChunks: "8", sentences: "5-6", variations: "5-6", miniDialogueLines: "6-8" };
+  }
+  return { dialogueLines: "12-15", vocabItems: "12-15", phraseChunks: "8-10", sentences: "7-8", variations: "7-8", miniDialogueLines: "8-10" };
+}
+
+function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, targetDurationSec) {
+  const ct = resolveContentTargets(targetDurationSec);
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;
   const boundaryLine = learnerBoundaryText ? String(learnerBoundaryText).trim() : null;
@@ -21,10 +33,12 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     grammarLine ? `- grammarFocus: ${grammarLine}` : "- grammarFocus: (none)",
     boundaryLine ? `- learnerBoundary: ${boundaryLine}` : "- learnerBoundary: (none)",
     bannedList.length > 0 ? `- bannedConcepts: ${JSON.stringify(bannedList)}` : "- bannedConcepts: (none)",
+    `- targetDialogueLines: ${ct.dialogueLines}`,
+    `- targetVocabItems: ${ct.vocabItems}`,
     "",
     "OBJECTIVE:",
     "Generate Pass 1 core dialogue material for canonical podcast_drill / shadowing_marathon:",
-    "1. 5-10 coherent Japanese dialogue lines centered on the topic.",
+    `1. ${ct.dialogueLines} coherent Japanese dialogue lines centered on the topic.`,
     "2. If grammarFocus is provided, use it naturally (not forced) in realistic lines.",
     "3. Lines should be practical everyday Japanese suitable for shadowing.",
     "4. Avoid textbook Japanese, awkward direct translations, and grammar lecture tone.",
@@ -35,11 +49,11 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     "9. Prepare material for this exact section order:",
     "   setup -> phrase_warmup -> sentence_build -> controlled_variation -> mini_dialogue -> final_natural_pass",
     "10. Final episode contract target is format='podcast_drill' and episode_type='shadowing_marathon'.",
-    "11. Material should support: phrase_warmup 6-8 phrase chunks, sentence_build 4-6 sentences, controlled_variation 4-6 Say-style prompt-answer pairs, mini_dialogue 4-8 lines with 3 stages, and listen-only final_natural_pass unless explicit pauses are provided.",
+    `11. Material should support: phrase_warmup ${ct.phraseChunks} phrase chunks, sentence_build ${ct.sentences} sentences, controlled_variation ${ct.variations} Say-style prompt-answer pairs, mini_dialogue ${ct.miniDialogueLines} lines with 3 stages, and listen-only final_natural_pass unless explicit pauses are provided.`,
     "",
     "ANCHOR EXTRACTION (automatic):",
     "From the dialogue lines above, extract:",
-    "- Vocabulary: 8-15 unique Japanese words/phrases from the dialogue, formatted as simple list.",
+    `- Vocabulary: ${ct.vocabItems} unique Japanese words/phrases from the dialogue, formatted as simple list.`,
     "- Grammar: 3-8 grammar patterns/constructions observed or emphasized in the dialogue.",
     "",
     "OUTPUT JSON SHAPE:",
@@ -52,9 +66,9 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     }, null, 2),
     "",
     "CONSTRAINTS:",
-    "- dialogueLines: array of 5-10 Japanese sentence strings, no English, no translations.",
+    `- dialogueLines: array of ${ct.dialogueLines} Japanese sentence strings, no English, no translations.`,
     "- Each line should be 5-20 characters (roughly 2-7 words).",
-    "- anchorVocabulary: array of 8-15 strings, each a word or short phrase from dialogue.",
+    `- anchorVocabulary: array of ${ct.vocabItems} strings, each a word or short phrase from dialogue.`,
     "- anchorGrammar: array of 3-8 strings, each a grammar pattern like '～たり', 'N です', etc.",
     "- diagnostics: optional array of strings explaining any constraints applied.",
     "- warnings: optional array of constraint violations or quality notes.",

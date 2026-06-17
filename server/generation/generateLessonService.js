@@ -113,6 +113,7 @@ function createGenerateLessonService(env, options) {
       canonicalEpisodeType: resolveCanonicalEpisodeType(input),
       settings: normalizedSettings
     };
+    const resolvedTargetDurationSec = resolveTargetDurationSec(generationInput);
 
     const baseMeta = {
       requestId,
@@ -163,8 +164,7 @@ function createGenerateLessonService(env, options) {
             || normalizeOptionalText(generationInput.grammarFocus),
           learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
             || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
-          targetDurationSec: generationInput.targetDurationSec
-            || (generationInput.settings && generationInput.settings.targetDurationSec),
+          targetDurationSec: resolvedTargetDurationSec,
           topicPreferences: Array.isArray(generationInput.topicPreferences) ? generationInput.topicPreferences : []
         });
 
@@ -277,7 +277,8 @@ function createGenerateLessonService(env, options) {
         topic: requestedTopic,
         grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
         learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
-        bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : []
+        bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
+        targetDurationSec: resolvedTargetDurationSec
       });
 
       if (!pass1Result.ok) {
@@ -290,7 +291,9 @@ function createGenerateLessonService(env, options) {
       }
 
       await trackStage("script_generated");
-      const pass2Result = podcastDrillPass2Assembler.assemblePass2Episode(pass1Result.pass1Result);
+      const pass2Result = podcastDrillPass2Assembler.assemblePass2Episode(pass1Result.pass1Result, {
+        targetDurationSec: resolvedTargetDurationSec
+      });
       if (!pass2Result.ok) {
         return buildEpisodePodcastDrillRealFailurePayload(
           baseMeta,
@@ -691,6 +694,22 @@ function normalizeOptionalText(value) {
   }
   const trimmed = value.trim();
   return trimmed || null;
+}
+
+function resolveTargetDurationSec(input) {
+  const source = input && typeof input === "object" ? input : {};
+
+  const topLevel = Number(source.targetDurationSec);
+  if (Number.isFinite(topLevel) && topLevel > 0) {
+    return topLevel;
+  }
+
+  const fromSettings = Number(source.settings && source.settings.targetDurationSec);
+  if (Number.isFinite(fromSettings) && fromSettings > 0) {
+    return fromSettings;
+  }
+
+  return undefined;
 }
 
 function isRetryableEpisodeRealError(code) {

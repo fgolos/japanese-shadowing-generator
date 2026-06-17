@@ -41,6 +41,42 @@ test("buildGenerationRequestPayload can select progressive_grammar_drill", () =>
   assert.equal(payload.grammarTarget, "〜たり〜たりする");
 });
 
+test("buildGenerationRequestPayload omits targetDurationSec when no options supplied", () => {
+  const payload = buildGenerationRequestPayload("週末");
+
+  assert.equal(Object.prototype.hasOwnProperty.call(payload, "targetDurationSec"), false);
+});
+
+test("buildGenerationRequestPayload sends targetDurationSec 180 for podcast drill (3 min)", () => {
+  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 180 });
+
+  assert.equal(payload.targetDurationSec, 180);
+  assert.equal(payload.episodeGenerationMode, "real");
+});
+
+test("buildGenerationRequestPayload sends targetDurationSec 300 for podcast drill (5 min)", () => {
+  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 300 });
+
+  assert.equal(payload.targetDurationSec, 300);
+});
+
+test("buildGenerationRequestPayload sends targetDurationSec 420 for podcast drill (7 min)", () => {
+  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 420 });
+
+  assert.equal(payload.targetDurationSec, 420);
+});
+
+test("buildGenerationRequestPayload sends targetDurationSec for progressive grammar drill", () => {
+  const payload = buildGenerationRequestPayload(
+    "〜たり〜たりする",
+    GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL,
+    { targetDurationSec: 420 }
+  );
+
+  assert.equal(payload.targetDurationSec, 420);
+  assert.equal(payload.canonicalEpisodeType, "progressive_grammar_drill");
+});
+
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {
   const state = resolveDownloadState(
     { src: "/artifacts/r1/lesson.mp3", downloadName: "lesson.mp3" },

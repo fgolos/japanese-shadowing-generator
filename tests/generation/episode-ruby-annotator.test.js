@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 
 const { annotateEpisodeTextWithRuby } = require("../../server/generation/episodeRubyAnnotator");
 
-function buildScaffolding() {
+function buildScaffolding(originalText) {
+  const text = originalText || "昨夜、すしをたべた。";
   return {
     episode: {
       title: "Ruby Sync Test",
@@ -14,7 +15,7 @@ function buildScaffolding() {
             {
               id: "s1",
               role: "speaker_female_ja",
-              text: "昨夜、すしをたべた。",
+              text,
               speechText: null,
               pronunciation_kana: null
             }
@@ -29,7 +30,7 @@ function buildScaffolding() {
         sectionType: "drill",
         playbackOrder: 0,
         role: "speaker_female_ja",
-        text: "昨夜、すしをたべた。",
+        text,
         speechText: null,
         pronunciation_kana: null,
         repeatCount: 1,
@@ -44,8 +45,8 @@ function buildScaffolding() {
         instanceId: "s1__1",
         sourceStepId: "s1",
         role: "speaker_female_ja",
-        text: "昨夜、すしをたべた。",
-        speakableText: "昨夜、すしをたべた。",
+        text,
+        speakableText: text,
         synthesisSpeed: 0.94
       }
     ],
@@ -53,7 +54,7 @@ function buildScaffolding() {
       synthesisRequests: [
         {
           synthesisKey: "syn_1",
-          text: "昨夜、すしをたべた。",
+          text,
           synthesisSpeed: 0.94,
           role: "speaker_female_ja",
           playbackInstanceIds: ["s1__1"]
@@ -70,30 +71,110 @@ function buildScaffolding() {
   };
 }
 
-test("ruby annotation updates display text and synthesis speech text to the same reading", async () => {
-  const scaffolding = buildScaffolding();
+test("ruby annotation updates display text and sets original Japanese as synthesis text for Azure TTS", async () => {
+  const scaffolding = buildScaffolding("昨夜、すしをたべた。");
   const adapter = {
     async generateRubyAnnotations() {
       return {
         rawOutput: JSON.stringify({
-          items: [
-            {
-              stepId: "s1",
-              rubyText: "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。"
-            }
-          ]
+          items: [{ stepId: "s1", rubyText: "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。" }]
         })
       };
     }
   };
-
   const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
-
   assert.equal(result.playbackSteps[0].text, "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。");
-  assert.equal(result.playbackSteps[0].speechText, "ゆうべ、すしをたべた。");
+  assert.equal(result.playbackSteps[0].speechText, "昨夜、すしをたべた。");
   assert.equal(result.playbackInstances[0].text, "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。");
-  assert.equal(result.playbackInstances[0].speakableText, "ゆうべ、すしをたべた。");
+  assert.equal(result.playbackInstances[0].speakableText, "昨夜、すしをたべた。");
   assert.equal(result.episode.sections[0].steps[0].text, "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。");
-  assert.equal(result.episode.sections[0].steps[0].speechText, "ゆうべ、すしをたべた。");
-  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "ゆうべ、すしをたべた。");
+  assert.equal(result.episode.sections[0].steps[0].speechText, "昨夜、すしをたべた。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "昨夜、すしをたべた。");
+});
+
+test("ruby annotation sets original Japanese text as speechText, preserving を for Azure TTS", async () => {
+  const scaffolding = buildScaffolding("映画を見ます。");
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "<ruby>映画<rt>えいが</rt></ruby>を<ruby>見<rt>み</rt></ruby>ます。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  assert.equal(result.playbackSteps[0].speechText, "映画を見ます。");
+  assert.equal(result.playbackInstances[0].speakableText, "映画を見ます。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "映画を見ます。");
+});
+
+test("ruby annotation sets original Japanese text as speechText, preserving は for Azure TTS particle detection", async () => {
+  const scaffolding = buildScaffolding("明日は天気がいいといいですね。");
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "<ruby>明日<rt>あした</rt></ruby>は<ruby>天気<rt>てんき</rt></ruby>がいいといいですね。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  assert.equal(result.playbackSteps[0].speechText, "明日は天気がいいといいですね。");
+  assert.equal(result.playbackInstances[0].speakableText, "明日は天気がいいといいですね。");
+  assert.equal(result.episode.sections[0].steps[0].speechText, "明日は天気がいいといいですね。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "明日は天気がいいといいですね。");
+});
+
+test("ruby annotation passes original Japanese text so Azure TTS reads 早く as はやく after は (朝は早く case)", async () => {
+  const scaffolding = buildScaffolding("明日の朝は早く起きられるといいんですが。");
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "<ruby>明日<rt>あした</rt></ruby>の<ruby>朝<rt>あさ</rt></ruby>は<ruby>早く<rt>はやく</rt></ruby><ruby>起きられる<rt>おきられる</rt></ruby>といいんですが。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  // speechText = original Japanese; Azure reads 早く as a word (はやく) and は as particle (ワ).
+  assert.equal(result.playbackSteps[0].speechText, "明日の朝は早く起きられるといいんですが。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "明日の朝は早く起きられるといいんですが。");
+});
+
+test("ruby annotation passes original Japanese text so Azure TTS reads 早く as はやく after が (お子さん case)", async () => {
+  const scaffolding = buildScaffolding("お子さんが早く元気になるといいですね。");
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "お<ruby>子<rt>こ</rt></ruby>さんが<ruby>早く<rt>はやく</rt></ruby><ruby>元気<rt>げんき</rt></ruby>になるといいですね。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  // In kana-only context がはやく, Azure would misread は as particle ワ → わやく.
+  // With original kanji text, Azure knows 早く is a word and reads correctly.
+  assert.equal(result.playbackSteps[0].speechText, "お子さんが早く元気になるといいですね。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "お子さんが早く元気になるといいですね。");
+});
+
+test("ruby annotation sets original Japanese text as speechText, preserving へ for Azure TTS", async () => {
+  const scaffolding = buildScaffolding("学校へ行きます。");
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "<ruby>学校<rt>がっこう</rt></ruby>へ<ruby>行<rt>い</rt></ruby>きます。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  // Original Japanese text passed to Azure; は、へ、を handled correctly by Azure's language model.
+  assert.equal(result.playbackSteps[0].speechText, "学校へ行きます。");
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, "学校へ行きます。");
 });

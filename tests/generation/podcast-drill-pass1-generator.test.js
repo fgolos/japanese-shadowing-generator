@@ -11,10 +11,11 @@ test("Pass 1 prompt includes Shadowing Marathon constraints and excludes legacy 
   assert.ok(prompt.includes("podcast_drill"));
   assert.ok(prompt.includes("shadowing_marathon"));
   assert.ok(prompt.includes("setup -> phrase_warmup -> sentence_build -> controlled_variation -> mini_dialogue -> final_natural_pass"));
-  assert.ok(prompt.includes("phrase_warmup 6-8"));
-  assert.ok(prompt.includes("sentence_build 4-6"));
-  assert.ok(prompt.includes("controlled_variation 4-6 Say-style"));
-  assert.ok(prompt.includes("mini_dialogue 4-8 lines with 3 stages"));
+  // Default (no targetDurationSec) resolves to 5-min (300s) targets
+  assert.ok(prompt.includes("phrase_warmup 8 phrase chunks"));
+  assert.ok(prompt.includes("sentence_build 5-6 sentences"));
+  assert.ok(prompt.includes("controlled_variation 5-6 Say-style"));
+  assert.ok(prompt.includes("mini_dialogue 6-8 lines with 3 stages"));
   assert.ok(prompt.includes("listen-only final_natural_pass"));
   assert.equal(prompt.includes("grammar_sandwich"), false);
   assert.equal(prompt.includes("outro_challenge"), false);

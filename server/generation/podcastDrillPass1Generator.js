@@ -34,7 +34,8 @@ function createPodcastDrillPass1Generator(env, options) {
       topic,
       grammarFocus,
       learnerBoundaryText,
-      bannedConcepts
+      bannedConcepts,
+      targetDurationSec: Number.isFinite(Number(source.targetDurationSec)) ? Number(source.targetDurationSec) : null
     };
   }
 
@@ -110,7 +111,8 @@ function createPodcastDrillPass1Generator(env, options) {
       normalized.topic,
       normalized.grammarFocus,
       normalized.learnerBoundaryText,
-      normalized.bannedConcepts
+      normalized.bannedConcepts,
+      normalized.targetDurationSec
     );
 
     let rawOutput;

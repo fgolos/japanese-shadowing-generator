@@ -11,6 +11,11 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
   const topicPreferenceLine = topicPreferences.length > 0
     ? `- topicPreferences: ${JSON.stringify(topicPreferences)}`
     : "- topicPreferences: (none)";
+  const requestedPairCount = targetDurationSec <= 180
+    ? 8
+    : targetDurationSec <= 300
+      ? 12
+      : 17;
 
   return [
     "You are generating sentence pairs for a canonical progressive grammar drill episode as STRICT JSON.",
@@ -24,7 +29,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     topicPreferenceLine,
     "",
     "OBJECTIVE:",
-    "Generate 4-8 sentence pairs for section type progressive_sentences.",
+    `Generate exactly ${requestedPairCount} sentence pairs for section type progressive_sentences.`,
     "Each pair must contain:",
     "1) englishMeaning: direct English meaning/translation of the Japanese sentence.",
     "2) japaneseSentence: natural learner-safe Japanese sentence using the grammar target.",
@@ -32,14 +37,18 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "STRICT CONTENT RULES:",
     "- English lines must be direct meanings/translations, not instructions.",
     "- NEVER output instructional English such as: 'Let's start', 'I will add', 'Now connect', 'Use the same pattern', 'Final line'.",
-    "- Japanese lines must be natural routine/weekend/action sentences.",
+    "- Japanese lines must be natural, practical, and varied in situation/topic.",
+    "- Every japaneseSentence MUST clearly use the requested grammarTarget.",
+    "- Do not output japaneseSentence items that omit the grammarTarget pattern.",
+    "- Do not output near-duplicates; keep each pair semantically distinct.",
     "- Japanese lines must NOT talk about grammar labels or study meta language.",
     "- Do not include phrases like: 'について、短く話します', '例文', 'パターン', '練習'.",
     "- Do not mix Japanese text inside englishMeaning.",
     "- Do not include English words inside japaneseSentence.",
     "",
-    "SPECIAL FOCUS:",
-    "- If grammarTarget is ～たり～たりする, produce natural action-pair examples (weekend/routine context).",
+    "DIVERSITY REQUIREMENTS (grammar-agnostic):",
+    "- Cover varied contexts (home, school/work, travel, social, planning, daily tasks).",
+    "- Avoid reusing the same predicate intent with only noun/subject swaps.",
     "- Keep all lines practical for shadowing learners.",
     "",
     "OUTPUT JSON SHAPE:",
@@ -56,7 +65,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     }, null, 2),
     "",
     "HARD CONSTRAINTS:",
-    "- sentencePairs: array length 4-8",
+    `- sentencePairs: array length exactly ${requestedPairCount}`,
     "- englishMeaning: non-empty English text and no Japanese characters",
     "- japaneseSentence: non-empty Japanese text and no English letters",
     "- estimatedJapaneseSpeechDurationMs: optional positive integer",
