@@ -72,6 +72,13 @@ test("library and episode headers expose New actions", () => {
   assert.ok(html.includes("id=\"playNewBtn\""));
 });
 
+test("library footer exposes bulk MP3 download action", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"bulkDownloadMp3Btn\""));
+  assert.ok(html.includes(">Download MP3<"));
+});
+
 test("create and episode headers expose Episodes list actions", () => {
   const html = readIndexHtml();
 

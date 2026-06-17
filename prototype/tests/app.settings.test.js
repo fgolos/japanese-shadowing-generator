@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const {
   GENERATION_FORMATS,
   buildGenerationRequestPayload,
-  resolveDownloadState
+  resolveDownloadState,
+  sanitizeMp3DownloadNameBase,
+  resolveBulkDownloadTitle
 } = require("../scripts/app.js");
 
 test("buildGenerationRequestPayload defaults to podcast drill real transcript request", () => {
@@ -106,4 +108,21 @@ test("resolveDownloadState clears stale links for transcript-only episodes", () 
   assert.equal(previewState.script.visible, false);
   assert.equal(previewState.script.href, "");
   assert.equal(previewState.script.downloadName, "");
+});
+
+test("bulk MP3 filename prefers saved title over requested topic", () => {
+  const lessonEntry = {
+    title: "Podcast Drill: Travel",
+    requestedTopic: "travel"
+  };
+
+  const resolvedTitle = resolveBulkDownloadTitle(lessonEntry, {
+    lesson: {
+      topic: "travel"
+    }
+  }, "lesson-123");
+
+  const filename = sanitizeMp3DownloadNameBase(resolvedTitle, "episode-lesson-123") + ".mp3";
+  assert.equal(filename, "Podcast Drill Travel.mp3");
+  assert.notEqual(filename, "travel.mp3");
 });

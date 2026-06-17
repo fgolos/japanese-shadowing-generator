@@ -663,6 +663,10 @@ body {
   text-align: center;
 }
 
+.library-table-footer-row .button {
+  white-space: nowrap;
+}
+
 .library-table-actions {
   display: flex;
   flex-wrap: wrap;

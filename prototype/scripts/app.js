@@ -559,6 +559,8 @@
     buildGenerationRequestPayload,
     resolveResponseKind,
     resolveDownloadState,
+    sanitizeMp3DownloadNameBase,
+    resolveBulkDownloadTitle,
     buildBase64AudioDataUrl,
     buildScriptDataUrl,
     summarizeArtifactSource,
@@ -655,6 +657,7 @@
     generateBtn: document.getElementById("generateBtn"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
+    bulkDownloadMp3Btn: document.getElementById("bulkDownloadMp3Btn"),
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
@@ -1189,6 +1192,12 @@
     if (dom.bulkDeleteBtn) {
       dom.bulkDeleteBtn.addEventListener("click", async function () {
         await bulkDeleteSelectedLessons();
+      });
+    }
+
+    if (dom.bulkDownloadMp3Btn) {
+      dom.bulkDownloadMp3Btn.addEventListener("click", async function () {
+        await bulkDownloadSelectedLessonMp3s();
       });
     }
 
@@ -1746,6 +1755,10 @@
       dom.bulkDeleteBtn.disabled = selectedCount === 0;
     }
 
+    if (dom.bulkDownloadMp3Btn) {
+      dom.bulkDownloadMp3Btn.disabled = selectedCount === 0;
+    }
+
     if (dom.librarySelectAllVisible) {
       const visibleCount = visibleIds.size;
       let selectedVisibleCount = 0;
@@ -1854,6 +1867,143 @@
     state.pendingDeleteEpisodeIds = selectedIds;
     state.pendingDeleteEpisodeId = null;
     showDeleteConfirmModal(selectedIds.length, null);
+  }
+
+  function sanitizeMp3DownloadNameBase(input, fallback) {
+    const raw = String(input || "").trim();
+    const candidate = raw || String(fallback || "episode").trim() || "episode";
+
+    // Replace reserved filesystem characters to keep downloads portable.
+    const withoutInvalidChars = candidate.replace(/[\\/:*?"<>|]/g, " ");
+    const collapsed = withoutInvalidChars.replace(/\s+/g, " ").trim();
+    const withoutTrailingDots = collapsed.replace(/[.\s]+$/g, "");
+    return withoutTrailingDots || "episode";
+  }
+
+  function triggerFileDownload(href, downloadName) {
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.download = downloadName;
+    anchor.rel = "noopener";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+
+  function resolveBulkDownloadTitle(lessonEntry, normalizedResponse, lessonId) {
+    const libraryTitle = String(lessonEntry && lessonEntry.title || "").trim();
+    if (libraryTitle) {
+      return libraryTitle;
+    }
+
+    const displayName = String(lessonEntry && lessonEntry.displayName || "").trim();
+    if (displayName) {
+      return displayName;
+    }
+
+    const responseLesson = normalizedResponse && normalizedResponse.lesson;
+    const responseTitle = String(responseLesson && responseLesson.title || "").trim();
+    if (responseTitle) {
+      return responseTitle;
+    }
+
+    const requestedTopic = String(lessonEntry && lessonEntry.requestedTopic || "").trim();
+    if (requestedTopic) {
+      return requestedTopic;
+    }
+
+    const lessonTopic = String(lessonEntry && lessonEntry.topic || "").trim();
+    if (lessonTopic) {
+      return lessonTopic;
+    }
+
+    const responseTopic = String(responseLesson && responseLesson.topic || "").trim();
+    if (responseTopic) {
+      return responseTopic;
+    }
+
+    return "episode-" + String(lessonId || "").trim();
+  }
+
+  async function bulkDownloadSelectedLessonMp3s() {
+    const selectedIds = Array.from(state.librarySelectedLessonIds || []);
+    if (selectedIds.length === 0) {
+      return;
+    }
+
+    setLibraryStatus("Preparing MP3 downloads for " + selectedIds.length + " episode(s)...");
+
+    const lessonsById = new Map((state.libraryLessons || []).map(function (lesson) {
+      return [String(lesson && lesson.lessonId || "").trim(), lesson];
+    }));
+
+    let downloadedCount = 0;
+    const skippedMissingAudio = [];
+    const failedIds = [];
+
+    for (const lessonId of selectedIds) {
+      const normalizedId = String(lessonId || "").trim();
+      if (!normalizedId) {
+        continue;
+      }
+
+      try {
+        const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId));
+
+        let payload = null;
+        try {
+          payload = await response.json();
+        } catch (_error) {
+          payload = null;
+        }
+
+        if (!response.ok || !payload || payload.status !== "ok") {
+          failedIds.push(normalizedId);
+          continue;
+        }
+
+        const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(
+          normalizeLibraryLessonResponse(payload)
+        );
+        const audioSrc = String(normalizedResponse && normalizedResponse.audio && normalizedResponse.audio.src || "").trim();
+        if (!audioSrc) {
+          skippedMissingAudio.push(normalizedId);
+          continue;
+        }
+
+        const lessonEntry = lessonsById.get(normalizedId) || null;
+        const title = resolveBulkDownloadTitle(lessonEntry, normalizedResponse, normalizedId);
+        const fileNameBase = sanitizeMp3DownloadNameBase(title, "episode-" + normalizedId);
+        triggerFileDownload(audioSrc, fileNameBase + ".mp3");
+        downloadedCount += 1;
+      } catch (_error) {
+        failedIds.push(normalizedId);
+      }
+    }
+
+    if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
+      const errorLines = [];
+      if (failedIds.length > 0) {
+        errorLines.push("Could not prepare MP3 downloads for: " + failedIds.join(", "));
+      }
+      if (skippedMissingAudio.length > 0) {
+        errorLines.push("Episodes without downloadable MP3: " + skippedMissingAudio.join(", "));
+      }
+      showErrors(errorLines);
+    }
+
+    if (downloadedCount === 0) {
+      setLibraryStatus("No MP3 files were downloaded.");
+      return;
+    }
+
+    if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
+      setLibraryStatus("Downloaded " + downloadedCount + " MP3 file(s). Some episodes were skipped.");
+      return;
+    }
+
+    setLibraryStatus("Downloaded " + downloadedCount + " MP3 file(s).");
   }
 
   async function incrementLibraryLessonPlayCount(lessonId) {
