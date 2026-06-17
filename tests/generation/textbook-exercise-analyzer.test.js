@@ -97,3 +97,110 @@ test("textbook analyzer rejects low confidence real analysis", async () => {
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "TEXTBOOK_ANALYSIS_LOW_CONFIDENCE");
 });
+
+test("textbook analyzer accepts high confidence real analysis", async () => {
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async () => ({
+          rawOutput: JSON.stringify({
+            schemaVersion: "textbook_exercise_analysis_v1",
+            exerciseKind: "form_transformation",
+            confidence: 0.92,
+            objective: {
+              description: "convert polite to plain",
+              fromForm: "polite",
+              toForm: "plain",
+              mustPreserve: ["tense", "polarity"]
+            },
+            items: [
+              {
+                id: "item-1",
+                englishMeaning: "I eat sushi every Friday.",
+                sourcePromptJa: "毎週金曜日は寿司を食べます。",
+                answerJa: "毎週金曜日は寿司を食べる。"
+              },
+              {
+                id: "item-2",
+                englishMeaning: "She does not study here.",
+                sourcePromptJa: "彼女はここで勉強しません。",
+                answerJa: "彼女はここで勉強しない。"
+              }
+            ],
+            ambiguities: [],
+            diagnostics: []
+          })
+        })
+      }
+    }
+  );
+
+  const result = await analyzer.analyze(buildImage("data:image/png;base64,AAAA", "image/png"));
+  assert.equal(result.ok, true);
+  assert.equal(result.analysis.exerciseKind, "form_transformation");
+  assert.equal(result.analysis.confidence, 0.92);
+  assert.equal(result.analysis.items.length, 2);
+});
+
+test("textbook analyzer rejects analysis with ambiguities", async () => {
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async () => ({
+          rawOutput: JSON.stringify({
+            schemaVersion: "textbook_exercise_analysis_v1",
+            exerciseKind: "form_transformation",
+            confidence: 0.88,
+            objective: {
+              description: "convert polite to plain",
+              fromForm: "polite",
+              toForm: "plain",
+              mustPreserve: ["tense", "polarity"]
+            },
+            items: [
+              {
+                id: "item-1",
+                englishMeaning: "sample",
+                sourcePromptJa: "食べます",
+                answerJa: "食べる"
+              }
+            ],
+            ambiguities: [
+              "unclear if verb or adjective",
+              "handwritten text quality degraded"
+            ],
+            diagnostics: []
+          })
+        })
+      }
+    }
+  );
+
+  const result = await analyzer.analyze(buildImage("data:image/png;base64,AAAA", "image/png"));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_ANALYSIS_AMBIGUOUS");
+  assert.deepEqual(result.diagnostics, [
+    "unclear if verb or adjective",
+    "handwritten text quality degraded"
+  ]);
+});
+
+test("textbook analyzer handles provider error gracefully", async () => {
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async () => {
+          throw new Error("Provider connection timeout");
+        }
+      }
+    }
+  );
+
+  const result = await analyzer.analyze(buildImage("data:image/png;base64,AAAA", "image/png"));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_ANALYSIS_PROVIDER_ERROR");
+  assert.ok(result.diagnostics.some((d) => d.includes("timeout")));
+});

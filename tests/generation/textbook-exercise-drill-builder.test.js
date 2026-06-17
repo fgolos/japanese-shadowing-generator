@@ -6,6 +6,7 @@ const {
   resolveItemProfile,
   SECTION_ORDER
 } = require("../../server/generation/textbookExerciseDrillEpisodeBuilder");
+const { createTextbookExerciseDrillGenerator } = require("../../server/generation/textbookExerciseDrillGenerator");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 
 function buildAnalysis() {
@@ -92,4 +93,86 @@ test("textbook drill episode passes episode_v1 contract", () => {
 
   const result = validateEpisodeV1(episode);
   assert.equal(result.valid, true, result.diagnostics.join(" | "));
+});
+
+test("textbook drill generator in mock mode uses deterministic analysis", async () => {
+  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 300
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
+  assert.equal(result.diagnostics.includes("MOCK_TEXTBOOK_DRILL"), true);
+});
+
+test("textbook drill generator in real mode calls provider and uses pass1 result", async () => {
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: [
+              {
+                id: "item-a",
+                englishMeaning: "She reads books every day.",
+                sourcePromptJa: "彼女は毎日本を読みます。",
+                answerJa: "彼女は毎日本を読む。"
+              },
+              {
+                id: "item-b",
+                englishMeaning: "We did not finish the project.",
+                sourcePromptJa: "私たちはプロジェクトを終わりませんでした。",
+                answerJa: "私たちはプロジェクトを終わらなかった。"
+              }
+            ]
+          })
+        })
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 300
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
+  assert.equal(result.diagnostics.includes("REAL_TEXTBOOK_DRILL"), true);
+  assert.ok(result.episode.sections.length > 0);
+  const contractResult = validateEpisodeV1(result.episode);
+  assert.equal(contractResult.valid, true, contractResult.diagnostics.join(" | "));
+});
+
+test("textbook drill generator rejects invalid provider output shape", async () => {
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: [
+              {
+                englishMeaning: "Missing required fields"
+              }
+            ]
+          })
+        })
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 300
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_DRILL_GENERATION_INVALID");
 });
