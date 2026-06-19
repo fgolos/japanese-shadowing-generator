@@ -11,13 +11,9 @@ const {
 } = require("./transformationDrillStructuredValidator");
 const {
   buildLinguisticReviewPrompt,
-  validateReviewResponse,
-  buildMockReviewAllValid,
-  buildMockReviewOneInvalid,
-  buildMockReviewMalformed,
-  buildMockReviewMissingId,
-  buildMockReviewDuplicateId
+  buildMockReviewAllValid
 } = require("./transformationDrillLinguisticReviewer");
+const { createReviewRunner } = require("./itemReviewPipeline");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 
@@ -107,18 +103,6 @@ function looksSentenceLikeJapanese(text) {
   return value.length >= 10;
 }
 
-function parseReviewJson(rawOutput) {
-  const normalized = stripMarkdownFence(String(rawOutput || "")).trim();
-  if (!normalized) {
-    throw new Error("empty review response");
-  }
-
-  try {
-    return JSON.parse(normalized);
-  } catch (parseError) {
-    throw new Error(`malformed review JSON: ${String((parseError && parseError.message) || "parse error")}`);
-  }
-}
 
 function validateImmutability(reviewedItems, originalItems) {
   // Verify reviewer did not modify generated text
@@ -155,154 +139,71 @@ function validateImmutability(reviewedItems, originalItems) {
   return { valid: true };
 }
 
-async function runLinguisticReview(adapter, items, objective, mode) {
-  const { buildMockReviewAllValid } = require("./transformationDrillLinguisticReviewer");
+// Create the transformation drill review runner using the shared pipeline
+const transformationReviewRunner = createReviewRunner({
+  reviewerMethod: "reviewTransformationDrill",
+  promptBuilder: (context, items) => buildLinguisticReviewPrompt(context, items),
+  requiredChecks: [
+    "sourceFormCorrect",
+    "targetFormCorrect",
+    "tensePreserved",
+    "polarityPreserved",
+    "meaningPreserved",
+    "naturalJapanese"
+  ],
+  maxReviewAttempts: 3,
+  unavailableErrorCode: ERROR_CODES.TRANSFORMATION_REVIEWER_UNAVAILABLE,
+  mockMaker: buildMockReviewAllValid,
+  forbiddenReviewFields: [
+    "sourcePromptJa",
+    "answerJa",
+    "englishMeaning"
+  ]
+});
 
-  // Mock mode: use deterministic fixtures that approve all items
-  if (mode === "mock") {
-    const reviews = buildMockReviewAllValid(items);
-    return {
-      ok: true,
-      reviews,
-      diagnostics: ["MOCK_TRANSFORMATION_DRILL_REVIEW", "mock_all_valid=true"]
-    };
+async function runLinguisticReview(adapter, items, objective, mode) {
+  // Use the shared pipeline runner
+  const reviewResult = await transformationReviewRunner(adapter, items, objective, mode);
+  
+  // If review failed, return as-is
+  if (!reviewResult.ok) {
+    return reviewResult;
   }
 
-  // Real mode without provider reviewer: FAIL CLOSED
-  if (!adapter || typeof adapter.reviewTransformationDrill !== "function") {
+  // Merge reviews back with original items for immutability check and final result
+  const reviewedItemsWithContent = items.map((item) => {
+    const review = reviewResult.reviews.find((r) => r.id === item.id) || {};
+    return {
+      id: item.id,
+      sourcePromptJa: item.sourcePromptJa,
+      answerJa: item.answerJa,
+      englishMeaning: item.englishMeaning,
+      valid: review.valid,
+      checks: review.checks,
+      reason: review.reason
+    };
+  });
+
+  // Validate immutability: reviewer must not modify generated text
+  // (This is redundant with forbiddenReviewFields but kept for safety)
+  const immutabilityCheck = validateImmutability(reviewedItemsWithContent, items);
+  if (!immutabilityCheck.valid) {
     return {
       ok: false,
-      errorCode: ERROR_CODES.TRANSFORMATION_REVIEWER_UNAVAILABLE,
-      reason: "real mode requires functional reviewer, but none available",
-      details: "adapter.reviewTransformationDrill method not found"
+      reason: "immutability violation",
+      details: immutabilityCheck.reason,
+      diagnostics: ["immutability_violation", ...(reviewResult.diagnostics || [])]
     };
   }
 
-  // Real mode with provider reviewer: retry logic for malformed reviews
-  // Up to 2 retry attempts (3 total: 1 initial + 2 retries) if JSON is malformed or validation fails structurally
-  const maxReviewAttempts = 3;
-  let lastReviewError = null;
-
-  for (let reviewAttempt = 1; reviewAttempt <= maxReviewAttempts; reviewAttempt += 1) {
-    const prompt = buildLinguisticReviewPrompt(objective, items);
-
-    let reviewResult = null;
-    try {
-      reviewResult = await adapter.reviewTransformationDrill({
-        prompt,
-        items
-      });
-    } catch (error) {
-      // Transport error: fail immediately without retry
-      return {
-        ok: false,
-        errorCode: String((error && (error.errorCode || error.code)) || "").trim() || ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
-        reason: "provider review transport error",
-        details: String((error && error.message) || "unknown provider error"),
-        diagnostics: [`review_attempt=${reviewAttempt}`, "transport_error_fail_immediate"]
-      };
-    }
-
-    let parsed = null;
-    try {
-      parsed = parseReviewJson(reviewResult && reviewResult.rawOutput);
-    } catch (parseError) {
-      lastReviewError = {
-        step: "parse",
-        message: String((parseError && parseError.message) || "malformed JSON"),
-        attempt: reviewAttempt
-      };
-      if (reviewAttempt < maxReviewAttempts) {
-        continue; // Retry
-      }
-      // Final attempt failed
-      return {
-        ok: false,
-        reason: "review response parse error (max attempts reached)",
-        details: lastReviewError.message,
-        diagnostics: [`review_attempt=${reviewAttempt}`, "parse_error_max_attempts"]
-      };
-    }
-
-    const validated = validateReviewResponse(parsed, items);
-    if (!validated.valid) {
-      lastReviewError = {
-        step: "validate",
-        message: validated.reason,
-        attempt: reviewAttempt
-      };
-      if (reviewAttempt < maxReviewAttempts) {
-        continue; // Retry
-      }
-      // Final attempt failed
-      return {
-        ok: false,
-        reason: "review response validation error (max attempts reached)",
-        details: lastReviewError.message,
-        diagnostics: [`review_attempt=${reviewAttempt}`, "validation_error_max_attempts"]
-      };
-    }
-
-    // Merge reviews back with original items for immutability check
-    const reviewedItemsWithContent = items.map((item) => {
-      const review = validated.reviews.find((r) => r.id === item.id) || {};
-      return {
-        id: item.id,
-        sourcePromptJa: item.sourcePromptJa,
-        answerJa: item.answerJa,
-        englishMeaning: item.englishMeaning,
-        valid: review.valid,
-        checks: review.checks,
-        reason: review.reason
-      };
-    });
-
-    // Validate immutability: reviewer must not modify generated text
-    const immutabilityCheck = validateImmutability(reviewedItemsWithContent, items);
-    if (!immutabilityCheck.valid) {
-      return {
-        ok: false,
-        reason: "immutability violation",
-        details: immutabilityCheck.reason,
-        diagnostics: [`review_attempt=${reviewAttempt}`, "immutability_violation"]
-      };
-    }
-
-    // Check if all reviewed items are valid (content check)
-    const allItemsValid = validated.reviews.every((review) => review.valid === true);
-    if (!allItemsValid) {
-      return {
-        ok: false,
-        reason: "review rejected one or more items",
-        reviews: validated.reviews,
-        rejectedCount: validated.reviews.filter((r) => !r.valid).length,
-        diagnostics: [
-          `review_attempt=${reviewAttempt}`,
-          `rejected_count=${validated.reviews.filter((r) => !r.valid).length}`,
-          "content_rejection"
-        ]
-      };
-    }
-
-    // Success: all items valid and immutable
-    return {
-      ok: true,
-      reviews: reviewedItemsWithContent,
-      diagnostics: [
-        `review_attempt=${reviewAttempt}`,
-        "all_valid=true",
-        "immutability_ok=true"
-      ]
-    };
-  }
-
-  // Should not reach here, but fail if we do
+  // Return successful review with merged content
   return {
-    ok: false,
-    reason: "review logic error",
-    diagnostics: ["review_logic_exhausted"]
+    ok: true,
+    reviews: reviewedItemsWithContent,
+    diagnostics: reviewResult.diagnostics
   };
 }
+
 
 function isFragmentaryItem(item) {
   const sourcePromptJa = String(item && item.sourcePromptJa || "").trim();

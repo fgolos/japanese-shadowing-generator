@@ -123,15 +123,26 @@ test("incompatible combination is rejected", () => {
   assert.deepEqual(result.errorCodes, ["UNSUPPORTED_SOURCE_PRACTICE_COMBINATION"]);
 });
 
-test("coming later format is rejected", () => {
+test("manual vocabulary + vocabulary drill is supported", () => {
+  const result = resolveGenerationInput({
+    contentSource: "manual_vocabulary_list",
+    practiceFormat: "vocabulary_drill",
+    vocabularyTerms: "買い物\n値段\n支払う"
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "vocabulary_drill");
+});
+
+test("free topic + vocabulary drill is supported", () => {
   const result = resolveGenerationInput({
     contentSource: "free_topic",
     practiceFormat: "vocabulary_drill",
     topic: "shopping"
   });
 
-  assert.equal(result.ok, false);
-  assert.deepEqual(result.errorCodes, ["PRACTICE_FORMAT_COMING_LATER"]);
+  assert.equal(result.ok, true);
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "vocabulary_drill");
 });
 
 test("textbook source requires image", () => {

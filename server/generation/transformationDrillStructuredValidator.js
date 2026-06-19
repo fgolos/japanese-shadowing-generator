@@ -103,6 +103,18 @@ function validateTransformationDrillOutputShape(parsed) {
     });
   }
 
+  // Reject duplicate generated item IDs
+  const seenIds = new Set();
+  for (const item of normalizedItems) {
+    if (seenIds.has(item.id)) {
+      return {
+        valid: false,
+        reason: `duplicate item id: ${item.id}`
+      };
+    }
+    seenIds.add(item.id);
+  }
+
   return {
     valid: true,
     items: normalizedItems

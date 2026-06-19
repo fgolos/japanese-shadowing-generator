@@ -269,7 +269,14 @@ test("supports canonical episode metadata", () => {
   assert.deepEqual(EPISODE_TYPES, ["podcast_drill"]);
   assert.equal(EPISODE_CANONICAL_FORMAT, "podcast_drill");
   assert.equal(EPISODE_CANONICAL_TYPE, "dialogue_practice");
-  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill"]);
+  assert.deepEqual(EPISODE_CANONICAL_TYPES, [
+    "dialogue_practice",
+    "shadowing_marathon",
+    "progressive_grammar_drill",
+    "transformation_drill",
+    "textbook_exercise_drill",
+    "vocabulary_drill"
+  ]);
 });
 
 test("schema accepts transformation_drill with finalized Intro/Practice/Outro sections", () => {

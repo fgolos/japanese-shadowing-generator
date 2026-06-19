@@ -5,7 +5,8 @@ const { ERROR_CODES } = require("./constants");
 const CONTENT_SOURCES = {
   TEXTBOOK_SCREENSHOT: "textbook_screenshot",
   MANUAL_GRAMMAR_POINT: "manual_grammar_point",
-  FREE_TOPIC: "free_topic"
+  FREE_TOPIC: "free_topic",
+  MANUAL_VOCABULARY_LIST: "manual_vocabulary_list"
 };
 
 const PRACTICE_FORMATS = {
@@ -46,6 +47,10 @@ const AUTO_RESOLUTION = {
   [CONTENT_SOURCES.FREE_TOPIC]: {
     practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
     recommendationReason: "Free topics currently route to finalized dialogue practice."
+  },
+  [CONTENT_SOURCES.MANUAL_VOCABULARY_LIST]: {
+    practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
+    recommendationReason: "Manual vocabulary lists are practised with Vocabulary Drill."
   }
 };
 
@@ -66,12 +71,21 @@ const ROUTE_MAP = {
     [PRACTICE_FORMATS.DIALOGUE_PRACTICE]: {
       canonicalEpisodeType: "dialogue_practice",
       compatibilityGenerationFormat: "podcast_drill_real"
+    },
+    [PRACTICE_FORMATS.VOCABULARY_DRILL]: {
+      canonicalEpisodeType: "vocabulary_drill",
+      compatibilityGenerationFormat: null
+    }
+  },
+  [CONTENT_SOURCES.MANUAL_VOCABULARY_LIST]: {
+    [PRACTICE_FORMATS.VOCABULARY_DRILL]: {
+      canonicalEpisodeType: "vocabulary_drill",
+      compatibilityGenerationFormat: null
     }
   }
 };
 
 const COMING_LATER_FORMATS = new Set([
-  PRACTICE_FORMATS.VOCABULARY_DRILL,
   PRACTICE_FORMATS.COMMON_PHRASE_DRILL,
   PRACTICE_FORMATS.WORD_MASTERY_DRILL,
   PRACTICE_FORMATS.CONTRAST_DRILL
@@ -227,6 +241,39 @@ function validateRequiredFields(contentSource, source) {
         userMessage: "Please enter a topic before generating a lesson."
       };
     }
+    return { ok: true };
+  }
+
+  if (contentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+    const vocabularyTerms = normalizeOptionalString(source.vocabularyTerms);
+    if (!vocabularyTerms) {
+      return {
+        ok: false,
+        statusCode: 400,
+        errorCodes: ["INPUT_VOCABULARY_TERMS_REQUIRED"],
+        userMessage: "Please enter vocabulary terms before generating."
+      };
+    }
+    
+    // Parse and validate the terms
+    const lines = vocabularyTerms.split("\n").map((line) => line.trim()).filter((line) => line);
+    if (lines.length < 2) {
+      return {
+        ok: false,
+        statusCode: 400,
+        errorCodes: ["VOCABULARY_TERMS_MIN_LENGTH"],
+        userMessage: "Please enter at least 2 vocabulary terms (one per line)."
+      };
+    }
+    if (lines.length > 20) {
+      return {
+        ok: false,
+        statusCode: 400,
+        errorCodes: ["VOCABULARY_TERMS_MAX_LENGTH"],
+        userMessage: "Maximum 20 vocabulary terms allowed."
+      };
+    }
+    
     return { ok: true };
   }
 

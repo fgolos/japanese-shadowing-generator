@@ -10,6 +10,7 @@ const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGr
 const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generator");
 const { createTextbookExerciseAnalyzer } = require("./textbookExerciseAnalyzer");
 const { createTextbookExerciseDrillGenerator } = require("./textbookExerciseDrillGenerator");
+const { createVocabularyDrillGenerator } = require("./vocabularyDrillGenerator");
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
@@ -44,6 +45,8 @@ function createGenerateLessonService(env, options) {
     || createTextbookExerciseAnalyzer(env, { adapter });
   const textbookExerciseDrillGenerator = (options && options.textbookExerciseDrillGenerator)
     || createTextbookExerciseDrillGenerator(env, { adapter });
+  const vocabularyDrillGenerator = (options && options.vocabularyDrillGenerator)
+    || createVocabularyDrillGenerator(env, { adapter });
   const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
     || { assemblePass2Episode };
   const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
@@ -288,6 +291,128 @@ function createGenerateLessonService(env, options) {
             baseMeta,
             {
               pass1Diagnostics: ["TEXTBOOK_ANALYSIS_OK", ...(drillResult.diagnostics || [])],
+              pass1Warnings: []
+            }
+          );
+        } catch (error) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            (error && error.code) || ERROR_CODES.PROVIDER_ERROR,
+            (error && error.stage) || "episode_scaffolding",
+            [String((error && error.message) || "Episode scaffolding failed")],
+            [],
+            []
+          );
+        }
+      }
+
+      if (generationInput.canonicalEpisodeType === "vocabulary_drill") {
+        await trackStage("generating_script");
+        const vocabularyResult = await vocabularyDrillGenerator.generate({
+          topic: requestedTopic,
+          learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
+            || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel)
+            || "intermediate",
+          targetDurationSec: resolvedTargetDurationSec,
+          contentSource: normalizeOptionalText(generationInput.contentSource) || "free_topic",
+          vocabularyTerms: normalizeOptionalText(generationInput.vocabularyTerms)
+            || normalizeOptionalText(generationInput.manualVocabularyList)
+            || normalizeOptionalText(generationInput.content)
+            || ""
+        });
+
+        if (!vocabularyResult.ok) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            vocabularyResult.errorCode || ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+            "vocabulary_drill_generation",
+            vocabularyResult.diagnostics || []
+          );
+        }
+
+        const contractValidation = validateEpisodeV1(vocabularyResult.episode);
+        if (!contractValidation.valid) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+            "episode_contract",
+            contractValidation.diagnostics || []
+          );
+        }
+
+        await trackStage("script_generated");
+
+        try {
+          await trackStage("composing_episode");
+          const scaffoldingResultRaw = await episodeComposer(
+            vocabularyResult.episode,
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+          );
+          const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+          await trackStage("episode_composed");
+
+          if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
+            try {
+              await trackStage("generating_audio");
+              const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
+                env,
+                speechMode: env.SPEECH_MODE,
+                speechProvider: env.SPEECH_PROVIDER,
+                ffmpegPath: env.FFMPEG_PATH,
+                ffprobePath: env.FFPROBE_PATH,
+                mp3Bitrate: env.MP3_BITRATE
+              });
+              await trackStage("audio_generated");
+
+              let artifactRecord;
+              await trackStage("saving_artifacts");
+              try {
+                artifactRecord = await artifactStore.writeArtifacts({
+                  requestId: baseMeta.requestId,
+                  mp3Buffer: audioPackage.audio.mp3Buffer,
+                  scriptBuffer: audioPackage.script.txtBuffer,
+                  lessonTitle: scaffoldingResult.episode.title
+                });
+              } catch (_error) {
+                await artifactStore.removeRequestArtifacts(baseMeta.requestId).catch(() => null);
+                return buildEpisodePodcastDrillRealFailurePayload(
+                  baseMeta,
+                  ERROR_CODES.ARTIFACT_WRITE_FAILED,
+                  "artifact_write",
+                  ["Failed to write audio artifacts"],
+                  [],
+                  []
+                );
+              }
+
+              return buildEpisodePodcastDrillRealSuccessPayloadWithAudio(
+                scaffoldingResult,
+                audioPackage,
+                artifactRecord,
+                baseMeta,
+                {
+                  pass1Diagnostics: vocabularyResult.diagnostics || [],
+                  pass1Warnings: []
+                }
+              );
+            } catch (audioError) {
+              const audioErrorCode = (audioError && audioError.code) || ERROR_CODES.PACKAGE_GENERATION_FAILED;
+              return buildEpisodePodcastDrillRealFailurePayload(
+                baseMeta,
+                audioErrorCode,
+                "audio_generation",
+                [String((audioError && audioError.message) || "Audio generation failed")],
+                [],
+                []
+              );
+            }
+          }
+
+          return buildEpisodePodcastDrillRealSuccessPayload(
+            scaffoldingResult,
+            baseMeta,
+            {
+              pass1Diagnostics: vocabularyResult.diagnostics || [],
               pass1Warnings: []
             }
           );
@@ -956,6 +1081,9 @@ function resolveCanonicalEpisodeType(input) {
     }
     if (normalized === "textbook_exercise_drill" || normalized === "transformation_drill") {
       return "transformation_drill";
+    }
+    if (normalized === "vocabulary_drill") {
+      return "vocabulary_drill";
     }
     if (normalized === "textbook_exercise_drill_real") {
       return "transformation_drill";
