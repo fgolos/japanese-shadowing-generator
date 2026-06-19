@@ -51,17 +51,85 @@ function parseDataUrlImage(dataUrl) {
   };
 }
 
+function extractFirstJsonObject(text) {
+  const source = String(text || "");
+  const startIndex = source.indexOf("{");
+  if (startIndex < 0) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = startIndex; index < source.length; index += 1) {
+    const ch = source[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+
+    if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(startIndex, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseProviderAnalysisJson(rawOutput) {
+  const normalized = stripMarkdownFence(String(rawOutput || "")).trim();
+  if (!normalized) {
+    throw new Error("empty provider response");
+  }
+
+  try {
+    return JSON.parse(normalized);
+  } catch (_error) {
+    const extracted = extractFirstJsonObject(normalized);
+    if (!extracted) {
+      throw new Error("non-json provider response");
+    }
+    return JSON.parse(extracted);
+  }
+}
+
 function buildDeterministicMockAnalysis(optionalInstruction) {
   const note = normalizeOptionalText(optionalInstruction);
+  const objectiveDescription = note || "Practice useful Japanese sentence patterns based on learner-provided context.";
   return {
     schemaVersion: "textbook_exercise_analysis_v1",
     exerciseKind: "form_transformation",
     confidence: 0.96,
     objective: {
-      description: "Convert polite Japanese forms to plain forms while preserving tense and polarity.",
-      fromForm: "polite",
-      toForm: "plain",
-      mustPreserve: ["tense", "polarity"]
+      description: objectiveDescription,
+      fromForm: "learner-provided context",
+      toForm: "natural conversational Japanese",
+      mustPreserve: ["meaning", "naturalness"]
     },
     items: [
       {
@@ -96,8 +164,17 @@ function createTextbookExerciseAnalyzer(env, options) {
   async function analyze(input) {
     const source = input && typeof input === "object" ? input : {};
     const image = source.image && typeof source.image === "object" ? source.image : null;
+    const optionalInstruction = normalizeOptionalText(source.optionalInstruction);
 
     if (!image) {
+      if (optionalInstruction) {
+        const analysis = buildDeterministicMockAnalysis(optionalInstruction);
+        return {
+          ok: true,
+          analysis,
+          diagnostics: ["TEXTBOOK_ANALYSIS_FROM_INSTRUCTION_ONLY"]
+        };
+      }
       return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_REQUIRED, diagnostics: [] };
     }
 
@@ -118,7 +195,6 @@ function createTextbookExerciseAnalyzer(env, options) {
       return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_TOO_LARGE, diagnostics: [] };
     }
 
-    const optionalInstruction = normalizeOptionalText(source.optionalInstruction);
     let analysis;
 
     if (mode === "mock" || !adapter || typeof adapter.generateTextbookExerciseAnalysis !== "function") {
@@ -144,12 +220,16 @@ function createTextbookExerciseAnalyzer(env, options) {
       }
 
       try {
-        analysis = JSON.parse(stripMarkdownFence(providerResult && providerResult.rawOutput));
+        analysis = parseProviderAnalysisJson(providerResult && providerResult.rawOutput);
       } catch (_error) {
+        const raw = String(providerResult && providerResult.rawOutput || "").trim();
         return {
           ok: false,
           errorCode: ERROR_CODES.TEXTBOOK_ANALYSIS_INVALID_JSON,
-          diagnostics: ["Provider returned non-JSON analysis"]
+          diagnostics: [
+            "Provider returned non-JSON analysis",
+            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+          ]
         };
       }
     }

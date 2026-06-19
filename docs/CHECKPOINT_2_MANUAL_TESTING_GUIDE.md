@@ -1,8 +1,8 @@
-# Checkpoint 2: Textbook Exercise Drill - Real Provider Integration - Manual Testing Guide
+# Checkpoint 2: Textbook Drill - Real Provider Integration - Manual Testing Guide
 
 ## Overview
 
-Checkpoint 2 implements real provider integration for textbook exercise drills:
+Checkpoint 2 implements real provider integration for textbook drills:
 - **Real Azure Vision API** for analyzing textbook screenshots  
 - **Real LLM Pass1 provider** for generating transformation drill scripts
 - **Full audio generation pipeline** (scaffolding → synthesis → MP3 assembly)
@@ -16,13 +16,19 @@ All automated tests pass (485 tests, 100% coverage).
    - `GENERATION_MODE=real` environment variable
    - Valid Azure OpenAI credentials in `.env` or environment:
      - `MODEL_PROVIDER=azure_openai`
-     - `MODEL_API_KEY=<your-key>`
-     - `MODEL_ENDPOINT=https://<region>.openai.azure.com/`
-     - `MODEL_NAME=gpt-4-vision` or equivalent vision model
+       - `AZURE_OPENAI_API_KEY=<your-key>`
+       - `AZURE_OPENAI_ENDPOINT=https://<region>.openai.azure.com/`
+       - `AZURE_OPENAI_DEPLOYMENT=<your-deployment-name>`
+       - `AZURE_OPENAI_API_VERSION=2024-06-01`
    - Valid Azure Speech Synthesizer credentials:
      - `SPEECH_PROVIDER=azure`
-     - `SPEECH_API_KEY=<your-key>`
-     - `SPEECH_REGION=<region>`
+      - `AZURE_SPEECH_KEY=<your-key>`
+      - `AZURE_SPEECH_REGION=<region>`
+
+    Notes:
+    - `MODEL_PROVIDER` selects the model backend.
+    - `AZURE_OPENAI_*` are Azure-specific model credentials.
+    - `MODEL_BASE_URL` / `MODEL_API_KEY` / `MODEL_NAME` are only for `MODEL_PROVIDER=openai_compatible`.
 
 2. **Test Textbook Images**
    - PNG, JPEG, or WebP format
@@ -53,7 +59,7 @@ All automated tests pass (485 tests, 100% coverage).
 **Steps:**
 
 1. Open the prototype UI
-2. Select **"Textbook exercise drill"** from the format dropdown
+2. Select **"Textbook drill"** from the format dropdown
 3. Click the **image input field** and select a real Japanese textbook image with a grammar transformation exercise
 4. Verify **image preview appears** below the file input
 5. Enter an optional instruction (e.g., "Focus on polite-to-plain conversion of verbs")
@@ -188,7 +194,7 @@ All automated tests pass (485 tests, 100% coverage).
 **Prerequisites:**
 - Valid Azure Speech API credentials
 - `SPEECH_PROVIDER=azure` set
-- `SPEECH_API_KEY`, `SPEECH_REGION` configured
+- `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` configured
 
 **Steps:**
 

@@ -3,7 +3,13 @@
 const { ERROR_CODES } = require("./constants");
 const { FIXED_WAV_PCM_FORMAT, AUDIO_ASSEMBLY_LIMITS } = require("./audioFormat");
 const { parsePcmWavBuffer, createPcmWavBuffer } = require("./wavUtils");
-const { generateSilencePcm } = require("./silenceGenerator");
+const { durationMsToSampleCount } = require("./silenceGenerator");
+
+const TURN_CUE_MAX_MS = 56;
+const TURN_CUE_FREQUENCY_HZ = 932;
+const TURN_CUE_PEAK_AMPLITUDE = 0.042;
+const MAX_TRAILING_SILENCE_TRIM_MS = 360;
+const TRAILING_SILENCE_FLOOR_AMPLITUDE = 180;
 
 function createError(code, message) {
   const error = new Error(message);
@@ -54,6 +60,112 @@ function assertAssemblyInputs(playbackInstances, limits) {
   if (playbackInstances.length > limits.MAX_PLAYBACK_INSTANCES) {
     throw createError(ERROR_CODES.AUDIO_ASSEMBLY_TOO_LARGE, "Too many playback instances for assembly.");
   }
+}
+
+function generateSilencePcmFromSampleCount(sampleCount, format) {
+  const normalizedSampleCount = Number.isFinite(sampleCount) && sampleCount > 0 ? Math.floor(sampleCount) : 0;
+  const pcmByteLength = normalizedSampleCount * format.blockAlign;
+  return {
+    pcmBuffer: pcmByteLength > 0 ? Buffer.alloc(pcmByteLength, 0) : Buffer.alloc(0),
+    sampleCount: normalizedSampleCount,
+    actualDurationMs: (normalizedSampleCount * 1000) / format.sampleRate
+  };
+}
+
+function generateTurnCuePcm(sampleCount, format) {
+  const normalizedSampleCount = Number.isFinite(sampleCount) && sampleCount > 0 ? Math.floor(sampleCount) : 0;
+  if (normalizedSampleCount <= 0) {
+    return {
+      pcmBuffer: Buffer.alloc(0),
+      sampleCount: 0,
+      actualDurationMs: 0
+    };
+  }
+
+  const pcmBuffer = Buffer.alloc(normalizedSampleCount * format.blockAlign, 0);
+  const amplitude = Math.max(1, Math.round(32767 * TURN_CUE_PEAK_AMPLITUDE));
+
+  for (let index = 0; index < normalizedSampleCount; index += 1) {
+    const progress = normalizedSampleCount <= 1 ? 1 : index / (normalizedSampleCount - 1);
+    const envelope = Math.pow(Math.sin(Math.PI * progress), 2.35);
+    const frequency = TURN_CUE_FREQUENCY_HZ;
+    const radians = (2 * Math.PI * frequency * index) / format.sampleRate;
+    const sampleValue = Math.round(Math.sin(radians) * amplitude * envelope);
+    pcmBuffer.writeInt16LE(sampleValue, index * format.blockAlign);
+  }
+
+  return {
+    pcmBuffer,
+    sampleCount: normalizedSampleCount,
+    actualDurationMs: (normalizedSampleCount * 1000) / format.sampleRate
+  };
+}
+
+function trimTrailingSilencePcm(pcmBuffer, format) {
+  if (!Buffer.isBuffer(pcmBuffer) || pcmBuffer.length === 0) {
+    return {
+      pcmBuffer: Buffer.alloc(0),
+      sampleCount: 0,
+      trimmedSampleCount: 0,
+      trimmedDurationMs: 0
+    };
+  }
+
+  const bytesPerFrame = format.blockAlign;
+  const sampleCount = Math.floor(pcmBuffer.length / bytesPerFrame);
+  if (sampleCount <= 1) {
+    return {
+      pcmBuffer,
+      sampleCount,
+      trimmedSampleCount: 0,
+      trimmedDurationMs: 0
+    };
+  }
+
+  const maxTrimSamples = Math.min(
+    sampleCount - 1,
+    durationMsToSampleCount(MAX_TRAILING_SILENCE_TRIM_MS, format.sampleRate)
+  );
+  let trimSamples = 0;
+
+  while (trimSamples < maxTrimSamples) {
+    const frameIndex = sampleCount - 1 - trimSamples;
+    const frameOffset = frameIndex * bytesPerFrame;
+    let peak = 0;
+
+    for (let channel = 0; channel < format.channels; channel += 1) {
+      const sampleOffset = frameOffset + (channel * format.bytesPerSample);
+      const sampleValue = Math.abs(pcmBuffer.readInt16LE(sampleOffset));
+      if (sampleValue > peak) {
+        peak = sampleValue;
+      }
+    }
+
+    if (peak > TRAILING_SILENCE_FLOOR_AMPLITUDE) {
+      break;
+    }
+
+    trimSamples += 1;
+  }
+
+  if (trimSamples <= 0) {
+    return {
+      pcmBuffer,
+      sampleCount,
+      trimmedSampleCount: 0,
+      trimmedDurationMs: 0
+    };
+  }
+
+  const trimmedSampleCount = sampleCount - trimSamples;
+  const trimmedByteLength = trimmedSampleCount * bytesPerFrame;
+
+  return {
+    pcmBuffer: pcmBuffer.subarray(0, trimmedByteLength),
+    sampleCount: trimmedSampleCount,
+    trimmedSampleCount: trimSamples,
+    trimmedDurationMs: (trimSamples * 1000) / format.sampleRate
+  };
 }
 
 function assembleLosslessEpisodeWav(input, options) {
@@ -135,8 +247,9 @@ function assembleLosslessEpisodeWav(input, options) {
     }
 
     // Record speech part.
-    const speechPcm = parsedSpeech.pcmBuffer;
-    const speechSampleCount = speechPcm.length / (config.format.bytesPerSample || 2);
+    const trimmedSpeech = trimTrailingSilencePcm(parsedSpeech.pcmBuffer, config.format);
+    const speechPcm = trimmedSpeech.pcmBuffer;
+    const speechSampleCount = trimmedSpeech.sampleCount;
     const speechStartSample = currentSample;
     const speechEndSample = currentSample + speechSampleCount;
 
@@ -148,13 +261,27 @@ function assembleLosslessEpisodeWav(input, options) {
     const pauseAfterMs = Number.isInteger(instance.pauseAfterMs) ? instance.pauseAfterMs : 0;
     let actualPauseAfterMs = 0;
     if (pauseAfterMs > 0) {
-      const silence = generateSilencePcm(pauseAfterMs, config.format);
-      const silencePcm = silence.pcmBuffer;
-      const silenceSampleCount = silence.sampleCount;
-      actualPauseAfterMs = silence.actualDurationMs;
-      pcmParts.push(silencePcm);
-      totalPcmBytes += silencePcm.length;
-      currentSample += silenceSampleCount;
+      const totalPauseSampleCount = durationMsToSampleCount(pauseAfterMs, config.format.sampleRate);
+      const shouldAddTurnCue = instance.expectsLearnerResponse === true;
+      const cueSampleCount = shouldAddTurnCue
+        ? Math.min(totalPauseSampleCount, durationMsToSampleCount(TURN_CUE_MAX_MS, config.format.sampleRate))
+        : 0;
+      const cue = shouldAddTurnCue ? generateTurnCuePcm(cueSampleCount, config.format) : null;
+      const silence = generateSilencePcmFromSampleCount(totalPauseSampleCount - cueSampleCount, config.format);
+
+      actualPauseAfterMs = (totalPauseSampleCount * 1000) / config.format.sampleRate;
+
+      if (cue && cue.pcmBuffer.length > 0) {
+        pcmParts.push(cue.pcmBuffer);
+        totalPcmBytes += cue.pcmBuffer.length;
+        currentSample += cue.sampleCount;
+      }
+
+      if (silence.pcmBuffer.length > 0) {
+        pcmParts.push(silence.pcmBuffer);
+        totalPcmBytes += silence.pcmBuffer.length;
+        currentSample += silence.sampleCount;
+      }
     }
 
     const pauseEndSample = currentSample;

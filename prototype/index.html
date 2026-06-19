@@ -111,47 +111,65 @@
       </header>
 
       <div class="generate-content">
-        <div class="form-group">
+        <div id="topicField" class="form-group" hidden>
           <label for="topicInput" class="label">Topic</label>
           <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
           <p id="topicHelp" class="help-text">Enter a topic to generate a podcast drill transcript.</p>
         </div>
 
-        <div class="form-group">
-          <label for="generationFormatSelect" class="label">Generation format</label>
-          <select id="generationFormatSelect" class="select" aria-describedby="generationFormatHelp">
-            <option value="progressive_grammar_drill_real" selected>Grammar drill</option>
-            <option value="podcast_drill_real">Podcast drill</option>
-            <option value="textbook_exercise_drill_real">Textbook exercise drill</option>
-          </select>
-          <p id="generationFormatHelp" class="help-text">Choose the episode structure for generation.</p>
+        <div class="generate-row" role="group" aria-label="Generation options">
+          <div class="form-group compact-group">
+            <label for="generationFormatSelect" class="label">Episode structure</label>
+            <select id="generationFormatSelect" class="select">
+              <option value="progressive_grammar_drill_real">Grammar drill</option>
+              <option value="podcast_drill_real">Podcast drill</option>
+              <option value="textbook_exercise_drill_real" selected>Textbook drill</option>
+            </select>
+          </div>
+
+          <div class="form-group compact-group">
+            <label for="durationSelect" class="label">Target duration</label>
+            <select id="durationSelect" class="select">
+              <option value="180">3 minutes</option>
+              <option value="300" selected>5 minutes</option>
+              <option value="420">7 minutes</option>
+            </select>
+          </div>
         </div>
 
         <div id="textbookExerciseControls" class="form-group" hidden>
-          <label for="textbookImageInput" class="label">Textbook screenshot</label>
-          <input id="textbookImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="textbookImageHelp">
-          <p id="textbookImageHelp" class="help-text">Upload one PNG, JPEG, or WebP screenshot of the textbook exercise.</p>
-          <img id="textbookImagePreview" class="textbook-image-preview" alt="Textbook screenshot preview" hidden>
-          <div class="textbook-image-actions">
-            <button id="textbookImageReplaceBtn" class="button compact" type="button">Replace</button>
-            <button id="textbookImageRemoveBtn" class="button compact" type="button">Remove</button>
+          <div class="textbook-input-grid">
+            <div class="textbook-image-panel">
+              <label for="textbookImageInput" class="label">Textbook screenshot</label>
+              <div id="textbookImageDropZone" class="textbook-drop-zone" tabindex="0" role="button" aria-describedby="textbookRequirementHint">
+                <strong>Drop or paste screenshot</strong>
+                <span>Or click to choose PNG, JPEG, or WebP.</span>
+              </div>
+              <input id="textbookImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="textbookRequirementHint" hidden>
+              <img id="textbookImagePreview" class="textbook-image-preview" alt="Textbook screenshot preview" hidden>
+              <div class="textbook-image-actions">
+                <button id="textbookImageSelectBtn" class="button compact" type="button">Upload Screenshot</button>
+                <button id="textbookImageRemoveBtn" class="button compact" type="button">Remove</button>
+              </div>
+            </div>
+
+            <div class="textbook-instruction-panel">
+              <label for="textbookOptionalInstruction" class="label">Instruction for AI</label>
+              <textarea id="textbookOptionalInstruction" class="input" rows="2" placeholder="e.g. common phrases used at a hospital" aria-describedby="textbookRequirementHint"></textarea>
+              <p id="textbookRequirementHint" class="help-text textbook-requirement-hint" aria-live="polite">Required: add a screenshot or an instruction.</p>
+            </div>
           </div>
-
-          <label for="textbookOptionalInstruction" class="label">Optional instruction</label>
-          <textarea id="textbookOptionalInstruction" class="input" rows="3" placeholder="Optional instruction for focus or difficulty"></textarea>
-        </div>
-
-        <div class="form-group">
-          <label for="durationSelect" class="label">Episode length</label>
-          <select id="durationSelect" class="select" aria-describedby="durationHelp">
-            <option value="180">3 minutes</option>
-            <option value="300" selected>5 minutes</option>
-            <option value="420">7 minutes</option>
-          </select>
-          <p id="durationHelp" class="help-text">Choose how long the episode should be.</p>
         </div>
 
         <button id="generateBtn" class="button primary" type="button" disabled>Generate Episode</button>
+
+        <section id="progressPanel" class="progress-panel-inline" hidden aria-live="polite">
+          <div class="progress-inline-header">
+            <strong class="progress-inline-title">Generation in progress</strong>
+            <span id="progressElapsedTimer" class="progress-elapsed-timer" aria-label="Elapsed generation time">00:00</span>
+          </div>
+          <ul id="progressMilestoneLog" class="progress-milestone-log" hidden></ul>
+        </section>
       </div>
 
       <section id="errorPanel" class="card error" hidden aria-live="assertive">
@@ -160,12 +178,6 @@
         <ul id="errorList"></ul>
       </section>
 
-      <section id="progressPanel" class="card" hidden aria-live="polite">
-        <h2>Generation in progress</h2>
-        <p id="progressText">Generating and checking your episode...</p>
-        <p id="progressActiveStage" class="progress-active-stage" hidden></p>
-        <ul id="progressMilestoneLog" class="progress-milestone-log" hidden></ul>
-      </section>
     </section>
 
     <!-- Play View: Listen to episode -->
@@ -194,6 +206,10 @@
             <button id="jumpBackBtn" class="button" type="button" aria-label="Jump backward five seconds" title="Back 5 seconds">-5s</button>
             <button id="jumpForwardBtn" class="button" type="button" aria-label="Jump forward five seconds" title="Forward 5 seconds">+5s</button>
             <button id="speedBtn" class="button speed-btn" type="button" aria-label="Playback speed" title="Playback speed">1.0x</button>
+            <label for="autoplayToggle" class="autoplay-toggle" title="Autoplay on episode open">
+              <input id="autoplayToggle" type="checkbox" aria-label="Autoplay on episode open">
+              <span>Autoplay</span>
+            </label>
             <span id="currentTime">0:00</span>
             <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek audio">
             <span id="totalTime">0:00</span>

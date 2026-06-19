@@ -253,8 +253,8 @@
         "properties": {
           "sections": {
             "type": "array",
-            "minItems": 6,
-            "maxItems": 6,
+            "minItems": 3,
+            "maxItems": 3,
             "prefixItems": [
               {
                 "allOf": [
@@ -264,7 +264,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "brief_setup"
+                        "const": "intro"
                       }
                     }
                   }
@@ -278,7 +278,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "guided_examples"
+                        "const": "practice"
                       }
                     }
                   }
@@ -292,49 +292,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "transformation_drill"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/section"
-                  },
-                  {
-                    "properties": {
-                      "type": {
-                        "const": "contrast_drill"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/section"
-                  },
-                  {
-                    "properties": {
-                      "type": {
-                        "const": "active_challenge"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/section"
-                  },
-                  {
-                    "properties": {
-                      "type": {
-                        "const": "brief_outro"
+                        "const": "outro"
                       }
                     }
                   }

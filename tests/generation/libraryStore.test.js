@@ -252,6 +252,104 @@ test("library store: list returns episodes sorted newest first", async () => {
   assert.equal(list[2].lessonId, result1.lessonId); // oldest
 });
 
+test("library store: episode real displayName is concise when title is generic prefix plus grammar topic", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodeRealPackage({
+    generationResult: {
+      kind: "episode_v1_podcast_drill_real",
+      formatVersion: "episode_v1",
+      episode: {
+        format: "podcast_drill",
+        episode_type: "progressive_grammar_drill",
+        title: "Progressive Grammar Drill: 文法：～といい｜01 ～といいですね — others, polite",
+        topic: "文法：～といい｜01 ～といいですね — others, polite",
+        language: "ja",
+        sections: [
+          {
+            id: "sec-1",
+            type: "brief_setup",
+            steps: []
+          },
+          {
+            id: "sec-2",
+            type: "progressive_sentences",
+            steps: []
+          }
+        ]
+      }
+    },
+    validationMeta: {
+      requestedTopic: "文法：～といい｜01 ～といいですね — others, polite",
+      calculatedEstimatedDurationSec: 300,
+      durationReview: {
+        actualAudioDurationSec: 1,
+        actualBand: "valid"
+      },
+      errorCodes: [],
+      warningCodes: []
+    }
+  });
+
+  const saved = await store.saveLessonPackage(pkg);
+  const indexContent = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  const entry = indexContent.lessons.find((lesson) => lesson.lessonId === saved.lessonId);
+
+  assert.equal(entry.displayName, "文法：～といい｜01 ～といいですね — others, polite");
+});
+
+test("library store: list normalizes stale duplicated displayName entries", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const lessonId = "11111111-1111-4111-8111-111111111111";
+  fs.mkdirSync(path.join(tempDir, lessonId), { recursive: true });
+  fs.writeFileSync(path.join(tempDir, "index.json"), JSON.stringify({
+    version: 1,
+    lastUpdatedAt: new Date().toISOString(),
+    lessons: [
+      {
+        lessonId,
+        generationRequestId: "req-dup",
+        formatVersion: "episode_v1",
+        episodeType: "podcast_drill",
+        title: "Form Transformation: polite -> casual (丁寧形 -> 普通形)",
+        topic: "Form Transformation: polite -> casual (丁寧形 -> 普通形)",
+        estimatedDurationSec: 0,
+        actualAudioDurationSec: 10,
+        actualBand: null,
+        canonicalEpisodeType: "textbook_exercise_drill",
+        requestedTopic: "Textbook exercise",
+        storageKind: "episode_real_package",
+        displayName: "Form Transformation: polite -> casual (丁寧形 -> 普通形) - Form Transformation: polite -> casual (丁寧形 -> 普通形)",
+        createdAt: "2026-06-18T10:32:25.148Z",
+        savedAt: "2026-06-18T10:32:25.148Z",
+        isFavorite: false,
+        episodeStats: {
+          type: "playback_ready",
+          estimatedDurationSec: null,
+          actualAudioDurationSec: 10,
+          actualBand: null,
+          approxSizeBytes: 100,
+          transcriptSizeBytes: 50,
+          generationMode: "real",
+          speechMode: "real",
+          playCount: 0
+        },
+        deletedAt: null
+      }
+    ]
+  }, null, 2), "utf8");
+
+  const store = createLibraryStore({ libraryRoot: tempDir });
+  const list = await store.listLessons();
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0].displayName, "Form Transformation: polite -> casual (丁寧形 -> 普通形)");
+
+  const indexContent = JSON.parse(fs.readFileSync(path.join(tempDir, "index.json"), "utf8"));
+  assert.equal(indexContent.lessons[0].displayName, "Form Transformation: polite -> casual (丁寧形 -> 普通形)");
+});
+
 test("library store: read returns complete episode preview data", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
@@ -752,7 +850,9 @@ test("library store: episode preview rejects wrong canonical episode_type", asyn
   wrongType.generationResult.episode.episode_type = "podcast_drill";
   await assert.rejects(
     () => store.saveLessonPackage(wrongType),
-    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'")
+    (error) => error
+      && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
+      && error.message.includes("episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
   );
 });
 
@@ -776,7 +876,9 @@ test("library store: episode real rejects wrong canonical episode_type", async (
   wrongType.generationResult.episode.episode_type = "podcast_drill";
   await assert.rejects(
     () => store.saveLessonPackage(wrongType),
-    (error) => error && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT && error.message.includes("episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'")
+    (error) => error
+      && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
+      && error.message.includes("episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
   );
 });
 

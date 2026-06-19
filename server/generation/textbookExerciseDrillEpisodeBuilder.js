@@ -2,23 +2,20 @@
 
 const EPISODE_TYPE = "textbook_exercise_drill";
 const SECTION_ORDER = [
-  "brief_setup",
-  "guided_examples",
-  "transformation_drill",
-  "contrast_drill",
-  "active_challenge",
-  "brief_outro"
+  "intro",
+  "practice",
+  "outro"
 ];
 
 function resolveItemProfile(targetDurationSec) {
   const sec = Number(targetDurationSec);
   if (Number.isFinite(sec) && sec <= 180) {
-    return { guided: 2, main: 4, final: 2 };
+    return { practice: 8 };
   }
   if (Number.isFinite(sec) && sec <= 300) {
-    return { guided: 3, main: 6, final: 3 };
+    return { practice: 12 };
   }
-  return { guided: 4, main: 8, final: 4 };
+  return { practice: 16 };
 }
 
 function pickItems(items, count) {
@@ -34,20 +31,252 @@ function pickItems(items, count) {
   return picked;
 }
 
-function buildTransformationPatternSteps(sectionPrefix, itemIndex, item, role, options) {
+function toFriendlyFormName(value) {
+  const raw = String(value || "").trim();
+  const normalized = raw.toLowerCase();
+  if (!normalized) {
+    return "";
+  }
+
+  if (normalized === "learner-provided context" || normalized === "natural conversational japanese") {
+    return "";
+  }
+
+  // Keep narrator text strictly English to satisfy narrator_en contract rules.
+  if (normalized.includes("丁寧") || normalized.includes("ます") || normalized.includes("polite") || normalized.includes("masu")) {
+    return "polite";
+  }
+  if (normalized.includes("普通") || normalized.includes("辞書") || normalized.includes("plain") || normalized.includes("casual")) {
+    return "casual";
+  }
+
+  if (/^[a-z][a-z\s-]*$/.test(normalized)) {
+    return normalized;
+  }
+
+  return "";
+}
+
+function toJapaneseFormName(value) {
+  const raw = String(value || "").trim();
+  const normalized = raw.toLowerCase();
+  if (!normalized) {
+    return "";
+  }
+
+  if (normalized.includes("丁寧") || normalized.includes("ます") || normalized.includes("polite") || normalized.includes("masu")) {
+    return "丁寧形";
+  }
+  if (normalized.includes("普通") || normalized.includes("辞書") || normalized.includes("plain") || normalized.includes("casual")) {
+    return "普通形";
+  }
+
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(raw) ? raw : "";
+}
+
+function instructionRequestsTransformation(optionalInstruction) {
+  const note = String(optionalInstruction || "").trim().toLowerCase();
+  if (!note) {
+    return false;
+  }
+
+  return note.includes("polite")
+    || note.includes("casual")
+    || note.includes("plain form")
+    || note.includes("dictionary form")
+    || note.includes("transform")
+    || note.includes("conversion")
+    || note.includes("convert")
+    || note.includes("conjugat")
+    || note.includes("丁寧")
+    || note.includes("普通")
+    || note.includes("変換")
+    || note.includes("変える")
+    || note.includes("活用");
+}
+
+function isGenericInstructionOnlyObjective(analysis) {
+  const objective = analysis && analysis.objective && typeof analysis.objective === "object"
+    ? analysis.objective
+    : {};
+  const fromForm = String(objective.fromForm || "").trim().toLowerCase();
+  const toForm = String(objective.toForm || "").trim().toLowerCase();
+  return fromForm === "learner-provided context" && toForm === "natural conversational japanese";
+}
+
+function looksLikeTransformation(analysis, optionalInstruction) {
+  const source = analysis && typeof analysis === "object" ? analysis : {};
+  const kind = String(source.exerciseKind || "").toLowerCase();
+  const description = String(source.objective && source.objective.description || "").toLowerCase();
+  const explicitTransformIntent = description.includes("transform")
+    || description.includes("convert")
+    || description.includes("change")
+    || instructionRequestsTransformation(optionalInstruction);
+
+  if (isGenericInstructionOnlyObjective(source)) {
+    return explicitTransformIntent;
+  }
+
+  return kind.includes("transform")
+    || kind.includes("convert")
+    || explicitTransformIntent;
+}
+
+function resolvePracticeTopicLabels(analysis) {
+  const objective = analysis && analysis.objective && typeof analysis.objective === "object"
+    ? analysis.objective
+    : {};
+
+  const fromFormEn = toFriendlyFormName(objective.fromForm);
+  const toFormEn = toFriendlyFormName(objective.toForm);
+  const fromFormJa = toJapaneseFormName(objective.fromForm);
+  const toFormJa = toJapaneseFormName(objective.toForm);
+
+  return {
+    fromFormEn,
+    toFormEn,
+    fromFormJa,
+    toFormJa
+  };
+}
+
+function buildPracticeTopicLabel(analysis, fallbackTopic) {
+  const labels = resolvePracticeTopicLabels(analysis);
+  if (labels.fromFormEn && labels.toFormEn && labels.fromFormJa && labels.toFormJa) {
+    return `Form Transformation: ${labels.fromFormEn} -> ${labels.toFormEn} (${labels.fromFormJa} -> ${labels.toFormJa})`;
+  }
+
+  const objectiveDescription = String(analysis && analysis.objective && analysis.objective.description || "").trim();
+  if (objectiveDescription) {
+    return `Practice Focus: ${objectiveDescription}`;
+  }
+
+  const topic = String(fallbackTopic || "").trim();
+  if (topic) {
+    return `Practice Focus: ${topic}`;
+  }
+
+  return "Practice Focus: Japanese sentence pattern";
+}
+
+function titleCaseEnglish(value) {
+  const text = String(value || "").trim();
+  if (!text) {
+    return "";
+  }
+
+  const smallWords = new Set(["a", "an", "the", "and", "or", "for", "to", "of", "in", "on", "at", "by", "with"]);
+  const tokens = text.split(/\s+/);
+  const mapped = tokens.map((token, index) => {
+    const normalized = token.toLowerCase();
+    if (index > 0 && smallWords.has(normalized)) {
+      return normalized;
+    }
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  });
+  return mapped.join(" ");
+}
+
+function clampTopic(value, maxChars) {
+  const source = String(value || "").trim();
+  const limit = Number.isFinite(Number(maxChars)) ? Math.max(20, Math.round(Number(maxChars))) : 72;
+  if (!source) {
+    return "";
+  }
+  if (source.length <= limit) {
+    return source;
+  }
+  return `${source.slice(0, limit - 1).trim()}…`;
+}
+
+function buildConciseUserTopic(rawTopic) {
+  const raw = String(rawTopic || "").trim();
+  if (!raw) {
+    return "";
+  }
+
+  // Normalize apostrophes and collapse whitespace before intent parsing.
+  let cleaned = raw
+    .replace(/[\u2018\u2019\u201A\u2032]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  cleaned = cleaned
+    .replace(/^\s*(let'?s|please|can we|could we|i want to|we need to)\s+(practice|focus on|work on|train|study)\s+/i, "")
+    .replace(/^\s*(practice|focus on|work on|train|study)\s+/i, "")
+    .replace(/[.!?。！？]+$/g, "")
+    .trim();
+
+  const lower = cleaned.toLowerCase();
+  const phraseMatch = /^(?:common\s+)?phrases\s+(?:used\s+)?(?:at|in|for)\s+(?:a\s+|the\s+)?(.+)$/.exec(lower);
+  if (phraseMatch && phraseMatch[1]) {
+    const domain = titleCaseEnglish(String(phraseMatch[1] || "").replace(/\s+/g, " ").trim());
+    if (domain) {
+      return clampTopic(`${domain} Common Phrases`, 72);
+    }
+  }
+
+  const vocabularyMatch = /^(?:common\s+)?vocabulary\s+(?:for|about)\s+(.+)$/.exec(lower);
+  if (vocabularyMatch && vocabularyMatch[1]) {
+    const domain = titleCaseEnglish(String(vocabularyMatch[1] || "").replace(/\s+/g, " ").trim());
+    if (domain) {
+      return clampTopic(`${domain} Vocabulary`, 72);
+    }
+  }
+
+  if (/^[a-z0-9\s'\-/,&]+$/i.test(cleaned)) {
+    return clampTopic(titleCaseEnglish(cleaned), 72);
+  }
+
+  return clampTopic(cleaned, 72);
+}
+
+function buildFriendlySetupEnglish(analysis) {
+  const labels = resolvePracticeTopicLabels(analysis);
+
+  if (labels.fromFormEn && labels.toFormEn) {
+    return `Today we will practise changing ${labels.fromFormEn} forms into ${labels.toFormEn} forms. Repeat during the pauses.`;
+  }
+
+  return "Today we will practise useful sentence patterns. Repeat during the pauses.";
+}
+
+function buildFriendlySetupJapanese(analysis) {
+  const labels = resolvePracticeTopicLabels(analysis);
+  if (labels.fromFormJa && labels.toFormJa) {
+    return `${labels.fromFormJa}を${labels.toFormJa}に変える練習です。ポーズの間に声に出しましょう。`;
+  }
+  return "文の言い方を練習します。ポーズの間に声に出しましょう。";
+}
+
+function buildFriendlyOutroEnglish(analysis) {
+  const labels = resolvePracticeTopicLabels(analysis);
+  if (labels.fromFormEn && labels.toFormEn) {
+    return `Great work. You practised ${labels.fromFormEn} to ${labels.toFormEn} transformations. Keep going.`;
+  }
+  return "Great work. You completed this sentence pattern practice. Keep going.";
+}
+
+function buildFriendlyOutroJapanese(analysis) {
+  const labels = resolvePracticeTopicLabels(analysis);
+  if (labels.fromFormJa && labels.toFormJa) {
+    return `おつかれさまでした。${labels.fromFormJa}から${labels.toFormJa}への変換を練習しました。この調子で続けましょう。`;
+  }
+  return "おつかれさまでした。文の言い方の練習ができました。この調子で続けましょう。";
+}
+
+function buildPracticePatternSteps(sectionPrefix, itemIndex, item, role, options) {
   const cfg = options || {};
   const sourcePromptJa = String(item && item.sourcePromptJa || "").trim();
   const answerJa = String(item && item.answerJa || "").trim();
   const englishMeaning = String(item && item.englishMeaning || "").trim();
-  const slowSpeed = Number.isFinite(Number(cfg.slowSpeed)) ? Number(cfg.slowSpeed) : 0.92;
-  const naturalSpeed = Number.isFinite(Number(cfg.naturalSpeed)) ? Number(cfg.naturalSpeed) : 1.0;
+  const includePrompt = Boolean(cfg.includePrompt);
   const thinkPauseMs = Number.isFinite(Number(cfg.thinkPauseMs)) ? Math.round(Number(cfg.thinkPauseMs)) : 2600;
-  const repeatPauseMs = Number.isFinite(Number(cfg.repeatPauseMs)) ? Math.round(Number(cfg.repeatPauseMs)) : 2400;
-  const shadowPauseMs = Number.isFinite(Number(cfg.shadowPauseMs)) ? Math.round(Number(cfg.shadowPauseMs)) : 2200;
+  const repeatPauseMs = Number.isFinite(Number(cfg.repeatPauseMs)) ? Math.round(Number(cfg.repeatPauseMs)) : 2200;
 
   const baseId = `${sectionPrefix}-${itemIndex + 1}`;
 
-  return [
+  const steps = [
     {
       id: `${baseId}-meaning-en`,
       role: "narrator_en",
@@ -61,8 +290,11 @@ function buildTransformationPatternSteps(sectionPrefix, itemIndex, item, role, o
       interaction: "listen",
       expectsLearnerResponse: false,
       pausePromptLabel: null
-    },
-    {
+    }
+  ];
+
+  if (includePrompt) {
+    steps.push({
       id: `${baseId}-prompt-ja`,
       role,
       text: sourcePromptJa,
@@ -75,78 +307,25 @@ function buildTransformationPatternSteps(sectionPrefix, itemIndex, item, role, o
       interaction: "answer",
       expectsLearnerResponse: true,
       pausePromptLabel: "think"
-    },
-    {
-      id: `${baseId}-think-en`,
-      role: "narrator_en",
-      text: "Think and transform.",
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "phrase",
-      repeatCount: 1,
-      pauseAfterMs: 0,
-      synthesisSpeed: 0.98,
-      interaction: "listen",
-      expectsLearnerResponse: false,
-      pausePromptLabel: null
-    },
-    {
-      id: `${baseId}-answer-slow-ja`,
-      role,
-      text: answerJa,
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "sentence",
-      repeatCount: 1,
-      pauseAfterMs: repeatPauseMs,
-      synthesisSpeed: slowSpeed,
-      interaction: "repeat",
-      expectsLearnerResponse: true,
-      pausePromptLabel: "repeat"
-    },
-    {
-      id: `${baseId}-repeat-en`,
-      role: "narrator_en",
-      text: "Repeat.",
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "phrase",
-      repeatCount: 1,
-      pauseAfterMs: 0,
-      synthesisSpeed: 0.98,
-      interaction: "listen",
-      expectsLearnerResponse: false,
-      pausePromptLabel: null
-    },
-    {
-      id: `${baseId}-answer-natural-ja`,
-      role,
-      text: answerJa,
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "sentence",
-      repeatCount: 1,
-      pauseAfterMs: shadowPauseMs,
-      synthesisSpeed: naturalSpeed,
-      interaction: "shadow",
-      expectsLearnerResponse: true,
-      pausePromptLabel: "shadow"
-    },
-    {
-      id: `${baseId}-shadow-en`,
-      role: "narrator_en",
-      text: "Shadow.",
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "phrase",
-      repeatCount: 1,
-      pauseAfterMs: 0,
-      synthesisSpeed: 0.98,
-      interaction: "listen",
-      expectsLearnerResponse: false,
-      pausePromptLabel: null
-    }
-  ];
+    });
+  }
+
+  steps.push({
+    id: `${baseId}-answer-ja`,
+    role,
+    text: answerJa,
+    speechText: null,
+    pronunciation_kana: null,
+    chunkType: "sentence",
+    repeatCount: 2,
+    pauseAfterMs: repeatPauseMs,
+    synthesisSpeed: 0.98,
+    interaction: "repeat",
+    expectsLearnerResponse: true,
+    pausePromptLabel: "repeat"
+  });
+
+  return steps;
 }
 
 function buildSection(sectionId, type, steps) {
@@ -161,87 +340,31 @@ function buildTextbookExerciseDrillEpisode(input) {
   const source = input && typeof input === "object" ? input : {};
   const analysis = source.analysis && typeof source.analysis === "object" ? source.analysis : {};
   const profile = resolveItemProfile(source.targetDurationSec);
-  const topic = String(source.topic || "Textbook exercise").trim() || "Textbook exercise";
+  const fallbackTopic = String(source.topic || "Textbook exercise").trim() || "Textbook exercise";
+  const preferUserTopic = Boolean(source.preferUserTopic);
+  const conciseUserTopic = buildConciseUserTopic(fallbackTopic);
+  const topic = preferUserTopic && fallbackTopic
+    ? (conciseUserTopic || fallbackTopic)
+    : buildPracticeTopicLabel(analysis, fallbackTopic);
+  const isTransformation = looksLikeTransformation(analysis, source.optionalInstruction);
 
-  const guidedItems = pickItems(analysis.items, profile.guided);
-  const mainItems = pickItems(analysis.items, profile.main);
-  const finalItems = pickItems(analysis.items, profile.final);
+  const practiceItems = pickItems(analysis.items, profile.practice);
 
-  const guidedSteps = [];
-  for (let index = 0; index < guidedItems.length; index += 1) {
+  const practiceSteps = [];
+  for (let index = 0; index < practiceItems.length; index += 1) {
     const role = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
-    guidedSteps.push(...buildTransformationPatternSteps("guided", index, guidedItems[index], role, {
-      slowSpeed: 0.9,
-      naturalSpeed: 0.98,
-      thinkPauseMs: 2800,
-      repeatPauseMs: 2600,
-      shadowPauseMs: 2400
-    }));
-  }
-
-  const mainSteps = [];
-  for (let index = 0; index < mainItems.length; index += 1) {
-    const role = index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja";
-    mainSteps.push(...buildTransformationPatternSteps("main", index, mainItems[index], role, {
-      slowSpeed: 0.92,
-      naturalSpeed: 1.0,
+    practiceSteps.push(...buildPracticePatternSteps("practice", index, practiceItems[index], role, {
+      includePrompt: isTransformation,
       thinkPauseMs: 2600,
-      repeatPauseMs: 2400,
-      shadowPauseMs: 2200
+      repeatPauseMs: 2300
     }));
-  }
-
-  const challengeSteps = [];
-  for (let index = 0; index < finalItems.length; index += 1) {
-    const role = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
-    challengeSteps.push(...buildTransformationPatternSteps("final", index, finalItems[index], role, {
-      slowSpeed: 0.94,
-      naturalSpeed: 1.02,
-      thinkPauseMs: 2300,
-      repeatPauseMs: 2200,
-      shadowPauseMs: 2000
-    }));
-  }
-
-  const contrastSteps = [];
-  for (let index = 0; index < mainItems.length; index += 1) {
-    const role = index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja";
-    const item = mainItems[index];
-    contrastSteps.push({
-      id: `contrast-${index + 1}-src`,
-      role,
-      text: String(item && item.sourcePromptJa || "").trim(),
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "sentence",
-      repeatCount: 1,
-      pauseAfterMs: 1200,
-      synthesisSpeed: 0.98,
-      interaction: "listen",
-      expectsLearnerResponse: false,
-      pausePromptLabel: null
-    });
-    contrastSteps.push({
-      id: `contrast-${index + 1}-ans`,
-      role,
-      text: String(item && item.answerJa || "").trim(),
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "sentence",
-      repeatCount: 1,
-      pauseAfterMs: 1400,
-      synthesisSpeed: 1,
-      interaction: "repeat",
-      expectsLearnerResponse: true,
-      pausePromptLabel: "repeat"
-    });
   }
 
   return {
     formatVersion: "episode_v1",
     format: "podcast_drill",
     episode_type: EPISODE_TYPE,
-    title: `Textbook Exercise Drill: ${topic}`,
+    title: topic,
     topic,
     language: "ja",
     learnerBoundary: {
@@ -257,9 +380,9 @@ function buildTextbookExerciseDrillEpisode(input) {
     sections: [
       buildSection("sec-1", SECTION_ORDER[0], [
         {
-          id: "setup-1",
+          id: "intro-1-en",
           role: "narrator_en",
-          text: "We will transform each prompt from polite form to plain form.",
+          text: buildFriendlySetupEnglish(analysis),
           speechText: null,
           pronunciation_kana: null,
           chunkType: "sentence",
@@ -271,9 +394,9 @@ function buildTextbookExerciseDrillEpisode(input) {
           pausePromptLabel: null
         },
         {
-          id: "setup-2",
+          id: "intro-2-ja",
           role: "speaker_female_ja",
-          text: "丁寧形を普通形に変えましょう。",
+          text: buildFriendlySetupJapanese(analysis),
           speechText: null,
           pronunciation_kana: null,
           chunkType: "sentence",
@@ -285,21 +408,32 @@ function buildTextbookExerciseDrillEpisode(input) {
           pausePromptLabel: null
         }
       ]),
-      buildSection("sec-2", SECTION_ORDER[1], guidedSteps),
-      buildSection("sec-3", SECTION_ORDER[2], mainSteps),
-      buildSection("sec-4", SECTION_ORDER[3], contrastSteps),
-      buildSection("sec-5", SECTION_ORDER[4], challengeSteps),
-      buildSection("sec-6", SECTION_ORDER[5], [
+      buildSection("sec-2", SECTION_ORDER[1], practiceSteps),
+      buildSection("sec-3", SECTION_ORDER[2], [
         {
-          id: "outro-1",
+          id: "outro-1-en",
           role: "narrator_en",
-          text: "Great work. Repeat the challenge section once more for fluency.",
+          text: buildFriendlyOutroEnglish(analysis),
           speechText: null,
           pronunciation_kana: null,
           chunkType: "sentence",
           repeatCount: 1,
           pauseAfterMs: 0,
           synthesisSpeed: 0.96,
+          interaction: "listen",
+          expectsLearnerResponse: false,
+          pausePromptLabel: null
+        },
+        {
+          id: "outro-2-ja",
+          role: "speaker_female_ja",
+          text: buildFriendlyOutroJapanese(analysis),
+          speechText: null,
+          pronunciation_kana: null,
+          chunkType: "sentence",
+          repeatCount: 1,
+          pauseAfterMs: 0,
+          synthesisSpeed: 0.95,
           interaction: "listen",
           expectsLearnerResponse: false,
           pausePromptLabel: null

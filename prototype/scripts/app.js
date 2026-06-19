@@ -10,6 +10,7 @@
 
   const TEXTBOOK_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
   const TEXTBOOK_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+  const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
 
   function resolveResponseKind(normalizedResponse) {
     const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
@@ -231,10 +232,19 @@
   function buildTranscriptRepeatBadge(line) {
     const interaction = String(line && line.interaction || "").trim();
     const repeatCount = Number(line && line.repeatCount);
+    const pauseAfterMs = Number(line && line.pauseAfterMs);
+    const requestedPauseAfterMs = Number(line && line.requestedPauseAfterMs);
+    const actualPauseAfterMs = Number(line && line.actualPauseAfterMs);
+    const hasLearnerPause = (Number.isFinite(pauseAfterMs) && pauseAfterMs > 0)
+      || (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0)
+      || (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0);
+    const isLearnerResponseInteraction = interaction === "repeat"
+      || interaction === "shadow"
+      || interaction === "answer";
 
-    if (interaction === "repeat" && Number.isFinite(repeatCount) && repeatCount > 1) {
+    if (isLearnerResponseInteraction && hasLearnerPause) {
       return {
-        count: Math.floor(repeatCount),
+        count: Math.max(1, Number.isFinite(repeatCount) && repeatCount > 0 ? Math.floor(repeatCount) : 1),
         visible: true
       };
     }
@@ -584,6 +594,58 @@
     return Boolean(target && typeof target.closest === "function" && target.closest("input, button, label, select, a"));
   }
 
+  function listFromArrayLike(value) {
+    if (!value || typeof value.length !== "number") {
+      return [];
+    }
+    try {
+      return Array.from(value);
+    } catch (_error) {
+      const result = [];
+      for (let index = 0; index < value.length; index += 1) {
+        result.push(value[index]);
+      }
+      return result;
+    }
+  }
+
+  function extractTextbookImageFileFromDataTransfer(dataTransfer) {
+    if (!dataTransfer || typeof dataTransfer !== "object") {
+      return null;
+    }
+
+    const files = listFromArrayLike(dataTransfer.files);
+    const firstImageFile = files.find(function (file) {
+      return file && typeof file.type === "string" && file.type.toLowerCase().startsWith("image/");
+    });
+    if (firstImageFile) {
+      return firstImageFile;
+    }
+    if (files.length > 0) {
+      return files[0] || null;
+    }
+
+    const items = listFromArrayLike(dataTransfer.items);
+    let fallbackFile = null;
+    for (const item of items) {
+      if (!item || typeof item.getAsFile !== "function") {
+        continue;
+      }
+      const file = item.getAsFile();
+      if (!file) {
+        continue;
+      }
+      if (!fallbackFile) {
+        fallbackFile = file;
+      }
+      if (typeof file.type === "string" && file.type.toLowerCase().startsWith("image/")) {
+        return file;
+      }
+    }
+
+    return fallbackFile;
+  }
+
   const appApi = {
     GENERATION_FORMATS,
     buildGenerationRequestPayload,
@@ -599,10 +661,14 @@
     renderSafeRubyText,
     buildTranscriptDebugEntries,
     buildRepeatProgressBySource,
+    resolveLibraryLessonDisplayName,
     normalizeLibraryLessonResponse,
     resolveLibraryLessonIdForRequestId,
     isLibraryLessonActive,
-    isLibraryRowInteractiveTarget
+    isLibraryRowInteractiveTarget,
+    validateTextbookImageFile,
+    isGenerateRequestReady,
+    extractTextbookImageFileFromDataTransfer
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -646,13 +712,16 @@
     isProgrammaticScroll: false,
     manualScrollIntent: false,
     activeSegmentInPause: false,
+    autoplayOnOpen: false,
     requestAutoPlay: false,
     pendingDeleteEpisodeId: null,
     pendingDeleteEpisodeIds: [],
     pendingDeleteEpisodeCount: 1,
     isRenamingEpisode: false,
     textbookImage: null,
-    textbookImageError: ""
+    textbookImageError: "",
+    progressStartedAtMs: null,
+    progressTimerId: null
   };
 
   const PROGRESS_STAGE_LABELS = {
@@ -665,6 +734,7 @@
     audio_generated: "Audio generated",
     saving_artifacts: "Saving artifacts"
   };
+  const PROGRESS_STAGE_SEQUENCE = Object.keys(PROGRESS_STAGE_LABELS);
 
   const dom = {
     page: document.querySelector(".page"),
@@ -682,13 +752,16 @@
     backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
     backToLibraryFromPlayBtn: document.getElementById("backToLibraryFromPlayBtn"),
     playNewBtn: document.getElementById("playNewBtn"),
+    topicField: document.getElementById("topicField"),
     topicInput: document.getElementById("topicInput"),
     topicHelp: document.getElementById("topicHelp"),
     generationFormatSelect: document.getElementById("generationFormatSelect"),
     textbookExerciseControls: document.getElementById("textbookExerciseControls"),
+    textbookImageDropZone: document.getElementById("textbookImageDropZone"),
     textbookImageInput: document.getElementById("textbookImageInput"),
+    textbookRequirementHint: document.getElementById("textbookRequirementHint"),
     textbookImagePreview: document.getElementById("textbookImagePreview"),
-    textbookImageReplaceBtn: document.getElementById("textbookImageReplaceBtn"),
+    textbookImageSelectBtn: document.getElementById("textbookImageSelectBtn"),
     textbookImageRemoveBtn: document.getElementById("textbookImageRemoveBtn"),
     textbookOptionalInstruction: document.getElementById("textbookOptionalInstruction"),
     durationSelect: document.getElementById("durationSelect"),
@@ -699,8 +772,7 @@
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
-    progressText: document.getElementById("progressText"),
-    progressActiveStage: document.getElementById("progressActiveStage"),
+    progressElapsedTimer: document.getElementById("progressElapsedTimer"),
     progressMilestoneLog: document.getElementById("progressMilestoneLog"),
     lessonTitle: document.getElementById("lessonTitle"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
@@ -715,6 +787,7 @@
     jumpBackBtn: document.getElementById("jumpBackBtn"),
     jumpForwardBtn: document.getElementById("jumpForwardBtn"),
     speedBtn: document.getElementById("speedBtn"),
+    autoplayToggle: document.getElementById("autoplayToggle"),
     transcriptList: document.getElementById("transcriptList"),
     transcriptPanel: document.getElementById("transcriptPanel"),
     autoScrollStatus: document.getElementById("autoScrollStatus"),
@@ -997,6 +1070,39 @@
     return Number(rate).toFixed(1) + "x";
   }
 
+  function readAutoplayPreference() {
+    try {
+      if (!globalScope.localStorage) {
+        return false;
+      }
+      const raw = String(globalScope.localStorage.getItem(AUTOPLAY_STORAGE_KEY) || "").trim().toLowerCase();
+      return raw === "1" || raw === "true" || raw === "on";
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function writeAutoplayPreference(value) {
+    try {
+      if (!globalScope.localStorage) {
+        return;
+      }
+      globalScope.localStorage.setItem(AUTOPLAY_STORAGE_KEY, value ? "1" : "0");
+    } catch (_error) {
+      // Best-effort persistence; continue with in-memory state.
+    }
+  }
+
+  function applyAutoplayPreference(value) {
+    const enabled = Boolean(value);
+    state.autoplayOnOpen = enabled;
+    if (dom.autoplayToggle) {
+      dom.autoplayToggle.checked = enabled;
+      dom.autoplayToggle.setAttribute("aria-label", enabled ? "Autoplay on" : "Autoplay off");
+      dom.autoplayToggle.title = enabled ? "Autoplay is on" : "Autoplay is off";
+    }
+  }
+
   function setPlaybackRate(rate) {
     const numeric = Number(rate);
     const safeRate = PLAYBACK_SPEEDS.includes(numeric) ? numeric : 1;
@@ -1058,6 +1164,7 @@
   }
 
   async function initialize() {
+    applyAutoplayPreference(readAutoplayPreference());
     bindEvents();
     setPlaybackRate(1);
 
@@ -1075,8 +1182,8 @@
       // Fetch runtime badge and library data in the background — don't block episode load.
       refreshRuntimeModeBadge();
       refreshLibraryLessons();
-      // Load the episode directly, with autoplay, without pushing a new history entry.
-      await openEpisodeById(initialRoute.episodeId, { skipHistoryPush: true, autoplay: true });
+      // Load the episode directly without pushing a new history entry.
+      await openEpisodeById(initialRoute.episodeId, { skipHistoryPush: true });
     } else {
       await applyMode({ skipViewSwitch: true });
       await refreshRuntimeModeBadge();
@@ -1169,12 +1276,13 @@
 
     if (dom.textbookOptionalInstruction) {
       dom.textbookOptionalInstruction.addEventListener("input", function () {
+        autoResizeTextbookInstructionTextarea();
         updateGenerateButtonState();
       });
     }
 
-    if (dom.textbookImageReplaceBtn && dom.textbookImageInput) {
-      dom.textbookImageReplaceBtn.addEventListener("click", function () {
+    if (dom.textbookImageSelectBtn && dom.textbookImageInput) {
+      dom.textbookImageSelectBtn.addEventListener("click", function () {
         dom.textbookImageInput.click();
       });
     }
@@ -1186,38 +1294,71 @@
       });
     }
 
+    if (dom.textbookImageDropZone && dom.textbookImageInput) {
+      dom.textbookImageDropZone.addEventListener("click", function () {
+        dom.textbookImageInput.click();
+      });
+
+      dom.textbookImageDropZone.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          dom.textbookImageInput.click();
+        }
+      });
+
+      dom.textbookImageDropZone.addEventListener("dragenter", function (event) {
+        event.preventDefault();
+        dom.textbookImageDropZone.classList.add("is-drag-over");
+      });
+
+      dom.textbookImageDropZone.addEventListener("dragover", function (event) {
+        event.preventDefault();
+        dom.textbookImageDropZone.classList.add("is-drag-over");
+      });
+
+      dom.textbookImageDropZone.addEventListener("dragleave", function (event) {
+        if (!dom.textbookImageDropZone.contains(event.relatedTarget)) {
+          dom.textbookImageDropZone.classList.remove("is-drag-over");
+        }
+      });
+
+      dom.textbookImageDropZone.addEventListener("drop", async function (event) {
+        event.preventDefault();
+        dom.textbookImageDropZone.classList.remove("is-drag-over");
+        const file = extractTextbookImageFileFromDataTransfer(event.dataTransfer);
+        await ingestTextbookImageFile(file, {
+          missingMessage: "Drop an image file onto the screenshot area.",
+          invalidReadMessage: "Dropped image could not be read. Try another file."
+        });
+      });
+    }
+
     if (dom.textbookImageInput) {
       dom.textbookImageInput.addEventListener("change", async function () {
         const file = dom.textbookImageInput.files && dom.textbookImageInput.files[0]
           ? dom.textbookImageInput.files[0]
           : null;
-        const validation = validateTextbookImageFile(file);
-        if (!validation.valid) {
-          state.textbookImage = null;
-          state.textbookImageError = validation.errorCode;
-          renderTextbookImageState();
-          updateGenerateButtonState();
-          showErrors([validation.message]);
+        await ingestTextbookImageFile(file, {
+          missingMessage: "Please choose a textbook screenshot.",
+          invalidReadMessage: "Image could not be read. Try selecting another file."
+        });
+      });
+    }
+
+    if (dom.generateView) {
+      dom.generateView.addEventListener("paste", async function (event) {
+        if (!canIngestTextbookImage()) {
           return;
         }
-
-        try {
-          const dataUrl = await readFileAsDataUrl(file);
-          state.textbookImage = {
-            mimeType: validation.mimeType,
-            dataUrl
-          };
-          state.textbookImageError = "";
-          clearErrors();
-          renderTextbookImageState();
-          updateGenerateButtonState();
-        } catch (_error) {
-          state.textbookImage = null;
-          state.textbookImageError = "TEXTBOOK_IMAGE_INVALID";
-          renderTextbookImageState();
-          updateGenerateButtonState();
-          showErrors(["Image could not be read. Try selecting another file."]);
+        const file = extractTextbookImageFileFromDataTransfer(event.clipboardData);
+        if (!file) {
+          return;
         }
+        event.preventDefault();
+        await ingestTextbookImageFile(file, {
+          missingMessage: "Paste an image from your clipboard into the Generate Episode view.",
+          invalidReadMessage: "Pasted image could not be read. Try copying it again."
+        });
       });
     }
 
@@ -1369,6 +1510,14 @@
       });
     }
 
+    if (dom.autoplayToggle) {
+      dom.autoplayToggle.addEventListener("change", function () {
+        const enabled = Boolean(dom.autoplayToggle.checked);
+        applyAutoplayPreference(enabled);
+        writeAutoplayPreference(enabled);
+      });
+    }
+
     dom.seekBar.addEventListener("input", function () {
       if (!Number.isFinite(dom.audio.duration) || dom.audio.duration <= 0) {
         return;
@@ -1447,7 +1596,7 @@
     }
 
     if (dom.generationFormatSelect) {
-      dom.generationFormatSelect.value = GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL;
+      dom.generationFormatSelect.value = GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL;
     }
 
     if (dom.textbookOptionalInstruction) {
@@ -1594,6 +1743,9 @@
     const normalized = canonicalType.toLowerCase();
     if (normalized === "progressive_grammar_drill") {
       return "Grammar drill";
+    }
+    if (normalized === "textbook_exercise_drill") {
+      return "Textbook drill";
     }
     if (normalized === "shadowing_marathon") {
       return "Shadowing marathon";
@@ -1774,7 +1926,7 @@
       titleCell.className = "library-cell library-cell-title";
       const title = document.createElement("div");
       title.className = "library-table-title";
-      const requestedTopic = resolveLibraryLessonRequestedTopic(lesson);
+      const displayName = resolveLibraryLessonDisplayName(lesson);
       if (lessonId) {
         const topicLink = document.createElement("a");
         topicLink.className = "library-table-topic-link";
@@ -1797,11 +1949,11 @@
           event.preventDefault();
           await openEpisodeById(lessonId);
         });
-        topicLink.textContent = requestedTopic;
-        topicLink.setAttribute("aria-label", "Open episode " + resolveLibraryLessonDisplayName(lesson));
+        topicLink.textContent = displayName;
+        topicLink.setAttribute("aria-label", "Open episode " + displayName);
         title.appendChild(topicLink);
       } else {
-        title.textContent = requestedTopic;
+        title.textContent = displayName;
       }
       titleCell.appendChild(title);
 
@@ -2179,7 +2331,9 @@
       return;
     }
 
-    const shouldAutoplay = !(options && typeof options === "object" && options.autoplay === false);
+    const shouldAutoplay = options && typeof options === "object" && typeof options.autoplay === "boolean"
+      ? options.autoplay
+      : state.autoplayOnOpen;
 
     setLibraryStatus("Loading episode...");
     clearErrors();
@@ -3129,6 +3283,10 @@
     return getSelectedGenerationFormatFromDom() === GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL;
   }
 
+  function canIngestTextbookImage() {
+    return isTextbookFormatSelected() && viewManager.currentView === "generate";
+  }
+
   function clearTextbookImageState() {
     state.textbookImage = null;
     state.textbookImageError = "";
@@ -3140,6 +3298,9 @@
 
   function renderTextbookImageState() {
     const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    if (dom.textbookImageDropZone) {
+      dom.textbookImageDropZone.classList.remove("is-drag-over");
+    }
     if (dom.textbookImagePreview) {
       dom.textbookImagePreview.hidden = !hasImage;
       dom.textbookImagePreview.src = hasImage ? state.textbookImage.dataUrl : "";
@@ -3147,8 +3308,8 @@
     if (dom.textbookImageRemoveBtn) {
       dom.textbookImageRemoveBtn.disabled = !hasImage;
     }
-    if (dom.textbookImageReplaceBtn) {
-      dom.textbookImageReplaceBtn.disabled = false;
+    if (dom.textbookImageSelectBtn) {
+      dom.textbookImageSelectBtn.disabled = false;
     }
   }
 
@@ -3157,13 +3318,86 @@
       return;
     }
 
+    const hasTextbookImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    const textbookOptionalInstruction = String(dom.textbookOptionalInstruction && dom.textbookOptionalInstruction.value || "");
     const ready = isGenerateRequestReady({
       generationFormat: getSelectedGenerationFormatFromDom(),
       topic: String(dom.topicInput && dom.topicInput.value || ""),
-      hasTextbookImage: Boolean(state.textbookImage && state.textbookImage.dataUrl),
+      hasTextbookImage,
+      textbookOptionalInstruction,
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
+
+    updateTextbookRequirementHint(hasTextbookImage, textbookOptionalInstruction);
+  }
+
+  function updateTextbookRequirementHint(hasImageInput, optionalInstructionInput) {
+    if (!dom.textbookRequirementHint) {
+      return;
+    }
+
+    if (!isTextbookFormatSelected()) {
+      dom.textbookRequirementHint.hidden = true;
+      return;
+    }
+
+    const hasImage = Boolean(hasImageInput);
+    const hasInstruction = Boolean(String(optionalInstructionInput || "").trim());
+
+    dom.textbookRequirementHint.hidden = false;
+    if (hasImage && hasInstruction) {
+      dom.textbookRequirementHint.textContent = "Ready: screenshot and instruction provided.";
+      return;
+    }
+
+    if (hasImage) {
+      dom.textbookRequirementHint.textContent = "Ready: screenshot provided. Instruction is optional.";
+      return;
+    }
+
+    if (hasInstruction) {
+      dom.textbookRequirementHint.textContent = "Ready: instruction provided. Screenshot is optional.";
+      return;
+    }
+
+    dom.textbookRequirementHint.textContent = "Required: add a screenshot or an instruction.";
+  }
+
+  function resetTextbookInstructionTextareaSize() {
+    if (!dom.textbookOptionalInstruction) {
+      return;
+    }
+    dom.textbookOptionalInstruction.style.height = "";
+    delete dom.textbookOptionalInstruction.dataset.baseHeightPx;
+  }
+
+  function autoResizeTextbookInstructionTextarea(options) {
+    if (!dom.textbookOptionalInstruction) {
+      return;
+    }
+    if (!isTextbookFormatSelected()) {
+      resetTextbookInstructionTextareaSize();
+      return;
+    }
+
+    const textarea = dom.textbookOptionalInstruction;
+    const cfg = options && typeof options === "object" ? options : {};
+    const shouldCaptureBase = Boolean(cfg.captureBase);
+
+    if (shouldCaptureBase) {
+      const liveHeight = Math.round(textarea.clientHeight || 0);
+      if (liveHeight > 0) {
+        textarea.dataset.baseHeightPx = String(liveHeight);
+      }
+    }
+
+    const storedBase = Number(textarea.dataset.baseHeightPx || 0);
+    const baseHeight = storedBase > 0 ? storedBase : 110;
+
+    textarea.style.height = "auto";
+    const nextHeight = Math.max(baseHeight, Math.round(textarea.scrollHeight || 0));
+    textarea.style.height = nextHeight + "px";
   }
 
   function updateGenerationFormState() {
@@ -3173,22 +3407,35 @@
       dom.textbookExerciseControls.hidden = !textbookMode;
     }
 
+    if (dom.topicField) {
+      dom.topicField.hidden = textbookMode;
+    }
+
     if (dom.topicInput) {
       dom.topicInput.required = !textbookMode;
     }
 
     if (dom.topicHelp) {
-      dom.topicHelp.textContent = textbookMode
-        ? "Topic is optional for screenshot-based textbook exercise generation."
-        : "Enter a topic to generate a podcast drill transcript.";
+      dom.topicHelp.textContent = "Enter a topic to generate a podcast drill transcript.";
+    }
+
+    if (dom.textbookRequirementHint) {
+      dom.textbookRequirementHint.hidden = !textbookMode;
     }
 
     if (!textbookMode) {
       state.textbookImageError = "";
+      resetTextbookInstructionTextareaSize();
     }
 
     renderTextbookImageState();
     updateGenerateButtonState();
+
+    if (textbookMode) {
+      globalScope.requestAnimationFrame(function () {
+        autoResizeTextbookInstructionTextarea({ captureBase: true });
+      });
+    }
   }
 
   function validateTextbookImageFile(file) {
@@ -3208,6 +3455,46 @@
     return { valid: true, mimeType };
   }
 
+  async function ingestTextbookImageFile(file, messages) {
+    if (!canIngestTextbookImage()) {
+      return false;
+    }
+
+    const messageConfig = messages && typeof messages === "object" ? messages : {};
+    const validation = validateTextbookImageFile(file);
+    if (!validation.valid) {
+      state.textbookImage = null;
+      state.textbookImageError = validation.errorCode;
+      renderTextbookImageState();
+      updateGenerateButtonState();
+      const validationMessage = validation.errorCode === "TEXTBOOK_IMAGE_REQUIRED"
+        ? (messageConfig.missingMessage || validation.message)
+        : validation.message;
+      showErrors([validationMessage]);
+      return false;
+    }
+
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      state.textbookImage = {
+        mimeType: validation.mimeType,
+        dataUrl
+      };
+      state.textbookImageError = "";
+      clearErrors();
+      renderTextbookImageState();
+      updateGenerateButtonState();
+      return true;
+    } catch (_error) {
+      state.textbookImage = null;
+      state.textbookImageError = "TEXTBOOK_IMAGE_INVALID";
+      renderTextbookImageState();
+      updateGenerateButtonState();
+      showErrors([messageConfig.invalidReadMessage || "Image could not be read. Try selecting another file."]);
+      return false;
+    }
+  }
+
   function isGenerateRequestReady(input) {
     const source = input && typeof input === "object" ? input : {};
     const format = String(source.generationFormat || "").trim();
@@ -3217,7 +3504,9 @@
     }
 
     if (format === GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL) {
-      return Boolean(source.hasTextbookImage);
+      const hasImage = Boolean(source.hasTextbookImage);
+      const hasInstruction = Boolean(String(source.textbookOptionalInstruction || "").trim());
+      return hasImage || hasInstruction;
     }
 
     return Boolean(String(source.topic || "").trim());
@@ -3273,17 +3562,101 @@
     return String(minutes).padStart(2, "0") + ":" + secText;
   }
 
-  function resetProgressDisplay() {
-    if (dom.progressText) {
-      dom.progressText.textContent = "Generating podcast-drill episode.";
+  function formatProgressElapsedClock(elapsedMs) {
+    const ms = Number(elapsedMs);
+    if (!Number.isFinite(ms) || ms < 0) {
+      return "00:00";
     }
-    if (dom.progressActiveStage) {
-      dom.progressActiveStage.hidden = true;
-      dom.progressActiveStage.textContent = "";
+
+    const totalSec = Math.floor(ms / 1000);
+    const minutes = Math.floor(totalSec / 60);
+    const seconds = totalSec - minutes * 60;
+    return String(minutes).padStart(2, "0") + ":" + String(seconds).padStart(2, "0");
+  }
+
+  function updateProgressElapsedTimer() {
+    if (!dom.progressElapsedTimer) {
+      return;
+    }
+
+    if (!Number.isFinite(state.progressStartedAtMs)) {
+      dom.progressElapsedTimer.textContent = "00:00";
+      return;
+    }
+
+    dom.progressElapsedTimer.textContent = formatProgressElapsedClock(Date.now() - state.progressStartedAtMs);
+  }
+
+  function stopProgressElapsedTimer() {
+    if (state.progressTimerId !== null) {
+      globalScope.clearInterval(state.progressTimerId);
+      state.progressTimerId = null;
+    }
+  }
+
+  function startProgressElapsedTimer() {
+    stopProgressElapsedTimer();
+    state.progressStartedAtMs = Date.now();
+    updateProgressElapsedTimer();
+    state.progressTimerId = globalScope.setInterval(updateProgressElapsedTimer, 250);
+  }
+
+  function resetProgressDisplay() {
+    startProgressElapsedTimer();
+    if (dom.progressElapsedTimer) {
+      dom.progressElapsedTimer.textContent = "00:00";
     }
     if (dom.progressMilestoneLog) {
-      dom.progressMilestoneLog.hidden = true;
+      dom.progressMilestoneLog.hidden = false;
       dom.progressMilestoneLog.innerHTML = "";
+
+      for (const stage of PROGRESS_STAGE_SEQUENCE) {
+        const item = document.createElement("li");
+        item.className = "progress-milestone is-not-started";
+        item.dataset.stage = stage;
+
+        const marker = document.createElement("span");
+        marker.className = "progress-milestone-marker";
+        marker.setAttribute("aria-hidden", "true");
+
+        const label = document.createElement("span");
+        label.className = "progress-milestone-label";
+        label.textContent = getProgressStageLabel(stage);
+
+        item.appendChild(marker);
+        item.appendChild(label);
+        dom.progressMilestoneLog.appendChild(item);
+      }
+    }
+  }
+
+  function updateProgressMilestoneVisuals(activeStage) {
+    if (!dom.progressMilestoneLog) {
+      return;
+    }
+
+    const activeIndex = PROGRESS_STAGE_SEQUENCE.indexOf(activeStage);
+    if (activeIndex < 0) {
+      return;
+    }
+
+    const items = dom.progressMilestoneLog.querySelectorAll(".progress-milestone");
+    for (const item of items) {
+      const stage = String(item.dataset.stage || "");
+      const stageIndex = PROGRESS_STAGE_SEQUENCE.indexOf(stage);
+      if (stageIndex < 0) {
+        continue;
+      }
+
+      item.classList.remove("is-not-started", "is-active", "is-completed");
+      if (stageIndex < activeIndex) {
+        item.classList.add("is-completed");
+      } else if (stageIndex === activeIndex) {
+        item.classList.add("is-active");
+      } else {
+        item.classList.add("is-not-started");
+      }
+
     }
   }
 
@@ -3292,17 +3665,24 @@
       return;
     }
 
-    const label = getProgressStageLabel(entry.stage);
-    const elapsed = formatProgressElapsedMs(entry.elapsedMs);
-    if (dom.progressActiveStage) {
-      dom.progressActiveStage.hidden = false;
-      dom.progressActiveStage.textContent = "Current stage: " + label;
+    const stage = String(entry.stage || "").trim();
+    if (!stage) {
+      return;
     }
 
-    const item = document.createElement("li");
-    item.textContent = "[+" + elapsed + "] " + label;
-    dom.progressMilestoneLog.appendChild(item);
-    dom.progressMilestoneLog.hidden = false;
+    updateProgressMilestoneVisuals(stage);
+  }
+
+  function markProgressMilestonesCompleted() {
+    if (!dom.progressMilestoneLog) {
+      return;
+    }
+
+    const items = dom.progressMilestoneLog.querySelectorAll(".progress-milestone");
+    for (const item of items) {
+      item.classList.remove("is-not-started", "is-active");
+      item.classList.add("is-completed");
+    }
   }
 
   function renderProgressMilestonesFromLog(generationLog) {
@@ -3310,8 +3690,8 @@
       return;
     }
 
-    if (dom.progressMilestoneLog && dom.progressMilestoneLog.childElementCount > 0) {
-      return;
+    if (dom.progressMilestoneLog && dom.progressMilestoneLog.childElementCount === 0) {
+      resetProgressDisplay();
     }
 
     for (const entry of generationLog) {
@@ -3393,8 +3773,10 @@
 
     const selectedFormat = getSelectedGenerationFormatFromDom();
     const textbookMode = selectedFormat === GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL;
-    if (textbookMode && !(state.textbookImage && state.textbookImage.dataUrl)) {
-      showErrors(["Please upload a textbook screenshot before generating."]);
+    if (textbookMode
+      && !(state.textbookImage && state.textbookImage.dataUrl)
+      && !String(dom.textbookOptionalInstruction && dom.textbookOptionalInstruction.value || "").trim()) {
+      showErrors(["Add a textbook screenshot or instruction before generating."]);
       return;
     }
 
@@ -3442,6 +3824,26 @@
         if (payload && payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
         }
+        const validationDiagnostics = payload && payload.validationMeta
+          && Array.isArray(payload.validationMeta.diagnostics)
+          ? payload.validationMeta.diagnostics
+          : [];
+        const generationDiagnostics = payload
+          && payload.generationResult
+          && payload.generationResult.diagnostics
+          && Array.isArray(payload.generationResult.diagnostics.details)
+          ? payload.generationResult.diagnostics.details
+          : [];
+        const combinedDiagnostics = validationDiagnostics.concat(generationDiagnostics)
+          .map(function (item) {
+            return String(item || "").trim();
+          })
+          .filter(Boolean);
+        if (combinedDiagnostics.length > 0) {
+          for (const line of combinedDiagnostics.slice(0, 4)) {
+            errorLines.push("Diagnostic: " + line);
+          }
+        }
         errorLines.push("Error codes: " + String(((payload && payload.errorCodes) || []).join(", ") || "none"));
         showErrors(errorLines);
         return;
@@ -3474,6 +3876,7 @@
       renderDeveloperReviewPanel(normalizedResponse);
 
       renderTranscript();
+      markProgressMilestonesCompleted();
 
       if (state.responseKind === "episode_preview") {
         state.audioMeta = null;
@@ -3508,7 +3911,7 @@
       dom.audioNotice.hidden = true;
 
       state.audioReady = false;
-      state.requestAutoPlay = true;
+      state.requestAutoPlay = state.autoplayOnOpen;
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
@@ -3519,6 +3922,7 @@
         "Network or server error occurred while contacting /api/generate-lesson."
       ]);
     } finally {
+      stopProgressElapsedTimer();
       dom.progressPanel.hidden = true;
       state.isGenerating = false;
       updateGenerateButtonState();

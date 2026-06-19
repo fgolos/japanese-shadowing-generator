@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const {
   GENERATION_FORMATS,
   buildGenerationRequestPayload,
+  extractTextbookImageFileFromDataTransfer,
+  isGenerateRequestReady,
   resolveDownloadState,
   sanitizeMp3DownloadNameBase,
   resolveBulkDownloadTitle
@@ -100,6 +102,68 @@ test("buildGenerationRequestPayload includes textbook image and optional instruc
   assert.equal(payload.image.mimeType, "image/png");
   assert.equal(payload.image.dataUrl, "data:image/png;base64,AAAA");
   assert.equal(payload.targetDurationSec, 300);
+});
+
+test("extractTextbookImageFileFromDataTransfer prefers image files", () => {
+  const imageFile = { type: "image/png", name: "page.png", size: 1024 };
+  const textFile = { type: "text/plain", name: "notes.txt", size: 15 };
+
+  const resolved = extractTextbookImageFileFromDataTransfer({
+    files: [textFile, imageFile]
+  });
+
+  assert.equal(resolved, imageFile);
+});
+
+test("extractTextbookImageFileFromDataTransfer falls back to first dropped file when no image type is present", () => {
+  const pdfFile = { type: "application/pdf", name: "worksheet.pdf", size: 2200 };
+
+  const resolved = extractTextbookImageFileFromDataTransfer({
+    files: [pdfFile]
+  });
+
+  assert.equal(resolved, pdfFile);
+});
+
+test("extractTextbookImageFileFromDataTransfer can read image clipboard items", () => {
+  const clipboardImage = { type: "image/webp", name: "clip.webp", size: 3000 };
+
+  const resolved = extractTextbookImageFileFromDataTransfer({
+    files: [],
+    items: [
+      {
+        kind: "file",
+        type: "image/webp",
+        getAsFile() {
+          return clipboardImage;
+        }
+      }
+    ]
+  });
+
+  assert.equal(resolved, clipboardImage);
+});
+
+test("isGenerateRequestReady allows textbook drill when optional instruction is present without image", () => {
+  const ready = isGenerateRequestReady({
+    generationFormat: GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
+    hasTextbookImage: false,
+    textbookOptionalInstruction: "Use kabuki examples",
+    isGenerating: false
+  });
+
+  assert.equal(ready, true);
+});
+
+test("isGenerateRequestReady blocks textbook drill when both screenshot and optional instruction are blank", () => {
+  const ready = isGenerateRequestReady({
+    generationFormat: GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
+    hasTextbookImage: false,
+    textbookOptionalInstruction: "   ",
+    isGenerating: false
+  });
+
+  assert.equal(ready, false);
 });
 
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {

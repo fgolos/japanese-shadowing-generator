@@ -228,19 +228,32 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 1rem;
+  padding: 0.85rem 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.6rem;
+  width: 100%;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
+  gap: 0.25rem;
 }
 
 .form-group label {
-  margin-bottom: 0.35rem;
+  margin-bottom: 0;
+}
+
+.generate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  gap: 0.55rem;
+  align-items: end;
+}
+
+.compact-group {
+  min-width: 0;
 }
 
 /* Play View */
@@ -301,25 +314,107 @@ body {
   background: #f6f9ff;
 }
 
-#errorPanel,
-#progressPanel {
+#errorPanel {
   margin-top: 1rem;
 }
 
-.progress-active-stage {
-  margin: 0.5rem 0 0;
+#progressPanel {
+  margin-top: 0;
+}
+
+.progress-panel-inline {
+  margin-top: 0.15rem;
+  padding: 0.5rem 0.55rem;
+  border: 1px solid #dbe5f2;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.progress-inline-header {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.progress-inline-title {
+  color: #153a63;
+  font-size: 0.88rem;
   font-weight: 700;
-  color: #0f3f8f;
+}
+
+.progress-elapsed-timer {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.83rem;
+  color: #0f4f98;
+  background: #e8f2ff;
+  border: 1px solid #b8d2f2;
+  border-radius: 999px;
+  padding: 0.08rem 0.45rem;
 }
 
 .progress-milestone-log {
-  margin: 0.6rem 0 0;
-  padding-left: 1.1rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.35rem;
+  width: 100%;
 }
 
-.progress-milestone-log li {
-  margin: 0.2rem 0;
-  color: var(--muted);
+.progress-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.23rem 0.46rem;
+  border: 1px solid #dfe7f1;
+  border-radius: 999px;
+  background: #f9fbff;
+  color: #4f5f73;
+  width: 100%;
+}
+
+.progress-milestone-marker {
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 999px;
+  border: 2px solid #b8c5d6;
+  background: transparent;
+}
+
+.progress-milestone-label {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.progress-milestone.is-not-started {
+  opacity: 0.82;
+}
+
+.progress-milestone.is-active {
+  border-color: #90b8e3;
+  background: #edf5ff;
+  color: #103b66;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.12);
+}
+
+.progress-milestone.is-active .progress-milestone-marker {
+  border-color: #2f6fae;
+  background: #2f6fae;
+}
+
+.progress-milestone.is-completed {
+  border-color: #b8e1c4;
+  background: #effaf2;
+  color: #1f5b35;
+}
+
+.progress-milestone.is-completed .progress-milestone-marker {
+  border-color: #2f8e4f;
+  background: #2f8e4f;
 }
 
 .label,
@@ -328,8 +423,10 @@ body {
 }
 
 .help-text {
-  margin-top: 0.5rem;
+  margin: 0;
   color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.3;
 }
 
 .settings-grid {
@@ -368,7 +465,7 @@ body {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 0.65rem 0.75rem;
+  padding: 0.55rem 0.65rem;
 }
 
 .button {
@@ -385,7 +482,7 @@ body {
 }
 
 .button.primary {
-  margin-top: 0.75rem;
+  margin-top: 0;
   width: 100%;
   background: var(--accent);
   color: #fff;
@@ -755,6 +852,25 @@ body {
   padding-bottom: 0.55rem;
 }
 
+.autoplay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.2rem;
+  padding: 0.1rem 0.2rem;
+  color: #3f4f63;
+  font-size: 0.9rem;
+  user-select: none;
+  cursor: pointer;
+}
+
+.autoplay-toggle input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .play-pause-btn {
   min-width: 2.6rem;
   min-height: 2.2rem;
@@ -923,8 +1039,6 @@ body {
 
 .transcript-panel {
   margin-top: 0.3rem;
-  max-height: 58vh;
-  overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.44rem 0.75rem;
@@ -1045,6 +1159,112 @@ body {
   font-weight: normal;
   font-style: normal;
   letter-spacing: 0;
+  color: rgb(59, 130, 246);
+}
+
+.textbook-drop-zone {
+  display: grid;
+  gap: 0.18rem;
+  justify-items: start;
+  padding: 0.65rem 0.75rem;
+  margin-bottom: 0.35rem;
+  border: 1px dashed #7aa8d8;
+  border-radius: 8px;
+  background: #f7fbff;
+  color: #174a7c;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.textbook-drop-zone strong {
+  font-size: 0.9rem;
+}
+
+.textbook-drop-zone span {
+  font-size: 0.82rem;
+  color: #476784;
+}
+
+.textbook-input-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.65rem;
+  align-items: stretch;
+}
+
+.textbook-image-panel,
+.textbook-instruction-panel {
+  border: 1px solid #e4ebf3;
+  border-radius: 8px;
+  background: #fbfdff;
+  padding: 0.55rem;
+}
+
+.textbook-image-panel > .label {
+  margin-bottom: 0.32rem;
+}
+
+.textbook-instruction-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.textbook-instruction-panel textarea.input {
+  flex: 1 1 auto;
+  min-height: 140px;
+  resize: none;
+  overflow-y: hidden;
+}
+
+.textbook-image-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.textbook-image-actions .button.compact {
+  padding: 0.38rem 0.58rem;
+  font-size: 0.84rem;
+}
+
+.textbook-requirement-hint {
+  margin-top: 0.3rem;
+  color: #0f4f98;
+  font-weight: 600;
+}
+
+.textbook-image-preview {
+  margin-top: 0.35rem;
+  max-height: 140px;
+  width: 100%;
+  object-fit: contain;
+  border: 1px solid #dde6f0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+@media (max-width: 860px) {
+  .generate-row {
+    grid-template-columns: 1fr;
+  }
+
+  .textbook-input-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .textbook-instruction-panel textarea.input {
+    min-height: 110px;
+  }
+}
+
+.textbook-drop-zone:hover,
+.textbook-drop-zone:focus-visible,
+.textbook-drop-zone.is-drag-over {
+  border-color: #3b82f6;
+  background: #eef6ff;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+  outline: none;
 }
 
 /* Delete confirmation modal */

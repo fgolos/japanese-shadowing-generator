@@ -12,7 +12,7 @@ test("generation format control remains visible", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"generationFormatSelect\""));
-  assert.ok(html.includes("Generation format"));
+  assert.ok(html.includes("Episode structure"));
   assert.ok(html.includes("Generate Episode"));
 });
 
@@ -20,7 +20,7 @@ test("duration selector exposes 3, 5, and 7 minute options with 5 as default", (
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"durationSelect\""));
-  assert.ok(html.includes("Episode length"));
+  assert.ok(html.includes("Target duration"));
   assert.ok(html.includes("value=\"180\""));
   assert.ok(html.includes("value=\"300\" selected"));
   assert.ok(html.includes("value=\"420\""));
@@ -43,38 +43,54 @@ test("obsolete generated-lesson option is not exposed in generation format contr
   assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
 });
 
-test("progressive grammar drill is the default visible option", () => {
+test("textbook drill is the default visible option", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"generationFormatSelect\""));
-  assert.ok(html.includes("value=\"progressive_grammar_drill_real\" selected"));
+  assert.ok(html.includes("id=\"topicField\""));
+  assert.match(html, /<div id="topicField" class="form-group" hidden>/);
+  assert.ok(html.includes("value=\"progressive_grammar_drill_real\""));
   assert.ok(html.includes("value=\"podcast_drill_real\""));
-  assert.ok(html.includes("value=\"textbook_exercise_drill_real\""));
+  assert.ok(html.includes("value=\"textbook_exercise_drill_real\" selected"));
   assert.ok(html.includes(">Grammar drill<"));
   assert.ok(html.includes(">Podcast drill<"));
-  assert.ok(html.includes(">Textbook exercise drill<"));
+  assert.ok(html.includes(">Textbook drill<"));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
-  assert.ok(html.includes("Generating and checking your episode..."));
+  assert.ok(html.includes("id=\"progressPanel\""));
+  assert.ok(html.includes("Generation in progress"));
+  assert.ok(html.includes("id=\"progressElapsedTimer\""));
+  assert.ok(html.includes("id=\"progressMilestoneLog\""));
 });
 
 test("textbook controls are present for screenshot upload flow", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"textbookExerciseControls\""));
+  assert.ok(html.includes("id=\"textbookImageDropZone\""));
   assert.ok(html.includes("id=\"textbookImageInput\""));
   assert.ok(html.includes("id=\"textbookImagePreview\""));
-  assert.ok(html.includes("id=\"textbookImageReplaceBtn\""));
+  assert.ok(html.includes("id=\"textbookImageSelectBtn\""));
   assert.ok(html.includes("id=\"textbookImageRemoveBtn\""));
   assert.ok(html.includes("id=\"textbookOptionalInstruction\""));
+  assert.ok(html.includes("id=\"textbookRequirementHint\""));
+  assert.ok(html.includes("Drop or paste screenshot"));
+  assert.ok(html.includes("Textbook screenshot"));
+  assert.equal(html.includes("Provide screenshot, instruction, or both."), false);
+  assert.equal(html.includes("PNG, JPEG, or WebP screenshot supported."), false);
+  assert.ok(html.includes("Instruction for AI"));
+  assert.ok(html.includes("Upload Screenshot"));
+  assert.ok(html.includes("Required: add a screenshot or an instruction."));
 });
 
 test("playback controls use compact speed button", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"speedBtn\""));
+  assert.ok(html.includes("id=\"autoplayToggle\""));
+  assert.ok(html.includes(">Autoplay<"));
   assert.equal(html.includes("id=\"speedSelect\""), false);
 });
 

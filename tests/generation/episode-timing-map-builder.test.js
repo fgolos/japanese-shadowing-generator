@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
 const { assembleLosslessEpisodeWav } = require("../../server/generation/episodeAudioAssembler");
 const { buildEpisodeTimingMap } = require("../../server/generation/episodeTimingMapBuilder");
+const { createPcmWavBuffer, parsePcmWavBuffer } = require("../../server/generation/wavUtils");
 
 function buildEpisode() {
   return {
@@ -147,4 +148,115 @@ test("episode timing map rejects negative pause metadata when present", () => {
     () => buildEpisodeTimingMap(episode, playbackInstances, negativeActual, assembled.totalDurationMs),
     (error) => error && error.code === "TIMING_MAP_INVALID" && error.message.includes("actualPauseAfterMs")
   );
+});
+
+test("learner-response pause begins with subtle audio cue while preserving total pause duration", () => {
+  const playbackInstances = [
+    {
+      instanceId: "step-2__1",
+      sourceStepId: "step-2",
+      sectionId: "sec-1",
+      sectionType: "setup",
+      playbackIndex: 0,
+      occurrence: 1,
+      text: "旅行します。",
+      role: "speaker_female_ja",
+      synthesisSpeed: 1,
+      pauseAfterMs: 400,
+      interaction: "answer",
+      expectsLearnerResponse: true
+    }
+  ];
+
+  const synth = synthesizeMockSpeechWav({
+    synthesisKey: "ep_syn_4",
+    text: "旅行します。",
+    synthesisSpeed: 1,
+    voice: "ja-JP-NanamiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm"
+  });
+
+  const assembled = assembleLosslessEpisodeWav({
+    playbackInstances,
+    instanceToSynthesis: [{ instanceId: "step-2__1", synthesisKey: "ep_syn_4" }],
+    synthesizedByKey: { ep_syn_4: synth }
+  });
+
+  const parsed = parsePcmWavBuffer(assembled.assembledWavBuffer);
+  const rec = assembled.timingRecords[0];
+  const pauseStartByte = rec.speechEndSample * 2;
+  const cueWindowByteEnd = Math.min(parsed.pcmBuffer.length, pauseStartByte + (Math.round((45 * 24000) / 1000) * 2));
+  const pauseIntro = parsed.pcmBuffer.subarray(pauseStartByte, cueWindowByteEnd);
+
+  let hasNonZeroSample = false;
+  for (let index = 0; index + 1 < pauseIntro.length; index += 2) {
+    if (pauseIntro.readInt16LE(index) !== 0) {
+      hasNonZeroSample = true;
+      break;
+    }
+  }
+
+  assert.equal(hasNonZeroSample, true);
+  assert.equal(rec.requestedPauseAfterMs, 400);
+  assert.equal(rec.actualPauseAfterMs, (rec.endSample - rec.speechEndSample) * 1000 / 24000);
+});
+
+test("learner-response cue starts promptly after trimming synthesized trailing silence", () => {
+  const playbackInstances = [
+    {
+      instanceId: "step-2__1",
+      sourceStepId: "step-2",
+      sectionId: "sec-1",
+      sectionType: "setup",
+      playbackIndex: 0,
+      occurrence: 1,
+      text: "旅行します。",
+      role: "speaker_female_ja",
+      synthesisSpeed: 1,
+      pauseAfterMs: 400,
+      interaction: "answer",
+      expectsLearnerResponse: true
+    }
+  ];
+
+  const synth = synthesizeMockSpeechWav({
+    synthesisKey: "ep_syn_5",
+    text: "旅行します。",
+    synthesisSpeed: 1,
+    voice: "ja-JP-NanamiNeural",
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm"
+  });
+
+  const parsedSource = parsePcmWavBuffer(synth.wavBuffer);
+  const trailingPadSamples = Math.round((180 * parsedSource.sampleRate) / 1000);
+  const paddedPcm = Buffer.concat([
+    parsedSource.pcmBuffer,
+    Buffer.alloc(trailingPadSamples * parsedSource.channels * parsedSource.bytesPerSample, 0)
+  ]);
+  const paddedWav = createPcmWavBuffer(paddedPcm, {
+    sampleRate: parsedSource.sampleRate,
+    channels: parsedSource.channels,
+    bitsPerSample: parsedSource.bitsPerSample
+  });
+
+  const assembled = assembleLosslessEpisodeWav({
+    playbackInstances,
+    instanceToSynthesis: [{ instanceId: "step-2__1", synthesisKey: "ep_syn_5" }],
+    synthesizedByKey: {
+      ep_syn_5: {
+        ...synth,
+        wavBuffer: paddedWav
+      }
+    }
+  });
+
+  const rec = assembled.timingRecords[0];
+  const sourceDurationMs = parsedSource.durationMs;
+  const paddedDurationMs = (paddedPcm.length / (parsedSource.channels * parsedSource.bytesPerSample) * 1000) / parsedSource.sampleRate;
+
+  assert.ok(paddedDurationMs > sourceDurationMs + 150);
+  assert.ok(rec.speechEndMs < paddedDurationMs - 100);
+  assert.ok(Math.abs(rec.speechEndMs - sourceDurationMs) < 30);
 });

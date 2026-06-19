@@ -163,10 +163,12 @@ function createGenerateLessonService(env, options) {
 
     if (episodeMode === "podcast_drill_real") {
       if (generationInput.canonicalEpisodeType === "textbook_exercise_drill") {
+        const normalizedOptionalInstruction = normalizeOptionalText(generationInput.optionalInstruction);
+        const resolvedTextbookTopic = requestedTopic || normalizedOptionalInstruction;
         await trackStage("analyzing_textbook_exercise");
         const analysisResult = await textbookExerciseAnalyzer.analyze({
           image: generationInput.image,
-          optionalInstruction: normalizeOptionalText(generationInput.optionalInstruction),
+          optionalInstruction: normalizedOptionalInstruction,
           minimumConfidence: Number(env.TEXTBOOK_ANALYSIS_MIN_CONFIDENCE || 0.65),
           maxImageBytes: Number(env.TEXTBOOK_IMAGE_MAX_BYTES || 4 * 1024 * 1024)
         });
@@ -185,9 +187,10 @@ function createGenerateLessonService(env, options) {
 
         const drillResult = await textbookExerciseDrillGenerator.generate({
           analysis: analysisResult.analysis,
-          topic: requestedTopic || "Textbook exercise",
+          topic: resolvedTextbookTopic,
           targetDurationSec: resolvedTargetDurationSec,
-          optionalInstruction: normalizeOptionalText(generationInput.optionalInstruction)
+          optionalInstruction: normalizedOptionalInstruction,
+          preferUserTopic: Boolean(resolvedTextbookTopic)
         });
 
         if (!drillResult.ok) {
@@ -785,12 +788,27 @@ function createGenerateLessonService(env, options) {
     const code = errorCode || ERROR_CODES.PROVIDER_ERROR;
     const stageName = stage || "episode_podcast_drill_real";
     const stageDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
+    const firstDetail = stageDiagnostics.length > 0 ? String(stageDiagnostics[0]) : "";
+    let userMessage = "Podcast drill transcript generation failed.";
+    if (code === ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID) {
+      userMessage = "Textbook drill script generation failed.";
+      if (firstDetail) {
+        userMessage += ` ${firstDetail}`;
+      }
+    } else if (code === ERROR_CODES.TEXTBOOK_ANALYSIS_INVALID_JSON) {
+      userMessage = "Textbook analysis returned invalid JSON.";
+      if (firstDetail) {
+        userMessage += ` ${firstDetail}`;
+      }
+    }
+
     return {
       status: "error",
       requestId: baseMeta.requestId,
       retryable: isRetryableEpisodeRealError(code),
       errorCodes: [code],
-      userMessage: "Podcast drill transcript generation failed.",
+      userMessage,
+      errorMessage: firstDetail || "",
       validationMeta: {
         requestedTopic: baseMeta.requestedTopic,
         settings: baseMeta.normalizedSettings,

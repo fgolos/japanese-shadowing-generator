@@ -60,7 +60,7 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   }
 };
 
-test("textbook exercise drill real mode transcript-only generation succeeds with mock analyzer and pass1", async () => {
+test("textbook drill real mode transcript-only generation succeeds with mock analyzer and pass1", async () => {
   const service = createGenerateLessonService(
     {
       GENERATION_MODE: "real",
@@ -117,7 +117,60 @@ test("textbook exercise drill real mode transcript-only generation succeeds with
   assert.ok(!res.audio, "Audio should not be present when no generator provided");
 });
 
-test("textbook exercise drill real mode fails early when image analysis fails", async () => {
+test("textbook drill real mode instruction-only uses learner instruction as topic/title", async () => {
+  const service = createGenerateLessonService(
+    {
+      GENERATION_MODE: "real",
+      TEXTBOOK_ANALYSIS_MIN_CONFIDENCE: 0.65,
+      TEXTBOOK_IMAGE_MAX_BYTES: 4 * 1024 * 1024
+    },
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
+      adapter: {
+        mode: "real",
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: [
+              {
+                id: "item-1",
+                englishMeaning: "I checked in at the hospital reception.",
+                sourcePromptJa: "病院の受付で手続きをしました。",
+                answerJa: "病院の受付で手続きをした。"
+              },
+              {
+                id: "item-2",
+                englishMeaning: "Please wait in the waiting room.",
+                sourcePromptJa: "待合室でお待ちください。",
+                answerJa: "待合室で待ってください。"
+              }
+            ]
+          })
+        })
+      }
+    }
+  );
+
+  const learnerInstruction = "let's practice common phrases used at a hospital";
+  const res = await service.generateLesson({
+    topic: "",
+    canonicalEpisodeType: "textbook_exercise_drill",
+    optionalInstruction: learnerInstruction,
+    settings: {
+      targetDurationSec: 300
+    }
+  });
+
+  assert.equal(res.status, "ok", `Generation should succeed, got: ${res.status}`);
+  assert.equal(res.generationResult.episode.title, "Hospital Common Phrases");
+  assert.equal(res.generationResult.episode.topic, "Hospital Common Phrases");
+  assert.equal(res.generationResult.episode.title.includes("Form Transformation: polite -> casual"), false);
+  const practiceSection = res.generationResult.episode.sections.find((section) => section.type === "practice");
+  assert.ok(practiceSection, "Practice section should exist");
+  assert.equal(practiceSection.steps.some((step) => step.id.endsWith("-prompt-ja")), false);
+});
+
+test("textbook drill real mode fails early when image analysis fails", async () => {
   const service = createGenerateLessonService(
     {
       GENERATION_MODE: "real",
@@ -150,7 +203,7 @@ test("textbook exercise drill real mode fails early when image analysis fails", 
   assert.equal(res.errorCodes[0], "TEXTBOOK_ANALYSIS_PROVIDER_ERROR");
 });
 
-test("textbook exercise drill real mode fails when analysis returns low confidence", async () => {
+test("textbook drill real mode fails when analysis returns low confidence", async () => {
   const service = createGenerateLessonService(
     {
       GENERATION_MODE: "real",
@@ -202,7 +255,7 @@ test("textbook exercise drill real mode fails when analysis returns low confiden
   assert.ok(res.errorCodes && res.errorCodes.some((e) => e === "TEXTBOOK_ANALYSIS_LOW_CONFIDENCE"));
 });
 
-test("textbook exercise drill real mode fails when pass1 generation fails", async () => {
+test("textbook drill real mode fails when pass1 generation fails", async () => {
   const service = createGenerateLessonService(
     {
       GENERATION_MODE: "real",
@@ -235,9 +288,15 @@ test("textbook exercise drill real mode fails when pass1 generation fails", asyn
 
   assert.equal(res.status, "error");
   assert.ok(res.errorCodes && res.errorCodes.some((e) => e === "TEXTBOOK_DRILL_GENERATION_INVALID"));
+  assert.ok(String(res.userMessage || "").includes("Textbook drill script generation failed"));
+  assert.ok(
+    res.validationMeta
+    && Array.isArray(res.validationMeta.diagnostics)
+    && res.validationMeta.diagnostics.some((line) => String(line).includes("provider drill generation failed"))
+  );
 });
 
-test("textbook exercise drill real mode tracks generation stages", async () => {
+test("textbook drill real mode tracks generation stages", async () => {
   const stages = [];
   const service = createGenerateLessonService(
     {

@@ -460,27 +460,6 @@ function createAppServer(options) {
               episodeGenerationMode: mode.episodeGenerationMode
             });
 
-
-                  function resolveMockStageDelayMs(body, options) {
-                    const opts = options || {};
-                    if (!opts.streamProgress) {
-                      return 0;
-                    }
-
-                    const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
-                    const speechMode = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
-                    const isFullMock = generationMode === "mock" && speechMode === "mock";
-                    if (!isFullMock) {
-                      return 0;
-                    }
-
-                    const requestedDelay = Number(body && body.mockStageDelayMs);
-                    if (Number.isFinite(requestedDelay)) {
-                      return Math.max(0, Math.min(5000, Math.round(requestedDelay)));
-                    }
-
-                    return 350;
-                  }
             const shouldSaveEpisodePreview = payload.status === "ok";
 
             if (shouldSaveEpisodePreview) {
@@ -840,6 +819,10 @@ function buildEpisodePreviewPayload(result, options) {
 
   if (input.validationMeta) {
     base.validationMeta = input.validationMeta;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "errorMessage")) {
+    base.errorMessage = input.errorMessage;
   }
 
   // Preserve optional real-mode media metadata when present.

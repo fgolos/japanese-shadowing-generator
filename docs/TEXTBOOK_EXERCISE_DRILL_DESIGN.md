@@ -1,4 +1,4 @@
-# Design: Screenshot-Driven Textbook Exercise Drill
+# Design: Screenshot-Driven Textbook Drill
 
 ## 1. Goal
 
@@ -47,7 +47,7 @@ Everything after a valid `episode_v1` object should remain shared with existing 
 
 ## 3. Product Flow
 
-When the user selects **Textbook exercise drill**:
+When the user selects **Textbook drill**:
 
 1. Replace the required Topic field with:
    - required image upload;
@@ -367,7 +367,7 @@ prototype/styles/main.css
 
 Add:
 
-- generation-format option `Textbook exercise drill`;
+- generation-format option `Textbook drill`;
 - file input with `accept="image/png,image/jpeg,image/webp"`;
 - accessible drag-and-drop area if simple to implement;
 - image preview;
@@ -517,7 +517,7 @@ Do not split this into dozens of ceremonial phases. Each checkpoint should leave
 
 The feature is done when:
 
-1. the user can choose Textbook exercise drill;
+1. the user can choose Textbook drill;
 2. upload one supported screenshot;
 3. optionally add guidance;
 4. select 3, 5, or 7 minutes;

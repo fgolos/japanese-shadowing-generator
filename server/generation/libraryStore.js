@@ -26,7 +26,7 @@ const STORAGE_KINDS = {
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_TYPE_PODCAST_DRILL = "podcast_drill";
-const EPISODE_CANONICAL_TYPES = new Set(["shadowing_marathon", "progressive_grammar_drill"]);
+const EPISODE_CANONICAL_TYPES = new Set(["shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]);
 
 function createError(code, message) {
   const error = new Error(message);
@@ -156,7 +156,7 @@ function validateEpisodePreviewPackageInput(input) {
   }
 
   if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'.");
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {
@@ -233,7 +233,7 @@ function validateEpisodeRealPackageInput(input) {
   }
 
   if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'shadowing_marathon' or 'progressive_grammar_drill'.");
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {
@@ -294,8 +294,7 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
   const canonicalEpisodeType = typeof episode.episode_type === "string" ? episode.episode_type : "";
   const requestedTopic = String(validationMeta && validationMeta.requestedTopic || topic || "").trim();
   const estimatedDurationSec = validationMeta && validationMeta.calculatedEstimatedDurationSec;
-  // Consolidate title and topic into displayName for simpler UI/data model
-  const displayName = [title, topic].filter(s => s.trim()).join(" - ") || "Episode";
+  const displayName = resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
   
   return {
     lessonId,
@@ -354,8 +353,7 @@ function buildIndexEntryForEpisodeRealPackage(values) {
     || (syncDurationSec > 0 ? syncDurationSec : null)
     || (diagnostics && Number.isFinite(Number(diagnostics.mp3DurationMs)) ? Number(diagnostics.mp3DurationMs) / 1000 : null);
   const actualBand = validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand;
-  // Consolidate title and topic into displayName for simpler UI/data model
-  const displayName = [title, topic].filter(s => s.trim()).join(" - ") || "Episode";
+  const displayName = resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
 
   return {
     lessonId,
@@ -393,15 +391,12 @@ function buildIndexEntryForEpisodeRealPackage(values) {
 }
 
 function resolveIndexEntryDisplayName(entry) {
-  const displayName = String(entry && entry.displayName || "").trim();
-  if (displayName) {
-    return displayName;
-  }
-
   const title = String(entry && entry.title || "").trim();
   const topic = String(entry && entry.topic || "").trim();
+  const requestedTopic = String(entry && entry.requestedTopic || "").trim();
+
   if (!title && !topic) {
-    return "Episode";
+    return requestedTopic || String(entry && entry.displayName || "").trim() || "Episode";
   }
   if (!title) {
     return topic;
@@ -409,10 +404,34 @@ function resolveIndexEntryDisplayName(entry) {
   if (!topic) {
     return title;
   }
-  if (title.toLowerCase().includes(topic.toLowerCase())) {
+
+  const titleLower = title.toLowerCase();
+  const topicLower = topic.toLowerCase();
+  if (titleLower === topicLower) {
     return title;
   }
+
+  const compactTitle = title.replace(/^[^:]+:\s*/, "").trim();
+  if (compactTitle && compactTitle.toLowerCase() === topicLower) {
+    return topic;
+  }
+
+  if (titleLower.includes(topicLower)) {
+    return title;
+  }
+  if (topicLower.includes(titleLower)) {
+    return topic;
+  }
+
   return `${title} - ${topic}`;
+}
+
+function hasNormalizedIndexEntryChanges(entry, normalized) {
+  return String(entry && entry.displayName || "").trim() !== String(normalized && normalized.displayName || "").trim()
+    || String(entry && entry.title || "").trim() !== String(normalized && normalized.title || "").trim()
+    || String(entry && entry.topic || "").trim() !== String(normalized && normalized.topic || "").trim()
+    || String(entry && entry.requestedTopic || "").trim() !== String(normalized && normalized.requestedTopic || "").trim()
+    || String(entry && entry.canonicalEpisodeType || "").trim() !== String(normalized && normalized.canonicalEpisodeType || "").trim();
 }
 
 function normalizeLibraryIndexEntry(entry) {
@@ -457,7 +476,7 @@ async function enrichIndexEntryStatsFromFiles(entry, lessonDir) {
   const stats = Object.assign({}, normalized.episodeStats || {});
   let canonicalEpisodeType = String(normalized.canonicalEpisodeType || "").trim();
   let requestedTopic = String(normalized.requestedTopic || "").trim();
-  let changed = false;
+  let changed = hasNormalizedIndexEntryChanges(entry, normalized);
 
   if (!canonicalEpisodeType || !requestedTopic) {
     try {
@@ -858,7 +877,10 @@ function createLibraryStore(options) {
         const lessonDir = lessonId ? getLessonDir(lessonId) : null;
         const enriched = lessonDir
           ? await enrichIndexEntryStatsFromFiles(entry, lessonDir)
-          : { entry: normalizeLibraryIndexEntry(entry), changed: false };
+          : (() => {
+              const normalized = normalizeLibraryIndexEntry(entry);
+              return { entry: normalized, changed: hasNormalizedIndexEntryChanges(entry, normalized) };
+            })();
 
         active.push(enriched.entry);
         if (enriched.changed) {

@@ -217,11 +217,11 @@ test("supports only canonical episodeType", () => {
   assert.deepEqual(EPISODE_CANONICAL_TYPES, ["shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]);
 });
 
-test("schema accepts textbook_exercise_drill with required six sections", () => {
+test("schema accepts textbook_exercise_drill with Intro/Practice/Outro sections", () => {
   const episode = buildEpisodeV1({
     format: "podcast_drill",
     episode_type: "textbook_exercise_drill",
-    title: "Textbook exercise drill",
+    title: "Textbook drill",
     topic: "textbook",
     learnerBoundary: {
       boundaryText: null,
@@ -236,60 +236,28 @@ test("schema accepts textbook_exercise_drill with required six sections", () => 
     sections: [
       {
         id: "sec-1",
-        type: "brief_setup",
-        steps: [buildStep("s1", "narrator_en", "Setup")] 
+        type: "intro",
+        steps: [
+          buildStep("s1-1", "narrator_en", "Today we practise polite to casual transformation."),
+          { ...buildStep("s1-2", "speaker_female_ja", "丁寧形から普通形への練習です。"), interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0 }
+        ]
       },
       {
         id: "sec-2",
-        type: "guided_examples",
+        type: "practice",
         steps: [
           buildStep("s2-1", "narrator_en", "Meaning."),
           { ...buildStep("s2-2", "speaker_male_ja", "食べます。"), interaction: "answer", pauseAfterMs: 1200 },
-          buildStep("s2-3", "narrator_en", "Think."),
-          { ...buildStep("s2-4", "speaker_male_ja", "食べる。"), interaction: "repeat", pauseAfterMs: 1200 },
-          buildStep("s2-5", "narrator_en", "Repeat."),
-          { ...buildStep("s2-6", "speaker_male_ja", "食べる。"), interaction: "shadow", pauseAfterMs: 1200 },
-          buildStep("s2-7", "narrator_en", "Shadow.")
+          { ...buildStep("s2-3", "speaker_male_ja", "食べる。"), interaction: "repeat", repeatCount: 2, pauseAfterMs: 1200 }
         ]
       },
       {
         id: "sec-3",
-        type: "transformation_drill",
+        type: "outro",
         steps: [
-          buildStep("s3-1", "narrator_en", "Meaning."),
-          { ...buildStep("s3-2", "speaker_female_ja", "見ます。"), interaction: "answer", pauseAfterMs: 1200 },
-          buildStep("s3-3", "narrator_en", "Think."),
-          { ...buildStep("s3-4", "speaker_female_ja", "見る。"), interaction: "repeat", pauseAfterMs: 1200 },
-          buildStep("s3-5", "narrator_en", "Repeat."),
-          { ...buildStep("s3-6", "speaker_female_ja", "見る。"), interaction: "shadow", pauseAfterMs: 1200 },
-          buildStep("s3-7", "narrator_en", "Shadow.")
+          buildStep("s3-1", "narrator_en", "Great work. You completed polite to casual transformation practice."),
+          { ...buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。丁寧形から普通形への練習が終わりました。"), interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0 }
         ]
-      },
-      {
-        id: "sec-4",
-        type: "contrast_drill",
-        steps: [
-          { ...buildStep("s4-1", "speaker_male_ja", "飲みます。"), interaction: "listen", expectsLearnerResponse: false },
-          { ...buildStep("s4-2", "speaker_male_ja", "飲む。"), interaction: "repeat", pauseAfterMs: 1000 }
-        ]
-      },
-      {
-        id: "sec-5",
-        type: "active_challenge",
-        steps: [
-          buildStep("s5-1", "narrator_en", "Meaning."),
-          { ...buildStep("s5-2", "speaker_male_ja", "行きます。"), interaction: "answer", pauseAfterMs: 1200 },
-          buildStep("s5-3", "narrator_en", "Think."),
-          { ...buildStep("s5-4", "speaker_male_ja", "行く。"), interaction: "repeat", pauseAfterMs: 1200 },
-          buildStep("s5-5", "narrator_en", "Repeat."),
-          { ...buildStep("s5-6", "speaker_male_ja", "行く。"), interaction: "shadow", pauseAfterMs: 1200 },
-          buildStep("s5-7", "narrator_en", "Shadow.")
-        ]
-      },
-      {
-        id: "sec-6",
-        type: "brief_outro",
-        steps: [buildStep("s6", "narrator_en", "Outro")]
       }
     ],
     generationWarnings: []

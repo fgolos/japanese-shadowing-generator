@@ -11,7 +11,8 @@ const {
   buildRepeatProgressBySource,
   resolveResponseKind,
   normalizeLibraryLessonResponse,
-  resolveLibraryLessonIdForRequestId
+  resolveLibraryLessonIdForRequestId,
+  resolveLibraryLessonDisplayName
 } = require("../scripts/app.js");
 const { normalizeGeneratedResponse, buildTranscriptRenderModel } = require("../scripts/lesson-view-model.js");
 
@@ -82,6 +83,34 @@ test("buildTranscriptRoleBadge and debug entries split compact UI from drill-dow
     "Pause: pause 5980ms",
     "Raw: role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
   ]);
+});
+
+test("buildTranscriptRepeatBadge shows one circle for single learner-response pause", () => {
+  const repeatBadge = buildTranscriptRepeatBadge({
+    role: "speaker_female_ja",
+    interaction: "answer",
+    repeatCount: 1,
+    pauseAfterMs: 2600
+  });
+
+  assert.deepEqual(repeatBadge, {
+    count: 1,
+    visible: true
+  });
+});
+
+test("buildTranscriptRepeatBadge keeps repeatCount circles for repeated learner response", () => {
+  const repeatBadge = buildTranscriptRepeatBadge({
+    role: "speaker_female_ja",
+    interaction: "repeat",
+    repeatCount: 2,
+    pauseAfterMs: 2300
+  });
+
+  assert.deepEqual(repeatBadge, {
+    count: 2,
+    visible: true
+  });
 });
 
 test("buildRepeatProgressBySource tracks pending, active, and done repetition states", () => {
@@ -339,4 +368,17 @@ test("resolveLibraryLessonIdForRequestId matches by generationRequestId or reque
   assert.equal(resolveLibraryLessonIdForRequestId(lessons, "missing"), null);
   assert.equal(resolveLibraryLessonIdForRequestId([], "req-1"), null);
   assert.equal(resolveLibraryLessonIdForRequestId(null, "req-1"), null);
+});
+
+test("library title display prefers generated episode title over requested topic", () => {
+  const lesson = {
+    title: "Form Transformation: polite -> casual (丁寧形 -> 普通形)",
+    topic: "Form Transformation: polite -> casual (丁寧形 -> 普通形)",
+    requestedTopic: "Textbook exercise"
+  };
+
+  assert.equal(
+    resolveLibraryLessonDisplayName(lesson),
+    "Form Transformation: polite -> casual (丁寧形 -> 普通形)"
+  );
 });
