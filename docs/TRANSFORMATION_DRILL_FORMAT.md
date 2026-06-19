@@ -99,14 +99,15 @@ Every item must satisfy:
 - sourcePromptJa and answerJa differ
 - sourcePromptJa uses required source form
 - answerJa uses required target form
-- objective.mustPreserve fields are respected, including common tense/polarity guardrails
-- meaning aligns with Japanese pair
+- deterministic checks enforce objective.mustPreserve structure constraints, including tense/polarity preservation guardrails
 - one sentence in sourcePromptJa and one sentence in answerJa
 - englishMeaning is English only
 - Japanese fields are Japanese only
 - no Japanese grammar/meta-language in Japanese fields
 - no duplicate sourcePromptJa+answerJa pairs
 - no duplicate answerJa
+
+Meaning alignment is model-dependent and may still require manual review for nuanced semantic drift.
 
 Regression guardrails include:
 

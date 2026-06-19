@@ -711,9 +711,15 @@ function validateTransformationBoundarySection(section, sectionIndex, diagnostic
   if (stepEn.role !== "narrator_en" || !containsLatinLetters(stepEn.text) || containsJapaneseCharacters(stepEn.text)) {
     diagnostics.push(`/sections/${sectionIndex}/steps/0 must be English narrator text only`);
   }
+  if (stepEn.interaction !== "listen" || stepEn.expectsLearnerResponse !== false || Number(stepEn.pauseAfterMs) !== 0) {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0 must be listen-only with zero pause and no learner response`);
+  }
 
   if (!isJapaneseSpeakerRole(stepJa.role) || !containsJapaneseCharacters(stepJa.text) || containsLatinLetters(stepJa.text)) {
     diagnostics.push(`/sections/${sectionIndex}/steps/1 must be Japanese speaker text only`);
+  }
+  if (stepJa.interaction !== "listen" || stepJa.expectsLearnerResponse !== false || Number(stepJa.pauseAfterMs) !== 0) {
+    diagnostics.push(`/sections/${sectionIndex}/steps/1 must be listen-only with zero pause and no learner response`);
   }
 }
 

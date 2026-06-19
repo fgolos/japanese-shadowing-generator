@@ -37,7 +37,7 @@ const LEGACY_GENERATION_FORMAT_MAP = {
 const AUTO_RESOLUTION = {
   [CONTENT_SOURCES.TEXTBOOK_SCREENSHOT]: {
     practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
-    recommendationReason: "The uploaded exercise asks the learner to transform one grammatical form into another."
+    recommendationReason: "Textbook screenshots currently support Transformation Drill."
   },
   [CONTENT_SOURCES.MANUAL_GRAMMAR_POINT]: {
     practiceFormat: PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL,

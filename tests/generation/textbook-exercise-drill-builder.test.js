@@ -44,6 +44,19 @@ function buildAnalysis(items) {
   };
 }
 
+function buildValidProviderItems() {
+  return [
+    { id: "item-1", englishMeaning: "He is a teacher.", sourcePromptJa: "先生です。", answerJa: "先生だ。" },
+    { id: "item-2", englishMeaning: "It was quiet.", sourcePromptJa: "静かでした。", answerJa: "静かだった。" },
+    { id: "item-3", englishMeaning: "He is not a teacher.", sourcePromptJa: "先生じゃありません。", answerJa: "先生じゃない。" },
+    { id: "item-4", englishMeaning: "It was not quiet.", sourcePromptJa: "静かじゃありませんでした。", answerJa: "静かじゃなかった。" },
+    { id: "item-5", englishMeaning: "It is near.", sourcePromptJa: "近いです。", answerJa: "近い。" },
+    { id: "item-6", englishMeaning: "It was not near.", sourcePromptJa: "近くありませんでした。", answerJa: "近くなかった。" },
+    { id: "item-7", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" },
+    { id: "item-8", englishMeaning: "I did not read yesterday.", sourcePromptJa: "昨日は読みませんでした。", answerJa: "昨日は読まなかった。" }
+  ];
+}
+
 test("transformation drill builder emits canonical section order", () => {
   const episode = buildTextbookExerciseDrillEpisode({
     analysis: buildAnalysis(),
@@ -214,4 +227,159 @@ test("transformation drill accepts regression transformation families", async ()
 
   assert.equal(result.ok, true);
   assert.equal(result.episode.sections[1].steps.length, 32);
+});
+
+test("transformation drill rejects tense mismatch when preserve includes tense", async () => {
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: [
+              { id: "item-1", englishMeaning: "I did not go.", sourcePromptJa: "行きませんでした。", answerJa: "行かない。" },
+              ...buildValidProviderItems().slice(1)
+            ]
+          })
+        })
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some((line) => String(line).includes("tense mismatch")));
+});
+
+test("transformation drill retries and succeeds after initial invalid provider output", async () => {
+  let callCount = 0;
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return { rawOutput: JSON.stringify({ items: [{ id: "bad-1", englishMeaning: "x", sourcePromptJa: "近くじゃありませんでした。", answerJa: "近くじゃなかった。" }] }) };
+          }
+          return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
+        }
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(callCount, 2);
+});
+
+test("transformation drill fails after three invalid provider attempts", async () => {
+  let callCount = 0;
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => {
+          callCount += 1;
+          return { rawOutput: JSON.stringify({ items: [{ id: `bad-${callCount}`, englishMeaning: "bad", sourcePromptJa: "食べます。", answerJa: "食べます。" }] }) };
+        }
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(callCount, 3);
+  assert.ok(result.diagnostics.some((line) => String(line).includes("attempt 3")));
+});
+
+test("transformation drill retries when first attempt has insufficient unique items", async () => {
+  let callCount = 0;
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return {
+              rawOutput: JSON.stringify({
+                items: [
+                  { id: "item-1", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" },
+                  { id: "item-2", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" }
+                ]
+              })
+            };
+          }
+          return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
+        }
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(callCount, 2);
+});
+
+test("transformation drill does not retry when provider throws transport error", async () => {
+  let callCount = 0;
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generatePass1: async () => {
+          callCount += 1;
+          throw new Error("transport timeout");
+        }
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildAnalysis(),
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(callCount, 1);
+  assert.ok(result.diagnostics.some((line) => String(line).includes("provider drill generation failed")));
+});
+
+test("transformation drill rejects unsupported analyzer exercise kind", async () => {
+  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
+  const analysis = {
+    ...buildAnalysis(),
+    exerciseKind: "vocabulary_match"
+  };
+
+  const result = await generator.generate({
+    analysis,
+    topic: "Textbook exercise",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_EXERCISE_UNSUPPORTED");
 });

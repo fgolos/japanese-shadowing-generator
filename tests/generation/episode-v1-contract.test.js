@@ -280,6 +280,17 @@ test("schema accepts transformation_drill with finalized Intro/Practice/Outro se
   assert.deepEqual(episode.sections.map((section) => section.type), TRANSFORMATION_DRILL_SECTION_ORDER);
 });
 
+test("transformation drill intro/outro boundary steps must be listen-only with zero pause", () => {
+  const episode = buildValidTextbookEpisode();
+  episode.sections[0].steps[0].interaction = "answer";
+  episode.sections[0].steps[0].expectsLearnerResponse = true;
+  episode.sections[0].steps[0].pauseAfterMs = 1200;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/steps/0 must be listen-only with zero pause and no learner response")));
+});
+
 test("schema accepts dialogue_practice with finalized five sections", () => {
   const episode = buildValidDialoguePracticeEpisode();
   const result = validateEpisodeV1(episode);

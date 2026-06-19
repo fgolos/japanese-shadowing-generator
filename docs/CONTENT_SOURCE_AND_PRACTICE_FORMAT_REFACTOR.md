@@ -82,7 +82,7 @@ Auto is deterministic and explicit.
 
 - `textbook_screenshot + auto` -> `transformation_drill`
   - recommendation reason example:
-    - "The uploaded exercise asks the learner to transform one grammatical form into another."
+    - "Textbook screenshots currently support Transformation Drill."
 - `manual_grammar_point + auto` -> `progressive_sentence_drill`
 - `free_topic + auto` -> `dialogue_practice`
 
