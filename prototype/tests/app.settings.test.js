@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 
 const {
   GENERATION_FORMATS,
+  CONTENT_SOURCES,
+  PRACTICE_FORMATS,
   buildGenerationRequestPayload,
   extractTextbookImageFileFromDataTransfer,
   isGenerateRequestReady,
@@ -11,97 +13,130 @@ const {
   resolveBulkDownloadTitle
 } = require("../scripts/app.js");
 
-test("buildGenerationRequestPayload defaults to podcast drill real transcript request", () => {
-  const payload = buildGenerationRequestPayload("週末");
+test("buildGenerationRequestPayload builds canonical payload for free topic dialogue practice", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "週末"
+  });
 
   assert.equal(payload.topic, "週末");
   assert.equal(payload.formatVersion, "episode_v1");
   assert.equal(payload.episodeType, "podcast_drill");
   assert.equal(payload.episodeGenerationMode, "real");
+  assert.equal(payload.contentSource, "free_topic");
+  assert.equal(payload.practiceFormat, "dialogue_practice");
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "settings"), false);
 });
 
-test("buildGenerationRequestPayload supports deterministic episode mode when explicitly selected", () => {
+test("buildGenerationRequestPayload keeps deterministic mode for legacy deterministic caller", () => {
   const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC);
 
   assert.equal(payload.episodeGenerationMode, "deterministic");
+  assert.equal(payload.contentSource, "free_topic");
+  assert.equal(payload.practiceFormat, "dialogue_practice");
 });
 
-test("buildGenerationRequestPayload keeps real episode mode for explicit real selection", () => {
-  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL);
+test("buildGenerationRequestPayload supports legacy progressive grammar mapping", () => {
+  const payload = buildGenerationRequestPayload("〜たり〜たりする", GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL);
 
   assert.equal(payload.episodeGenerationMode, "real");
-  assert.equal(Object.prototype.hasOwnProperty.call(payload, "settings"), false);
-});
-
-test("buildGenerationRequestPayload can select progressive_grammar_drill", () => {
-  const payload = buildGenerationRequestPayload(
-    "〜たり〜たりする",
-    GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL
-  );
-
-  assert.equal(payload.episodeGenerationMode, "real");
-  assert.equal(payload.canonicalEpisodeType, "progressive_grammar_drill");
+  assert.equal(payload.contentSource, "manual_grammar_point");
+  assert.equal(payload.practiceFormat, "progressive_sentence_drill");
   assert.equal(payload.grammarTarget, "〜たり〜たりする");
 });
 
-test("buildGenerationRequestPayload omits targetDurationSec when no options supplied", () => {
-  const payload = buildGenerationRequestPayload("週末");
+test("buildGenerationRequestPayload supports canonical manual grammar request", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.MANUAL_GRAMMAR_POINT,
+    practiceFormat: PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL,
+    grammarTarget: "〜たり〜たりする",
+    targetDurationSec: 420
+  });
+
+  assert.equal(payload.contentSource, "manual_grammar_point");
+  assert.equal(payload.practiceFormat, "progressive_sentence_drill");
+  assert.equal(payload.grammarTarget, "〜たり〜たりする");
+  assert.equal(payload.targetDurationSec, 420);
+});
+
+test("buildGenerationRequestPayload omits targetDurationSec when no duration supplied", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "週末"
+  });
 
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "targetDurationSec"), false);
 });
 
-test("buildGenerationRequestPayload sends targetDurationSec 180 for podcast drill (3 min)", () => {
-  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 180 });
+test("buildGenerationRequestPayload sends targetDurationSec 180 for free topic", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "週末",
+    targetDurationSec: 180
+  });
 
   assert.equal(payload.targetDurationSec, 180);
   assert.equal(payload.episodeGenerationMode, "real");
 });
 
-test("buildGenerationRequestPayload sends targetDurationSec 300 for podcast drill (5 min)", () => {
-  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 300 });
+test("buildGenerationRequestPayload sends targetDurationSec 300 for free topic", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "週末",
+    targetDurationSec: 300
+  });
 
   assert.equal(payload.targetDurationSec, 300);
 });
 
-test("buildGenerationRequestPayload sends targetDurationSec 420 for podcast drill (7 min)", () => {
-  const payload = buildGenerationRequestPayload("週末", GENERATION_FORMATS.PODCAST_DRILL_REAL, { targetDurationSec: 420 });
+test("buildGenerationRequestPayload sends targetDurationSec 420 for free topic", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "週末",
+    targetDurationSec: 420
+  });
 
   assert.equal(payload.targetDurationSec, 420);
-});
-
-test("buildGenerationRequestPayload sends targetDurationSec for progressive grammar drill", () => {
-  const payload = buildGenerationRequestPayload(
-    "〜たり〜たりする",
-    GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL,
-    { targetDurationSec: 420 }
-  );
-
-  assert.equal(payload.targetDurationSec, 420);
-  assert.equal(payload.canonicalEpisodeType, "progressive_grammar_drill");
 });
 
 test("buildGenerationRequestPayload includes textbook image and optional instruction", () => {
-  const payload = buildGenerationRequestPayload(
-    "",
-    GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
-    {
-      targetDurationSec: 300,
-      optionalInstruction: "focus on tense",
-      image: {
-        mimeType: "image/png",
-        dataUrl: "data:image/png;base64,AAAA"
-      }
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
+    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
+    targetDurationSec: 300,
+    optionalInstruction: "focus on tense",
+    image: {
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,AAAA"
     }
-  );
+  });
 
   assert.equal(payload.episodeGenerationMode, "real");
-  assert.equal(payload.canonicalEpisodeType, "textbook_exercise_drill");
-  assert.equal(payload.generationFormat, "textbook_exercise_drill_real");
+  assert.equal(payload.contentSource, "textbook_screenshot");
+  assert.equal(payload.practiceFormat, "transformation_drill");
   assert.equal(payload.optionalInstruction, "focus on tense");
   assert.equal(payload.image.mimeType, "image/png");
   assert.equal(payload.image.dataUrl, "data:image/png;base64,AAAA");
   assert.equal(payload.targetDurationSec, 300);
+});
+
+test("buildGenerationRequestPayload includes requestedPracticeFormat when provided", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
+    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
+    requestedPracticeFormat: PRACTICE_FORMATS.AUTO,
+    image: {
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,AAAA"
+    }
+  });
+
+  assert.equal(payload.requestedPracticeFormat, "auto");
 });
 
 test("extractTextbookImageFileFromDataTransfer prefers image files", () => {
@@ -144,26 +179,64 @@ test("extractTextbookImageFileFromDataTransfer can read image clipboard items", 
   assert.equal(resolved, clipboardImage);
 });
 
-test("isGenerateRequestReady allows textbook drill when optional instruction is present without image", () => {
+test("isGenerateRequestReady requires textbook image for textbook screenshot source", () => {
   const ready = isGenerateRequestReady({
-    generationFormat: GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
+    contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
+    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
     hasTextbookImage: false,
     textbookOptionalInstruction: "Use kabuki examples",
     isGenerating: false
   });
 
-  assert.equal(ready, true);
+  assert.equal(ready, false);
 });
 
-test("isGenerateRequestReady blocks textbook drill when both screenshot and optional instruction are blank", () => {
+test("isGenerateRequestReady blocks textbook when screenshot is missing", () => {
   const ready = isGenerateRequestReady({
-    generationFormat: GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL,
+    contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
+    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
     hasTextbookImage: false,
     textbookOptionalInstruction: "   ",
     isGenerating: false
   });
 
   assert.equal(ready, false);
+});
+
+test("isGenerateRequestReady requires grammar point for manual grammar source", () => {
+  const missing = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.MANUAL_GRAMMAR_POINT,
+    practiceFormat: PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL,
+    grammarTarget: "",
+    isGenerating: false
+  });
+  assert.equal(missing, false);
+
+  const present = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.MANUAL_GRAMMAR_POINT,
+    practiceFormat: PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL,
+    grammarTarget: "〜たい",
+    isGenerating: false
+  });
+  assert.equal(present, true);
+});
+
+test("isGenerateRequestReady requires topic for free topic source", () => {
+  const missing = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "",
+    isGenerating: false
+  });
+  assert.equal(missing, false);
+
+  const present = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.FREE_TOPIC,
+    practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
+    topic: "daily routines",
+    isGenerating: false
+  });
+  assert.equal(present, true);
 });
 
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {

@@ -8,11 +8,13 @@ function readIndexHtml() {
   return fs.readFileSync(filePath, "utf8");
 }
 
-test("generation format control remains visible", () => {
+test("content source and practice format controls are visible", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"generationFormatSelect\""));
-  assert.ok(html.includes("Episode structure"));
+  assert.ok(html.includes("id=\"contentSourceSelect\""));
+  assert.ok(html.includes("id=\"practiceFormatSelect\""));
+  assert.ok(html.includes("What are you studying?"));
+  assert.ok(html.includes("How would you like to practise?"));
   assert.ok(html.includes("Generate Episode"));
 });
 
@@ -43,18 +45,20 @@ test("obsolete generated-lesson option is not exposed in generation format contr
   assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
 });
 
-test("textbook drill is the default visible option", () => {
+test("textbook screenshot and auto are default selected options", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"generationFormatSelect\""));
+  assert.ok(html.includes("id=\"contentSourceSelect\""));
+  assert.ok(html.includes("id=\"practiceFormatSelect\""));
   assert.ok(html.includes("id=\"topicField\""));
-  assert.match(html, /<div id="topicField" class="form-group" hidden>/);
-  assert.ok(html.includes("value=\"progressive_grammar_drill_real\""));
-  assert.ok(html.includes("value=\"podcast_drill_real\""));
-  assert.ok(html.includes("value=\"textbook_exercise_drill_real\" selected"));
-  assert.ok(html.includes(">Grammar drill<"));
-  assert.ok(html.includes(">Podcast drill<"));
-  assert.ok(html.includes(">Textbook drill<"));
+  assert.ok(html.includes("id=\"manualGrammarField\""));
+  assert.ok(html.includes("value=\"textbook_screenshot\" selected"));
+  assert.ok(html.includes("value=\"manual_grammar_point\""));
+  assert.ok(html.includes("value=\"free_topic\""));
+  assert.ok(html.includes("value=\"auto\" selected"));
+  assert.ok(html.includes("value=\"transformation_drill\""));
+  assert.ok(html.includes("value=\"progressive_sentence_drill\""));
+  assert.ok(html.includes("value=\"dialogue_practice\""));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
@@ -79,10 +83,28 @@ test("textbook controls are present for screenshot upload flow", () => {
   assert.ok(html.includes("Drop or paste screenshot"));
   assert.ok(html.includes("Textbook screenshot"));
   assert.equal(html.includes("Provide screenshot, instruction, or both."), false);
-  assert.equal(html.includes("PNG, JPEG, or WebP screenshot supported."), false);
   assert.ok(html.includes("Instruction for AI"));
   assert.ok(html.includes("Upload Screenshot"));
-  assert.ok(html.includes("Required: add a screenshot or an instruction."));
+  assert.ok(html.includes("Required: add a screenshot."));
+});
+
+test("manual grammar and free topic controls are present", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("id=\"manualGrammarInput\""));
+  assert.ok(html.includes("id=\"manualGrammarHelp\""));
+  assert.ok(html.includes("id=\"topicInput\""));
+  assert.ok(html.includes("id=\"topicHelp\""));
+});
+
+test("coming-later practice formats are listed as disabled", () => {
+  const html = readIndexHtml();
+
+  assert.match(html, /value="vocabulary_drill" disabled/);
+  assert.match(html, /value="common_phrase_drill" disabled/);
+  assert.match(html, /value="word_mastery_drill" disabled/);
+  assert.match(html, /value="contrast_drill" disabled/);
+  assert.ok(html.includes("Coming later"));
 });
 
 test("playback controls use compact speed button", () => {
@@ -116,11 +138,11 @@ test("create and episode headers expose Episodes list actions", () => {
   assert.ok(html.includes(">Episodes<"));
 });
 
-test("progressive grammar drill option is visible", () => {
+test("progressive sentence drill option is visible", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("value=\"progressive_grammar_drill_real\""));
-  assert.ok(html.includes(">Grammar drill<"));
+  assert.ok(html.includes("value=\"progressive_sentence_drill\""));
+  assert.ok(html.includes(">Progressive sentence drill<"));
 });
 
 test("removed settings controls are not exposed", () => {

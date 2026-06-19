@@ -1,0 +1,161 @@
+# Content Source + Practice Format Refactor (Phase 1)
+
+## Why split the model
+
+The current product-level selector (`generationFormat`) mixes two different concerns:
+
+1. Content source: what the learner is studying from.
+2. Practice format: how the learner wants to practise.
+
+This coupling makes it hard to:
+
+- express intent cleanly in requests;
+- add new formats for existing sources;
+- enable new sources without creating more legacy combined enum values;
+- show users valid and invalid combinations in a clear way.
+
+Phase 1 introduces a compatibility layer that keeps existing generation pipelines working while shifting API and UI semantics to these two dimensions.
+
+## Canonical values
+
+### Content sources
+
+Implemented now:
+
+- `textbook_screenshot`
+- `manual_grammar_point`
+- `free_topic`
+
+Planned later (not implemented in this slice):
+
+- `pasted_text`
+- `multiple_screenshots`
+- `pdf_page`
+- `saved_study_material`
+
+### Practice formats
+
+In the product model:
+
+- `auto`
+- `transformation_drill`
+- `progressive_sentence_drill`
+- `dialogue_practice`
+- `vocabulary_drill`
+- `common_phrase_drill`
+- `word_mastery_drill`
+- `contrast_drill`
+
+Implemented routes in Phase 1:
+
+- `transformation_drill`
+- `progressive_sentence_drill`
+- `dialogue_practice`
+- `auto` (deterministic routing to one of the above)
+
+Not yet implemented in backend generation:
+
+- `vocabulary_drill`
+- `common_phrase_drill`
+- `word_mastery_drill`
+- `contrast_drill`
+
+## Compatibility matrix (Phase 1)
+
+| Content source | Practice format | Status | Backend route |
+|---|---|---|---|
+| `textbook_screenshot` | `auto` | enabled | resolves to `transformation_drill` |
+| `textbook_screenshot` | `transformation_drill` | enabled | existing textbook exercise drill flow |
+| `manual_grammar_point` | `auto` | enabled | resolves to `progressive_sentence_drill` |
+| `manual_grammar_point` | `progressive_sentence_drill` | enabled | existing progressive grammar drill flow |
+| `free_topic` | `auto` | enabled | resolves to `dialogue_practice` |
+| `free_topic` | `dialogue_practice` | enabled | existing podcast/shadowing marathon flow |
+| any source | `vocabulary_drill` | disabled (coming later) | n/a |
+| any source | `common_phrase_drill` | disabled (coming later) | n/a |
+| any source | `word_mastery_drill` | disabled (coming later) | n/a |
+| any source | `contrast_drill` | disabled (coming later) | n/a |
+| other combinations | any | unsupported in Phase 1 | validation error |
+
+## Auto behavior
+
+Auto is deterministic and explicit.
+
+- `textbook_screenshot + auto` -> `transformation_drill`
+  - recommendation reason example:
+    - "The uploaded exercise asks the learner to transform one grammatical form into another."
+- `manual_grammar_point + auto` -> `progressive_sentence_drill`
+- `free_topic + auto` -> `dialogue_practice`
+
+The response metadata must include:
+
+- input model (`contentSource`, requested `practiceFormat`);
+- resolved practice format when Auto is used;
+- optional `requestedPracticeFormat: "auto"`;
+- short deterministic recommendation reason.
+
+## Request model and compatibility
+
+### New canonical request fields
+
+- `contentSource`
+- `practiceFormat`
+- optional `requestedPracticeFormat` (set when Auto is resolved)
+- existing settings and duration fields remain supported
+
+### Legacy compatibility (temporary)
+
+Existing callers can still send legacy `generationFormat` values. A single backend adapter maps:
+
+- `progressive_grammar_drill_real`
+  -> `manual_grammar_point + progressive_sentence_drill`
+- `podcast_drill_real`
+  -> `free_topic + dialogue_practice`
+- `textbook_exercise_drill_real`
+  -> `textbook_screenshot + transformation_drill`
+
+Legacy mapping is isolated in one compatibility module so legacy names are no longer the primary domain model.
+
+## Current implementation limits
+
+- Textbook analyzer supports transformation-style exercises (`form_transformation`) only.
+- The system does not claim support for arbitrary textbook pages, full dialogue extraction, reading comprehension pages, or vocabulary list parsing in this slice.
+- New format families are represented in configuration but remain disabled.
+
+## Shared episode design (documented now)
+
+Future format implementations should converge on:
+
+1. brief English introduction;
+2. brief Japanese introduction;
+3. format-specific core practice;
+4. brief English summary/sign-off;
+5. brief Japanese summary/sign-off.
+
+Guided production default pattern:
+
+1. English meaning/intention;
+2. Japanese clear/slow;
+3. pause;
+4. same Japanese natural;
+5. pause.
+
+Japanese-only listening remains valid when listening is the direct objective.
+
+### Dialogue Practice future spec (not implemented in this slice)
+
+1. Full natural dialogue
+2. Line-by-line:
+   - English meaning
+   - Japanese line
+   - pause
+   - same Japanese line
+   - pause
+3. Same full natural dialogue again
+
+## Follow-up phases
+
+1. Enable additional content sources (`pasted_text`, `multiple_screenshots`, `pdf_page`, `saved_study_material`) through the same compatibility/routing model.
+2. Implement disabled formats (`vocabulary_drill`, `common_phrase_drill`, `word_mastery_drill`, `contrast_drill`) behind configuration switches.
+3. Expand textbook analysis beyond pure form transformation with explicit objective typing and confidence guardrails.
+4. Introduce richer source-specific UIs (multi-image workflows, material picker, pasted text normalizer) while reusing the same backend routing contract.
+5. Gradually deprecate legacy `generationFormat` request paths once callers migrate.

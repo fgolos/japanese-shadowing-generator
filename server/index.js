@@ -13,6 +13,10 @@ const {
 } = require("./generation/artifactStore");
 const { createLibraryStore } = require("./generation/libraryStore");
 const { ERROR_CODES } = require("./generation/constants");
+const {
+  resolveGenerationInput,
+  isTextbookRequestLike
+} = require("./generation/contentSourcePracticeRouter");
 
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
@@ -31,7 +35,6 @@ const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
 const EPISODE_PREVIEW_TYPE = "podcast_drill";
 const EPISODE_GENERATION_MODE_DETERMINISTIC = "deterministic";
 const EPISODE_GENERATION_MODE_REAL = "real";
-const GENERATION_FORMAT_TEXTBOOK_EXERCISE_DRILL_REAL = "textbook_exercise_drill_real";
 const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   defaults: {
     locale: "ja-JP",
@@ -368,17 +371,19 @@ function createAppServer(options) {
           throw error;
         }
 
-        const isTextbookFormatRequest = isTextbookExerciseGenerationRequest(body);
-        const topic = String(body.topic || "").trim();
-        if (!topic && !isTextbookFormatRequest) {
+        const routedInput = resolveGenerationInput(body);
+        if (!routedInput.ok) {
           sendJson(res, 400, {
             status: "error",
             retryable: false,
-            errorCodes: ["INPUT_TOPIC_REQUIRED"],
-            userMessage: "Please enter a topic before generating a lesson."
+            errorCodes: Array.isArray(routedInput.errorCodes) ? routedInput.errorCodes : [ERROR_CODES.PROVIDER_ERROR],
+            userMessage: routedInput.userMessage || "Could not validate generation input."
           });
           return;
         }
+
+        const routingResult = routedInput.normalizedRequest;
+        const routingMetadata = routedInput.responseMetadata || {};
 
         const requestedFormatVersion = normalizeOptionalString(body.formatVersion);
         const requestedEpisodeType = normalizeOptionalString(body.episodeType);
@@ -407,21 +412,19 @@ function createAppServer(options) {
         });
 
         const generationInput = {
-          topic,
+          topic: routingResult.topic,
           settings: body.settings,
           formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
           episodeType: EPISODE_PREVIEW_TYPE,
           episodeGenerationMode: mode.episodeGenerationMode,
-          canonicalEpisodeType: normalizeOptionalString(body.canonicalEpisodeType),
-          generationFormat: normalizeOptionalString(body.generationFormat),
-          optionalInstruction: normalizeOptionalString(body.optionalInstruction),
-          image: body.image && typeof body.image === "object"
-            ? {
-              mimeType: normalizeOptionalString(body.image.mimeType),
-              dataUrl: typeof body.image.dataUrl === "string" ? body.image.dataUrl : ""
-            }
-            : undefined,
-          grammarTarget: normalizeOptionalString(body.grammarTarget),
+          canonicalEpisodeType: routingResult.canonicalEpisodeType,
+          generationFormat: routingResult.compatibilityGenerationFormat,
+          contentSource: routingResult.contentSource,
+          practiceFormat: routingResult.practiceFormat,
+          requestedPracticeFormat: routingResult.requestedPracticeFormat || undefined,
+          optionalInstruction: routingResult.optionalInstruction,
+          image: routingResult.image,
+          grammarTarget: routingResult.grammarTarget,
           learnerLevel: normalizeOptionalString(body.learnerLevel),
           targetDurationSec: Number.isFinite(Number(body.targetDurationSec)) ? Number(body.targetDurationSec) : undefined,
           topicPreferences: Array.isArray(body.topicPreferences) ? body.topicPreferences : undefined,
@@ -457,7 +460,8 @@ function createAppServer(options) {
             );
 
             const payload = buildEpisodePreviewPayload(episodeResult, {
-              episodeGenerationMode: mode.episodeGenerationMode
+              episodeGenerationMode: mode.episodeGenerationMode,
+              routingMetadata
             });
 
             const shouldSaveEpisodePreview = payload.status === "ok";
@@ -531,7 +535,8 @@ function createAppServer(options) {
         const episodeResult = await selectedEpisodeService.generateLesson(generationInput);
 
         const payload = buildEpisodePreviewPayload(episodeResult, {
-          episodeGenerationMode: mode.episodeGenerationMode
+          episodeGenerationMode: mode.episodeGenerationMode,
+          routingMetadata
         });
 
         const shouldSaveEpisodePreview = payload.status === "ok";
@@ -679,20 +684,11 @@ function normalizeOptionalString(value) {
   return value.trim();
 }
 
-function isTextbookExerciseGenerationRequest(body) {
-  const source = body && typeof body === "object" ? body : {};
-  const generationFormat = normalizeOptionalString(source.generationFormat).toLowerCase();
-  const canonicalEpisodeType = normalizeOptionalString(source.canonicalEpisodeType).toLowerCase();
-
-  return generationFormat === GENERATION_FORMAT_TEXTBOOK_EXERCISE_DRILL_REAL
-    || canonicalEpisodeType === "textbook_exercise_drill";
-}
-
 async function readGenerateLessonBody(req) {
   const parsed = await readJsonBodyWithMetadata(req, MAX_TEXTBOOK_REQUEST_BODY_BYTES);
   const body = parsed.body;
   const byteLength = parsed.byteLength;
-  const isTextbookFormat = isTextbookExerciseGenerationRequest(body);
+  const isTextbookFormat = isTextbookRequestLike(body);
 
   if (!isTextbookFormat && byteLength > MAX_REQUEST_BODY_BYTES) {
     const err = new Error("Request body exceeds size limit.");
@@ -845,6 +841,27 @@ function buildEpisodePreviewPayload(result, options) {
   if (input.status === "error") {
     base.retryable = typeof input.retryable === "boolean" ? input.retryable : false;
     base.errorCodes = Array.isArray(input.errorCodes) ? input.errorCodes : [ERROR_CODES.PROVIDER_ERROR];
+  }
+
+  const routingMetadata = payloadOptions.routingMetadata && typeof payloadOptions.routingMetadata === "object"
+    ? payloadOptions.routingMetadata
+    : null;
+  if (routingMetadata) {
+    base.requestRouting = routingMetadata;
+    base.validationMeta = base.validationMeta && typeof base.validationMeta === "object"
+      ? {
+          ...base.validationMeta,
+          contentSource: routingMetadata.contentSource || null,
+          practiceFormat: routingMetadata.practiceFormat || null,
+          requestedPracticeFormat: routingMetadata.requestedPracticeFormat || null,
+          practiceRecommendationReason: routingMetadata.recommendationReason || null
+        }
+      : {
+          contentSource: routingMetadata.contentSource || null,
+          practiceFormat: routingMetadata.practiceFormat || null,
+          requestedPracticeFormat: routingMetadata.requestedPracticeFormat || null,
+          practiceRecommendationReason: routingMetadata.recommendationReason || null
+        };
   }
 
   return base;

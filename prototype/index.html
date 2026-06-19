@@ -111,20 +111,31 @@
       </header>
 
       <div class="generate-content">
-        <div id="topicField" class="form-group" hidden>
-          <label for="topicInput" class="label">Topic</label>
-          <input id="topicInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="topicHelp">
-          <p id="topicHelp" class="help-text">Enter a topic to generate a podcast drill transcript.</p>
-        </div>
-
         <div class="generate-row" role="group" aria-label="Generation options">
           <div class="form-group compact-group">
-            <label for="generationFormatSelect" class="label">Episode structure</label>
-            <select id="generationFormatSelect" class="select">
-              <option value="progressive_grammar_drill_real">Grammar drill</option>
-              <option value="podcast_drill_real">Podcast drill</option>
-              <option value="textbook_exercise_drill_real" selected>Textbook drill</option>
+            <label for="contentSourceSelect" class="label">What are you studying?</label>
+            <select id="contentSourceSelect" class="select">
+              <option value="textbook_screenshot" selected>Textbook screenshot</option>
+              <option value="manual_grammar_point">Manual grammar point</option>
+              <option value="free_topic">Free topic</option>
             </select>
+            <p id="contentSourceHelp" class="help-text">Upload a screenshot from your textbook exercise page.</p>
+          </div>
+
+          <div class="form-group compact-group">
+            <label for="practiceFormatSelect" class="label">How would you like to practise?</label>
+            <select id="practiceFormatSelect" class="select">
+              <option value="auto" selected>Auto</option>
+              <option value="transformation_drill">Transformation drill</option>
+              <option value="progressive_sentence_drill">Progressive sentence drill</option>
+              <option value="dialogue_practice">Dialogue practice</option>
+              <option value="vocabulary_drill" disabled>Vocabulary drill (Coming later)</option>
+              <option value="common_phrase_drill" disabled>Common phrase drill (Coming later)</option>
+              <option value="word_mastery_drill" disabled>Word mastery drill (Coming later)</option>
+              <option value="contrast_drill" disabled>Contrast drill (Coming later)</option>
+            </select>
+            <p id="practiceFormatHelp" class="help-text">Auto picks the best currently supported format for this source.</p>
+            <p id="practiceFormatStatus" class="help-text" hidden></p>
           </div>
 
           <div class="form-group compact-group">
@@ -135,6 +146,18 @@
               <option value="420">7 minutes</option>
             </select>
           </div>
+        </div>
+
+        <div id="manualGrammarField" class="form-group" hidden>
+          <label for="manualGrammarInput" class="label">Grammar point</label>
+          <input id="manualGrammarInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="manualGrammarHelp">
+          <p id="manualGrammarHelp" class="help-text">Required: enter the grammar point you want to practise.</p>
+        </div>
+
+        <div id="topicField" class="form-group" hidden>
+          <label for="topicInput" class="label">Topic</label>
+          <input id="topicInput" class="input" type="text" placeholder="e.g. weekend routines" aria-describedby="topicHelp">
+          <p id="topicHelp" class="help-text">Required: enter a free topic for dialogue practice.</p>
         </div>
 
         <div id="textbookExerciseControls" class="form-group" hidden>
@@ -156,7 +179,7 @@
             <div class="textbook-instruction-panel">
               <label for="textbookOptionalInstruction" class="label">Instruction for AI</label>
               <textarea id="textbookOptionalInstruction" class="input" rows="2" placeholder="e.g. common phrases used at a hospital" aria-describedby="textbookRequirementHint"></textarea>
-              <p id="textbookRequirementHint" class="help-text textbook-requirement-hint" aria-live="polite">Required: add a screenshot or an instruction.</p>
+              <p id="textbookRequirementHint" class="help-text textbook-requirement-hint" aria-live="polite">Required: add a screenshot.</p>
             </div>
           </div>
         </div>
@@ -253,6 +276,7 @@
 
   <script src="scripts/sync.js"></script>
   <script src="scripts/lesson-view-model.js"></script>
+  <script src="scripts/generationModelConfig.js"></script>
   <script src="scripts/app.js"></script>
 </body>
 </html>

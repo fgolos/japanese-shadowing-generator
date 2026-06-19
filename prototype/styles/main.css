@@ -247,9 +247,19 @@ body {
 
 .generate-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 220px);
   gap: 0.55rem;
-  align-items: end;
+  align-items: start;
+}
+
+#practiceFormatStatus {
+  color: #87521b;
+}
+
+@media (max-width: 920px) {
+  .generate-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .compact-group {
