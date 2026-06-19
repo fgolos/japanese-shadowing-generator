@@ -9,12 +9,12 @@
 function resolveContentTargets(targetDurationSec) {
   const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
   if (sec <= 180) {
-    return { dialogueLines: "5-6", vocabItems: "6-8", phraseChunks: "6", sentences: "4", variations: "4", miniDialogueLines: "4-5" };
+    return { dialogueLines: "6-8" };
   }
   if (sec <= 300) {
-    return { dialogueLines: "8-10", vocabItems: "10-12", phraseChunks: "8", sentences: "5-6", variations: "5-6", miniDialogueLines: "6-8" };
+    return { dialogueLines: "8-10" };
   }
-  return { dialogueLines: "12-15", vocabItems: "12-15", phraseChunks: "8-10", sentences: "7-8", variations: "7-8", miniDialogueLines: "8-10" };
+  return { dialogueLines: "10-12" };
 }
 
 function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, targetDurationSec) {
@@ -25,7 +25,7 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
   const bannedList = Array.isArray(bannedConcepts) ? bannedConcepts.slice() : [];
 
   const prompt = [
-    "You are generating Pass 1 dialogue material for a canonical Shadowing Marathon podcast drill lesson as STRICT JSON.",
+    "You are generating Pass 1 dialogue material for a canonical Dialogue Practice lesson as STRICT JSON.",
     "Return JSON only. Do not output prose, markdown, code fences, or explanations.",
     "",
     "REQUEST:",
@@ -34,52 +34,55 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     boundaryLine ? `- learnerBoundary: ${boundaryLine}` : "- learnerBoundary: (none)",
     bannedList.length > 0 ? `- bannedConcepts: ${JSON.stringify(bannedList)}` : "- bannedConcepts: (none)",
     `- targetDialogueLines: ${ct.dialogueLines}`,
-    `- targetVocabItems: ${ct.vocabItems}`,
     "",
     "OBJECTIVE:",
-    "Generate Pass 1 core dialogue material for canonical podcast_drill / shadowing_marathon:",
+    "Generate Pass 1 core dialogue material for canonical podcast_drill / dialogue_practice:",
     `1. ${ct.dialogueLines} coherent Japanese dialogue lines centered on the topic.`,
-    "2. If grammarFocus is provided, use it naturally (not forced) in realistic lines.",
-    "3. Lines should be practical everyday Japanese suitable for shadowing.",
-    "4. Avoid textbook Japanese, awkward direct translations, and grammar lecture tone.",
+    "2. Build one connected conversation with a natural beginning, development, and close.",
+    "3. Every line must respond naturally to the previous line; avoid isolated phrases.",
+    "4. If grammarFocus is provided, use it naturally (not forced) in realistic lines.",
     "5. Respect learnerBoundary constraints (e.g. 'keep it polite', 'keep it conversational').",
     "6. Do NOT use any banned concepts.",
-    "7. Keep English minimal in final episode design: short instructions/prompts only.",
-    "8. Do not design material for removed legacy section patterns.",
-    "9. Prepare material for this exact section order:",
-    "   setup -> phrase_warmup -> sentence_build -> controlled_variation -> mini_dialogue -> final_natural_pass",
-    "10. Final episode contract target is format='podcast_drill' and episode_type='shadowing_marathon'.",
-    `11. Material should support: phrase_warmup ${ct.phraseChunks} phrase chunks, sentence_build ${ct.sentences} sentences, controlled_variation ${ct.variations} Say-style prompt-answer pairs, mini_dialogue ${ct.miniDialogueLines} lines with 3 stages, and listen-only final_natural_pass unless explicit pauses are provided.`,
-    "",
-    "ANCHOR EXTRACTION (automatic):",
-    "From the dialogue lines above, extract:",
-    `- Vocabulary: ${ct.vocabItems} unique Japanese words/phrases from the dialogue, formatted as simple list.`,
-    "- Grammar: 3-8 grammar patterns/constructions observed or emphasized in the dialogue.",
+    "7. Do not include teaching/meta language such as 例文, 文法, 文型, パターン, 練習, 復習, 確認.",
+    "8. Each line requires a natural English meaning for guided practice.",
+    "9. Assign speaker as \"A\" or \"B\" for each line.",
+    "10. Final episode contract target is format='podcast_drill' and episode_type='dialogue_practice'.",
     "",
     "OUTPUT JSON SHAPE:",
     JSON.stringify({
-      dialogueLines: ["line1 (Japanese only)", "line2 (Japanese only)"],
-      anchorVocabulary: ["word1", "phrase2"],
-      anchorGrammar: ["grammar1", "grammar2"],
+      title: "optional short dialogue title",
+      lines: [
+        {
+          speaker: "A",
+          englishMeaning: "Natural English meaning",
+          japaneseText: "日本語のせりふ"
+        }
+      ],
       diagnostics: ["constraint_applied", "note"],
       warnings: ["optional warning"]
     }, null, 2),
     "",
     "CONSTRAINTS:",
-    `- dialogueLines: array of ${ct.dialogueLines} Japanese sentence strings, no English, no translations.`,
-    "- Each line should be 5-20 characters (roughly 2-7 words).",
-    `- anchorVocabulary: array of ${ct.vocabItems} strings, each a word or short phrase from dialogue.`,
-    "- anchorGrammar: array of 3-8 strings, each a grammar pattern like '～たり', 'N です', etc.",
+    `- lines: array of ${ct.dialogueLines} objects with speaker, englishMeaning, japaneseText.`,
+    "- speaker must be \"A\" or \"B\" only.",
+    "- englishMeaning must be English only (no Japanese text).",
+    "- japaneseText must be Japanese only (no English text, no romaji).",
+    "- Each line must contain exactly one spoken sentence per language field (do not combine multiple sentences in one line).",
+    "- Keep each Japanese line practical and conversational, not overly long.",
     "- diagnostics: optional array of strings explaining any constraints applied.",
     "- warnings: optional array of constraint violations or quality notes.",
     "",
     "STRICT RULES:",
     "- Output valid JSON only.",
-    "- All dialogue lines MUST be Japanese only (no English, no romaji).",
-    "- All dialogue lines must relate to the topic.",
+    "- All japaneseText lines MUST be Japanese only (no English, no romaji).",
+    "- All englishMeaning lines MUST be English only.",
+    "- Conversation must remain coherent from first to last line.",
     "- If grammarFocus is provided, try to incorporate it naturally (not forced).",
     "- Prefer natural Japanese collocations a real speaker would say.",
     "- Respect learnerBoundary and bannedConcepts absolutely.",
+    "- Alternate speakers naturally, but occasional consecutive turns are allowed when conversationally justified.",
+    "- Avoid duplicate Japanese lines.",
+    "- Do not end the dialogue on an unanswered question.",
     "- Do not produce meta-commentary or explanations.",
     "- Do not include estimatedDurationSec or other legacy fields."
   ].join("\n");

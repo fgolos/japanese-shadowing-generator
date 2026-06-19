@@ -69,7 +69,7 @@ Not yet implemented in backend generation:
 | `manual_grammar_point` | `auto` | enabled | resolves to `progressive_sentence_drill` |
 | `manual_grammar_point` | `progressive_sentence_drill` | enabled (finalized format) | canonical `progressive_grammar_drill` flow |
 | `free_topic` | `auto` | enabled | resolves to `dialogue_practice` |
-| `free_topic` | `dialogue_practice` | enabled | existing podcast/shadowing marathon flow |
+| `free_topic` | `dialogue_practice` | enabled (finalized format) | canonical `dialogue_practice` flow |
 | any source | `vocabulary_drill` | disabled (coming later) | n/a |
 | any source | `common_phrase_drill` | disabled (coming later) | n/a |
 | any source | `word_mastery_drill` | disabled (coming later) | n/a |
@@ -145,11 +145,15 @@ Canonical episode envelope remains unchanged:
 - `format: podcast_drill`
 - `episode_type: progressive_grammar_drill`
 
-## Transitional formats still in progress
+## Format status
 
-- `dialogue_practice` remains mapped to existing shadowing marathon canonical flow.
-- `transformation_drill` remains mapped to textbook exercise canonical flow.
-- `vocabulary_drill`, `common_phrase_drill`, `word_mastery_drill`, `contrast_drill` remain disabled.
+- Progressive Sentence Drill: finalized.
+- Dialogue Practice: finalized.
+- Transformation Drill: transitional.
+- Vocabulary Drill: not implemented.
+- Common Phrase Drill: not implemented.
+- Word Mastery Drill: not implemented.
+- Contrast Drill: not implemented.
 
 ## Shared episode design (documented now)
 
@@ -171,16 +175,19 @@ Guided production default pattern:
 
 Japanese-only listening remains valid when listening is the direct objective.
 
-### Dialogue Practice future spec (not implemented in this slice)
+### Dialogue Practice finalized contract
 
-1. Full natural dialogue
-2. Line-by-line:
-   - English meaning
-   - Japanese line
-   - pause
-   - same Japanese line
-   - pause
-3. Same full natural dialogue again
+1. `brief_intro` (exactly two steps: EN narrator then JA speaker)
+2. `natural_dialogue_first` (Japanese-only connected dialogue)
+3. `guided_dialogue` (per line: EN meaning, JA clear/repeat, JA natural/shadow)
+4. `natural_dialogue_final` (exact same Japanese lines/order/roles as first)
+5. `brief_outro` (exactly two steps: EN narrator then JA speaker)
+
+Canonical episode envelope:
+
+- `formatVersion: episode_v1`
+- `format: podcast_drill`
+- `episode_type: dialogue_practice`
 
 ## Follow-up phases
 

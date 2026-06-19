@@ -512,7 +512,7 @@ test("server forwards progressive_grammar_drill selection and grammar target", a
               formatVersion: "episode_v1",
               format: "podcast_drill",
               episode_type: "progressive_grammar_drill",
-              title: "Progressive Grammar Drill",
+              title: "Progressive Sentence Drill",
               topic: "〜たり〜たりする",
               language: "ja",
               learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "〜たり〜たりする" },
@@ -1015,7 +1015,7 @@ test("episode opt-in with deterministic mode preserves preview payload behavior"
     assert.equal(parsed.episodeGenerationMode, "deterministic");
     assert.ok(parsed.generationResult);
     assert.equal(Object.prototype.hasOwnProperty.call(parsed.generationResult.episode, "episodeType"), false);
-    assert.equal(parsed.generationResult.episode.sections.length, 6);
+    assert.equal(parsed.generationResult.episode.sections.length, 5);
     assert.equal(parsed.audio, undefined);
     assert.equal(parsed.script, undefined);
     assert.equal(parsed.sync, undefined);

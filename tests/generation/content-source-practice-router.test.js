@@ -29,7 +29,7 @@ test("legacy mapping: podcast_drill_real -> free_topic + dialogue_practice", () 
   assert.equal(result.ok, true);
   assert.equal(result.normalizedRequest.contentSource, CONTENT_SOURCES.FREE_TOPIC);
   assert.equal(result.normalizedRequest.practiceFormat, PRACTICE_FORMATS.DIALOGUE_PRACTICE);
-  assert.equal(result.normalizedRequest.canonicalEpisodeType, "shadowing_marathon");
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "dialogue_practice");
 });
 
 test("legacy mapping: textbook_exercise_drill_real -> textbook_screenshot + transformation_drill", () => {
@@ -74,7 +74,7 @@ test("supported new combination routes free topic dialogue practice", () => {
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.normalizedRequest.canonicalEpisodeType, "shadowing_marathon");
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "dialogue_practice");
 });
 
 test("auto resolves textbook source to transformation drill with reason", () => {

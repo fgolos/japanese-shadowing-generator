@@ -2,8 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
-  detectJapaneseMetaLanguage,
-  repairJapanesePracticeSentence
+  detectJapaneseMetaLanguage
 } = require("../../server/generation/progressiveSentencePolicy");
 
 test("detectJapaneseMetaLanguage catches meta-language intent phrases", () => {
@@ -17,10 +16,7 @@ test("detectJapaneseMetaLanguage ignores natural non-meta sentence usage", () =>
   assert.equal(detectJapaneseMetaLanguage("駅で友だちを待ったり、カフェで話したりします。"), null);
 });
 
-test("repairJapanesePracticeSentence rewrites common meta terms", () => {
-  const repaired = repairJapanesePracticeSentence("次の例文を使って練習します。", { maxPasses: 3 });
-  assert.equal(repaired.afterCode, null);
-  assert.equal(repaired.repaired, true);
-  assert.ok(!repaired.sentence.includes("例文"));
-  assert.ok(!repaired.sentence.includes("練習"));
+test("detectJapaneseMetaLanguage flags repair-prohibited terms for rejection", () => {
+  assert.equal(detectJapaneseMetaLanguage("次の例文を使って練習します。"), "meta_example_sentence");
+  assert.equal(detectJapaneseMetaLanguage("この文法を確認しましょう。"), "meta_grammar_label");
 });

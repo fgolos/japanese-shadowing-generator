@@ -130,10 +130,10 @@ test("progressive pass1 generator accepts markdown-fenced JSON output", async ()
   assert.equal(result.pass1Result.diagnostics[0], "fenced");
 });
 
-test("progressive pass1 generator repairs Japanese meta-language in provider pairs", () => {
+test("progressive pass1 generator rejects Japanese meta-language in provider pairs", () => {
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
 
-  const repaired = generator.validateOutput(JSON.stringify({
+  const result = generator.validateOutput(JSON.stringify({
     sentencePairs: [
       { englishMeaning: "First meaning.", japaneseSentence: "次の例文を練習したり、確認したりします。" },
       { englishMeaning: "Second meaning.", japaneseSentence: "二つ目を練習したり、音を確認したりします。" },
@@ -143,10 +143,8 @@ test("progressive pass1 generator repairs Japanese meta-language in provider pai
     warnings: []
   }), 4, "～たり～たりする");
 
-  assert.equal(repaired.valid, true);
-  assert.ok(repaired.parsed.warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_LANGUAGE_REPAIRED"));
-  assert.equal(repaired.parsed.sentencePairs[0].japaneseSentence.includes("例文"), false);
-  assert.equal(repaired.parsed.sentencePairs[0].japaneseSentence.includes("練習"), false);
+  assert.equal(result.valid, false);
+  assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_TALK");
 });
 
 test("progressive pass1 generator rejects flat noun-substitution progression", () => {

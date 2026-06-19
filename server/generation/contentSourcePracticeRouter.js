@@ -45,7 +45,7 @@ const AUTO_RESOLUTION = {
   },
   [CONTENT_SOURCES.FREE_TOPIC]: {
     practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
-    recommendationReason: "Free topics currently route to dialogue-focused shadowing practice."
+    recommendationReason: "Free topics currently route to finalized dialogue practice."
   }
 };
 
@@ -64,7 +64,7 @@ const ROUTE_MAP = {
   },
   [CONTENT_SOURCES.FREE_TOPIC]: {
     [PRACTICE_FORMATS.DIALOGUE_PRACTICE]: {
-      canonicalEpisodeType: "shadowing_marathon",
+      canonicalEpisodeType: "dialogue_practice",
       compatibilityGenerationFormat: "podcast_drill_real"
     }
   }

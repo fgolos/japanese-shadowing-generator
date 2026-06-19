@@ -3,7 +3,7 @@
 const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGrammarDrillPass1PromptBuilder");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
-const { repairJapanesePracticeSentence } = require("./progressiveSentencePolicy");
+const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
     function resolveExpectedPairCount(targetDurationSec) {
@@ -313,12 +313,11 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR" };
       }
       const englishMeaning = String(pair.englishMeaning || "").trim();
-      const repairResult = repairJapanesePracticeSentence(String(pair.japaneseSentence || ""), { maxPasses: 3 });
-      const japaneseSentence = repairResult.sentence;
+      const japaneseSentence = String(pair.japaneseSentence || "").trim();
       if (!englishMeaning || !japaneseSentence) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR" };
       }
-      if (repairResult.afterCode) {
+      if (detectJapaneseMetaLanguage(japaneseSentence)) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_TALK" };
       }
       if (!usesGrammarTarget(japaneseSentence, grammarTarget)) {
@@ -338,11 +337,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         japaneseSentence,
         estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
       });
-
-      if (repairResult.repaired) {
-        parsed.warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
-        parsed.warnings.push("PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_LANGUAGE_REPAIRED");
-      }
     }
 
     // If provider order is weak, recover by sorting pairs for complexity progression.

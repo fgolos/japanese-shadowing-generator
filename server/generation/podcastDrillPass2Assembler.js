@@ -2,27 +2,20 @@
 
 const { buildCanonicalEpisodeV1, validateEpisodeV1 } = require("./episodeV1Contract");
 
-/**
- * Pass 2 pedagogical assembler for podcast drill episodes.
- * Consumes Pass 1 core dialogue/scenario result and produces complete episode_v1 podcast_drill episodes.
- * Internal module not exposed at public API.
- */
-
 function resolveAssemblerLimits(targetDurationSec) {
   const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
   if (sec <= 180) {
-    return { vocabLimit: 6, sentenceLimit: 4, variationLimit: 4, dialogueLimit: 5, recapLimit: 2, repeatCount: 2, pauseMultiplier: 1.0 };
+    return { dialogueLineCount: 6, guidedPauseMs: 2600 };
   }
   if (sec <= 300) {
-    return { vocabLimit: 8, sentenceLimit: 6, variationLimit: 6, dialogueLimit: 7, recapLimit: 3, repeatCount: 2, pauseMultiplier: 1.5 };
+    return { dialogueLineCount: 8, guidedPauseMs: 2900 };
   }
-  return { vocabLimit: 10, sentenceLimit: 8, variationLimit: 8, dialogueLimit: 10, recapLimit: 4, repeatCount: 3, pauseMultiplier: 1.8 };
+  return { dialogueLineCount: 10, guidedPauseMs: 3200 };
 }
 
 function normalizePass1Result(input) {
   const source = input && typeof input === "object" ? input : {};
 
-  // Validate required Pass 1 fields
   const topic = String(source.topic || "").trim();
   if (!topic) {
     const error = new Error("topic is required for Pass 2 assembly");
@@ -30,18 +23,9 @@ function normalizePass1Result(input) {
     throw error;
   }
 
-  const dialogueLines = normalizeRequiredStringArray(source.dialogueLines, "dialogueLines");
-  const anchorVocabulary = normalizeRequiredStringArray(source.anchorVocabulary, "anchorVocabulary");
-  const anchorGrammar = normalizeRequiredStringArray(source.anchorGrammar, "anchorGrammar");
-
-  if (anchorVocabulary.length < 6) {
-    const error = new Error("anchorVocabulary must contain at least 6 items for phrase_warmup");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  if (dialogueLines.length < 4) {
-    const error = new Error("dialogueLines must contain at least 4 items for sentence_build, controlled_variation, and mini_dialogue");
+  const lines = normalizeRequiredLineArray(source.lines, "lines");
+  if (lines.length < 4) {
+    const error = new Error("lines must contain at least 4 items for dialogue practice");
     error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
     throw error;
   }
@@ -51,8 +35,8 @@ function normalizePass1Result(input) {
   const boundaryText = typeof learnerBoundarySource.boundaryText === "string" ? learnerBoundarySource.boundaryText.trim() || null : null;
   const bannedConcepts = Array.isArray(learnerBoundarySource.bannedConcepts)
     ? learnerBoundarySource.bannedConcepts
-        .map(c => (typeof c === "string" ? c.trim() : ""))
-        .filter(c => c)
+      .map(c => (typeof c === "string" ? c.trim() : ""))
+      .filter(c => c)
     : [];
 
   const diagnostics = Array.isArray(source.diagnostics) ? source.diagnostics.map(d => String(d || "")).filter(d => d) : [];
@@ -60,18 +44,17 @@ function normalizePass1Result(input) {
 
   return {
     topic,
+    title: typeof source.title === "string" ? source.title.trim() || null : null,
     grammarFocus,
     boundaryText,
     bannedConcepts,
-    dialogueLines,
-    anchorVocabulary,
-    anchorGrammar,
+    lines,
     diagnostics,
     warnings
   };
 }
 
-function normalizeRequiredStringArray(input, fieldName) {
+function normalizeRequiredLineArray(input, fieldName) {
   if (!Array.isArray(input)) {
     const error = new Error(`${fieldName} array is required for Pass 2 assembly`);
     error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
@@ -91,19 +74,23 @@ function normalizeRequiredStringArray(input, fieldName) {
   }
 
   const normalized = input.map((item, index) => {
-    if (typeof item !== "string") {
-      const error = new Error(`${fieldName}[${index}] must be a string for Pass 2 assembly`);
+    if (!item || typeof item !== "object") {
+      const error = new Error(`${fieldName}[${index}] must be an object for Pass 2 assembly`);
       error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
       throw error;
     }
 
-    const value = item.trim();
-    if (!value) {
-      const error = new Error(`${fieldName}[${index}] must not be blank for Pass 2 assembly`);
+    const speaker = String(item.speaker || "").trim();
+    const englishMeaning = String(item.englishMeaning || "").trim();
+    const japaneseText = String(item.japaneseText || "").trim();
+
+    if ((speaker !== "A" && speaker !== "B") || !englishMeaning || !japaneseText) {
+      const error = new Error(`${fieldName}[${index}] has invalid speaker/englishMeaning/japaneseText`);
       error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
       throw error;
     }
-    return value;
+
+    return { speaker, englishMeaning, japaneseText };
   });
 
   return normalized;
@@ -126,24 +113,191 @@ function expandItemsToCount(items, targetCount) {
   return expanded;
 }
 
+function mapSpeakerRole(speaker) {
+  return speaker === "A" ? "speaker_female_ja" : "speaker_male_ja";
+}
+
+function buildBriefIntroSection(normalized) {
+  return {
+    id: "sec-1",
+    type: "brief_intro",
+    steps: [
+      {
+        id: "bi-step-1-en",
+        role: "narrator_en",
+        text: `Today's topic is ${normalized.topic}. First listen to the full dialogue, then practise each line, and finally listen once more.`,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      },
+      {
+        id: "bi-step-1-ja",
+        role: "speaker_female_ja",
+        text: "最初に会話全体を聞いて、そのあと一行ずつ練習し、最後にもう一度自然な会話を聞きます。",
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      }
+    ]
+  };
+}
+
+function buildNaturalDialogueFirstSection(normalized) {
+  return {
+    id: "sec-2",
+    type: "natural_dialogue_first",
+    steps: normalized.lines.map((line, index) => ({
+      id: `nd1-line-${index + 1}`,
+      role: mapSpeakerRole(line.speaker),
+      text: line.japaneseText,
+      speechText: null,
+      pronunciation_kana: null,
+      chunkType: "sentence",
+      repeatCount: 1,
+      pauseAfterMs: 0,
+      synthesisSpeed: 1,
+      interaction: "listen",
+      expectsLearnerResponse: false,
+      pausePromptLabel: null
+    }))
+  };
+}
+
+function buildGuidedDialogueSection(normalized, limits) {
+  return {
+    id: "sec-3",
+    type: "guided_dialogue",
+    steps: normalized.lines.flatMap((line, index) => {
+      const role = mapSpeakerRole(line.speaker);
+      const idBase = index + 1;
+      return [
+        {
+          id: `gd-step-${idBase}-en`,
+          role: "narrator_en",
+          text: line.englishMeaning,
+          speechText: null,
+          pronunciation_kana: null,
+          chunkType: "sentence",
+          repeatCount: 1,
+          pauseAfterMs: 0,
+          synthesisSpeed: 0.98,
+          interaction: "listen",
+          expectsLearnerResponse: false,
+          pausePromptLabel: null
+        },
+        {
+          id: `gd-step-${idBase}-ja-clear`,
+          role,
+          text: line.japaneseText,
+          speechText: null,
+          pronunciation_kana: null,
+          chunkType: "sentence",
+          repeatCount: 1,
+          pauseAfterMs: limits.guidedPauseMs,
+          synthesisSpeed: 0.9,
+          interaction: "repeat",
+          expectsLearnerResponse: true,
+          pausePromptLabel: "repeat"
+        },
+        {
+          id: `gd-step-${idBase}-ja-natural`,
+          role,
+          text: line.japaneseText,
+          speechText: null,
+          pronunciation_kana: null,
+          chunkType: "sentence",
+          repeatCount: 1,
+          pauseAfterMs: limits.guidedPauseMs,
+          synthesisSpeed: 1,
+          interaction: "shadow",
+          expectsLearnerResponse: true,
+          pausePromptLabel: "shadow"
+        }
+      ];
+    })
+  };
+}
+
+function buildNaturalDialogueFinalSection(normalized) {
+  return {
+    id: "sec-4",
+    type: "natural_dialogue_final",
+    steps: normalized.lines.map((line, index) => ({
+      id: `nd2-line-${index + 1}`,
+      role: mapSpeakerRole(line.speaker),
+      text: line.japaneseText,
+      speechText: null,
+      pronunciation_kana: null,
+      chunkType: "sentence",
+      repeatCount: 1,
+      pauseAfterMs: 0,
+      synthesisSpeed: 1,
+      interaction: "listen",
+      expectsLearnerResponse: false,
+      pausePromptLabel: null
+    }))
+  };
+}
+
+function buildBriefOutroSection() {
+  return {
+    id: "sec-5",
+    type: "brief_outro",
+    steps: [
+      {
+        id: "bo-step-1-en",
+        role: "narrator_en",
+        text: "Great work. You listened, practised each line, and heard the full dialogue again. Keep going.",
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      },
+      {
+        id: "bo-step-1-ja",
+        role: "speaker_male_ja",
+        text: "会話を通して聞いて、各行を練習して、最後にもう一度通して聞けました。この調子で続けましょう。",
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      }
+    ]
+  };
+}
+
 function buildPass2Episode(pass1Result, targetDurationSec) {
   const normalized = normalizePass1Result(pass1Result);
-  const grammarLabel = normalized.grammarFocus || "natural sentence patterns";
   const limits = resolveAssemblerLimits(targetDurationSec);
-  const requiredDialogueCount = Math.max(
-    limits.sentenceLimit,
-    limits.variationLimit,
-    limits.dialogueLimit,
-    limits.recapLimit
-  );
   const expanded = {
     ...normalized,
-    dialogueLines: expandItemsToCount(normalized.dialogueLines, requiredDialogueCount),
-    anchorVocabulary: expandItemsToCount(normalized.anchorVocabulary, limits.vocabLimit)
+    lines: expandItemsToCount(normalized.lines, limits.dialogueLineCount)
   };
 
-  const episode = buildCanonicalEpisodeV1({
-    title: `Shadowing Marathon: ${expanded.topic}`,
+  return buildCanonicalEpisodeV1({
+    title: `Dialogue Practice: ${expanded.topic}`,
     topic: expanded.topic,
     language: "ja",
     learnerBoundary: {
@@ -157,319 +311,14 @@ function buildPass2Episode(pass1Result, targetDurationSec) {
       speaker_female_ja: null
     },
     sections: [
-      buildSetupSection(expanded),
-      buildPhraseWarmupSection(expanded, limits),
-      buildSentenceBuildSection(expanded, grammarLabel, limits),
-      buildControlledVariationSection(expanded, limits),
-      buildMiniDialogueSection(expanded, limits),
-      buildFinalNaturalPassSection(expanded, limits)
+      buildBriefIntroSection(expanded),
+      buildNaturalDialogueFirstSection(expanded),
+      buildGuidedDialogueSection(expanded, limits),
+      buildNaturalDialogueFinalSection(expanded),
+      buildBriefOutroSection(expanded)
     ],
     generationWarnings: expanded.warnings
   });
-
-  return episode;
-}
-
-function buildSetupSection(normalized) {
-  return {
-    id: "sec-1",
-    type: "setup",
-    steps: [
-      {
-        id: "s1-step-1",
-        role: "narrator_en",
-        text: `Today's shadowing topic: ${normalized.topic}. Listen first, then repeat after each pause.`,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 700,
-        synthesisSpeed: 0.9,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      }
-    ]
-  };
-}
-
-function buildPhraseWarmupSection(normalized, limits) {
-  const vocabSamples = normalized.anchorVocabulary.slice(0, limits.vocabLimit);
-  const pauseAfterMs = Math.round(1000 * limits.pauseMultiplier);
-
-  return {
-    id: "sec-2",
-    type: "phrase_warmup",
-    steps: [
-      ...vocabSamples.map((vocab, index) => ({
-        id: `s2-step-${index + 1}`,
-        role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-        text: vocab,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "phrase",
-        repeatCount: limits.repeatCount,
-        pauseAfterMs,
-        synthesisSpeed: 0.88,
-        interaction: "repeat",
-        expectsLearnerResponse: true,
-        pausePromptLabel: "repeat"
-      }))
-    ]
-  };
-}
-
-function buildSentenceBuildSection(normalized, grammarLabel, limits) {
-  const exampleSentences = normalized.dialogueLines.slice(0, limits.sentenceLimit);
-  const grammarLabels = normalized.anchorGrammar.slice(0, 2);
-  const grammarHint = grammarLabels.length > 0 ? ` Focus pattern: ${grammarLabels.join(" / ")}.` : "";
-  const pauseAfterMs = Math.round(1200 * limits.pauseMultiplier);
-  const promptPauseMs = Math.round(1500 * limits.pauseMultiplier);
-
-  return {
-    id: "sec-3",
-    type: "sentence_build",
-    steps: [
-      {
-        id: "s3-step-1",
-        role: "narrator_en",
-        text: "Build one sentence using the same pattern.",
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: promptPauseMs,
-        synthesisSpeed: 0.9,
-        interaction: "answer",
-        expectsLearnerResponse: true,
-        pausePromptLabel: "answer"
-      },
-      ...exampleSentences.map((dialogue, index) => ({
-        id: `s3-step-${index + 2}`,
-        role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-        text: dialogue,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: limits.repeatCount,
-        pauseAfterMs,
-        synthesisSpeed: 0.92,
-        interaction: "repeat",
-        expectsLearnerResponse: true,
-        pausePromptLabel: "repeat"
-      }))
-    ]
-  };
-}
-
-function buildControlledVariationSection(normalized, limits) {
-  const samples = normalized.dialogueLines.slice(0, limits.variationLimit);
-  if (samples.length < 4) {
-    const error = new Error("dialogueLines must contain at least 4 items for controlled_variation");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  const promptPauseMs = Math.round(1800 * limits.pauseMultiplier);
-  const answerPauseMs = Math.round(1400 * limits.pauseMultiplier);
-
-  const promptTemplates = [
-    "Say: On weekends, I watch movies and read books.",
-    "Say: In the evening, I listen to music and write in my journal.",
-    "Say: On holidays, I take a walk and drink coffee.",
-    "Say: In the morning, I check the news and write notes.",
-    "Say: At home, I cook and talk with friends.",
-    "Say: On quiet days, I read novels and relax at home.",
-    "Say: After work, I go for a walk and listen to music.",
-    "Say: On rainy days, I stay inside and watch a film."
-  ];
-
-  const steps = samples.flatMap((sample, index) => {
-    const stepBase = index * 2;
-    return [
-      {
-        id: `s4-step-${stepBase + 1}`,
-        role: "narrator_en",
-        text: promptTemplates[index],
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: promptPauseMs,
-        synthesisSpeed: 0.95,
-        interaction: "answer",
-        expectsLearnerResponse: true,
-        pausePromptLabel: "answer"
-      },
-      {
-        id: `s4-step-${stepBase + 2}`,
-        role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-        text: sample,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: answerPauseMs,
-        synthesisSpeed: 0.95,
-        interaction: "repeat",
-        expectsLearnerResponse: true,
-        pausePromptLabel: "repeat"
-      }
-    ];
-  });
-
-  return {
-    id: "sec-4",
-    type: "controlled_variation",
-    steps
-  };
-}
-
-function buildMiniDialogueSection(normalized, limits) {
-  const dialogueSamples = normalized.dialogueLines.slice(0, limits.dialogueLimit);
-  if (dialogueSamples.length < 4) {
-    const error = new Error("dialogueLines must contain at least 4 items for mini_dialogue");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  const repeatPauseMs = Math.round(1100 * limits.pauseMultiplier);
-
-  const stage1Intro = {
-    id: "s5-step-1",
-    role: "narrator_en",
-    text: "Stage 1: Listen to the full dialogue at clear speed.",
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: 300,
-    synthesisSpeed: 0.95,
-    interaction: "listen",
-    expectsLearnerResponse: false,
-    pausePromptLabel: null
-  };
-
-  const stage1Dialogue = dialogueSamples.map((dialogue, index) => ({
-    id: `s5-step-${index + 2}`,
-    role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-    text: dialogue,
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: 0,
-    synthesisSpeed: 0.94,
-    interaction: "listen",
-    expectsLearnerResponse: false,
-    pausePromptLabel: null
-  }));
-
-  const stage2IntroIndex = stage1Dialogue.length + 2;
-  const stage2Intro = {
-    id: `s5-step-${stage2IntroIndex}`,
-    role: "narrator_en",
-    text: "Stage 2: Repeat each line after the pause.",
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: 600,
-    synthesisSpeed: 0.95,
-    interaction: "listen",
-    expectsLearnerResponse: false,
-    pausePromptLabel: null
-  };
-
-  const stage2Dialogue = dialogueSamples.map((dialogue, index) => ({
-    id: `s5-step-${stage2IntroIndex + index + 1}`,
-    role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-    text: dialogue,
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: repeatPauseMs,
-    synthesisSpeed: 0.94,
-    interaction: "repeat",
-    expectsLearnerResponse: true,
-    pausePromptLabel: "repeat"
-  }));
-
-  const stage3IntroIndex = stage2IntroIndex + stage2Dialogue.length + 1;
-  const stage3Intro = {
-    id: `s5-step-${stage3IntroIndex}`,
-    role: "narrator_en",
-    text: "Stage 3: Listen to the full dialogue at natural speed.",
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: 300,
-    synthesisSpeed: 0.97,
-    interaction: "listen",
-    expectsLearnerResponse: false,
-    pausePromptLabel: null
-  };
-
-  const stage3Dialogue = dialogueSamples.map((dialogue, index) => ({
-    id: `s5-step-${stage3IntroIndex + index + 1}`,
-    role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-    text: dialogue,
-    speechText: null,
-    pronunciation_kana: null,
-    chunkType: "sentence",
-    repeatCount: 1,
-    pauseAfterMs: 0,
-    synthesisSpeed: 1,
-    interaction: "listen",
-    expectsLearnerResponse: false,
-    pausePromptLabel: null
-  }));
-
-  return {
-    id: "sec-5",
-    type: "mini_dialogue",
-    steps: [stage1Intro, ...stage1Dialogue, stage2Intro, ...stage2Dialogue, stage3Intro, ...stage3Dialogue]
-  };
-}
-
-function buildFinalNaturalPassSection(normalized, limits) {
-  const recap = normalized.dialogueLines.slice(0, limits.recapLimit);
-  return {
-    id: "sec-6",
-    type: "final_natural_pass",
-    steps: [
-      {
-        id: "s6-step-1",
-        role: "narrator_en",
-        text: "Now listen one more time at natural speed.",
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 400,
-        synthesisSpeed: 1,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      },
-      ...recap.map((line, index) => ({
-        id: `s6-step-${index + 2}`,
-        role: index % 2 === 0 ? "speaker_male_ja" : "speaker_female_ja",
-        text: line,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 1,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      }))
-    ]
-  };
 }
 
 function assemblePass2Episode(pass1Result, options) {

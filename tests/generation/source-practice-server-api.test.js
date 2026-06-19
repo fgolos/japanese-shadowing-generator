@@ -42,7 +42,7 @@ function buildOkResponse(input) {
       episode: {
         formatVersion: "episode_v1",
         format: "podcast_drill",
-        episode_type: input.canonicalEpisodeType || "shadowing_marathon",
+          episode_type: input.canonicalEpisodeType || "dialogue_practice",
         title: "Test Episode",
         topic: input.topic || "topic",
         language: "ja",
@@ -145,7 +145,7 @@ test("new route: free_topic + dialogue_practice reaches podcast flow", async () 
     );
 
     assert.equal(res.statusCode, 200, res.body);
-    assert.equal(seen[0].canonicalEpisodeType, "shadowing_marathon");
+    assert.equal(seen[0].canonicalEpisodeType, "dialogue_practice");
     assert.equal(seen[0].topic, "travel");
   });
 });

@@ -1,7 +1,5 @@
 "use strict";
 
-const { repairJapanesePracticeSentence } = require("./progressiveSentencePolicy");
-
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
 const DEFAULT_TARGET_DURATION_SEC = 300;
@@ -366,7 +364,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
     formatVersion: "episode_v1",
     format: "podcast_drill",
     episode_type: EPISODE_TYPE,
-    title: `Progressive Grammar Drill: ${titleTopic}`,
+    title: `Progressive Sentence Drill: ${titleTopic}`,
     topic: titleTopic,
     language: "ja",
     learnerBoundary: {
@@ -421,7 +419,7 @@ function normalizeSentencePairs(value) {
       continue;
     }
     const meaning = String(item.englishMeaning || "").trim();
-    const sentence = repairJapanesePracticeSentence(String(item.japaneseSentence || ""), { maxPasses: 2 }).sentence;
+    const sentence = String(item.japaneseSentence || "").trim();
     if (!meaning || !sentence) {
       continue;
     }

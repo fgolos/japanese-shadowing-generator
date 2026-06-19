@@ -263,7 +263,7 @@ test("library store: episode real displayName is concise when title is generic p
       episode: {
         format: "podcast_drill",
         episode_type: "progressive_grammar_drill",
-        title: "Progressive Grammar Drill: 文法：～といい｜01 ～といいですね — others, polite",
+        title: "Progressive Sentence Drill: 文法：～といい｜01 ～といいですね — others, polite",
         topic: "文法：～といい｜01 ～といいですね — others, polite",
         language: "ja",
         sections: [
@@ -857,7 +857,7 @@ test("library store: episode preview rejects wrong canonical episode_type", asyn
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
   );
 });
 
@@ -883,7 +883,7 @@ test("library store: episode real rejects wrong canonical episode_type", async (
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
   );
 });
 

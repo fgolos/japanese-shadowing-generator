@@ -945,6 +945,9 @@ function resolveCanonicalEpisodeType(input) {
       continue;
     }
     const normalized = candidate.trim().toLowerCase();
+    if (normalized === "dialogue_practice" || normalized === "shadowing_marathon") {
+      return "dialogue_practice";
+    }
     if (normalized === "progressive_grammar_drill") {
       return "progressive_grammar_drill";
     }
@@ -955,7 +958,7 @@ function resolveCanonicalEpisodeType(input) {
       return "textbook_exercise_drill";
     }
   }
-  return "shadowing_marathon";
+  return "dialogue_practice";
 }
 
 module.exports = {
