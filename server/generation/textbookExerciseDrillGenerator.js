@@ -79,6 +79,11 @@ function parseProviderDrillJson(rawOutput) {
   }
 }
 
+function resolveProviderErrorCode(error) {
+  const explicit = String((error && (error.errorCode || error.code)) || "").trim();
+  return explicit || ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID;
+}
+
 function looksSentenceLikeJapanese(text) {
   const value = String(text || "").trim();
   if (!value) {
@@ -151,8 +156,9 @@ function createTextbookExerciseDrillGenerator(env, options) {
       let lastFailureDiagnostics = ["provider drill generation failed"];
       let providerValidatedItems = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
+        let providerResult = null;
         try {
-          const providerResult = await adapter.generatePass1({
+          providerResult = await adapter.generatePass1({
             prompt,
             input: {
               requestedTopic: source.topic || "textbook drill",
@@ -160,7 +166,31 @@ function createTextbookExerciseDrillGenerator(env, options) {
             }
           });
 
-          const parsed = parseProviderDrillJson(providerResult && providerResult.rawOutput);
+        } catch (error) {
+          return {
+            ok: false,
+            errorCode: resolveProviderErrorCode(error),
+            diagnostics: [
+              String((error && error.message) || "unknown provider error"),
+              "provider drill generation failed"
+            ]
+          };
+        }
+
+        let parsed = null;
+        try {
+          parsed = parseProviderDrillJson(providerResult && providerResult.rawOutput);
+        } catch (parseError) {
+          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          lastFailureDiagnostics = [
+            `attempt ${attempt}: ${String((parseError && parseError.message) || "provider drill output parse invalid")}`,
+            "provider drill output parse invalid",
+            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+          ];
+          continue;
+        }
+
+        try {
           const shape = validateTransformationDrillOutputShape(parsed);
           if (!shape.valid) {
             const raw = String(providerResult && providerResult.rawOutput || "").trim();
@@ -189,12 +219,14 @@ function createTextbookExerciseDrillGenerator(env, options) {
           lastFailureDiagnostics = vettedProvider.diagnostics;
           break;
         } catch (error) {
+          const raw = String(providerResult && providerResult.rawOutput || "").trim();
           return {
             ok: false,
             errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
             diagnostics: [
               String((error && error.message) || "unknown provider error"),
-              "provider drill generation failed"
+              "provider drill output validation failed",
+              raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
             ]
           };
         }
