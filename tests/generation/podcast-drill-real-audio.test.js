@@ -131,7 +131,7 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
   const jaSteps = res.generationResult.episode.sections[1].steps
     .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
 
-  assert.equal(jaSteps.length, 17, "Progressive section should contain exact 7-minute bucket pair count");
+  assert.equal(jaSteps.length, 34, "Progressive section should contain two Japanese passes for each of 17 items");
 });
 
 test("service progressive real flow fails when provider returns 16 pairs for 7-minute target", async () => {

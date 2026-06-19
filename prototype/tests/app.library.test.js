@@ -113,6 +113,20 @@ test("buildTranscriptRepeatBadge keeps repeatCount circles for repeated learner 
   });
 });
 
+test("buildTranscriptRepeatBadge supports merged interaction tags", () => {
+  const repeatBadge = buildTranscriptRepeatBadge({
+    role: "speaker_male_ja",
+    interaction: "repeat/shadow",
+    repeatCount: 2,
+    pauseAfterMs: 3300
+  });
+
+  assert.deepEqual(repeatBadge, {
+    count: 2,
+    visible: true
+  });
+});
+
 test("buildRepeatProgressBySource tracks pending, active, and done repetition states", () => {
   const syncInstances = [
     { sourceSegmentId: "seg-a", startMs: 0, speechEndMs: 800, endMs: 1100 },

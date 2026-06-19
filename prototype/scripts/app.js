@@ -294,9 +294,13 @@
     const hasLearnerPause = (Number.isFinite(pauseAfterMs) && pauseAfterMs > 0)
       || (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0)
       || (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0);
-    const isLearnerResponseInteraction = interaction === "repeat"
-      || interaction === "shadow"
-      || interaction === "answer";
+    const interactionTokens = interaction
+      .split(/[\s/,|]+/)
+      .map(function (token) { return String(token || "").trim(); })
+      .filter(Boolean);
+    const isLearnerResponseInteraction = interactionTokens.includes("repeat")
+      || interactionTokens.includes("shadow")
+      || interactionTokens.includes("answer");
 
     if (isLearnerResponseInteraction && hasLearnerPause) {
       return {
@@ -441,6 +445,90 @@
     }
 
     return progress;
+  }
+
+  function parseSegmentIds(value) {
+    if (typeof value !== "string") {
+      return [];
+    }
+
+    return value
+      .split(",")
+      .map(function (part) { return String(part || "").trim(); })
+      .filter(Boolean);
+  }
+
+  function getFirstInstanceForAnySources(syncInstances, sourceIds) {
+    if (!Array.isArray(sourceIds) || sourceIds.length === 0) {
+      return null;
+    }
+
+    let best = null;
+    for (const sourceId of sourceIds) {
+      const instance = ShadowingSync.getFirstInstanceForSource(syncInstances, sourceId);
+      if (!instance || !Number.isFinite(instance.startMs)) {
+        continue;
+      }
+      if (!best || Number(instance.startMs) < Number(best.startMs)) {
+        best = instance;
+      }
+    }
+
+    return best;
+  }
+
+  function isSegmentIdActive(activeSegmentId, segmentIds) {
+    const normalizedActive = String(activeSegmentId || "").trim();
+    if (!normalizedActive) {
+      return false;
+    }
+    return Array.isArray(segmentIds) && segmentIds.includes(normalizedActive);
+  }
+
+  function buildRepeatProgressForSources(syncInstances, currentMs, sourceIds, repeatCount) {
+    const total = Number(repeatCount) > 0 ? Number(repeatCount) : 0;
+    if (!Array.isArray(sourceIds) || sourceIds.length === 0 || !Array.isArray(syncInstances) || total <= 0 || !Number.isFinite(currentMs)) {
+      return { completed: 0, activeIndex: -1, activeInPause: false };
+    }
+
+    const allowed = new Set(sourceIds);
+    const matched = [];
+    for (const instance of syncInstances) {
+      const sourceId = String((instance && (instance.sourceSegmentId || instance.sourceStepId)) || "").trim();
+      if (!sourceId || !allowed.has(sourceId)) {
+        continue;
+      }
+      matched.push(instance);
+    }
+
+    let completed = 0;
+    let activeIndex = -1;
+    let activeInPause = false;
+    for (let index = 0; index < matched.length; index += 1) {
+      const instance = matched[index] || {};
+      const startMs = Number(instance.startMs);
+      const speechEndMs = Number(instance.speechEndMs);
+      const endMs = Number(instance.endMs);
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+        continue;
+      }
+
+      if (currentMs >= endMs) {
+        completed += 1;
+        continue;
+      }
+
+      if (activeIndex < 0 && currentMs >= startMs && currentMs < endMs) {
+        activeIndex = index;
+        activeInPause = Number.isFinite(speechEndMs) && currentMs >= speechEndMs;
+      }
+    }
+
+    return {
+      completed: Math.min(completed, total),
+      activeIndex,
+      activeInPause
+    };
   }
 
   function buildTranscriptDebugEntries(line) {
@@ -3155,6 +3243,9 @@
       button.type = "button";
       button.className = "segment-button";
       button.dataset.segmentId = line.sourceSegmentId;
+      button.dataset.segmentIds = (Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0)
+        ? line.sourceSegmentIds.join(",")
+        : String(line.sourceSegmentId || "");
       button.dataset.interaction = String(line.interaction || "").trim();
       const label = line.text || "";
       const roleBadge = buildTranscriptRoleBadge(line);
@@ -3203,6 +3294,9 @@
         const repeatWrap = document.createElement("span");
         repeatWrap.className = "segment-repeat-dots";
         repeatWrap.dataset.segmentId = line.sourceSegmentId;
+        repeatWrap.dataset.segmentIds = (Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0)
+          ? line.sourceSegmentIds.join(",")
+          : String(line.sourceSegmentId || "");
         repeatWrap.dataset.repeatCount = String(repeatBadge.count);
         repeatWrap.setAttribute("aria-hidden", "true");
 
@@ -3226,7 +3320,12 @@
           return;
         }
 
-        const targetInstance = ShadowingSync.getFirstInstanceForSource(state.syncInstances, line.sourceSegmentId);
+        const targetInstance = getFirstInstanceForAnySources(
+          state.syncInstances,
+          Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0
+            ? line.sourceSegmentIds
+            : [line.sourceSegmentId]
+        );
         if (!targetInstance || !Number.isFinite(targetInstance.startMs)) {
           return;
         }
@@ -3291,8 +3390,8 @@
     const buttons = dom.transcriptList.querySelectorAll(".segment-button");
     const clickable = hasLoadedAudio() && state.syncInstances.length > 0;
     buttons.forEach(function (button) {
-      const sourceSegmentId = button.dataset.segmentId;
-      const hasMapping = Boolean(ShadowingSync.getFirstInstanceForSource(state.syncInstances, sourceSegmentId));
+      const sourceSegmentIds = parseSegmentIds(button.dataset.segmentIds || button.dataset.segmentId);
+      const hasMapping = Boolean(getFirstInstanceForAnySources(state.syncInstances, sourceSegmentIds));
       button.disabled = !(clickable && hasMapping);
     });
   }
@@ -4196,10 +4295,11 @@
   function updateTranscriptHighlight() {
     const buttons = dom.transcriptList.querySelectorAll(".segment-button");
     buttons.forEach(function (button) {
-      const isActive = button.dataset.segmentId === state.activeSegmentId;
+      const segmentIds = parseSegmentIds(button.dataset.segmentIds || button.dataset.segmentId);
+      const isActive = isSegmentIdActive(state.activeSegmentId, segmentIds);
       const isCallToAction = isActive
         && state.activeSegmentInPause
-        && button.dataset.interaction === "repeat";
+        && /repeat/.test(String(button.dataset.interaction || ""));
       button.classList.toggle("active", isActive);
       button.classList.toggle("active-call", isCallToAction);
       if (isActive) {
@@ -4210,15 +4310,14 @@
     });
 
     const currentMs = Number(dom.audio && dom.audio.currentTime) * 1000;
-    const repeatProgressBySource = buildRepeatProgressBySource(state.syncInstances, currentMs);
     const repeatGroups = dom.transcriptList.querySelectorAll(".segment-repeat-dots");
     repeatGroups.forEach(function (group) {
-      const segmentId = String(group.dataset.segmentId || "").trim();
+      const segmentIds = parseSegmentIds(group.dataset.segmentIds || group.dataset.segmentId);
       const repeatCount = Number(group.dataset.repeatCount || 0);
-      const sourceProgress = repeatProgressBySource.get(segmentId) || null;
-      const activeIndex = sourceProgress ? sourceProgress.activeIndex : -1;
-      const activeInPause = sourceProgress ? sourceProgress.activeInPause : false;
-      const completed = sourceProgress ? Math.min(sourceProgress.completed, repeatCount) : 0;
+      const sourceProgress = buildRepeatProgressForSources(state.syncInstances, currentMs, segmentIds, repeatCount);
+      const activeIndex = sourceProgress.activeIndex;
+      const activeInPause = sourceProgress.activeInPause;
+      const completed = sourceProgress.completed;
 
       const dots = group.querySelectorAll(".segment-repeat-dot");
       dots.forEach(function (dot) {

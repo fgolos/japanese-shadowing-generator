@@ -48,6 +48,19 @@ test("mapInstanceToTranscriptLine finds matching line by source id", () => {
   assert.equal(mapInstanceToTranscriptLine({ sourceSegmentId: "missing" }, transcriptLines), null);
 });
 
+test("mapInstanceToTranscriptLine matches merged transcript aliases", () => {
+  const transcriptLines = [
+    {
+      sourceSegmentId: "ps-1-ja-clear",
+      sourceSegmentIds: ["ps-1-ja-clear", "ps-1-ja-natural"],
+      text: "週末は映画を見たり、本を読んだりします。"
+    }
+  ];
+
+  const mapped = mapInstanceToTranscriptLine({ sourceSegmentId: "ps-1-ja-natural" }, transcriptLines);
+  assert.equal(mapped.text, "週末は映画を見たり、本を読んだりします。");
+});
+
 test("helpers normalize sourceStepId to sourceSegmentId for episode timing instances", () => {
   const stepInstances = [
     { instanceId: "e1", sourceStepId: "step-1", startMs: 0, speechEndMs: 900, endMs: 1200 },

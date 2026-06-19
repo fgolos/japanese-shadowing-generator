@@ -16,6 +16,11 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     : targetDurationSec <= 300
       ? 12
       : 17;
+  const simpleCount = Math.max(2, Math.floor(requestedPairCount / 3));
+  const complexCount = Math.max(2, Math.floor(requestedPairCount / 3));
+  const mediumStart = simpleCount + 1;
+  const mediumEnd = requestedPairCount - complexCount;
+  const complexStart = requestedPairCount - complexCount + 1;
 
   return [
     "You are generating sentence pairs for a canonical progressive grammar drill episode as STRICT JSON.",
@@ -41,6 +46,11 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "- Every japaneseSentence MUST clearly use the requested grammarTarget.",
     "- Do not output japaneseSentence items that omit the grammarTarget pattern.",
     "- Do not output near-duplicates; keep each pair semantically distinct.",
+    "- Build true progression: start with shorter/simple Japanese lines and advance to longer/more complex lines.",
+    "- Progression must not be only noun-substitution; vary predicate structure and detail depth.",
+    `- Complexity stages are mandatory by index: pairs 1-${simpleCount} = simple base frame only (no subordinate clause).`,
+    `- Pairs ${mediumStart}-${mediumEnd} = medium detail (one time/place/context phrase, still easy).`,
+    `- Pairs ${complexStart}-${requestedPairCount} = genuinely complex (subordinate clause and/or richer detail, clearly longer than early lines).`,
     "- Japanese lines must NOT talk about grammar labels or study meta language.",
     "- Do not include phrases like: 'について、短く話します', '例文', 'パターン', '練習'.",
     "- Do not mix Japanese text inside englishMeaning.",
@@ -50,6 +60,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "- Cover varied contexts (home, school/work, travel, social, planning, daily tasks).",
     "- Avoid reusing the same predicate intent with only noun/subject swaps.",
     "- Keep all lines practical for shadowing learners.",
+    "- No romaji.",
     "",
     "OUTPUT JSON SHAPE:",
     JSON.stringify({
@@ -68,6 +79,8 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     `- sentencePairs: array length exactly ${requestedPairCount}`,
     "- englishMeaning: non-empty English text and no Japanese characters",
     "- japaneseSentence: non-empty Japanese text and no English letters",
+    "- Every japaneseSentence must include the requested grammar target form",
+    "- No duplicate (englishMeaning, japaneseSentence) pairs",
     "- estimatedJapaneseSpeechDurationMs: optional positive integer",
     "- Output valid JSON only"
   ].join("\n");

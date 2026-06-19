@@ -1,7 +1,9 @@
 "use strict";
 
+const { repairJapanesePracticeSentence } = require("./progressiveSentencePolicy");
+
 const EPISODE_TYPE = "progressive_grammar_drill";
-const SECTION_ORDER = ["brief_setup", "progressive_sentences"];
+const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
 const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
@@ -134,16 +136,16 @@ function buildSentenceSeed(normalized) {
         sentence: "週末は映画を見たり、本を読んだりします。"
       },
       {
-        meaning: "In the morning, I walk and drink coffee.",
-        sentence: "朝は散歩したり、コーヒーを飲んだりします。"
+        meaning: "In the morning, I walk and drink coffee before studying.",
+        sentence: "朝は散歩したり、コーヒーを飲んでから勉強したりします。"
       },
       {
-        meaning: "At night, I listen to music and write my diary.",
-        sentence: "夜は音楽を聞いたり、日記を書いたりします。"
+        meaning: "At night, I listen to music, write my diary, and review tomorrow's plan.",
+        sentence: "夜は音楽を聞いたり、日記を書いたり、明日の予定を見直したりします。"
       },
       {
-        meaning: "On holidays, I cook and meet friends.",
-        sentence: "休みの日は料理をしたり、友だちに会ったりします。"
+        meaning: "On holidays, I cook, meet friends, and prepare meals for the next week.",
+        sentence: "休みの日は料理をしたり、友だちに会ったり、来週の作り置きをしたりします。"
       }
     ];
   }
@@ -200,16 +202,23 @@ function expandSentencePairsToCount(pairs, count, normalized) {
 
   const deduped = [];
   const seenSourceSentences = new Set();
+  const seenSourcePairKeys = new Set();
   const seenSourceSignatures = new Set();
   for (const pair of pairs) {
+    const meaning = String(pair && pair.meaning || "").trim();
     const sentence = String(pair && pair.sentence || "").trim();
-    if (!sentence || seenSourceSentences.has(sentence)) {
+    if (!meaning || !sentence) {
+      continue;
+    }
+    const pairKey = `${meaning}::${sentence}`;
+    if (seenSourcePairKeys.has(pairKey) || seenSourceSentences.has(sentence)) {
       continue;
     }
     const signature = extractWishPredicateSignature(sentence);
     if (signature && seenSourceSignatures.has(signature)) {
       continue;
     }
+    seenSourcePairKeys.add(pairKey);
     seenSourceSentences.add(sentence);
     if (signature) {
       seenSourceSignatures.add(signature);
@@ -221,15 +230,69 @@ function expandSentencePairsToCount(pairs, count, normalized) {
     return deduped.slice(0, targetCount);
   }
 
-  const expanded = deduped.slice();
-  const seenExpandedSentences = new Set(expanded.map((pair) => String(pair.sentence || "").trim()));
-  const seenWishPredicateSignatures = new Set(
-    expanded
-      .map((pair) => extractWishPredicateSignature(pair && pair.sentence))
-      .filter((signature) => signature)
-  );
+  return deduped.slice(0, targetCount);
+}
 
-  return expanded.slice(0, targetCount);
+function clampPauseMs(value) {
+  return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
+}
+
+function describeGrammarTargetInEnglish(grammarTarget) {
+  const target = String(grammarTarget || "");
+  if (target.includes("たり")) {
+    return "listing multiple actions naturally";
+  }
+  if (target.includes("といい")) {
+    return "expressing hopes and wishes naturally";
+  }
+  if (target.includes("たい")) {
+    return "talking about what you want to do";
+  }
+  return "using the target grammar naturally";
+}
+
+function buildBilingualBoundarySection(options) {
+  const source = options && typeof options === "object" ? options : {};
+  const idPrefix = String(source.idPrefix || "").trim() || "bb";
+  const sectionType = String(source.sectionType || "").trim() || "brief_intro";
+  const enText = String(source.englishText || "").trim();
+  const jaText = String(source.japaneseText || "").trim();
+  const jaRole = source.japaneseRole === "speaker_male_ja" ? "speaker_male_ja" : "speaker_female_ja";
+
+  return {
+    id: source.sectionId || `sec-${idPrefix}`,
+    type: sectionType,
+    steps: [
+      {
+        id: `${idPrefix}-step-1-en`,
+        role: "narrator_en",
+        text: enText,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      },
+      {
+        id: `${idPrefix}-step-1-ja`,
+        role: jaRole,
+        text: jaText,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.98,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      }
+    ]
+  };
 }
 
 function buildProgressiveGrammarDrillEpisode(input) {
@@ -239,6 +302,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
   const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
   const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
   const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence);
+  const grammarDescriptionEn = describeGrammarTargetInEnglish(normalized.grammarTarget);
 
   const sentenceSteps = [];
   for (let index = 0; index < selected.length; index += 1) {
@@ -246,10 +310,9 @@ function buildProgressiveGrammarDrillEpisode(input) {
     const sentenceId = index + 1;
     const japaneseRole = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
     const basePauseMs = calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
-    const pauseAfterMs = Math.max(
-      MIN_PAUSE_MS,
-      Math.min(MAX_PAUSE_MS, Math.round(basePauseMs * durationProfile.pauseMultiplier))
-    );
+    const scaledPauseMs = clampPauseMs(basePauseMs * durationProfile.pauseMultiplier);
+    const repeatPauseMs = clampPauseMs(scaledPauseMs * 1.1);
+    const shadowPauseMs = clampPauseMs(scaledPauseMs * 0.95);
 
     sentenceSteps.push({
       id: `ps-step-${sentenceId}-en`,
@@ -267,18 +330,33 @@ function buildProgressiveGrammarDrillEpisode(input) {
     });
 
     sentenceSteps.push({
-      id: `ps-step-${sentenceId}-ja`,
+      id: `ps-step-${sentenceId}-ja-clear`,
       role: japaneseRole,
       text: entry.sentence,
       speechText: null,
       pronunciation_kana: null,
       chunkType: "sentence",
-      repeatCount: 2,
-      pauseAfterMs,
-      synthesisSpeed: 0.94,
+      repeatCount: 1,
+      pauseAfterMs: repeatPauseMs,
+      synthesisSpeed: 0.9,
       interaction: "repeat",
       expectsLearnerResponse: true,
       pausePromptLabel: "repeat"
+    });
+
+    sentenceSteps.push({
+      id: `ps-step-${sentenceId}-ja-natural`,
+      role: japaneseRole,
+      text: entry.sentence,
+      speechText: null,
+      pronunciation_kana: null,
+      chunkType: "sentence",
+      repeatCount: 1,
+      pauseAfterMs: shadowPauseMs,
+      synthesisSpeed: 1,
+      interaction: "shadow",
+      expectsLearnerResponse: true,
+      pausePromptLabel: "shadow"
     });
   }
 
@@ -303,57 +381,29 @@ function buildProgressiveGrammarDrillEpisode(input) {
     },
     sections: [
       {
-        id: "sec-1",
-        type: "brief_setup",
-        steps: [
-          {
-            id: "bs-step-1",
-            role: "narrator_en",
-            text: "Today we will practise this grammar pattern.",
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.95,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          },
-          {
-            id: "bs-step-2",
-            role: "speaker_female_ja",
-            text: setupGrammarCue,
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.95,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          },
-          {
-            id: "bs-step-3",
-            role: "narrator_en",
-            text: "You will hear each sentence twice. Repeat during the pauses.",
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.95,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          }
-        ]
+        ...buildBilingualBoundarySection({
+          sectionId: "sec-1",
+          sectionType: "brief_intro",
+          idPrefix: "bi",
+          englishText: `Today we will practise ${grammarDescriptionEn} by moving from short sentences to longer ones. Listen to the English cue first, then shadow each Japanese sentence in two passes.`,
+          japaneseText: `今日は${setupGrammarCue}を使って、短い文から長い文まで段階的に練習します。英語の意味を聞いてから、日本語をゆっくりと自然な速さの二回でシャドーイングしましょう。`,
+          japaneseRole: "speaker_female_ja"
+        })
       },
       {
         id: "sec-2",
         type: "progressive_sentences",
         steps: sentenceSteps
+      },
+      {
+        ...buildBilingualBoundarySection({
+          sectionId: "sec-3",
+          sectionType: "brief_outro",
+          idPrefix: "bo",
+          englishText: `You practised ${grammarDescriptionEn} through progressively longer sentences. Keep going, and this pattern will become automatic in real conversation.`,
+          japaneseText: `今日は${setupGrammarCue}を使って、短い文から長い文まで練習しました。この調子で続ければ、会話でも自然に使えるようになります。おつかれさまでした。`,
+          japaneseRole: "speaker_male_ja"
+        })
       }
     ],
     generationWarnings: []
@@ -371,7 +421,7 @@ function normalizeSentencePairs(value) {
       continue;
     }
     const meaning = String(item.englishMeaning || "").trim();
-    const sentence = String(item.japaneseSentence || "").trim();
+    const sentence = repairJapanesePracticeSentence(String(item.japaneseSentence || ""), { maxPasses: 2 }).sentence;
     if (!meaning || !sentence) {
       continue;
     }

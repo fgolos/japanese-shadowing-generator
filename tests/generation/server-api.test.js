@@ -518,8 +518,9 @@ test("server forwards progressive_grammar_drill selection and grammar target", a
               learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "〜たり〜たりする" },
               speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
               sections: [
-                { id: "sec-1", type: "brief_setup", steps: [] },
-                { id: "sec-2", type: "progressive_sentences", steps: [] }
+                { id: "sec-1", type: "brief_intro", steps: [] },
+                { id: "sec-2", type: "progressive_sentences", steps: [] },
+                { id: "sec-3", type: "brief_outro", steps: [] }
               ],
               generationWarnings: []
             },

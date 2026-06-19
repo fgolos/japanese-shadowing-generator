@@ -204,8 +204,8 @@
         "properties": {
           "sections": {
             "type": "array",
-            "minItems": 2,
-            "maxItems": 2,
+            "minItems": 3,
+            "maxItems": 3,
             "prefixItems": [
               {
                 "allOf": [
@@ -215,7 +215,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "brief_setup"
+                        "const": "brief_intro"
                       }
                     }
                   }
@@ -230,6 +230,20 @@
                     "properties": {
                       "type": {
                         "const": "progressive_sentences"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_outro"
                       }
                     }
                   }

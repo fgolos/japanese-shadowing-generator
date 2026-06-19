@@ -121,7 +121,15 @@
     }
 
     for (const line of transcriptLines) {
-      if (String((line && line.sourceSegmentId) || "").trim() === sourceId) {
+      const primaryId = String((line && line.sourceSegmentId) || "").trim();
+      if (primaryId === sourceId) {
+        return line;
+      }
+
+      const aliasIds = Array.isArray(line && line.sourceSegmentIds)
+        ? line.sourceSegmentIds.map((id) => String(id || "").trim()).filter(Boolean)
+        : [];
+      if (aliasIds.includes(sourceId)) {
         return line;
       }
     }

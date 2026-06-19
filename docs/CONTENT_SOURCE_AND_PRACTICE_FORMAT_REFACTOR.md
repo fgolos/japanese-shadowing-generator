@@ -67,7 +67,7 @@ Not yet implemented in backend generation:
 | `textbook_screenshot` | `auto` | enabled | resolves to `transformation_drill` |
 | `textbook_screenshot` | `transformation_drill` | enabled | existing textbook exercise drill flow |
 | `manual_grammar_point` | `auto` | enabled | resolves to `progressive_sentence_drill` |
-| `manual_grammar_point` | `progressive_sentence_drill` | enabled | existing progressive grammar drill flow |
+| `manual_grammar_point` | `progressive_sentence_drill` | enabled (finalized format) | canonical `progressive_grammar_drill` flow |
 | `free_topic` | `auto` | enabled | resolves to `dialogue_practice` |
 | `free_topic` | `dialogue_practice` | enabled | existing podcast/shadowing marathon flow |
 | any source | `vocabulary_drill` | disabled (coming later) | n/a |
@@ -120,6 +120,36 @@ Legacy mapping is isolated in one compatibility module so legacy names are no lo
 - Textbook analyzer supports transformation-style exercises (`form_transformation`) only.
 - The system does not claim support for arbitrary textbook pages, full dialogue extraction, reading comprehension pages, or vocabulary list parsing in this slice.
 - New format families are represented in configuration but remain disabled.
+
+## Progressive Sentence Drill (finalized)
+
+The `manual_grammar_point + progressive_sentence_drill` route is now finalized with this exact episode section structure:
+
+1. `brief_intro`
+  - English narrator explanation of grammar focus and learner action
+  - Japanese explanation of the same
+2. `progressive_sentences`
+  - progression from shorter/simpler to longer/more complex sentence content
+  - each item uses a fixed 3-step pattern:
+    - English meaning cue (`narrator_en`)
+    - Japanese clear/slower pass (`speaker_*_ja`)
+    - same Japanese natural pass (`speaker_*_ja`), textually identical to clear pass
+  - a learner-response pause follows each Japanese pass
+3. `brief_outro`
+  - English summary plus encouragement
+  - Japanese summary plus encouragement
+
+Canonical episode envelope remains unchanged:
+
+- `formatVersion: episode_v1`
+- `format: podcast_drill`
+- `episode_type: progressive_grammar_drill`
+
+## Transitional formats still in progress
+
+- `dialogue_practice` remains mapped to existing shadowing marathon canonical flow.
+- `transformation_drill` remains mapped to textbook exercise canonical flow.
+- `vocabulary_drill`, `common_phrase_drill`, `word_mastery_drill`, `contrast_drill` remain disabled.
 
 ## Shared episode design (documented now)
 

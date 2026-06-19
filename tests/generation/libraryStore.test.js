@@ -269,12 +269,17 @@ test("library store: episode real displayName is concise when title is generic p
         sections: [
           {
             id: "sec-1",
-            type: "brief_setup",
+            type: "brief_intro",
             steps: []
           },
           {
             id: "sec-2",
             type: "progressive_sentences",
+            steps: []
+          },
+          {
+            id: "sec-3",
+            type: "brief_outro",
             steps: []
           }
         ]
@@ -982,28 +987,20 @@ test("library store: progressive drill save/reload preserves speaker and pause d
   progressive.generationResult.episode.sections = [
     {
       id: "sec-1",
-      type: "brief_setup",
+      type: "brief_intro",
       steps: [
         {
-          id: "bs-step-1",
+          id: "bi-step-1-en",
           role: "narrator_en",
-          text: "Today we will practise this grammar pattern.",
+          text: "Today we will practise listing multiple actions naturally.",
           repeatCount: 1,
           interaction: "listen",
           pauseAfterMs: 0
         },
         {
-          id: "bs-step-2",
+          id: "bi-step-1-ja",
           role: "speaker_female_ja",
-          text: "〜たり〜たりする",
-          repeatCount: 1,
-          interaction: "listen",
-          pauseAfterMs: 0
-        },
-        {
-          id: "bs-step-3",
-          role: "narrator_en",
-          text: "You will hear each sentence twice. Repeat during the pauses.",
+          text: "今日は〜たり〜たりするを使って練習します。",
           repeatCount: 1,
           interaction: "listen",
           pauseAfterMs: 0
@@ -1023,12 +1020,42 @@ test("library store: progressive drill save/reload preserves speaker and pause d
           pauseAfterMs: 0
         },
         {
-          id: "ps-step-1-ja",
+          id: "ps-step-1-ja-clear",
           role: "speaker_male_ja",
           text: "週末は映画を見たり、本を読んだりします。",
-          repeatCount: 2,
+          repeatCount: 1,
           interaction: "repeat",
           pauseAfterMs: 3400
+        },
+        {
+          id: "ps-step-1-ja-natural",
+          role: "speaker_male_ja",
+          text: "週末は映画を見たり、本を読んだりします。",
+          repeatCount: 1,
+          interaction: "shadow",
+          pauseAfterMs: 3000
+        }
+      ]
+    },
+    {
+      id: "sec-3",
+      type: "brief_outro",
+      steps: [
+        {
+          id: "bo-step-1-en",
+          role: "narrator_en",
+          text: "Great work. You practised this target in progressively longer sentences.",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
+        },
+        {
+          id: "bo-step-1-ja",
+          role: "speaker_male_ja",
+          text: "短い文から長い文まで練習できました。",
+          repeatCount: 1,
+          interaction: "listen",
+          pauseAfterMs: 0
         }
       ]
     }
@@ -1038,9 +1065,12 @@ test("library store: progressive drill save/reload preserves speaker and pause d
   const readResult = await store.readLesson(saved.lessonId);
 
   const sentenceStep = readResult.generationResult.episode.sections[1].steps[1];
+  const sentenceNaturalStep = readResult.generationResult.episode.sections[1].steps[2];
   assert.equal(readResult.generationResult.episode.episode_type, "progressive_grammar_drill");
   assert.equal(sentenceStep.role, "speaker_male_ja");
-  assert.equal(sentenceStep.repeatCount, 2);
+  assert.equal(sentenceStep.repeatCount, 1);
   assert.equal(sentenceStep.pauseAfterMs, 3400);
   assert.equal(sentenceStep.text, "週末は映画を見たり、本を読んだりします。");
+  assert.equal(sentenceNaturalStep.interaction, "shadow");
+  assert.equal(sentenceNaturalStep.text, sentenceStep.text);
 });

@@ -17,6 +17,7 @@ test("progressive pass1 prompt requires translation semantics and bans instructi
   assert.ok(prompt.includes("not instructions"));
   assert.ok(prompt.includes("Let's start"));
   assert.ok(prompt.includes("about grammar labels or study meta language"));
+  assert.ok(prompt.includes("Complexity stages are mandatory by index"));
 });
 
 test("progressive pass1 generator validates sentencePairs shape", () => {
@@ -28,11 +29,11 @@ test("progressive pass1 generator validates sentencePairs shape", () => {
   const good = generator.validateOutput(JSON.stringify({
     sentencePairs: [
       { englishMeaning: "On weekends, I watch movies and read books.", japaneseSentence: "週末は映画を見たり、本を読んだりします。" },
-      { englishMeaning: "In the morning, I walk and drink coffee.", japaneseSentence: "朝は散歩したり、コーヒーを飲んだりします。" },
-      { englishMeaning: "At night, I listen to music and write my diary.", japaneseSentence: "夜は音楽を聞いたり、日記を書いたりします。" },
-      { englishMeaning: "On holidays, I cook and meet friends.", japaneseSentence: "休みの日は料理をしたり、友だちに会ったりします。" }
+      { englishMeaning: "In the morning, I walk and drink coffee before class.", japaneseSentence: "朝は散歩したり、授業の前にコーヒーを飲んだりします。" },
+      { englishMeaning: "At night, I listen to music, write my diary, and review notes.", japaneseSentence: "夜は音楽を聞いたり、日記を書いたり、ノートを見直したりします。" },
+      { englishMeaning: "On holidays, I cook and meet friends after shopping.", japaneseSentence: "休みの日は買い物したり、料理したり、友だちに会ったりします。" }
     ]
-  }));
+  }), 4, "～たり～たりする");
 
   assert.equal(good.valid, true);
   assert.equal(good.parsed.sentencePairs.length, 4);
@@ -46,17 +47,17 @@ test("progressive pass1 generator uses adapter in real mode", async () => {
         rawOutput: JSON.stringify({
           sentencePairs: [
             { englishMeaning: "On weekends, I watch movies and read books.", japaneseSentence: "週末は映画を見たり、本を読んだりします。" },
-            { englishMeaning: "In the morning, I walk and drink coffee.", japaneseSentence: "朝は散歩したり、コーヒーを飲んだりします。" },
-            { englishMeaning: "At night, I listen to music and write my diary.", japaneseSentence: "夜は音楽を聞いたり、日記を書いたりします。" },
-            { englishMeaning: "On holidays, I cook and meet friends.", japaneseSentence: "休みの日は料理をしたり、友だちに会ったりします。" },
-            { englishMeaning: "After lunch, I review notes and repeat key phrases.", japaneseSentence: "昼ごはんのあとでノートを見直したり、重要な表現を繰り返したりします。" },
-            { englishMeaning: "Before class, I prepare questions and practice short responses.", japaneseSentence: "授業の前に質問を準備したり、短い返事を練習したりします。" },
-            { englishMeaning: "In the evening, I read and summarize articles.", japaneseSentence: "夕方は記事を読んだり、内容をまとめたりします。" },
-            { englishMeaning: "At home, I clean and organize my desk.", japaneseSentence: "家では掃除をしたり、机を片づけたりします。" },
-            { englishMeaning: "On trains, I listen and shadow useful lines.", japaneseSentence: "電車では音声を聞いたり、使える文をシャドーイングしたりします。" },
-            { englishMeaning: "Before bed, I write and review tomorrow's plan.", japaneseSentence: "寝る前に日記を書いたり、明日の予定を見直したりします。" },
-            { englishMeaning: "On weekends, I cook and invite friends.", japaneseSentence: "週末は料理をしたり、友だちを呼んだりします。" },
-            { englishMeaning: "In free time, I check pronunciation and repeat dialogues.", japaneseSentence: "時間があるときは発音を確認したり、会話を繰り返したりします。" }
+            { englishMeaning: "I walk and drink coffee.", japaneseSentence: "散歩したり、コーヒーを飲んだりします。" },
+            { englishMeaning: "I review notes and repeat key phrases.", japaneseSentence: "ノートを見直したり、重要な表現を繰り返したりします。" },
+            { englishMeaning: "I prepare questions and practice short responses.", japaneseSentence: "質問を準備したり、短い返事を練習したりします。" },
+            { englishMeaning: "In the evening, I read and summarize articles.", japaneseSentence: "夕方は記事を読んだり、内容をまとめたり、要点をメモしたりします。" },
+            { englishMeaning: "At home, I clean and organize my desk.", japaneseSentence: "家では掃除をしたり、机を片づけたり、次の日の教材を並べたりします。" },
+            { englishMeaning: "On trains, I listen and shadow useful lines.", japaneseSentence: "電車では音声を聞いたり、使える文をシャドーイングしたり、言い回しを確認したりします。" },
+            { englishMeaning: "Before bed, I write and review tomorrow's plan.", japaneseSentence: "寝る前に日記を書いたり、明日の予定を見直したり、やることを整理したりします。" },
+            { englishMeaning: "On weekends, I cook and invite friends.", japaneseSentence: "週末は料理をしたり、友だちを呼んだり、一緒に会話の練習をしたりします。" },
+            { englishMeaning: "When I have extra time, I check pronunciation and rework weak lines.", japaneseSentence: "時間があるときは発音を確認したり、つまずいた言い回しを自然に言えるように練習し直したりします。" },
+            { englishMeaning: "At night, I review conversations and rewrite unclear expressions.", japaneseSentence: "夜は音楽を聞いたり、会話で詰まった表現を次の日に使えるように言い換えたりします。" },
+            { englishMeaning: "After meeting friends, I reflect and prepare better phrases for next time.", japaneseSentence: "友だちに会ったあとは学んだ表現を録音で振り返ったり、次にもっと自然に話せるように準備したりします。" }
           ],
           diagnostics: ["provider_ok"],
           warnings: []
@@ -89,18 +90,18 @@ test("progressive pass1 generator accepts markdown-fenced JSON output", async ()
         "```json",
         JSON.stringify({
           sentencePairs: [
-            { englishMeaning: "First meaning.", japaneseSentence: "一つ目です。", estimatedJapaneseSpeechDurationMs: 2000 },
-            { englishMeaning: "Second meaning.", japaneseSentence: "二つ目です。", estimatedJapaneseSpeechDurationMs: 2200 },
-            { englishMeaning: "Third meaning.", japaneseSentence: "三つ目です。", estimatedJapaneseSpeechDurationMs: 2400 },
-            { englishMeaning: "Fourth meaning.", japaneseSentence: "四つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Fifth meaning.", japaneseSentence: "五つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Sixth meaning.", japaneseSentence: "六つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Seventh meaning.", japaneseSentence: "七つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Eighth meaning.", japaneseSentence: "八つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Ninth meaning.", japaneseSentence: "九つ目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Tenth meaning.", japaneseSentence: "十個目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Eleventh meaning.", japaneseSentence: "十一個目です。", estimatedJapaneseSpeechDurationMs: 2600 },
-            { englishMeaning: "Twelfth meaning.", japaneseSentence: "十二個目です。", estimatedJapaneseSpeechDurationMs: 2600 }
+            { englishMeaning: "I watch movies and read books.", japaneseSentence: "映画を見たり、本を読んだりします。", estimatedJapaneseSpeechDurationMs: 2000 },
+            { englishMeaning: "After school, I listen to music and relax.", japaneseSentence: "学校のあとで音楽を聞いたり、のんびりしたりします。", estimatedJapaneseSpeechDurationMs: 2200 },
+            { englishMeaning: "At home, I cook dinner and clean.", japaneseSentence: "家では晩ご飯を作ったり、掃除したりします。", estimatedJapaneseSpeechDurationMs: 2400 },
+            { englishMeaning: "During lunch break, coworkers chat and drink coffee.", japaneseSentence: "昼休みには同僚と話したり、コーヒーを飲んだりします。", estimatedJapaneseSpeechDurationMs: 2600 },
+            { englishMeaning: "When I travel, I take photos and visit museums.", japaneseSentence: "旅行するときは写真を撮ったり、美術館に行ったりします。", estimatedJapaneseSpeechDurationMs: 2800 },
+            { englishMeaning: "On rainy days, I stay home and watch old dramas.", japaneseSentence: "雨の日は家で過ごしたり、昔のドラマを見たりします。", estimatedJapaneseSpeechDurationMs: 2900 },
+            { englishMeaning: "Before a presentation, I review notes and practice speaking.", japaneseSentence: "発表の前にはメモを見直したり、話す練習をしたりします。", estimatedJapaneseSpeechDurationMs: 3000 },
+            { englishMeaning: "Before class, I check vocabulary and rewrite weak sentences.", japaneseSentence: "授業の前に単語を確認したり、うまく言えなかった文を書き直したりします。", estimatedJapaneseSpeechDurationMs: 3200 },
+            { englishMeaning: "When planning a trip, we compare hotels and discuss transportation options.", japaneseSentence: "旅行を計画するときはホテルを比べたり、交通手段について相談したりします。", estimatedJapaneseSpeechDurationMs: 3400 },
+            { englishMeaning: "After work, I summarize meetings so tomorrow's priorities stay clear.", japaneseSentence: "仕事のあとでは会議の内容をまとめたり、翌日の優先事項がぶれないように整理したりします。", estimatedJapaneseSpeechDurationMs: 3600 },
+            { englishMeaning: "When projects are delayed, we revisit assumptions and renegotiate schedules.", japaneseSentence: "予定が遅れたときは前提を見直したり、関係者と日程を再調整できるように交渉したりします。", estimatedJapaneseSpeechDurationMs: 3800 },
+            { englishMeaning: "Before a trip with friends, we compare routes and discuss backup plans in detail.", japaneseSentence: "友だちと旅行する前には移動ルートを比べたり、うまくいかない場合に備えて代替案まで相談したりします。", estimatedJapaneseSpeechDurationMs: 4000 }
           ],
           diagnostics: ["fenced"],
           warnings: []
@@ -125,6 +126,69 @@ test("progressive pass1 generator accepts markdown-fenced JSON output", async ()
 
   assert.equal(result.ok, true);
   assert.equal(result.pass1Result.sentencePairs.length, 12);
-  assert.equal(result.pass1Result.sentencePairs[0].englishMeaning, "First meaning.");
+  assert.equal(result.pass1Result.sentencePairs[0].englishMeaning, "I watch movies and read books.");
   assert.equal(result.pass1Result.diagnostics[0], "fenced");
+});
+
+test("progressive pass1 generator repairs Japanese meta-language in provider pairs", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const repaired = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "First meaning.", japaneseSentence: "次の例文を練習したり、確認したりします。" },
+      { englishMeaning: "Second meaning.", japaneseSentence: "二つ目を練習したり、音を確認したりします。" },
+      { englishMeaning: "Third meaning.", japaneseSentence: "三つ目の文を読んだり、書いたりします。" },
+      { englishMeaning: "Fourth meaning.", japaneseSentence: "四つ目の例を聞いたり、まねしたりします。" }
+    ],
+    warnings: []
+  }), 4, "～たり～たりする");
+
+  assert.equal(repaired.valid, true);
+  assert.ok(repaired.parsed.warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_LANGUAGE_REPAIRED"));
+  assert.equal(repaired.parsed.sentencePairs[0].japaneseSentence.includes("例文"), false);
+  assert.equal(repaired.parsed.sentencePairs[0].japaneseSentence.includes("練習"), false);
+});
+
+test("progressive pass1 generator rejects flat noun-substitution progression", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "I watch movies and read books.", japaneseSentence: "映画を見たり、本を読んだりします。" },
+      { englishMeaning: "I drink coffee and read books.", japaneseSentence: "コーヒーを飲んだり、本を読んだりします。" },
+      { englishMeaning: "I eat lunch and read books.", japaneseSentence: "昼ごはんを食べたり、本を読んだりします。" },
+      { englishMeaning: "I call friends and read books.", japaneseSentence: "友だちに電話したり、本を読んだりします。" },
+      { englishMeaning: "I clean my room and read books.", japaneseSentence: "部屋を掃除したり、本を読んだりします。" },
+      { englishMeaning: "I go shopping and read books.", japaneseSentence: "買い物したり、本を読んだりします。" },
+      { englishMeaning: "I make tea and read books.", japaneseSentence: "お茶を入れたり、本を読んだりします。" },
+      { englishMeaning: "I take a walk and read books.", japaneseSentence: "散歩したり、本を読んだりします。" }
+    ]
+  }), 8, "～たり～たりする");
+
+  assert.equal(result.valid, false);
+  assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION");
+});
+
+test("progressive pass1 generator enforces staged complexity buckets for 12-pair outputs", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "Line 1", japaneseSentence: "映画を見たり、本を読んだりします。" },
+      { englishMeaning: "Line 2", japaneseSentence: "コーヒーを飲んだり、本を読んだりします。" },
+      { englishMeaning: "Line 3", japaneseSentence: "散歩したり、本を読んだりします。" },
+      { englishMeaning: "Line 4", japaneseSentence: "料理したり、本を読んだりします。" },
+      { englishMeaning: "Line 5", japaneseSentence: "音楽を聞いたり、本を読んだりします。" },
+      { englishMeaning: "Line 6", japaneseSentence: "買い物したり、本を読んだりします。" },
+      { englishMeaning: "Line 7", japaneseSentence: "洗濯したり、本を読んだりします。" },
+      { englishMeaning: "Line 8", japaneseSentence: "電話したり、本を読んだりします。" },
+      { englishMeaning: "Line 9", japaneseSentence: "運動したり、本を読んだりします。" },
+      { englishMeaning: "Line 10", japaneseSentence: "勉強したり、本を読んだりします。" },
+      { englishMeaning: "Line 11", japaneseSentence: "掃除したり、本を読んだりします。" },
+      { englishMeaning: "Line 12", japaneseSentence: "昼寝したり、本を読んだりします。" }
+    ]
+  }), 12, "～たり～たりする");
+
+  assert.equal(result.valid, false);
+  assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION");
 });

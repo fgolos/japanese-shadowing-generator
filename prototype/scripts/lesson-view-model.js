@@ -144,6 +144,7 @@
 
     return {
       sourceSegmentId,
+      sourceSegmentIds: [sourceSegmentId],
       text,
       role: role || null,
       interaction: interaction || null,
@@ -153,6 +154,91 @@
       metaLabel: metaParts.join(" | "),
       repeatCount,
       repeatMarker: repeatCount > 1 ? `x${repeatCount}` : ""
+    };
+  }
+
+  function isJapaneseSpeakerRole(role) {
+    const normalized = String(role || "").trim();
+    return normalized === "speaker_male_ja" || normalized === "speaker_female_ja";
+  }
+
+  function shouldCollapseAdjacentRepeatLine(previousLine, nextLine) {
+    if (!previousLine || !nextLine) {
+      return false;
+    }
+
+    if (!isJapaneseSpeakerRole(previousLine.role) || !isJapaneseSpeakerRole(nextLine.role)) {
+      return false;
+    }
+
+    const leftText = String(previousLine.text || "").trim();
+    const rightText = String(nextLine.text || "").trim();
+    if (!leftText || leftText !== rightText) {
+      return false;
+    }
+
+    const leftSource = String(previousLine.sourceSegmentId || "").trim();
+    const rightSource = String(nextLine.sourceSegmentId || "").trim();
+    if (!leftSource || !rightSource || leftSource === rightSource) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function mergeTranscriptLines(previousLine, nextLine) {
+    const mergedIds = [];
+    for (const id of [].concat(previousLine.sourceSegmentIds || [], previousLine.sourceSegmentId || [])) {
+      const normalized = String(id || "").trim();
+      if (normalized && !mergedIds.includes(normalized)) {
+        mergedIds.push(normalized);
+      }
+    }
+    for (const id of [].concat(nextLine.sourceSegmentIds || [], nextLine.sourceSegmentId || [])) {
+      const normalized = String(id || "").trim();
+      if (normalized && !mergedIds.includes(normalized)) {
+        mergedIds.push(normalized);
+      }
+    }
+
+    const mergedRepeatCount = Math.max(1, Number(previousLine.repeatCount || 1)) + Math.max(1, Number(nextLine.repeatCount || 1));
+    const mergedInteraction = [previousLine.interaction, nextLine.interaction]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+      .filter((value, index, array) => array.indexOf(value) === index)
+      .join("/");
+
+    const metaParts = [];
+    const role = String(previousLine.role || "").trim();
+    if (role) {
+      metaParts.push(`role: ${role}`);
+    }
+    if (mergedInteraction) {
+      metaParts.push(`interaction: ${mergedInteraction}`);
+    }
+    if (mergedRepeatCount > 1 && (role || mergedInteraction)) {
+      metaParts.push(`repeat: ${mergedRepeatCount}`);
+    }
+
+    const pauseParts = [];
+    for (const pauseValue of [previousLine.pauseAfterMs, nextLine.pauseAfterMs]) {
+      const numeric = Number(pauseValue);
+      if (Number.isFinite(numeric) && numeric > 0) {
+        pauseParts.push(numeric);
+      }
+    }
+    if (pauseParts.length > 0) {
+      metaParts.push(`pause: ${pauseParts.join("+")}ms`);
+    }
+
+    return {
+      ...previousLine,
+      sourceSegmentId: mergedIds[0] || previousLine.sourceSegmentId,
+      sourceSegmentIds: mergedIds,
+      interaction: mergedInteraction || previousLine.interaction,
+      repeatCount: mergedRepeatCount,
+      repeatMarker: mergedRepeatCount > 1 ? `x${mergedRepeatCount}` : "",
+      metaLabel: metaParts.join(" | ")
     };
   }
 
@@ -206,6 +292,12 @@
 
         if (segmentId) {
           rendered.add(segmentId);
+        }
+
+        const previous = sectionLines.length > 0 ? sectionLines[sectionLines.length - 1] : null;
+        if (shouldCollapseAdjacentRepeatLine(previous, line)) {
+          sectionLines[sectionLines.length - 1] = mergeTranscriptLines(previous, line);
+          continue;
         }
 
         sectionLines.push(line);
