@@ -67,10 +67,25 @@ function createProviderAdapter(env) {
   async function reviewTransformationDrill(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
 
     if (mode === "mock") {
+      // Return a valid deterministic review for all items
+      const mockReview = items.map((item) => ({
+        id: item.id || `item-${items.indexOf(item) + 1}`,
+        valid: true,
+        checks: {
+          sourceFormCorrect: true,
+          targetFormCorrect: true,
+          tensePreserved: true,
+          polarityPreserved: true,
+          meaningPreserved: true,
+          naturalJapanese: true
+        },
+        reason: null
+      }));
       return {
-        rawOutput: JSON.stringify([]),
+        rawOutput: JSON.stringify(mockReview),
         diagnostics: ["MOCK_TRANSFORMATION_DRILL_REVIEW"]
       };
     }
@@ -227,11 +242,47 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewVocabularyDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item) => ({
+        id: item.id || `item-${items.indexOf(item) + 1}`,
+        valid: true,
+        checks: {
+          readingCorrect: true,
+          meaningAccurate: true,
+          collocationNatural: true,
+          exampleUsesIntendedSense: true,
+          exampleMeaningAligned: true,
+          naturalJapanese: true,
+          learnerLevelAppropriate: true,
+          requestedTermPreserved: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_VOCABULARY_DRILL_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["VOCABULARY_DRILL_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "vocabulary_drill_linguistic_review"
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
     generateTextbookExerciseAnalysis,
     reviewTransformationDrill,
+    reviewVocabularyDrill,
     stripMarkdownFence,
     mode
   };

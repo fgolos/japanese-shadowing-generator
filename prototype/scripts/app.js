@@ -27,14 +27,16 @@
   const CONTENT_SOURCES = generationModel.CONTENT_SOURCES || {
     TEXTBOOK_SCREENSHOT: "textbook_screenshot",
     MANUAL_GRAMMAR_POINT: "manual_grammar_point",
-    FREE_TOPIC: "free_topic"
+    FREE_TOPIC: "free_topic",
+    MANUAL_VOCABULARY_LIST: "manual_vocabulary_list"
   };
 
   const PRACTICE_FORMATS = generationModel.PRACTICE_FORMATS || {
     AUTO: "auto",
     TRANSFORMATION_DRILL: "transformation_drill",
     PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
-    DIALOGUE_PRACTICE: "dialogue_practice"
+    DIALOGUE_PRACTICE: "dialogue_practice",
+    VOCABULARY_DRILL: "vocabulary_drill"
   };
 
   const TEXTBOOK_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -114,6 +116,15 @@
       }
       if (Array.isArray(input.topicPreferences)) {
         payload.topicPreferences = input.topicPreferences;
+      }
+    }
+
+    if (normalizedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+      const vocabularyTerms = typeof input.vocabularyTerms === "string"
+        ? input.vocabularyTerms.trim()
+        : "";
+      if (vocabularyTerms) {
+        payload.vocabularyTerms = vocabularyTerms;
       }
     }
 
@@ -906,6 +917,9 @@
     manualGrammarField: document.getElementById("manualGrammarField"),
     manualGrammarInput: document.getElementById("manualGrammarInput"),
     manualGrammarHelp: document.getElementById("manualGrammarHelp"),
+    manualVocabularyField: document.getElementById("manualVocabularyField"),
+    manualVocabularyInput: document.getElementById("manualVocabularyInput"),
+    manualVocabularyHelp: document.getElementById("manualVocabularyHelp"),
     contentSourceSelect: document.getElementById("contentSourceSelect"),
     contentSourceHelp: document.getElementById("contentSourceHelp"),
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
@@ -1442,6 +1456,12 @@
       });
     }
 
+    if (dom.manualVocabularyInput) {
+      dom.manualVocabularyInput.addEventListener("input", function () {
+        updateGenerateButtonState();
+      });
+    }
+
     if (dom.contentSourceSelect) {
       dom.contentSourceSelect.addEventListener("change", function () {
         updateGenerationFormState();
@@ -1788,6 +1808,9 @@
     }
     if (dom.manualGrammarInput) {
       dom.manualGrammarInput.value = "";
+    }
+    if (dom.manualVocabularyInput) {
+      dom.manualVocabularyInput.value = "";
     }
     if (dom.topicInput) {
       dom.topicInput.value = "";
@@ -3101,6 +3124,7 @@
       dom.durationSelect,
       dom.topicInput,
       dom.manualGrammarInput,
+      dom.manualVocabularyInput,
       dom.textbookOptionalInstruction,
       dom.textbookImageSelectBtn,
       dom.textbookImageRemoveBtn
@@ -3499,6 +3523,9 @@
     if (value === CONTENT_SOURCES.FREE_TOPIC) {
       return CONTENT_SOURCES.FREE_TOPIC;
     }
+    if (value === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+      return CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
+    }
     return CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
   }
 
@@ -3644,6 +3671,7 @@
       practiceFormat,
       topic: String(dom.topicInput && dom.topicInput.value || ""),
       grammarTarget: String(dom.manualGrammarInput && dom.manualGrammarInput.value || ""),
+      vocabularyTerms: String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || ""),
       hasTextbookImage,
       textbookOptionalInstruction,
       isGenerating: state.isGenerating
@@ -3721,6 +3749,7 @@
     const textbookMode = contentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
     const manualMode = contentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT;
     const freeTopicMode = contentSource === CONTENT_SOURCES.FREE_TOPIC;
+    const manualVocabularyMode = contentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
 
     if (dom.textbookExerciseControls) {
       dom.textbookExerciseControls.hidden = !textbookMode;
@@ -3728,6 +3757,10 @@
 
     if (dom.manualGrammarField) {
       dom.manualGrammarField.hidden = !manualMode;
+    }
+
+    if (dom.manualVocabularyField) {
+      dom.manualVocabularyField.hidden = !manualVocabularyMode;
     }
 
     if (dom.topicField) {
@@ -3742,12 +3775,20 @@
       dom.manualGrammarInput.required = manualMode;
     }
 
+    if (dom.manualVocabularyInput) {
+      dom.manualVocabularyInput.required = manualVocabularyMode;
+    }
+
     if (dom.topicHelp) {
-      dom.topicHelp.textContent = "Required: enter a free topic for dialogue practice.";
+      dom.topicHelp.textContent = "Required: enter a topic for free-topic practice.";
     }
 
     if (dom.manualGrammarHelp) {
       dom.manualGrammarHelp.textContent = "Required: enter the grammar point you want to practise.";
+    }
+
+    if (dom.manualVocabularyHelp) {
+      dom.manualVocabularyHelp.textContent = "Required: enter 2-20 terms, one per line.";
     }
 
     if (dom.textbookRequirementHint) {
@@ -3847,6 +3888,10 @@
 
     if (contentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT) {
       return Boolean(String(source.grammarTarget || "").trim());
+    }
+
+    if (contentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+      return Boolean(String(source.vocabularyTerms || "").trim());
     }
 
     return Boolean(String(source.topic || "").trim());
@@ -4140,9 +4185,17 @@
       return;
     }
 
+    if (selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+      && !String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || "").trim()) {
+      showErrors(["Please enter vocabulary terms before generating a lesson."]);
+      return;
+    }
+
     state.enteredTopic = selectedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT
       ? String(dom.manualGrammarInput && dom.manualGrammarInput.value || "").trim()
-      : String(dom.topicInput && dom.topicInput.value || "").trim();
+      : (selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+        ? "vocabulary drill"
+        : String(dom.topicInput && dom.topicInput.value || "").trim());
     state.isGenerating = true;
     updateGenerateButtonState();
     dom.progressPanel.hidden = false;
@@ -4166,6 +4219,9 @@
           practiceFormat: selectedPracticeFormat,
           topic: selectedContentSource === CONTENT_SOURCES.FREE_TOPIC ? state.enteredTopic : "",
           grammarTarget: selectedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT ? state.enteredTopic : "",
+          vocabularyTerms: selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+            ? String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || "").trim()
+            : "",
           targetDurationSec: getSelectedDurationSecFromDom(),
           optionalInstruction: dom.textbookOptionalInstruction ? dom.textbookOptionalInstruction.value : "",
           image: selectedContentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT

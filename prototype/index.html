@@ -118,6 +118,7 @@
               <option value="textbook_screenshot" selected>Textbook screenshot</option>
               <option value="manual_grammar_point">Manual grammar point</option>
               <option value="free_topic">Free topic</option>
+              <option value="manual_vocabulary_list">Manual vocabulary list</option>
             </select>
             <p id="contentSourceHelp" class="help-text">Upload a screenshot from your textbook exercise page.</p>
           </div>
@@ -129,7 +130,7 @@
               <option value="transformation_drill">Transformation drill</option>
               <option value="progressive_sentence_drill">Progressive sentence drill</option>
               <option value="dialogue_practice">Dialogue practice</option>
-              <option value="vocabulary_drill" disabled>Vocabulary drill (Coming later)</option>
+              <option value="vocabulary_drill">Vocabulary drill</option>
               <option value="common_phrase_drill" disabled>Common phrase drill (Coming later)</option>
               <option value="word_mastery_drill" disabled>Word mastery drill (Coming later)</option>
               <option value="contrast_drill" disabled>Contrast drill (Coming later)</option>
@@ -158,6 +159,12 @@
           <label for="topicInput" class="label">Topic</label>
           <input id="topicInput" class="input" type="text" placeholder="e.g. weekend routines" aria-describedby="topicHelp">
           <p id="topicHelp" class="help-text">Required: enter a free topic for dialogue practice.</p>
+        </div>
+
+        <div id="manualVocabularyField" class="form-group" hidden>
+          <label for="manualVocabularyInput" class="label">Vocabulary list</label>
+          <textarea id="manualVocabularyInput" class="textarea" rows="6" placeholder="e.g.&#10;買い物&#10;値段&#10;支払う" aria-describedby="manualVocabularyHelp"></textarea>
+          <p id="manualVocabularyHelp" class="help-text">Required: enter 2-20 terms, one per line.</p>
         </div>
 
         <div id="textbookExerciseControls" class="form-group" hidden>

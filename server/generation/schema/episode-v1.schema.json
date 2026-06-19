@@ -24,7 +24,7 @@
     },
     "episode_type": {
       "type": "string",
-      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill"]
+      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill", "vocabulary_drill"]
     },
     "title": {
       "type": "string",
@@ -382,6 +382,69 @@
                     "properties": {
                       "type": {
                         "const": "transformation_practice"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_outro"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "vocabulary_drill"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_intro"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "vocabulary_practice"
                       }
                     }
                   }

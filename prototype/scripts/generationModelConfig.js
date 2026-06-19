@@ -4,7 +4,8 @@
   const CONTENT_SOURCES = {
     TEXTBOOK_SCREENSHOT: "textbook_screenshot",
     MANUAL_GRAMMAR_POINT: "manual_grammar_point",
-    FREE_TOPIC: "free_topic"
+    FREE_TOPIC: "free_topic",
+    MANUAL_VOCABULARY_LIST: "manual_vocabulary_list"
   };
 
   const PRACTICE_FORMATS = {
@@ -33,6 +34,11 @@
       value: CONTENT_SOURCES.FREE_TOPIC,
       label: "Free topic",
       helpText: "Pick any conversation topic and practise natural dialogue flow."
+    },
+    {
+      value: CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+      label: "Manual vocabulary list",
+      helpText: "Paste a Japanese vocabulary list to build a focused vocabulary drill."
     }
   ];
 
@@ -60,7 +66,7 @@
     {
       value: PRACTICE_FORMATS.VOCABULARY_DRILL,
       label: "Vocabulary drill",
-      helpText: "Coming later: focused vocabulary reinforcement."
+      helpText: "Focused vocabulary reinforcement with clear and natural speaking passes."
     },
     {
       value: PRACTICE_FORMATS.COMMON_PHRASE_DRILL,
@@ -91,6 +97,10 @@
     [CONTENT_SOURCES.FREE_TOPIC]: {
       practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
       reason: "Free topics currently route to dialogue-focused shadowing practice."
+    },
+    [CONTENT_SOURCES.MANUAL_VOCABULARY_LIST]: {
+      practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
+      reason: "Manual vocabulary lists route to vocabulary drill practice."
     }
   };
 
@@ -129,12 +139,28 @@
         enabled: false,
         reason: "Free topic currently routes to dialogue practice."
       },
-      [PRACTICE_FORMATS.DIALOGUE_PRACTICE]: { enabled: true }
+      [PRACTICE_FORMATS.DIALOGUE_PRACTICE]: { enabled: true },
+      [PRACTICE_FORMATS.VOCABULARY_DRILL]: { enabled: true }
+    },
+    [CONTENT_SOURCES.MANUAL_VOCABULARY_LIST]: {
+      [PRACTICE_FORMATS.AUTO]: { enabled: true },
+      [PRACTICE_FORMATS.TRANSFORMATION_DRILL]: {
+        enabled: false,
+        reason: "Manual vocabulary lists currently support vocabulary drill only."
+      },
+      [PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL]: {
+        enabled: false,
+        reason: "Manual vocabulary lists currently support vocabulary drill only."
+      },
+      [PRACTICE_FORMATS.DIALOGUE_PRACTICE]: {
+        enabled: false,
+        reason: "Manual vocabulary lists currently support vocabulary drill only."
+      },
+      [PRACTICE_FORMATS.VOCABULARY_DRILL]: { enabled: true }
     }
   };
 
   const COMING_LATER_FORMATS = new Set([
-    PRACTICE_FORMATS.VOCABULARY_DRILL,
     PRACTICE_FORMATS.COMMON_PHRASE_DRILL,
     PRACTICE_FORMATS.WORD_MASTERY_DRILL,
     PRACTICE_FORMATS.CONTRAST_DRILL

@@ -139,6 +139,20 @@ test("buildGenerationRequestPayload includes requestedPracticeFormat when provid
   assert.equal(payload.requestedPracticeFormat, "auto");
 });
 
+test("buildGenerationRequestPayload supports canonical manual vocabulary request", () => {
+  const payload = buildGenerationRequestPayload({
+    contentSource: CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+    practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
+    vocabularyTerms: "買い物\n値段\n支払う",
+    targetDurationSec: 300
+  });
+
+  assert.equal(payload.contentSource, "manual_vocabulary_list");
+  assert.equal(payload.practiceFormat, "vocabulary_drill");
+  assert.equal(payload.vocabularyTerms, "買い物\n値段\n支払う");
+  assert.equal(payload.targetDurationSec, 300);
+});
+
 test("extractTextbookImageFileFromDataTransfer prefers image files", () => {
   const imageFile = { type: "image/png", name: "page.png", size: 1024 };
   const textFile = { type: "text/plain", name: "notes.txt", size: 15 };
@@ -234,6 +248,24 @@ test("isGenerateRequestReady requires topic for free topic source", () => {
     contentSource: CONTENT_SOURCES.FREE_TOPIC,
     practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
     topic: "daily routines",
+    isGenerating: false
+  });
+  assert.equal(present, true);
+});
+
+test("isGenerateRequestReady requires terms for manual vocabulary source", () => {
+  const missing = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+    practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
+    vocabularyTerms: "",
+    isGenerating: false
+  });
+  assert.equal(missing, false);
+
+  const present = isGenerateRequestReady({
+    contentSource: CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+    practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
+    vocabularyTerms: "買い物\n値段",
     isGenerating: false
   });
   assert.equal(present, true);

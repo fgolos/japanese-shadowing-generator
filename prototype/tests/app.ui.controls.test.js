@@ -55,10 +55,12 @@ test("textbook screenshot and auto are default selected options", () => {
   assert.ok(html.includes("value=\"textbook_screenshot\" selected"));
   assert.ok(html.includes("value=\"manual_grammar_point\""));
   assert.ok(html.includes("value=\"free_topic\""));
+  assert.ok(html.includes("value=\"manual_vocabulary_list\""));
   assert.ok(html.includes("value=\"auto\" selected"));
   assert.ok(html.includes("value=\"transformation_drill\""));
   assert.ok(html.includes("value=\"progressive_sentence_drill\""));
   assert.ok(html.includes("value=\"dialogue_practice\""));
+  assert.ok(html.includes("value=\"vocabulary_drill\""));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
@@ -88,11 +90,13 @@ test("textbook controls are present for screenshot upload flow", () => {
   assert.ok(html.includes("Required: add a screenshot."));
 });
 
-test("manual grammar and free topic controls are present", () => {
+test("manual grammar, manual vocabulary, and free topic controls are present", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"manualGrammarInput\""));
   assert.ok(html.includes("id=\"manualGrammarHelp\""));
+  assert.ok(html.includes("id=\"manualVocabularyInput\""));
+  assert.ok(html.includes("id=\"manualVocabularyHelp\""));
   assert.ok(html.includes("id=\"topicInput\""));
   assert.ok(html.includes("id=\"topicHelp\""));
 });
@@ -100,7 +104,7 @@ test("manual grammar and free topic controls are present", () => {
 test("coming-later practice formats are listed as disabled", () => {
   const html = readIndexHtml();
 
-  assert.match(html, /value="vocabulary_drill" disabled/);
+  assert.equal(/value="vocabulary_drill" disabled/.test(html), false);
   assert.match(html, /value="common_phrase_drill" disabled/);
   assert.match(html, /value="word_mastery_drill" disabled/);
   assert.match(html, /value="contrast_drill" disabled/);
