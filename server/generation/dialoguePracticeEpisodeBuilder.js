@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildCanonicalEpisodeV1 } = require("./episodeV1Contract");
+const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
 
 const SECTION_ORDER = [
   "brief_intro",
@@ -42,78 +43,26 @@ function normalizeBannedConcepts(value) {
   return result;
 }
 
-function normalizeRequiredLineArray(input, fieldName) {
-  if (!Array.isArray(input) || input.length === 0) {
-    const error = new Error(`${fieldName} array is required for dialogue practice episode assembly`);
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  if (input.length > 50) {
-    const error = new Error(`${fieldName} must contain at most 50 items for dialogue practice episode assembly`);
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  return input.map((item, index) => {
-    if (!item || typeof item !== "object") {
-      const error = new Error(`${fieldName}[${index}] must be an object for dialogue practice episode assembly`);
-      error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-      throw error;
-    }
-
-    const speaker = String(item.speaker || "").trim();
-    const englishMeaning = String(item.englishMeaning || "").trim();
-    const japaneseText = String(item.japaneseText || "").trim();
-    const estimated = Number(item.estimatedJapaneseSpeechDurationMs);
-
-    if ((speaker !== "A" && speaker !== "B") || !englishMeaning || !japaneseText) {
-      const error = new Error(`${fieldName}[${index}] has invalid speaker/englishMeaning/japaneseText`);
-      error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-      throw error;
-    }
-
-    return {
-      speaker,
-      englishMeaning,
-      japaneseText,
-      estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
-    };
-  });
-}
-
 function normalizeDialoguePracticeEpisodeInput(input) {
   const source = input && typeof input === "object" ? input : {};
-  const topic = String(source.topic || "").trim();
-  if (!topic) {
-    const error = new Error("topic is required for dialogue practice episode assembly");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
+  const validation = validateDialoguePracticeStructuredData(source, {});
+  if (!validation.valid) {
+    const error = new Error(validation.errorCode);
+    error.code = validation.errorCode;
     throw error;
   }
 
-  const scenarioEn = String(source.scenarioEn || "").trim();
-  if (!scenarioEn) {
-    const error = new Error("scenarioEn is required for dialogue practice episode assembly");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
-
-  const scenarioJa = String(source.scenarioJa || "").trim();
-  if (!scenarioJa) {
-    const error = new Error("scenarioJa is required for dialogue practice episode assembly");
-    error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
-    throw error;
-  }
+  const normalized = validation.parsed;
 
   return {
-    topic,
-    title: normalizeOptionalText(source.title),
-    scenarioEn,
-    scenarioJa,
+    topic: normalized.topic,
+    title: normalized.title,
+    scenarioEn: normalized.scenarioEn,
+    scenarioJa: normalized.scenarioJa,
     grammarFocus: normalizeOptionalText(source.grammarFocus),
     learnerBoundary: normalizeOptionalText(source.learnerBoundary),
-    warnings: Array.isArray(source.warnings) ? source.warnings.map((w) => String(w || "")).filter((w) => w) : [],
-    lines: normalizeRequiredLineArray(source.lines, "lines"),
+    warnings: normalized.warnings,
+    lines: normalized.lines,
     targetDurationSec: Number.isFinite(Number(source.targetDurationSec)) ? Number(source.targetDurationSec) : null,
     bannedConcepts: normalizeBannedConcepts(source.bannedConcepts)
   };

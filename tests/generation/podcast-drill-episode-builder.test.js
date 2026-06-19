@@ -8,6 +8,8 @@ const {
 } = require("../../server/generation/podcastDrillEpisodeBuilder");
 const { buildPass2Episode } = require("../../server/generation/podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
+const { normalizeDialoguePracticeEpisodeInput } = require("../../server/generation/dialoguePracticeEpisodeBuilder");
+const { validateDialoguePracticeStructuredData } = require("../../server/generation/dialoguePracticeStructuredValidator");
 
 test("input normalization trims and deduplicates", () => {
   const normalized = normalizePodcastDrillInput({
@@ -21,10 +23,35 @@ test("input normalization trims and deduplicates", () => {
   assert.equal(normalized.grammarFocus, "ta-form");
   assert.equal(normalized.learnerBoundaryText, "polite only");
   assert.deepEqual(normalized.bannedConcepts, ["slang"]);
-  assert.equal(normalized.scenarioEn, "weekend plans");
-  assert.equal(normalized.scenarioJa, "日常の会話");
+  assert.equal(normalized.scenarioEn, "talking about daily plans");
+  assert.equal(normalized.scenarioJa, "日常の予定について話す会話");
   assert.equal(Array.isArray(normalized.lines), true);
-  assert.equal(normalized.lines.length, 8);
+  assert.equal(normalized.lines.length, 9);
+});
+
+test("default mock seed lines are atomic one-sentence pairs", () => {
+  const normalized = normalizePodcastDrillInput({ topic: "weekend plans" });
+
+  for (const line of normalized.lines) {
+    const validation = validateDialoguePracticeStructuredData({
+      topic: "weekend plans",
+      scenarioEn: "talking about daily plans",
+      scenarioJa: "日常の予定について話す会話",
+      lines: [
+        line,
+        { speaker: line.speaker === "A" ? "B" : "A", englishMeaning: "Okay.", japaneseText: "わかりました。" }
+      ]
+    });
+    assert.equal(validation.valid, true, `Expected atomic seed line to pass validation: ${line.englishMeaning}`);
+  }
+
+  const combined = validateDialoguePracticeStructuredData({
+    topic: "weekend plans",
+    scenarioEn: "talking about daily plans",
+    scenarioJa: "日常の予定について話す会話",
+    lines: normalized.lines
+  });
+  assert.equal(combined.valid, true);
 });
 
 test("builder emits canonical dialogue_practice metadata", () => {
@@ -82,6 +109,68 @@ test("intro and outro are scenario-aware in both languages", () => {
   assert.ok(introJa.includes("ホテルでチェックインする会話"));
   assert.ok(outroEn.includes("checking into a hotel"));
   assert.ok(outroJa.includes("ホテルでチェックインする会話"));
+});
+
+test("default mock intro and outro describe the same fixed bilingual scenario", () => {
+  const episode = buildPodcastDrillEpisode({ topic: "free topic input" });
+  const introEn = episode.sections[0].steps[0].text;
+  const introJa = episode.sections[0].steps[1].text;
+  const outroEn = episode.sections[4].steps[0].text;
+  const outroJa = episode.sections[4].steps[1].text;
+
+  assert.ok(introEn.includes("talking about daily plans"));
+  assert.ok(outroEn.includes("talking about daily plans"));
+  assert.ok(introJa.includes("日常の予定について話す会話"));
+  assert.ok(outroJa.includes("日常の予定について話す会話"));
+});
+
+test("shared validator parity: pass1 and direct builder reject the same invalid structured data", () => {
+  const invalid = {
+    topic: "hotel",
+    scenarioEn: "checking into a hotel",
+    scenarioJa: "ホテルでチェックインする会話",
+    lines: [
+      { speaker: "A", englishMeaning: "Here is your key. Breakfast starts at seven.", japaneseText: "こちらが鍵です。" },
+      { speaker: "B", englishMeaning: "Thank you.", japaneseText: "ありがとうございます。" }
+    ]
+  };
+
+  const validation = validateDialoguePracticeStructuredData(invalid, {});
+  assert.equal(validation.valid, false);
+  assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING");
+
+  assert.throws(
+    () => normalizeDialoguePracticeEpisodeInput(invalid),
+    (error) => error && error.code === "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING"
+  );
+});
+
+test("direct builder input rejects multi-sentence japanese lines and duplicate japanese lines", () => {
+  assert.throws(
+    () => normalizeDialoguePracticeEpisodeInput({
+      topic: "hotel",
+      scenarioEn: "checking into a hotel",
+      scenarioJa: "ホテルでチェックインする会話",
+      lines: [
+        { speaker: "A", englishMeaning: "Here is your key.", japaneseText: "こちらが鍵です。朝食は七時です。" },
+        { speaker: "B", englishMeaning: "Thank you.", japaneseText: "ありがとうございます。" }
+      ]
+    }),
+    (error) => error && error.code === "PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT"
+  );
+
+  assert.throws(
+    () => normalizeDialoguePracticeEpisodeInput({
+      topic: "hotel",
+      scenarioEn: "checking into a hotel",
+      scenarioJa: "ホテルでチェックインする会話",
+      lines: [
+        { speaker: "A", englishMeaning: "Here is your key.", japaneseText: "こちらが鍵です。" },
+        { speaker: "B", englishMeaning: "Thanks.", japaneseText: "こちらが鍵です。" }
+      ]
+    }),
+    (error) => error && error.code === "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE"
+  );
 });
 
 test("mock and real paths share the same dialogue episode builder", () => {

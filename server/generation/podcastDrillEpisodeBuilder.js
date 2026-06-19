@@ -49,8 +49,8 @@ function normalizePodcastDrillInput(input) {
     learnerBoundaryText: normalizeOptionalText(source.learnerBoundaryText),
     bannedConcepts: normalizeBannedConcepts(source.bannedConcepts),
     lines: Array.isArray(source.lines) ? source.lines : buildSeedLines(),
-    scenarioEn: normalizeOptionalText(source.scenarioEn) || topic,
-    scenarioJa: normalizeOptionalText(source.scenarioJa) || "日常の会話"
+    scenarioEn: normalizeOptionalText(source.scenarioEn) || "talking about daily plans",
+    scenarioJa: normalizeOptionalText(source.scenarioJa) || "日常の予定について話す会話"
   };
 }
 
@@ -58,7 +58,8 @@ function buildSeedLines() {
   return [
     { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
     { speaker: "B", englishMeaning: "I am going to meet a friend in the morning.", japaneseText: "朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "Nice. What will you do after that?", japaneseText: "いいね。そのあと何するの？" },
+    { speaker: "A", englishMeaning: "Nice.", japaneseText: "いいね。" },
+    { speaker: "A", englishMeaning: "What will you do after that?", japaneseText: "そのあと何するの？" },
     { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
     { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
     { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },

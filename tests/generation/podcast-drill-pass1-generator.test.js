@@ -36,6 +36,7 @@ test("Pass 1 prompt targets finalized dialogue practice structure", () => {
 test("Pass 1 validator accepts valid structured output", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "checking into a hotel",
     scenarioJa: "ホテルでチェックインする会話",
     lines: validLines(8),
@@ -53,6 +54,7 @@ test("Pass 1 validator rejects language mixing and meta language", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const badEnglish = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "weekend plans",
     scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "週末 plan", japaneseText: "今週末、何か予定ある？" }]
@@ -61,6 +63,7 @@ test("Pass 1 validator rejects language mixing and meta language", () => {
   assert.equal(badEnglish.errorCode, "PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING");
 
   const badJapanese = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "weekend plans",
     scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "Weekend plans?", japaneseText: "Weekend plans?" }]
@@ -69,6 +72,7 @@ test("Pass 1 validator rejects language mixing and meta language", () => {
   assert.equal(badJapanese.errorCode, "PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT");
 
   const metaJapanese = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "weekend plans",
     scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "Let's practice this sentence.", japaneseText: "次の例文を練習しましょう。" }]
@@ -81,6 +85,7 @@ test("Pass 1 validator requires valid bilingual scenario metadata", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const missingScenarioEn = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioJa: "ホテルでチェックインする会話",
     lines: validLines(8)
   }));
@@ -88,6 +93,7 @@ test("Pass 1 validator requires valid bilingual scenario metadata", () => {
   assert.equal(missingScenarioEn.errorCode, "PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN");
 
   const invalidScenarioJa = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "checking into a hotel",
     scenarioJa: "次の例文を練習しましょう。",
     lines: validLines(8)
@@ -100,6 +106,7 @@ test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", (
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const duplicate = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "weekend plans",
     scenarioJa: "週末の予定を話す会話",
     lines: [
@@ -111,6 +118,7 @@ test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", (
   assert.equal(duplicate.errorCode, "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE");
 
   const noSwitch = generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
     scenarioEn: "weekend plans",
     scenarioJa: "週末の予定を話す会話",
     lines: [
@@ -125,6 +133,7 @@ test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", (
 test("Pass 1 validator rejects multi-sentence englishMeaning without splitting", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    topic: "checking in",
     scenarioEn: "checking into a hotel",
     scenarioJa: "ホテルでチェックインする会話",
     lines: [
@@ -143,6 +152,7 @@ test("Pass 1 validator rejects multi-sentence englishMeaning without splitting",
 test("Pass 1 validator rejects multi-sentence japaneseText without splitting", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    topic: "checking in",
     scenarioEn: "checking into a hotel",
     scenarioJa: "ホテルでチェックインする会話",
     lines: [
@@ -161,6 +171,7 @@ test("Pass 1 validator rejects multi-sentence japaneseText without splitting", (
 test("Pass 1 validator rejects dialogue that ends on unanswered question", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    topic: "asking about plans",
     scenarioEn: "asking about plans",
     scenarioJa: "予定について聞く会話",
     lines: [
