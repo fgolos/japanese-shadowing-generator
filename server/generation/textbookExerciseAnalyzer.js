@@ -279,35 +279,60 @@ function createTextbookExerciseAnalyzer(env, options) {
       analysis = buildDeterministicMockAnalysis(optionalInstruction);
     } else {
       const prompt = buildTextbookExerciseAnalysisPrompt({ optionalInstruction });
-      let providerResult;
-      try {
-        providerResult = await adapter.generateTextbookExerciseAnalysis({
-          prompt,
-          imageDataUrl: String(image.dataUrl || ""),
-          imageMimeType,
-          input: {
-            optionalInstruction
-          }
-        });
-      } catch (error) {
-        return {
-          ok: false,
-          errorCode: ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR,
-          diagnostics: [String((error && error.message) || "textbook analysis provider error")]
-        };
+      const maxAttempts = Number.isFinite(Number(env && env.TEXTBOOK_ANALYSIS_MAX_ATTEMPTS))
+        ? Math.max(1, Math.round(Number(env.TEXTBOOK_ANALYSIS_MAX_ATTEMPTS)))
+        : 3;
+      let lastInvalidDiagnostics = ["provider analysis invalid"];
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        let providerResult;
+        try {
+          providerResult = await adapter.generateTextbookExerciseAnalysis({
+            prompt,
+            imageDataUrl: String(image.dataUrl || ""),
+            imageMimeType,
+            input: {
+              optionalInstruction
+            }
+          });
+        } catch (error) {
+          return {
+            ok: false,
+            errorCode: ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR,
+            diagnostics: [String((error && error.message) || "textbook analysis provider error")]
+          };
+        }
+
+        let candidateAnalysis;
+        try {
+          candidateAnalysis = parseProviderAnalysisJson(providerResult && providerResult.rawOutput);
+        } catch (_error) {
+          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          lastInvalidDiagnostics = [
+            `attempt ${attempt}: Provider returned non-JSON analysis`,
+            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+          ];
+          continue;
+        }
+
+        const candidateValid = validate(candidateAnalysis);
+        if (!candidateValid) {
+          lastInvalidDiagnostics = [
+            `attempt ${attempt}: Provider returned schema-invalid analysis`,
+            ...(validate.errors || []).map((item) => `${item.instancePath || "/"} ${item.message || "invalid"}`)
+          ];
+          continue;
+        }
+
+        analysis = candidateAnalysis;
+        break;
       }
 
-      try {
-        analysis = parseProviderAnalysisJson(providerResult && providerResult.rawOutput);
-      } catch (_error) {
-        const raw = String(providerResult && providerResult.rawOutput || "").trim();
+      if (!analysis) {
         return {
           ok: false,
           errorCode: ERROR_CODES.TEXTBOOK_ANALYSIS_INVALID_JSON,
-          diagnostics: [
-            "Provider returned non-JSON analysis",
-            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
-          ]
+          diagnostics: lastInvalidDiagnostics
         };
       }
     }

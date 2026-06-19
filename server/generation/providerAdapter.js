@@ -64,6 +64,25 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewTransformationDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify([]),
+        diagnostics: ["MOCK_TRANSFORMATION_DRILL_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["TRANSFORMATION_DRILL_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "transformation_drill_linguistic_review"
+    });
+  }
+
   async function generateTextbookExerciseAnalysis(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
@@ -212,6 +231,7 @@ function createProviderAdapter(env) {
     generatePass1,
     generateRubyAnnotations,
     generateTextbookExerciseAnalysis,
+    reviewTransformationDrill,
     stripMarkdownFence,
     mode
   };

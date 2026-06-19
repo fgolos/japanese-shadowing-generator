@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
+const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
 
 function buildImage(dataUrl, mimeType) {
   return {
@@ -164,6 +165,9 @@ test("textbook drill real mode transcript-only generation succeeds with mock ana
               }
             ]
           })
+        }),
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
         })
       }
     }
@@ -254,6 +258,9 @@ test("textbook drill real mode instruction-only uses learner instruction as topi
               }
             ]
           })
+        }),
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
         })
       }
     }
@@ -472,6 +479,9 @@ test("textbook drill real mode tracks generation stages", async () => {
               }
             ]
           })
+        }),
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
         })
       }
     }

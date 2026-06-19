@@ -74,7 +74,8 @@ Example response format (strict JSON only, no prose):
 Return ONLY valid JSON. Do not include markdown fences or prose.`;
 }
 
-function validateReviewResponse(response, expectedItemCount) {
+function validateReviewResponse(response, expectedItems) {
+  // expectedItems is an array of generated items with their expected IDs
   if (!Array.isArray(response)) {
     return {
       valid: false,
@@ -82,14 +83,21 @@ function validateReviewResponse(response, expectedItemCount) {
     };
   }
 
-  if (response.length !== expectedItemCount) {
+  const expectedIds = Array.isArray(expectedItems)
+    ? expectedItems.map((item) => String(item.id || "").trim()).filter((id) => id)
+    : expectedItems && typeof expectedItems === "object" && expectedItems.length
+    ? Array.from({ length: expectedItems.length }, (_, i) => `item-${i + 1}`)
+    : [];
+
+  if (response.length !== expectedIds.length) {
     return {
       valid: false,
-      reason: `expected ${expectedItemCount} review items, got ${response.length}`
+      reason: `expected ${expectedIds.length} review items, got ${response.length}`
     };
   }
 
   const seenIds = new Set();
+  const reviewById = new Map();
   const reviews = [];
 
   for (let idx = 0; idx < response.length; idx += 1) {
@@ -116,6 +124,15 @@ function validateReviewResponse(response, expectedItemCount) {
         reason: `duplicate review id: ${itemId}`
       };
     }
+
+    // Check if ID is in expected set
+    if (!expectedIds.includes(itemId)) {
+      return {
+        valid: false,
+        reason: `unexpected review id: ${itemId} (not in generated items)`
+      };
+    }
+
     seenIds.add(itemId);
 
     const isValid = item.valid === true || item.valid === false ? item.valid : null;
@@ -152,16 +169,65 @@ function validateReviewResponse(response, expectedItemCount) {
       }
     }
 
+    // Validate consistency: if valid is true, all checks must be true
+    const allChecksTrue = requiredChecks.every((c) => checks[c] === true);
+    const anyCheckFalse = requiredChecks.some((c) => checks[c] === false);
+
+    if (isValid && anyCheckFalse) {
+      return {
+        valid: false,
+        reason: `review[${idx}] (${itemId}) valid is true but some checks are false (inconsistent)`
+      };
+    }
+
+    if (!isValid && allChecksTrue) {
+      return {
+        valid: false,
+        reason: `review[${idx}] (${itemId}) valid is false but all checks are true (inconsistent)`
+      };
+    }
+
+    // If valid is false, reason must be non-empty
+    if (!isValid) {
+      const reason = item.reason === null || item.reason === undefined || typeof item.reason === "string"
+        ? item.reason
+        : null;
+      if (!reason || String(reason || "").trim() === "") {
+        return {
+          valid: false,
+          reason: `review[${idx}] (${itemId}) valid is false but reason is empty`
+        };
+      }
+    }
+
     const reason = item.reason === null || item.reason === undefined || typeof item.reason === "string"
       ? (item.reason || null)
       : null;
 
-    reviews.push({
+    reviewById.set(itemId, {
       id: itemId,
       valid: isValid,
       checks,
       reason
     });
+  }
+
+  // Check for missing IDs
+  for (const expectedId of expectedIds) {
+    if (!seenIds.has(expectedId)) {
+      return {
+        valid: false,
+        reason: `missing review for expected item id: ${expectedId}`
+      };
+    }
+  }
+
+  // Normalize reviews into generated-item order
+  for (const expectedId of expectedIds) {
+    const review = reviewById.get(expectedId);
+    if (review) {
+      reviews.push(review);
+    }
   }
 
   return {
@@ -188,55 +254,64 @@ function buildMockReviewAllValid(items) {
     : [];
 }
 
-function buildMockReviewWithBasicValidation(items, objective) {
-  if (!Array.isArray(items)) {
+function buildMockReviewInconsistentValidChecks(items) {
+  // Fixture for testing consistency validation
+  // First item: valid=true but some checks false (invalid, should fail)
+  // Second item: valid=false but all checks true (invalid, should fail)
+  if (!Array.isArray(items) || items.length < 2) {
     return [];
   }
 
-  return items.map((item) => {
-    const mustPreserve = Array.isArray(objective && objective.mustPreserve)
-      ? objective.mustPreserve.map((v) => String(v).trim().toLowerCase())
-      : [];
-
-    let tensePreserved = true;
-
-    if (mustPreserve.includes("tense")) {
-      // Detect source tense: check for clear past or nonpast markers
-      const source = item.sourcePromptJa;
-      const sourceClearPast = /ました|ませんでした|でした|だった|ありませんでした|ん?でした|なかった/.test(source);
-      const sourceClearNonpast = /ます|ません|です|ありません|じゃない|ない/.test(source) && !sourceClearPast;
-
-      // Detect answer tense: check for clear past or nonpast markers
-      // Include んだ and いだ as past markers
-      const answer = item.answerJa;
-      const answerClearPast = /た$|だった|かった|なかった|んだ|いだ/.test(answer);
-      const answerClearNonpast = !/た$|だった|かった|なかった|んだ|いだ/.test(answer) && /[ぁ-ん]/.test(answer);
-
-      // REJECT only if we have clear, confident mismatches
-      // Case 1: Source is clearly past, answer is clearly nonpast (no past marker)
-      if (sourceClearPast && answerClearNonpast && !/た|だった|かった|なかった|んだ|いだ/.test(answer)) {
-        tensePreserved = false;
-      }
-      // Case 2: Source is clearly nonpast, answer is clearly past
-      if (sourceClearNonpast && answerClearPast) {
-        tensePreserved = false;
-      }
+  const result = [];
+  items.forEach((item, idx) => {
+    if (idx === 0) {
+      // valid=true but some checks false
+      result.push({
+        id: item.id,
+        valid: true,
+        checks: {
+          sourceFormCorrect: true,
+          targetFormCorrect: false,
+          tensePreserved: true,
+          polarityPreserved: true,
+          meaningPreserved: true,
+          naturalJapanese: true
+        },
+        reason: null
+      });
+    } else if (idx === 1) {
+      // valid=false but all checks true
+      result.push({
+        id: item.id,
+        valid: false,
+        checks: {
+          sourceFormCorrect: true,
+          targetFormCorrect: true,
+          tensePreserved: true,
+          polarityPreserved: true,
+          meaningPreserved: true,
+          naturalJapanese: true
+        },
+        reason: null
+      });
+    } else {
+      // Other items are valid
+      result.push({
+        id: item.id,
+        valid: true,
+        checks: {
+          sourceFormCorrect: true,
+          targetFormCorrect: true,
+          tensePreserved: true,
+          polarityPreserved: true,
+          meaningPreserved: true,
+          naturalJapanese: true
+        },
+        reason: null
+      });
     }
-
-    return {
-      id: item.id,
-      valid: tensePreserved,
-      checks: {
-        sourceFormCorrect: true,
-        targetFormCorrect: true,
-        tensePreserved,
-        polarityPreserved: true,
-        meaningPreserved: true,
-        naturalJapanese: true
-      },
-      reason: tensePreserved ? null : "tense mismatch"
-    };
   });
+  return result;
 }
 
 function buildMockReviewOneInvalid(items) {
@@ -319,7 +394,7 @@ module.exports = {
   buildLinguisticReviewPrompt,
   validateReviewResponse,
   buildMockReviewAllValid,
-  buildMockReviewWithBasicValidation,
+  buildMockReviewInconsistentValidChecks,
   buildMockReviewOneInvalid,
   buildMockReviewMalformed,
   buildMockReviewMissingId,

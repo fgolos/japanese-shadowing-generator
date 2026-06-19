@@ -236,6 +236,8 @@ test("transformation drill real mode rejects incorrect i-adjective negative fami
 });
 
 test("transformation drill accepts regression transformation families", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
     {
@@ -253,6 +255,9 @@ test("transformation drill accepts regression transformation families", async ()
               { id: "item-8", englishMeaning: "I did not go.", sourcePromptJa: "行きませんでした。", answerJa: "行かなかった。" }
             ]
           })
+        }),
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
         })
       }
     }
@@ -269,10 +274,71 @@ test("transformation drill accepts regression transformation families", async ()
 });
 
 function buildValidatingReviewAdapter(objective) {
-  const { buildMockReviewWithBasicValidation } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  // Test-only adapter that simulates a reviewer with tense mismatch detection for testing purposes
+  // This is NOT the runtime heuristic; it's an explicit test fixture
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   return {
     reviewTransformationDrill: async (input) => {
-      const reviews = buildMockReviewWithBasicValidation(input.items, objective || {});
+      const items = input.items || [];
+      const mustPreserve = Array.isArray(objective && objective.mustPreserve)
+        ? objective.mustPreserve.map((v) => String(v).trim().toLowerCase())
+        : [];
+
+      // Test-only: simulate tense preservation check (not used in runtime mock mode)
+      const reviews = items.map((item) => {
+        let checkTense = true;
+
+        if (mustPreserve.includes("tense")) {
+          // Test fixture: detect mismatch between source and answer tense
+          const source = item.sourcePromptJa;
+          const answer = item.answerJa;
+          
+          // Helper: determine if a Japanese sentence is in past tense
+          const isPastTense = (text) => {
+            // Past polite: ました, ませんでした, ませんでした
+            if (/ました|ませんでした/.test(text)) return true;
+            // Past plain: た, だった, かった, なかった, んだ endings
+            if (/た$|だった|かった|なかった|んだ|いだ/.test(text)) return true;
+            // Past negative polite: なかったです
+            if (/なかったです/.test(text)) return true;
+            return false;
+          };
+          
+          // Helper: determine if a Japanese sentence is in present tense
+          const isPresentTense = (text) => {
+            // Present polite: ます, ません, です endings (but not ました/ませんでした)
+            if (/ます$|ません$|です$/.test(text) && !/ました|ませんでした|なかったです/.test(text)) return true;
+            // Present plain without past marker
+            if (!/ました|ませんでした|た$|だった|かった|なかった|んだ|いだ|ます$|ません$|です$|ました|ませんでした|なかったです/.test(text)) return true;
+            return false;
+          };
+          
+          const sourcePast = isPastTense(source);
+          const answerPast = isPastTense(answer);
+          
+          // Tense mismatch: source and answer have different tenses
+          if (sourcePast !== answerPast) {
+            checkTense = false;
+          }
+        }
+
+
+        return {
+          id: item.id,
+          valid: checkTense,
+          checks: {
+            sourceFormCorrect: true,
+            targetFormCorrect: true,
+            tensePreserved: checkTense,
+            polarityPreserved: true,
+            meaningPreserved: true,
+            naturalJapanese: true
+          },
+          reason: checkTense ? null : "tense mismatch (test fixture)"
+        };
+      });
+
       return {
         rawOutput: JSON.stringify(reviews)
       };
@@ -310,6 +376,8 @@ test("transformation drill rejects tense mismatch when preserve includes tense",
 });
 
 test("transformation drill accepts verb da-endings and polite i-adjective negative forms", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
     {
@@ -318,6 +386,9 @@ test("transformation drill accepts verb da-endings and polite i-adjective negati
           rawOutput: JSON.stringify({
             items: buildEdgeCaseAcceptedItems()
           })
+        }),
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
         })
       }
     }
@@ -333,7 +404,6 @@ test("transformation drill accepts verb da-endings and polite i-adjective negati
 });
 
 test("transformation drill rejects 読みました -> 読む tense mismatch", async () => {
-  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const analysis = buildAnalysis(
     buildMismatchItems({
       id: "item-1",
@@ -342,6 +412,20 @@ test("transformation drill rejects 読みました -> 読む tense mismatch", as
       answerJa: "本を読む。"
     })
   );
+  
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        ...buildValidatingReviewAdapter(analysis.objective),
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: analysis.items
+          })
+        })
+      }
+    }
+  );
 
   const result = await generator.generate({ analysis, topic: "Textbook exercise", targetDurationSec: 180 });
   assert.equal(result.ok, false);
@@ -349,7 +433,6 @@ test("transformation drill rejects 読みました -> 読む tense mismatch", as
 });
 
 test("transformation drill rejects 読みます -> 読んだ tense mismatch", async () => {
-  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const analysis = buildAnalysis(
     buildMismatchItems({
       id: "item-1",
@@ -358,6 +441,20 @@ test("transformation drill rejects 読みます -> 読んだ tense mismatch", as
       answerJa: "本を読んだ。"
     })
   );
+  
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        ...buildValidatingReviewAdapter(analysis.objective),
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: analysis.items
+          })
+        })
+      }
+    }
+  );
 
   const result = await generator.generate({ analysis, topic: "Textbook exercise", targetDurationSec: 180 });
   assert.equal(result.ok, false);
@@ -365,7 +462,6 @@ test("transformation drill rejects 読みます -> 読んだ tense mismatch", as
 });
 
 test("transformation drill rejects 近くないです -> 近くなかった tense mismatch", async () => {
-  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const analysis = buildAnalysis(
     buildMismatchItems({
       id: "item-1",
@@ -374,6 +470,20 @@ test("transformation drill rejects 近くないです -> 近くなかった tens
       answerJa: "近くなかった。"
     })
   );
+  
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        ...buildValidatingReviewAdapter(analysis.objective),
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: analysis.items
+          })
+        })
+      }
+    }
+  );
 
   const result = await generator.generate({ analysis, topic: "Textbook exercise", targetDurationSec: 180 });
   assert.equal(result.ok, false);
@@ -381,7 +491,6 @@ test("transformation drill rejects 近くないです -> 近くなかった tens
 });
 
 test("transformation drill rejects 近くなかったです -> 近くない tense mismatch", async () => {
-  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const analysis = buildAnalysis(
     buildMismatchItems({
       id: "item-1",
@@ -390,6 +499,20 @@ test("transformation drill rejects 近くなかったです -> 近くない tens
       answerJa: "近くない。"
     })
   );
+  
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        ...buildValidatingReviewAdapter(analysis.objective),
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({
+            items: analysis.items
+          })
+        })
+      }
+    }
+  );
 
   const result = await generator.generate({ analysis, topic: "Textbook exercise", targetDurationSec: 180 });
   assert.equal(result.ok, false);
@@ -397,6 +520,8 @@ test("transformation drill rejects 近くなかったです -> 近くない tens
 });
 
 test("transformation drill retries and succeeds after initial invalid provider output", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   let callCount = 0;
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
@@ -408,7 +533,10 @@ test("transformation drill retries and succeeds after initial invalid provider o
             return { rawOutput: JSON.stringify({ items: [{ id: "bad-1", englishMeaning: "x", sourcePromptJa: "近くじゃありませんでした。", answerJa: "近くじゃなかった。" }] }) };
           }
           return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
-        }
+        },
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
       }
     }
   );
@@ -449,6 +577,8 @@ test("transformation drill fails after three invalid provider attempts", async (
 });
 
 test("transformation drill retries when first output is malformed JSON then succeeds", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   let callCount = 0;
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
@@ -460,7 +590,10 @@ test("transformation drill retries when first output is malformed JSON then succ
             return { rawOutput: '{"items":[{"id":"x"' };
           }
           return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
-        }
+        },
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
       }
     }
   );
@@ -471,6 +604,8 @@ test("transformation drill retries when first output is malformed JSON then succ
 });
 
 test("transformation drill retries when first output is non-JSON prose then succeeds", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   let callCount = 0;
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
@@ -482,7 +617,10 @@ test("transformation drill retries when first output is non-JSON prose then succ
             return { rawOutput: "Here is your answer in prose format, no JSON provided." };
           }
           return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
-        }
+        },
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
       }
     }
   );
@@ -514,6 +652,8 @@ test("transformation drill fails after three malformed outputs", async () => {
 });
 
 test("transformation drill retries when first attempt has insufficient unique items", async () => {
+  const { buildMockReviewAllValid } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  
   let callCount = 0;
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
@@ -532,7 +672,10 @@ test("transformation drill retries when first attempt has insufficient unique it
             };
           }
           return { rawOutput: JSON.stringify({ items: buildValidProviderItems() }) };
-        }
+        },
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
       }
     }
   );

@@ -261,3 +261,99 @@ test("textbook analyzer parses JSON when provider wraps it in prose", async () =
   assert.equal(result.ok, true);
   assert.equal(result.analysis.schemaVersion, "textbook_exercise_analysis_v1");
 });
+
+test("textbook analyzer retries after schema-invalid response then succeeds", async () => {
+  let callCount = 0;
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return {
+              rawOutput: JSON.stringify({
+                schemaVersion: "textbook_exercise_analysis_v1",
+                exerciseKind: "form_transformation",
+                confidence: 0.9,
+                objective: {
+                  description: "convert polite to plain",
+                  fromForm: "polite",
+                  toForm: "plain",
+                  mustPreserve: ["tense", "polarity"]
+                },
+                items: [],
+                ambiguities: [],
+                diagnostics: []
+              })
+            };
+          }
+
+          return {
+            rawOutput: JSON.stringify({
+              schemaVersion: "textbook_exercise_analysis_v1",
+              exerciseKind: "form_transformation",
+              confidence: 0.9,
+              objective: {
+                description: "convert polite to plain",
+                fromForm: "polite",
+                toForm: "plain",
+                mustPreserve: ["tense", "polarity"]
+              },
+              items: [
+                {
+                  id: "item-1",
+                  englishMeaning: "I eat.",
+                  sourcePromptJa: "食べます。",
+                  answerJa: "食べる。"
+                }
+              ],
+              ambiguities: [],
+              diagnostics: []
+            })
+          };
+        }
+      }
+    }
+  );
+
+  const result = await analyzer.analyze(buildImage("data:image/png;base64,AAAA", "image/png"));
+  assert.equal(result.ok, true);
+  assert.equal(callCount, 2);
+});
+
+test("textbook analyzer fails after max retries on schema-invalid response", async () => {
+  let callCount = 0;
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async () => {
+          callCount += 1;
+          return {
+            rawOutput: JSON.stringify({
+              schemaVersion: "textbook_exercise_analysis_v1",
+              exerciseKind: "form_transformation",
+              confidence: 0.9,
+              objective: {
+                description: "convert polite to plain",
+                fromForm: "polite",
+                toForm: "plain",
+                mustPreserve: ["tense", "polarity"]
+              },
+              items: [],
+              ambiguities: [],
+              diagnostics: []
+            })
+          };
+        }
+      }
+    }
+  );
+
+  const result = await analyzer.analyze(buildImage("data:image/png;base64,AAAA", "image/png"));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_ANALYSIS_INVALID_JSON");
+  assert.equal(callCount, 3);
+  assert.ok(result.diagnostics.some((d) => String(d).includes("/items must NOT have fewer than 1 items")));
+});
