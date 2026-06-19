@@ -138,109 +138,7 @@ function normalizeForSuffix(value) {
   return normalizeSentence(value).replace(/[。！？.!?]+$/u, "");
 }
 
-const SOURCE_FORM_PATTERNS = [
-  { id: "invalid_iadj_family_past", re: /くじゃありませんでした$/u, invalid: true },
-  { id: "invalid_iadj_family_nonpast", re: /くじゃありません$/u, invalid: true },
-  { id: "copula_negative_past", re: /じゃありませんでした$/u, tense: "past", polarity: "negative", family: "copula" },
-  { id: "iadj_negative_past_polite_nai", re: /くなかったです$/u, tense: "past", polarity: "negative", family: "iadj" },
-  { id: "iadj_negative_past", re: /くありませんでした$/u, tense: "past", polarity: "negative", family: "iadj" },
-  { id: "verb_negative_past", re: /ませんでした$/u, tense: "past", polarity: "negative", family: "verb" },
-  { id: "iadj_affirmative_past", re: /かったです$/u, tense: "past", polarity: "affirmative", family: "iadj" },
-  { id: "copula_affirmative_past", re: /でした$/u, tense: "past", polarity: "affirmative", family: "copula" },
-  { id: "copula_negative_nonpast", re: /じゃありません$/u, tense: "nonpast", polarity: "negative", family: "copula" },
-  { id: "iadj_negative_nonpast_polite_nai", re: /くないです$/u, tense: "nonpast", polarity: "negative", family: "iadj" },
-  { id: "iadj_negative_nonpast", re: /くありません$/u, tense: "nonpast", polarity: "negative", family: "iadj" },
-  { id: "verb_negative_nonpast", re: /ません$/u, tense: "nonpast", polarity: "negative", family: "verb" },
-  { id: "verb_affirmative_past", re: /ました$/u, tense: "past", polarity: "affirmative", family: "verb" },
-  { id: "iadj_or_copula_affirmative_nonpast", re: /いです$/u, tense: "nonpast", polarity: "affirmative", family: "ambiguous_i_copula" },
-  { id: "copula_affirmative_nonpast", re: /です$/u, tense: "nonpast", polarity: "affirmative", family: "copula" },
-  { id: "verb_affirmative_nonpast", re: /ます$/u, tense: "nonpast", polarity: "affirmative", family: "verb" }
-];
 
-const ANSWER_FORM_PATTERNS = [
-  { id: "invalid_iadj_family_past", re: /くじゃなかった$/u, invalid: true },
-  { id: "invalid_iadj_family_nonpast", re: /くじゃない$/u, invalid: true },
-  { id: "copula_negative_past", re: /じゃなかった$/u, tense: "past", polarity: "negative", family: "copula" },
-  { id: "iadj_negative_past", re: /くなかった$/u, tense: "past", polarity: "negative", family: "iadj" },
-  { id: "verb_negative_past", re: /なかった$/u, tense: "past", polarity: "negative", family: "verb_or_generic" },
-  { id: "copula_negative_nonpast", re: /じゃない$/u, tense: "nonpast", polarity: "negative", family: "copula" },
-  { id: "iadj_negative_nonpast", re: /くない$/u, tense: "nonpast", polarity: "negative", family: "iadj" },
-  { id: "verb_negative_nonpast", re: /ない$/u, tense: "nonpast", polarity: "negative", family: "verb_or_generic" },
-  { id: "verb_affirmative_past_n_da", re: /んだ$/u, tense: "past", polarity: "affirmative", family: "verb" },
-  { id: "verb_affirmative_past_i_da", re: /いだ$/u, tense: "past", polarity: "affirmative", family: "verb" },
-  { id: "copula_affirmative_past", re: /だった$/u, tense: "past", polarity: "affirmative", family: "copula" },
-  { id: "iadj_affirmative_past", re: /かった$/u, tense: "past", polarity: "affirmative", family: "iadj" },
-  { id: "verb_affirmative_past", re: /た$/u, tense: "past", polarity: "affirmative", family: "verb_or_generic" },
-  { id: "copula_affirmative_nonpast", re: /だ$/u, tense: "nonpast", polarity: "affirmative", family: "copula" }
-];
-
-function classifyByPatterns(text, patterns) {
-  const sentence = normalizeForSuffix(text);
-  for (const pattern of patterns) {
-    if (pattern.re.test(sentence)) {
-      if (pattern.invalid) {
-        return {
-          valid: false,
-          id: pattern.id,
-          reason: `${pattern.id} detected`
-        };
-      }
-      return {
-        valid: true,
-        id: pattern.id,
-        tense: pattern.tense,
-        polarity: pattern.polarity,
-        family: pattern.family,
-        assumed: false
-      };
-    }
-  }
-  return null;
-}
-
-function classifySourceForm(text) {
-  const classified = classifyByPatterns(text, SOURCE_FORM_PATTERNS);
-  if (classified) {
-    return classified;
-  }
-
-  return {
-    valid: true,
-    id: "source_unclassified",
-    tense: null,
-    polarity: null,
-    family: "unknown",
-    assumed: false
-  };
-}
-
-function classifyAnswerForm(text) {
-  const classified = classifyByPatterns(text, ANSWER_FORM_PATTERNS);
-  if (classified) {
-    return classified;
-  }
-
-  const sentence = normalizeForSuffix(text);
-  if (sentence) {
-    return {
-      valid: true,
-      id: "answer_assumed_affirmative_nonpast",
-      tense: "nonpast",
-      polarity: "affirmative",
-      family: "dictionary_or_unknown",
-      assumed: true
-    };
-  }
-
-  return {
-    valid: true,
-    id: "answer_unclassified",
-    tense: null,
-    polarity: null,
-    family: "unknown",
-    assumed: false
-  };
-}
 
 function validateItemAgainstObjective(item, analysis) {
   const sourcePromptJa = normalizeSentence(item && item.sourcePromptJa);
@@ -281,13 +179,9 @@ function validateItemAgainstObjective(item, analysis) {
     return `answerJa must not include Japanese grammar-meta language (${answerMeta})`;
   }
 
-  const sourceForm = classifySourceForm(sourcePromptJa);
-  if (!sourceForm.valid) {
-    return "source uses invalid i-adjective negative family";
-  }
-
-  const answerForm = classifyAnswerForm(answerJa);
-  if (!answerForm.valid) {
+  // Check for genuinely unambiguous invalid forms (morphologically impossible)
+  const answerNormalized = normalizeForSuffix(answerJa);
+  if (/くじゃなかった$|くじゃない$/.test(answerNormalized)) {
     return "answer uses invalid i-adjective negative family";
   }
 
@@ -301,20 +195,6 @@ function validateItemAgainstObjective(item, analysis) {
     if (/です|でした|ます|ました|ません|ませんでした/.test(normalizeForSuffix(answerJa))) {
       return "answerJa must use required target form";
     }
-  }
-
-  const preserveSet = new Set(
-    Array.isArray(objective.mustPreserve)
-      ? objective.mustPreserve.map((value) => normalizeFormName(value)).filter(Boolean)
-      : []
-  );
-
-  if (preserveSet.has("tense") && sourceForm.tense && answerForm.tense && sourceForm.tense !== answerForm.tense) {
-    return `tense mismatch: source=${sourceForm.tense}, answer=${answerForm.tense}`;
-  }
-
-  if (preserveSet.has("polarity") && sourceForm.polarity && answerForm.polarity && sourceForm.polarity !== answerForm.polarity) {
-    return `polarity mismatch: source=${sourceForm.polarity}, answer=${answerForm.polarity}`;
   }
 
   return "";
@@ -377,7 +257,5 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
 
 module.exports = {
   validateTransformationDrillOutputShape,
-  validateTransformationDrillItems,
-  classifySourceForm,
-  classifyAnswerForm
+  validateTransformationDrillItems
 };

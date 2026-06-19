@@ -71,7 +71,29 @@ function buildEdgeCaseAcceptedItems() {
 }
 
 function buildMismatchItems(firstItem) {
-  return [firstItem, ...buildValidProviderItems().slice(1)];
+  const pool = [
+    ...buildValidProviderItems(),
+    ...buildEdgeCaseAcceptedItems()
+  ];
+
+  const seenAnswer = new Set([firstItem.answerJa]);
+  const seenPair = new Set([`${firstItem.sourcePromptJa}::${firstItem.answerJa}`]);
+  const selected = [firstItem];
+
+  for (const item of pool) {
+    if (selected.length >= 8) {
+      break;
+    }
+    const pairKey = `${item.sourcePromptJa}::${item.answerJa}`;
+    if (seenAnswer.has(item.answerJa) || seenPair.has(pairKey)) {
+      continue;
+    }
+    seenAnswer.add(item.answerJa);
+    seenPair.add(pairKey);
+    selected.push({ ...item, id: `item-${selected.length + 1}` });
+  }
+
+  return selected;
 }
 
 test("transformation drill builder emits canonical section order", () => {
@@ -246,11 +268,25 @@ test("transformation drill accepts regression transformation families", async ()
   assert.equal(result.episode.sections[1].steps.length, 32);
 });
 
+function buildValidatingReviewAdapter(objective) {
+  const { buildMockReviewWithBasicValidation } = require("../../server/generation/transformationDrillLinguisticReviewer");
+  return {
+    reviewTransformationDrill: async (input) => {
+      const reviews = buildMockReviewWithBasicValidation(input.items, objective || {});
+      return {
+        rawOutput: JSON.stringify(reviews)
+      };
+    }
+  };
+}
+
 test("transformation drill rejects tense mismatch when preserve includes tense", async () => {
+  const analysis = buildAnalysis();
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
     {
       adapter: {
+        ...buildValidatingReviewAdapter(analysis.objective),
         generatePass1: async () => ({
           rawOutput: JSON.stringify({
             items: [
@@ -264,7 +300,7 @@ test("transformation drill rejects tense mismatch when preserve includes tense",
   );
 
   const result = await generator.generate({
-    analysis: buildAnalysis(),
+    analysis,
     topic: "Textbook exercise",
     targetDurationSec: 180
   });

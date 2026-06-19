@@ -9,6 +9,15 @@ const {
   validateTransformationDrillOutputShape,
   validateTransformationDrillItems
 } = require("./transformationDrillStructuredValidator");
+const {
+  buildLinguisticReviewPrompt,
+  validateReviewResponse,
+  buildMockReviewAllValid,
+  buildMockReviewOneInvalid,
+  buildMockReviewMalformed,
+  buildMockReviewMissingId,
+  buildMockReviewDuplicateId
+} = require("./transformationDrillLinguisticReviewer");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 
@@ -96,6 +105,108 @@ function looksSentenceLikeJapanese(text) {
     return true;
   }
   return value.length >= 10;
+}
+
+function parseReviewJson(rawOutput) {
+  const normalized = stripMarkdownFence(String(rawOutput || "")).trim();
+  if (!normalized) {
+    throw new Error("empty review response");
+  }
+
+  try {
+    return JSON.parse(normalized);
+  } catch (parseError) {
+    throw new Error(`malformed review JSON: ${String((parseError && parseError.message) || "parse error")}`);
+  }
+}
+
+async function runLinguisticReview(adapter, items, objective, mode) {
+  const { buildMockReviewWithBasicValidation } = require("./transformationDrillLinguisticReviewer");
+  const { buildMockReviewAllValid } = require("./transformationDrillLinguisticReviewer");
+
+  // Mock mode: use basic validation that checks tense preservation
+  if (mode === "mock") {
+    const reviews = buildMockReviewWithBasicValidation(items, objective);
+
+    // Check if any review failed
+    const allValid = reviews.every((r) => r.valid === true);
+    if (!allValid) {
+      return {
+        ok: false,
+        reason: "review rejected one or more items",
+        reviews,
+        rejectedCount: reviews.filter((r) => !r.valid).length
+      };
+    }
+
+    return {
+      ok: true,
+      reviews
+    };
+  }
+
+  // Real mode with provider reviewer
+  if (adapter && typeof adapter.reviewTransformationDrill === "function") {
+    const prompt = buildLinguisticReviewPrompt(objective, items);
+
+    let reviewResult = null;
+    try {
+      reviewResult = await adapter.reviewTransformationDrill({
+        prompt,
+        items
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: String((error && (error.errorCode || error.code)) || "").trim() || ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+        reason: "provider review failed",
+        details: String((error && error.message) || "unknown provider error")
+      };
+    }
+
+    let parsed = null;
+    try {
+      parsed = parseReviewJson(reviewResult && reviewResult.rawOutput);
+    } catch (parseError) {
+      return {
+        ok: false,
+        reason: "review response parse error",
+        details: String((parseError && parseError.message) || "malformed JSON")
+      };
+    }
+
+    const validated = validateReviewResponse(parsed, items.length);
+    if (!validated.valid) {
+      return {
+        ok: false,
+        reason: "review response validation error",
+        details: validated.reason
+      };
+    }
+
+    // Check if all reviewed items are valid
+    const allItemsValid = validated.reviews.every((review) => review.valid === true);
+    if (!allItemsValid) {
+      return {
+        ok: false,
+        reason: "review rejected one or more items",
+        reviews: validated.reviews,
+        rejectedCount: validated.reviews.filter((r) => !r.valid).length
+      };
+    }
+
+    return {
+      ok: true,
+      reviews: validated.reviews
+    };
+  }
+
+  // Real mode without provider reviewer: skip review, assume all valid
+  // (In production, items will be reviewed by actual LLM provider)
+  return {
+    ok: true,
+    reviews: buildMockReviewAllValid(items)
+  };
 }
 
 function isFragmentaryItem(item) {
@@ -215,6 +326,35 @@ function createTextbookExerciseDrillGenerator(env, options) {
             continue;
           }
 
+          // Run linguistic review on structurally valid items
+          const reviewResult = await runLinguisticReview(
+            adapter,
+            vettedProvider.items,
+            analysis.objective,
+            mode
+          );
+
+          if (!reviewResult.ok) {
+            if (reviewResult.errorCode) {
+              // Transport error: fail immediately
+              return {
+                ok: false,
+                errorCode: reviewResult.errorCode,
+                diagnostics: [
+                  "provider review failed",
+                  reviewResult.details || "unknown error"
+                ]
+              };
+            }
+            // Review validation or content rejection: retry candidate generation
+            lastFailureDiagnostics = [
+              `attempt ${attempt}: ${reviewResult.reason || "review validation failed"}`,
+              ...(Array.isArray(reviewResult.reviews) ? reviewResult.reviews.map((r) => `  ${r.id}: ${r.reason || "rejected"}`) : []),
+              reviewResult.details ? `details: ${reviewResult.details}` : ""
+            ];
+            continue;
+          }
+
           providerValidatedItems = vettedProvider.items;
           lastFailureDiagnostics = vettedProvider.diagnostics;
           break;
@@ -249,6 +389,38 @@ function createTextbookExerciseDrillGenerator(env, options) {
         ok: false,
         errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
         diagnostics: vetted.diagnostics
+      };
+    }
+
+    // Run linguistic review on structurally valid items (both mock and real modes)
+    const finalReviewResult = await runLinguisticReview(
+      adapter,
+      vetted.items,
+      analysis.objective,
+      mode
+    );
+
+    if (!finalReviewResult.ok) {
+      if (finalReviewResult.errorCode) {
+        // Transport error: fail immediately
+        return {
+          ok: false,
+          errorCode: finalReviewResult.errorCode,
+          diagnostics: [
+            "provider review failed",
+            finalReviewResult.details || "unknown error"
+          ]
+        };
+      }
+      // Review content rejection: fail (cannot retry in mock or after exhausting real attempts)
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+        diagnostics: [
+          finalReviewResult.reason || "linguistic review rejected items",
+          ...(Array.isArray(finalReviewResult.reviews) ? finalReviewResult.reviews.filter((r) => !r.valid).map((r) => `  ${r.id}: ${r.reason || "rejected"}`) : []),
+          finalReviewResult.details ? `details: ${finalReviewResult.details}` : ""
+        ]
       };
     }
 

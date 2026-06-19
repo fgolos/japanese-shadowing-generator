@@ -108,6 +108,84 @@ function createProviderAdapter(env) {
               englishMeaning: "Tomorrow I will study Japanese.",
               sourcePromptJa: "明日は日本語を勉強します。",
               answerJa: "明日は日本語を勉強する。"
+            },
+            {
+              id: "item-4",
+              englishMeaning: "I eat sushi with my family.",
+              sourcePromptJa: "家族と寿司を食べます。",
+              answerJa: "家族と寿司を食べる。"
+            },
+            {
+              id: "item-5",
+              englishMeaning: "I did not go to the station yesterday.",
+              sourcePromptJa: "昨日は駅に行きませんでした。",
+              answerJa: "昨日は駅に行かなかった。"
+            },
+            {
+              id: "item-6",
+              englishMeaning: "My friend reads this book.",
+              sourcePromptJa: "友達はこの本を読みます。",
+              answerJa: "友達はこの本を読む。"
+            },
+            {
+              id: "item-7",
+              englishMeaning: "This room is quiet.",
+              sourcePromptJa: "この部屋は静かです。",
+              answerJa: "この部屋は静かだ。"
+            },
+            {
+              id: "item-8",
+              englishMeaning: "The teacher was kind.",
+              sourcePromptJa: "先生は親切でした。",
+              answerJa: "先生は親切だった。"
+            },
+            {
+              id: "item-9",
+              englishMeaning: "This problem is not difficult.",
+              sourcePromptJa: "この問題は難しくありません。",
+              answerJa: "この問題は難しくない。"
+            },
+            {
+              id: "item-10",
+              englishMeaning: "The weather was not good.",
+              sourcePromptJa: "天気はよくありませんでした。",
+              answerJa: "天気はよくなかった。"
+            },
+            {
+              id: "item-11",
+              englishMeaning: "I run in the park every morning.",
+              sourcePromptJa: "毎朝公園で走ります。",
+              answerJa: "毎朝公園で走る。"
+            },
+            {
+              id: "item-12",
+              englishMeaning: "I did not call my mother last night.",
+              sourcePromptJa: "昨夜は母に電話しませんでした。",
+              answerJa: "昨夜は母に電話しなかった。"
+            },
+            {
+              id: "item-13",
+              englishMeaning: "My younger sister plays the piano.",
+              sourcePromptJa: "妹はピアノを弾きます。",
+              answerJa: "妹はピアノを弾く。"
+            },
+            {
+              id: "item-14",
+              englishMeaning: "That town is convenient.",
+              sourcePromptJa: "あの町は便利です。",
+              answerJa: "あの町は便利だ。"
+            },
+            {
+              id: "item-15",
+              englishMeaning: "The museum was crowded.",
+              sourcePromptJa: "博物館はにぎやかでした。",
+              answerJa: "博物館はにぎやかだった。"
+            },
+            {
+              id: "item-16",
+              englishMeaning: "This bag was not heavy.",
+              sourcePromptJa: "このかばんは重くありませんでした。",
+              answerJa: "このかばんは重くなかった。"
             }
           ],
           ambiguities: [],
