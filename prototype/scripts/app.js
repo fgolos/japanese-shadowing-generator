@@ -873,12 +873,14 @@
   const PROGRESS_STAGE_LABELS = {
     validate_input: "Input validated",
     generating_script: "Generating script",
-    script_generated: "Script generated",
     composing_episode: "Composing episode",
-    episode_composed: "Episode composed",
     generating_audio: "Generating audio",
-    audio_generated: "Audio generated",
     saving_artifacts: "Saving artifacts"
+  };
+  const PROGRESS_STAGE_CANONICAL = {
+    script_generated: "generating_script",
+    episode_composed: "composing_episode",
+    audio_generated: "generating_audio"
   };
   const PROGRESS_STAGE_SEQUENCE = Object.keys(PROGRESS_STAGE_LABELS);
 
@@ -3065,7 +3067,25 @@
       return REVIEW_PLACEHOLDER;
     }
 
-    return generationLog
+    const collapsedMilestones = generationLog.reduce(function (acc, entry) {
+      const stage = normalizeProgressStage(entry && entry.stage);
+      if (!stage) {
+        return acc;
+      }
+
+      const previous = acc.length > 0 ? acc[acc.length - 1] : null;
+      if (previous && previous.stage === stage) {
+        return acc;
+      }
+
+      acc.push({
+        stage,
+        elapsedMs: entry && entry.elapsedMs
+      });
+      return acc;
+    }, []);
+
+    return collapsedMilestones
       .map(function (entry) {
         const label = getProgressStageLabel(entry && entry.stage);
         const elapsed = formatProgressElapsedMs(entry && entry.elapsedMs);
@@ -3863,11 +3883,22 @@
   }
 
   function getProgressStageLabel(stage) {
-    const key = String(stage || "").trim();
+    const key = normalizeProgressStage(stage);
     if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
       return PROGRESS_STAGE_LABELS[key];
     }
     return key || "Processing";
+  }
+
+  function normalizeProgressStage(stage) {
+    const key = String(stage || "").trim();
+    if (!key) {
+      return "";
+    }
+    if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_CANONICAL, key)) {
+      return PROGRESS_STAGE_CANONICAL[key];
+    }
+    return key;
   }
 
   function formatProgressElapsedMs(elapsedMs) {
@@ -3985,7 +4016,7 @@
       return;
     }
 
-    const stage = String(entry.stage || "").trim();
+    const stage = normalizeProgressStage(entry.stage);
     if (!stage) {
       return;
     }
