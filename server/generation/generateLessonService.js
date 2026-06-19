@@ -162,7 +162,10 @@ function createGenerateLessonService(env, options) {
     }
 
     if (episodeMode === "podcast_drill_real") {
-      if (generationInput.canonicalEpisodeType === "textbook_exercise_drill") {
+      if (
+        generationInput.canonicalEpisodeType === "transformation_drill"
+        || generationInput.canonicalEpisodeType === "textbook_exercise_drill"
+      ) {
         const normalizedOptionalInstruction = normalizeOptionalText(generationInput.optionalInstruction);
         const resolvedTextbookTopic = requestedTopic || normalizedOptionalInstruction;
         await trackStage("analyzing_textbook_exercise");
@@ -951,11 +954,11 @@ function resolveCanonicalEpisodeType(input) {
     if (normalized === "progressive_grammar_drill") {
       return "progressive_grammar_drill";
     }
-    if (normalized === "textbook_exercise_drill") {
-      return "textbook_exercise_drill";
+    if (normalized === "textbook_exercise_drill" || normalized === "transformation_drill") {
+      return "transformation_drill";
     }
     if (normalized === "textbook_exercise_drill_real") {
-      return "textbook_exercise_drill";
+      return "transformation_drill";
     }
   }
   return "dialogue_practice";

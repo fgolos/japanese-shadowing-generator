@@ -41,7 +41,7 @@ test("legacy mapping: textbook_exercise_drill_real -> textbook_screenshot + tran
   assert.equal(result.ok, true);
   assert.equal(result.normalizedRequest.contentSource, CONTENT_SOURCES.TEXTBOOK_SCREENSHOT);
   assert.equal(result.normalizedRequest.practiceFormat, PRACTICE_FORMATS.TRANSFORMATION_DRILL);
-  assert.equal(result.normalizedRequest.canonicalEpisodeType, "textbook_exercise_drill");
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "transformation_drill");
 });
 
 test("supported new combination routes textbook screenshot transformation drill", () => {
@@ -52,7 +52,7 @@ test("supported new combination routes textbook screenshot transformation drill"
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.normalizedRequest.canonicalEpisodeType, "textbook_exercise_drill");
+  assert.equal(result.normalizedRequest.canonicalEpisodeType, "transformation_drill");
 });
 
 test("supported new combination routes manual grammar progressive sentence drill", () => {
@@ -170,5 +170,6 @@ test("textbook-like body detection supports canonical and legacy fields", () => 
   assert.equal(isTextbookRequestLike({ contentSource: "textbook_screenshot" }), true);
   assert.equal(isTextbookRequestLike({ generationFormat: "textbook_exercise_drill_real" }), true);
   assert.equal(isTextbookRequestLike({ canonicalEpisodeType: "textbook_exercise_drill" }), true);
+  assert.equal(isTextbookRequestLike({ canonicalEpisodeType: "transformation_drill" }), true);
   assert.equal(isTextbookRequestLike({ contentSource: "free_topic" }), false);
 });

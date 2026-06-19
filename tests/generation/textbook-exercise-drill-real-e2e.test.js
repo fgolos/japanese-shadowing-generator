@@ -33,6 +33,42 @@ function buildMockAnalysis() {
         englishMeaning: "She does not study here.",
         sourcePromptJa: "彼女はここで勉強しません。",
         answerJa: "彼女はここで勉強しない。"
+      },
+      {
+        id: "item-3",
+        englishMeaning: "He goes to school early.",
+        sourcePromptJa: "彼は早く学校へ行きます。",
+        answerJa: "彼は早く学校へ行く。"
+      },
+      {
+        id: "item-4",
+        englishMeaning: "I did not go yesterday.",
+        sourcePromptJa: "私は昨日行きませんでした。",
+        answerJa: "私は昨日行かなかった。"
+      },
+      {
+        id: "item-5",
+        englishMeaning: "The teacher is kind.",
+        sourcePromptJa: "先生は親切です。",
+        answerJa: "先生は親切だ。"
+      },
+      {
+        id: "item-6",
+        englishMeaning: "It was quiet.",
+        sourcePromptJa: "この部屋は静かでした。",
+        answerJa: "この部屋は静かだった。"
+      },
+      {
+        id: "item-7",
+        englishMeaning: "This station is near.",
+        sourcePromptJa: "この駅は近いです。",
+        answerJa: "この駅は近い。"
+      },
+      {
+        id: "item-8",
+        englishMeaning: "That shop was not close.",
+        sourcePromptJa: "あの店は近くありませんでした。",
+        answerJa: "あの店は近くなかった。"
       }
     ],
     ambiguities: [],
@@ -89,6 +125,42 @@ test("textbook drill real mode transcript-only generation succeeds with mock ana
                 englishMeaning: "She does not study here.",
                 sourcePromptJa: "彼女はここで勉強しません。",
                 answerJa: "彼女はここで勉強しない。"
+              },
+              {
+                id: "item-3",
+                englishMeaning: "He goes to school early.",
+                sourcePromptJa: "彼は早く学校へ行きます。",
+                answerJa: "彼は早く学校へ行く。"
+              },
+              {
+                id: "item-4",
+                englishMeaning: "I did not go yesterday.",
+                sourcePromptJa: "私は昨日行きませんでした。",
+                answerJa: "私は昨日行かなかった。"
+              },
+              {
+                id: "item-5",
+                englishMeaning: "The teacher is kind.",
+                sourcePromptJa: "先生は親切です。",
+                answerJa: "先生は親切だ。"
+              },
+              {
+                id: "item-6",
+                englishMeaning: "It was quiet.",
+                sourcePromptJa: "この部屋は静かでした。",
+                answerJa: "この部屋は静かだった。"
+              },
+              {
+                id: "item-7",
+                englishMeaning: "This station is near.",
+                sourcePromptJa: "この駅は近いです。",
+                answerJa: "この駅は近い。"
+              },
+              {
+                id: "item-8",
+                englishMeaning: "That shop was not close.",
+                sourcePromptJa: "あの店は近くありませんでした。",
+                answerJa: "あの店は近くなかった。"
               }
             ]
           })
@@ -100,17 +172,17 @@ test("textbook drill real mode transcript-only generation succeeds with mock ana
   const res = await service.generateLesson({
     topic: "textbook exercise",
     image: buildImage("data:image/png;base64,AAAA", "image/png"),
-    canonicalEpisodeType: "textbook_exercise_drill",
+    canonicalEpisodeType: "transformation_drill",
     optionalInstruction: "Focus on polite-to-plain conversion",
     settings: {
-      targetDurationSec: 300
+      targetDurationSec: 180
     }
   });
 
   assert.equal(res.status, "ok", `Generation should succeed, got: ${res.status}`);
   assert.equal(res.generationResult.kind, "episode_v1_podcast_drill_real");
   assert.ok(res.generationResult.episode, "Episode should be present");
-  assert.equal(res.generationResult.episode.episode_type, "textbook_exercise_drill");
+  assert.equal(res.generationResult.episode.episode_type, "transformation_drill");
   assert.ok(res.generationResult.playbackSteps, "Playback steps should be present");
   assert.ok(res.generationResult.playbackInstances, "Playback instances should be present");
   assert.ok(res.generationResult.synthesisPlan, "Synthesis plan should be present");
@@ -141,8 +213,44 @@ test("textbook drill real mode instruction-only uses learner instruction as topi
               {
                 id: "item-2",
                 englishMeaning: "Please wait in the waiting room.",
-                sourcePromptJa: "待合室でお待ちください。",
-                answerJa: "待合室で待ってください。"
+                sourcePromptJa: "待合室で待ちます。",
+                answerJa: "待合室で待つ。"
+              },
+              {
+                id: "item-3",
+                englishMeaning: "The doctor is in consultation now.",
+                sourcePromptJa: "医者は今診察中です。",
+                answerJa: "医者は今診察中だ。"
+              },
+              {
+                id: "item-4",
+                englishMeaning: "I did not bring my insurance card.",
+                sourcePromptJa: "保険証を持ってきませんでした。",
+                answerJa: "保険証を持ってこなかった。"
+              },
+              {
+                id: "item-5",
+                englishMeaning: "This medicine is effective.",
+                sourcePromptJa: "この薬は効果的です。",
+                answerJa: "この薬は効果的だ。"
+              },
+              {
+                id: "item-6",
+                englishMeaning: "The waiting room was quiet.",
+                sourcePromptJa: "待合室は静かでした。",
+                answerJa: "待合室は静かだった。"
+              },
+              {
+                id: "item-7",
+                englishMeaning: "The pharmacy is near.",
+                sourcePromptJa: "薬局は近いです。",
+                answerJa: "薬局は近い。"
+              },
+              {
+                id: "item-8",
+                englishMeaning: "The emergency entrance was not close.",
+                sourcePromptJa: "救急入口は近くありませんでした。",
+                answerJa: "救急入口は近くなかった。"
               }
             ]
           })
@@ -154,20 +262,19 @@ test("textbook drill real mode instruction-only uses learner instruction as topi
   const learnerInstruction = "let's practice common phrases used at a hospital";
   const res = await service.generateLesson({
     topic: "",
-    canonicalEpisodeType: "textbook_exercise_drill",
+    canonicalEpisodeType: "transformation_drill",
     optionalInstruction: learnerInstruction,
     settings: {
-      targetDurationSec: 300
+      targetDurationSec: 180
     }
   });
 
   assert.equal(res.status, "ok", `Generation should succeed, got: ${res.status}`);
-  assert.equal(res.generationResult.episode.title, "Hospital Common Phrases");
-  assert.equal(res.generationResult.episode.topic, "Hospital Common Phrases");
-  assert.equal(res.generationResult.episode.title.includes("Form Transformation: polite -> casual"), false);
-  const practiceSection = res.generationResult.episode.sections.find((section) => section.type === "practice");
+  assert.equal(res.generationResult.episode.title, "Transformation Drill: let's practice common phrases used at a hospital");
+  assert.equal(res.generationResult.episode.topic, "Transformation Drill: let's practice common phrases used at a hospital");
+  const practiceSection = res.generationResult.episode.sections.find((section) => section.type === "transformation_practice");
   assert.ok(practiceSection, "Practice section should exist");
-  assert.equal(practiceSection.steps.some((step) => step.id.endsWith("-prompt-ja")), false);
+  assert.equal(practiceSection.steps.some((step) => step.interaction === "answer"), true);
 });
 
 test("textbook drill real mode fails early when image analysis fails", async () => {
@@ -192,9 +299,9 @@ test("textbook drill real mode fails early when image analysis fails", async () 
   const res = await service.generateLesson({
     topic: "textbook exercise",
     image: buildImage("data:image/png;base64,AAAA", "image/png"),
-    canonicalEpisodeType: "textbook_exercise_drill",
+    canonicalEpisodeType: "transformation_drill",
     settings: {
-      targetDurationSec: 300
+      targetDurationSec: 180
     }
   });
 
@@ -245,9 +352,9 @@ test("textbook drill real mode fails when analysis returns low confidence", asyn
   const res = await service.generateLesson({
     topic: "textbook exercise",
     image: buildImage("data:image/png;base64,AAAA", "image/png"),
-    canonicalEpisodeType: "textbook_exercise_drill",
+    canonicalEpisodeType: "transformation_drill",
     settings: {
-      targetDurationSec: 300
+      targetDurationSec: 180
     }
   });
 
@@ -280,9 +387,9 @@ test("textbook drill real mode fails when pass1 generation fails", async () => {
   const res = await service.generateLesson({
     topic: "textbook exercise",
     image: buildImage("data:image/png;base64,AAAA", "image/png"),
-    canonicalEpisodeType: "textbook_exercise_drill",
+    canonicalEpisodeType: "transformation_drill",
     settings: {
-      targetDurationSec: 300
+      targetDurationSec: 180
     }
   });
 
@@ -320,6 +427,48 @@ test("textbook drill real mode tracks generation stages", async () => {
                 englishMeaning: "I eat.",
                 sourcePromptJa: "食べます。",
                 answerJa: "食べる。"
+              },
+              {
+                id: "item-2",
+                englishMeaning: "I do not eat.",
+                sourcePromptJa: "食べません。",
+                answerJa: "食べない。"
+              },
+              {
+                id: "item-3",
+                englishMeaning: "I go.",
+                sourcePromptJa: "行きます。",
+                answerJa: "行く。"
+              },
+              {
+                id: "item-4",
+                englishMeaning: "I did not go.",
+                sourcePromptJa: "行きませんでした。",
+                answerJa: "行かなかった。"
+              },
+              {
+                id: "item-5",
+                englishMeaning: "It is quiet.",
+                sourcePromptJa: "静かです。",
+                answerJa: "静かだ。"
+              },
+              {
+                id: "item-6",
+                englishMeaning: "It was quiet.",
+                sourcePromptJa: "静かでした。",
+                answerJa: "静かだった。"
+              },
+              {
+                id: "item-7",
+                englishMeaning: "It is near.",
+                sourcePromptJa: "近いです。",
+                answerJa: "近い。"
+              },
+              {
+                id: "item-8",
+                englishMeaning: "It was not near.",
+                sourcePromptJa: "近くありませんでした。",
+                answerJa: "近くなかった。"
               }
             ]
           })
@@ -332,9 +481,9 @@ test("textbook drill real mode tracks generation stages", async () => {
     {
       topic: "textbook exercise",
       image: buildImage("data:image/png;base64,AAAA", "image/png"),
-      canonicalEpisodeType: "textbook_exercise_drill",
+      canonicalEpisodeType: "transformation_drill",
       settings: {
-        targetDurationSec: 300
+        targetDurationSec: 180
       }
     },
     {

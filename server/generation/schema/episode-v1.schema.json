@@ -24,7 +24,7 @@
     },
     "episode_type": {
       "type": "string",
-      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]
+      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill"]
     },
     "title": {
       "type": "string",
@@ -349,9 +349,7 @@
     {
       "if": {
         "properties": {
-          "episode_type": {
-            "const": "textbook_exercise_drill"
-          }
+          "episode_type": { "enum": ["transformation_drill", "textbook_exercise_drill"] }
         }
       },
       "then": {
@@ -369,7 +367,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "intro"
+                        "const": "brief_intro"
                       }
                     }
                   }
@@ -383,7 +381,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "practice"
+                        "const": "transformation_practice"
                       }
                     }
                   }
@@ -397,7 +395,7 @@
                   {
                     "properties": {
                       "type": {
-                        "const": "outro"
+                        "const": "brief_outro"
                       }
                     }
                   }

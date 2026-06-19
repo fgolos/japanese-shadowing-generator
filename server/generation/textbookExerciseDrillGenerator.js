@@ -1,9 +1,13 @@
 "use strict";
 
 const { buildTextbookExerciseDrillPrompt } = require("./textbookExerciseDrillPromptBuilder");
-const { buildTextbookExerciseDrillEpisode } = require("./textbookExerciseDrillEpisodeBuilder");
+const {
+  buildTextbookExerciseDrillEpisode,
+  resolveItemProfile
+} = require("./textbookExerciseDrillEpisodeBuilder");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
+const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -172,6 +176,217 @@ function validateDrillOutputShape(parsed) {
   };
 }
 
+function containsJapaneseCharacters(text) {
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(String(text || ""));
+}
+
+function containsLatinLetters(text) {
+  return /[A-Za-z]/.test(String(text || ""));
+}
+
+function countTerminalPunctuation(text) {
+  const matches = String(text || "").match(/[。！？.!?]/g);
+  return matches ? matches.length : 0;
+}
+
+function normalizeSentence(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function isSingleSentenceText(text) {
+  const sentence = normalizeSentence(text);
+  if (!sentence || /[\n\r]/.test(sentence)) {
+    return false;
+  }
+  const terminalCount = countTerminalPunctuation(sentence);
+  return terminalCount <= 1;
+}
+
+function normalizeFormName(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function looksPoliteForm(sentence) {
+  const normalized = normalizeSentence(sentence);
+  return /(です|でした|ます|ました|ません|ませんでした)/.test(normalized);
+}
+
+function looksPlainForm(sentence) {
+  const normalized = normalizeSentence(sentence);
+  return /(だ|だった|ない|なかった|い|かった|る|う|く|ぐ|す|つ|ぬ|む|ぶ|た)$/.test(
+    normalized.replace(/[。！？.!?]+$/u, "")
+  );
+}
+
+function validateCommonPoliteToPlainFamily(sourcePromptJa, answerJa) {
+  const source = normalizeSentence(sourcePromptJa).replace(/[。！？.!?]+$/u, "");
+  const answer = normalizeSentence(answerJa).replace(/[。！？.!?]+$/u, "");
+
+  if (/くじゃありませんでした$/.test(source) || /くじゃなかった$/.test(source)) {
+    return "source uses invalid i-adjective negative family";
+  }
+
+  if (/くじゃありませんでした$/.test(answer) || /くじゃなかった$/.test(answer)) {
+    return "answer uses invalid i-adjective negative family";
+  }
+
+  if (/じゃありませんでした$/.test(source) && !/じゃなかった$/.test(answer)) {
+    return "negative past noun/na-adjective must map to じゃなかった";
+  }
+
+  if (/じゃありません$/.test(source) && !/じゃない$/.test(answer)) {
+    return "negative noun/na-adjective must map to じゃない";
+  }
+
+  const isVerbNegativePast = /ませんでした$/.test(source);
+  const isIAdjNegativePast = /くありませんでした$/.test(source);
+  const isNounOrNaNegativePast = /じゃありませんでした$/.test(source);
+
+  if (/でした$/.test(source) && !isVerbNegativePast && !isIAdjNegativePast && !isNounOrNaNegativePast && !/だった$/.test(answer)) {
+    return "past copula must map to だった";
+  }
+
+  if (/です$/.test(source) && /いです$/.test(source) && !/い$/.test(answer)) {
+    return "i-adjective です form must map to plain i-adjective";
+  }
+
+  if (/くありませんでした$/.test(source) && !/くなかった$/.test(answer)) {
+    return "i-adjective negative past must map to くなかった";
+  }
+
+  if (/きませんでした$/.test(source) && !/かなかった$/.test(answer)) {
+    return "negative past verb polite form must map to plain negative past";
+  }
+
+  if (/きます$/.test(source) && !/く$/.test(answer)) {
+    return "verb polite form ending in きます must map to dictionary form ending in く";
+  }
+
+  return "";
+}
+
+function validateItemAgainstObjective(item, analysis) {
+  const sourcePromptJa = normalizeSentence(item && item.sourcePromptJa);
+  const answerJa = normalizeSentence(item && item.answerJa);
+  const englishMeaning = normalizeSentence(item && item.englishMeaning);
+  const objective = analysis && analysis.objective && typeof analysis.objective === "object"
+    ? analysis.objective
+    : {};
+  const fromForm = normalizeFormName(objective.fromForm);
+  const toForm = normalizeFormName(objective.toForm);
+
+  if (sourcePromptJa === answerJa) {
+    return "sourcePromptJa and answerJa must differ";
+  }
+
+  if (!isSingleSentenceText(sourcePromptJa) || !isSingleSentenceText(answerJa)) {
+    return "sourcePromptJa and answerJa must each be one sentence";
+  }
+
+  if (containsJapaneseCharacters(englishMeaning) || !containsLatinLetters(englishMeaning)) {
+    return "englishMeaning must be English-only";
+  }
+
+  if (!containsJapaneseCharacters(sourcePromptJa) || containsLatinLetters(sourcePromptJa)) {
+    return "sourcePromptJa must be Japanese-only";
+  }
+
+  if (!containsJapaneseCharacters(answerJa) || containsLatinLetters(answerJa)) {
+    return "answerJa must be Japanese-only";
+  }
+
+  const sourceMeta = detectJapaneseMetaLanguage(sourcePromptJa);
+  if (sourceMeta) {
+    return `sourcePromptJa must not include Japanese grammar-meta language (${sourceMeta})`;
+  }
+  const answerMeta = detectJapaneseMetaLanguage(answerJa);
+  if (answerMeta) {
+    return `answerJa must not include Japanese grammar-meta language (${answerMeta})`;
+  }
+
+  if (fromForm.includes("polite") || fromForm.includes("丁寧") || fromForm.includes("ます")) {
+    if (!looksPoliteForm(sourcePromptJa)) {
+      return "sourcePromptJa must use required source form";
+    }
+  }
+
+  if (toForm.includes("plain") || toForm.includes("普通") || toForm.includes("辞書")) {
+    if (!looksPlainForm(answerJa)) {
+      return "answerJa must use required target form";
+    }
+  }
+
+  const preserveSet = new Set(
+    Array.isArray(objective.mustPreserve)
+      ? objective.mustPreserve.map((value) => normalizeFormName(value)).filter(Boolean)
+      : []
+  );
+
+  if (preserveSet.has("tense") || preserveSet.has("polarity")) {
+    const familyError = validateCommonPoliteToPlainFamily(sourcePromptJa, answerJa);
+    if (familyError) {
+      return familyError;
+    }
+  }
+
+  return "";
+}
+
+function validateAndSelectItems(providerItems, analysis, requiredCount) {
+  const normalized = Array.isArray(providerItems) ? providerItems : [];
+  const seenPair = new Set();
+  const seenAnswer = new Set();
+  const selected = [];
+  const diagnostics = [];
+
+  for (let index = 0; index < normalized.length; index += 1) {
+    const item = normalized[index] || {};
+    const normalizedItem = {
+      id: String(item.id || `item-${index + 1}`).trim() || `item-${index + 1}`,
+      englishMeaning: normalizeSentence(item.englishMeaning),
+      sourcePromptJa: normalizeSentence(item.sourcePromptJa),
+      answerJa: normalizeSentence(item.answerJa)
+    };
+
+    const itemError = validateItemAgainstObjective(normalizedItem, analysis);
+    if (itemError) {
+      diagnostics.push(`items[${index}] ${itemError}`);
+      continue;
+    }
+
+    const pairKey = `${normalizedItem.sourcePromptJa}::${normalizedItem.answerJa}`;
+    if (seenPair.has(pairKey)) {
+      diagnostics.push(`items[${index}] duplicate source/answer pair`);
+      continue;
+    }
+
+    if (seenAnswer.has(normalizedItem.answerJa)) {
+      diagnostics.push(`items[${index}] duplicate answerJa`);
+      continue;
+    }
+
+    seenPair.add(pairKey);
+    seenAnswer.add(normalizedItem.answerJa);
+    selected.push(normalizedItem);
+  }
+
+  if (selected.length < requiredCount) {
+    return {
+      ok: false,
+      diagnostics: [
+        `insufficient unique valid items: required=${requiredCount}, available=${selected.length}`,
+        ...diagnostics
+      ]
+    };
+  }
+
+  return {
+    ok: true,
+    items: selected.slice(0, requiredCount),
+    diagnostics
+  };
+}
+
 function looksSentenceLikeJapanese(text) {
   const value = String(text || "").trim();
   if (!value) {
@@ -223,13 +438,15 @@ function createTextbookExerciseDrillGenerator(env, options) {
       return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID, diagnostics: ["analysis missing"] };
     }
 
-    let drillAnalysis = analysis;
+    let candidateItems = Array.isArray(analysis.items) ? analysis.items : [];
+    const requiredItemCount = resolveItemProfile(source.targetDurationSec).practice;
 
     if (mode !== "mock" && adapter && typeof adapter.generatePass1 === "function") {
       const prompt = buildTextbookExerciseDrillPrompt({
         analysis,
         targetDurationSec: source.targetDurationSec,
-        optionalInstruction: source.optionalInstruction
+        optionalInstruction: source.optionalInstruction,
+        requiredItemCount
       });
 
       try {
@@ -257,12 +474,9 @@ function createTextbookExerciseDrillGenerator(env, options) {
           };
         }
 
-        drillAnalysis = {
-          ...analysis,
-          items: shouldPreferAnalysisItems(shape.items, analysis.items)
-            ? analysis.items
-            : shape.items
-        };
+        candidateItems = shouldPreferAnalysisItems(shape.items, analysis.items)
+          ? analysis.items
+          : shape.items;
       } catch (error) {
         return {
           ok: false,
@@ -275,16 +489,29 @@ function createTextbookExerciseDrillGenerator(env, options) {
       }
     }
 
+    const vetted = validateAndSelectItems(candidateItems, analysis, requiredItemCount);
+    if (!vetted.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+        diagnostics: vetted.diagnostics
+      };
+    }
+
     return {
       ok: true,
       episode: buildTextbookExerciseDrillEpisode({
-        analysis: drillAnalysis,
+        analysis,
+        items: vetted.items,
         topic: source.topic,
         targetDurationSec: source.targetDurationSec,
         optionalInstruction: source.optionalInstruction,
         preferUserTopic: Boolean(source.preferUserTopic)
       }),
-      diagnostics: [mode === "mock" ? "MOCK_TEXTBOOK_DRILL" : "REAL_TEXTBOOK_DRILL"]
+      diagnostics: [
+        mode === "mock" ? "MOCK_TEXTBOOK_DRILL" : "REAL_TEXTBOOK_DRILL",
+        ...vetted.diagnostics
+      ]
     };
   }
 

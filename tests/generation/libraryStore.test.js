@@ -322,7 +322,7 @@ test("library store: list normalizes stale duplicated displayName entries", asyn
         estimatedDurationSec: 0,
         actualAudioDurationSec: 10,
         actualBand: null,
-        canonicalEpisodeType: "textbook_exercise_drill",
+        canonicalEpisodeType: "transformation_drill",
         requestedTopic: "Textbook exercise",
         storageKind: "episode_real_package",
         displayName: "Form Transformation: polite -> casual (丁寧形 -> 普通形) - Form Transformation: polite -> casual (丁寧形 -> 普通形)",
@@ -857,7 +857,7 @@ test("library store: episode preview rejects wrong canonical episode_type", asyn
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', or 'textbook_exercise_drill'")
   );
 });
 
@@ -883,7 +883,7 @@ test("library store: episode real rejects wrong canonical episode_type", async (
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', or 'textbook_exercise_drill'")
   );
 });
 

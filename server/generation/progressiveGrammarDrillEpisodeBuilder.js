@@ -1,5 +1,7 @@
 "use strict";
 
+const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
 const DEFAULT_TARGET_DURATION_SEC = 300;
@@ -247,50 +249,6 @@ function describeGrammarTargetInEnglish(grammarTarget) {
     return "talking about what you want to do";
   }
   return "using the target grammar naturally";
-}
-
-function buildBilingualBoundarySection(options) {
-  const source = options && typeof options === "object" ? options : {};
-  const idPrefix = String(source.idPrefix || "").trim() || "bb";
-  const sectionType = String(source.sectionType || "").trim() || "brief_intro";
-  const enText = String(source.englishText || "").trim();
-  const jaText = String(source.japaneseText || "").trim();
-  const jaRole = source.japaneseRole === "speaker_male_ja" ? "speaker_male_ja" : "speaker_female_ja";
-
-  return {
-    id: source.sectionId || `sec-${idPrefix}`,
-    type: sectionType,
-    steps: [
-      {
-        id: `${idPrefix}-step-1-en`,
-        role: "narrator_en",
-        text: enText,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      },
-      {
-        id: `${idPrefix}-step-1-ja`,
-        role: jaRole,
-        text: jaText,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      }
-    ]
-  };
 }
 
 function buildProgressiveGrammarDrillEpisode(input) {

@@ -26,7 +26,13 @@ const STORAGE_KINDS = {
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_TYPE_PODCAST_DRILL = "podcast_drill";
-const EPISODE_CANONICAL_TYPES = new Set(["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]);
+const EPISODE_CANONICAL_TYPES = new Set([
+  "dialogue_practice",
+  "shadowing_marathon",
+  "progressive_grammar_drill",
+  "transformation_drill",
+  "textbook_exercise_drill"
+]);
 
 function createError(code, message) {
   const error = new Error(message);
@@ -156,7 +162,7 @@ function validateEpisodePreviewPackageInput(input) {
   }
 
   if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'.");
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview generationResult.episode.episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', or 'textbook_exercise_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {
@@ -233,7 +239,7 @@ function validateEpisodeRealPackageInput(input) {
   }
 
   if (!EPISODE_CANONICAL_TYPES.has(generationResult.episode.episode_type)) {
-    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', or 'textbook_exercise_drill'.");
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real generationResult.episode.episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', or 'textbook_exercise_drill'.");
   }
 
   if (!Array.isArray(generationResult.episode.sections)) {

@@ -136,7 +136,7 @@ test("server accepts oversized body only for textbook exercise generation format
             episode: {
               formatVersion: "episode_v1",
               format: "podcast_drill",
-              episode_type: "textbook_exercise_drill",
+              episode_type: "transformation_drill",
               title: "Textbook",
               topic: "Textbook exercise",
               language: "ja",
@@ -168,7 +168,7 @@ test("server accepts oversized body only for textbook exercise generation format
       formatVersion: "episode_v1",
       episodeType: "podcast_drill",
       episodeGenerationMode: "real",
-      canonicalEpisodeType: "textbook_exercise_drill",
+      canonicalEpisodeType: "transformation_drill",
       generationFormat: "textbook_exercise_drill_real",
       targetDurationSec: 300,
       image: {
@@ -186,7 +186,7 @@ test("server accepts oversized body only for textbook exercise generation format
     );
 
     assert.equal(res.statusCode, 200, res.body);
-    assert.equal(seen.input.canonicalEpisodeType, "textbook_exercise_drill");
+    assert.equal(seen.input.canonicalEpisodeType, "transformation_drill");
     assert.equal(seen.input.image.mimeType, "image/png");
     assert.ok(String(seen.input.image.dataUrl || "").startsWith("data:image/png;base64,"));
   } finally {
@@ -213,7 +213,7 @@ test("server allows missing topic for textbook exercise generation request", asy
             episode: {
               formatVersion: "episode_v1",
               format: "podcast_drill",
-              episode_type: "textbook_exercise_drill",
+              episode_type: "transformation_drill",
               title: "Textbook",
               topic: "Textbook exercise",
               language: "ja",
@@ -248,7 +248,7 @@ test("server allows missing topic for textbook exercise generation request", asy
         formatVersion: "episode_v1",
         episodeType: "podcast_drill",
         episodeGenerationMode: "real",
-        canonicalEpisodeType: "textbook_exercise_drill",
+        canonicalEpisodeType: "transformation_drill",
         generationFormat: "textbook_exercise_drill_real",
         targetDurationSec: 300,
         image: {

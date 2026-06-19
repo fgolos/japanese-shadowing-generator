@@ -1935,6 +1935,9 @@
     if (normalized === "textbook_exercise_drill") {
       return "Textbook drill";
     }
+    if (normalized === "transformation_drill") {
+      return "Transformation drill";
+    }
     if (normalized === "shadowing_marathon") {
       return "Shadowing marathon";
     }

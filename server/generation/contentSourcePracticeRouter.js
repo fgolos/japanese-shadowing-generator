@@ -52,7 +52,7 @@ const AUTO_RESOLUTION = {
 const ROUTE_MAP = {
   [CONTENT_SOURCES.TEXTBOOK_SCREENSHOT]: {
     [PRACTICE_FORMATS.TRANSFORMATION_DRILL]: {
-      canonicalEpisodeType: "textbook_exercise_drill",
+      canonicalEpisodeType: "transformation_drill",
       compatibilityGenerationFormat: "textbook_exercise_drill_real"
     }
   },
@@ -101,7 +101,7 @@ function isTextbookRequestLike(body) {
   }
 
   const canonicalEpisodeType = normalizeLower(source.canonicalEpisodeType);
-  return canonicalEpisodeType === "textbook_exercise_drill";
+  return canonicalEpisodeType === "textbook_exercise_drill" || canonicalEpisodeType === "transformation_drill";
 }
 
 function resolveContentSourceAndPracticeFormat(source) {
@@ -142,6 +142,14 @@ function resolveContentSourceAndPracticeFormat(source) {
       practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
       mappedFromLegacy: true,
       legacyGenerationFormatInput: "textbook_exercise_drill"
+    };
+  }
+  if (legacyCanonicalEpisodeType === "transformation_drill") {
+    return {
+      contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
+      practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
+      mappedFromLegacy: true,
+      legacyGenerationFormatInput: "transformation_drill"
     };
   }
   if (legacyCanonicalEpisodeType === "shadowing_marathon") {

@@ -6,6 +6,9 @@
   const EPISODE_PREVIEW_KIND = "episode_v1_scaffolding";
   const EPISODE_REAL_KIND = "episode_v1_podcast_drill_real";
   const EPISODE_SECTION_LABELS = {
+    brief_intro: "brief_intro",
+    transformation_practice: "transformation_practice",
+    brief_outro: "brief_outro",
     setup: "setup",
     phrase_warmup: "phrase_warmup",
     sentence_build: "sentence_build",

@@ -65,7 +65,7 @@ Not yet implemented in backend generation:
 | Content source | Practice format | Status | Backend route |
 |---|---|---|---|
 | `textbook_screenshot` | `auto` | enabled | resolves to `transformation_drill` |
-| `textbook_screenshot` | `transformation_drill` | enabled | existing textbook exercise drill flow |
+| `textbook_screenshot` | `transformation_drill` | enabled (finalized format) | canonical `transformation_drill` flow |
 | `manual_grammar_point` | `auto` | enabled | resolves to `progressive_sentence_drill` |
 | `manual_grammar_point` | `progressive_sentence_drill` | enabled (finalized format) | canonical `progressive_grammar_drill` flow |
 | `free_topic` | `auto` | enabled | resolves to `dialogue_practice` |
@@ -145,11 +145,37 @@ Canonical episode envelope remains unchanged:
 - `format: podcast_drill`
 - `episode_type: progressive_grammar_drill`
 
+## Transformation Drill (finalized)
+
+The `textbook_screenshot + transformation_drill` route is now finalized with this exact episode section structure:
+
+1. `brief_intro`
+  - exactly two steps: English narrator then Japanese speaker
+  - both steps explain the analyzed transformation objective and learner action
+2. `transformation_practice`
+  - exact 4-step per-item sequence:
+    - English meaning (listen)
+    - Japanese source prompt (answer + thinking pause)
+    - Japanese answer clear pass (repeat + learner pause)
+    - Japanese answer natural pass (shadow + learner pause)
+  - clear and natural answer text must be identical
+  - clear and natural passes use different synthesis speeds
+3. `brief_outro`
+  - exactly two steps: English narrator then Japanese speaker
+
+Canonical episode envelope:
+
+- `formatVersion: episode_v1`
+- `format: podcast_drill`
+- `episode_type: transformation_drill`
+
+Legacy `textbook_exercise_drill_real` requests remain compatible and route to this canonical flow.
+
 ## Format status
 
 - Progressive Sentence Drill: finalized.
 - Dialogue Practice: finalized.
-- Transformation Drill: transitional.
+- Transformation Drill: finalized.
 - Vocabulary Drill: not implemented.
 - Common Phrase Drill: not implemented.
 - Word Mastery Drill: not implemented.

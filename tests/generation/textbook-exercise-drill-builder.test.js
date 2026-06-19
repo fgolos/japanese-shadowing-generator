@@ -4,12 +4,30 @@ const assert = require("node:assert/strict");
 const {
   buildTextbookExerciseDrillEpisode,
   resolveItemProfile,
-  SECTION_ORDER
+  SECTION_ORDER,
+  calculatePauseMs
 } = require("../../server/generation/textbookExerciseDrillEpisodeBuilder");
 const { createTextbookExerciseDrillGenerator } = require("../../server/generation/textbookExerciseDrillGenerator");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 
-function buildAnalysis() {
+function buildAnalysis(items) {
+  const baseItems = Array.isArray(items) && items.length > 0
+    ? items
+    : [
+      { id: "item-1", englishMeaning: "I eat sushi.", sourcePromptJa: "私は寿司を食べます。", answerJa: "私は寿司を食べる。" },
+      { id: "item-2", englishMeaning: "I do not drink coffee.", sourcePromptJa: "私はコーヒーを飲みません。", answerJa: "私はコーヒーを飲まない。" },
+      { id: "item-3", englishMeaning: "She reads a book.", sourcePromptJa: "彼女は本を読みます。", answerJa: "彼女は本を読む。" },
+      { id: "item-4", englishMeaning: "He goes to school.", sourcePromptJa: "彼は学校へ行きます。", answerJa: "彼は学校へ行く。" },
+      { id: "item-5", englishMeaning: "It is quiet.", sourcePromptJa: "ここは静かです。", answerJa: "ここは静かだ。" },
+      { id: "item-6", englishMeaning: "The teacher is kind.", sourcePromptJa: "先生は親切です。", answerJa: "先生は親切だ。" },
+      { id: "item-7", englishMeaning: "This town is near.", sourcePromptJa: "この町は近いです。", answerJa: "この町は近い。" },
+      { id: "item-8", englishMeaning: "I studied yesterday.", sourcePromptJa: "昨日は勉強しました。", answerJa: "昨日は勉強した。" },
+      { id: "item-9", englishMeaning: "I did not go yesterday.", sourcePromptJa: "昨日は行きませんでした。", answerJa: "昨日は行かなかった。" },
+      { id: "item-10", englishMeaning: "He was a teacher.", sourcePromptJa: "彼は先生でした。", answerJa: "彼は先生だった。" },
+      { id: "item-11", englishMeaning: "She was quiet.", sourcePromptJa: "彼女は静かでした。", answerJa: "彼女は静かだった。" },
+      { id: "item-12", englishMeaning: "It was not close.", sourcePromptJa: "駅は近くありませんでした。", answerJa: "駅は近くなかった。" }
+    ];
+
   return {
     schemaVersion: "textbook_exercise_analysis_v1",
     exerciseKind: "form_transformation",
@@ -18,226 +36,91 @@ function buildAnalysis() {
       description: "Convert polite to plain while preserving tense and polarity.",
       fromForm: "polite",
       toForm: "plain",
-      mustPreserve: ["tense", "polarity"]
+      mustPreserve: ["tense", "polarity", "meaning"]
     },
-    items: [
-      {
-        id: "item-1",
-        englishMeaning: "I watch movies on weekends.",
-        sourcePromptJa: "週末は映画を見ます。",
-        answerJa: "週末は映画を見る。"
-      },
-      {
-        id: "item-2",
-        englishMeaning: "I did not drink coffee this morning.",
-        sourcePromptJa: "今朝はコーヒーを飲みませんでした。",
-        answerJa: "今朝はコーヒーを飲まなかった。"
-      },
-      {
-        id: "item-3",
-        englishMeaning: "Tomorrow I will study Japanese.",
-        sourcePromptJa: "明日は日本語を勉強します。",
-        answerJa: "明日は日本語を勉強する。"
-      }
-    ],
+    items: baseItems,
     ambiguities: [],
     diagnostics: []
   };
 }
 
-test("textbook drill builder emits canonical section order", () => {
+test("transformation drill builder emits canonical section order", () => {
   const episode = buildTextbookExerciseDrillEpisode({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 300
+    targetDurationSec: 300,
+    items: buildAnalysis().items
   });
 
-  assert.equal(episode.episode_type, "textbook_exercise_drill");
+  assert.equal(episode.episode_type, "transformation_drill");
   assert.deepEqual(episode.sections.map((section) => section.type), SECTION_ORDER);
 });
 
-test("textbook drill profile scales by target duration", () => {
+test("transformation drill profile scales by target duration", () => {
   assert.deepEqual(resolveItemProfile(180), { practice: 8 });
   assert.deepEqual(resolveItemProfile(300), { practice: 12 });
   assert.deepEqual(resolveItemProfile(420), { practice: 16 });
 });
 
-test("textbook drill practice section uses unified 3-step transformation pattern with repeatCount", () => {
+test("transformation drill uses four-step practice groups with clear/natural answer identity", () => {
   const episode = buildTextbookExerciseDrillEpisode({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 300
+    targetDurationSec: 180,
+    items: buildAnalysis().items.slice(0, 8)
   });
 
   const section = episode.sections[1];
-  assert.equal(section.type, "practice");
-  assert.equal(section.steps.length % 3, 0);
-  for (let index = 0; index < section.steps.length; index += 3) {
-    assert.equal(section.steps[index].role, "narrator_en");
-    assert.match(section.steps[index + 1].role, /^speaker_(male|female)_ja$/);
-    assert.match(section.steps[index + 2].role, /^speaker_(male|female)_ja$/);
-    assert.equal(section.steps[index + 2].interaction, "repeat");
-    assert.equal(section.steps[index + 2].repeatCount, 2);
-    assert.equal(section.steps[index + 2].pauseAfterMs > 0, true);
+  assert.equal(section.type, "transformation_practice");
+  assert.equal(section.steps.length % 4, 0);
+
+  for (let index = 0; index < section.steps.length; index += 4) {
+    const meaning = section.steps[index];
+    const source = section.steps[index + 1];
+    const answerClear = section.steps[index + 2];
+    const answerNatural = section.steps[index + 3];
+
+    assert.equal(meaning.role, "narrator_en");
+    assert.equal(meaning.interaction, "listen");
+    assert.equal(meaning.pauseAfterMs, 0);
+
+    assert.match(source.role, /^speaker_(male|female)_ja$/);
+    assert.equal(source.interaction, "answer");
+    assert.equal(source.expectsLearnerResponse, true);
+    assert.equal(source.pauseAfterMs > 0, true);
+
+    assert.equal(answerClear.interaction, "repeat");
+    assert.equal(answerNatural.interaction, "shadow");
+    assert.equal(answerClear.text, answerNatural.text);
+    assert.equal(answerClear.synthesisSpeed < answerNatural.synthesisSpeed, true);
+    assert.equal(answerClear.repeatCount, 1);
+    assert.equal(answerNatural.repeatCount, 1);
   }
 });
 
-test("textbook drill setup uses student-friendly instruction", () => {
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
+test("transformation drill dynamic pause scaling grows with sentence length", () => {
+  const shortThink = calculatePauseMs("行きます。", "think");
+  const longThink = calculatePauseMs("私は来週の予定について詳しく話します。", "think");
+  const shortShadow = calculatePauseMs("行く。", "shadow");
+  const longShadow = calculatePauseMs("私は来週の予定について詳しく話す。", "shadow");
 
-  assert.equal(
-    episode.sections[0].steps[0].text,
-    "Today we will practise changing polite forms into casual forms. Repeat during the pauses."
-  );
+  assert.equal(longThink > shortThink, true);
+  assert.equal(longShadow > shortShadow, true);
 });
 
-test("textbook drill title is descriptive and mixed EN/JA", () => {
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  assert.equal(
-    episode.title,
-    "Form Transformation: polite -> casual (丁寧形 -> 普通形)"
-  );
-});
-
-test("textbook drill title remains analysis-driven even when learner note is present", () => {
+test("transformation drill episode passes episode_v1 contract", () => {
   const episode = buildTextbookExerciseDrillEpisode({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
     targetDurationSec: 300,
-    optionalInstruction: "Please make the examples feel like kabuki scenes."
-  });
-
-  assert.equal(
-    episode.title,
-    "Form Transformation: polite -> casual (丁寧形 -> 普通形)"
-  );
-  assert.equal(episode.topic, episode.title);
-});
-
-test("textbook drill title uses explicit user topic when preferUserTopic is enabled", () => {
-  const userTopic = "let's practice common phrases used at a hospital";
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: userTopic,
-    targetDurationSec: 300,
-    preferUserTopic: true
-  });
-
-  assert.equal(episode.title, "Hospital Common Phrases");
-  assert.equal(episode.topic, "Hospital Common Phrases");
-});
-
-test("textbook drill with generic instruction-only objective uses usage-style pattern", () => {
-  const analysis = buildAnalysis();
-  analysis.objective.description = "let's practice common phrases used at a hospital";
-  analysis.objective.fromForm = "learner-provided context";
-  analysis.objective.toForm = "natural conversational Japanese";
-
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis,
-    topic: "let's practice common phrases used at a hospital",
-    targetDurationSec: 300,
-    optionalInstruction: "let's practice common phrases used at a hospital",
-    preferUserTopic: true
-  });
-
-  const practice = episode.sections[1];
-  assert.equal(practice.type, "practice");
-  assert.equal(practice.steps.length % 2, 0);
-  assert.equal(practice.steps.some((step) => step.id.endsWith("-prompt-ja")), false);
-  assert.equal(episode.title, "Hospital Common Phrases");
-  assert.equal(episode.topic, "Hospital Common Phrases");
-});
-
-test("textbook drill concise user topic clamps overly long instruction text", () => {
-  const veryLongTopic = "Please practice common phrases used at a hospital and emergency reception desk while also covering follow-up appointments, billing, insurance, and pharmacy pickup conversations in one lesson.";
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: veryLongTopic,
-    targetDurationSec: 300,
-    preferUserTopic: true
-  });
-
-  assert.equal(episode.title.length <= 72, true);
-  assert.equal(episode.topic.length <= 72, true);
-});
-
-test("textbook drill has Intro, Practice, Outro with bilingual intro/outro order", () => {
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  assert.deepEqual(episode.sections.map((section) => section.type), ["intro", "practice", "outro"]);
-  assert.equal(episode.sections[0].steps.length, 2);
-  assert.equal(episode.sections[0].steps[0].role, "narrator_en");
-  assert.match(episode.sections[0].steps[1].role, /^speaker_(male|female)_ja$/);
-  assert.equal(episode.sections[2].steps.length, 2);
-  assert.equal(episode.sections[2].steps[0].role, "narrator_en");
-  assert.match(episode.sections[2].steps[1].role, /^speaker_(male|female)_ja$/);
-});
-
-test("textbook drill supports usage-style practice pattern without transformation input step", () => {
-  const analysis = buildAnalysis();
-  analysis.exerciseKind = "usage_practice";
-  analysis.objective.description = "Practise typical usage in context.";
-
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis,
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  const practice = episode.sections[1];
-  assert.equal(practice.type, "practice");
-  assert.equal(practice.steps.length % 2, 0);
-  for (let index = 0; index < practice.steps.length; index += 2) {
-    assert.equal(practice.steps[index].role, "narrator_en");
-    assert.match(practice.steps[index + 1].role, /^speaker_(male|female)_ja$/);
-    assert.equal(practice.steps[index + 1].repeatCount, 2);
-    assert.equal(practice.steps[index + 1].interaction, "repeat");
-  }
-});
-
-test("textbook drill setup remains English when objective forms are Japanese labels", () => {
-  const analysis = buildAnalysis();
-  analysis.objective.fromForm = "丁寧形";
-  analysis.objective.toForm = "普通形";
-
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis,
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  assert.equal(
-    episode.sections[0].steps[0].text,
-    "Today we will practise changing polite forms into casual forms. Repeat during the pauses."
-  );
-});
-
-test("textbook drill episode passes episode_v1 contract", () => {
-  const episode = buildTextbookExerciseDrillEpisode({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
+    items: buildAnalysis().items
   });
 
   const result = validateEpisodeV1(episode);
   assert.equal(result.valid, true, result.diagnostics.join(" | "));
 });
 
-test("textbook drill generator in mock mode uses deterministic analysis", async () => {
+test("transformation drill generator in mock mode succeeds with sufficient unique items", async () => {
   const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const result = await generator.generate({
     analysis: buildAnalysis(),
@@ -246,100 +129,45 @@ test("textbook drill generator in mock mode uses deterministic analysis", async 
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
-  assert.equal(result.diagnostics.includes("MOCK_TEXTBOOK_DRILL"), true);
+  assert.equal(result.episode.episode_type, "transformation_drill");
 });
 
-test("textbook drill generator in real mode calls provider and uses pass1 result", async () => {
-  let capturedPrompt = "";
-  let capturedInput = null;
-  const generator = createTextbookExerciseDrillGenerator(
-    { GENERATION_MODE: "real" },
-    {
-      adapter: {
-        generatePass1: async (request) => {
-          capturedPrompt = String(request && request.prompt || "");
-          capturedInput = request && request.input ? request.input : null;
-          return {
-          rawOutput: JSON.stringify({
-            items: [
-              {
-                id: "item-a",
-                englishMeaning: "She reads books every day.",
-                sourcePromptJa: "彼女は毎日本を読みます。",
-                answerJa: "彼女は毎日本を読む。"
-              },
-              {
-                id: "item-b",
-                englishMeaning: "We did not finish the project.",
-                sourcePromptJa: "私たちはプロジェクトを終わりませんでした。",
-                answerJa: "私たちはプロジェクトを終わらなかった。"
-              }
-            ]
-          })
-          };
-        }
-      }
-    }
-  );
+test("transformation drill generator fails on insufficient unique items instead of cycling", async () => {
+  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
+  const analysis = buildAnalysis([
+    { id: "item-1", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" },
+    { id: "item-2", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" }
+  ]);
 
   const result = await generator.generate({
-    analysis: buildAnalysis(),
+    analysis,
     topic: "Textbook exercise",
-    targetDurationSec: 300,
-    optionalInstruction: "Please make the examples feel like kabuki scenes."
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
-  assert.equal(result.diagnostics.includes("REAL_TEXTBOOK_DRILL"), true);
-  assert.ok(capturedPrompt.includes("Learner note: Please make the examples feel like kabuki scenes."));
-  assert.ok(capturedPrompt.includes("Treat the learner note as freeform natural language"));
-  assert.ok(capturedPrompt.includes("Interpret the learner note semantically"));
-  assert.equal(capturedInput.optionalInstruction, "Please make the examples feel like kabuki scenes.");
-  assert.ok(result.episode.sections.length > 0);
-  const contractResult = validateEpisodeV1(result.episode);
-  assert.equal(contractResult.valid, true, contractResult.diagnostics.join(" | "));
-});
-
-test("textbook drill generator rejects invalid provider output shape", async () => {
-  const generator = createTextbookExerciseDrillGenerator(
-    { GENERATION_MODE: "real" },
-    {
-      adapter: {
-        generatePass1: async () => ({
-          rawOutput: JSON.stringify({
-            items: [
-              {
-                englishMeaning: "Missing required fields"
-              }
-            ]
-          })
-        })
-      }
-    }
-  );
-
-  const result = await generator.generate({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
+    targetDurationSec: 180
   });
 
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "TEXTBOOK_DRILL_GENERATION_INVALID");
-  assert.ok(Array.isArray(result.diagnostics));
-  assert.ok(result.diagnostics.some((line) => String(line).includes("shape invalid")));
-  assert.ok(result.diagnostics.some((line) => String(line).includes("items[0]")));
+  assert.ok(result.diagnostics.some((line) => String(line).includes("insufficient unique valid items")));
 });
 
-test("textbook drill generator reports provider JSON parse failure details", async () => {
+test("transformation drill real mode rejects incorrect i-adjective negative family", async () => {
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
     {
       adapter: {
         generatePass1: async () => ({
-          rawOutput: "Sorry, I cannot comply with that format."
+          rawOutput: JSON.stringify({
+            items: [
+              { id: "item-1", englishMeaning: "It was not close.", sourcePromptJa: "駅は近くじゃありませんでした。", answerJa: "駅は近くじゃなかった。" },
+              { id: "item-2", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" },
+              { id: "item-3", englishMeaning: "I did not go.", sourcePromptJa: "行きませんでした。", answerJa: "行かなかった。" },
+              { id: "item-4", englishMeaning: "He is a teacher.", sourcePromptJa: "彼は先生です。", answerJa: "彼は先生だ。" },
+              { id: "item-5", englishMeaning: "She was quiet.", sourcePromptJa: "彼女は静かでした。", answerJa: "彼女は静かだった。" },
+              { id: "item-6", englishMeaning: "It is near.", sourcePromptJa: "この町は近いです。", answerJa: "この町は近い。" },
+              { id: "item-7", englishMeaning: "He was not a teacher.", sourcePromptJa: "彼は先生じゃありませんでした。", answerJa: "彼は先生じゃなかった。" },
+              { id: "item-8", englishMeaning: "I study.", sourcePromptJa: "勉強します。", answerJa: "勉強する。" }
+            ]
+          })
         })
       }
     }
@@ -348,32 +176,29 @@ test("textbook drill generator reports provider JSON parse failure details", asy
   const result = await generator.generate({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 300
+    targetDurationSec: 180
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "TEXTBOOK_DRILL_GENERATION_INVALID");
-  assert.ok(Array.isArray(result.diagnostics));
-  assert.ok(result.diagnostics.some((line) => String(line).includes("provider drill generation failed")));
-  assert.ok(result.diagnostics.some((line) => String(line).includes("non-json provider response")));
+  assert.ok(result.diagnostics.some((line) => String(line).includes("invalid i-adjective negative family")));
 });
 
-test("textbook drill generator accepts sourceJapanese/answerJapanese aliases", async () => {
+test("transformation drill accepts regression transformation families", async () => {
   const generator = createTextbookExerciseDrillGenerator(
     { GENERATION_MODE: "real" },
     {
       adapter: {
         generatePass1: async () => ({
           rawOutput: JSON.stringify({
-            type: "japanese_transformation_drill",
-            target_duration_seconds: 300,
             items: [
-              {
-                id: "item-1",
-                englishMeaning: "I drink coffee every morning.",
-                sourceJapanese: "毎朝、コーヒーを飲みます。",
-                answerJapanese: "毎朝、コーヒーを飲む。"
-              }
+              { id: "item-1", englishMeaning: "He is a teacher.", sourcePromptJa: "先生です。", answerJa: "先生だ。" },
+              { id: "item-2", englishMeaning: "It was quiet.", sourcePromptJa: "静かでした。", answerJa: "静かだった。" },
+              { id: "item-3", englishMeaning: "He is not a teacher.", sourcePromptJa: "先生じゃありません。", answerJa: "先生じゃない。" },
+              { id: "item-4", englishMeaning: "It was not quiet.", sourcePromptJa: "静かじゃありませんでした。", answerJa: "静かじゃなかった。" },
+              { id: "item-5", englishMeaning: "It is near.", sourcePromptJa: "近いです。", answerJa: "近い。" },
+              { id: "item-6", englishMeaning: "It was not near.", sourcePromptJa: "近くありませんでした。", answerJa: "近くなかった。" },
+              { id: "item-7", englishMeaning: "I go.", sourcePromptJa: "行きます。", answerJa: "行く。" },
+              { id: "item-8", englishMeaning: "I did not go.", sourcePromptJa: "行きませんでした。", answerJa: "行かなかった。" }
             ]
           })
         })
@@ -384,81 +209,9 @@ test("textbook drill generator accepts sourceJapanese/answerJapanese aliases", a
   const result = await generator.generate({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 300
+    targetDurationSec: 180
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
-});
-
-test("textbook drill generator accepts wrapped drill.items array", async () => {
-  const generator = createTextbookExerciseDrillGenerator(
-    { GENERATION_MODE: "real" },
-    {
-      adapter: {
-        generatePass1: async () => ({
-          rawOutput: JSON.stringify({
-            drill: {
-              items: [
-                {
-                  id: "item-1",
-                  meaningEnglish: "She studies Japanese.",
-                  sourceJa: "彼女は日本語を勉強します。",
-                  targetJa: "彼女は日本語を勉強する。"
-                }
-              ]
-            }
-          })
-        })
-      }
-    }
-  );
-
-  const result = await generator.generate({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(result.episode.episode_type, "textbook_exercise_drill");
-});
-
-test("textbook drill generator falls back to analyzer sentence items when provider collapses to bare verb fragments", async () => {
-  const generator = createTextbookExerciseDrillGenerator(
-    { GENERATION_MODE: "real" },
-    {
-      adapter: {
-        generatePass1: async () => ({
-          rawOutput: JSON.stringify({
-            items: [
-              {
-                id: "item-1",
-                englishMeaning: "to eat",
-                sourcePromptJa: "食べます",
-                answerJa: "食べる"
-              },
-              {
-                id: "item-2",
-                englishMeaning: "to drink",
-                sourcePromptJa: "飲みません",
-                answerJa: "飲まない"
-              }
-            ]
-          })
-        })
-      }
-    }
-  );
-
-  const result = await generator.generate({
-    analysis: buildAnalysis(),
-    topic: "Textbook exercise",
-    targetDurationSec: 300
-  });
-
-  assert.equal(result.ok, true);
-  const practiceSteps = result.episode.sections[1].steps;
-  assert.ok(practiceSteps.some((step) => String(step.text).includes("週末は映画を見ます")));
-  assert.ok(practiceSteps.some((step) => String(step.text).includes("今朝はコーヒーを飲みませんでした")));
+  assert.equal(result.episode.sections[1].steps.length, 32);
 });

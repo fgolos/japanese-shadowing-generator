@@ -9,6 +9,9 @@ function createError(code, message) {
 }
 
 const SECTION_TYPE_LABELS = {
+  brief_intro: "Brief Intro",
+  transformation_practice: "Transformation Practice",
+  brief_outro: "Brief Outro",
   setup: "Setup",
   phrase_warmup: "Phrase Warmup",
   sentence_build: "Sentence Build",

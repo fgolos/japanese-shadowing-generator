@@ -104,7 +104,7 @@ test("new route: textbook_screenshot + transformation_drill reaches textbook flo
 
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].canonicalEpisodeType, "textbook_exercise_drill");
+    assert.equal(seen[0].canonicalEpisodeType, "transformation_drill");
     assert.equal(seen[0].contentSource, "textbook_screenshot");
     assert.equal(seen[0].practiceFormat, "transformation_drill");
   });

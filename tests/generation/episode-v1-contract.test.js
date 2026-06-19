@@ -9,7 +9,7 @@ const {
   EPISODE_CANONICAL_TYPE,
   EPISODE_CANONICAL_TYPES,
   PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER,
-  TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER
+  TRANSFORMATION_DRILL_SECTION_ORDER
 } = require("../../server/generation/episodeV1Contract");
 
 function buildStep(id, role, text, overrides) {
@@ -100,7 +100,7 @@ function buildValidProgressiveEpisode(overrides) {
 function buildValidTextbookEpisode() {
   return buildEpisodeV1({
     format: "podcast_drill",
-    episode_type: "textbook_exercise_drill",
+    episode_type: "transformation_drill",
     title: "Textbook drill",
     topic: "textbook",
     learnerBoundary: {
@@ -116,7 +116,7 @@ function buildValidTextbookEpisode() {
     sections: [
       {
         id: "sec-1",
-        type: "intro",
+        type: "brief_intro",
         steps: [
           buildStep("s1-1", "narrator_en", "Today we practise polite to casual transformation."),
           buildStep("s1-2", "speaker_female_ja", "丁寧形から普通形への練習です。", {
@@ -129,7 +129,7 @@ function buildValidTextbookEpisode() {
       },
       {
         id: "sec-2",
-        type: "practice",
+        type: "transformation_practice",
         steps: [
           buildStep("s2-1", "narrator_en", "Meaning."),
           buildStep("s2-2", "speaker_male_ja", "食べます。", {
@@ -139,15 +139,23 @@ function buildValidTextbookEpisode() {
           }),
           buildStep("s2-3", "speaker_male_ja", "食べる。", {
             interaction: "repeat",
-            repeatCount: 2,
+            repeatCount: 1,
             pauseAfterMs: 1200,
-            expectsLearnerResponse: true
+            expectsLearnerResponse: true,
+            synthesisSpeed: 0.9
+          }),
+          buildStep("s2-4", "speaker_male_ja", "食べる。", {
+            interaction: "shadow",
+            repeatCount: 1,
+            pauseAfterMs: 1200,
+            expectsLearnerResponse: true,
+            synthesisSpeed: 1
           })
         ]
       },
       {
         id: "sec-3",
-        type: "outro",
+        type: "brief_outro",
         steps: [
           buildStep("s3-1", "narrator_en", "Great work. You completed polite to casual transformation practice."),
           buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。丁寧形から普通形への練習が終わりました。", {
@@ -261,15 +269,15 @@ test("supports canonical episode metadata", () => {
   assert.deepEqual(EPISODE_TYPES, ["podcast_drill"]);
   assert.equal(EPISODE_CANONICAL_FORMAT, "podcast_drill");
   assert.equal(EPISODE_CANONICAL_TYPE, "dialogue_practice");
-  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "textbook_exercise_drill"]);
+  assert.deepEqual(EPISODE_CANONICAL_TYPES, ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill"]);
 });
 
-test("schema accepts textbook_exercise_drill with Intro/Practice/Outro sections", () => {
+test("schema accepts transformation_drill with finalized Intro/Practice/Outro sections", () => {
   const episode = buildValidTextbookEpisode();
   const result = validateEpisodeV1(episode);
 
   assert.equal(result.valid, true, result.diagnostics.join(" | "));
-  assert.deepEqual(episode.sections.map((section) => section.type), TEXTBOOK_EXERCISE_DRILL_SECTION_ORDER);
+  assert.deepEqual(episode.sections.map((section) => section.type), TRANSFORMATION_DRILL_SECTION_ORDER);
 });
 
 test("schema accepts dialogue_practice with finalized five sections", () => {
