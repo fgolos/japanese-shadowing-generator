@@ -51,6 +51,8 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     "OUTPUT JSON SHAPE:",
     JSON.stringify({
       title: "optional short dialogue title",
+      scenarioEn: "checking into a hotel",
+      scenarioJa: "ホテルでチェックインする会話",
       lines: [
         {
           speaker: "A",
@@ -63,6 +65,8 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     }, null, 2),
     "",
     "CONSTRAINTS:",
+    "- scenarioEn: required concise English scenario phrase (not a full instructional paragraph).",
+    "- scenarioJa: required concise Japanese scenario phrase (not a full instructional paragraph and no teaching/meta language).",
     `- lines: array of ${ct.dialogueLines} objects with speaker, englishMeaning, japaneseText.`,
     "- speaker must be \"A\" or \"B\" only.",
     "- englishMeaning must be English only (no Japanese text).",

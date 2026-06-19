@@ -1,44 +1,9 @@
 "use strict";
 
-const SECTION_ORDER = [
-  "brief_intro",
-  "natural_dialogue_first",
-  "guided_dialogue",
-  "natural_dialogue_final",
-  "brief_outro"
-];
-
-function isKanaLike(value) {
-  if (typeof value !== "string") {
-    return false;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return false;
-  }
-  return /^[\u3040-\u309F\u30A0-\u30FFー・。、？！\s]+$/.test(trimmed);
-}
-
-function normalizePodcastDrillInput(input) {
-  const source = input && typeof input === "object" ? input : {};
-  const topic = String(source.topic || "").trim();
-  if (!topic) {
-    const error = new Error("topic is required for podcast drill episode building");
-    error.code = "PODCAST_DRILL_INPUT_INVALID";
-    throw error;
-  }
-
-  const grammarFocus = normalizeOptionalText(source.grammarFocus);
-  const learnerBoundaryText = normalizeOptionalText(source.learnerBoundaryText);
-  const bannedConcepts = normalizeBannedConcepts(source.bannedConcepts);
-
-  return {
-    topic,
-    grammarFocus,
-    learnerBoundaryText,
-    bannedConcepts
-  };
-}
+const {
+  SECTION_ORDER,
+  buildDialoguePracticeEpisode
+} = require("./dialoguePracticeEpisodeBuilder");
 
 function normalizeOptionalText(value) {
   if (typeof value !== "string") {
@@ -69,8 +34,24 @@ function normalizeBannedConcepts(value) {
   return result;
 }
 
-function mapSpeakerRole(speaker) {
-  return speaker === "A" ? "speaker_female_ja" : "speaker_male_ja";
+function normalizePodcastDrillInput(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const topic = String(source.topic || "").trim();
+  if (!topic) {
+    const error = new Error("topic is required for podcast drill episode building");
+    error.code = "PODCAST_DRILL_INPUT_INVALID";
+    throw error;
+  }
+
+  return {
+    topic,
+    grammarFocus: normalizeOptionalText(source.grammarFocus),
+    learnerBoundaryText: normalizeOptionalText(source.learnerBoundaryText),
+    bannedConcepts: normalizeBannedConcepts(source.bannedConcepts),
+    lines: Array.isArray(source.lines) ? source.lines : buildSeedLines(),
+    scenarioEn: normalizeOptionalText(source.scenarioEn) || topic,
+    scenarioJa: normalizeOptionalText(source.scenarioJa) || "日常の会話"
+  };
 }
 
 function buildSeedLines() {
@@ -86,187 +67,30 @@ function buildSeedLines() {
   ];
 }
 
+function isKanaLike(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return /^[\u3040-\u309F\u30A0-\u30FFー・。、？！\s]+$/.test(trimmed);
+}
+
 function buildPodcastDrillEpisode(input) {
   const normalized = normalizePodcastDrillInput(input);
-  const lines = buildSeedLines();
 
-  return {
-    formatVersion: "episode_v1",
-    format: "podcast_drill",
-    episode_type: "dialogue_practice",
-    title: `Dialogue Practice: ${normalized.topic}`,
+  return buildDialoguePracticeEpisode({
     topic: normalized.topic,
-    language: "ja",
-    learnerBoundary: {
-      boundaryText: normalized.learnerBoundaryText,
-      bannedConcepts: normalized.bannedConcepts,
-      grammarFocus: normalized.grammarFocus
-    },
-    speakerMap: {
-      narrator_en: null,
-      speaker_male_ja: null,
-      speaker_female_ja: null
-    },
-    sections: [
-      {
-        id: "sec-1",
-        type: "brief_intro",
-        steps: [
-          {
-            id: "bi-step-1-en",
-            role: "narrator_en",
-            text: `Today's topic is ${normalized.topic}. First listen to the full dialogue, then practise each line, and finally listen once more.`,
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          },
-          {
-            id: "bi-step-1-ja",
-            role: "speaker_female_ja",
-            text: "最初に会話全体を聞いて、そのあと一行ずつ練習し、最後にもう一度自然な会話を聞きます。",
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          }
-        ]
-      },
-      {
-        id: "sec-2",
-        type: "natural_dialogue_first",
-        steps: lines.map((line, index) => ({
-          id: `nd1-line-${index + 1}`,
-          role: mapSpeakerRole(line.speaker),
-          text: line.japaneseText,
-          speechText: null,
-          pronunciation_kana: null,
-          chunkType: "sentence",
-          repeatCount: 1,
-          pauseAfterMs: 0,
-          synthesisSpeed: 1,
-          interaction: "listen",
-          expectsLearnerResponse: false,
-          pausePromptLabel: null
-        }))
-      },
-      {
-        id: "sec-3",
-        type: "guided_dialogue",
-        steps: lines.flatMap((line, index) => {
-          const role = mapSpeakerRole(line.speaker);
-          const idBase = index + 1;
-          return [
-            {
-              id: `gd-step-${idBase}-en`,
-              role: "narrator_en",
-              text: line.englishMeaning,
-              speechText: null,
-              pronunciation_kana: null,
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 0,
-              synthesisSpeed: 0.98,
-              interaction: "listen",
-              expectsLearnerResponse: false,
-              pausePromptLabel: null
-            },
-            {
-              id: `gd-step-${idBase}-ja-clear`,
-              role,
-              text: line.japaneseText,
-              speechText: null,
-              pronunciation_kana: null,
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 2900,
-              synthesisSpeed: 0.9,
-              interaction: "repeat",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "repeat"
-            },
-            {
-              id: `gd-step-${idBase}-ja-natural`,
-              role,
-              text: line.japaneseText,
-              speechText: null,
-              pronunciation_kana: null,
-              chunkType: "sentence",
-              repeatCount: 1,
-              pauseAfterMs: 2900,
-              synthesisSpeed: 1,
-              interaction: "shadow",
-              expectsLearnerResponse: true,
-              pausePromptLabel: "shadow"
-            }
-          ];
-        })
-      },
-      {
-        id: "sec-4",
-        type: "natural_dialogue_final",
-        steps: lines.map((line, index) => ({
-          id: `nd2-line-${index + 1}`,
-          role: mapSpeakerRole(line.speaker),
-          text: line.japaneseText,
-          speechText: null,
-          pronunciation_kana: null,
-          chunkType: "sentence",
-          repeatCount: 1,
-          pauseAfterMs: 0,
-          synthesisSpeed: 1,
-          interaction: "listen",
-          expectsLearnerResponse: false,
-          pausePromptLabel: null
-        }))
-      },
-      {
-        id: "sec-5",
-        type: "brief_outro",
-        steps: [
-          {
-            id: "bo-step-1-en",
-            role: "narrator_en",
-            text: "Great work. You listened, practised each line, and heard the full dialogue again. Keep going.",
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          },
-          {
-            id: "bo-step-1-ja",
-            role: "speaker_male_ja",
-            text: "会話を通して聞いて、各行を練習して、最後にもう一度通して聞けました。この調子で続けましょう。",
-            speechText: null,
-            pronunciation_kana: null,
-            chunkType: "sentence",
-            repeatCount: 1,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98,
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pausePromptLabel: null
-          }
-        ]
-      }
-    ],
-    generationWarnings: []
-  };
+    scenarioEn: normalized.scenarioEn,
+    scenarioJa: normalized.scenarioJa,
+    lines: normalized.lines,
+    learnerBoundary: normalized.learnerBoundaryText,
+    grammarFocus: normalized.grammarFocus,
+    bannedConcepts: normalized.bannedConcepts,
+    warnings: []
+  });
 }
 
 module.exports = {

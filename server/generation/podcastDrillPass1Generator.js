@@ -67,6 +67,31 @@ function createPodcastDrillPass1Generator(env, options) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_DIALOGUE_LINES" };
     }
 
+    const scenarioEn = String(parsed.scenarioEn || "").trim();
+    if (!scenarioEn) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN" };
+    }
+    if (!containsLatinLetters(scenarioEn) || containsJapaneseCharacters(scenarioEn)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN" };
+    }
+    if (!isConciseScenarioPhrase(scenarioEn, "en")) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN" };
+    }
+
+    const scenarioJa = String(parsed.scenarioJa || "").trim();
+    if (!scenarioJa) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_JA" };
+    }
+    if (!containsJapaneseCharacters(scenarioJa) || containsLatinLetters(scenarioJa)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA" };
+    }
+    if (detectJapaneseMetaLanguage(scenarioJa)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_META_LANGUAGE" };
+    }
+    if (!isConciseScenarioPhrase(scenarioJa, "ja")) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA" };
+    }
+
     if (parsed.lines.length > 50) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES" };
     }
@@ -93,31 +118,21 @@ function createPodcastDrillPass1Generator(env, options) {
 
       const japaneseSentences = splitSentences(japaneseText, "ja");
       const englishSentences = splitSentences(englishMeaning, "en");
-      const splitCount = Math.max(japaneseSentences.length, 1);
-
-      for (let splitIndex = 0; splitIndex < splitCount; splitIndex += 1) {
-        const splitJapanese = String(japaneseSentences[splitIndex] || japaneseSentences[japaneseSentences.length - 1] || "").trim();
-        const splitEnglish = String(englishSentences[splitIndex] || englishSentences[englishSentences.length - 1] || englishMeaning).trim();
-
-        if (!splitJapanese || !splitEnglish) {
-          return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE" };
-        }
-        if (!containsLatinLetters(splitEnglish) || containsJapaneseCharacters(splitEnglish)) {
-          return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING" };
-        }
-        if (!containsJapaneseCharacters(splitJapanese) || containsLatinLetters(splitJapanese)) {
-          return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT" };
-        }
-        if (detectJapaneseMetaLanguage(splitJapanese)) {
-          return { valid: false, errorCode: "PODCAST_DRILL_PASS1_META_LANGUAGE" };
-        }
-        if (seenJapanese.has(splitJapanese)) {
-          return { valid: false, errorCode: "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE" };
-        }
-
-        seenJapanese.add(splitJapanese);
-        normalizedLines.push({ speaker, englishMeaning: splitEnglish, japaneseText: splitJapanese });
+      if (englishSentences.length !== 1) {
+        return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING" };
       }
+      if (japaneseSentences.length !== 1) {
+        return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT" };
+      }
+      if (detectJapaneseMetaLanguage(japaneseText)) {
+        return { valid: false, errorCode: "PODCAST_DRILL_PASS1_META_LANGUAGE" };
+      }
+      if (seenJapanese.has(japaneseText)) {
+        return { valid: false, errorCode: "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE" };
+      }
+
+      seenJapanese.add(japaneseText);
+      normalizedLines.push({ speaker, englishMeaning, japaneseText });
     }
 
     let hasSpeakerSwitch = false;
@@ -139,6 +154,8 @@ function createPodcastDrillPass1Generator(env, options) {
       valid: true,
       parsed: {
         title: String(parsed.title || "").trim() || null,
+        scenarioEn,
+        scenarioJa,
         lines: normalizedLines,
         diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics.map(d => String(d || "")).filter(d => d) : [],
         warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(w => String(w || "")).filter(w => w) : []
@@ -296,12 +313,34 @@ function containsLatinLetters(text) {
   return /[A-Za-z]/.test(String(text || ""));
 }
 
+function isConciseScenarioPhrase(text, language) {
+  const value = String(text || "").trim();
+  if (!value) {
+    return false;
+  }
+
+  const sentenceCount = splitSentences(value, language).length;
+  if (sentenceCount !== 1) {
+    return false;
+  }
+
+  if (language === "en") {
+    if (/[\r\n]/.test(value) || value.length > 80) {
+      return false;
+    }
+    const words = value.split(/\s+/).filter(Boolean);
+    return words.length <= 12;
+  }
+
+  return !(/[\r\n]/.test(value) || value.length > 50);
+}
+
 function buildMockPass1Output(topic, lineCount) {
   const resolvedCount = Number.isFinite(Number(lineCount)) ? Math.max(6, Math.round(Number(lineCount))) : 8;
   const sample = [
     { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
     { speaker: "B", englishMeaning: "Yeah, I am meeting a friend in the morning.", japaneseText: "うん、朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "Nice. What will you do in the afternoon?", japaneseText: "いいね。午後は何するの？" },
+    { speaker: "A", englishMeaning: "What will you do in the afternoon?", japaneseText: "午後は何するの？" },
     { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
     { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
     { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
@@ -316,6 +355,8 @@ function buildMockPass1Output(topic, lineCount) {
   const lines = sample.slice(0, resolvedCount);
   const mockOutput = {
     title: `Dialogue Practice: ${topic}`,
+    scenarioEn: "having a daily conversation",
+    scenarioJa: "日常の予定について話す会話",
     lines,
     diagnostics: ["mock_output"],
     warnings: []

@@ -13,6 +13,8 @@ function buildPass1(overrides) {
   return Object.assign(
     {
       topic: "weekend plans",
+      scenarioEn: "talking about weekend plans",
+      scenarioJa: "週末の予定について話す会話",
       lines: [
         { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
         { speaker: "B", englishMeaning: "I am meeting a friend in the morning.", japaneseText: "朝は友だちに会う予定だよ。" },
@@ -38,13 +40,19 @@ test("Pass 2 assembler normalizes structured lines", () => {
   }));
 
   assert.equal(normalized.topic, "weekend plans");
+  assert.equal(normalized.scenarioEn, "talking about weekend plans");
+  assert.equal(normalized.scenarioJa, "週末の予定について話す会話");
   assert.equal(normalized.lines.length, 4);
   assert.equal(normalized.lines[0].englishMeaning, "Weekend plans?");
   assert.equal(normalized.lines[0].japaneseText, "今週末、何か予定ある？");
 });
 
 test("Pass 2 episode has canonical metadata and finalized five sections", () => {
-  const episode = buildPass2Episode(buildPass1(), 300);
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `サンプル${i + 1}です。`
+  })) }), 300);
 
   assert.equal(episode.formatVersion, "episode_v1");
   assert.equal(episode.format, "podcast_drill");
@@ -59,7 +67,11 @@ test("Pass 2 episode has canonical metadata and finalized five sections", () => 
 });
 
 test("first/final natural dialogue are identical in text, order, and roles", () => {
-  const episode = buildPass2Episode(buildPass1(), 300);
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `会話${i + 1}です。`
+  })) }), 300);
   const first = episode.sections[1].steps;
   const final = episode.sections[3].steps;
 
@@ -75,7 +87,11 @@ test("first/final natural dialogue are identical in text, order, and roles", () 
 });
 
 test("guided dialogue uses EN/JA clear/JA natural triplets", () => {
-  const episode = buildPass2Episode(buildPass1(), 300);
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `文${i + 1}を話します。`
+  })) }), 300);
   const guided = episode.sections[2].steps;
 
   assert.equal(guided.length % 3, 0);
@@ -103,7 +119,11 @@ test("guided dialogue uses EN/JA clear/JA natural triplets", () => {
 });
 
 test("Pass 2 output passes episode contract validation", () => {
-  const episode = buildPass2Episode(buildPass1(), 300);
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `会話の文${i + 1}です。`
+  })) }), 300);
   const validation = validateEpisodeV1(episode);
   assert.equal(validation.valid, true, validation.diagnostics.join(" | "));
 });
@@ -114,7 +134,27 @@ test("assemblePass2Episode returns error for invalid lines", () => {
   assert.equal(result.errorCode, "PODCAST_DRILL_PASS2_INPUT_INVALID");
 });
 
-test("duration buckets target 3, 5, and 7 minute line counts", () => {
+test("bilingual intro and outro explicitly include scenario in both languages", () => {
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `文${i + 1}です。`
+  })) }), 300);
+
+  const introEn = episode.sections[0].steps[0].text;
+  const introJa = episode.sections[0].steps[1].text;
+  const outroEn = episode.sections[4].steps[0].text;
+  const outroJa = episode.sections[4].steps[1].text;
+
+  assert.ok(introEn.includes("talking about weekend plans"));
+  assert.ok(introJa.includes("週末の予定について話す会話"));
+  assert.equal(introJa.includes("一行ずつ"), false);
+  assert.ok(introJa.includes("セリフを一つずつ"));
+  assert.ok(outroEn.includes("talking about weekend plans"));
+  assert.ok(outroJa.includes("週末の予定について話す会話"));
+});
+
+test("duration buckets reject insufficient and excessive line counts without expansion", () => {
   const lines = [
     { speaker: "A", englishMeaning: "1", japaneseText: "一" },
     { speaker: "B", englishMeaning: "2", japaneseText: "二" },
@@ -122,17 +162,55 @@ test("duration buckets target 3, 5, and 7 minute line counts", () => {
     { speaker: "B", englishMeaning: "4", japaneseText: "四" }
   ];
 
-  const ep3 = buildPass2Episode(buildPass1({ lines }), 180);
-  const ep5 = buildPass2Episode(buildPass1({ lines }), 300);
-  const ep7 = buildPass2Episode(buildPass1({ lines }), 420);
+  assert.throws(
+    () => buildPass2Episode(buildPass1({ lines }), 300),
+    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT"
+  );
 
-  assert.equal(ep3.sections[1].steps.length, 6);
-  assert.equal(ep5.sections[1].steps.length, 8);
-  assert.equal(ep7.sections[1].steps.length, 10);
+  const tooManyLines = Array.from({ length: 13 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `line ${i + 1}`,
+    japaneseText: `文${i + 1}です。`
+  }));
+  assert.throws(
+    () => buildPass2Episode(buildPass1({ lines: tooManyLines }), 420),
+    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG"
+  );
+});
+
+test("guided pauses scale with short, medium, and long Japanese lines", () => {
+  const variableLines = [
+    { speaker: "A", englishMeaning: "Yes.", japaneseText: "はい。" },
+    { speaker: "B", englishMeaning: "I can come after work.", japaneseText: "仕事のあとなら行けます。" },
+    { speaker: "A", englishMeaning: "Could we move the reservation to tomorrow afternoon after we confirm transport and check-in times?", japaneseText: "移動時間とチェックインの時刻を確認したうえで、予約を明日の午後に変更できますか。" },
+    { speaker: "B", englishMeaning: "Sure.", japaneseText: "もちろん。" },
+    { speaker: "A", englishMeaning: "Thanks.", japaneseText: "ありがとう。" },
+    { speaker: "B", englishMeaning: "See you then.", japaneseText: "では、そのときに。" },
+    { speaker: "A", englishMeaning: "Okay.", japaneseText: "そうですね。" },
+    { speaker: "B", englishMeaning: "Great.", japaneseText: "助かります。" }
+  ];
+
+  const episode = buildPass2Episode(buildPass1({ lines: variableLines }), 300);
+  const guided = episode.sections[2].steps;
+
+  const shortClear = guided[1].pauseAfterMs;
+  const shortShadow = guided[2].pauseAfterMs;
+  const mediumClear = guided[4].pauseAfterMs;
+  const longClear = guided[7].pauseAfterMs;
+
+  assert.ok(shortClear >= 900);
+  assert.ok(shortClear < 2000);
+  assert.ok(shortShadow < shortClear);
+  assert.ok(mediumClear > shortClear);
+  assert.ok(longClear > mediumClear);
 });
 
 test("playback instance ids are stable for transcript synchronization and seek mapping", () => {
-  const episode = buildPass2Episode(buildPass1(), 300);
+  const episode = buildPass2Episode(buildPass1({ lines: Array.from({ length: 8 }).map((_, i) => ({
+    speaker: i % 2 === 0 ? "A" : "B",
+    englishMeaning: `Line ${i + 1}`,
+    japaneseText: `会話の文${i + 1}です。`
+  })) }), 300);
   const composed = composeEpisodeScaffolding(episode, {
     defaults: {
       locale: "ja-JP",

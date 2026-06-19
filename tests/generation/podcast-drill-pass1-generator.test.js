@@ -27,44 +27,81 @@ test("Pass 1 prompt targets finalized dialogue practice structure", () => {
   assert.ok(prompt.includes("speaker"));
   assert.ok(prompt.includes("englishMeaning"));
   assert.ok(prompt.includes("japaneseText"));
+  assert.ok(prompt.includes("scenarioEn"));
+  assert.ok(prompt.includes("scenarioJa"));
   assert.equal(prompt.includes("setup -> phrase_warmup"), false);
   assert.equal(prompt.includes("shadowing_marathon"), false);
 });
 
 test("Pass 1 validator accepts valid structured output", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
-  const validation = generator.validatePass1Output(JSON.stringify({ lines: validLines(8), diagnostics: [], warnings: [] }));
+  const validation = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "checking into a hotel",
+    scenarioJa: "ホテルでチェックインする会話",
+    lines: validLines(8),
+    diagnostics: [],
+    warnings: []
+  }));
 
   assert.equal(validation.valid, true);
   assert.equal(validation.parsed.lines.length, 8);
+  assert.equal(validation.parsed.scenarioEn, "checking into a hotel");
+  assert.equal(validation.parsed.scenarioJa, "ホテルでチェックインする会話");
 });
 
 test("Pass 1 validator rejects language mixing and meta language", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const badEnglish = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "weekend plans",
+    scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "週末 plan", japaneseText: "今週末、何か予定ある？" }]
   }));
   assert.equal(badEnglish.valid, false);
   assert.equal(badEnglish.errorCode, "PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING");
 
   const badJapanese = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "weekend plans",
+    scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "Weekend plans?", japaneseText: "Weekend plans?" }]
   }));
   assert.equal(badJapanese.valid, false);
   assert.equal(badJapanese.errorCode, "PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT");
 
   const metaJapanese = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "weekend plans",
+    scenarioJa: "週末の予定を話す会話",
     lines: [{ speaker: "A", englishMeaning: "Let's practice this sentence.", japaneseText: "次の例文を練習しましょう。" }]
   }));
   assert.equal(metaJapanese.valid, false);
   assert.equal(metaJapanese.errorCode, "PODCAST_DRILL_PASS1_META_LANGUAGE");
 });
 
+test("Pass 1 validator requires valid bilingual scenario metadata", () => {
+  const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const missingScenarioEn = generator.validatePass1Output(JSON.stringify({
+    scenarioJa: "ホテルでチェックインする会話",
+    lines: validLines(8)
+  }));
+  assert.equal(missingScenarioEn.valid, false);
+  assert.equal(missingScenarioEn.errorCode, "PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN");
+
+  const invalidScenarioJa = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "checking into a hotel",
+    scenarioJa: "次の例文を練習しましょう。",
+    lines: validLines(8)
+  }));
+  assert.equal(invalidScenarioJa.valid, false);
+  assert.equal(invalidScenarioJa.errorCode, "PODCAST_DRILL_PASS1_META_LANGUAGE");
+});
+
 test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const duplicate = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "weekend plans",
+    scenarioJa: "週末の予定を話す会話",
     lines: [
       { speaker: "A", englishMeaning: "Line 1", japaneseText: "今日は予定ある？" },
       { speaker: "B", englishMeaning: "Line 2", japaneseText: "今日は予定ある？" }
@@ -74,6 +111,8 @@ test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", (
   assert.equal(duplicate.errorCode, "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE");
 
   const noSwitch = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "weekend plans",
+    scenarioJa: "週末の予定を話す会話",
     lines: [
       { speaker: "A", englishMeaning: "Line 1", japaneseText: "今日は予定ある？" },
       { speaker: "A", englishMeaning: "Line 2", japaneseText: "午後はどうする？" }
@@ -83,32 +122,47 @@ test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", (
   assert.equal(noSwitch.errorCode, "PODCAST_DRILL_PASS1_NO_SPEAKER_SWITCH");
 });
 
-test("Pass 1 validator splits multi-sentence lines into separate dialogue lines", () => {
+test("Pass 1 validator rejects multi-sentence englishMeaning without splitting", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "checking into a hotel",
+    scenarioJa: "ホテルでチェックインする会話",
     lines: [
       {
         speaker: "A",
         englishMeaning: "Here is your room key. Breakfast is served on the first floor.",
         japaneseText: "こちらがお部屋の鍵です。朝食は一階でお召し上がりいただけます。"
-      },
-      {
-        speaker: "B",
-        englishMeaning: "Thank you.",
-        japaneseText: "ありがとうございます。"
       }
     ]
   }));
 
-  assert.equal(validation.valid, true);
-  assert.equal(validation.parsed.lines.length, 3);
-  assert.equal(validation.parsed.lines[0].japaneseText, "こちらがお部屋の鍵です。");
-  assert.equal(validation.parsed.lines[1].japaneseText, "朝食は一階でお召し上がりいただけます。");
+  assert.equal(validation.valid, false);
+  assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING");
+});
+
+test("Pass 1 validator rejects multi-sentence japaneseText without splitting", () => {
+  const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
+  const validation = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "checking into a hotel",
+    scenarioJa: "ホテルでチェックインする会話",
+    lines: [
+      {
+        speaker: "A",
+        englishMeaning: "Here is your room key.",
+        japaneseText: "こちらがお部屋の鍵です。朝食は一階でお召し上がりいただけます。"
+      }
+    ]
+  }));
+
+  assert.equal(validation.valid, false);
+  assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT");
 });
 
 test("Pass 1 validator rejects dialogue that ends on unanswered question", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
   const validation = generator.validatePass1Output(JSON.stringify({
+    scenarioEn: "asking about plans",
+    scenarioJa: "予定について聞く会話",
     lines: [
       { speaker: "A", englishMeaning: "Do you have plans?", japaneseText: "予定はありますか。" },
       { speaker: "B", englishMeaning: "Yes, in the morning.", japaneseText: "はい、朝に予定があります。" },
@@ -138,9 +192,23 @@ test("Pass 1 generator performs bounded retries for invalid provider output", as
         generatePass1: async () => {
           attempts += 1;
           if (attempts < 3) {
-            return { rawOutput: JSON.stringify({ lines: [{ speaker: "A", englishMeaning: "x", japaneseText: "x" }] }) };
+            return {
+              rawOutput: JSON.stringify({
+                scenarioEn: "checking into a hotel",
+                scenarioJa: "ホテルでチェックインする会話",
+                lines: [{ speaker: "A", englishMeaning: "x", japaneseText: "x" }]
+              })
+            };
           }
-          return { rawOutput: JSON.stringify({ lines: validLines(8), diagnostics: [], warnings: [] }) };
+          return {
+            rawOutput: JSON.stringify({
+              scenarioEn: "checking into a hotel",
+              scenarioJa: "ホテルでチェックインする会話",
+              lines: validLines(8),
+              diagnostics: [],
+              warnings: []
+            })
+          };
         }
       }
     }
