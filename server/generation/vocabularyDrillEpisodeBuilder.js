@@ -1,7 +1,10 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
-const { containsLatinLetters } = require("./japaneseTextPolicy");
+const {
+  containsLatinLetters,
+  normalizeSegmentForMatching
+} = require("./latinPronunciationSegments");
 
 const EPISODE_TYPE = "vocabulary_drill";
 const SECTION_ORDER = ["brief_intro", "vocabulary_practice", "brief_outro"];
@@ -13,78 +16,6 @@ function normalizeText(value) {
 function countJapaneseCharacters(text) {
   const matches = String(text || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g);
   return matches ? matches.length : 0;
-}
-
-// Convert Latin letters to katakana for fallback pronunciation
-// e.g., "SNS" -> "エスエヌエス", "Wi-Fi" -> "ウィーファイ"
-function latinToKatakana(latin) {
-  const lower = String(latin || "").toLowerCase();
-  const kataMap = {
-    a: "ア", b: "ベ", c: "セ", d: "デ", e: "エ", f: "フ", g: "ジ", h: "ヒ", i: "アイ",
-    j: "ジェ", k: "ケ", l: "エル", m: "エム", n: "エヌ", o: "オ", p: "ペ", q: "キュー",
-    r: "アール", s: "エス", t: "ティ", u: "ユー", v: "ブイ", w: "ダブリュー", x: "エックス",
-    y: "ワイ", z: "ゼット", "-": ""
-  };
-  
-  let result = "";
-  for (const char of lower) {
-    if (char === " " || char === "-") {
-      result += "";
-    } else if (kataMap[char]) {
-      result += kataMap[char];
-    } else {
-      result += char;
-    }
-  }
-  return result;
-}
-
-// For ANY text with embedded Latin letters, create speechText
-// e.g., "会社はSNSで宣伝する" -> "会社はエスエヌエスで宣伝する"
-function createSpeechTextForSentenceWithLatin(japaneseSentence) {
-  const text = String(japaneseSentence || "");
-  if (!containsLatinLetters(text)) {
-    return null; // No Latin letters, no speechText needed
-  }
-  
-  // Replace all sequences of Latin letters (including hyphens) with their katakana equivalents
-  return text.replace(/[A-Za-z][-A-Za-z]*/g, (match) => latinToKatakana(match));
-}
-
-// If provider gave partial readingKana, try to complete it
-// e.g., wordJa="SNS広告", readingKana="こうこく" -> returns "エスエヌエスこうこく"
-// If readingKana is empty/missing, falls back to Latin-to-Katakana conversion
-function enhanceReadingKanaForMixedTerm(wordJa, providedReading) {
-  const provided = normalizeText(providedReading);
-  
-  // If reading already seems comprehensive (4+ kana), use it as-is
-  const kanaCount = (provided.match(/[\u3040-\u309F\u30A0-\u30FF]/g) || []).length;
-  if (kanaCount >= 4) {
-    return provided;
-  }
-  
-  // Try to extract and convert Latin portion
-  const latinMatch = wordJa.match(/[A-Za-z\-]+/g) || [];
-  if (latinMatch.length === 0) {
-    // No Latin letters found (shouldn't happen for mixed terms, but be defensive)
-    return provided || "";
-  }
-  
-  // Build complete reading by converting Latin letters
-  let enhanced = "";
-  for (const latin of latinMatch) {
-    const kata = latinToKatakana(latin);
-    enhanced += kata;
-  }
-  
-  // Add the provided Japanese reading if available
-  if (provided && kanaCount > 0) {
-    // If provider gave partial reading, combine with our Latin conversion
-    enhanced += provided;
-  }
-  
-  // If nothing was enhanced, at least return the original provided value
-  return enhanced || provided || "";
 }
 
 function clamp(value, min, max) {
@@ -110,17 +41,59 @@ function naturalPauseMs(text) {
   return clamp(estimatePauseMs(text) * 0.9, 800, 4800);
 }
 
-function replaceExactOccurrences(text, target, replacement) {
-  const source = normalizeText(text);
-  const from = normalizeText(target);
-  const to = normalizeText(replacement);
-  if (!source || !from || !to) {
-    return source;
+function buildPronunciationPlan(item, idBase) {
+  const plans = Array.isArray(item && item.pronunciations) ? item.pronunciations : [];
+  const entries = [];
+  const seen = new Set();
+
+  for (const plan of plans) {
+    const surface = normalizeText(plan && plan.surface);
+    const readingKana = normalizeText(plan && plan.readingKana);
+    const key = normalizeSegmentForMatching(surface);
+    if (!surface || !readingKana || !key || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    entries.push({ key, surface, readingKana });
   }
 
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "g");
-  return source.replace(re, to);
+  if (!entries.length) {
+    return { byKey: new Map(), orderedSurfaces: [] };
+  }
+
+  // Longest first for deterministic replacement when surfaces overlap.
+  entries.sort((a, b) => b.surface.length - a.surface.length);
+  const byKey = new Map(entries.map((entry) => [entry.key, entry.readingKana]));
+  const orderedSurfaces = entries.map((entry) => entry.surface);
+  return { byKey, orderedSurfaces, idBase };
+}
+
+function applyPronunciationPlanToSentence(text, plan, idBase, sentenceLabel) {
+  const source = normalizeText(text);
+  if (!containsLatinLetters(source)) {
+    return null;
+  }
+
+  const byKey = plan && plan.byKey instanceof Map ? plan.byKey : new Map();
+  if (byKey.size === 0) {
+    throw new Error(`${idBase}: missing pronunciation plan for ${sentenceLabel}`);
+  }
+
+  const tokenRe = /[A-Za-zＡ-Ｚａ-ｚ](?:[A-Za-zＡ-Ｚａ-ｚ0-9０-９]*)(?:[-‐‑‒–—―−﹘﹣－][A-Za-zＡ-Ｚａ-ｚ0-9０-９]+)*/g;
+  const speechText = source.replace(tokenRe, (surface) => {
+    const key = normalizeSegmentForMatching(surface);
+    const readingKana = byKey.get(key);
+    if (!readingKana) {
+      throw new Error(`${idBase}: unresolved Latin segment in ${sentenceLabel}: ${surface}`);
+    }
+    return readingKana;
+  });
+
+  if (containsLatinLetters(speechText)) {
+    throw new Error(`${idBase}: unresolved Latin letters remain in ${sentenceLabel}`);
+  }
+
+  return speechText;
 }
 
 function buildVocabularyPracticeSteps(items) {
@@ -139,55 +112,9 @@ function buildVocabularyPracticeSteps(items) {
     const exampleJa = normalizeText(item.exampleJa);
     const exampleEn = normalizeText(item.exampleEn);
     const readingKana = normalizeText(item.readingKana);
-    const hasLatinWord = containsLatinLetters(wordJa);
-    const hasJapaneseChars = countJapaneseCharacters(wordJa) > 0;
-    const isMixedLatinJapanese = hasLatinWord && hasJapaneseChars;
-    
-    // For mixed Latin/Japanese terms, enhance incomplete readingKana with fallback
-    let effectiveReading = readingKana;
-    if (hasLatinWord) {
-      // Always enhance for Latin terms, even if readingKana is partially provided or empty
-      effectiveReading = enhanceReadingKanaForMixedTerm(wordJa, readingKana || "");
-    }
-    
-    const replacementKana = hasLatinWord && effectiveReading ? effectiveReading : "";
-    const collocationHasLatin = containsLatinLetters(collocationJa);
-    const exampleHasLatin = containsLatinLetters(exampleJa);
-    
-    // Try to replace the term in collocations/examples with reading
-    let collocationSpeechText = null;
-    let exampleSpeechText = null;
-    
-    if (replacementKana) {
-      // We have effectiveReading from the vocabulary word - use it for replacement
-      const collocationReplaced = replaceExactOccurrences(collocationJa, wordJa, replacementKana);
-      // For mixed Latin/Japanese terms (e.g., "SNS広告"), regex boundaries might not work
-      // So use simple replace as fallback only for those cases
-      if (isMixedLatinJapanese && collocationReplaced === collocationJa && collocationJa.includes(wordJa)) {
-        // Fallback for mixed terms: use simple replace
-        collocationSpeechText = collocationJa.replace(wordJa, replacementKana);
-      } else {
-        collocationSpeechText = collocationReplaced;
-      }
-      
-      // Same for example
-      const exampleReplaced = replaceExactOccurrences(exampleJa, wordJa, replacementKana);
-      if (isMixedLatinJapanese && exampleReplaced === exampleJa && exampleJa.includes(wordJa)) {
-        // Fallback for mixed terms: use simple replace
-        exampleSpeechText = exampleJa.replace(wordJa, replacementKana);
-      } else {
-        exampleSpeechText = exampleReplaced;
-      }
-    } else {
-      // No replacementKana from vocabulary word, but check if sentences have Latin letters
-      // If so, create generic speechText by converting all Latin to katakana
-      if (collocationHasLatin) {
-        collocationSpeechText = createSpeechTextForSentenceWithLatin(collocationJa);
-      }
-      if (exampleHasLatin) {
-        exampleSpeechText = createSpeechTextForSentenceWithLatin(exampleJa);
-      }
-    }
+    const plan = buildPronunciationPlan(item, idBase);
+    const collocationSpeechText = applyPronunciationPlanToSentence(collocationJa, plan, idBase, "collocationJa");
+    const exampleSpeechText = applyPronunciationPlanToSentence(exampleJa, plan, idBase, "exampleJa");
 
     const wordClearPause = clearPauseMs(wordJa);
     const wordNaturalPause = naturalPauseMs(wordJa);
@@ -218,7 +145,7 @@ function buildVocabularyPracticeSteps(items) {
       role,
       text: wordJa,
       speechText: null,
-      pronunciation_kana: effectiveReading || null,
+      pronunciation_kana: readingKana || null,
       chunkType: "phrase",
       repeatCount: 1,
       pauseAfterMs: wordClearPause,
@@ -234,7 +161,7 @@ function buildVocabularyPracticeSteps(items) {
       role,
       text: wordJa,
       speechText: null,
-      pronunciation_kana: effectiveReading || null,
+      pronunciation_kana: readingKana || null,
       chunkType: "phrase",
       repeatCount: 1,
       pauseAfterMs: wordNaturalPause,

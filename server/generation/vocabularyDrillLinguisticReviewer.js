@@ -14,14 +14,15 @@ function buildVocabularyReviewPrompt(context, items) {
   const topic = (context && context.topic) || "general";
 
   const itemsList = Array.isArray(items)
-    ? items.map((item, idx) => 
-        `${idx + 1}. ID: ${item.id || `item-${idx + 1}`}\n` +
-        `   Word: ${item.wordJa}\n` +
-        `   Reading: ${item.readingKana}\n` +
-        `   Meaning: ${item.meaningEn}\n` +
-        `   Collocation: ${item.collocationJa} (${item.collocationMeaningEn})\n` +
-        `   Example: ${item.exampleJa} (${item.exampleEn})`
-      ).join("\n")
+    ? items.map((item, idx) =>
+      `${idx + 1}. ID: ${item.id || `item-${idx + 1}`}\n`
+      + `   Word: ${item.wordJa}\n`
+      + `   Full reading: ${item.readingKana}\n`
+      + `   Pronunciations: ${JSON.stringify(Array.isArray(item.pronunciations) ? item.pronunciations : [])}\n`
+      + `   Meaning: ${item.meaningEn}\n`
+      + `   Collocation: ${item.collocationJa} (${item.collocationMeaningEn})\n`
+      + `   Example: ${item.exampleJa} (${item.exampleEn})`
+    ).join("\n")
     : "";
 
   const sourceSpecificChecks = source === "manual_vocabulary_list"
@@ -31,22 +32,11 @@ function buildVocabularyReviewPrompt(context, items) {
     ? "      \"requestedTermPreserved\": true"
     : "      \"topicRelevant\": true";
 
-  // For specialized topics, vocabulary may exceed base learner level.
-  const topicLower = String(topic || "").toLowerCase();
-  const specializedTopics = ["sns", "social media", "advertising", "marketing", "business", "it", "テクノロジー", "ソーシャルメディア", "マーケティング", "ビジネス", "広告"];
-  const isSpecializedTopic = specializedTopics.some((token) => topicLower.includes(String(token).toLowerCase()));
-  const learnerLevelGuidance = isSpecializedTopic
-    ? `For "${topic}" (a specialized topic), vocabulary may be more advanced than typical ${learnerLevel} material. 
-Evaluate learnerLevelAppropriate based on: (1) is it natural Japanese for this domain? (2) would a dedicated lesson on this topic justify teaching this term? 
-Reject only if vocabulary is wildly inappropriate even for a specialized lesson.`
-    : `Vocabulary should be appropriate for learner level ${learnerLevel}.`;
-
   return `Review vocabulary items for linguistic correctness.
 
 Source: ${source}
 Topic: ${topic}
 Learner level: ${learnerLevel}
-Specialized topic guidance: ${learnerLevelGuidance}
 
 Items to review:
 ${itemsList}
@@ -55,7 +45,9 @@ For each item, respond with a JSON array with one object per item. Each must hav
 - "id": the exact item ID
 - "valid": true if all aspects are correct, false otherwise
 - "checks": object with boolean properties:
-  - "readingCorrect": true if reading accurately represents the word
+  - "fullReadingCorrect": true if readingKana accurately represents the full wordJa
+  - "latinPronunciationsCorrect": true if each pronunciations entry has correct kana for its surface
+  - "pronunciationsConsistent": true if pronunciation entries are consistent with usage in wordJa/collocationJa/exampleJa
   - "meaningAccurate": true if meaning is accurate and appropriate
   - "collocationNatural": true if collocation is natural Japanese
   - "exampleUsesIntendedSense": true if example uses the intended sense of polysemous words
@@ -70,7 +62,9 @@ Example response format (strict JSON only, no prose):
     "id": "item-1",
     "valid": true,
     "checks": {
-      "readingCorrect": true,
+      "fullReadingCorrect": true,
+      "latinPronunciationsCorrect": true,
+      "pronunciationsConsistent": true,
       "meaningAccurate": true,
       "collocationNatural": true,
       "exampleUsesIntendedSense": true,
@@ -97,7 +91,9 @@ function buildMockReviewAllValid(items, context) {
         id: item.id || `item-${items.indexOf(item) + 1}`,
         valid: true,
         checks: {
-          readingCorrect: true,
+          fullReadingCorrect: true,
+          latinPronunciationsCorrect: true,
+          pronunciationsConsistent: true,
           meaningAccurate: true,
           collocationNatural: true,
           exampleUsesIntendedSense: true,
@@ -127,7 +123,9 @@ function buildMockReviewOneInvalid(items, context) {
       id: item.id || `item-${idx + 1}`,
       valid: !isFirstItem,
       checks: {
-        readingCorrect: true,
+        fullReadingCorrect: true,
+        latinPronunciationsCorrect: true,
+        pronunciationsConsistent: true,
         meaningAccurate: !isFirstItem,
         collocationNatural: true,
         exampleUsesIntendedSense: true,

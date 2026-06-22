@@ -9,6 +9,7 @@ function buildLatinItem(overrides) {
     id: "item-1",
     wordJa: "AI",
     readingKana: "えーあい",
+    pronunciations: [{ surface: "AI", readingKana: "えーあい" }],
     meaningEn: "artificial intelligence",
     collocationJa: "AI技術を学ぶ。",
     collocationMeaningEn: "study AI technology.",
@@ -37,6 +38,7 @@ test("Wi-Fi Vocabulary Drill episode passes validateEpisodeV1", () => {
   const result = validateEpisodeV1(buildEpisode(buildLatinItem({
     wordJa: "Wi-Fi",
     readingKana: "わいふぁい",
+    pronunciations: [{ surface: "Wi-Fi", readingKana: "わいふぁい" }],
     meaningEn: "wireless network",
     collocationJa: "Wi-Fi環境を確認する。",
     collocationMeaningEn: "check the Wi-Fi environment.",
@@ -50,6 +52,7 @@ test("Tシャツ Vocabulary Drill episode passes validateEpisodeV1", () => {
   const result = validateEpisodeV1(buildEpisode(buildLatinItem({
     wordJa: "Tシャツ",
     readingKana: "てぃーしゃつ",
+    pronunciations: [{ surface: "T", readingKana: "てぃー" }],
     meaningEn: "T-shirt",
     collocationJa: "Tシャツを着る。",
     collocationMeaningEn: "wear a T-shirt.",

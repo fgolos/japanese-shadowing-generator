@@ -13,9 +13,10 @@ test("supported mixed Japanese Latin terms pass", () => {
   assert.equal(isAllowedVocabularyWordJa("Tシャツ"), true);
 });
 
-test("unsupported mixed Japanese Latin terms are rejected", () => {
-  assert.equal(isAllowedVocabularyWordJa("hello猫"), false);
-  assert.equal(isAllowedVocabularyWordJa("database語彙"), false);
+test("mixed Japanese Latin terms are allowed generically without allowlist", () => {
+  assert.equal(isAllowedVocabularyWordJa("hello猫"), true);
+  assert.equal(isAllowedVocabularyWordJa("database語彙"), true);
+  assert.equal(isAllowedVocabularyWordJa("ChatGPT活用法"), true);
 });
 
 test("unicode hyphen variants normalize consistently", () => {

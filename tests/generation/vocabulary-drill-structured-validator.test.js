@@ -8,6 +8,7 @@ function buildBaseItem(overrides) {
     id: "item-1",
     wordJa: "週末",
     readingKana: "しゅうまつ",
+    pronunciations: [],
     meaningEn: "weekend",
     collocationJa: "週末を過ごす。",
     collocationMeaningEn: "spend the weekend.",
@@ -27,12 +28,38 @@ test("arbitrary English wordJa is rejected", () => {
 
 test("supported Latin-script Japanese terms are accepted", () => {
   const result = validateVocabularyDrillItems([
-    buildBaseItem({ id: "item-1", wordJa: "AI", readingKana: "えーあい", collocationJa: "AIを使う。", exampleJa: "仕事でAIを使います。" }),
-    buildBaseItem({ id: "item-2", wordJa: "SNS", readingKana: "えすえぬえす", collocationJa: "SNSを見る。", exampleJa: "毎晩SNSを見ます。" }),
-    buildBaseItem({ id: "item-3", wordJa: "Wi-Fi", readingKana: "わいふぁい", collocationJa: "Wi-Fiに接続する。", exampleJa: "カフェでWi-Fiに接続します。" }),
-    buildBaseItem({ id: "item-4", wordJa: "Tシャツ", readingKana: "てぃーしゃつ", collocationJa: "Tシャツを着る。", exampleJa: "夏は白いTシャツを着ます。" })
+    buildBaseItem({ id: "item-1", wordJa: "AI", readingKana: "えーあい", pronunciations: [{ surface: "AI", readingKana: "えーあい" }], collocationJa: "AIを使う。", exampleJa: "仕事でAIを使います。" }),
+    buildBaseItem({ id: "item-2", wordJa: "SNS", readingKana: "えすえぬえす", pronunciations: [{ surface: "SNS", readingKana: "えすえぬえす" }], collocationJa: "SNSを見る。", exampleJa: "毎晩SNSを見ます。" }),
+    buildBaseItem({ id: "item-3", wordJa: "Wi-Fi", readingKana: "わいふぁい", pronunciations: [{ surface: "Wi-Fi", readingKana: "わいふぁい" }], collocationJa: "Wi-Fiに接続する。", exampleJa: "カフェでWi-Fiに接続します。" }),
+    buildBaseItem({ id: "item-4", wordJa: "Tシャツ", readingKana: "てぃーしゃつ", pronunciations: [{ surface: "T", readingKana: "てぃー" }], collocationJa: "Tシャツを着る。", exampleJa: "夏は白いTシャツを着ます。" })
   ]);
   assert.equal(result.valid, true, JSON.stringify(result, null, 2));
+});
+
+test("missing pronunciation coverage for Latin segment is rejected", () => {
+  const result = validateVocabularyDrillItems([
+    buildBaseItem({
+      wordJa: "SNS広告",
+      readingKana: "えすえぬえすこうこく",
+      pronunciations: [],
+      collocationJa: "SNS広告を見る。",
+      exampleJa: "毎朝SNS広告を確認します。"
+    })
+  ]);
+  assert.equal(result.valid, false);
+  assert.ok((result.diagnostics || [])[0].includes("missing pronunciation"));
+});
+
+test("extra pronunciation surfaces absent from text are rejected", () => {
+  const result = validateVocabularyDrillItems([
+    buildBaseItem({
+      wordJa: "宣伝",
+      readingKana: "せんでん",
+      pronunciations: [{ surface: "SNS", readingKana: "えすえぬえす" }]
+    })
+  ]);
+  assert.equal(result.valid, false);
+  assert.ok((result.diagnostics || [])[0].includes("absent from item text"));
 });
 
 test("readingKana validation is strict", () => {

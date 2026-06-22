@@ -7,6 +7,11 @@ const {
   isValidReadingKana,
   normalizeVocabularyTermForComparison
 } = require("./japaneseTextPolicy");
+const {
+  containsLatinLetters,
+  extractDistinctLatinSegmentsFromVocabularyItem,
+  normalizeSegmentForMatching
+} = require("./latinPronunciationSegments");
 
 /**
  * Vocabulary Drill Structured Validator
@@ -84,6 +89,73 @@ function validateVocabularyItem(item, index) {
       valid: false,
       reason: `items[${index}] readingKana must contain kana only, no kanji`
     };
+  }
+
+  const pronunciations = Array.isArray(item.pronunciations) ? item.pronunciations : [];
+  const extractedSegments = extractDistinctLatinSegmentsFromVocabularyItem(item);
+  const extractedMap = new Map(extractedSegments.map((seg) => [seg.key, seg.surface]));
+  const seenPronunciationSurfaces = new Set();
+
+  for (let pIdx = 0; pIdx < pronunciations.length; pIdx += 1) {
+    const plan = pronunciations[pIdx];
+    if (!plan || typeof plan !== "object") {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciations[${pIdx}] must be an object`
+      };
+    }
+
+    const surface = String(plan.surface || "").trim();
+    const reading = String(plan.readingKana || "").trim();
+    if (!surface || !reading) {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciations[${pIdx}] must include non-empty surface and readingKana`
+      };
+    }
+    if (!containsLatinLetters(surface)) {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciations[${pIdx}] surface must contain Latin letters`
+      };
+    }
+    if (!isValidReadingKana(reading)) {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciations[${pIdx}] readingKana must contain kana only`
+      };
+    }
+
+    const key = normalizeSegmentForMatching(surface);
+    if (!key) {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciations[${pIdx}] surface normalization failed`
+      };
+    }
+    if (seenPronunciationSurfaces.has(key)) {
+      return {
+        valid: false,
+        reason: `items[${index}] duplicate pronunciation surface: ${surface}`
+      };
+    }
+    seenPronunciationSurfaces.add(key);
+
+    if (!extractedMap.has(key)) {
+      return {
+        valid: false,
+        reason: `items[${index}] pronunciation surface absent from item text: ${surface}`
+      };
+    }
+  }
+
+  for (const segment of extractedSegments) {
+    if (!seenPronunciationSurfaces.has(segment.key)) {
+      return {
+        valid: false,
+        reason: `items[${index}] missing pronunciation for Latin segment: ${segment.surface}`
+      };
+    }
   }
 
   // Validate meaningEn: must be English-only
@@ -220,6 +292,10 @@ function validateVocabularyDrillItems(items) {
       id: String(item.id || `item-${idx + 1}`).trim(),
       wordJa: String(item.wordJa || "").trim(),
       readingKana: String(item.readingKana || "").trim(),
+      pronunciations: (Array.isArray(item.pronunciations) ? item.pronunciations : []).map((plan) => ({
+        surface: String(plan && plan.surface || "").trim(),
+        readingKana: String(plan && plan.readingKana || "").trim()
+      })),
       meaningEn: String(item.meaningEn || "").trim(),
       collocationJa: String(item.collocationJa || "").trim(),
       collocationMeaningEn: String(item.collocationMeaningEn || "").trim(),

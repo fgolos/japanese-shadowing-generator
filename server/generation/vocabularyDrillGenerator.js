@@ -16,8 +16,10 @@ const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
 const {
   isAllowedVocabularyWordJa,
-  normalizeVocabularyTermForComparison
+  normalizeVocabularyTermForComparison,
+  containsJapaneseCharacters
 } = require("./japaneseTextPolicy");
+const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -99,72 +101,6 @@ function resolveItemProfile(targetDurationSec) {
 
 function normalizeJapaneseTerm(value) {
   return normalizeVocabularyTermForComparison(value);
-}
-
-function containsJapaneseCharacters(text) {
-  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(String(text || ""));
-}
-
-async function translateTopicToEnglish(topic, adapter, mode) {
-  const topicText = String(topic || "").trim();
-  
-  // If no Japanese characters, return as-is
-  if (!containsJapaneseCharacters(topicText)) {
-    return topicText;
-  }
-
-  // If mock mode or no adapter, use fallback
-  if (mode === "mock" || !adapter || typeof adapter.generatePass1 !== "function") {
-    // Fallback: return original topic (will be handled by metadata function)
-    return topicText;
-  }
-
-  // Use provider to translate topic
-  try {
-    const translationPrompt = `Translate this Japanese topic to a concise English phrase (2-5 words).
-
-Japanese topic: ${topicText}
-
-Return ONLY the English translation as a single line, no other text.`;
-
-    const result = await adapter.generatePass1({
-      prompt: translationPrompt,
-      input: {
-        requestedTopic: topicText,
-        contentSource: "translation_helper"
-      }
-    });
-
-    if (result && result.rawOutput) {
-      let rawText = String(result.rawOutput || "").trim();
-      
-      // If provider returned JSON, try to parse it and extract translation field
-      if (rawText.startsWith('{') && rawText.includes('"translation"')) {
-        try {
-          const parsed = JSON.parse(rawText);
-          if (parsed.translation && typeof parsed.translation === 'string') {
-            rawText = parsed.translation;
-          }
-        } catch (_) {
-          // Not JSON, continue with raw text
-        }
-      }
-      
-      const translated = stripMarkdownFence(rawText)
-        .split("\n")[0]  // Take first line only
-        .trim();
-      
-      // Validate translated text is English only
-      if (translated && !containsJapaneseCharacters(translated) && translated.length > 0) {
-        return translated;
-      }
-    }
-  } catch (error) {
-    // Fallback to original on translation error
-  }
-
-  // Fallback: return original topic
-  return topicText;
 }
 
 function dedupeManualEntries(entries) {
@@ -281,14 +217,6 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   const normalizedTopic = String(requestedTopic || "").trim();
   const normalizedSource = String(contentSource || "").trim().toLowerCase();
 
-  // For English topics (or already-translated topics), use directly in focusEn
-  // If topic still contains Japanese (fallback case), extract only Latin characters
-  let englishTopic = normalizedTopic;
-  if (containsJapaneseCharacters(normalizedTopic)) {
-    // Fallback: extract only Latin-script content
-    englishTopic = normalizedTopic.match(/[A-Za-z]+/g)?.join(" ").trim() || "";
-  }
-
   if (normalizedSource === "manual_vocabulary_list") {
     return {
       title: "Vocabulary Drill",
@@ -297,10 +225,17 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
     };
   }
 
+  // For focusEn, ensure only English text is used (no Japanese characters).
+  // If topic contains Japanese, extract only Latin/alphanumeric characters as fallback.
+  let englishTopicForFocus = normalizedTopic;
+  if (normalizedTopic && containsJapaneseCharacters(normalizedTopic)) {
+    englishTopicForFocus = normalizedTopic.match(/[A-Za-z0-9]+/g)?.join(" ").trim() || "this topic";
+  }
+
   return {
     title: normalizedTopic ? `Vocabulary Drill: ${normalizedTopic}` : "Vocabulary Drill",
-    focusEn: englishTopic
-      ? `Learn and practise useful vocabulary for ${englishTopic}.`
+    focusEn: englishTopicForFocus
+      ? `Learn and practise useful vocabulary for ${englishTopicForFocus}.`
       : "Learn and practise useful vocabulary.",
     focusJa: "このテーマに関する語彙を練習します。"
   };
@@ -309,7 +244,9 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
 function resolveVocabularyRequiredChecks(context) {
   const source = String((context && context.source) || "").trim().toLowerCase();
   const common = [
-    "readingCorrect",
+    "fullReadingCorrect",
+    "latinPronunciationsCorrect",
+    "pronunciationsConsistent",
     "meaningAccurate",
     "collocationNatural",
     "exampleUsesIntendedSense",
@@ -335,6 +272,7 @@ const vocabularyReviewRunner = createReviewRunner({
   forbiddenReviewFields: [
     "wordJa",
     "readingKana",
+    "pronunciations",
     "meaningEn",
     "collocationJa",
     "collocationMeaningEn",
@@ -354,21 +292,10 @@ function createVocabularyDrillGenerator(env, options) {
     const targetDurationSec = Number(source.targetDurationSec || 300);
     const contentSource = String(source.contentSource || "free_topic").trim();
     const vocabularyTermsRaw = String(source.vocabularyTerms || "").trim();
-    const overrideMode = String(source.mode || "").trim().toLowerCase();
-    const generationMode = overrideMode || mode;
+    const generationMode = mode;
     const profile = resolveItemProfile(targetDurationSec);
     const requiredItemCount = profile.practice;
-
-    // Translate topic to English if it contains Japanese
-    let effectiveTopic = requestedTopic;
-    if (generationMode !== "mock" && contentSource === "free_topic" && containsJapaneseCharacters(requestedTopic)) {
-      try {
-        effectiveTopic = await translateTopicToEnglish(requestedTopic, adapter, generationMode);
-      } catch (error) {
-        // Fallback to original topic on translation error
-        effectiveTopic = requestedTopic;
-      }
-    }
+    const effectiveTopic = requestedTopic;
 
     let manualEntries = [];
     if (contentSource === "manual_vocabulary_list") {
@@ -428,7 +355,7 @@ function createVocabularyDrillGenerator(env, options) {
       };
     }
 
-    const generationAttempts = mode === "mock" ? 1 : 3;
+    const generationAttempts = generationMode === "mock" ? 1 : 3;
     let finalItems = null;
     let lastFailureDiagnostics = ["vocabulary generation failed"];
 
@@ -467,7 +394,7 @@ function createVocabularyDrillGenerator(env, options) {
           const collocationMeaningEn = `use word ${index + 1} in context.`;
           const exampleEn = `I practise using word ${index + 1} in a sentence.`;
           const readingKana = mockReadings[index % mockReadings.length];
-          return {
+          const baseItem = {
             id: `item-${index + 1}`,
             wordJa,
             readingKana,
@@ -476,6 +403,15 @@ function createVocabularyDrillGenerator(env, options) {
             collocationMeaningEn,
             exampleJa: `毎日${wordJa}を使って勉強する。`,
             exampleEn
+          };
+          const pronunciations = extractDistinctLatinSegmentsFromVocabularyItem(baseItem)
+            .map((segment) => ({
+              surface: segment.surface,
+              readingKana
+            }));
+          return {
+            ...baseItem,
+            pronunciations
           };
         });
       } else {
@@ -634,10 +570,6 @@ function createVocabularyDrillGenerator(env, options) {
       diagnostics.push(
         `manual_list_short_of_profile supplied=${manualEntries.length} expected=${requiredItemCount}`
       );
-    }
-
-    if (overrideMode) {
-      diagnostics.push(`mode_override=${overrideMode}`);
     }
 
     return {

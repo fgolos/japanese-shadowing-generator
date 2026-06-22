@@ -84,7 +84,9 @@ function buildReview(items, overrides) {
     id: item.id,
     valid: sourceOverrides.valid === false && index === 0 ? false : true,
     checks: {
-      readingCorrect: true,
+      fullReadingCorrect: true,
+      latinPronunciationsCorrect: true,
+      pronunciationsConsistent: true,
       meaningAccurate: true,
       collocationNatural: true,
       exampleUsesIntendedSense: true,
@@ -118,7 +120,9 @@ test("free-topic vocabulary drill rejects off-topic reviewed items", async () =>
           id: item.id,
           valid: index !== 0,
           checks: {
-            readingCorrect: true,
+            fullReadingCorrect: true,
+            latinPronunciationsCorrect: true,
+            pronunciationsConsistent: true,
             meaningAccurate: true,
             collocationNatural: true,
             exampleUsesIntendedSense: true,
@@ -481,7 +485,9 @@ test("reviewer topic rejection regenerates candidates", async () => {
             id: item.id,
             valid: index !== 0,
             checks: {
-              readingCorrect: true,
+              fullReadingCorrect: true,
+              latinPronunciationsCorrect: true,
+              pronunciationsConsistent: true,
               meaningAccurate: true,
               collocationNatural: true,
               exampleUsesIntendedSense: true,
@@ -658,6 +664,47 @@ test("manual vocabulary drill metadata is deterministic", async () => {
   assert.equal(result.episode.title, "Vocabulary Drill");
   assert.equal(result.episode.sections[0].steps[0].text, "Review and practise your selected vocabulary items.");
   assert.equal(result.episode.sections[0].steps[1].text, "選んだ語彙を練習します。");
+});
+
+test("free-topic Japanese topic focusEn contains only extracted Latin text", async () => {
+  const items = buildFreeTopicItems();
+  const adapter = {
+    async generatePass1() {
+      return {
+        rawOutput: JSON.stringify({
+          title: "provider title should be ignored",
+          focusEn: "provider focus should be ignored",
+          focusJa: "無視されるべきです。",
+          items
+        })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            topicRelevant: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "SNS広告",  // Japanese topic with Latin segment
+    contentSource: "free_topic",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.episode.title, "Vocabulary Drill: SNS広告");
+  // focusEn should contain extracted Latin "SNS" only, no Japanese characters
+  assert.match(result.episode.sections[0].steps[0].text, /Learn and practise useful vocabulary for SNS\./);
+  // Verify no Japanese characters in English narrator step
+  assert.equal(/[\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF]/.test(result.episode.sections[0].steps[0].text), false, "English narrator step must not contain Japanese characters");
+  assert.equal(result.episode.sections[0].steps[1].text, "このテーマに関する語彙を練習します。");
 });
 
 test("free-topic vocabulary drill metadata is deterministic", async () => {

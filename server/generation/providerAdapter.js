@@ -254,7 +254,9 @@ function createProviderAdapter(env) {
         id: item.id || `item-${items.indexOf(item) + 1}`,
         valid: true,
         checks: {
-          readingCorrect: true,
+          fullReadingCorrect: true,
+          latinPronunciationsCorrect: true,
+          pronunciationsConsistent: true,
           meaningAccurate: true,
           collocationNatural: true,
           exampleUsesIntendedSense: true,

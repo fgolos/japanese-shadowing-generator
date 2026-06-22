@@ -1,20 +1,5 @@
 "use strict";
 
-const SUPPORTED_PURE_LATIN_JAPANESE_TERMS = new Set([
-  "AI",
-  "SNS",
-  "WI-FI",
-  "WIFI"
-]);
-
-const SUPPORTED_MIXED_LATIN_SEGMENTS = new Set([
-  "AI",
-  "SNS",
-  "WI-FI",
-  "WIFI",
-  "T"
-]);
-
 function containsKanji(text) {
   return /[\u4E00-\u9FFF]/.test(String(text || ""));
 }
@@ -57,7 +42,11 @@ function isSupportedLatinJapaneseTerm(value) {
   if (!term || containsJapaneseCharacters(term) || !containsLatinLetters(term)) {
     return false;
   }
-  return SUPPORTED_PURE_LATIN_JAPANESE_TERMS.has(normalizeLatinJapaneseTerm(term));
+  // Generic rule for likely Japanese loanword/technical Latin terms:
+  // acronyms (AI, SNS), hyphenated/product terms (Wi-Fi, GPT-4o), or alnum brands.
+  return /^[A-Z]{2,}$/.test(term)
+    || /^[A-Za-z][A-Za-z0-9]*(?:[\-‐‑‒–—―−﹘﹣－][A-Za-z0-9]+)+$/.test(term)
+    || /[0-9]/.test(term);
 }
 
 function isAllowedVocabularyWordJa(value) {
@@ -78,7 +67,8 @@ function isAllowedVocabularyWordJa(value) {
     return containsJapaneseCharacters(text);
   }
 
-  return latinSegments.every((segment) => SUPPORTED_MIXED_LATIN_SEGMENTS.has(normalizeLatinJapaneseTerm(segment)));
+  // Mixed terms are allowed generically as long as they contain both Japanese and Latin content.
+  return true;
 }
 
 function isValidReadingKana(value) {
