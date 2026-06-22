@@ -92,6 +92,7 @@ Rules:
   * "surface" keeps original display form (e.g., "SNS", "Wi-Fi", "GPT-4o")
   * "readingKana" must be kana-only pronunciation for that exact surface
   * include exactly one entry for every distinct Latin/alphanumeric segment appearing in wordJa, collocationJa, or exampleJa
+  * if the same segment appears in multiple items (e.g., "SNS"), include it in each item's pronunciations with the same readingKana
   * if no such segment appears, return an empty array []
 - "meaningEn": English translation appropriate for the learner level
 - "collocationJa": a natural, commonly-used short Japanese sentence using the word (must be exactly one sentence ending with 。 and shorter than exampleJa)

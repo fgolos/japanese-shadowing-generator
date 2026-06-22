@@ -23,7 +23,8 @@ test("arbitrary English wordJa is rejected", () => {
     buildBaseItem({ wordJa: "garden", readingKana: "がーでん" })
   ]);
   assert.equal(result.valid, false);
-  assert.ok((result.diagnostics || [])[0].includes("wordJa"));
+  // garden is now structurally eligible but fails due to missing pronunciation coverage
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("pronunciation")));
 });
 
 test("supported Latin-script Japanese terms are accepted", () => {

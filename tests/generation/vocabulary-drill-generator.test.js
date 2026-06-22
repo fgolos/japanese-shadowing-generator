@@ -666,7 +666,7 @@ test("manual vocabulary drill metadata is deterministic", async () => {
   assert.equal(result.episode.sections[0].steps[1].text, "選んだ語彙を練習します。");
 });
 
-test("free-topic Japanese topic focusEn contains only extracted Latin text", async () => {
+test("free-topic mixed Japanese+Latin topic keeps intros contract-safe", async () => {
   const items = buildFreeTopicItems();
   const adapter = {
     async generatePass1() {
@@ -700,11 +700,13 @@ test("free-topic Japanese topic focusEn contains only extracted Latin text", asy
 
   assert.equal(result.ok, true, JSON.stringify(result, null, 2));
   assert.equal(result.episode.title, "Vocabulary Drill: SNS広告");
-  // focusEn should contain extracted Latin "SNS" only, no Japanese characters
-  assert.match(result.episode.sections[0].steps[0].text, /Learn and practise useful vocabulary for SNS\./);
+  // focusEn should be generic for Japanese topics
+  assert.match(result.episode.sections[0].steps[0].text, /Learn and practise useful vocabulary for this topic\./);
   // Verify no Japanese characters in English narrator step
   assert.equal(/[\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF]/.test(result.episode.sections[0].steps[0].text), false, "English narrator step must not contain Japanese characters");
+  // Japanese intro must stay Japanese-only (no Latin letters)
   assert.equal(result.episode.sections[0].steps[1].text, "このテーマに関する語彙を練習します。");
+  assert.equal(/[A-Za-z]/.test(result.episode.sections[0].steps[1].text), false, "Japanese speaker step must not contain English letters");
 });
 
 test("free-topic vocabulary drill metadata is deterministic", async () => {

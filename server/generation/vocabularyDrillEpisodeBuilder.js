@@ -3,6 +3,7 @@
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
 const {
   containsLatinLetters,
+  isLatinPronunciationSegment,
   normalizeSegmentForMatching
 } = require("./latinPronunciationSegments");
 
@@ -79,8 +80,11 @@ function applyPronunciationPlanToSentence(text, plan, idBase, sentenceLabel) {
     throw new Error(`${idBase}: missing pronunciation plan for ${sentenceLabel}`);
   }
 
-  const tokenRe = /[A-Za-zＡ-Ｚａ-ｚ](?:[A-Za-zＡ-Ｚａ-ｚ0-9０-９]*)(?:[-‐‑‒–—―−﹘﹣－][A-Za-zＡ-Ｚａ-ｚ0-9０-９]+)*/g;
+  const tokenRe = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９.．。＿_\-‐‑‒–—―−﹘﹣－+＋&＆/／]+/g;
   const speechText = source.replace(tokenRe, (surface) => {
+    if (!isLatinPronunciationSegment(surface)) {
+      return surface;
+    }
     const key = normalizeSegmentForMatching(surface);
     const readingKana = byKey.get(key);
     if (!readingKana) {

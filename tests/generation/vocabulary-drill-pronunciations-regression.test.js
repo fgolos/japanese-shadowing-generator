@@ -346,3 +346,109 @@ test("missing pronunciation coverage fails instead of guessing", async () => {
   assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
   assert.ok((result.diagnostics || []).some((d) => String(d).includes("missing pronunciation")));
 });
+
+test("reuses batch pronunciation for repeated SNS segment across items", async () => {
+  const items = [
+    {
+      id: "item-1",
+      wordJa: "SNS広告",
+      readingKana: "えすえぬえすこうこく",
+      pronunciations: [{ surface: "SNS", readingKana: "えすえぬえす" }],
+      meaningEn: "social media advertising",
+      collocationJa: "SNS広告を見る。",
+      collocationMeaningEn: "view social media ads.",
+      exampleJa: "毎朝SNS広告を確認します。",
+      exampleEn: "I check social media ads every morning."
+    },
+    {
+      id: "item-2",
+      wordJa: "宣伝",
+      readingKana: "せんでん",
+      pronunciations: [],
+      meaningEn: "promotion",
+      collocationJa: "宣伝をする。",
+      collocationMeaningEn: "do promotion.",
+      exampleJa: "会社はSNSで宣伝しています。",
+      exampleEn: "The company promotes on SNS."
+    },
+    {
+      id: "item-3",
+      wordJa: "配信",
+      readingKana: "はいしん",
+      pronunciations: [],
+      meaningEn: "delivery",
+      collocationJa: "広告を配信する。",
+      collocationMeaningEn: "deliver ads.",
+      exampleJa: "夜に広告を配信します。",
+      exampleEn: "We deliver ads at night."
+    },
+    {
+      id: "item-4",
+      wordJa: "分析",
+      readingKana: "ぶんせき",
+      pronunciations: [],
+      meaningEn: "analysis",
+      collocationJa: "分析を行う。",
+      collocationMeaningEn: "conduct analysis.",
+      exampleJa: "毎日データ分析を行います。",
+      exampleEn: "I analyze data every day."
+    },
+    {
+      id: "item-5",
+      wordJa: "予算",
+      readingKana: "よさん",
+      pronunciations: [],
+      meaningEn: "budget",
+      collocationJa: "予算を決める。",
+      collocationMeaningEn: "set a budget.",
+      exampleJa: "今月の予算を決めます。",
+      exampleEn: "I set this month's budget."
+    },
+    {
+      id: "item-6",
+      wordJa: "クリック",
+      readingKana: "くりっく",
+      pronunciations: [{ surface: "SNS", readingKana: "えすえぬえす" }],
+      meaningEn: "click",
+      collocationJa: "クリックを増やす。",
+      collocationMeaningEn: "increase clicks.",
+      exampleJa: "SNS広告でクリックを増やしました。",
+      exampleEn: "We increased clicks with SNS ads."
+    },
+    {
+      id: "item-7",
+      wordJa: "成果",
+      readingKana: "せいか",
+      pronunciations: [],
+      meaningEn: "result",
+      collocationJa: "成果を測る。",
+      collocationMeaningEn: "measure results.",
+      exampleJa: "成果を毎週確認します。",
+      exampleEn: "I check results every week."
+    }
+  ];
+
+  const adapter = {
+    async generatePass1() {
+      return { rawOutput: JSON.stringify({ items }) };
+    },
+    async reviewVocabularyDrill(request) {
+      return { rawOutput: JSON.stringify(buildValidReview(request.items)) };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "SNS advertising",
+    contentSource: "free_topic",
+    learnerLevel: "intermediate",
+    targetDurationSec: 300
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  const practice = result.episode.sections.find((s) => s.type === "vocabulary_practice").steps;
+  assert.equal(
+    practice.find((s) => s.id === "vp-item-2-example-clear").speechText,
+    "会社はえすえぬえすで宣伝しています。"
+  );
+});

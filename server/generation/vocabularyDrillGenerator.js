@@ -16,10 +16,79 @@ const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
 const {
   isAllowedVocabularyWordJa,
+  isAllowedManualVocabularyWordJa,
   normalizeVocabularyTermForComparison,
-  containsJapaneseCharacters
+  containsJapaneseCharacters,
+  containsLatinLetters
 } = require("./japaneseTextPolicy");
 const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
+
+function repairBatchPronunciationCoverage(items) {
+  const source = Array.isArray(items) ? items : [];
+  if (!source.length) {
+    return source;
+  }
+
+  // Build a batch-local pronunciation map from explicitly provided plans.
+  const bySurfaceKey = new Map();
+  for (const item of source) {
+    const plans = Array.isArray(item && item.pronunciations) ? item.pronunciations : [];
+    for (const plan of plans) {
+      const surface = String(plan && plan.surface || "").trim();
+      const readingKana = String(plan && plan.readingKana || "").trim();
+      const segments = extractDistinctLatinSegmentsFromVocabularyItem({
+        wordJa: surface,
+        collocationJa: "",
+        exampleJa: ""
+      });
+      const key = segments[0] && segments[0].key;
+      if (!key || !readingKana || bySurfaceKey.has(key)) {
+        continue;
+      }
+      bySurfaceKey.set(key, readingKana);
+    }
+  }
+
+  return source.map((item) => {
+    const sourceItem = item && typeof item === "object" ? item : {};
+    const extractedSegments = extractDistinctLatinSegmentsFromVocabularyItem(sourceItem);
+    const currentPlans = Array.isArray(sourceItem.pronunciations) ? sourceItem.pronunciations : [];
+    const existingKeys = new Set();
+
+    for (const plan of currentPlans) {
+      const surface = String(plan && plan.surface || "").trim();
+      const segments = extractDistinctLatinSegmentsFromVocabularyItem({
+        wordJa: surface,
+        collocationJa: "",
+        exampleJa: ""
+      });
+      if (segments[0] && segments[0].key) {
+        existingKeys.add(segments[0].key);
+      }
+    }
+
+    const repairedPlans = [...currentPlans];
+    for (const segment of extractedSegments) {
+      if (!segment.key || existingKeys.has(segment.key)) {
+        continue;
+      }
+      const readingKana = bySurfaceKey.get(segment.key);
+      if (!readingKana) {
+        continue;
+      }
+      repairedPlans.push({
+        surface: segment.surface,
+        readingKana
+      });
+      existingKeys.add(segment.key);
+    }
+
+    return {
+      ...sourceItem,
+      pronunciations: repairedPlans
+    };
+  });
+}
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -130,7 +199,7 @@ function validateManualRequestedTerms(entries) {
     if (!term) {
       continue;
     }
-    if (!isAllowedVocabularyWordJa(term)) {
+    if (!isAllowedManualVocabularyWordJa(term)) {
       invalidTerms.push(term);
     }
   }
@@ -216,6 +285,8 @@ function validateFreeTopicContentRelevance(items, requestedTopic) {
 function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   const normalizedTopic = String(requestedTopic || "").trim();
   const normalizedSource = String(contentSource || "").trim().toLowerCase();
+  const topicContainsJapanese = containsJapaneseCharacters(normalizedTopic);
+  const topicContainsLatin = containsLatinLetters(normalizedTopic);
 
   if (normalizedSource === "manual_vocabulary_list") {
     return {
@@ -226,10 +297,10 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   }
 
   // For focusEn, ensure only English text is used (no Japanese characters).
-  // If topic contains Japanese, extract only Latin/alphanumeric characters as fallback.
+  // If topic contains Japanese, always use a generic English phrase.
   let englishTopicForFocus = normalizedTopic;
-  if (normalizedTopic && containsJapaneseCharacters(normalizedTopic)) {
-    englishTopicForFocus = normalizedTopic.match(/[A-Za-z0-9]+/g)?.join(" ").trim() || "this topic";
+  if (normalizedTopic && topicContainsJapanese) {
+    englishTopicForFocus = "this topic";
   }
 
   return {
@@ -237,7 +308,9 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
     focusEn: englishTopicForFocus
       ? `Learn and practise useful vocabulary for ${englishTopicForFocus}.`
       : "Learn and practise useful vocabulary.",
-    focusJa: "このテーマに関する語彙を練習します。"
+    focusJa: (normalizedTopic && topicContainsJapanese && !topicContainsLatin)
+      ? `「${normalizedTopic}」に関する語彙を練習します。`
+      : "このテーマに関する語彙を練習します。"
   };
 }
 
@@ -461,7 +534,8 @@ function createVocabularyDrillGenerator(env, options) {
         generatedItems = Array.isArray(parsed && parsed.items) ? parsed.items : [];
       }
 
-      const shape = validateVocabularyDrillItems(generatedItems);
+      const repairedItems = repairBatchPronunciationCoverage(generatedItems);
+      const shape = validateVocabularyDrillItems(repairedItems);
       if (!shape.valid) {
         lastFailureDiagnostics = [
           `attempt ${attempt}: structural validation failed`,
