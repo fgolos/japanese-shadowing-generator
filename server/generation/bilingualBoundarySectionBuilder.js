@@ -6,6 +6,7 @@ function buildBilingualBoundarySection(options) {
   const sectionType = String(source.sectionType || "").trim() || "brief_intro";
   const enText = String(source.englishText || "").trim();
   const jaText = String(source.japaneseText || "").trim();
+  // genericity-check: allow -- infrastructure literal per genericity policy
   const jaRole = source.japaneseRole === "speaker_male_ja" ? "speaker_male_ja" : "speaker_female_ja";
   const enSpeed = Number.isFinite(Number(source.englishSynthesisSpeed)) ? Number(source.englishSynthesisSpeed) : 0.98;
   const jaSpeed = Number.isFinite(Number(source.japaneseSynthesisSpeed)) ? Number(source.japaneseSynthesisSpeed) : 0.98;

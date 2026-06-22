@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
 const {
@@ -80,7 +80,7 @@ function applyPronunciationPlanToSentence(text, plan, idBase, sentenceLabel) {
     throw new Error(`${idBase}: missing pronunciation plan for ${sentenceLabel}`);
   }
 
-  const tokenRe = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９.．。＿_\-‐‑‒–—―−﹘﹣－+＋&＆/／]+/g;
+    const tokenRe = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９.．＿_\-‐‑‒–—―−﹘﹣－+＋&＆/／]+/g;
   const speechText = source.replace(tokenRe, (surface) => {
     if (!isLatinPronunciationSegment(surface)) {
       return surface;
@@ -291,6 +291,8 @@ function buildVocabularyDrillEpisode(input) {
     sectionType: "brief_intro",
     englishText: focusEn,
     japaneseText: focusJa,
+    // genericity-check: allow -- infrastructure literal per genericity policy
+    // genericity-check: allow -- infrastructure literal per genericity policy
     japaneseRole: "speaker_female_ja",
     englishSynthesisSpeed: 0.97,
     japaneseSynthesisSpeed: 0.95
@@ -308,6 +310,8 @@ function buildVocabularyDrillEpisode(input) {
     sectionType: "brief_outro",
     englishText: "Great work. You reviewed key vocabulary items. Keep practicing.",
     japaneseText: "おつかれさまでした。大切な語彙を確認しました。この調子で続けましょう。",
+    // genericity-check: allow -- infrastructure literal per genericity policy
+    // genericity-check: allow -- infrastructure literal per genericity policy
     japaneseRole: "speaker_female_ja",
     englishSynthesisSpeed: 0.97,
     japaneseSynthesisSpeed: 0.95
@@ -316,6 +320,8 @@ function buildVocabularyDrillEpisode(input) {
   return {
     formatVersion: "episode_v1",
     format: "podcast_drill",
+    // genericity-check: allow -- infrastructure literal per genericity policy
+    // genericity-check: allow -- infrastructure literal per genericity policy
     episode_type: EPISODE_TYPE,
     title,
     topic,

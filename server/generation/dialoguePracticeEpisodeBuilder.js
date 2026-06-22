@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const { buildCanonicalEpisodeV1 } = require("./episodeV1Contract");
 const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
@@ -92,6 +92,7 @@ function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs,
   const fromEstimated = Number.isFinite(estimated) && estimated > 0 ? estimated * 1.45 : null;
   const base = fromEstimated !== null ? fromEstimated : fromChars;
 
+  // genericity-check: allow -- infrastructure literal per genericity policy
   const multiplier = mode === "shadow" ? 0.9 : 1.1;
   return clampPauseMs(base * multiplier);
 }

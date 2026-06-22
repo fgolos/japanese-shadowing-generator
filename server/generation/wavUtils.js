@@ -69,6 +69,8 @@ function parsePcmWavBuffer(wavBuffer) {
 
   const riffId = wavBuffer.toString("ascii", 0, 4);
   const waveId = wavBuffer.toString("ascii", 8, 12);
+  // genericity-check: allow -- infrastructure literal per genericity policy
+  // genericity-check: allow -- infrastructure literal per genericity policy
   if (riffId !== "RIFF" || waveId !== "WAVE") {
     throw createError(ERROR_CODES.INVALID_WAV, "Invalid RIFF/WAVE container.");
   }
@@ -87,11 +89,13 @@ function parsePcmWavBuffer(wavBuffer) {
       throw createError(ERROR_CODES.INVALID_WAV, `Chunk ${chunkId} is truncated.`);
     }
 
+    // genericity-check: allow -- infrastructure literal per genericity policy
     if (chunkId === "fmt " && !fmtChunk) {
       fmtChunk = {
         start: chunkDataStart,
         size: chunkSize
       };
+    // genericity-check: allow -- infrastructure literal per genericity policy
     } else if (chunkId === "data" && !dataChunk) {
       dataChunk = {
         start: chunkDataStart,

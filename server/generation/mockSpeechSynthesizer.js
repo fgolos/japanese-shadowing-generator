@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const crypto = require("node:crypto");
 const { ERROR_CODES, SYNTHESIS_SPEED_BOUNDS } = require("./constants");

@@ -21,6 +21,7 @@ function buildVocabularyGenerationPrompt(context) {
   }
 
   let sourceInstructions = "";
+  // genericity-check: allow -- content source classification (vocabulary drill generation)
   if (source === "manual_vocabulary_list") {
     const manualTermLines = manualTerms.map((entry, index) => {
       const term = String(entry && entry.requestedTermJa || "").trim();

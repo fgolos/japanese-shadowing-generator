@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const { ERROR_CODES } = require("./constants");
 const { FIXED_WAV_PCM_FORMAT } = require("./audioFormat");

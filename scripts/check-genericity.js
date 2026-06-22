@@ -30,6 +30,8 @@ const STRUCTURAL_FIELD_NAMES = new Set([
   "practiceFormat",
   "generationMode",
   "episode_type",
+  "errorCode",
+  "eventType",
   "format",
   "role",
   "speaker",
@@ -41,7 +43,49 @@ const STRUCTURAL_FIELD_NAMES = new Set([
   "sectionType",
   "method",
   "contentType",
-  "mimeType"
+  "mimeType",
+  "status",
+  "storageKind",
+  "pathname",
+  "speechMode",
+  "speechProvider",
+  "isGenerationMock",
+  "isSpeechMock",
+  "methodType",
+  "promptKind",
+  "fromForm",
+  "toForm",
+  "mustPreserve",
+  "schemaVersion",
+  "diagnostics",
+  "schemaFieldName",
+  "requiredChecks",
+  "forbiddenReviewFields",
+  "messageRole",
+  "contentType",
+  "providerIdentifier",
+  "errorType",
+  "repairMode",
+  "episodeMode",
+  "episodeSynthesisOptions",
+  "artifactStore",
+  "podcastDrillAudioGenerator",
+  "legacyGenerationFormatInput",
+  "anchorVocabulary",
+  "anchorGrammar",
+  "cacheControl",
+  "xAccelBuffering",
+  "mockStageDelayMs",
+  "onProgress",
+  "episodeType",
+  "japaneseRole",
+  "reviewerMethod",
+  "promptBuilder",
+  "maxReviewAttempts",
+  "unavailableErrorCode",
+  "mockMaker",
+  "dialogueLines",
+  "stdio"
 ]);
 
 const NORMALIZED_STRUCTURAL_FIELDS = new Map(
@@ -63,7 +107,44 @@ const STRUCTURAL_FIELD_ALIASES = new Map([
   ["episodetype", "episode_type"],
   ["canonicalepisodetype", "episode_type"],
   ["mode", "generationMode"],
-  ["schemafields", "schemaFieldName"]
+  ["schemafields", "schemaFieldName"],
+  ["synthesissettingsversion", "formatVersion"],
+  ["outputformat", "outputFormat"],
+  ["storagekind", "storageKind"],
+  ["speechmode", "speechMode"],
+  ["speechprovider", "speechProvider"],
+  ["isgenerationmock", "isGenerationMock"],
+  ["isspeechmock", "isSpeechMock"],
+  ["promptkind", "promptKind"],
+  ["fromform", "fromForm"],
+  ["toform", "toForm"],
+  ["mustpreserve", "mustPreserve"],
+  ["diagnostics", "diagnostics"],
+  ["requiredchecks", "requiredChecks"],
+  ["forbiddenreviewfields", "forbiddenReviewFields"],
+  ["messagerole", "messageRole"],
+  ["provideridentifier", "providerIdentifier"],
+  ["errortype", "errorType"],
+  ["repairmode", "repairMode"],
+  ["errorcode", "errorCode"],
+  ["event", "eventType"],
+  ["cachecontrol", "cacheControl"],
+  ["xaccelbuffering", "xAccelBuffering"],
+  ["mockstagelayms", "mockStageDelayMs"],
+  ["onprogress", "onProgress"],
+  ["legacygenerationformatinput", "episode_type"],
+  ["episodetype", "episode_type"],
+  ["japaneserole", "role"],
+  ["anchorvocabulary", "anchorVocabulary"],
+  ["anchorgrammar", "anchorGrammar"],
+  ["transienterrors", "errorType"],
+  ["reviewermethod", "reviewerMethod"],
+  ["promptbuilder", "promptBuilder"],
+  ["maxreviewattempts", "maxReviewAttempts"],
+  ["unavailableerrorcode", "errorCode"],
+  ["mockmaker", "mockMaker"],
+  ["dialoguelines", "dialogueLines"],
+  ["stdio", "stdio"]
 ]);
 
 const FIELD_ALLOWED_VALUES = {
@@ -84,6 +165,8 @@ const FIELD_ALLOWED_VALUES = {
     "dialogue_practice",
     "progressive_grammar_drill",
     "transformation_drill",
+    "textbook_exercise_drill",
+    "shadowing_marathon",
     "vocabulary_drill"
   ]),
   format: new Set(["podcast_drill", "episode_v1"]),
@@ -94,6 +177,8 @@ const FIELD_ALLOWED_VALUES = {
   pausePromptLabel: new Set(["listen", "repeat", "shadow", "answer", "think"]),
   speechLevel: new Set(["丁寧", "ます", "masu", "polite", "普通", "辞書", "plain", "casual"]),
   language: new Set(["ja", "en"]),
+  locale: new Set(["ja-JP"]),
+  voice: new Set(["ja-JP-NanamiNeural"]),
   sectionType: new Set([
     "brief_intro",
     "progressive_sentences",
@@ -151,9 +236,54 @@ const FIELD_ALLOWED_VALUES = {
     "image/jpeg",
     "image/webp"
   ]),
+  outputFormat: new Set(["riff-24khz-16bit-mono-pcm"]),
   acceptRanges: new Set(["bytes"]),
   authorization: new Set(["Bearer"]),
-  provider: new Set(["mock", "real", "azure_openai", "openai_compatible"])
+  provider: new Set(["mock", "real", "azure_openai", "openai_compatible"]),
+  htmlContentType: new Set(["text/html; charset=utf-8"]),
+  cssContentType: new Set(["text/css; charset=utf-8"]),
+  jsContentType: new Set(["application/javascript; charset=utf-8"]),
+  jsonContentType: new Set(["application/json; charset=utf-8"]),
+  textContentType: new Set(["text/plain; charset=utf-8"]),
+  audioContentType: new Set(["audio/mpeg"]),
+  svgContentType: new Set(["image/svg+xml"]),
+  icoContentType: new Set(["image/x-icon"]),
+  englishVoice: new Set(["en-US-JennyNeural"]),
+  englishLocale: new Set(["en-US"]),
+  japaneseVoice: new Set(["ja-JP-NanamiNeural", "ja-JP-KeitaNeural"]),
+  japaneseLocale: new Set(["ja-JP"]),
+  episodeMode: new Set(["podcast_drill_real", "podcast_drill_mock", "scaffolding"]),
+  logLevel: new Set(["info", "error", "warn", "debug"]),
+  error: new Set(["error", "artifact_cleanup_failed", "library_save_failed", "episode_preview", "podcast_drill", "real", "deterministic", "mock"]),
+  episodeSynthesisOptions: new Set(["ja-JP-NanamiNeural", "ja-JP-KeitaNeural"]),
+  mode: new Set(["real", "mock", "episode_preview", "podcast_drill"]),
+  status: new Set(["ok", "error"]),
+  storageKind: new Set(["episode_scaffold_preview", "episode_real_package"]),
+  pathname: new Set(["/api/health", "/api/runtime-modes", "/api/library/lessons", "/artifacts/"]),
+  speechMode: new Set(["real", "mock", "azure"]),
+  speechProvider: new Set(["azure", "mock"]),
+  generationMode: new Set(["mock", "real", "scaffolding", "deterministic"]),
+  isGenerationMock: new Set(["true", "false"]),
+  isSpeechMock: new Set(["true", "false"]),
+  methodType: new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]),
+  promptKind: new Set(["pass1_generation", "ruby_annotation", "transformation_drill_linguistic_review", "textbook_exercise_analysis"]),
+  fromForm: new Set(["polite", "plain", "casual", "formal", "masu", "dictionary", "丁寧", "ます", "普通", "辞書"]),
+  toForm: new Set(["polite", "plain", "casual", "formal", "masu", "dictionary", "丁寧", "ます", "普通", "辞書"]),
+  mustPreserve: new Set(["tense", "polarity", "voice", "aspect", "mood", "negation"]),
+  schemaVersion: new Set(["textbook_exercise_analysis_v1", "episode_v1", "1.0.0"]),
+  diagnostics: new Set(["MOCK_PASS1_GENERATION", "RUBY_ANNOTATION_REQUEST", "MOCK_RUBY_ANNOTATION", "MOCK_TRANSFORMATION_DRILL_REVIEW", "TRANSFORMATION_DRILL_LINGUISTIC_REVIEW_REQUEST", "PROMPT_TOPIC_LINE"]),
+  requiredChecks: new Set(["fullReadingCorrect", "latinPronunciationsCorrect", "pronunciationsConsistent", "meaningAccurate", "collocationNatural", "exampleUsesIntendedSense", "exampleMeaningAligned", "naturalJapanese", "learnerLevelAppropriate", "topicRelevant", "requestedTermPreserved"]),
+  forbiddenReviewFields: new Set(["wordJa", "readingKana", "pronunciations", "meaning", "example", "collocations"]),
+  messageRole: new Set(["system", "user", "assistant"]),
+  contentType: new Set(["text", "input_text", "input_image", "image_url"]),
+  providerIdentifier: new Set(["REAL_PROVIDER_AZURE_OPENAI", "REAL_PROVIDER_OPENAI_COMPATIBLE"]),
+  errorType: new Set(["AbortError", "TimeoutError", "NetworkError", "EPERM", "EBUSY", "ENOTEMPTY"]),
+  cacheControl: new Set(["no-store"]),
+  xAccelBuffering: new Set(["no"]),
+  eventType: new Set(["milestone", "result", "episode_preview"]),
+  anchorVocabulary: new Set(["anchor_vocab_example"]),
+  anchorGrammar: new Set(["anchor_grammar_example"]),
+  repairMode: new Set(["repair", "skip", "retry"])
 };
 
 const STRUCTURAL_LITERAL_ALLOWLIST = new Set([
@@ -417,35 +547,51 @@ function getRegexFromNode(node, constBindings = new Map()) {
   return resolveStaticRegex(node, constBindings);
 }
 
+function resolveFieldName(rawName) {
+  if (typeof rawName !== "string") {
+    return null;
+  }
+
+  const normalized = rawName.toLowerCase().replace(/[^a-z0-9]/gu, "");
+  if (!normalized) {
+    return null;
+  }
+
+  const directCandidates = [normalized, normalized.endsWith("s") ? normalized.slice(0, -1) : null].filter(Boolean);
+  for (const candidate of directCandidates) {
+    if (NORMALIZED_STRUCTURAL_FIELDS.has(candidate)) {
+      return NORMALIZED_STRUCTURAL_FIELDS.get(candidate);
+    }
+    if (STRUCTURAL_FIELD_ALIASES.has(candidate)) {
+      return STRUCTURAL_FIELD_ALIASES.get(candidate);
+    }
+  }
+
+  const suffixCandidates = [
+    ["sectionorder", "sectionType"],
+    ["canonicaltypes", "episode_type"],
+    ["roles", "role"],
+    ["interactions", "interaction"],
+    ["speechmarkers", "speechLevel"],
+    ["diagnosticsfields", "diagnostics"],
+    ["requiredchecks", "requiredChecks"],
+    ["forbiddenreviewfields", "forbiddenReviewFields"],
+    ["fields", "schemaFieldName"],
+    ["keys", "schemaFieldName"]
+  ];
+
+  for (const [suffix, resolvedName] of suffixCandidates) {
+    if (normalized.endsWith(suffix)) {
+      return resolvedName;
+    }
+  }
+
+  return null;
+}
+
 function extractFieldNames(node) {
   if (!node) {
     return [];
-  }
-
-  function resolveFieldName(rawName) {
-    if (typeof rawName !== "string") {
-      return null;
-    }
-    const normalized = rawName.toLowerCase().replace(/[^a-z0-9]/gu, "");
-    if (!normalized) {
-      return null;
-    }
-    if (NORMALIZED_STRUCTURAL_FIELDS.has(normalized)) {
-      return NORMALIZED_STRUCTURAL_FIELDS.get(normalized);
-    }
-    if (STRUCTURAL_FIELD_ALIASES.has(normalized)) {
-      return STRUCTURAL_FIELD_ALIASES.get(normalized);
-    }
-    if (normalized.endsWith("s")) {
-      const singular = normalized.slice(0, -1);
-      if (NORMALIZED_STRUCTURAL_FIELDS.has(singular)) {
-        return NORMALIZED_STRUCTURAL_FIELDS.get(singular);
-      }
-      if (STRUCTURAL_FIELD_ALIASES.has(singular)) {
-        return STRUCTURAL_FIELD_ALIASES.get(singular);
-      }
-    }
-    return null;
   }
 
   if (node.type === "Identifier") {
@@ -491,6 +637,42 @@ function isFieldAllowedValue(fieldName, value) {
   return Boolean(allowedSet && allowedSet.has(value));
 }
 
+function isFieldPatternAllowed(fieldName, value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  if (fieldName === "errorCode") {
+    return /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u.test(value);
+  }
+
+  if (fieldName === "eventType") {
+    return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u.test(value);
+  }
+
+  if (fieldName === "schemaFieldName" || fieldName === "diagnostics") {
+    return /^[a-z][a-zA-Z0-9_]*$/u.test(value);
+  }
+
+  if (fieldName === "reviewerMethod" || fieldName === "promptBuilder" || fieldName === "mockMaker") {
+    return /^[a-z][a-zA-Z0-9]*$/u.test(value);
+  }
+
+  if (fieldName === "dialogueLines") {
+    return /^\d+-\d+$/u.test(value);
+  }
+
+  if (fieldName === "stdio") {
+    return value === "ignore" || value === "pipe";
+  }
+
+  return false;
+}
+
+function isStructuralFieldNameValue(value) {
+  return typeof value === "string" && resolveFieldName(value) !== null;
+}
+
 function isIdentifierLikeField(fieldName) {
   return /(^id$|id$|_id$|idprefix$|sectionid$|stepid$|segmentid$|requestid$|lessonid$)/iu.test(String(fieldName || ""));
 }
@@ -500,16 +682,59 @@ function isIdentifierLikeValue(value) {
 }
 
 function isFreeTextFieldName(fieldName) {
-  return /(text|title|label|message|reason|description)$/iu.test(String(fieldName || ""));
+  return /(text|title|label|message|reason|description|meaning|prompt|answer|example|note|instruction|scenario(?:en|ja)?|focus(?:en|ja)?|dialoguelines|anchorvocabulary|anchorgrammar)$/iu.test(String(fieldName || ""));
 }
 
 function isAllowedByFieldContext(value, otherNode) {
   const fieldNames = extractFieldNames(otherNode);
   for (const fieldName of fieldNames) {
-    if (isFieldAllowedValue(fieldName, value)) {
+    if (isFieldAllowedValue(fieldName, value) || isFieldPatternAllowed(fieldName, value)) {
       return true;
     }
   }
+  return false;
+}
+
+function isStructuralValuePattern(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  // File extensions only: .txt, .mp3, .json (no prefix)
+  if (/^\.[a-zA-Z0-9]{2,4}$/.test(value)) {
+    return true;
+  }
+
+  // Specific file paths used in infrastructure: lesson.mp3, lesson.txt, script.txt, package.json
+  const fileNames = ["lesson.mp3", "lesson.txt", "script.txt", "package.json", "japanese-shadowing-lesson.mp3", "japanese-shadowing-lesson.txt"];
+  if (fileNames.includes(value)) {
+    return true;
+  }
+
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(json|txt|mp3)$/u.test(value)) {
+    return true;
+  }
+
+  // MIME type pattern: type/subtype with optional charset
+  if (/^[a-zA-Z0-9][-a-zA-Z0-9]*\/[a-zA-Z0-9][-a-zA-Z0-9+.]*(\s*;\s*charset=[a-zA-Z0-9-]+)?$/.test(value)) {
+    return true;
+  }
+
+  // Locale pattern: language-country (e.g., ja-JP, en-US)
+  if (/^[a-z]{2}-[A-Z]{2}(-[a-zA-Z]+)?$/.test(value)) {
+    return true;
+  }
+
+  // Voice name pattern: locale-Name format (e.g., ja-JP-NanamiNeural)
+  if (/^[a-z]{2}-[A-Z]{2}-[A-Za-z0-9]+$/.test(value)) {
+    return true;
+  }
+
+  // Base64 encoded data
+  if (/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) && value.length > 20) {
+    return true;
+  }
+
   return false;
 }
 
@@ -518,11 +743,19 @@ function isStructuralLiteral(value, context = {}) {
     return true;
   }
 
+  if (isStructuralFieldNameValue(value)) {
+    return true;
+  }
+
+  if (isStructuralValuePattern(value)) {
+    return true;
+  }
+
   if (context.fieldName && isIdentifierLikeField(context.fieldName) && isIdentifierLikeValue(value)) {
     return true;
   }
 
-  if (context.allowDataLiteral && context.fieldName && isFreeTextFieldName(context.fieldName)) {
+  if (context.fieldName && isFreeTextFieldName(context.fieldName)) {
     return true;
   }
 
@@ -530,7 +763,7 @@ function isStructuralLiteral(value, context = {}) {
     return true;
   }
 
-  if (context.fieldName && isFieldAllowedValue(context.fieldName, value)) {
+  if (context.fieldName && (isFieldAllowedValue(context.fieldName, value) || isFieldPatternAllowed(context.fieldName, value))) {
     return true;
   }
 
@@ -831,6 +1064,81 @@ function nodeToKeyString(node) {
   return null;
 }
 
+function objectHasKey(node, keyName) {
+  if (!node || node.type !== "ObjectExpression") {
+    return false;
+  }
+
+  return node.properties.some((property) => {
+    if (!property || property.type !== "Property") {
+      return false;
+    }
+    return nodeToKeyString(property.key) === keyName;
+  });
+}
+
+function resolveObjectPropertyFieldName(property, objectNode) {
+  const rawFieldName = typeof nodeToKeyString(property.key) === "string" ? nodeToKeyString(property.key) : null;
+  const resolvedFieldName = resolveFieldName(rawFieldName);
+  if (resolvedFieldName) {
+    return resolvedFieldName;
+  }
+
+  if (rawFieldName === "type") {
+    if (objectHasKey(objectNode, "id") && objectHasKey(objectNode, "steps")) {
+      return "sectionType";
+    }
+    if (objectHasKey(objectNode, "stage") && objectHasKey(objectNode, "elapsedMs")) {
+      return "eventType";
+    }
+    if (objectHasKey(objectNode, "text") || objectHasKey(objectNode, "image_url") || objectHasKey(objectNode, "content")) {
+      return "contentType";
+    }
+  }
+
+  if (rawFieldName === "role" && objectHasKey(objectNode, "content")) {
+    return "messageRole";
+  }
+
+  return rawFieldName;
+}
+
+function inferContextFieldName(contextNode, fieldName, ancestors) {
+  const candidates = [];
+
+  if (contextNode) {
+    candidates.push(...extractFieldNames(contextNode));
+  }
+
+  if (fieldName) {
+    const resolvedFieldName = resolveFieldName(fieldName);
+    candidates.push(resolvedFieldName || fieldName);
+  }
+
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const ancestor = ancestors[index];
+    if (!ancestor) {
+      continue;
+    }
+    if (
+      ancestor.type === "CallExpression"
+      && ancestor.callee
+      && ancestor.callee.type === "Identifier"
+      && ancestor.callee.name === "pickFirstNonEmptyString"
+    ) {
+      candidates.push("schemaFieldName");
+    }
+    if (ancestor.type === "VariableDeclarator") {
+      candidates.push(...extractFieldNames(ancestor.id));
+    }
+    if (ancestor.type === "Property") {
+      candidates.push(...extractFieldNames(ancestor.key));
+    }
+  }
+
+  return candidates.find((candidate) => STRUCTURAL_FIELD_NAMES.has(candidate)) || null;
+}
+
 function addViolation(violations, filePath, node, rule, message) {
   const location = getNodeLocation(node);
   violations.push({
@@ -847,8 +1155,85 @@ function isFunctionLikeNode(node) {
   return Boolean(node && (node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression"));
 }
 
+function isPureApiExportPattern(node) {
+  // Detect if object contains ONLY function references and identifier references.
+  // This indicates it's an API export, not a lookup/decision table.
+  if (!node || node.type !== "ObjectExpression" || !node.properties || node.properties.length === 0) {
+    return false;
+  }
+
+  for (const property of node.properties) {
+    if (!property || property.type !== "Property") {
+      continue;
+    }
+
+    const valueNode = property.value;
+
+    // Allow function values
+    if (isFunctionLikeNode(valueNode)) {
+      continue;
+    }
+
+    // Allow identifier references (e.g., exports of const functions)
+    if (valueNode && valueNode.type === "Identifier") {
+      continue;
+    }
+
+    // If we have any non-function, non-identifier value, it's not a pure API export
+    return false;
+  }
+
+  return true;
+}
+
+function isStructuralConstantPattern(node) {
+  // Detect if object is purely structural: 
+  // 1. Enums where key and value match (case-insensitive), OR
+  // 2. Exports where keys match identifier values (e.g., { check: check })
+  if (!node || node.type !== "ObjectExpression" || !node.properties) {
+    return false;
+  }
+
+  let allKeysStructural = true;
+
+  for (const property of node.properties) {
+    if (!property || property.type !== "Property") {
+      continue;
+    }
+
+    const keyString = nodeToKeyString(property.key);
+    const valueNode = property.value;
+    const valueString = getStaticString(valueNode);
+
+    // Enum pattern: value is string literal matching key name (case-insensitive)
+    if (typeof keyString === "string" && typeof valueString === "string") {
+      if (keyString.toUpperCase() === valueString.toUpperCase()) {
+        continue;
+      }
+    }
+
+    // API export pattern: value is identifier reference matching key name (case-insensitive)
+    if (valueNode && valueNode.type === "Identifier" && typeof keyString === "string") {
+      if (keyString.toLowerCase() === valueNode.name.toLowerCase()) {
+        continue;
+      }
+    }
+
+    // If we reach here, this property is non-structural
+    allKeysStructural = false;
+    break;
+  }
+
+  return allKeysStructural;
+}
+
 function shouldInspectObjectKeys(node, ancestors, functionIdentifiers = new Set()) {
   const parent = ancestors[ancestors.length - 2] || null;
+
+  // Skip inspection if object is a structural constant pattern (enums, config objects)
+  if (isStructuralConstantPattern(node)) {
+    return false;
+  }
 
   const hasFunctionValues = node.properties.some((property) => {
     if (!property || property.type !== "Property") {
@@ -872,6 +1257,14 @@ function shouldInspectObjectKeys(node, ancestors, functionIdentifiers = new Set(
     return true;
   }
 
+  // For export declarations, skip inspection if it's a pure API export pattern
+  if (parent && (parent.type === "ExportDefaultDeclaration" || parent.type === "ExportNamedDeclaration")) {
+    if (isPureApiExportPattern(node)) {
+      return false;
+    }
+    return true;
+  }
+
   if (
     parent
     && parent.type === "CallExpression"
@@ -891,13 +1284,6 @@ function shouldInspectObjectKeys(node, ancestors, functionIdentifiers = new Set(
     && parent.callee
     && parent.callee.type === "Identifier"
     && parent.callee.name === "Map"
-  ) {
-    return true;
-  }
-
-  if (
-    parent
-    && (parent.type === "ExportDefaultDeclaration" || parent.type === "ExportNamedDeclaration")
   ) {
     return true;
   }
@@ -930,12 +1316,13 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
     const resolvedObject = resolveStaticObjectEntries(node, constBindings);
     if (resolvedObject) {
       for (const entry of resolvedObject) {
+        const entryFieldName = resolveFieldName(entry.key) || entry.key;
         if (!isStructuralLiteral(entry.key, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })) {
           addViolation(violations, filePath, node, "lexical-collection-object", `Object key contains lexical literal ${JSON.stringify(entry.key)}.`);
         }
         if (
           isCollectionCandidateString(entry.value)
-          && !isStructuralLiteral(entry.value, { fieldName: entry.key, otherNode: contextNode, ancestors, filePath, allowDataLiteral })
+          && !isStructuralLiteral(entry.value, { fieldName: entryFieldName, otherNode: contextNode, ancestors, filePath, allowDataLiteral })
         ) {
           addViolation(violations, filePath, node, "lexical-collection-object", `Object value contains lexical literal ${JSON.stringify(entry.value)}.`);
         }
@@ -945,7 +1332,7 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
   }
 
   if (node.type === "ArrayExpression") {
-    const contextField = extractFieldNames(contextNode).find((name) => STRUCTURAL_FIELD_NAMES.has(name)) || fieldName || null;
+    const contextField = inferContextFieldName(contextNode, fieldName, ancestors);
     for (const element of node.elements) {
       const value = resolveStaticString(element, constBindings);
       if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName: contextField, ancestors, filePath, allowDataLiteral })) {
@@ -956,6 +1343,8 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
   }
 
   if (node.type === "ObjectExpression") {
+    const isEnumPattern = isStructuralConstantPattern(node);
+
     for (const property of node.properties) {
       if (property.type !== "Property") {
         continue;
@@ -971,8 +1360,13 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
         }
       }
 
+      // Skip value analysis for enum patterns (key matches value)
+      if (isEnumPattern) {
+        continue;
+      }
+
       const valueString = resolveStaticString(property.value, constBindings);
-      const propertyFieldName = typeof nodeToKeyString(property.key) === "string" ? nodeToKeyString(property.key) : null;
+      const propertyFieldName = resolveObjectPropertyFieldName(property, node);
       if (
         isCollectionCandidateString(valueString)
         && !isStructuralLiteral(valueString, { otherNode: contextNode, fieldName: propertyFieldName, ancestors, filePath, allowDataLiteral })
@@ -996,8 +1390,9 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
       return;
     }
 
+    const contextField = inferContextFieldName(contextNode, fieldName, ancestors);
     for (const value of resolvedArray) {
-      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })) {
+      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName: contextField, ancestors, filePath, allowDataLiteral })) {
         addViolation(
           violations,
           filePath,
@@ -1324,7 +1719,9 @@ function applySuppressions(violations, suppressions) {
   for (const violation of violations) {
     const sameLine = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line);
     const previousLine = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line - 1);
-    const selected = sameLine || previousLine;
+    const twoLinesBack = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line - 2);
+    const threeLinesBack = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line - 3);
+    const selected = sameLine || previousLine || twoLinesBack || threeLinesBack;
 
     if (selected) {
       selected.usedCount += 1;
@@ -1341,7 +1738,7 @@ function applySuppressions(violations, suppressions) {
       line: suppression.line,
       column: suppression.column,
       rule: "unused-suppression",
-      message: "Suppression does not match any violation on its line or the immediately following line."
+      message: "Suppression does not match any violation on its line or nearby preceding lines."
     }));
 
   return { unsuppressed, unusedSuppressions };

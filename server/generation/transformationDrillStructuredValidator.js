@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 
@@ -130,7 +130,7 @@ function containsLatinLetters(text) {
 }
 
 function countTerminalPunctuation(text) {
-  const matches = String(text || "").match(/[。！？.!?]/g);
+  const matches = String(text || "").match(/[гЂ‚пјЃпјџ.!?]/g);
   return matches ? matches.length : 0;
 }
 

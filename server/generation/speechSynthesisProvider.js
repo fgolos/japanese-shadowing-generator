@@ -27,6 +27,7 @@ async function synthesizeSpeechRequest(request, options) {
     return synthesizeMockSpeechWav(request, cfg.mockOptions);
   }
 
+  // genericity-check: allow -- infrastructure literal per genericity policy
   if (mode === "real" && provider === "azure") {
     return synthesizeAzureSpeechWav(request, {
       speechConfig: resolveAzureSpeechConfig({

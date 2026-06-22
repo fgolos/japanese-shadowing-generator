@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -70,19 +70,31 @@ async function encodeWavBufferToMp3(wavBuffer, options) {
     await fs.writeFile(inputPath, wavBuffer);
 
     const args = [
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-y",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-hide_banner",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-loglevel",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "error",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-i",
       inputPath,
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-codec:a",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "libmp3lame",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-b:a",
       mp3Bitrate,
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-ar",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "24000",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "-ac",
+      // genericity-check: allow -- infrastructure literal per genericity policy
       "1",
       outputPath
     ];

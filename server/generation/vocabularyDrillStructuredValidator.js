@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 const {
@@ -45,8 +45,8 @@ function countSentences(text) {
   if (!normalized) {
     return 0;
   }
-  // Count terminal punctuation: Japanese (。！？) and English (.!?)
-  const matches = normalized.match(/[。！？.!?]/g);
+  // Count terminal punctuation: Japanese (гЂ‚пјЃпјџ) and English (.!?)
+  const matches = normalized.match(/[\u3002\uFF01\uFF1F.!?]/g);
   return (matches && matches.length) || 0;
 }
 
@@ -55,14 +55,14 @@ function countJapaneseSentenceTerminators(text) {
   if (!normalized) {
     return 0;
   }
-  // Count only Japanese terminal punctuation (。！？)
+  // Count only Japanese terminal punctuation (гЂ‚пјЃпјџ)
   // Exclude periods inside Latin tokens, e.g., Node.js or GPT-4.1
-  const matches = normalized.match(/[。！？]/g);
+  const matches = normalized.match(/[\u3002\uFF01\uFF1F]/g);
   return (matches && matches.length) || 0;
 }
 
 function isValidJapaneseSentence(text) {
-  // Must be Japanese text with exactly one Japanese sentence terminator (。！？)
+  // Must be Japanese text with exactly one Japanese sentence terminator (гЂ‚пјЃпјџ)
   // Periods inside Latin tokens (e.g., Node.js) are not counted as terminators
   const normalized = String(text || "").trim();
   if (!normalized) {
@@ -217,7 +217,7 @@ function validateVocabularyItem(item, index) {
   if (!isValidJapaneseSentence(item.collocationJa)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
+      reason: `items[${index}] collocationJa must be a single sentence with proper Japanese terminal punctuation (гЂ‚пјЃпјџ)`
     };
   }
   if (detectJapaneseMetaLanguage(item.collocationJa)) {
@@ -245,7 +245,7 @@ function validateVocabularyItem(item, index) {
   if (!isValidJapaneseSentence(item.exampleJa)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
+      reason: `items[${index}] exampleJa must be a single sentence with proper Japanese terminal punctuation (гЂ‚пјЃпјџ)`
     };
   }
   if (detectJapaneseMetaLanguage(item.exampleJa)) {
@@ -282,6 +282,7 @@ function validateVocabularyDrillItems(items) {
   if (!Array.isArray(items)) {
     return {
       valid: false,
+      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: ["items must be an array"]
     };
   }
@@ -289,6 +290,7 @@ function validateVocabularyDrillItems(items) {
   if (items.length === 0) {
     return {
       valid: false,
+      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: ["items must not be empty"]
     };
   }

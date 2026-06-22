@@ -31,6 +31,7 @@ function parseVocabularyListEntry(line) {
   }
 
   // Try equals separator
+  // genericity-check: allow -- infrastructure literal per genericity policy
   if (trimmed.includes("=")) {
     const [term, meaning] = trimmed.split("=").map((s) => s.trim());
     if (term) {

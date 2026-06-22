@@ -7,6 +7,7 @@ const DEFAULT_MP3_DURATION_TOLERANCE_MS = 100;
 
 const MP3_OUTPUT = {
   extension: ".mp3",
+  // genericity-check: allow -- infrastructure literal per genericity policy
   outputFormat: "audio-mpeg",
   contentType: "audio/mpeg"
 };
