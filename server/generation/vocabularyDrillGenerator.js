@@ -101,6 +101,72 @@ function normalizeJapaneseTerm(value) {
   return normalizeVocabularyTermForComparison(value);
 }
 
+function containsJapaneseCharacters(text) {
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(String(text || ""));
+}
+
+async function translateTopicToEnglish(topic, adapter, mode) {
+  const topicText = String(topic || "").trim();
+  
+  // If no Japanese characters, return as-is
+  if (!containsJapaneseCharacters(topicText)) {
+    return topicText;
+  }
+
+  // If mock mode or no adapter, use fallback
+  if (mode === "mock" || !adapter || typeof adapter.generatePass1 !== "function") {
+    // Fallback: return original topic (will be handled by metadata function)
+    return topicText;
+  }
+
+  // Use provider to translate topic
+  try {
+    const translationPrompt = `Translate this Japanese topic to a concise English phrase (2-5 words).
+
+Japanese topic: ${topicText}
+
+Return ONLY the English translation as a single line, no other text.`;
+
+    const result = await adapter.generatePass1({
+      prompt: translationPrompt,
+      input: {
+        requestedTopic: topicText,
+        contentSource: "translation_helper"
+      }
+    });
+
+    if (result && result.rawOutput) {
+      let rawText = String(result.rawOutput || "").trim();
+      
+      // If provider returned JSON, try to parse it and extract translation field
+      if (rawText.startsWith('{') && rawText.includes('"translation"')) {
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed.translation && typeof parsed.translation === 'string') {
+            rawText = parsed.translation;
+          }
+        } catch (_) {
+          // Not JSON, continue with raw text
+        }
+      }
+      
+      const translated = stripMarkdownFence(rawText)
+        .split("\n")[0]  // Take first line only
+        .trim();
+      
+      // Validate translated text is English only
+      if (translated && !containsJapaneseCharacters(translated) && translated.length > 0) {
+        return translated;
+      }
+    }
+  } catch (error) {
+    // Fallback to original on translation error
+  }
+
+  // Fallback: return original topic
+  return topicText;
+}
+
 function dedupeManualEntries(entries) {
   const source = Array.isArray(entries) ? entries : [];
   const seen = new Set();
@@ -215,6 +281,14 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   const normalizedTopic = String(requestedTopic || "").trim();
   const normalizedSource = String(contentSource || "").trim().toLowerCase();
 
+  // For English topics (or already-translated topics), use directly in focusEn
+  // If topic still contains Japanese (fallback case), extract only Latin characters
+  let englishTopic = normalizedTopic;
+  if (containsJapaneseCharacters(normalizedTopic)) {
+    // Fallback: extract only Latin-script content
+    englishTopic = normalizedTopic.match(/[A-Za-z]+/g)?.join(" ").trim() || "";
+  }
+
   if (normalizedSource === "manual_vocabulary_list") {
     return {
       title: "Vocabulary Drill",
@@ -225,8 +299,8 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
 
   return {
     title: normalizedTopic ? `Vocabulary Drill: ${normalizedTopic}` : "Vocabulary Drill",
-    focusEn: normalizedTopic
-      ? `Learn and practise useful vocabulary for ${normalizedTopic}.`
+    focusEn: englishTopic
+      ? `Learn and practise useful vocabulary for ${englishTopic}.`
       : "Learn and practise useful vocabulary.",
     focusJa: "このテーマに関する語彙を練習します。"
   };
@@ -280,8 +354,21 @@ function createVocabularyDrillGenerator(env, options) {
     const targetDurationSec = Number(source.targetDurationSec || 300);
     const contentSource = String(source.contentSource || "free_topic").trim();
     const vocabularyTermsRaw = String(source.vocabularyTerms || "").trim();
+    const overrideMode = String(source.mode || "").trim().toLowerCase();
+    const generationMode = overrideMode || mode;
     const profile = resolveItemProfile(targetDurationSec);
     const requiredItemCount = profile.practice;
+
+    // Translate topic to English if it contains Japanese
+    let effectiveTopic = requestedTopic;
+    if (generationMode !== "mock" && contentSource === "free_topic" && containsJapaneseCharacters(requestedTopic)) {
+      try {
+        effectiveTopic = await translateTopicToEnglish(requestedTopic, adapter, generationMode);
+      } catch (error) {
+        // Fallback to original topic on translation error
+        effectiveTopic = requestedTopic;
+      }
+    }
 
     let manualEntries = [];
     if (contentSource === "manual_vocabulary_list") {
@@ -333,7 +420,7 @@ function createVocabularyDrillGenerator(env, options) {
       }
     }
 
-    if (mode !== "mock" && (!adapter || typeof adapter.generatePass1 !== "function")) {
+    if (generationMode !== "mock" && (!adapter || typeof adapter.generatePass1 !== "function")) {
       return {
         ok: false,
         errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
@@ -349,7 +436,7 @@ function createVocabularyDrillGenerator(env, options) {
       let generatedItems = [];
       let topicRelevanceWarning = null;
 
-      if (mode === "mock") {
+      if (generationMode === "mock") {
         const seedEntries = contentSource === "manual_vocabulary_list"
           ? manualEntries
           : Array.from({ length: requiredItemCount }, (_, index) => ({
@@ -357,6 +444,19 @@ function createVocabularyDrillGenerator(env, options) {
             providedMeaningEn: `vocabulary ${index + 1}`,
             normalizedTerm: `語彙${index + 1}`
           }));
+
+        const mockReadings = [
+          "ごい",
+          "がくせい",
+          "ずっと",
+          "さまざま",
+          "たいせつ",
+          "あります",
+          "できます",
+          "ほしい",
+          "つきあう",
+          "のぞみ"
+        ];
 
         generatedItems = seedEntries.map((entry, index) => {
           const wordJa = String(entry.requestedTermJa || "").trim();
@@ -366,10 +466,11 @@ function createVocabularyDrillGenerator(env, options) {
           const meaningEn = meaningEnBase || `word ${index + 1}`;
           const collocationMeaningEn = `use word ${index + 1} in context.`;
           const exampleEn = `I practise using word ${index + 1} in a sentence.`;
+          const readingKana = mockReadings[index % mockReadings.length];
           return {
             id: `item-${index + 1}`,
             wordJa,
-            readingKana: "ごい",
+            readingKana,
             meaningEn,
             collocationJa: `${wordJa}を使う。`,
             collocationMeaningEn,
@@ -382,7 +483,7 @@ function createVocabularyDrillGenerator(env, options) {
           source: contentSource,
           learnerLevel,
           targetDurationSec,
-          topic: requestedTopic,
+          topic: effectiveTopic,
           requiredItemCount: contentSource === "manual_vocabulary_list" ? manualEntries.length : requiredItemCount,
           manualTerms: manualEntries
         });
@@ -452,11 +553,11 @@ function createVocabularyDrillGenerator(env, options) {
       const reviewContext = {
         source: contentSource,
         learnerLevel,
-        topic: requestedTopic,
+        topic: effectiveTopic,
         requestedTerms: manualEntries.map((entry) => entry.requestedTermJa)
       };
 
-      const reviewResult = await vocabularyReviewRunner(adapter, shape.items, reviewContext, mode);
+      const reviewResult = await vocabularyReviewRunner(adapter, shape.items, reviewContext, generationMode);
       if (!reviewResult.ok) {
         if (reviewResult.errorCode) {
           return {
@@ -468,8 +569,12 @@ function createVocabularyDrillGenerator(env, options) {
 
         // Candidate rejection or malformed review response after retries:
         // regenerate candidates on next attempt.
+        const rejectedIds = (reviewResult.reviews || [])
+          .filter((r) => r && !r.valid)
+          .map((r) => `${r.id}:${r.reason || "rejected"}`);
         lastFailureDiagnostics = [
           `attempt ${attempt}: ${reviewResult.reason || "review rejected items"}`,
+          ...(rejectedIds.length > 0 ? [`rejected_items=${rejectedIds.join(",")}`] : []),
           ...(reviewResult.diagnostics || [])
         ];
         continue;
@@ -477,7 +582,7 @@ function createVocabularyDrillGenerator(env, options) {
 
       // For free_topic, validate that content actually relates to the requested topic
       if (contentSource === "free_topic") {
-        const topicRelevance = validateFreeTopicContentRelevance(shape.items, requestedTopic);
+        const topicRelevance = validateFreeTopicContentRelevance(shape.items, effectiveTopic);
         if (!topicRelevance.valid) {
           // Keep lexical relevance as advisory; semantic relevance should come
           // from reviewer judgment and prompt quality.
@@ -501,22 +606,25 @@ function createVocabularyDrillGenerator(env, options) {
       return {
         ok: false,
         errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
-        diagnostics: lastFailureDiagnostics
+        diagnostics: [
+          `generation_failed_after_${generationAttempts}_attempts`,
+          ...lastFailureDiagnostics
+        ]
       };
     }
 
-    const episodeMeta = resolveVocabularyEpisodeMetadata(requestedTopic, contentSource);
+    const episodeMeta = resolveVocabularyEpisodeMetadata(effectiveTopic, contentSource);
 
     const episode = buildVocabularyDrillEpisode({
       items: finalItems,
-      topic: requestedTopic,
+      topic: effectiveTopic,
       title: episodeMeta.title,
       focusEn: episodeMeta.focusEn,
       focusJa: episodeMeta.focusJa
     });
 
     const diagnostics = [
-      mode === "mock" ? "MOCK_VOCABULARY_DRILL" : "REAL_VOCABULARY_DRILL",
+      generationMode === "mock" ? "MOCK_VOCABULARY_DRILL" : "REAL_VOCABULARY_DRILL",
       `duration_profile=${profile.durationLabel}`,
       `item_count=${finalItems.length}`,
       ...lastFailureDiagnostics
@@ -526,6 +634,10 @@ function createVocabularyDrillGenerator(env, options) {
       diagnostics.push(
         `manual_list_short_of_profile supplied=${manualEntries.length} expected=${requiredItemCount}`
       );
+    }
+
+    if (overrideMode) {
+      diagnostics.push(`mode_override=${overrideMode}`);
     }
 
     return {

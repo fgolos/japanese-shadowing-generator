@@ -31,11 +31,22 @@ function buildVocabularyReviewPrompt(context, items) {
     ? "      \"requestedTermPreserved\": true"
     : "      \"topicRelevant\": true";
 
+  // For specialized topics, vocabulary may exceed base learner level.
+  const topicLower = String(topic || "").toLowerCase();
+  const specializedTopics = ["sns", "social media", "advertising", "marketing", "business", "it", "テクノロジー", "ソーシャルメディア", "マーケティング", "ビジネス", "広告"];
+  const isSpecializedTopic = specializedTopics.some((token) => topicLower.includes(String(token).toLowerCase()));
+  const learnerLevelGuidance = isSpecializedTopic
+    ? `For "${topic}" (a specialized topic), vocabulary may be more advanced than typical ${learnerLevel} material. 
+Evaluate learnerLevelAppropriate based on: (1) is it natural Japanese for this domain? (2) would a dedicated lesson on this topic justify teaching this term? 
+Reject only if vocabulary is wildly inappropriate even for a specialized lesson.`
+    : `Vocabulary should be appropriate for learner level ${learnerLevel}.`;
+
   return `Review vocabulary items for linguistic correctness.
 
 Source: ${source}
 Topic: ${topic}
 Learner level: ${learnerLevel}
+Specialized topic guidance: ${learnerLevelGuidance}
 
 Items to review:
 ${itemsList}
@@ -50,7 +61,7 @@ For each item, respond with a JSON array with one object per item. Each must hav
   - "exampleUsesIntendedSense": true if example uses the intended sense of polysemous words
   - "exampleMeaningAligned": true if English translation matches the Japanese example
   - "naturalJapanese": true if all Japanese is natural
-  - "learnerLevelAppropriate": true if vocabulary is appropriate for the learner level${sourceSpecificChecks}
+  - "learnerLevelAppropriate": true if vocabulary is appropriate for the learner level (considering topic specialization)${sourceSpecificChecks}
 - "reason": string or null; if null, item is valid; if string, explanation of why invalid
 
 Example response format (strict JSON only, no prose):

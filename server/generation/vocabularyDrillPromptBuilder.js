@@ -79,16 +79,37 @@ Return ONE strict JSON object only (no markdown, no prose, no comments):
 
 Rules:
 - "id": use item-1, item-2, etc.
-- "wordJa": the vocabulary term (kanji + hiragana or katakana)
-- "readingKana": hiragana or katakana reading ONLY (no kanji)
+- "wordJa": the vocabulary term (kanji + hiragana or katakana, may include Latin letters like SNS広告)
+- "readingKana": hiragana or katakana reading ONLY (no kanji, no Latin letters)
+  * For pure Japanese words like "広告": readingKana = "こうこく"
+  * For mixed Latin/Japanese like "SNS広告": readingKana = "えすえぬえすこうこく" (kana pronunciation of ENTIRE term including Latin part)
+  * For pure Latin terms like "SNS": readingKana = "えすえぬえす" (kana pronunciation of the Latin letters)
+  * CRITICAL: readingKana must ALWAYS provide complete pronunciation for the full wordJa, including any Latin letters
+  * CRITICAL: collocationJa and exampleJa will use this same wordJa term, so readingKana must be comprehensive enough to handle it in context
+  * If collocationJa="SNS広告を使う。" with wordJa="SNS広告", readingKana must cover both parts: "えすえぬえすこうこく"
+  * Minimum requirement for mixed terms: readingKana must have kana for ALL Latin letters PLUS ALL Japanese characters
+  * Example comprehensive readings:
+    - wordJa="SNS広告" → readingKana="えすえぬえすこうこく" (8+ kana chars) ✓
+    - wordJa="Wi-Fi接続" → readingKana="ウィーファイせつぞく" (8+ kana chars) ✓
+    - wordJa="AI技術" → readingKana="えーあいぎじゅつ" (7+ kana chars) ✓
 - "meaningEn": English translation appropriate for the learner level
-- "collocationJa": a natural short Japanese sentence using the word (must be exactly one sentence ending with 。 and shorter than exampleJa)
+- "collocationJa": a natural, commonly-used short Japanese sentence using the word (must be exactly one sentence ending with 。 and shorter than exampleJa)
+  * CRITICAL: If wordJa contains Latin letters, collocationJa will likely also contain them, and readingKana must cover them
 - "collocationMeaningEn": a single English sentence translating collocationJa
-- "exampleJa": a complete Japanese sentence using the word (must be exactly one sentence with 。)
+- "exampleJa": a complete, natural Japanese sentence using the word in a real-world context (must be exactly one sentence with 。)
+  * CRITICAL: If wordJa contains Latin letters, exampleJa will likely also contain them, and readingKana must cover them
 - "exampleEn": a single English sentence translating exampleJa
-- All Japanese text must be natural and appropriate for the learner level
-- Do not include example sentences that use different senses of polysemous words
 - Total items: ${itemCount}
+
+CRITICAL linguistic quality requirements:
+1. All Japanese text MUST be grammatically correct and linguistically natural
+2. Collocations must use common, natural verb-noun combinations (not awkward constructions)
+3. Example sentences must sound like something a native speaker would actually say
+4. Avoid unnatural verb forms or uncommon grammatical structures
+5. Verify that the same word sense is used consistently across collocation and example
+6. Each item must be independent - do not include related/synonym words in the same set
+7. Do not include example sentences that are too complex or use obscure grammar
+8. For terms with Latin letters, ALWAYS provide comprehensive readingKana covering the entire term
 
 Return ONLY the JSON object. No markdown fences. No explanations.`;
 }

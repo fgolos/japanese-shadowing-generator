@@ -15,6 +15,78 @@ function countJapaneseCharacters(text) {
   return matches ? matches.length : 0;
 }
 
+// Convert Latin letters to katakana for fallback pronunciation
+// e.g., "SNS" -> "エスエヌエス", "Wi-Fi" -> "ウィーファイ"
+function latinToKatakana(latin) {
+  const lower = String(latin || "").toLowerCase();
+  const kataMap = {
+    a: "ア", b: "ベ", c: "セ", d: "デ", e: "エ", f: "フ", g: "ジ", h: "ヒ", i: "アイ",
+    j: "ジェ", k: "ケ", l: "エル", m: "エム", n: "エヌ", o: "オ", p: "ペ", q: "キュー",
+    r: "アール", s: "エス", t: "ティ", u: "ユー", v: "ブイ", w: "ダブリュー", x: "エックス",
+    y: "ワイ", z: "ゼット", "-": ""
+  };
+  
+  let result = "";
+  for (const char of lower) {
+    if (char === " " || char === "-") {
+      result += "";
+    } else if (kataMap[char]) {
+      result += kataMap[char];
+    } else {
+      result += char;
+    }
+  }
+  return result;
+}
+
+// For ANY text with embedded Latin letters, create speechText
+// e.g., "会社はSNSで宣伝する" -> "会社はエスエヌエスで宣伝する"
+function createSpeechTextForSentenceWithLatin(japaneseSentence) {
+  const text = String(japaneseSentence || "");
+  if (!containsLatinLetters(text)) {
+    return null; // No Latin letters, no speechText needed
+  }
+  
+  // Replace all sequences of Latin letters (including hyphens) with their katakana equivalents
+  return text.replace(/[A-Za-z][-A-Za-z]*/g, (match) => latinToKatakana(match));
+}
+
+// If provider gave partial readingKana, try to complete it
+// e.g., wordJa="SNS広告", readingKana="こうこく" -> returns "エスエヌエスこうこく"
+// If readingKana is empty/missing, falls back to Latin-to-Katakana conversion
+function enhanceReadingKanaForMixedTerm(wordJa, providedReading) {
+  const provided = normalizeText(providedReading);
+  
+  // If reading already seems comprehensive (4+ kana), use it as-is
+  const kanaCount = (provided.match(/[\u3040-\u309F\u30A0-\u30FF]/g) || []).length;
+  if (kanaCount >= 4) {
+    return provided;
+  }
+  
+  // Try to extract and convert Latin portion
+  const latinMatch = wordJa.match(/[A-Za-z\-]+/g) || [];
+  if (latinMatch.length === 0) {
+    // No Latin letters found (shouldn't happen for mixed terms, but be defensive)
+    return provided || "";
+  }
+  
+  // Build complete reading by converting Latin letters
+  let enhanced = "";
+  for (const latin of latinMatch) {
+    const kata = latinToKatakana(latin);
+    enhanced += kata;
+  }
+  
+  // Add the provided Japanese reading if available
+  if (provided && kanaCount > 0) {
+    // If provider gave partial reading, combine with our Latin conversion
+    enhanced += provided;
+  }
+  
+  // If nothing was enhanced, at least return the original provided value
+  return enhanced || provided || "";
+}
+
 function clamp(value, min, max) {
   const n = Number(value);
   if (!Number.isFinite(n)) {
@@ -68,13 +140,54 @@ function buildVocabularyPracticeSteps(items) {
     const exampleEn = normalizeText(item.exampleEn);
     const readingKana = normalizeText(item.readingKana);
     const hasLatinWord = containsLatinLetters(wordJa);
-    const replacementKana = hasLatinWord ? readingKana : "";
-    const collocationSpeechText = replacementKana
-      ? replaceExactOccurrences(collocationJa, wordJa, replacementKana)
-      : null;
-    const exampleSpeechText = replacementKana
-      ? replaceExactOccurrences(exampleJa, wordJa, replacementKana)
-      : null;
+    const hasJapaneseChars = countJapaneseCharacters(wordJa) > 0;
+    const isMixedLatinJapanese = hasLatinWord && hasJapaneseChars;
+    
+    // For mixed Latin/Japanese terms, enhance incomplete readingKana with fallback
+    let effectiveReading = readingKana;
+    if (hasLatinWord) {
+      // Always enhance for Latin terms, even if readingKana is partially provided or empty
+      effectiveReading = enhanceReadingKanaForMixedTerm(wordJa, readingKana || "");
+    }
+    
+    const replacementKana = hasLatinWord && effectiveReading ? effectiveReading : "";
+    const collocationHasLatin = containsLatinLetters(collocationJa);
+    const exampleHasLatin = containsLatinLetters(exampleJa);
+    
+    // Try to replace the term in collocations/examples with reading
+    let collocationSpeechText = null;
+    let exampleSpeechText = null;
+    
+    if (replacementKana) {
+      // We have effectiveReading from the vocabulary word - use it for replacement
+      const collocationReplaced = replaceExactOccurrences(collocationJa, wordJa, replacementKana);
+      // For mixed Latin/Japanese terms (e.g., "SNS広告"), regex boundaries might not work
+      // So use simple replace as fallback only for those cases
+      if (isMixedLatinJapanese && collocationReplaced === collocationJa && collocationJa.includes(wordJa)) {
+        // Fallback for mixed terms: use simple replace
+        collocationSpeechText = collocationJa.replace(wordJa, replacementKana);
+      } else {
+        collocationSpeechText = collocationReplaced;
+      }
+      
+      // Same for example
+      const exampleReplaced = replaceExactOccurrences(exampleJa, wordJa, replacementKana);
+      if (isMixedLatinJapanese && exampleReplaced === exampleJa && exampleJa.includes(wordJa)) {
+        // Fallback for mixed terms: use simple replace
+        exampleSpeechText = exampleJa.replace(wordJa, replacementKana);
+      } else {
+        exampleSpeechText = exampleReplaced;
+      }
+    } else {
+      // No replacementKana from vocabulary word, but check if sentences have Latin letters
+      // If so, create generic speechText by converting all Latin to katakana
+      if (collocationHasLatin) {
+        collocationSpeechText = createSpeechTextForSentenceWithLatin(collocationJa);
+      }
+      if (exampleHasLatin) {
+        exampleSpeechText = createSpeechTextForSentenceWithLatin(exampleJa);
+      }
+    }
 
     const wordClearPause = clearPauseMs(wordJa);
     const wordNaturalPause = naturalPauseMs(wordJa);
@@ -105,7 +218,7 @@ function buildVocabularyPracticeSteps(items) {
       role,
       text: wordJa,
       speechText: null,
-      pronunciation_kana: readingKana || null,
+      pronunciation_kana: effectiveReading || null,
       chunkType: "phrase",
       repeatCount: 1,
       pauseAfterMs: wordClearPause,
@@ -121,7 +234,7 @@ function buildVocabularyPracticeSteps(items) {
       role,
       text: wordJa,
       speechText: null,
-      pronunciation_kana: readingKana || null,
+      pronunciation_kana: effectiveReading || null,
       chunkType: "phrase",
       repeatCount: 1,
       pauseAfterMs: wordNaturalPause,
