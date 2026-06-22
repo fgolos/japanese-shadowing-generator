@@ -54,6 +54,13 @@ test("AST checker flags lexical collections regardless of variable names", () =>
   expectFail("fixtures/genericity/fail-object-freeze-chatgpt.js", /lexical-collection-object/);
   expectFail("fixtures/genericity/fail-exported-inline-array.js", /lexical-collection-array/);
   expectFail("fixtures/genericity/fail-vocabulary-map.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-array-five-elements.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-object-five-properties.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-array-spaced-strings.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-object-identifier-keys.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-return-array-travel.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-function-arg-array-travel.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-return-freeze-object.js", /lexical-collection-object/);
 });
 
 test("runtime file outside server/generation is scanned by default server scope", () => {
@@ -81,6 +88,20 @@ test("structural enums and protocol constants pass", () => {
   expectPass("fixtures/genericity/pass-speaker-roles.js");
   expectPass("fixtures/genericity/pass-source-format-enum-comparison.js");
   expectPass("fixtures/genericity/pass-schema-field-names.js");
+  expectPass("fixtures/genericity/pass-eq-content-source-free-topic.js");
+  expectPass("fixtures/genericity/pass-eq-role-speaker-male-ja.js");
+});
+
+test("semantic lexical literals and regex tokens are not globally exempt", () => {
+  expectFail("fixtures/genericity/fail-eq-grammar-point-toi.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-wordja-masu.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-regex-openai-topic.js", /lexical-regex-literal|lexical-regex-test/);
+});
+
+test("const-bound lexical values are resolved for comparisons, methods, and regex", () => {
+  expectFail("fixtures/genericity/fail-const-eq-sns.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-const-includes-travel.js", /lexical-string-method/);
+  expectFail("fixtures/genericity/fail-const-regexp-openai.js", /lexical-regexp-constructor|lexical-regex-test/);
 });
 
 test("structural Unicode and token-boundary regexes pass", () => {

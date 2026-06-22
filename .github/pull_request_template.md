@@ -19,6 +19,12 @@
 - [ ] `npm run check:mojibake`
 - [ ] `npm run check:genericity`
 
+## CI and Protection
+
+- [ ] Required check name is `CI / test` for this PR.
+- [ ] Branch protection for `master` requires PR merges and blocks force pushes.
+- [ ] Bypass is limited to explicitly named administrators only.
+
 ## Genericity Policy
 
 - [ ] I did not introduce topic- or vocabulary-specific branching into runtime generation, validation, or routing code.

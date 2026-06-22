@@ -1,8 +1,8 @@
 "use strict";
 
 const vocabularyLookup = {
-  apple: "りんご",
-  banana: "バナナ"
+  apple: "travel",
+  banana: "hotel"
 };
 
 module.exports = {

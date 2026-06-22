@@ -83,4 +83,11 @@ GitHub Actions workflow `.github/workflows/ci.yml` runs:
 2. `npm test`
 3. `npm run check:mojibake`
 
-Branch protection should require the `CI` workflow on pull requests to `master`.
+The required status check name must be `CI / test` on pull requests to `master`.
+
+Branch protection ruleset for `master` must enforce:
+
+1. Pull requests are required before merge.
+2. Required status check `CI / test` must pass before merge.
+3. Force pushes are blocked.
+4. Bypass is disallowed for everyone except explicitly named administrators.
