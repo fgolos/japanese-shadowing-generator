@@ -1,83 +1,124 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { createMockEpisodePlanner, MOCK_PLAN_ERROR_CODES } = require("../../server/generation/mockEpisodePlanner");
-const { validateEpisodePlan } = require("../../server/generation/episodePlanContract");
+const {
+  DEFAULT_AUTO_FORMAT,
+  MOCK_PLAN_ERROR_CODES,
+  createMockEpisodePlanner
+} = require("../../server/generation/mockEpisodePlanner");
+const {
+  EPISODE_PLAN_SCHEMA_VERSION,
+  GROUNDING_MODES,
+  validateEpisodePlan
+} = require("../../server/generation/episodePlanContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
 
-test("mock planner produces a valid plan for auto using configured default", () => {
-  const planner = createMockEpisodePlanner({ defaultPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE });
-  const result = planner.planEpisode({ input: { text: "x", images: [] }, practiceFormat: "auto" });
+function normalized(overrides) {
+  return Object.assign(
+    {
+      input: { text: "ignored content", images: [] },
+      practiceFormat: "auto",
+      targetDurationSec: 300
+    },
+    overrides || {}
+  );
+}
+
+test("auto request uses the configured neutral default format", () => {
+  const planner = createMockEpisodePlanner();
+  const result = planner.planEpisode(normalized({ practiceFormat: "auto" }));
 
   assert.equal(result.ok, true);
-  assert.equal(result.plan.selectedPracticeFormat, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  assert.equal(result.plan.selectedPracticeFormat, DEFAULT_AUTO_FORMAT);
   assert.equal(validateEpisodePlan(result.plan).ok, true);
 });
 
-test("mock planner honors an explicit enabled format", () => {
-  const planner = createMockEpisodePlanner({});
-  const result = planner.planEpisode({
-    input: { text: "x", images: [] },
-    practiceFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
-  });
+test("configured default format is honored for auto", () => {
+  const planner = createMockEpisodePlanner({ defaultPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE });
+  const result = planner.planEpisode(normalized({ practiceFormat: "auto" }));
 
   assert.equal(result.ok, true);
-  assert.equal(result.plan.selectedPracticeFormat, PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
-  assert.equal(result.plan.requestedPracticeFormat, PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  assert.equal(result.plan.selectedPracticeFormat, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  assert.equal(result.plan.generationBrief.kind, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
 });
 
-test("mock planner returns a supplied fixture plan after validation", () => {
+test("explicit enabled format is honored", () => {
+  const planner = createMockEpisodePlanner();
+  const result = planner.planEpisode(normalized({ practiceFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL }));
+
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.requestedPracticeFormat, PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  assert.equal(result.plan.selectedPracticeFormat, PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  assert.equal(validateEpisodePlan(result.plan).ok, true);
+});
+
+test("disabled default format is rejected", () => {
+  const planner = createMockEpisodePlanner({ defaultPracticeFormat: "reserved_future_format" });
+  const result = planner.planEpisode(normalized({ practiceFormat: "auto" }));
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [MOCK_PLAN_ERROR_CODES.MOCK_PLAN_DEFAULT_FORMAT_DISABLED]);
+});
+
+test("supplied valid fixture plan is returned after validation", () => {
   const fixturePlan = {
-    schemaVersion: "episode_plan_v1",
+    schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
     requestedPracticeFormat: "auto",
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
-    selectionReason: "fixture",
-    confidence: 0.42,
-    interpretedGoal: "fixture goal",
-    groundingMode: "source_bound",
+    selectionReason: "Fixture-provided plan.",
+    confidence: 0.7,
+    interpretedGoal: "Fixture interpreted goal.",
+    groundingMode: GROUNDING_MODES.SOURCE_BOUND,
     observedMaterial: { grammarPoints: [], vocabulary: [], examples: [], instructions: [] },
-    generationBrief: {}
+    generatedSupportingMaterial: { grammarPoints: [], vocabulary: [], examples: [], instructions: [] },
+    generationBrief: {
+      kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+      learningTarget: "Fixture learning target.",
+      transformationDimension: "Fixture dimension.",
+      sourceMaterialSummary: "Fixture summary.",
+      generationConstraints: ["Fixture constraint."]
+    }
   };
   const planner = createMockEpisodePlanner({ fixturePlan });
-  const result = planner.planEpisode({ input: { text: "ignored", images: [] }, practiceFormat: "auto" });
+  const result = planner.planEpisode(normalized());
 
   assert.equal(result.ok, true);
   assert.equal(result.plan.selectedPracticeFormat, PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL);
-  assert.equal(result.plan.confidence, 0.42);
 });
 
-test("mock planner rejects a structurally invalid fixture plan", () => {
-  const planner = createMockEpisodePlanner({ fixturePlan: { schemaVersion: "wrong" } });
-  const result = planner.planEpisode({ input: { text: "x", images: [] }, practiceFormat: "auto" });
+test("structurally invalid fixture plan is rejected", () => {
+  const planner = createMockEpisodePlanner({ fixturePlan: { schemaVersion: "episode_plan_v1" } });
+  const result = planner.planEpisode(normalized());
 
   assert.equal(result.ok, false);
-  assert.ok(result.errorCodes.includes(MOCK_PLAN_ERROR_CODES.MOCK_PLAN_FIXTURE_INVALID));
+  assert.equal(result.errorCodes[0], MOCK_PLAN_ERROR_CODES.MOCK_PLAN_FIXTURE_INVALID);
 });
 
-test("mock planner performs no lexical classification of input text", () => {
-  const planner = createMockEpisodePlanner({ defaultPracticeFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL });
-
-  // Drastically different inputs must produce the same selection, proving the
-  // mock does not classify text by keywords, script, length, or line counts.
+test("mock planner performs no lexical classification of input", () => {
+  const planner = createMockEpisodePlanner();
   const inputs = [
-    "vocabulary list: apple, banana, cherry",
-    "Please make me a dialogue about ordering coffee",
-    "verb conjugation past tense practice",
     "",
-    "line one\nline two\nline three\nline four",
-    "12345 67890"
+    "a",
+    "これは日本語のテキストです。",
+    "one\ntwo\nthree\nfour\nfive\nsix\nseven",
+    "VOCABULARY list: apple banana cherry date elderberry",
+    "Dialogue: A: hello. B: hi. A: bye.",
+    "Transform these verbs into the past tense form.",
+    "1234567890 !@#$%^&*() symbols and numbers only"
   ];
 
-  const selections = inputs.map((text) => {
-    const result = planner.planEpisode({
-      input: { text, images: text ? [] : [{ mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" }] },
-      practiceFormat: "auto"
-    });
-    assert.equal(result.ok, true);
-    return result.plan.selectedPracticeFormat;
-  });
+  const baseline = planner.planEpisode(normalized({ input: { text: inputs[0], images: [] } }));
+  assert.equal(baseline.ok, true);
 
-  const unique = new Set(selections);
-  assert.equal(unique.size, 1);
-  assert.equal(selections[0], PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL);
+  for (const text of inputs) {
+    const result = planner.planEpisode(normalized({ input: { text, images: [] } }));
+    assert.equal(result.ok, true);
+    assert.equal(
+      result.plan.selectedPracticeFormat,
+      baseline.plan.selectedPracticeFormat,
+      `selection must not depend on input text: ${JSON.stringify(text)}`
+    );
+    assert.equal(result.plan.generationBrief.kind, baseline.plan.generationBrief.kind);
+    assert.equal(validateEpisodePlan(result.plan).ok, true);
+  }
 });

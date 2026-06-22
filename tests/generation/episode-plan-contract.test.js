@@ -9,22 +9,62 @@ const {
 } = require("../../server/generation/episodePlanContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
 
+function buildBrief(format) {
+  switch (format) {
+    case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
+      return {
+        kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+        learningTarget: "te-form",
+        transformationDimension: "tense",
+        sourceMaterialSummary: "supplied sentences",
+        generationConstraints: ["keep it natural"]
+      };
+    case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
+      return {
+        kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+        scenario: "ordering coffee",
+        communicativeObjective: "make a request",
+        targetLanguageOrMaterial: "polite requests",
+        generationConstraints: ["two speakers"]
+      };
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
+      return {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+        vocabularySelectionObjective: "review supplied terms",
+        suppliedTerms: ["term-a"],
+        topicOrSourceScope: "fruit",
+        generationConstraints: ["use each term"]
+      };
+    case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
+    default:
+      return {
+        kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+        targetStructureOrGoal: "build sentences",
+        progressionObjective: "increase length",
+        sourceMaterialSummary: "supplied grammar point",
+        generationConstraints: ["one structure"]
+      };
+  }
+}
+
+function emptyMaterial() {
+  return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };
+}
+
 function buildValidPlan(overrides) {
+  const selectedPracticeFormat = (overrides && overrides.selectedPracticeFormat)
+    || PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL;
   const base = {
     schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
     requestedPracticeFormat: "auto",
-    selectedPracticeFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+    selectedPracticeFormat,
     selectionReason: "Selected because it fits the interpreted goal.",
     confidence: 0.9,
     interpretedGoal: "Practise the target structure.",
     groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
-    observedMaterial: {
-      grammarPoints: [],
-      vocabulary: [],
-      examples: [],
-      instructions: []
-    },
-    generationBrief: { note: "format-specific brief" }
+    observedMaterial: emptyMaterial(),
+    generatedSupportingMaterial: emptyMaterial(),
+    generationBrief: buildBrief(selectedPracticeFormat)
   };
   return Object.assign(base, overrides || {});
 }
@@ -37,10 +77,11 @@ const FINALIZED_FORMATS = [
 ];
 
 for (const format of FINALIZED_FORMATS) {
-  test(`valid planner output for ${format}`, () => {
+  test(`one genuinely valid brief for ${format}`, () => {
     const result = validateEpisodePlan(buildValidPlan({ selectedPracticeFormat: format }));
-    assert.equal(result.ok, true);
+    assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.plan.selectedPracticeFormat, format);
+    assert.equal(result.plan.generationBrief.kind, format);
   });
 }
 
@@ -92,6 +133,13 @@ test("invalid grounding mode is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GROUNDING_MODE_INVALID]);
 });
 
+test("all three grounding modes are accepted", () => {
+  for (const mode of [GROUNDING_MODES.SOURCE_BOUND, GROUNDING_MODES.SOURCE_PLUS_GENERATED, GROUNDING_MODES.TOPIC_INSPIRED]) {
+    const result = validateEpisodePlan(buildValidPlan({ groundingMode: mode }));
+    assert.equal(result.ok, true, `grounding mode ${mode} should be accepted`);
+  }
+});
+
 test("selected unknown format is rejected", () => {
   const result = validateEpisodePlan(buildValidPlan({ selectedPracticeFormat: "not_a_format" }));
   assert.equal(result.ok, false);
@@ -112,13 +160,84 @@ test("observedMaterial missing an array field is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
 });
 
+test("missing generatedSupportingMaterial is rejected", () => {
+  const plan = buildValidPlan();
+  delete plan.generatedSupportingMaterial;
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID]);
+});
+
+test("supplied and generated provenance are preserved", () => {
+  const plan = buildValidPlan({
+    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    observedMaterial: {
+      grammarPoints: ["supplied grammar"],
+      vocabulary: ["supplied vocab"],
+      examples: ["supplied example"],
+      instructions: ["supplied instruction"]
+    },
+    generatedSupportingMaterial: {
+      grammarPoints: [],
+      vocabulary: ["generated vocab"],
+      examples: ["generated example"],
+      instructions: []
+    }
+  });
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.plan.observedMaterial.grammarPoints, ["supplied grammar"]);
+  assert.deepEqual(result.plan.generatedSupportingMaterial.vocabulary, ["generated vocab"]);
+});
+
+test("empty generationBrief is rejected", () => {
+  const result = validateEpisodePlan(buildValidPlan({ generationBrief: {} }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH]);
+});
+
 test("non-object generationBrief is rejected", () => {
   const result = validateEpisodePlan(buildValidPlan({ generationBrief: "brief" }));
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_INVALID]);
 });
 
-test("explicit requested format mismatch is rejected by default", () => {
+test("wrong brief kind is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL });
+  plan.generationBrief = buildBrief(PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL);
+  plan.generationBrief.kind = PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE;
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH]);
+});
+
+test("dialogue-shaped brief with selected vocabulary format is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  const dialogueBrief = buildBrief(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  dialogueBrief.kind = PRACTICE_FORMAT_IDS.VOCABULARY_DRILL; // discriminator matches, shape does not
+  plan.generationBrief = dialogueBrief;
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("missing required brief field is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL });
+  delete plan.generationBrief.transformationDimension;
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("brief generationConstraints with non-string entry is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE });
+  plan.generationBrief.generationConstraints = ["ok", ""];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("explicit requested format mismatch is always rejected", () => {
   const result = validateEpisodePlan(buildValidPlan({
     requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
@@ -127,13 +246,14 @@ test("explicit requested format mismatch is rejected by default", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_FORMAT_MISMATCH]);
 });
 
-test("explicit requested format mismatch is allowed when planner reports inability", () => {
+test("requestedFormatUnavailable no longer produces a successful mismatch plan", () => {
   const result = validateEpisodePlan(buildValidPlan({
     requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
     requestedFormatUnavailable: true
   }));
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_FORMAT_MISMATCH]);
 });
 
 test("explicit requested format honored is accepted", () => {
@@ -142,4 +262,11 @@ test("explicit requested format honored is accepted", () => {
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
   }));
   assert.equal(result.ok, true);
+});
+
+test("validator does not mutate caller input", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  const snapshot = JSON.parse(JSON.stringify(plan));
+  validateEpisodePlan(plan);
+  assert.deepEqual(plan, snapshot);
 });

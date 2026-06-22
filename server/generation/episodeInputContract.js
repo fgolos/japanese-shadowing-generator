@@ -4,13 +4,15 @@
 //
 // This is the new canonical generation request. It replaces the old
 // source-category model ("What are you studying?"). There is intentionally NO
-// contentSource field here.
+// contentSource field here, and the canonical schema is strict: unknown
+// top-level fields and unknown nested fields are rejected. Legacy fields are
+// only accepted through legacyEpisodeRequestAdapter.js.
 //
 // Canonical shape:
 //   {
 //     input: {
 //       text: "optional arbitrary free-form text",
-//       images: [{ mimeType: "image/jpeg", dataUrl: "..." }]
+//       images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,..." }]
 //     },
 //     practiceFormat: "auto",
 //     targetDurationSec: 300
@@ -26,22 +28,36 @@ const {
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
+const { TARGET_DURATION_BANDS, DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 
 // Initially enforce the currently supported image MIME types.
 const SUPPORTED_IMAGE_MIME_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp"]);
 const SUPPORTED_IMAGE_MIME_TYPE_SET = new Set(SUPPORTED_IMAGE_MIME_TYPES);
 
+// Reuse the existing generation-settings duration bands as the single source of
+// truth for accepted durations (180, 300, 420).
+const ALLOWED_TARGET_DURATIONS_SEC = Object.freeze(
+  Object.keys(TARGET_DURATION_BANDS).map((value) => Number(value))
+);
+const ALLOWED_TARGET_DURATION_SET = new Set(ALLOWED_TARGET_DURATIONS_SEC);
+const DEFAULT_TARGET_DURATION_SEC = DEFAULT_GENERATION_SETTINGS.targetDurationSec;
+
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "targetDurationSec"]);
+const ALLOWED_INPUT_KEYS = new Set(["text", "images"]);
+const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
+
 const EPISODE_INPUT_ERROR_CODES = Object.freeze({
+  EPISODE_INPUT_NOT_OBJECT: "EPISODE_INPUT_NOT_OBJECT",
+  EPISODE_INPUT_UNKNOWN_FIELD: "EPISODE_INPUT_UNKNOWN_FIELD",
   EPISODE_INPUT_EMPTY: "EPISODE_INPUT_EMPTY",
   EPISODE_INPUT_IMAGES_NOT_ARRAY: "EPISODE_INPUT_IMAGES_NOT_ARRAY",
   EPISODE_INPUT_IMAGE_MALFORMED: "EPISODE_INPUT_IMAGE_MALFORMED",
   EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED: "EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED",
+  EPISODE_INPUT_IMAGE_DATA_URL_INVALID: "EPISODE_INPUT_IMAGE_DATA_URL_INVALID",
   EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN: "EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN",
   EPISODE_INPUT_PRACTICE_FORMAT_DISABLED: "EPISODE_INPUT_PRACTICE_FORMAT_DISABLED",
   EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID"
 });
-
-const DEFAULT_TARGET_DURATION_SEC = 300;
 
 function reject(errorCode, userMessage) {
   return {
@@ -51,8 +67,26 @@ function reject(errorCode, userMessage) {
   };
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function findUnknownKey(object, allowedKeys) {
+  for (const key of Object.keys(object)) {
+    if (!allowedKeys.has(key)) {
+      return key;
+    }
+  }
+  return null;
+}
+
 function normalizeImageEntry(entry) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+  if (!isPlainObject(entry)) {
+    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED };
+  }
+
+  const unknownKey = findUnknownKey(entry, ALLOWED_IMAGE_KEYS);
+  if (unknownKey) {
     return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED };
   }
 
@@ -65,6 +99,18 @@ function normalizeImageEntry(entry) {
 
   if (!SUPPORTED_IMAGE_MIME_TYPE_SET.has(mimeType)) {
     return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED };
+  }
+
+  // The data URL prefix must match the declared MIME type, and there must be a
+  // non-empty base64 payload. Image bytes are NOT decoded here.
+  const expectedPrefix = `data:${mimeType};base64,`;
+  if (dataUrl.slice(0, expectedPrefix.length).toLowerCase() !== expectedPrefix) {
+    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID };
+  }
+
+  const payload = dataUrl.slice(expectedPrefix.length);
+  if (!payload) {
+    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID };
   }
 
   return { ok: true, image: { mimeType, dataUrl } };
@@ -102,14 +148,14 @@ function normalizeTargetDurationSec(value) {
   }
 
   const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
+  if (!Number.isFinite(numeric) || !ALLOWED_TARGET_DURATION_SET.has(numeric)) {
     return {
       ok: false,
       errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TARGET_DURATION_INVALID
     };
   }
 
-  return { ok: true, targetDurationSec: Math.round(numeric) };
+  return { ok: true, targetDurationSec: numeric };
 }
 
 // Normalize and structurally validate a universal episode request.
@@ -118,8 +164,38 @@ function normalizeTargetDurationSec(value) {
 //   { ok: true, normalizedRequest }
 //   { ok: false, errorCodes: [...], userMessage }
 function normalizeEpisodeInputRequest(request) {
-  const source = request && typeof request === "object" ? request : {};
-  const input = source.input && typeof source.input === "object" ? source.input : {};
+  if (!isPlainObject(request)) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_NOT_OBJECT,
+      "Request must be a JSON object."
+    );
+  }
+
+  const unknownTopLevelKey = findUnknownKey(request, ALLOWED_TOP_LEVEL_KEYS);
+  if (unknownTopLevelKey) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_UNKNOWN_FIELD,
+      `Unsupported request field: ${unknownTopLevelKey}.`
+    );
+  }
+
+  let input = {};
+  if (typeof request.input !== "undefined") {
+    if (!isPlainObject(request.input)) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_NOT_OBJECT,
+        "input must be a JSON object."
+      );
+    }
+    const unknownInputKey = findUnknownKey(request.input, ALLOWED_INPUT_KEYS);
+    if (unknownInputKey) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_UNKNOWN_FIELD,
+        `Unsupported input field: ${unknownInputKey}.`
+      );
+    }
+    input = request.input;
+  }
 
   const text = typeof input.text === "string" ? input.text.trim() : "";
 
@@ -139,9 +215,14 @@ function normalizeEpisodeInputRequest(request) {
   for (const entry of rawImages) {
     const normalizedImage = normalizeImageEntry(entry);
     if (!normalizedImage.ok) {
-      const userMessage = normalizedImage.errorCode === EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED
-        ? "One or more images use an unsupported image type."
-        : "One or more images are malformed.";
+      let userMessage;
+      if (normalizedImage.errorCode === EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED) {
+        userMessage = "One or more images use an unsupported image type.";
+      } else if (normalizedImage.errorCode === EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID) {
+        userMessage = "One or more images have an invalid data URL.";
+      } else {
+        userMessage = "One or more images are malformed.";
+      }
       return reject(normalizedImage.errorCode, userMessage);
     }
     images.push(normalizedImage.image);
@@ -156,16 +237,16 @@ function normalizeEpisodeInputRequest(request) {
     );
   }
 
-  const practiceFormatResult = normalizePracticeFormat(source.practiceFormat);
+  const practiceFormatResult = normalizePracticeFormat(request.practiceFormat);
   if (!practiceFormatResult.ok) {
     return reject(practiceFormatResult.errorCode, practiceFormatResult.userMessage);
   }
 
-  const targetDurationResult = normalizeTargetDurationSec(source.targetDurationSec);
+  const targetDurationResult = normalizeTargetDurationSec(request.targetDurationSec);
   if (!targetDurationResult.ok) {
     return reject(
       targetDurationResult.errorCode,
-      "targetDurationSec must be a positive number."
+      "targetDurationSec must be one of 180, 300, or 420."
     );
   }
 
@@ -184,6 +265,7 @@ function normalizeEpisodeInputRequest(request) {
 
 module.exports = {
   SUPPORTED_IMAGE_MIME_TYPES,
+  ALLOWED_TARGET_DURATIONS_SEC,
   EPISODE_INPUT_ERROR_CODES,
   DEFAULT_TARGET_DURATION_SEC,
   normalizeEpisodeInputRequest

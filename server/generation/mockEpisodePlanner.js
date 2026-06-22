@@ -23,7 +23,6 @@ const {
 const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
-  GENERATION_BRIEF_SCHEMA_IDS,
   validateEpisodePlan
 } = require("./episodePlanContract");
 
@@ -39,13 +38,15 @@ const MOCK_PLAN_ERROR_CODES = Object.freeze({
 // Build a neutral, format-specific generation brief. The brief intentionally
 // does not derive structured pedagogy from the input; it only records that the
 // downstream generator should ground itself in whatever material was supplied.
+// Every brief carries a `kind` discriminator equal to the selected format.
 function buildNeutralGenerationBrief(formatId) {
   const sourceMaterialSummary = "Mock planner brief. Source interpretation deferred to the real planner.";
-  const generationConstraints = "Mock constraints. No real pedagogical analysis was performed.";
+  const generationConstraints = ["Mock constraint. No real pedagogical analysis was performed."];
 
   switch (formatId) {
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       return {
+        kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
         learningTarget: "Mock learning target.",
         transformationDimension: "Mock transformation dimension.",
         sourceMaterialSummary,
@@ -53,6 +54,7 @@ function buildNeutralGenerationBrief(formatId) {
       };
     case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
       return {
+        kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
         scenario: "Mock scenario.",
         communicativeObjective: "Mock communicative objective.",
         targetLanguageOrMaterial: "Mock target language or material.",
@@ -60,6 +62,7 @@ function buildNeutralGenerationBrief(formatId) {
       };
     case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
       return {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "Mock vocabulary selection objective.",
         suppliedTerms: [],
         topicOrSourceScope: "Mock topic or source scope.",
@@ -68,12 +71,22 @@ function buildNeutralGenerationBrief(formatId) {
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
     default:
       return {
+        kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
         targetStructureOrGoal: "Mock target structure or communicative goal.",
         progressionObjective: "Mock progression objective.",
         sourceMaterialSummary,
         generationConstraints
       };
   }
+}
+
+function buildEmptyMaterialContainer() {
+  return {
+    grammarPoints: [],
+    vocabulary: [],
+    examples: [],
+    instructions: []
+  };
 }
 
 function buildPlan(requestedPracticeFormat, selectedPracticeFormat, options) {
@@ -90,14 +103,9 @@ function buildPlan(requestedPracticeFormat, selectedPracticeFormat, options) {
     confidence,
     interpretedGoal: "Mock planner placeholder goal. The real planner will interpret the input.",
     groundingMode,
-    observedMaterial: {
-      grammarPoints: [],
-      vocabulary: [],
-      examples: [],
-      instructions: []
-    },
-    generationBrief: buildNeutralGenerationBrief(selectedPracticeFormat),
-    generationBriefSchemaId: GENERATION_BRIEF_SCHEMA_IDS[selectedPracticeFormat] || null
+    observedMaterial: buildEmptyMaterialContainer(),
+    generatedSupportingMaterial: buildEmptyMaterialContainer(),
+    generationBrief: buildNeutralGenerationBrief(selectedPracticeFormat)
   };
 
   return plan;

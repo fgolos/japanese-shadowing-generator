@@ -3,11 +3,13 @@ const assert = require("node:assert/strict");
 
 const {
   EPISODE_INPUT_ERROR_CODES,
+  ALLOWED_TARGET_DURATIONS_SEC,
   normalizeEpisodeInputRequest
 } = require("../../server/generation/episodeInputContract");
 
 const PNG_DATA_URL = "data:image/png;base64,AAAA";
 const JPEG_DATA_URL = "data:image/jpeg;base64,AAAA";
+const WEBP_DATA_URL = "data:image/webp;base64,AAAA";
 
 test("text-only canonical request is accepted", () => {
   const result = normalizeEpisodeInputRequest({
@@ -18,6 +20,7 @@ test("text-only canonical request is accepted", () => {
   assert.equal(result.normalizedRequest.input.text, "some study material");
   assert.deepEqual(result.normalizedRequest.input.images, []);
   assert.equal(result.normalizedRequest.practiceFormat, "auto");
+  assert.equal(result.normalizedRequest.targetDurationSec, 300);
 });
 
 test("image-only canonical request is accepted", () => {
@@ -45,6 +48,13 @@ test("text plus image is accepted", () => {
   assert.equal(result.ok, true);
   assert.equal(result.normalizedRequest.input.text, "note");
   assert.equal(result.normalizedRequest.input.images.length, 1);
+});
+
+test("webp image is accepted", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/webp", dataUrl: WEBP_DATA_URL }] }
+  });
+  assert.equal(result.ok, true);
 });
 
 test("empty request is rejected", () => {
@@ -85,6 +95,17 @@ test("malformed image entry is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED]);
 });
 
+test("image entry with unknown field is rejected as malformed", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: {
+      images: [{ mimeType: "image/png", dataUrl: PNG_DATA_URL, caption: "extra" }]
+    }
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED]);
+});
+
 test("non-object image entry is rejected as malformed", () => {
   const result = normalizeEpisodeInputRequest({
     input: { images: ["not-an-object"] }
@@ -92,6 +113,33 @@ test("non-object image entry is rejected as malformed", () => {
 
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED]);
+});
+
+test("data URL not beginning with data:<mime>;base64, is rejected", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/png", dataUrl: "https://example.com/x.png" }] }
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID]);
+});
+
+test("data URL with MIME mismatch is rejected", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/png", dataUrl: "data:image/jpeg;base64,AAAA" }] }
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID]);
+});
+
+test("data URL with empty payload is rejected", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/png", dataUrl: "data:image/png;base64," }] }
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID]);
 });
 
 test("missing images is normalized to an array", () => {
@@ -153,22 +201,81 @@ test("disabled future practice format is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_DISABLED]);
 });
 
-test("invalid target duration is rejected", () => {
+test("only 180, 300, and 420 durations are accepted", () => {
+  assert.deepEqual([...ALLOWED_TARGET_DURATIONS_SEC].sort((a, b) => a - b), [180, 300, 420]);
+
+  for (const duration of [180, 300, 420]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      targetDurationSec: duration
+    });
+    assert.equal(result.ok, true, `${duration} should be accepted`);
+    assert.equal(result.normalizedRequest.targetDurationSec, duration);
+  }
+
+  for (const duration of [0, -10, 240, 600, 301]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      targetDurationSec: duration
+    });
+    assert.equal(result.ok, false, `${duration} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TARGET_DURATION_INVALID]);
+  }
+});
+
+test("unknown top-level field is rejected", () => {
   const result = normalizeEpisodeInputRequest({
     input: { text: "study" },
-    targetDurationSec: -10
+    unexpected: true
   });
 
   assert.equal(result.ok, false);
-  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TARGET_DURATION_INVALID]);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_UNKNOWN_FIELD]);
 });
 
-test("no contentSource is present in the normalized request", () => {
+const LEGACY_FIELDS = [
+  ["contentSource", "free_topic"],
+  ["topic", "weekend"],
+  ["grammarTarget", "te-form"],
+  ["vocabularyTerms", ["a", "b"]],
+  ["generationFormat", "podcast_drill_real"],
+  ["image", { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" }],
+  ["optionalInstruction", "make it fun"]
+];
+
+for (const [field, value] of LEGACY_FIELDS) {
+  test(`legacy field ${field} is rejected by canonical validation`, () => {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      [field]: value
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_UNKNOWN_FIELD]);
+  });
+}
+
+test("unknown field inside input is rejected", () => {
   const result = normalizeEpisodeInputRequest({
-    input: { text: "study" },
-    contentSource: "free_topic"
+    input: { text: "study", vocabularyTerms: ["a"] }
   });
 
-  assert.equal(result.ok, true);
-  assert.equal(Object.prototype.hasOwnProperty.call(result.normalizedRequest, "contentSource"), false);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_UNKNOWN_FIELD]);
+});
+
+test("non-object request is rejected", () => {
+  const result = normalizeEpisodeInputRequest("not-an-object");
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_NOT_OBJECT]);
+});
+
+test("validator does not mutate caller input", () => {
+  const request = {
+    input: { text: "study", images: [{ mimeType: "image/png", dataUrl: PNG_DATA_URL }] },
+    practiceFormat: "auto",
+    targetDurationSec: 180
+  };
+  const snapshot = JSON.parse(JSON.stringify(request));
+  normalizeEpisodeInputRequest(request);
+  assert.deepEqual(request, snapshot);
 });

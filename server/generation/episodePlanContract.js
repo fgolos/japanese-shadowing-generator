@@ -29,51 +29,58 @@ const GROUNDING_MODES = Object.freeze({
 
 const GROUNDING_MODE_SET = new Set(Object.values(GROUNDING_MODES));
 
-const OBSERVED_MATERIAL_KEYS = Object.freeze([
+// Material provenance keys. The plan explicitly distinguishes supplied material
+// (observedMaterial) from generated supporting material
+// (generatedSupportingMaterial). Both use the same array fields.
+const MATERIAL_KEYS = Object.freeze([
   "grammarPoints",
   "vocabulary",
   "examples",
   "instructions"
 ]);
 
-// Identifiers for the format-specific generation-brief contracts. The briefs
-// themselves are documented, lightweight structured contracts; downstream
-// adapters (a later phase) translate them into existing generator inputs.
-const GENERATION_BRIEF_SCHEMA_IDS = Object.freeze({
-  transformation_drill: "transformation_drill_brief_v1",
-  progressive_sentence_drill: "progressive_sentence_drill_brief_v1",
-  dialogue_practice: "dialogue_practice_brief_v1",
-  vocabulary_drill: "vocabulary_drill_brief_v1"
-});
+// Backwards-compatible alias for the supplied-material keys.
+const OBSERVED_MATERIAL_KEYS = MATERIAL_KEYS;
 
-// Documented field expectations for each format-specific brief. These are used
-// for human reference and light structural hints only; they are NOT used to
-// validate Japanese content correctness.
-const GENERATION_BRIEF_FIELD_CONTRACTS = Object.freeze({
-  transformation_drill_brief_v1: Object.freeze([
-    "learningTarget",
-    "transformationDimension",
-    "sourceMaterialSummary",
-    "generationConstraints"
-  ]),
-  progressive_sentence_drill_brief_v1: Object.freeze([
-    "targetStructureOrGoal",
-    "progressionObjective",
-    "sourceMaterialSummary",
-    "generationConstraints"
-  ]),
-  dialogue_practice_brief_v1: Object.freeze([
-    "scenario",
-    "communicativeObjective",
-    "targetLanguageOrMaterial",
-    "generationConstraints"
-  ]),
-  vocabulary_drill_brief_v1: Object.freeze([
-    "vocabularySelectionObjective",
-    "suppliedTerms",
-    "topicOrSourceScope",
-    "generationConstraints"
-  ])
+// Discriminated, format-specific generation-brief contracts. Each brief carries
+// a `kind` discriminator equal to the selected practice format. These contracts
+// are validated structurally; they never judge Japanese linguistic correctness.
+//
+// - requiredStringFields: must be present and non-empty strings.
+// - requiredArrayFields: must be present and arrays (contents unconstrained).
+// - generationConstraints is always required as an array of non-empty strings.
+const GENERATION_BRIEF_CONTRACTS = Object.freeze({
+  transformation_drill: Object.freeze({
+    requiredStringFields: Object.freeze([
+      "learningTarget",
+      "transformationDimension",
+      "sourceMaterialSummary"
+    ]),
+    requiredArrayFields: Object.freeze([])
+  }),
+  progressive_sentence_drill: Object.freeze({
+    requiredStringFields: Object.freeze([
+      "targetStructureOrGoal",
+      "progressionObjective",
+      "sourceMaterialSummary"
+    ]),
+    requiredArrayFields: Object.freeze([])
+  }),
+  dialogue_practice: Object.freeze({
+    requiredStringFields: Object.freeze([
+      "scenario",
+      "communicativeObjective",
+      "targetLanguageOrMaterial"
+    ]),
+    requiredArrayFields: Object.freeze([])
+  }),
+  vocabulary_drill: Object.freeze({
+    requiredStringFields: Object.freeze([
+      "vocabularySelectionObjective",
+      "topicOrSourceScope"
+    ]),
+    requiredArrayFields: Object.freeze(["suppliedTerms"])
+  })
 });
 
 const EPISODE_PLAN_ERROR_CODES = Object.freeze({
@@ -88,7 +95,10 @@ const EPISODE_PLAN_ERROR_CODES = Object.freeze({
   EPISODE_PLAN_CONFIDENCE_INVALID: "EPISODE_PLAN_CONFIDENCE_INVALID",
   EPISODE_PLAN_GROUNDING_MODE_INVALID: "EPISODE_PLAN_GROUNDING_MODE_INVALID",
   EPISODE_PLAN_OBSERVED_MATERIAL_INVALID: "EPISODE_PLAN_OBSERVED_MATERIAL_INVALID",
-  EPISODE_PLAN_GENERATION_BRIEF_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_INVALID"
+  EPISODE_PLAN_GENERATED_MATERIAL_INVALID: "EPISODE_PLAN_GENERATED_MATERIAL_INVALID",
+  EPISODE_PLAN_GENERATION_BRIEF_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_INVALID",
+  EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH: "EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH",
+  EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID"
 });
 
 function isNonEmptyString(value) {
@@ -97,6 +107,63 @@ function isNonEmptyString(value) {
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isArrayOfNonEmptyStrings(value) {
+  return Array.isArray(value) && value.every((item) => isNonEmptyString(item));
+}
+
+function validateMaterialContainer(container) {
+  if (!isPlainObject(container)) {
+    return false;
+  }
+  return MATERIAL_KEYS.every((key) => Array.isArray(container[key]));
+}
+
+// Validate a discriminated, format-specific generation brief.
+function validateGenerationBrief(brief, selectedPracticeFormat) {
+  if (!isPlainObject(brief)) {
+    return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_INVALID };
+  }
+
+  if (brief.kind !== selectedPracticeFormat) {
+    return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH };
+  }
+
+  const contract = GENERATION_BRIEF_CONTRACTS[selectedPracticeFormat];
+  if (!contract) {
+    return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_INVALID };
+  }
+
+  const allowedKeys = new Set([
+    "kind",
+    "generationConstraints",
+    ...contract.requiredStringFields,
+    ...contract.requiredArrayFields
+  ]);
+  for (const key of Object.keys(brief)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  for (const field of contract.requiredStringFields) {
+    if (!isNonEmptyString(brief[field])) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  for (const field of contract.requiredArrayFields) {
+    if (!Array.isArray(brief[field])) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  if (!isArrayOfNonEmptyStrings(brief.generationConstraints)) {
+    return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+  }
+
+  return { ok: true };
 }
 
 // Validate an episode_plan_v1 object structurally.
@@ -149,13 +216,12 @@ function validateEpisodePlan(plan) {
     };
   }
 
-  // Explicit requested format must normally remain selected. The only allowed
-  // exception is when the planner explicitly reports it could not honor the
-  // request via requestedFormatUnavailable === true.
+  // An explicitly requested format must always remain selected. There is no
+  // successful fallback to a different format; an explicit format that cannot be
+  // planned must be surfaced later as a planner failure after bounded retries.
   if (
     requestedPracticeFormat !== AUTO_PRACTICE_FORMAT
     && selectedPracticeFormat !== requestedPracticeFormat
-    && plan.requestedFormatUnavailable !== true
   ) {
     return {
       ok: false,
@@ -198,28 +264,34 @@ function validateEpisodePlan(plan) {
   }
 
   const observedMaterial = plan.observedMaterial;
-  if (!isPlainObject(observedMaterial)) {
+  if (!validateMaterialContainer(observedMaterial)) {
     return {
       ok: false,
       errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID],
       userMessage: "Episode plan observedMaterial must be an object with array fields."
     };
   }
-  for (const key of OBSERVED_MATERIAL_KEYS) {
-    if (!Array.isArray(observedMaterial[key])) {
-      return {
-        ok: false,
-        errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID],
-        userMessage: `Episode plan observedMaterial.${key} must be an array.`
-      };
-    }
-  }
 
-  if (!isPlainObject(plan.generationBrief)) {
+  const generatedSupportingMaterial = plan.generatedSupportingMaterial;
+  if (!validateMaterialContainer(generatedSupportingMaterial)) {
     return {
       ok: false,
-      errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_INVALID],
-      userMessage: "Episode plan generationBrief must be an object."
+      errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID],
+      userMessage: "Episode plan generatedSupportingMaterial must be an object with array fields."
+    };
+  }
+
+  const briefResult = validateGenerationBrief(plan.generationBrief, selectedPracticeFormat);
+  if (!briefResult.ok) {
+    const userMessage = briefResult.errorCode === EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH
+      ? "Episode plan generationBrief.kind must equal selectedPracticeFormat."
+      : briefResult.errorCode === EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID
+        ? "Episode plan generationBrief is missing or has invalid required fields."
+        : "Episode plan generationBrief must be a format-specific object.";
+    return {
+      ok: false,
+      errorCodes: [briefResult.errorCode],
+      userMessage
     };
   }
 
@@ -229,9 +301,10 @@ function validateEpisodePlan(plan) {
 module.exports = {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
+  MATERIAL_KEYS,
   OBSERVED_MATERIAL_KEYS,
-  GENERATION_BRIEF_SCHEMA_IDS,
-  GENERATION_BRIEF_FIELD_CONTRACTS,
+  GENERATION_BRIEF_CONTRACTS,
   EPISODE_PLAN_ERROR_CODES,
+  validateGenerationBrief,
   validateEpisodePlan
 };

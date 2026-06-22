@@ -165,6 +165,7 @@ function getPauseStyleGuidance(pauseStyle) {
 
 module.exports = {
   DEFAULT_GENERATION_SETTINGS,
+  TARGET_DURATION_BANDS,
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings,
   getTargetDurationBand,
