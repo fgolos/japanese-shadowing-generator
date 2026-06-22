@@ -14,6 +14,18 @@ Generation, validation, and routing logic must stay architecture-driven and cont
 4. Hard-coded lexical `Set`, `Map`, array, or lookup object literals.
 5. Topic- or vocabulary-specific regex branches.
 
+Implementation notes:
+
+1. The checker uses AST analysis via `acorn` and `acorn-walk`.
+2. JavaScript parsing uses `ecmaVersion: "latest"` with `sourceType: "script"` and fallback to `"module"`.
+3. Suppression comments are collected from parser comments and validated structurally.
+
+Default scan scope:
+
+1. `server`
+
+Only explicitly non-runtime paths are excluded.
+
 ## Exemptions
 
 The checker intentionally excludes:
@@ -35,9 +47,11 @@ If an exceptional structural case must use a literal pattern, annotate it inline
 
 Rules:
 
-1. The suppression must be inline with the exceptional line.
-2. The reason must be non-empty and architecture-specific.
-3. Empty suppression reasons fail the check.
+1. The suppression must be on the violating line or immediately preceding it.
+2. The reason must contain at least 10 non-whitespace characters.
+3. Each suppression may silence exactly one violation.
+4. Unused suppressions fail the check.
+5. Empty or short suppression reasons fail the check.
 
 ## Fixtures and regression coverage
 
@@ -50,6 +64,23 @@ The checker includes fixtures proving:
 5. Prompt example does not fail.
 6. Test fixture does not fail.
 
+It also proves suppression and formatting invariants:
+
+1. Formatting and line breaks do not alter detection.
+2. CamelCase, uppercase, digits, and punctuation do not bypass detection.
+3. Valid suppression works.
+4. Empty, short, detached, and unused suppressions fail.
+
 ## Pipeline
 
 `check:genericity` is part of the standard repository test pipeline via `npm test`.
+
+## CI and branch protection
+
+GitHub Actions workflow `.github/workflows/ci.yml` runs:
+
+1. `npm ci`
+2. `npm test`
+3. `npm run check:mojibake`
+
+Branch protection should require the `CI` workflow on pull requests to `master`.

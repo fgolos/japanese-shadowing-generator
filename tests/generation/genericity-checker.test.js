@@ -1,13 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const repoRoot = path.resolve(__dirname, "..", "..");
 const checkerPath = path.join(repoRoot, "scripts", "check-genericity.js");
 
-function runChecker(...scanPaths) {
+function runChecker(scanPaths = [], options = {}) {
   const args = [checkerPath];
+  const root = options.root || repoRoot;
+  args.push("--root", root);
+
   for (const scanPath of scanPaths) {
     args.push("--path", scanPath);
   }
@@ -18,44 +23,111 @@ function runChecker(...scanPaths) {
   });
 }
 
-test("topic-specific condition fails", () => {
-  const result = runChecker("fixtures/genericity/fail-topic-specific-condition.js");
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /lexical-equality/);
+function expectFail(scanPath, rulePattern) {
+  const result = runChecker([scanPath]);
+  assert.equal(result.status, 1, `Expected failure for ${scanPath}`);
+  assert.match(result.stdout, rulePattern);
+}
+
+function expectPass(scanPath) {
+  const result = runChecker([scanPath]);
+  assert.equal(result.status, 0, `Expected pass for ${scanPath}`);
+  assert.match(result.stdout, /Genericity check passed/);
+}
+
+test("AST checker flags lexical equality and method/regex patterns", () => {
+  expectFail("fixtures/genericity/fail-eq-sns.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-chatgpt.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-travel2.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-social-media.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-multiline-travel.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-includes-travel.js", /lexical-string-method/);
+  expectFail("fixtures/genericity/fail-startswith-hotel.js", /lexical-string-method/);
+  expectFail("fixtures/genericity/fail-regex-literal-travel.js", /lexical-regex-literal|lexical-regex-test/);
+  expectFail("fixtures/genericity/fail-regex-literal-sns.js", /lexical-regex-literal|lexical-regex-test/);
+  expectFail("fixtures/genericity/fail-regexp-constructor-chatgpt.js", /lexical-regexp-constructor/);
 });
 
-test("vocabulary-specific map fails", () => {
-  const result = runChecker("fixtures/genericity/fail-vocabulary-map.js");
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /lexical-hardcoded-object/);
+test("AST checker flags lexical collections regardless of variable names", () => {
+  expectFail("fixtures/genericity/fail-array-travel.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-object-sns.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-object-freeze-chatgpt.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-exported-inline-array.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-vocabulary-map.js", /lexical-collection-object/);
 });
 
-test("generic Unicode token rule passes", () => {
-  const result = runChecker("fixtures/genericity/pass-unicode-token-rule.js");
+test("runtime file outside server/generation is scanned by default server scope", () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "genericity-runtime-scope-"));
+  const runtimeFile = path.join(tempRoot, "server", "config", "route.js");
+
+  try {
+    fs.mkdirSync(path.dirname(runtimeFile), { recursive: true });
+    fs.writeFileSync(runtimeFile, `"use strict";\nfunction pick(topic) {\n  return topic === "travel";\n}\nmodule.exports = { pick };\n`, "utf8");
+
+    const result = runChecker([], { root: tempRoot });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /server\/config\/route\.js/);
+    assert.match(result.stdout, /lexical-equality/);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("structural enums and protocol constants pass", () => {
+  expectPass("fixtures/genericity/pass-content-source-enums.js");
+  expectPass("fixtures/genericity/pass-practice-format-enums.js");
+  expectPass("fixtures/genericity/pass-generation-modes.js");
+  expectPass("fixtures/genericity/pass-speaker-roles.js");
+  expectPass("fixtures/genericity/pass-source-format-enum-comparison.js");
+  expectPass("fixtures/genericity/pass-schema-field-names.js");
+});
+
+test("structural Unicode and token-boundary regexes pass", () => {
+  expectPass("fixtures/genericity/pass-regex-unicode-script.js");
+  expectPass("fixtures/genericity/pass-regex-punctuation-boundary.js");
+  expectPass("fixtures/genericity/pass-unicode-token-rule.js");
+});
+
+test("provider prompt text examples pass without file-name based exemptions", () => {
+  expectPass("fixtures/genericity/pass-provider-prompt-text.js");
+  expectPass("fixtures/genericity/provider-prompt-example.js");
+});
+
+test("formatting and line breaks do not change equality violation results", () => {
+  const singleLine = runChecker(["fixtures/genericity/fail-topic-specific-condition.js"]);
+  const multiLine = runChecker(["fixtures/genericity/fail-eq-multiline-travel.js"]);
+
+  assert.equal(singleLine.status, 1);
+  assert.equal(multiLine.status, 1);
+  assert.match(singleLine.stdout, /lexical-equality/);
+  assert.match(multiLine.stdout, /lexical-equality/);
+});
+
+test("camelCase, uppercase, digits, and punctuation do not bypass checks", () => {
+  expectFail("fixtures/genericity/fail-eq-sns.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-chatgpt.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-travel2.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-nodejs-punctuation.js", /lexical-equality/);
+});
+
+test("valid suppression on same or previous line suppresses exactly one violation", () => {
+  expectPass("fixtures/genericity/pass-suppression-valid.js");
+
+  const oneForMany = runChecker(["fixtures/genericity/fail-suppression-one-for-many.js"]);
+  assert.equal(oneForMany.status, 1);
+  assert.match(oneForMany.stdout, /lexical-equality/);
+});
+
+test("empty, short, detached, and unused suppressions fail", () => {
+  expectFail("fixtures/genericity/fail-suppression-empty.js", /invalid-suppression/);
+  expectFail("fixtures/genericity/fail-suppression-short.js", /invalid-suppression/);
+  expectFail("fixtures/genericity/fail-suppression-unused.js", /unused-suppression/);
+  expectFail("fixtures/genericity/fail-empty-suppression-reason.js", /invalid-suppression/);
+});
+
+test("test fixture remains exempt", () => {
+  const result = runChecker(["tests/fixtures/genericity/test-fixture-ignored.test.js"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Genericity check passed/);
-});
-
-test("source/format enum comparison passes", () => {
-  const result = runChecker("fixtures/genericity/pass-source-format-enum-comparison.js");
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /Genericity check passed/);
-});
-
-test("provider prompt example does not fail", () => {
-  const result = runChecker("fixtures/genericity/provider-prompt-example.js");
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /Genericity check passed/);
-});
-
-test("test fixture does not fail", () => {
-  const result = runChecker("tests/fixtures/genericity/test-fixture-ignored.test.js");
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /Genericity check passed/);
-});
-
-test("suppression without reason fails", () => {
-  const result = runChecker("fixtures/genericity/fail-empty-suppression-reason.js");
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /Suppression requires a non-empty reason/);
 });

@@ -2,6 +2,17 @@
 
 -
 
+## Genericity Analysis
+
+- Reported example:
+- Abstract failure class:
+- Structural invariant:
+- Generic mechanism:
+- Why it does not recognize the reported content:
+- Three unrelated validation cases:
+- New lexical literals added to runtime decisions:
+- Suppressions added and justification:
+
 ## Validation
 
 - [ ] `npm test`

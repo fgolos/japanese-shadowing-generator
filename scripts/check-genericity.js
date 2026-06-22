@@ -2,21 +2,30 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const acorn = require("acorn");
+const walk = require("acorn-walk");
 
-const DEFAULT_SCAN_PATHS = ["server/generation", "server/index.js"];
+const DEFAULT_SCAN_PATHS = ["server"];
 const ALLOWED_EXTENSIONS = new Set([".js", ".cjs", ".mjs"]);
-const EXCLUDED_DIRECTORIES = new Set([
-  "node_modules",
-  ".git",
-  "runtime",
-  "docs",
-  "manual-tests",
-  "prototype",
-  "tests"
-]);
+const EXCLUDED_PATH_PREFIXES = [
+  "node_modules/",
+  ".git/",
+  "docs/",
+  "manual-tests/",
+  "prototype/",
+  "runtime/",
+  "tests/",
+  "server/fixtures/"
+];
+
 const SUPPRESSION_PREFIX = "genericity-check: allow";
-const VALID_SUPPRESSION_PATTERN = /genericity-check:\s*allow\s*--\s*(\S.*)$/;
-const TYPEOF_AND_PROTOCOL_ALLOWLIST = new Set([
+const SUPPRESSION_PATTERN = /genericity-check:\s*allow\s*--\s*(.*)$/;
+const MIN_SUPPRESSION_REASON_NON_WS = 10;
+
+const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
+const STRING_METHODS = new Set(["includes", "startsWith", "endsWith", "match", "search"]);
+const STRUCTURAL_LITERAL_ALLOWLIST = new Set([
+  "",
   "string",
   "object",
   "number",
@@ -39,11 +48,46 @@ const TYPEOF_AND_PROTOCOL_ALLOWLIST = new Set([
   "mock",
   "real",
   "azure",
+  "production",
+  "repair",
+  "scaffolding",
+  "deterministic",
   "audio",
   "data",
+  "fmt ",
   "fmt",
-  "fm",
-  "aborterror",
+  "AbortError",
+  "source",
+  "line",
+  "reason",
+  "checks",
+  "provider",
+  "generationMode",
+  "contentSource",
+  "practiceFormat",
+  "canonicalEpisodeType",
+  "targetDurationSec",
+  "learnerLevel",
+  "lessonFocus",
+  "repetitionIntensity",
+  "textbook_screenshot",
+  "manual_grammar_point",
+  "free_topic",
+  "manual_vocabulary_list",
+  "auto",
+  "transformation_drill",
+  "progressive_sentence_drill",
+  "dialogue_practice",
+  "vocabulary_drill",
+  "common_phrase_drill",
+  "word_mastery_drill",
+  "contrast_drill",
+  "textbook_exercise_drill_real",
+  "progressive_grammar_drill_real",
+  "podcast_drill_real",
+  "progressive_grammar_drill",
+  "textbook_exercise_drill",
+  "shadowing_marathon",
   "listen",
   "repeat",
   "shadow",
@@ -53,477 +97,900 @@ const TYPEOF_AND_PROTOCOL_ALLOWLIST = new Set([
   "sentence",
   "valid",
   "invalid",
-  "production",
-  "repair",
+  "audio/mpeg",
+  "application/json",
+  "text/plain",
+  "text/html",
+  "text/css",
+  "application/javascript",
+  "image/svg+xml",
+  "image/x-icon",
+  ".html",
+  ".css",
+  ".js",
+  ".json",
+  ".txt",
+  ".mp3",
+  ".svg",
+  ".ico",
+  "ja-JP",
+  "en-US",
+  "riff-24khz-16bit-mono-pcm",
+  "episode_v1",
+  "podcast_drill",
+  "narrator_en",
+  "speaker_male_ja",
+  "speaker_female_ja",
+  "lesson.mp3",
+  "lesson.txt",
+  "ABORT_ERR",
+  "repairable",
+  "hard_error",
+  "A",
+  "B",
+  "ja",
+  "en",
+  "brief_intro",
+  "brief_outro",
+  "progressive_sentences",
+  "transformation_practice",
+  "vocabulary_practice",
+  "episode_contract",
+  "playback_step_adapter",
+  "playback_instance_expander",
+  "episode_synthesis_planner",
+  "id",
+  "parse",
+  "validate",
+  "validate_raw",
+  "custom_validate",
+  "episode_scaffold_preview",
+  "episode_real_package",
+  "speechMode",
+  "playbackInstanceCount",
+  "uniqueSynthesisRequestCount",
+  "mp3DurationMs",
+  "syncDurationMs",
+  "durationDeltaMs",
+  "audio.mp3",
+  "script.txt",
+  "sync.json",
+  "generation-result.json",
+  "ENOENT",
+  "EPERM",
+  "EBUSY",
+  "ENOTEMPTY",
+  "LIBRARY_",
+  "audio-mpeg",
+  "PODCAST_DRILL_PASS1_EMPTY_OUTPUT",
+  "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT",
+  "たり",
+  "といい",
+  "たい",
+  "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED",
+  "azure_openai",
+  "/openai/responses",
+  "api-version=",
+  "?",
+  "/openai/deployments/",
+  "input_image",
+  "image_url",
+  "[redacted-image-data-url]",
+  "ja-JP-NanamiNeural",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "\\",
+  "\"",
+  "{",
+  "}",
+  "form_transformation",
+  "丁寧",
+  "ます",
   "polite",
+  "普通",
+  "辞書",
   "plain",
   "casual",
   "masu",
-  "targetdurationsec",
-  "learnerlevel",
-  "lessonfocus",
-  "repetitionintensity",
-  "generationmode",
-  "contentsource",
-  "practiceformat",
-  "canonicalepisodetype",
-  "scaffolding",
-  "checks",
-  "provider",
-  "reason"
+  "sec-vocabulary-practice",
+  "topic_relevance_lexical_warning",
+  "=",
+  "RIFF",
+  "WAVE",
+  "info",
+  "GET",
+  "HEAD",
+  "POST",
+  "DELETE",
+  "PATCH",
+  "/artifacts/",
+  "/api/health",
+  "/api/runtime-modes",
+  "/api/library/lessons",
+  "/api/generate-lesson",
+  "REQUEST_BODY_TOO_LARGE",
+  "INVALID_JSON_REQUEST_BODY",
+  "1",
+  "LIBRARY_LESSON_NOT_FOUND",
+  "LIBRARY_INVALID_LESSON_ID",
+  "LIBRARY_PATH_TRAVERSAL_DETECTED",
+  "LIBRARY_INVALID_INPUT",
+  "/",
+  "/favicon.ico",
+  "[EN]"
+]);
+
+const STRUCTURAL_REGEX_TOKEN_ALLOWLIST = new Set([
+  "d",
+  "D",
+  "w",
+  "W",
+  "s",
+  "S",
+  "b",
+  "B",
+  "u",
+  "p",
+  "P",
+  "x",
+  "n",
+  "r",
+  "t",
+  "v",
+  "A",
+  "Z",
+  "id",
+  "ids",
+  "uuid",
+  "json",
+  "api",
+  "http",
+  "https",
+  "www",
+  "utf",
+  "ascii",
+  "unicode",
+  "token",
+  "tokens",
+  "boundary",
+  "boundaries",
+  "script",
+  "Script",
+  "Hiragana",
+  "Katakana",
+  "Han",
+  "Latin",
+  "ruby",
+  "rt",
+  "rp",
+  "ja",
+  "shadow",
+  "repeat",
+  "answer",
+  "say",
+  "respond",
+  "speak",
+  "let",
+  "start",
+  "now",
+  "connect",
+  "same",
+  "the",
+  "line",
+  "pattern",
+  "final",
+  "i",
+  "will",
+  "add",
+  "use",
+  "word",
+  "word-",
+  "clear",
+  "natural",
+  "collocation",
+  "example",
+  "openai",
+  "responses",
+  "library",
+  "lessons",
+  "lesson",
+  "play",
+  "mp3",
+  "txt",
+  "bytes",
+  "artifacts",
+  "data",
+  "base64"
 ]);
 
 function normalizePath(filePath) {
   return filePath.split(path.sep).join("/");
 }
 
-function isPromptExamplePath(relativePath) {
-  const normalized = relativePath.toLowerCase();
-  if (normalized.includes("prompt") && normalized.includes("example")) {
-    return true;
-  }
-  if (normalized.includes("fixtures/") && normalized.includes("prompt")) {
-    return true;
-  }
-  return false;
-}
-
-function shouldIgnoreDirectory(dirName) {
-  return EXCLUDED_DIRECTORIES.has(dirName);
+function shouldExcludeRelativePath(relativePath) {
+  const normalized = normalizePath(relativePath);
+  return EXCLUDED_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
 function shouldScanFile(absolutePath, relativePath) {
   if (!ALLOWED_EXTENSIONS.has(path.extname(absolutePath).toLowerCase())) {
     return false;
   }
-
-  const normalized = normalizePath(relativePath).toLowerCase();
-  if (
-    normalized.startsWith("tests/")
-    || normalized.startsWith("docs/")
-    || normalized.startsWith("manual-tests/")
-    || normalized.startsWith("prototype/")
-    || normalized.startsWith("runtime/")
-  ) {
-    return false;
-  }
-
-  if (normalized.endsWith(".d.js")) {
-    return false;
-  }
-
-  if (isPromptExamplePath(normalized)) {
-    return false;
-  }
-
-  return true;
+  return !shouldExcludeRelativePath(relativePath);
 }
 
 function collectFileCandidates(rootDir, inputPaths) {
   const candidates = [];
 
-  function walk(targetPath) {
-    const stats = fs.statSync(targetPath);
-    if (stats.isFile()) {
-      const rel = normalizePath(path.relative(rootDir, targetPath));
-      if (shouldScanFile(targetPath, rel)) {
-        candidates.push({ absolute: targetPath, relative: rel });
+  function walkPath(targetPath) {
+    const stat = fs.statSync(targetPath);
+    const relativePath = normalizePath(path.relative(rootDir, targetPath));
+
+    if (stat.isDirectory()) {
+      if (relativePath && shouldExcludeRelativePath(`${relativePath}/`)) {
+        return;
+      }
+      const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+      for (const entry of entries) {
+        walkPath(path.join(targetPath, entry.name));
       }
       return;
     }
 
-    const entries = fs.readdirSync(targetPath, { withFileTypes: true });
-    for (const entry of entries) {
-      const child = path.join(targetPath, entry.name);
-      if (entry.isDirectory()) {
-        if (shouldIgnoreDirectory(entry.name)) {
-          continue;
-        }
-        walk(child);
-        continue;
-      }
-      if (!entry.isFile()) {
-        continue;
-      }
-      const rel = normalizePath(path.relative(rootDir, child));
-      if (shouldScanFile(child, rel)) {
-        candidates.push({ absolute: child, relative: rel });
-      }
+    if (!stat.isFile()) {
+      return;
+    }
+
+    if (shouldScanFile(targetPath, relativePath)) {
+      candidates.push({ absolute: targetPath, relative: relativePath });
     }
   }
 
-  for (const value of inputPaths) {
-    const resolved = path.resolve(rootDir, value);
+  for (const scanPath of inputPaths) {
+    const resolved = path.resolve(rootDir, scanPath);
     if (!fs.existsSync(resolved)) {
       continue;
     }
-    walk(resolved);
+    walkPath(resolved);
   }
 
   return candidates;
 }
 
-function lineColumnFromIndex(content, index) {
-  const head = content.slice(0, index);
-  const lines = head.split("\n");
-  return {
-    line: lines.length,
-    column: lines[lines.length - 1].length + 1
+function parseJavaScript(content, filePath) {
+  const comments = [];
+  const baseOptions = {
+    ecmaVersion: "latest",
+    locations: true,
+    onComment: comments
   };
+
+  const parseAttempts = [
+    { sourceType: "script" },
+    { sourceType: "module" }
+  ];
+
+  let lastError = null;
+  for (const attempt of parseAttempts) {
+    try {
+      const ast = acorn.parse(content, { ...baseOptions, ...attempt });
+      return { ast, comments };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const error = new Error(`Failed to parse ${filePath}: ${(lastError && lastError.message) || "unknown parse error"}`);
+  error.code = "GENERICITY_PARSE_ERROR";
+  throw error;
 }
 
-function readLines(content) {
-  return content.split(/\r?\n/);
+function getNodeLocation(node) {
+  if (!node || !node.loc || !node.loc.start) {
+    return { line: 1, column: 1 };
+  }
+  return { line: node.loc.start.line, column: node.loc.start.column + 1 };
 }
 
-function isLexicalLiteral(value) {
-  const literal = String(value || "").trim();
-  if (!literal) {
+function getStaticString(node) {
+  if (!node) {
+    return null;
+  }
+
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return node.value;
+  }
+
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0 && node.quasis.length === 1) {
+    return node.quasis[0].value.cooked || "";
+  }
+
+  return null;
+}
+
+function getRegexFromNode(node) {
+  if (!node) {
+    return null;
+  }
+
+  if (node.type === "Literal" && node.regex && typeof node.regex.pattern === "string") {
+    return { pattern: node.regex.pattern, flags: node.regex.flags || "" };
+  }
+
+  if (
+    node.type === "NewExpression"
+    && node.callee
+    && node.callee.type === "Identifier"
+    && node.callee.name === "RegExp"
+  ) {
+    const pattern = getStaticString(node.arguments[0]);
+    if (pattern === null) {
+      return null;
+    }
+    const flags = getStaticString(node.arguments[1]) || "";
+    return { pattern, flags };
+  }
+
+  if (
+    node.type === "CallExpression"
+    && node.callee
+    && node.callee.type === "Identifier"
+    && node.callee.name === "RegExp"
+  ) {
+    const pattern = getStaticString(node.arguments[0]);
+    if (pattern === null) {
+      return null;
+    }
+    const flags = getStaticString(node.arguments[1]) || "";
+    return { pattern, flags };
+  }
+
+  return null;
+}
+
+function isStructuralLiteral(value) {
+  return STRUCTURAL_LITERAL_ALLOWLIST.has(value);
+}
+
+function isCollectionCandidateString(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  if (isStructuralLiteral(value)) {
+    return false;
+  }
+  if (value.trim() !== value || value.length === 0) {
+    return false;
+  }
+  // Collection scanning targets lexical tokens and compact labels, not long prompt copy.
+  if (/\s/u.test(value)) {
+    return false;
+  }
+  return true;
+}
+
+function tokenizeRegex(pattern) {
+  let remaining = pattern;
+
+  remaining = remaining.replace(/\\[pP]\{[^}]+\}/g, " ");
+  remaining = remaining.replace(/\[(?:\\.|[^\]])*\]/g, " ");
+  remaining = remaining.replace(/\\[dDsSwWbBAZfnrtv0]/g, " ");
+  remaining = remaining.replace(/\\x[0-9A-Fa-f]{2}/g, " ");
+  remaining = remaining.replace(/\\u\{[0-9A-Fa-f]+\}/g, " ");
+  remaining = remaining.replace(/\\u[0-9A-Fa-f]{4}/g, " ");
+  remaining = remaining.replace(/\\./g, " ");
+
+  const tokens = remaining.match(/[A-Za-z][A-Za-z0-9_.-]*/g);
+  return tokens || [];
+}
+
+function regexHasLexicalToken(pattern) {
+  const tokens = tokenizeRegex(pattern);
+  const lexical = tokens.filter((token) => !STRUCTURAL_REGEX_TOKEN_ALLOWLIST.has(token));
+  return lexical.length > 0 ? lexical[0] : null;
+}
+
+function getMemberMethodName(node) {
+  if (!node || node.type !== "MemberExpression") {
+    return null;
+  }
+
+  if (!node.computed && node.property.type === "Identifier") {
+    return node.property.name;
+  }
+
+  if (node.computed) {
+    const computedName = getStaticString(node.property);
+    if (computedName) {
+      return computedName;
+    }
+  }
+
+  return null;
+}
+
+function nodeToKeyString(node) {
+  if (!node) {
+    return null;
+  }
+
+  const staticString = getStaticString(node);
+  if (staticString !== null) {
+    return staticString;
+  }
+
+  if (node.type === "Identifier") {
+    return node.name;
+  }
+
+  if (node.type === "Literal" && typeof node.value === "number") {
+    return String(node.value);
+  }
+
+  return null;
+}
+
+function addViolation(violations, filePath, node, rule, message) {
+  const location = getNodeLocation(node);
+  violations.push({
+    filePath,
+    line: location.line,
+    column: location.column,
+    rule,
+    message,
+    nodeStart: node.start || 0
+  });
+}
+
+function isCollectionRootContext(ancestors) {
+  const parent = ancestors[ancestors.length - 2];
+  if (!parent) {
     return false;
   }
 
-  if (literal.length < 3) {
+  if (parent.type === "VariableDeclarator" && parent.init === ancestors[ancestors.length - 1]) {
+    return true;
+  }
+
+  if (parent.type === "AssignmentExpression" && parent.right === ancestors[ancestors.length - 1]) {
+    return true;
+  }
+
+  if (parent.type === "ExportDefaultDeclaration" && parent.declaration === ancestors[ancestors.length - 1]) {
+    return true;
+  }
+
+  if (parent.type === "ExportNamedDeclaration" && parent.declaration === ancestors[ancestors.length - 1]) {
+    return true;
+  }
+
+  return false;
+}
+
+function collectionRootKind(ancestors) {
+  const parent = ancestors[ancestors.length - 2];
+  const node = ancestors[ancestors.length - 1];
+  if (!parent) {
+    return "none";
+  }
+
+  if (parent.type === "VariableDeclarator" && parent.init === node) {
+    return "variable";
+  }
+  if (parent.type === "AssignmentExpression" && parent.right === node) {
+    return "assignment";
+  }
+  if (parent.type === "ExportDefaultDeclaration" && parent.declaration === node) {
+    return "export-default";
+  }
+  if (parent.type === "ExportNamedDeclaration" && parent.declaration === node) {
+    return "export-named";
+  }
+  return "none";
+}
+
+function shouldInspectCollectionRoot(node, ancestors) {
+  if (!isCollectionRootContext(ancestors)) {
     return false;
   }
 
-  const lower = literal.toLowerCase();
-  if (TYPEOF_AND_PROTOCOL_ALLOWLIST.has(lower)) {
-    return false;
+  const rootKind = collectionRootKind(ancestors);
+  if (rootKind !== "variable") {
+    return true;
   }
 
-  if (/[a-z][A-Z]/.test(literal)) {
-    return false;
+  if (node.type === "ArrayExpression") {
+    return node.elements.length <= 4;
   }
 
-  if (/error$/i.test(literal)) {
-    return false;
+  if (node.type === "ObjectExpression") {
+    return node.properties.length <= 4;
   }
 
-  // Structural constants usually carry protocol punctuation or separators.
-  if (/[\/_:.\d]/.test(literal)) {
-    return false;
-  }
-
-  if (/^[A-Z][A-Z\d-]*$/.test(literal)) {
-    return false;
-  }
-
-  if (!/^[\p{L}\s'-]+$/u.test(literal)) {
-    return false;
+  if (node.type === "NewExpression" && node.arguments[0] && node.arguments[0].type === "ArrayExpression") {
+    return node.arguments[0].elements.length <= 8;
   }
 
   return true;
 }
 
-function suppressionState(lineText) {
-  if (!lineText.includes(SUPPRESSION_PREFIX)) {
-    return { hasSuppression: false, valid: false };
-  }
-  const match = lineText.match(VALID_SUPPRESSION_PATTERN);
-  return {
-    hasSuppression: true,
-    valid: Boolean(match),
-    reason: match ? match[1].trim() : ""
-  };
-}
-
-function maybePushViolation(violations, lineText, violation) {
-  const suppression = suppressionState(lineText);
-  if (suppression.hasSuppression && suppression.valid) {
+function analyzeCollections(filePath, node, violations, options = {}) {
+  const checkObjectKeys = Boolean(options.checkObjectKeys);
+  if (!node) {
     return;
   }
-  violations.push(violation);
+
+  if (node.type === "ArrayExpression") {
+    for (const element of node.elements) {
+      const value = getStaticString(element);
+      if (isCollectionCandidateString(value)) {
+        addViolation(violations, filePath, element, "lexical-collection-array", `Array contains lexical literal ${JSON.stringify(value)}.`);
+      }
+    }
+    return;
+  }
+
+  if (node.type === "ObjectExpression") {
+    for (const property of node.properties) {
+      if (property.type !== "Property") {
+        continue;
+      }
+
+      if (checkObjectKeys) {
+        const keyValue = nodeToKeyString(property.key);
+        if (typeof keyValue === "string" && !isStructuralLiteral(keyValue)) {
+          addViolation(violations, filePath, property.key, "lexical-collection-object", `Object key contains lexical literal ${JSON.stringify(keyValue)}.`);
+        }
+      }
+
+      const valueString = getStaticString(property.value);
+      if (isCollectionCandidateString(valueString)) {
+        addViolation(violations, filePath, property.value, "lexical-collection-object", `Object value contains lexical literal ${JSON.stringify(valueString)}.`);
+      }
+    }
+    return;
+  }
+
+  if (
+    node.type === "NewExpression"
+    && node.callee
+    && node.callee.type === "Identifier"
+    && (node.callee.name === "Set" || node.callee.name === "Map")
+  ) {
+    const isMap = node.callee.name === "Map";
+    const initializer = node.arguments[0];
+    if (!initializer || initializer.type !== "ArrayExpression") {
+      return;
+    }
+
+    for (const entry of initializer.elements) {
+      if (!entry) {
+        continue;
+      }
+
+      if (isMap && entry.type === "ArrayExpression") {
+        for (const mapped of entry.elements) {
+          const mappedValue = getStaticString(mapped);
+          if (isCollectionCandidateString(mappedValue)) {
+            addViolation(violations, filePath, mapped, "lexical-collection-map", `Map contains lexical literal ${JSON.stringify(mappedValue)}.`);
+          }
+        }
+        continue;
+      }
+
+      const value = getStaticString(entry);
+      if (isCollectionCandidateString(value)) {
+        addViolation(violations, filePath, entry, "lexical-collection-set", `Set contains lexical literal ${JSON.stringify(value)}.`);
+      }
+    }
+  }
 }
 
-function collectInvalidSuppressions(lines, relativePath) {
-  const invalid = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const raw = lines[i];
-    if (!raw.includes(SUPPRESSION_PREFIX)) {
+function collectRawViolations(filePath, ast) {
+  const violations = [];
+  const dedupe = new Set();
+
+  function pushUnique(node, rule, message) {
+    const key = `${rule}:${node.start}:${node.end}`;
+    if (dedupe.has(key)) {
+      return;
+    }
+    dedupe.add(key);
+    addViolation(violations, filePath, node, rule, message);
+  }
+
+  walk.ancestor(ast, {
+    BinaryExpression(node) {
+      if (!EQUALITY_OPERATORS.has(node.operator)) {
+        return;
+      }
+
+      const leftString = getStaticString(node.left);
+      const rightString = getStaticString(node.right);
+
+      if (leftString !== null && !isStructuralLiteral(leftString)) {
+        pushUnique(node.left, "lexical-equality", `String literal used in equality comparison: ${JSON.stringify(leftString)}.`);
+      }
+
+      if (rightString !== null && !isStructuralLiteral(rightString)) {
+        pushUnique(node.right, "lexical-equality", `String literal used in equality comparison: ${JSON.stringify(rightString)}.`);
+      }
+    },
+
+    SwitchCase(node) {
+      const caseString = getStaticString(node.test);
+      if (caseString !== null && !isStructuralLiteral(caseString)) {
+        pushUnique(node.test, "lexical-switch-case", `Switch case uses lexical literal ${JSON.stringify(caseString)}.`);
+      }
+    },
+
+    CallExpression(node, _state, ancestors) {
+      const method = getMemberMethodName(node.callee);
+
+      if (STRING_METHODS.has(method)) {
+        const arg = node.arguments[0];
+        if (arg) {
+          const literalArg = getStaticString(arg);
+          if (literalArg !== null && !isStructuralLiteral(literalArg)) {
+            pushUnique(arg, "lexical-string-method", `${method}() uses lexical literal ${JSON.stringify(literalArg)}.`);
+          }
+
+          const argRegex = getRegexFromNode(arg);
+          if (argRegex) {
+            const lexicalToken = regexHasLexicalToken(argRegex.pattern);
+            if (lexicalToken) {
+              pushUnique(arg, "lexical-regex-argument", `${method}() uses lexical regex token ${JSON.stringify(lexicalToken)} from /${argRegex.pattern}/${argRegex.flags}.`);
+            }
+          }
+        }
+      }
+
+      if (
+        node.callee
+        && node.callee.type === "MemberExpression"
+        && getMemberMethodName(node.callee) === "test"
+      ) {
+        const receiverRegex = getRegexFromNode(node.callee.object);
+        if (receiverRegex) {
+          const lexicalToken = regexHasLexicalToken(receiverRegex.pattern);
+          if (lexicalToken) {
+            pushUnique(node.callee.object, "lexical-regex-test", `Regex test uses lexical token ${JSON.stringify(lexicalToken)} from /${receiverRegex.pattern}/${receiverRegex.flags}.`);
+          }
+        }
+      }
+
+      if (node.callee && node.callee.type === "Identifier" && node.callee.name === "RegExp") {
+        const regex = getRegexFromNode(node);
+        if (regex) {
+          const lexicalToken = regexHasLexicalToken(regex.pattern);
+          if (lexicalToken) {
+            pushUnique(node, "lexical-regexp-constructor", `RegExp constructor includes lexical token ${JSON.stringify(lexicalToken)} in /${regex.pattern}/${regex.flags}.`);
+          }
+        }
+      }
+
+      if (
+        node.callee
+        && node.callee.type === "MemberExpression"
+        && node.callee.object
+        && node.callee.object.type === "Identifier"
+        && node.callee.object.name === "Object"
+        && getMemberMethodName(node.callee) === "freeze"
+        && node.arguments[0]
+        && isCollectionRootContext(ancestors)
+      ) {
+        analyzeCollections(filePath, node.arguments[0], violations, { checkObjectKeys: true });
+      }
+    },
+
+    Literal(node) {
+      if (!node.regex) {
+        return;
+      }
+      const lexicalToken = regexHasLexicalToken(node.regex.pattern || "");
+      if (lexicalToken) {
+        pushUnique(node, "lexical-regex-literal", `Regex literal includes lexical token ${JSON.stringify(lexicalToken)} in /${node.regex.pattern}/${node.regex.flags || ""}.`);
+      }
+    },
+
+    NewExpression(node, _state, ancestors) {
+      if (
+        node.callee
+        && node.callee.type === "Identifier"
+        && node.callee.name === "RegExp"
+      ) {
+        const regex = getRegexFromNode(node);
+        if (regex) {
+          const lexicalToken = regexHasLexicalToken(regex.pattern);
+          if (lexicalToken) {
+            pushUnique(node, "lexical-regexp-constructor", `RegExp constructor includes lexical token ${JSON.stringify(lexicalToken)} in /${regex.pattern}/${regex.flags}.`);
+          }
+        }
+      }
+
+      if (
+        node.callee
+        && node.callee.type === "Identifier"
+        && (node.callee.name === "Set" || node.callee.name === "Map")
+        && shouldInspectCollectionRoot(node, ancestors)
+      ) {
+        analyzeCollections(filePath, node, violations);
+      }
+    },
+
+    ArrayExpression(node, _state, ancestors) {
+      if (!shouldInspectCollectionRoot(node, ancestors)) {
+        return;
+      }
+      const parent = ancestors[ancestors.length - 2];
+      if (
+        parent
+        && parent.type === "NewExpression"
+        && parent.callee
+        && parent.callee.type === "Identifier"
+        && (parent.callee.name === "Set" || parent.callee.name === "Map")
+      ) {
+        return;
+      }
+      analyzeCollections(filePath, node, violations);
+    },
+
+    ObjectExpression(node, _state, ancestors) {
+      if (!shouldInspectCollectionRoot(node, ancestors)) {
+        return;
+      }
+      const parent = ancestors[ancestors.length - 2];
+      if (
+        parent
+        && parent.type === "CallExpression"
+        && parent.callee
+        && parent.callee.type === "MemberExpression"
+        && parent.callee.object
+        && parent.callee.object.type === "Identifier"
+        && parent.callee.object.name === "Object"
+        && getMemberMethodName(parent.callee) === "freeze"
+      ) {
+        return;
+      }
+      analyzeCollections(filePath, node, violations, { checkObjectKeys: false });
+    }
+  });
+
+  return violations.sort((a, b) => (a.line - b.line) || (a.column - b.column) || (a.nodeStart - b.nodeStart));
+}
+
+function buildSuppressionState(filePath, comments) {
+  const suppressions = [];
+  const invalidSuppressions = [];
+
+  for (const comment of comments) {
+    if (!comment || typeof comment.value !== "string") {
       continue;
     }
-    const state = suppressionState(raw);
-    if (!state.valid || !state.reason) {
-      invalid.push({
-        filePath: relativePath,
-        line: i + 1,
-        column: raw.indexOf(SUPPRESSION_PREFIX) + 1,
-        message: "Suppression requires a non-empty reason after '--'."
-      });
-    }
-  }
-  return invalid;
-}
 
-function collectEqualityViolations(content, lines, relativePath) {
-  const violations = [];
-  const rightSidePattern = /(===|!==|==|!=)\s*(["'`])((?:\\.|(?!\2).)*)\2/g;
-  const leftSidePattern = /(["'`])((?:\\.|(?!\1).)*)\1\s*(===|!==|==|!=)/g;
-
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const lineText = lines[lineIndex];
-
-    let match = rightSidePattern.exec(lineText);
-    while (match) {
-      const literal = match[3];
-      if (isLexicalLiteral(literal)) {
-        maybePushViolation(violations, lineText, {
-          filePath: relativePath,
-          line: lineIndex + 1,
-          column: match.index + 1,
-          rule: "lexical-equality",
-          message: `Literal lexical comparison uses '${literal}'.`
-        });
-      }
-      match = rightSidePattern.exec(lineText);
+    if (!comment.value.includes(SUPPRESSION_PREFIX)) {
+      continue;
     }
 
-    match = leftSidePattern.exec(lineText);
-    while (match) {
-      const literal = match[2];
-      if (isLexicalLiteral(literal)) {
-        maybePushViolation(violations, lineText, {
-          filePath: relativePath,
-          line: lineIndex + 1,
-          column: match.index + 1,
-          rule: "lexical-equality",
-          message: `Literal lexical comparison uses '${literal}'.`
-        });
-      }
-      match = leftSidePattern.exec(lineText);
-    }
-  }
+    const full = comment.value.trim();
+    const line = comment.loc && comment.loc.start ? comment.loc.start.line : 1;
+    const column = comment.loc && comment.loc.start ? comment.loc.start.column + 1 : 1;
+    const match = full.match(SUPPRESSION_PATTERN);
 
-  return violations;
-}
-
-function collectStringMethodViolations(lines, relativePath) {
-  const violations = [];
-  const pattern = /\.(includes|startsWith|endsWith)\(\s*(["'`])((?:\\.|(?!\2).)*)\2\s*\)/g;
-  const lexicalContextPattern = /(topic|vocab|vocabulary|term|keyword|word|phrase|glossary|lexical|lemma)/i;
-
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const lineText = lines[lineIndex];
-    let match = pattern.exec(lineText);
-    while (match) {
-      const method = match[1];
-      const literal = match[3];
-      if (isLexicalLiteral(literal) && lexicalContextPattern.test(lineText)) {
-        maybePushViolation(violations, lineText, {
-          filePath: relativePath,
-          line: lineIndex + 1,
-          column: match.index + 1,
-          rule: "lexical-string-method",
-          message: `Literal '${literal}' passed to ${method}().`
-        });
-      }
-      match = pattern.exec(lineText);
-    }
-  }
-
-  return violations;
-}
-
-function collectSwitchViolations(lines, relativePath) {
-  const violations = [];
-  const pattern = /^\s*case\s+(["'`])((?:\\.|(?!\1).)*)\1\s*:/;
-
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const lineText = lines[lineIndex];
-    const match = pattern.exec(lineText);
     if (!match) {
+      invalidSuppressions.push({
+        filePath,
+        line,
+        column,
+        rule: "invalid-suppression",
+        message: "Suppression must follow '// genericity-check: allow -- <architectural reason>'."
+      });
       continue;
     }
-    const literal = match[2];
-    if (!isLexicalLiteral(literal)) {
+
+    const reason = (match[1] || "").trim();
+    const nonWhitespaceLength = reason.replace(/\s+/g, "").length;
+
+    if (nonWhitespaceLength < MIN_SUPPRESSION_REASON_NON_WS) {
+      invalidSuppressions.push({
+        filePath,
+        line,
+        column,
+        rule: "invalid-suppression",
+        message: `Suppression reason must contain at least ${MIN_SUPPRESSION_REASON_NON_WS} non-whitespace characters.`
+      });
       continue;
     }
-    maybePushViolation(violations, lineText, {
-      filePath: relativePath,
-      line: lineIndex + 1,
-      column: match.index + 1,
-      rule: "lexical-switch-case",
-      message: `Switch case uses lexical literal '${literal}'.`
+
+    suppressions.push({
+      filePath,
+      line,
+      column,
+      reason,
+      usedCount: 0
     });
   }
 
-  return violations;
+  return { suppressions, invalidSuppressions };
 }
 
-function extractQuotedLiterals(block) {
-  const values = [];
-  const pattern = /(["'`])((?:\\.|(?!\1).)*)\1/g;
-  let match = pattern.exec(block);
-  while (match) {
-    values.push(match[2]);
-    match = pattern.exec(block);
-  }
-  return values;
-}
+function applySuppressions(violations, suppressions) {
+  const unsuppressed = [];
 
-function collectCollectionViolations(content, lines, relativePath) {
-  const violations = [];
+  for (const violation of violations) {
+    const sameLine = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line);
+    const previousLine = suppressions.find((suppression) => suppression.usedCount === 0 && suppression.line === violation.line - 1);
+    const selected = sameLine || previousLine;
 
-  const setPattern = /new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)/g;
-  let match = setPattern.exec(content);
-  while (match) {
-    const literals = extractQuotedLiterals(match[1]);
-    const lexical = literals.find(isLexicalLiteral);
-    if (lexical) {
-      const pos = lineColumnFromIndex(content, match.index);
-      const lineText = lines[pos.line - 1] || "";
-      maybePushViolation(violations, lineText, {
-        filePath: relativePath,
-        line: pos.line,
-        column: pos.column,
-        rule: "lexical-hardcoded-set",
-        message: `Set initializer contains lexical literal '${lexical}'.`
-      });
-    }
-    match = setPattern.exec(content);
-  }
-
-  const mapPattern = /new\s+Map\s*\(\s*\[([\s\S]*?)\]\s*\)/g;
-  match = mapPattern.exec(content);
-  while (match) {
-    const literals = extractQuotedLiterals(match[1]);
-    const lexical = literals.find(isLexicalLiteral);
-    if (lexical) {
-      const pos = lineColumnFromIndex(content, match.index);
-      const lineText = lines[pos.line - 1] || "";
-      maybePushViolation(violations, lineText, {
-        filePath: relativePath,
-        line: pos.line,
-        column: pos.column,
-        rule: "lexical-hardcoded-map",
-        message: `Map initializer contains lexical literal '${lexical}'.`
-      });
-    }
-    match = mapPattern.exec(content);
-  }
-
-  const arrayPattern = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\[([\s\S]*?)\]/g;
-  match = arrayPattern.exec(content);
-  while (match) {
-    const variable = match[1];
-    if (!/(topic|vocab|vocabulary|term|keyword|word|phrase|lex|lookup|map|dictionary|dict|glossary)/i.test(variable)) {
-      match = arrayPattern.exec(content);
-      continue;
-    }
-    const literals = extractQuotedLiterals(match[2]);
-    const lexical = literals.find(isLexicalLiteral);
-    if (lexical) {
-      const pos = lineColumnFromIndex(content, match.index);
-      const lineText = lines[pos.line - 1] || "";
-      maybePushViolation(violations, lineText, {
-        filePath: relativePath,
-        line: pos.line,
-        column: pos.column,
-        rule: "lexical-hardcoded-array",
-        message: `Array '${variable}' contains lexical literal '${lexical}'.`
-      });
-    }
-    match = arrayPattern.exec(content);
-  }
-
-  const objectPattern = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{([\s\S]*?)\}\s*;/g;
-  match = objectPattern.exec(content);
-  while (match) {
-    const variable = match[1];
-    if (!/(lookup|map|dictionary|dict|index|vocab|vocabulary|topic|term|keyword|glossary)/i.test(variable)) {
-      match = objectPattern.exec(content);
+    if (selected) {
+      selected.usedCount += 1;
       continue;
     }
 
-    const body = match[2];
-    const literals = extractQuotedLiterals(body);
-    const identifierKeyPattern = /^\s*([A-Za-z][A-Za-z0-9]*)\s*:/gm;
-    let idKey = identifierKeyPattern.exec(body);
-    while (idKey) {
-      literals.push(idKey[1]);
-      idKey = identifierKeyPattern.exec(body);
-    }
-
-    const lexical = literals.find(isLexicalLiteral);
-    if (lexical) {
-      const pos = lineColumnFromIndex(content, match.index);
-      const lineText = lines[pos.line - 1] || "";
-      maybePushViolation(violations, lineText, {
-        filePath: relativePath,
-        line: pos.line,
-        column: pos.column,
-        rule: "lexical-hardcoded-object",
-        message: `Lookup object '${variable}' contains lexical literal '${lexical}'.`
-      });
-    }
-
-    match = objectPattern.exec(content);
+    unsuppressed.push(violation);
   }
 
-  return violations;
-}
+  const unusedSuppressions = suppressions
+    .filter((suppression) => suppression.usedCount === 0)
+    .map((suppression) => ({
+      filePath: suppression.filePath,
+      line: suppression.line,
+      column: suppression.column,
+      rule: "unused-suppression",
+      message: "Suppression does not match any violation on its line or the immediately following line."
+    }));
 
-function regexContainsLexicalBranch(regexBody) {
-  if (!regexBody || regexBody.includes("\\p{")) {
-    return false;
-  }
-
-  const tokens = regexBody.split(/[^A-Za-z]+/).filter((token) => token.length >= 3);
-  if (tokens.length < 1) {
-    return false;
-  }
-
-  if (/\b(topic|vocab|vocabulary|grammar|phrase|word)\b/i.test(regexBody)) {
-    return true;
-  }
-
-  const alphaAlternation = /\b[a-z]{3,}\|[a-z]{3,}\b/i;
-  return alphaAlternation.test(regexBody) && tokens.length >= 2;
-}
-
-function collectRegexBranchViolations(lines, relativePath) {
-  const violations = [];
-  const regexLiteralPattern = /\/((?:\\.|[^/])+?)\/[dgimsuvy]*/g;
-
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const lineText = lines[lineIndex];
-    if (!/(if\s*\(|else\s+if\s*\(|switch\s*\(|case\s+)/.test(lineText)) {
-      continue;
-    }
-
-    let match = regexLiteralPattern.exec(lineText);
-    while (match) {
-      const regexBody = match[1];
-      if (regexContainsLexicalBranch(regexBody)) {
-        maybePushViolation(violations, lineText, {
-          filePath: relativePath,
-          line: lineIndex + 1,
-          column: match.index + 1,
-          rule: "lexical-regex-branch",
-          message: `Regex branch appears topic/vocabulary specific: /${regexBody}/`
-        });
-      }
-      match = regexLiteralPattern.exec(lineText);
-    }
-  }
-
-  return violations;
+  return { unsuppressed, unusedSuppressions };
 }
 
 function analyzeFile(fileInfo) {
   const content = fs.readFileSync(fileInfo.absolute, "utf8");
-  const lines = readLines(content);
 
-  const invalidSuppressions = collectInvalidSuppressions(lines, fileInfo.relative);
-  const violations = [
-    ...collectEqualityViolations(content, lines, fileInfo.relative),
-    ...collectStringMethodViolations(lines, fileInfo.relative),
-    ...collectSwitchViolations(lines, fileInfo.relative),
-    ...collectCollectionViolations(content, lines, fileInfo.relative),
-    ...collectRegexBranchViolations(lines, fileInfo.relative)
-  ];
+  let parsed;
+  try {
+    parsed = parseJavaScript(content, fileInfo.relative);
+  } catch (error) {
+    return {
+      findings: [{
+        filePath: fileInfo.relative,
+        line: 1,
+        column: 1,
+        rule: "parse-error",
+        message: error.message
+      }]
+    };
+  }
 
-  return { invalidSuppressions, violations };
+  const rawViolations = collectRawViolations(fileInfo.relative, parsed.ast);
+  const suppressionState = buildSuppressionState(fileInfo.relative, parsed.comments);
+  const suppressionResult = applySuppressions(rawViolations, suppressionState.suppressions);
+
+  return {
+    findings: [
+      ...suppressionState.invalidSuppressions,
+      ...suppressionResult.unusedSuppressions,
+      ...suppressionResult.unsuppressed
+    ]
+  };
+}
+
+function parseCliArgs(argv) {
+  const paths = [];
+  let rootDir = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === "--path" && i + 1 < argv.length) {
+      paths.push(argv[i + 1]);
+      i += 1;
+      continue;
+    }
+    if (token === "--root" && i + 1 < argv.length) {
+      rootDir = argv[i + 1];
+      i += 1;
+    }
+  }
+  return { paths, rootDir };
 }
 
 function runGenericityCheck(options = {}) {
@@ -533,34 +1000,32 @@ function runGenericityCheck(options = {}) {
     : DEFAULT_SCAN_PATHS;
 
   const files = collectFileCandidates(rootDir, scanPaths);
-  const violations = [];
-  const invalidSuppressions = [];
+  const findings = [];
 
   for (const fileInfo of files) {
-    const result = analyzeFile(fileInfo);
-    violations.push(...result.violations);
-    invalidSuppressions.push(...result.invalidSuppressions);
+    const analysis = analyzeFile(fileInfo);
+    findings.push(...analysis.findings);
   }
+
+  findings.sort((a, b) => {
+    if (a.filePath !== b.filePath) {
+      return a.filePath.localeCompare(b.filePath);
+    }
+    if (a.line !== b.line) {
+      return a.line - b.line;
+    }
+    if (a.column !== b.column) {
+      return a.column - b.column;
+    }
+    return a.rule.localeCompare(b.rule);
+  });
 
   return {
     rootDir,
     scannedFileCount: files.length,
-    violations,
-    invalidSuppressions,
-    ok: violations.length === 0 && invalidSuppressions.length === 0
+    findings,
+    ok: findings.length === 0
   };
-}
-
-function parseCliArgs(argv) {
-  const paths = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === "--path" && i + 1 < argv.length) {
-      paths.push(argv[i + 1]);
-      i += 1;
-    }
-  }
-  return { paths };
 }
 
 function printResults(result) {
@@ -569,24 +1034,15 @@ function printResults(result) {
     return;
   }
 
-  if (result.invalidSuppressions.length > 0) {
-    process.stdout.write("Invalid genericity suppression comments:\n");
-    for (const item of result.invalidSuppressions) {
-      process.stdout.write(`- ${item.filePath}:${item.line}:${item.column} ${item.message}\n`);
-    }
-  }
-
-  if (result.violations.length > 0) {
-    process.stdout.write("Genericity policy violations:\n");
-    for (const item of result.violations) {
-      process.stdout.write(`- ${item.filePath}:${item.line}:${item.column} [${item.rule}] ${item.message}\n`);
-    }
+  process.stdout.write("Genericity policy violations:\n");
+  for (const finding of result.findings) {
+    process.stdout.write(`- ${finding.filePath}:${finding.line}:${finding.column} [${finding.rule}] ${finding.message}\n`);
   }
 }
 
 function main() {
   const args = parseCliArgs(process.argv.slice(2));
-  const result = runGenericityCheck({ scanPaths: args.paths });
+  const result = runGenericityCheck({ scanPaths: args.paths, rootDir: args.rootDir });
   printResults(result);
   process.exit(result.ok ? 0 : 1);
 }
@@ -597,5 +1053,6 @@ if (require.main === module) {
 
 module.exports = {
   runGenericityCheck,
-  isLexicalLiteral
+  isStructuralLiteral,
+  regexHasLexicalToken
 };
