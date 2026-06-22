@@ -4,7 +4,8 @@ const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 const {
   containsJapaneseCharacters,
   isAllowedVocabularyWordJa,
-  isValidReadingKana
+  isValidReadingKana,
+  normalizeVocabularyTermForComparison
 } = require("./japaneseTextPolicy");
 
 /**
@@ -198,7 +199,7 @@ function validateVocabularyDrillItems(items) {
     }
     seenIds.add(itemId);
 
-    const normalizedWord = String(items[idx].wordJa || "").trim().replace(/\s+/g, "");
+    const normalizedWord = normalizeVocabularyTermForComparison(items[idx].wordJa);
     if (seenWords.has(normalizedWord)) {
       diagnostics.push(`duplicate normalized wordJa: ${normalizedWord}`);
       return { valid: false, diagnostics };

@@ -46,29 +46,9 @@ function replaceExactOccurrences(text, target, replacement) {
     return source;
   }
 
-  const precedingBoundary = /[\s\(\[\{「『（【]/;
-  const followingBoundary = /[\s\)\]\}」』）】、。！？!?.,:;]/;
-  const followingParticle = /[をはがにでともへのやかねよなぞ]/;
-
-  let result = "";
-  let cursor = 0;
-  let index = source.indexOf(from, cursor);
-
-  while (index >= 0) {
-    const prevChar = index === 0 ? "" : source[index - 1];
-    const nextIndex = index + from.length;
-    const nextChar = nextIndex >= source.length ? "" : source[nextIndex];
-    const prevOk = !prevChar || precedingBoundary.test(prevChar) || /[\u3040-\u30FF\u4E00-\u9FFF]/.test(prevChar);
-    const nextOk = !nextChar || followingBoundary.test(nextChar) || followingParticle.test(nextChar);
-
-    result += source.slice(cursor, index);
-    result += prevOk && nextOk ? to : from;
-    cursor = nextIndex;
-    index = source.indexOf(from, cursor);
-  }
-
-  result += source.slice(cursor);
-  return result;
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "g");
+  return source.replace(re, to);
 }
 
 function buildVocabularyPracticeSteps(items) {

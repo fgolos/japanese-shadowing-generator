@@ -104,41 +104,6 @@ function looksSentenceLikeJapanese(text) {
 }
 
 
-function validateImmutability(reviewedItems, originalItems) {
-  // Verify reviewer did not modify generated text
-  // Only id, valid, checks, reason should differ; sourcePromptJa, answerJa, englishMeaning must be identical
-  const reviewedById = new Map(reviewedItems.map((item) => [item.id, item]));
-  
-  for (const original of originalItems) {
-    const reviewed = reviewedById.get(original.id);
-    if (!reviewed) {
-      continue; // Missing ID will be caught by validateReviewResponse
-    }
-    
-    // Check immutable fields
-    if (reviewed.sourcePromptJa !== original.sourcePromptJa) {
-      return {
-        valid: false,
-        reason: `reviewer modified sourcePromptJa for item ${original.id}`
-      };
-    }
-    if (reviewed.answerJa !== original.answerJa) {
-      return {
-        valid: false,
-        reason: `reviewer modified answerJa for item ${original.id}`
-      };
-    }
-    if (reviewed.englishMeaning !== original.englishMeaning) {
-      return {
-        valid: false,
-        reason: `reviewer modified englishMeaning for item ${original.id}`
-      };
-    }
-  }
-  
-  return { valid: true };
-}
-
 // Create the transformation drill review runner using the shared pipeline
 const transformationReviewRunner = createReviewRunner({
   reviewerMethod: "reviewTransformationDrill",
@@ -162,46 +127,7 @@ const transformationReviewRunner = createReviewRunner({
 });
 
 async function runLinguisticReview(adapter, items, objective, mode) {
-  // Use the shared pipeline runner
-  const reviewResult = await transformationReviewRunner(adapter, items, objective, mode);
-  
-  // If review failed, return as-is
-  if (!reviewResult.ok) {
-    return reviewResult;
-  }
-
-  // Merge reviews back with original items for immutability check and final result
-  const reviewedItemsWithContent = items.map((item) => {
-    const review = reviewResult.reviews.find((r) => r.id === item.id) || {};
-    return {
-      id: item.id,
-      sourcePromptJa: item.sourcePromptJa,
-      answerJa: item.answerJa,
-      englishMeaning: item.englishMeaning,
-      valid: review.valid,
-      checks: review.checks,
-      reason: review.reason
-    };
-  });
-
-  // Validate immutability: reviewer must not modify generated text
-  // (This is redundant with forbiddenReviewFields but kept for safety)
-  const immutabilityCheck = validateImmutability(reviewedItemsWithContent, items);
-  if (!immutabilityCheck.valid) {
-    return {
-      ok: false,
-      reason: "immutability violation",
-      details: immutabilityCheck.reason,
-      diagnostics: ["immutability_violation", ...(reviewResult.diagnostics || [])]
-    };
-  }
-
-  // Return successful review with merged content
-  return {
-    ok: true,
-    reviews: reviewedItemsWithContent,
-    diagnostics: reviewResult.diagnostics
-  };
+  return transformationReviewRunner(adapter, items, objective, mode);
 }
 
 

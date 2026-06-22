@@ -215,6 +215,19 @@ test("malformed mock fixture is rejected by shared validator", async () => {
   assert.ok((result.diagnostics || []).includes("mock_review_validation_error"));
 });
 
+test("missing mockMaker fails closed", async () => {
+  const runner = createReviewRunner({
+    reviewerMethod: "reviewVocabularyDrill",
+    promptBuilder: () => "prompt",
+    requiredChecks: ["topicRelevant"]
+  });
+
+  const result = await runner(null, buildItems(), { source: "free_topic" }, "mock");
+
+  assert.equal(result.ok, false);
+  assert.ok((result.diagnostics || []).includes("missing_mock_maker"));
+});
+
 test("transformation-style review behavior remains valid", async () => {
   const runner = createReviewRunner({
     reviewerMethod: "reviewTransformationDrill",

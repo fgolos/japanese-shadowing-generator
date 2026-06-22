@@ -155,6 +155,32 @@ test("mock adapter exposes deterministic textbook analysis method", async () => 
   assert.equal(parsed.exerciseKind, "form_transformation");
 });
 
+test("mock vocabulary review emits topicRelevant for free_topic only", async () => {
+  const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
+  const result = await adapter.reviewVocabularyDrill({
+    prompt: "review",
+    items: [{ id: "item-1" }],
+    context: { source: "free_topic" }
+  });
+
+  const parsed = JSON.parse(result.rawOutput);
+  assert.equal(parsed[0].checks.topicRelevant, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "requestedTermPreserved"), false);
+});
+
+test("mock vocabulary review emits requestedTermPreserved for manual list only", async () => {
+  const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
+  const result = await adapter.reviewVocabularyDrill({
+    prompt: "review",
+    items: [{ id: "item-1" }],
+    context: { source: "manual_vocabulary_list" }
+  });
+
+  const parsed = JSON.parse(result.rawOutput);
+  assert.equal(parsed[0].checks.requestedTermPreserved, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "topicRelevant"), false);
+});
+
 test("textbook analysis does not silently fallback to text-only on non-azure provider", async () => {
   const adapter = createProviderAdapter({
     GENERATION_MODE: "real",

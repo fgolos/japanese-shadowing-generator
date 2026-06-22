@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
+const { isValidReadingKana } = require("./japaneseTextPolicy");
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_CANONICAL_FORMAT = "podcast_drill";
@@ -937,6 +938,66 @@ function validateVocabularyDrillSections(episode) {
         diagnostics.push(`/sections/1/steps/${naturalIndex}/synthesisSpeed must be natural speed`);
       }
     }
+
+    const wordText = String(wordClear.text || "").trim();
+    const wordNaturalText = String(wordNatural.text || "").trim();
+    const wordHasLatin = containsLatinLetters(wordText) || containsLatinLetters(wordNaturalText);
+    if (wordHasLatin) {
+      if (String(wordClear.chunkType || "") !== "phrase") {
+        diagnostics.push(`/sections/1/steps/${index + 1}/chunkType must be phrase for Latin vocabulary display text`);
+      }
+      if (String(wordNatural.chunkType || "") !== "phrase") {
+        diagnostics.push(`/sections/1/steps/${index + 2}/chunkType must be phrase for Latin vocabulary display text`);
+      }
+      if (!isValidReadingKana(wordClear.pronunciation_kana)) {
+        diagnostics.push(`/sections/1/steps/${index + 1}/pronunciation_kana must be valid kana for Latin vocabulary display text`);
+      }
+      if (!isValidReadingKana(wordNatural.pronunciation_kana)) {
+        diagnostics.push(`/sections/1/steps/${index + 2}/pronunciation_kana must be valid kana for Latin vocabulary display text`);
+      }
+      if (String(wordClear.pronunciation_kana || "").trim() !== String(wordNatural.pronunciation_kana || "").trim()) {
+        diagnostics.push(`/sections/1/steps/${index + 2}/pronunciation_kana must match /sections/1/steps/${index + 1}/pronunciation_kana exactly`);
+      }
+    }
+
+    const sentencePairs = [
+      [collocationClear, collocationNatural, index + 4, index + 5],
+      [exampleClear, exampleNatural, index + 7, index + 8]
+    ];
+
+    for (const [clear, natural, clearIndex, naturalIndex] of sentencePairs) {
+      const clearText = String(clear.text || "").trim();
+      const naturalText = String(natural.text || "").trim();
+      const hasLatinDisplay = containsLatinLetters(clearText) || containsLatinLetters(naturalText);
+      if (!hasLatinDisplay) {
+        continue;
+      }
+
+      const clearSpeechText = String(clear.speechText || "").trim();
+      const naturalSpeechText = String(natural.speechText || "").trim();
+
+      if (!clearSpeechText) {
+        diagnostics.push(`/sections/1/steps/${clearIndex}/speechText is required when Japanese display text contains Latin letters`);
+      }
+      if (!naturalSpeechText) {
+        diagnostics.push(`/sections/1/steps/${naturalIndex}/speechText is required when Japanese display text contains Latin letters`);
+      }
+      if (clearSpeechText && !containsJapaneseCharacters(clearSpeechText)) {
+        diagnostics.push(`/sections/1/steps/${clearIndex}/speechText must contain Japanese characters`);
+      }
+      if (naturalSpeechText && !containsJapaneseCharacters(naturalSpeechText)) {
+        diagnostics.push(`/sections/1/steps/${naturalIndex}/speechText must contain Japanese characters`);
+      }
+      if (containsLatinLetters(clearSpeechText)) {
+        diagnostics.push(`/sections/1/steps/${clearIndex}/speechText must not contain unresolved Latin letters`);
+      }
+      if (containsLatinLetters(naturalSpeechText)) {
+        diagnostics.push(`/sections/1/steps/${naturalIndex}/speechText must not contain unresolved Latin letters`);
+      }
+      if (clearSpeechText !== naturalSpeechText) {
+        diagnostics.push(`/sections/1/steps/${naturalIndex}/speechText must match /sections/1/steps/${clearIndex}/speechText exactly`);
+      }
+    }
   }
 
   const allSteps = sections.flatMap((section) => Array.isArray(section.steps) ? section.steps : []);
@@ -947,7 +1008,29 @@ function validateVocabularyDrillSections(episode) {
       diagnostics.push(`/steps/${index}/text narrator_en steps must not contain Japanese text`);
     }
     if (isJapaneseSpeakerRole(step.role) && containsLatinLetters(text)) {
-      diagnostics.push(`/steps/${index}/text Japanese speaker steps must not contain English letters`);
+      const stepId = String(step.id || "");
+      const isWordStep = /-word-(clear|natural)$/.test(stepId);
+      const isSentenceStep = /-(collocation|example)-(clear|natural)$/.test(stepId);
+
+      if (isWordStep) {
+        if (!isValidReadingKana(step.pronunciation_kana)) {
+          diagnostics.push(`/steps/${index}/pronunciation_kana is required and must be valid for Latin vocabulary display text`);
+        }
+      } else if (isSentenceStep) {
+        const speechText = String(step.speechText || "").trim();
+        if (!speechText) {
+          diagnostics.push(`/steps/${index}/speechText is required when Japanese speaker vocabulary sentence text contains Latin letters`);
+        } else {
+          if (!containsJapaneseCharacters(speechText)) {
+            diagnostics.push(`/steps/${index}/speechText must contain Japanese characters`);
+          }
+          if (containsLatinLetters(speechText)) {
+            diagnostics.push(`/steps/${index}/speechText must not contain unresolved Latin letters`);
+          }
+        }
+      } else {
+        diagnostics.push(`/steps/${index}/text Japanese speaker steps must not contain English letters`);
+      }
     }
   }
 

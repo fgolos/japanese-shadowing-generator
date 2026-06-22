@@ -14,7 +14,10 @@ const {
 const { stripMarkdownFence } = require("./providerAdapter");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
-const { isAllowedVocabularyWordJa } = require("./japaneseTextPolicy");
+const {
+  isAllowedVocabularyWordJa,
+  normalizeVocabularyTermForComparison
+} = require("./japaneseTextPolicy");
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -95,7 +98,7 @@ function resolveItemProfile(targetDurationSec) {
 }
 
 function normalizeJapaneseTerm(value) {
-  return String(value || "").trim().replace(/\s+/g, "");
+  return normalizeVocabularyTermForComparison(value);
 }
 
 function dedupeManualEntries(entries) {

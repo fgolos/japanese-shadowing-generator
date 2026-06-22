@@ -346,9 +346,9 @@ function createReviewRunner(config) {
     if (mode === "mock") {
       if (!mockMaker || typeof mockMaker !== "function") {
         return {
-          ok: true,
-          reviews: [],
-          diagnostics: ["MOCK_REVIEW_NO_MOCK_MAKER"]
+          ok: false,
+          reason: "mock review runner misconfigured",
+          diagnostics: ["mock_review_configuration_error", "missing_mock_maker"]
         };
       }
 

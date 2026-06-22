@@ -1,10 +1,18 @@
 "use strict";
 
-const SUPPORTED_LATIN_JAPANESE_TERMS = new Set([
+const SUPPORTED_PURE_LATIN_JAPANESE_TERMS = new Set([
   "AI",
   "SNS",
   "WI-FI",
   "WIFI"
+]);
+
+const SUPPORTED_MIXED_LATIN_SEGMENTS = new Set([
+  "AI",
+  "SNS",
+  "WI-FI",
+  "WIFI",
+  "T"
 ]);
 
 function containsKanji(text) {
@@ -28,7 +36,20 @@ function normalizeLatinJapaneseTerm(value) {
     .trim()
     .replace(/[‐‑‒–—―]/g, "-")
     .replace(/\s+/g, "")
+    .replace(/-/g, "")
     .toUpperCase();
+}
+
+function normalizeVocabularyTermForComparison(value) {
+  return String(value || "")
+    .trim()
+    .replace(/[‐‑‒–—―]/g, "-")
+    .replace(/\s+/g, "")
+    .replace(/[A-Za-z][A-Za-z0-9-]*/g, (segment) => normalizeLatinJapaneseTerm(segment));
+}
+
+function getLatinSegments(value) {
+  return String(value || "").match(/[A-Za-z][A-Za-z0-9‐‑‒–—―-]*/g) || [];
 }
 
 function isSupportedLatinJapaneseTerm(value) {
@@ -36,7 +57,7 @@ function isSupportedLatinJapaneseTerm(value) {
   if (!term || containsJapaneseCharacters(term) || !containsLatinLetters(term)) {
     return false;
   }
-  return SUPPORTED_LATIN_JAPANESE_TERMS.has(normalizeLatinJapaneseTerm(term));
+  return SUPPORTED_PURE_LATIN_JAPANESE_TERMS.has(normalizeLatinJapaneseTerm(term));
 }
 
 function isAllowedVocabularyWordJa(value) {
@@ -44,10 +65,20 @@ function isAllowedVocabularyWordJa(value) {
   if (!text) {
     return false;
   }
-  if (containsJapaneseCharacters(text)) {
-    return true;
+  if (!containsLatinLetters(text)) {
+    return containsJapaneseCharacters(text);
   }
-  return isSupportedLatinJapaneseTerm(text);
+
+  if (!containsJapaneseCharacters(text)) {
+    return isSupportedLatinJapaneseTerm(text);
+  }
+
+  const latinSegments = getLatinSegments(text);
+  if (latinSegments.length === 0) {
+    return containsJapaneseCharacters(text);
+  }
+
+  return latinSegments.every((segment) => SUPPORTED_MIXED_LATIN_SEGMENTS.has(normalizeLatinJapaneseTerm(segment)));
 }
 
 function isValidReadingKana(value) {
@@ -66,6 +97,9 @@ module.exports = {
   containsKana,
   containsJapaneseCharacters,
   containsLatinLetters,
+  normalizeLatinJapaneseTerm,
+  normalizeVocabularyTermForComparison,
+  getLatinSegments,
   isSupportedLatinJapaneseTerm,
   isAllowedVocabularyWordJa,
   isValidReadingKana

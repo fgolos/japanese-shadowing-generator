@@ -64,7 +64,50 @@ test("Latin-script terms set speechText for collocation and example with exact r
   assert.equal(exampleClear.speechText, "カフェでわいふぁいに接続して勉強します。");
 });
 
-test("broad substring replacement is not performed", () => {
+test("compound replacements handle AI化 AI技術 SNS広告 and Wi-Fi環境", () => {
+  const episode = buildVocabularyDrillEpisode({
+    items: [
+      {
+        id: "item-1",
+        wordJa: "AI",
+        readingKana: "えーあい",
+        meaningEn: "artificial intelligence",
+        collocationJa: "AI化を進める。",
+        collocationMeaningEn: "promote AI transformation.",
+        exampleJa: "AI技術を学ぶ。",
+        exampleEn: "study AI technology."
+      },
+      {
+        id: "item-2",
+        wordJa: "SNS",
+        readingKana: "えすえぬえす",
+        meaningEn: "social media",
+        collocationJa: "SNS広告を見る。",
+        collocationMeaningEn: "view SNS ads.",
+        exampleJa: "SNS広告を毎日確認します。",
+        exampleEn: "I check SNS ads every day."
+      },
+      {
+        id: "item-3",
+        wordJa: "Wi-Fi",
+        readingKana: "わいふぁい",
+        meaningEn: "wireless network",
+        collocationJa: "Wi-Fi環境を確認する。",
+        collocationMeaningEn: "check the Wi-Fi environment.",
+        exampleJa: "Wi-Fi環境を先に確認します。",
+        exampleEn: "I check the Wi-Fi environment first."
+      }
+    ]
+  });
+
+  const steps = getPracticeSteps(episode);
+  assert.equal(steps.find((s) => s.id === "vp-item-1-collocation-clear").speechText, "えーあい化を進める。");
+  assert.equal(steps.find((s) => s.id === "vp-item-1-example-clear").speechText, "えーあい技術を学ぶ。");
+  assert.equal(steps.find((s) => s.id === "vp-item-2-collocation-clear").speechText, "えすえぬえす広告を見る。");
+  assert.equal(steps.find((s) => s.id === "vp-item-3-collocation-clear").speechText, "わいふぁい環境を確認する。");
+});
+
+test("Latin replacement still applies to Japanese compounds like AI化", () => {
   const episode = buildVocabularyDrillEpisode({
     items: [
       {
@@ -84,8 +127,29 @@ test("broad substring replacement is not performed", () => {
   const collocationClear = steps.find((s) => s.id.endsWith("collocation-clear"));
   const exampleClear = steps.find((s) => s.id.endsWith("example-clear"));
 
-  assert.equal(collocationClear.speechText, "AI化を進める。");
-  assert.equal(exampleClear.speechText, "会社でAI化を進めています。");
+  assert.equal(collocationClear.speechText, "えーあい化を進める。");
+  assert.equal(exampleClear.speechText, "会社でえーあい化を進めています。");
+});
+
+test("embedded Latin sequences inside larger Latin tokens are not replaced", () => {
+  const episode = buildVocabularyDrillEpisode({
+    items: [
+      {
+        id: "item-1",
+        wordJa: "AI",
+        readingKana: "えーあい",
+        meaningEn: "artificial intelligence",
+        collocationJa: "KAIとAIXとAI2を確認する。",
+        collocationMeaningEn: "check KAI, AIX, and AI2.",
+        exampleJa: "KAIとAIXとAI2を区別します。",
+        exampleEn: "I distinguish KAI, AIX, and AI2."
+      }
+    ]
+  });
+
+  const steps = getPracticeSteps(episode);
+  assert.equal(steps.find((s) => s.id.endsWith("collocation-clear")).speechText, "KAIとAIXとAI2を確認する。");
+  assert.equal(steps.find((s) => s.id.endsWith("example-clear")).speechText, "KAIとAIXとAI2を区別します。");
 });
 
 test("ordinary Japanese terms are not altered", () => {

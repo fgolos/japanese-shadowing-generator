@@ -246,6 +246,8 @@ function createProviderAdapter(env) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
     const items = Array.isArray(source.items) ? source.items : [];
+    const context = source.context && typeof source.context === "object" ? source.context : {};
+    const reviewSource = String(context.source || "free_topic").trim().toLowerCase();
 
     if (mode === "mock") {
       const mockReview = items.map((item) => ({
@@ -259,7 +261,9 @@ function createProviderAdapter(env) {
           exampleMeaningAligned: true,
           naturalJapanese: true,
           learnerLevelAppropriate: true,
-          requestedTermPreserved: true
+          ...(reviewSource === "manual_vocabulary_list"
+            ? { requestedTermPreserved: true }
+            : { topicRelevant: true })
         },
         reason: null
       }));

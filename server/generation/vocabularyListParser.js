@@ -1,5 +1,7 @@
 "use strict";
 
+const { normalizeVocabularyTermForComparison } = require("./japaneseTextPolicy");
+
 /**
  * Manual Vocabulary List Parser
  * 
@@ -77,7 +79,7 @@ function parseManualVocabularyList(input) {
 
 function getNormalizedTerms(entries) {
   return Array.isArray(entries)
-    ? entries.map((e) => e.requestedTermJa.trim()).filter((t) => t)
+    ? entries.map((e) => normalizeVocabularyTermForComparison(e && e.requestedTermJa)).filter((t) => t)
     : [];
 }
 
