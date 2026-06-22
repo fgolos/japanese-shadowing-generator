@@ -39,10 +39,15 @@ test("AST checker flags lexical equality and method/regex patterns", () => {
   expectFail("fixtures/genericity/fail-eq-sns.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-eq-chatgpt.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-eq-travel2.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-topic-source-sns.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-vocabulary-type-chatgpt.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-lesson-kind-travel.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-eq-social-media.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-eq-multiline-travel.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-includes-travel.js", /lexical-string-method/);
+  expectFail("fixtures/genericity/fail-includes-grammar-point-toii.js", /lexical-string-method/);
   expectFail("fixtures/genericity/fail-startswith-hotel.js", /lexical-string-method/);
+  expectFail("fixtures/genericity/fail-endswith-sentence-masu.js", /lexical-string-method/);
   expectFail("fixtures/genericity/fail-regex-literal-travel.js", /lexical-regex-literal|lexical-regex-test/);
   expectFail("fixtures/genericity/fail-regex-literal-sns.js", /lexical-regex-literal|lexical-regex-test/);
   expectFail("fixtures/genericity/fail-regexp-constructor-chatgpt.js", /lexical-regexp-constructor/);
@@ -90,6 +95,10 @@ test("structural enums and protocol constants pass", () => {
   expectPass("fixtures/genericity/pass-content-source-enums.js");
   expectPass("fixtures/genericity/pass-practice-format-enums.js");
   expectPass("fixtures/genericity/pass-generation-modes.js");
+  expectPass("fixtures/genericity/pass-eq-content-source-free-topic-2.js");
+  expectPass("fixtures/genericity/pass-eq-practice-format-vocabulary-drill.js");
+  expectPass("fixtures/genericity/pass-eq-generation-mode-real.js");
+  expectPass("fixtures/genericity/pass-eq-role-speaker-male-ja-2.js");
   expectPass("fixtures/genericity/pass-speaker-roles.js");
   expectPass("fixtures/genericity/pass-source-format-enum-comparison.js");
   expectPass("fixtures/genericity/pass-schema-field-names.js");

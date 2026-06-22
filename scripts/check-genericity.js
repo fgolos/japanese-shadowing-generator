@@ -499,79 +499,6 @@ function isIdentifierLikeValue(value) {
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(value);
 }
 
-function getNodeContextName(node) {
-  if (!node) {
-    return null;
-  }
-
-  if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") {
-    return node.id && node.id.type === "Identifier" ? node.id.name : null;
-  }
-
-  if (node.type === "ArrowFunctionExpression") {
-    return null;
-  }
-
-  if (node.type === "VariableDeclarator") {
-    return node.id && node.id.type === "Identifier" ? node.id.name : null;
-  }
-
-  if (node.type === "Property") {
-    return nodeToKeyString(node.key);
-  }
-
-  if (node.type === "MethodDefinition") {
-    return nodeToKeyString(node.key);
-  }
-
-  if (node.type === "CallExpression") {
-    if (node.callee.type === "Identifier") {
-      return node.callee.name;
-    }
-    if (node.callee.type === "MemberExpression") {
-      return getMemberMethodName(node.callee);
-    }
-  }
-
-  return null;
-}
-
-function contextNameHints(node, ancestors = []) {
-  const names = [];
-  const direct = getNodeContextName(node);
-  if (direct) {
-    names.push(direct);
-  }
-  for (const ancestor of ancestors || []) {
-    const n = getNodeContextName(ancestor);
-    if (n) {
-      names.push(n);
-    }
-  }
-  return names;
-}
-
-function isLinguisticMarkerLiteral(value) {
-  return new Set([
-    "たり",
-    "といい",
-    "たい",
-    "丁寧",
-    "ます",
-    "masu",
-    "polite",
-    "普通",
-    "辞書",
-    "plain",
-    "casual",
-    "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED"
-  ]).has(value);
-}
-
-function isCodeLikeField(fieldName) {
-  return /(diagnostic|errorcodes?|code|kind|provider|status|event|schema|format|version|type|mode|source|route|path|header|artifact|filename)/iu.test(String(fieldName || ""));
-}
-
 function isFreeTextFieldName(fieldName) {
   return /(text|title|label|message|reason|description)$/iu.test(String(fieldName || ""));
 }
@@ -596,10 +523,6 @@ function isStructuralLiteral(value, context = {}) {
   }
 
   if (context.allowDataLiteral && context.fieldName && isFreeTextFieldName(context.fieldName)) {
-    return true;
-  }
-
-  if (context.fieldName && isCodeLikeField(context.fieldName) && isIdentifierLikeValue(value)) {
     return true;
   }
 
@@ -1147,10 +1070,7 @@ function collectRawViolations(filePath, ast) {
         const arg = node.arguments[0];
         if (arg) {
           const literalArg = resolveStaticString(arg, constBindings);
-          const linguisticNames = contextNameHints(node.callee.object, ancestors).join(" ");
-          const isLinguisticContext = /(grammar|form|speech|level|target|progressive|textbook|sentence|policy|predicate|signature|wish)/iu.test(linguisticNames);
-          const allowLinguisticMarker = literalArg !== null && isLinguisticMarkerLiteral(literalArg) && isLinguisticContext;
-          if (literalArg !== null && !allowLinguisticMarker && !isStructuralLiteral(literalArg, { otherNode: node.callee.object, ancestors, filePath })) {
+          if (literalArg !== null && !isStructuralLiteral(literalArg, { otherNode: node.callee.object, ancestors, filePath })) {
             pushUnique(arg, "lexical-string-method", `${method}() uses lexical literal ${JSON.stringify(literalArg)}.`);
           }
 
