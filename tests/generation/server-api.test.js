@@ -1734,46 +1734,51 @@ test("library save receives sanitized diagnostics from response", async () => {
   const server = createAppServer({
     libraryStore: mockLibraryStore,
     artifactStore: {
-      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 }),
-      writeArtifacts: async () => ({
-        audioUrl: "/artifacts/test-request-id/lesson.mp3",
-        scriptUrl: "/artifacts/test-request-id/lesson.txt",
-        audioByteLength: 3,
-        scriptByteLength: 2,
-        audioContentType: "audio/mpeg",
-        scriptContentType: "text/plain; charset=utf-8",
-        audioDownloadName: "lesson.mp3",
-        scriptDownloadName: "lesson.txt"
-      }),
-      removeRequestArtifacts: async () => null,
-      statArtifact: async () => {
-        throw new Error("not needed");
-      }
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
     },
-    generateAudioPackage: async () => ({
-      audio: { mp3Buffer: Buffer.from([1, 2, 3]), durationMs: 60000 },
-      script: { txtBuffer: Buffer.from("script text", "utf8") },
-      sync: { sampleRate: 24000, durationMs: 60000, instances: [] },
-      diagnostics: {
-        speechMode: "mock",
-        playbackInstanceCount: 0,
-        uniqueSynthesisRequestCount: 0,
-        durationDeltaMs: 0
-      }
-    }),
-    service: {
-      generateLesson: async ({ topic }) => {
+    serviceEpisodePreviewReal: {
+      generateLesson: async ({ topic, formatVersion, episodeType, episodeGenerationMode }) => {
         return {
           status: "ok",
           requestId: "test-request-id",
-          lesson: { title: "Test", topic: "test", language: "ja", sections: [], generationWarnings: [] },
+          formatVersion,
+          episodeType,
+          episodeGenerationMode,
+          generationResult: {
+            kind: "episode_v1_podcast_drill_real",
+            formatVersion,
+            episode: {
+              formatVersion,
+              episodeType,
+              title: "Test",
+              topic,
+              language: "ja",
+              learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: null },
+              speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+              sections: [],
+              generationWarnings: []
+            },
+            playbackSteps: [],
+            playbackInstances: [],
+            synthesisPlan: { synthesisRequests: [], instanceToSynthesis: [] },
+            diagnostics: { playbackStepCount: 0, playbackInstanceCount: 0, uniqueSynthesisRequestCount: 0 }
+          },
           validationMeta: {
             requestedTopic: topic,
             promptTopicLine: `topic: ${topic}`,
             repairApplied: false,
             errorCodes: [],
-            calculatedEstimatedDurationSec: 60,
             settings: { targetDurationSec: 60 }
+          },
+          diagnostics: {
+            generationMode: "mock",
+            speechMode: "mock",
+            provider: "mock",
+            playbackInstanceCount: 0,
+            uniqueSynthesisRequestCount: 0,
+            mp3DurationMs: 0,
+            syncDurationMs: 0,
+            durationDeltaMs: 0
           },
           userMessage: "ok"
         };
