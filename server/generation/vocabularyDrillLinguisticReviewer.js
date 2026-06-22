@@ -24,12 +24,12 @@ function buildVocabularyReviewPrompt(context, items) {
       ).join("\n")
     : "";
 
-  const requestTermPreservedNote = source === "manual_vocabulary_list"
-    ? "\n- \"requestedTermPreserved\": must verify the term matches what was requested"
-    : "\n- \"requestedTermPreserved\": true (always for free topic)";
-  const topicRelevantNote = source === "free_topic"
-    ? "\n- \"topicRelevant\": REQUIRED; based on YOUR semantic judgment, not hardcoded; true if clearly related to the topic, false if unrelated or from a different domain"
-    : "\n- \"topicRelevant\": true (manual vocabulary lists are not judged by topicality)";
+  const sourceSpecificChecks = source === "manual_vocabulary_list"
+    ? "\n  - \"requestedTermPreserved\": true if the item preserves the requested term exactly"
+    : "\n  - \"topicRelevant\": true only if the item is semantically related to the requested topic";
+  const sourceSpecificExampleCheck = source === "manual_vocabulary_list"
+    ? "      \"requestedTermPreserved\": true"
+    : "      \"topicRelevant\": true";
 
   return `Review vocabulary items for linguistic correctness.
 
@@ -50,7 +50,7 @@ For each item, respond with a JSON array with one object per item. Each must hav
   - "exampleUsesIntendedSense": true if example uses the intended sense of polysemous words
   - "exampleMeaningAligned": true if English translation matches the Japanese example
   - "naturalJapanese": true if all Japanese is natural
-  - "learnerLevelAppropriate": true if vocabulary is appropriate for the learner level${requestTermPreservedNote}${topicRelevantNote}
+  - "learnerLevelAppropriate": true if vocabulary is appropriate for the learner level${sourceSpecificChecks}
 - "reason": string or null; if null, item is valid; if string, explanation of why invalid
 
 Example response format (strict JSON only, no prose):
@@ -66,8 +66,7 @@ Example response format (strict JSON only, no prose):
       "exampleMeaningAligned": true,
       "naturalJapanese": true,
       "learnerLevelAppropriate": true,
-      "requestedTermPreserved": true,
-      "topicRelevant": true
+${sourceSpecificExampleCheck}
     },
     "reason": null
   }
@@ -76,7 +75,12 @@ Example response format (strict JSON only, no prose):
 Return ONLY valid JSON. Do not include markdown fences or prose.`;
 }
 
-function buildMockReviewAllValid(items) {
+function buildMockReviewAllValid(items, context) {
+  const source = String((context && context.source) || "free_topic").trim().toLowerCase();
+  const sourceSpecificChecks = source === "manual_vocabulary_list"
+    ? { requestedTermPreserved: true }
+    : { topicRelevant: true };
+
   return Array.isArray(items)
     ? items.map((item) => ({
         id: item.id || `item-${items.indexOf(item) + 1}`,
@@ -89,15 +93,19 @@ function buildMockReviewAllValid(items) {
           exampleMeaningAligned: true,
           naturalJapanese: true,
           learnerLevelAppropriate: true,
-          requestedTermPreserved: true,
-          topicRelevant: true
+          ...sourceSpecificChecks
         },
         reason: null
       }))
     : [];
 }
 
-function buildMockReviewOneInvalid(items) {
+function buildMockReviewOneInvalid(items, context) {
+  const source = String((context && context.source) || "free_topic").trim().toLowerCase();
+  const sourceSpecificChecks = source === "manual_vocabulary_list"
+    ? { requestedTermPreserved: true }
+    : { topicRelevant: true };
+
   if (!Array.isArray(items) || items.length === 0) {
     return [];
   }
@@ -115,8 +123,8 @@ function buildMockReviewOneInvalid(items) {
         exampleMeaningAligned: !isFirstItem,
         naturalJapanese: true,
         learnerLevelAppropriate: true,
-        requestedTermPreserved: true,
-        topicRelevant: !isFirstItem
+        ...sourceSpecificChecks,
+        ...(source === "free_topic" ? { topicRelevant: !isFirstItem } : {})
       },
       reason: isFirstItem ? "meaning does not match the vocabulary item" : null
     };

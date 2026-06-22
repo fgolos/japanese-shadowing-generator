@@ -63,9 +63,6 @@ ${sourceInstructions}
 Return ONE strict JSON object only (no markdown, no prose, no comments):
 
 {
-  "title": "...",
-  "focusEn": "...",
-  "focusJa": "...",
   "items": [
     {
       "id": "item-1",

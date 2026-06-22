@@ -1,5 +1,12 @@
 "use strict";
 
+const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
+const {
+  containsJapaneseCharacters,
+  isAllowedVocabularyWordJa,
+  isValidReadingKana
+} = require("./japaneseTextPolicy");
+
 /**
  * Vocabulary Drill Structured Validator
  * 
@@ -18,22 +25,6 @@
  * }
  */
 
-function containsKanji(text) {
-  return /[\u4E00-\u9FFF]/.test(String(text || ""));
-}
-
-function containsKana(text) {
-  return /[\u3040-\u309F\u30A0-\u30FF]/.test(String(text || ""));
-}
-
-function containsJapaneseCharacters(text) {
-  return containsKanji(text) || containsKana(text);
-}
-
-function containsLatinLetters(text) {
-  return /[A-Za-z]/.test(String(text || ""));
-}
-
 function isEnglishOnlyText(text) {
   const normalized = String(text || "").trim();
   if (!normalized) {
@@ -41,21 +32,6 @@ function isEnglishOnlyText(text) {
   }
   // Allow letters, numbers, common punctuation, spaces
   return /^[A-Za-z0-9\s\-',.:;!?()\/&]+$/.test(normalized);
-}
-
-function isValidReadingKana(text) {
-  const normalized = String(text || "").trim();
-  if (!normalized) {
-    return false;
-  }
-  // Reading should contain kana but NOT kanji
-  if (!containsKana(normalized)) {
-    return false;
-  }
-  if (containsKanji(normalized)) {
-    return false;
-  }
-  return true;
 }
 
 function countSentences(text) {
@@ -92,12 +68,12 @@ function validateVocabularyItem(item, index) {
     }
   }
 
-  // Validate wordJa: must contain Japanese, or Latin-script Japanese term with pronunciation
+  // Validate wordJa: Japanese text or explicitly supported Latin-script Japanese term only.
   const wordJa = String(item.wordJa || "").trim();
-  if (!containsJapaneseCharacters(wordJa) && !containsLatinLetters(wordJa)) {
+  if (!isAllowedVocabularyWordJa(wordJa)) {
     return {
       valid: false,
-      reason: `items[${index}] wordJa must contain Japanese characters or Latin-script Japanese terms`
+      reason: `items[${index}] wordJa must be Japanese text or a supported Latin-script Japanese term`
     };
   }
 
@@ -130,6 +106,12 @@ function validateVocabularyItem(item, index) {
       reason: `items[${index}] collocationJa must be a single sentence`
     };
   }
+  if (detectJapaneseMetaLanguage(item.collocationJa)) {
+    return {
+      valid: false,
+      reason: `items[${index}] collocationJa contains teaching/meta language`
+    };
+  }
 
   // Validate collocationMeaningEn: must be English-only
   if (!isEnglishOnlyText(item.collocationMeaningEn)) {
@@ -150,6 +132,12 @@ function validateVocabularyItem(item, index) {
     return {
       valid: false,
       reason: `items[${index}] exampleJa must be a single sentence`
+    };
+  }
+  if (detectJapaneseMetaLanguage(item.exampleJa)) {
+    return {
+      valid: false,
+      reason: `items[${index}] exampleJa contains teaching/meta language`
     };
   }
   if (String(item.exampleJa || "").length <= String(item.collocationJa || "").length) {
@@ -194,6 +182,7 @@ function validateVocabularyDrillItems(items) {
   const diagnostics = [];
   const seenIds = new Set();
   const seenWords = new Set();
+  const seenExamplesJa = new Set();
 
   for (let idx = 0; idx < items.length; idx += 1) {
     const itemValidation = validateVocabularyItem(items[idx], idx);
@@ -209,12 +198,19 @@ function validateVocabularyDrillItems(items) {
     }
     seenIds.add(itemId);
 
-    const normalizedWord = String(items[idx].wordJa || "").trim();
+    const normalizedWord = String(items[idx].wordJa || "").trim().replace(/\s+/g, "");
     if (seenWords.has(normalizedWord)) {
       diagnostics.push(`duplicate normalized wordJa: ${normalizedWord}`);
       return { valid: false, diagnostics };
     }
     seenWords.add(normalizedWord);
+
+    const normalizedExampleJa = String(items[idx].exampleJa || "").trim().replace(/\s+/g, "");
+    if (seenExamplesJa.has(normalizedExampleJa)) {
+      diagnostics.push(`duplicate exampleJa: ${String(items[idx].exampleJa || "").trim()}`);
+      return { valid: false, diagnostics };
+    }
+    seenExamplesJa.add(normalizedExampleJa);
   }
 
   return {

@@ -14,6 +14,7 @@ const {
 const { stripMarkdownFence } = require("./providerAdapter");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
+const { isAllowedVocabularyWordJa } = require("./japaneseTextPolicy");
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -116,6 +117,24 @@ function dedupeManualEntries(entries) {
   return unique;
 }
 
+function validateManualRequestedTerms(entries) {
+  const source = Array.isArray(entries) ? entries : [];
+  const invalidTerms = [];
+  for (const entry of source) {
+    const term = String(entry && entry.requestedTermJa || "").trim();
+    if (!term) {
+      continue;
+    }
+    if (!isAllowedVocabularyWordJa(term)) {
+      invalidTerms.push(term);
+    }
+  }
+  return {
+    valid: invalidTerms.length === 0,
+    invalidTerms
+  };
+}
+
 function validateManualTermPreservation(items, requestedEntries) {
   const sourceItems = Array.isArray(items) ? items : [];
   const requested = Array.isArray(requestedEntries) ? requestedEntries : [];
@@ -189,62 +208,13 @@ function validateFreeTopicContentRelevance(items, requestedTopic) {
     };
 }
 
-function normalizeVocabularyReviewResponse(response, _items, context) {
-  if (!Array.isArray(response)) {
-    return {
-      valid: true,
-      parsedResponse: response
-    };
-  }
-
-  const source = String((context && context.source) || "").trim().toLowerCase();
-  if (source !== "free_topic" && source !== "manual_vocabulary_list") {
-    return {
-      valid: true,
-      parsedResponse: response
-    };
-  }
-
-  const normalizedResponse = response.map((item) => {
-    if (!item || typeof item !== "object") {
-      return item;
-    }
-
-    const checks = item.checks && typeof item.checks === "object"
-      ? { ...item.checks }
-      : item.checks;
-
-    if (checks && source === "free_topic" && typeof checks.requestedTermPreserved !== "boolean") {
-      checks.requestedTermPreserved = true;
-    }
-
-    if (checks && source === "free_topic" && typeof checks.topicRelevant !== "boolean") {
-      checks.topicRelevant = true;
-    }
-
-    if (checks && source === "manual_vocabulary_list" && typeof checks.topicRelevant !== "boolean") {
-      checks.topicRelevant = true;
-    }
-
-    return {
-      ...item,
-      checks
-    };
-  });
-
-  return {
-    valid: true,
-    parsedResponse: normalizedResponse
-  };
-}
-
 function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   const normalizedTopic = String(requestedTopic || "").trim();
   const normalizedSource = String(contentSource || "").trim().toLowerCase();
 
   if (normalizedSource === "manual_vocabulary_list") {
     return {
-      title: normalizedTopic ? `Vocabulary Drill: ${normalizedTopic}` : "Vocabulary Drill",
+      title: "Vocabulary Drill",
       focusEn: "Review and practise your selected vocabulary items.",
       focusJa: "選んだ語彙を練習します。"
     };
@@ -253,30 +223,38 @@ function resolveVocabularyEpisodeMetadata(requestedTopic, contentSource) {
   return {
     title: normalizedTopic ? `Vocabulary Drill: ${normalizedTopic}` : "Vocabulary Drill",
     focusEn: normalizedTopic
-      ? `Learn and practice vocabulary related to ${normalizedTopic}.`
-      : "Learn and practice useful vocabulary.",
-    focusJa: "語彙を練習します。"
+      ? `Learn and practise useful vocabulary for ${normalizedTopic}.`
+      : "Learn and practise useful vocabulary.",
+    focusJa: "このテーマに関する語彙を練習します。"
   };
 }
 
-const vocabularyReviewRunner = createReviewRunner({
-  reviewerMethod: "reviewVocabularyDrill",
-  promptBuilder: (context, items) => buildVocabularyReviewPrompt(context, items),
-  requiredChecks: [
+function resolveVocabularyRequiredChecks(context) {
+  const source = String((context && context.source) || "").trim().toLowerCase();
+  const common = [
     "readingCorrect",
     "meaningAccurate",
     "collocationNatural",
     "exampleUsesIntendedSense",
     "exampleMeaningAligned",
     "naturalJapanese",
-    "learnerLevelAppropriate",
-    "requestedTermPreserved",
-    "topicRelevant"
-  ],
+    "learnerLevelAppropriate"
+  ];
+
+  if (source === "manual_vocabulary_list") {
+    return [...common, "requestedTermPreserved"];
+  }
+
+  return [...common, "topicRelevant"];
+}
+
+const vocabularyReviewRunner = createReviewRunner({
+  reviewerMethod: "reviewVocabularyDrill",
+  promptBuilder: (context, items) => buildVocabularyReviewPrompt(context, items),
+  requiredChecks: resolveVocabularyRequiredChecks,
   maxReviewAttempts: 3,
   unavailableErrorCode: ERROR_CODES.VOCABULARY_DRILL_REVIEWER_UNAVAILABLE,
   mockMaker: buildMockReviewAllValid,
-  responseValidator: normalizeVocabularyReviewResponse,
   forbiddenReviewFields: [
     "wordJa",
     "readingKana",
@@ -294,7 +272,7 @@ function createVocabularyDrillGenerator(env, options) {
 
   async function generate(input) {
     const source = input && typeof input === "object" ? input : {};
-    const requestedTopic = String(source.topic || "vocabulary").trim();
+    const requestedTopic = String(source.topic || "").trim();
     const learnerLevel = String(source.learnerLevel || "intermediate").trim();
     const targetDurationSec = Number(source.targetDurationSec || 300);
     const contentSource = String(source.contentSource || "free_topic").trim();
@@ -306,6 +284,19 @@ function createVocabularyDrillGenerator(env, options) {
     if (contentSource === "manual_vocabulary_list") {
       const parsedTerms = parseManualVocabularyList(vocabularyTermsRaw);
       const duplicateTerms = findDuplicateTerms(parsedTerms);
+
+      const manualTermValidation = validateManualRequestedTerms(parsedTerms);
+      if (!manualTermValidation.valid) {
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+          diagnostics: [
+            "manual vocabulary list contains unsupported terms",
+            ...manualTermValidation.invalidTerms.map((term) => `unsupported_term=${term}`)
+          ]
+        };
+      }
+
       manualEntries = dedupeManualEntries(parsedTerms);
 
       if (!manualEntries.length) {
@@ -349,16 +340,11 @@ function createVocabularyDrillGenerator(env, options) {
 
     const generationAttempts = mode === "mock" ? 1 : 3;
     let finalItems = null;
-    let finalTitle = "";
-    let finalFocusEn = "";
-    let finalFocusJa = "";
     let lastFailureDiagnostics = ["vocabulary generation failed"];
 
     for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
       let generatedItems = [];
-      let generatedTitle = "";
-      let generatedFocusEn = "";
-      let generatedFocusJa = "";
+      let topicRelevanceWarning = null;
 
       if (mode === "mock") {
         const seedEntries = contentSource === "manual_vocabulary_list"
@@ -433,9 +419,6 @@ function createVocabularyDrillGenerator(env, options) {
         }
 
         generatedItems = Array.isArray(parsed && parsed.items) ? parsed.items : [];
-        generatedTitle = String((parsed && parsed.title) || "").trim();
-        generatedFocusEn = String((parsed && parsed.focusEn) || "").trim();
-        generatedFocusJa = String((parsed && parsed.focusJa) || "").trim();
       }
 
       const shape = validateVocabularyDrillItems(generatedItems);
@@ -493,19 +476,21 @@ function createVocabularyDrillGenerator(env, options) {
       if (contentSource === "free_topic") {
         const topicRelevance = validateFreeTopicContentRelevance(shape.items, requestedTopic);
         if (!topicRelevance.valid) {
-          lastFailureDiagnostics = [
-            `attempt ${attempt}: content relevance check failed`,
-            topicRelevance.reason
-          ];
-          continue;
+          // Keep lexical relevance as advisory; semantic relevance should come
+          // from reviewer judgment and prompt quality.
+          topicRelevanceWarning = topicRelevance.reason;
         }
       }
 
       finalItems = shape.items;
-      finalTitle = generatedTitle;
-      finalFocusEn = generatedFocusEn;
-      finalFocusJa = generatedFocusJa;
       lastFailureDiagnostics = reviewResult.diagnostics || [];
+      if (topicRelevanceWarning) {
+        lastFailureDiagnostics = [
+          ...lastFailureDiagnostics,
+          "topic_relevance_lexical_warning",
+          topicRelevanceWarning
+        ];
+      }
       break;
     }
 

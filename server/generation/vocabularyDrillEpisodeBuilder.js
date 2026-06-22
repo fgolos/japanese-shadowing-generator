@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+const { containsLatinLetters } = require("./japaneseTextPolicy");
 
 const EPISODE_TYPE = "vocabulary_drill";
 const SECTION_ORDER = ["brief_intro", "vocabulary_practice", "brief_outro"];
@@ -37,6 +38,39 @@ function naturalPauseMs(text) {
   return clamp(estimatePauseMs(text) * 0.9, 800, 4800);
 }
 
+function replaceExactOccurrences(text, target, replacement) {
+  const source = normalizeText(text);
+  const from = normalizeText(target);
+  const to = normalizeText(replacement);
+  if (!source || !from || !to) {
+    return source;
+  }
+
+  const precedingBoundary = /[\s\(\[\{「『（【]/;
+  const followingBoundary = /[\s\)\]\}」』）】、。！？!?.,:;]/;
+  const followingParticle = /[をはがにでともへのやかねよなぞ]/;
+
+  let result = "";
+  let cursor = 0;
+  let index = source.indexOf(from, cursor);
+
+  while (index >= 0) {
+    const prevChar = index === 0 ? "" : source[index - 1];
+    const nextIndex = index + from.length;
+    const nextChar = nextIndex >= source.length ? "" : source[nextIndex];
+    const prevOk = !prevChar || precedingBoundary.test(prevChar) || /[\u3040-\u30FF\u4E00-\u9FFF]/.test(prevChar);
+    const nextOk = !nextChar || followingBoundary.test(nextChar) || followingParticle.test(nextChar);
+
+    result += source.slice(cursor, index);
+    result += prevOk && nextOk ? to : from;
+    cursor = nextIndex;
+    index = source.indexOf(from, cursor);
+  }
+
+  result += source.slice(cursor);
+  return result;
+}
+
 function buildVocabularyPracticeSteps(items) {
   const source = Array.isArray(items) ? items : [];
   const steps = [];
@@ -53,6 +87,14 @@ function buildVocabularyPracticeSteps(items) {
     const exampleJa = normalizeText(item.exampleJa);
     const exampleEn = normalizeText(item.exampleEn);
     const readingKana = normalizeText(item.readingKana);
+    const hasLatinWord = containsLatinLetters(wordJa);
+    const replacementKana = hasLatinWord ? readingKana : "";
+    const collocationSpeechText = replacementKana
+      ? replaceExactOccurrences(collocationJa, wordJa, replacementKana)
+      : null;
+    const exampleSpeechText = replacementKana
+      ? replaceExactOccurrences(exampleJa, wordJa, replacementKana)
+      : null;
 
     const wordClearPause = clearPauseMs(wordJa);
     const wordNaturalPause = naturalPauseMs(wordJa);
@@ -130,7 +172,7 @@ function buildVocabularyPracticeSteps(items) {
       id: `${idBase}-collocation-clear`,
       role,
       text: collocationJa,
-      speechText: null,
+      speechText: collocationSpeechText,
       pronunciation_kana: null,
       chunkType: "sentence",
       repeatCount: 1,
@@ -146,7 +188,7 @@ function buildVocabularyPracticeSteps(items) {
       id: `${idBase}-collocation-natural`,
       role,
       text: collocationJa,
-      speechText: null,
+      speechText: collocationSpeechText,
       pronunciation_kana: null,
       chunkType: "sentence",
       repeatCount: 1,
@@ -178,7 +220,7 @@ function buildVocabularyPracticeSteps(items) {
       id: `${idBase}-example-clear`,
       role,
       text: exampleJa,
-      speechText: null,
+      speechText: exampleSpeechText,
       pronunciation_kana: null,
       chunkType: "sentence",
       repeatCount: 1,
@@ -194,7 +236,7 @@ function buildVocabularyPracticeSteps(items) {
       id: `${idBase}-example-natural`,
       role,
       text: exampleJa,
-      speechText: null,
+      speechText: exampleSpeechText,
       pronunciation_kana: null,
       chunkType: "sentence",
       repeatCount: 1,
@@ -211,12 +253,12 @@ function buildVocabularyPracticeSteps(items) {
 
 function buildVocabularyDrillEpisode(input) {
   const source = input && typeof input === "object" ? input : {};
-  const topic = normalizeText(source.topic) || "Vocabulary";
-  const title = normalizeText(source.title) || `Vocabulary Drill: ${topic}`;
+  const topic = normalizeText(source.topic) || "general vocabulary";
+  const title = normalizeText(source.title) || "Vocabulary Drill";
   const focusEn = normalizeText(source.focusEn)
-    || `Learn and practice vocabulary related to ${topic}.`;
+    || "Review and practise your selected vocabulary items.";
   const focusJa = normalizeText(source.focusJa)
-    || "語彙を練習します。";
+    || "選んだ語彙を練習します。";
   const items = Array.isArray(source.items) ? source.items : [];
 
   const intro = buildBilingualBoundarySection({

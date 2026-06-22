@@ -150,7 +150,7 @@ test("free-topic vocabulary drill rejects off-topic reviewed items", async () =>
   assert.ok((result.diagnostics || []).includes("content_rejection"));
 });
 
-test("free-topic vocabulary drill accepts reviews when topicRelevant is omitted", async () => {
+test("free-topic vocabulary drill rejects responses when topicRelevant is missing", async () => {
   const items = buildFreeTopicItems();
   const adapter = {
     async generatePass1() {
@@ -167,8 +167,7 @@ test("free-topic vocabulary drill accepts reviews when topicRelevant is omitted"
       return {
         rawOutput: JSON.stringify(buildReview(request.items, {
           checks: {
-            requestedTermPreserved: true,
-            topicRelevant: true
+            // topicRelevant intentionally omitted to verify strict check contract.
           }
         }))
       };
@@ -183,11 +182,12 @@ test("free-topic vocabulary drill accepts reviews when topicRelevant is omitted"
     learnerLevel: "intermediate"
   });
 
-  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
-  assert.equal(result.episode.title, "Vocabulary Drill: weekend routine");
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).includes("validation_error_max_attempts"));
 });
 
-test("manual vocabulary drill normalizes missing topicRelevant to true", async () => {
+test("manual vocabulary drill rejects responses when requestedTermPreserved is missing", async () => {
   const adapter = {
     async generatePass1() {
       return {
@@ -224,7 +224,6 @@ test("manual vocabulary drill normalizes missing topicRelevant to true", async (
       return {
         rawOutput: JSON.stringify(buildReview(request.items, {
           checks: {
-            requestedTermPreserved: true,
             topicRelevant: true
           }
         }))
@@ -241,11 +240,12 @@ test("manual vocabulary drill normalizes missing topicRelevant to true", async (
     learnerLevel: "intermediate"
   });
 
-  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
-  assert.equal(result.episode.title, "Vocabulary Drill: selected vocabulary");
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).includes("validation_error_max_attempts"));
 });
 
-test("free-topic vocabulary drill rejects items with no topic token overlap", async () => {
+test("free-topic vocabulary drill allows zero lexical overlap with warning", async () => {
   const items = [
     {
       id: "item-1",
@@ -350,7 +350,350 @@ test("free-topic vocabulary drill rejects items with no topic token overlap", as
     learnerLevel: "intermediate"
   });
 
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).includes("topic_relevance_lexical_warning"));
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("only 0/7 items contain topic tokens")));
+});
+
+test("semantically related vocabulary does not require literal topic-token overlap", async () => {
+  const items = [
+    {
+      id: "item-1",
+      wordJa: "土",
+      readingKana: "つち",
+      meaningEn: "soil",
+      collocationJa: "土を耕す。",
+      collocationMeaningEn: "till the soil.",
+      exampleJa: "春になると畑の土を耕します。",
+      exampleEn: "In spring, I till the field soil."
+    },
+    {
+      id: "item-2",
+      wordJa: "水やり",
+      readingKana: "みずやり",
+      meaningEn: "watering",
+      collocationJa: "花に水やりをする。",
+      collocationMeaningEn: "water the flowers.",
+      exampleJa: "朝に花に水やりをします。",
+      exampleEn: "I water the flowers in the morning."
+    },
+    {
+      id: "item-3",
+      wordJa: "剪定",
+      readingKana: "せんてい",
+      meaningEn: "pruning",
+      collocationJa: "枝を剪定する。",
+      collocationMeaningEn: "prune branches.",
+      exampleJa: "冬に木の枝を剪定します。",
+      exampleEn: "In winter, I prune tree branches."
+    },
+    {
+      id: "item-4",
+      wordJa: "苗",
+      readingKana: "なえ",
+      meaningEn: "seedling",
+      collocationJa: "苗を植える。",
+      collocationMeaningEn: "plant seedlings.",
+      exampleJa: "新しい苗を花壇に植えました。",
+      exampleEn: "I planted new seedlings in the flower bed."
+    },
+    {
+      id: "item-5",
+      wordJa: "肥料",
+      readingKana: "ひりょう",
+      meaningEn: "fertilizer",
+      collocationJa: "肥料をまく。",
+      collocationMeaningEn: "spread fertilizer.",
+      exampleJa: "月に一度肥料をまきます。",
+      exampleEn: "I spread fertilizer once a month."
+    },
+    {
+      id: "item-6",
+      wordJa: "雑草",
+      readingKana: "ざっそう",
+      meaningEn: "weed",
+      collocationJa: "雑草を抜く。",
+      collocationMeaningEn: "pull weeds.",
+      exampleJa: "雨の後は雑草を抜きます。",
+      exampleEn: "After rain, I pull weeds."
+    },
+    {
+      id: "item-7",
+      wordJa: "収穫",
+      readingKana: "しゅうかく",
+      meaningEn: "harvest",
+      collocationJa: "野菜を収穫する。",
+      collocationMeaningEn: "harvest vegetables.",
+      exampleJa: "秋に野菜を収穫します。",
+      exampleEn: "I harvest vegetables in autumn."
+    }
+  ];
+
+  const adapter = {
+    async generatePass1() {
+      return {
+        rawOutput: JSON.stringify({ items })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            topicRelevant: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "gardening",
+    contentSource: "free_topic",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).includes("topic_relevance_lexical_warning"));
+});
+
+test("reviewer topic rejection regenerates candidates", async () => {
+  const firstItems = buildFreeTopicItems().map((item) => ({ ...item }));
+  const secondItems = buildFreeTopicItems().map((item) => ({ ...item }));
+  let generationCalls = 0;
+  let reviewCalls = 0;
+
+  const adapter = {
+    async generatePass1() {
+      generationCalls += 1;
+      return {
+        rawOutput: JSON.stringify({
+          items: generationCalls === 1 ? firstItems : secondItems
+        })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      reviewCalls += 1;
+      if (reviewCalls === 1) {
+        return {
+          rawOutput: JSON.stringify(request.items.map((item, index) => ({
+            id: item.id,
+            valid: index !== 0,
+            checks: {
+              readingCorrect: true,
+              meaningAccurate: true,
+              collocationNatural: true,
+              exampleUsesIntendedSense: true,
+              exampleMeaningAligned: true,
+              naturalJapanese: true,
+              learnerLevelAppropriate: true,
+              topicRelevant: index !== 0
+            },
+            reason: index === 0 ? "off-topic" : null
+          })))
+        };
+      }
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            topicRelevant: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "weekend routine",
+    contentSource: "free_topic",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(generationCalls, 2);
+  assert.equal(reviewCalls, 2);
+});
+
+test("manual short list remains valid and reports profile shortfall", async () => {
+  const adapter = {
+    async generatePass1() {
+      return {
+        rawOutput: JSON.stringify({
+          items: [
+            {
+              id: "item-1",
+              wordJa: "週末",
+              readingKana: "しゅうまつ",
+              meaningEn: "weekend",
+              collocationJa: "週末を過ごす。",
+              collocationMeaningEn: "spend the weekend.",
+              exampleJa: "週末は家でゆっくり過ごします。",
+              exampleEn: "I spend the weekend relaxing at home."
+            }
+          ]
+        })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            requestedTermPreserved: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "週末",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("manual_list_short_of_profile")));
+});
+
+test("manual list over capacity remains a clear error", async () => {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "一\n二\n三\n四\n五",
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
-  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("content relevance")), `diagnostics: ${JSON.stringify(result.diagnostics)}`);
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("capacity")));
+});
+
+test("manual list rejects unsupported non-Japanese arbitrary English terms", async () => {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "garden",
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("unsupported_term=garden")));
+});
+
+test("manual list accepts supported Latin-script Japanese terms", async () => {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "AI\nSNS\nWi-Fi\nTシャツ",
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.episode.title, "Vocabulary Drill");
+});
+
+test("manual vocabulary drill metadata is deterministic", async () => {
+  const adapter = {
+    async generatePass1() {
+      return {
+        rawOutput: JSON.stringify({
+          title: "provider title should be ignored",
+          focusEn: "provider focus should be ignored",
+          focusJa: "無視されるべきです。",
+          items: [
+            {
+              id: "item-1",
+              wordJa: "週末",
+              readingKana: "しゅうまつ",
+              meaningEn: "weekend",
+              collocationJa: "週末を過ごす。",
+              collocationMeaningEn: "spend the weekend.",
+              exampleJa: "週末は家でゆっくり過ごします。",
+              exampleEn: "I spend the weekend relaxing at home."
+            },
+            {
+              id: "item-2",
+              wordJa: "散歩",
+              readingKana: "さんぽ",
+              meaningEn: "walk",
+              collocationJa: "公園を散歩する。",
+              collocationMeaningEn: "take a walk in the park.",
+              exampleJa: "午後に公園を散歩します。",
+              exampleEn: "I take a walk in the park in the afternoon."
+            }
+          ]
+        })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            requestedTermPreserved: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "weekend routine",
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "週末\n散歩",
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.episode.title, "Vocabulary Drill");
+  assert.equal(result.episode.sections[0].steps[0].text, "Review and practise your selected vocabulary items.");
+  assert.equal(result.episode.sections[0].steps[1].text, "選んだ語彙を練習します。");
+});
+
+test("free-topic vocabulary drill metadata is deterministic", async () => {
+  const items = buildFreeTopicItems();
+  const adapter = {
+    async generatePass1() {
+      return {
+        rawOutput: JSON.stringify({
+          title: "provider title should be ignored",
+          focusEn: "provider focus should be ignored",
+          focusJa: "無視されるべきです。",
+          items
+        })
+      };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: {
+            topicRelevant: true
+          }
+        }))
+      };
+    }
+  };
+
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "real" }, { adapter });
+  const result = await generator.generate({
+    topic: "weekend routine",
+    contentSource: "free_topic",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.episode.title, "Vocabulary Drill: weekend routine");
+  assert.equal(result.episode.sections[0].steps[0].text, "Learn and practise useful vocabulary for weekend routine.");
+  assert.equal(result.episode.sections[0].steps[1].text, "このテーマに関する語彙を練習します。");
 });

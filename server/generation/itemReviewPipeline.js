@@ -103,7 +103,13 @@ function parseReviewJson(rawOutput) {
  *   - no unexpected IDs
  *   - all expected IDs present
  */
-function validateReviewResponse(response, expectedItems, requiredChecks) {
+function validateReviewResponse(response, expectedItems, requiredChecks, options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const forbiddenReviewFields = Array.isArray(opts.forbiddenReviewFields)
+    ? opts.forbiddenReviewFields
+    : [];
+  const allowedTopLevelFields = new Set(["id", "valid", "checks", "reason"]);
+
   if (!Array.isArray(response)) {
     return {
       valid: false,
@@ -134,6 +140,35 @@ function validateReviewResponse(response, expectedItems, requiredChecks) {
         valid: false,
         reason: `review[${idx}] must be an object`
       };
+    }
+
+    const keys = Object.keys(item);
+    for (const forbiddenField of forbiddenReviewFields) {
+      if (keys.includes(forbiddenField)) {
+        return {
+          valid: false,
+          reason: `review[${idx}] contains forbidden field: ${forbiddenField}`
+        };
+      }
+    }
+
+    const requiredTopLevelFields = ["id", "valid", "checks", "reason"];
+    for (const requiredField of requiredTopLevelFields) {
+      if (!keys.includes(requiredField)) {
+        return {
+          valid: false,
+          reason: `review[${idx}] missing required field: ${requiredField}`
+        };
+      }
+    }
+
+    for (const key of keys) {
+      if (!allowedTopLevelFields.has(key)) {
+        return {
+          valid: false,
+          reason: `review[${idx}] contains unexpected field: ${key}`
+        };
+      }
     }
 
     const itemId = String(item.id || "").trim();
@@ -169,7 +204,7 @@ function validateReviewResponse(response, expectedItems, requiredChecks) {
       };
     }
 
-    if (!item.checks || typeof item.checks !== "object") {
+    if (!item.checks || typeof item.checks !== "object" || Array.isArray(item.checks)) {
       return {
         valid: false,
         reason: `review[${idx}] (${itemId}) missing required field: checks (object)`
@@ -206,12 +241,23 @@ function validateReviewResponse(response, expectedItems, requiredChecks) {
       };
     }
 
-    // If valid is false, reason must be non-empty
+    if (!(item.reason === null || typeof item.reason === "string")) {
+      return {
+        valid: false,
+        reason: `review[${idx}] (${itemId}) reason must be null or string`
+      };
+    }
+
+    // Strict reason semantics
+    if (isValid && item.reason !== null) {
+      return {
+        valid: false,
+        reason: `review[${idx}] (${itemId}) valid is true but reason is not null`
+      };
+    }
+
     if (!isValid) {
-      const reason = item.reason === null || item.reason === undefined || typeof item.reason === "string"
-        ? (item.reason || null)
-        : null;
-      if (!reason || String(reason || "").trim() === "") {
+      if (typeof item.reason !== "string" || item.reason.trim() === "") {
         return {
           valid: false,
           reason: `review[${idx}] (${itemId}) valid is false but reason is empty`
@@ -219,15 +265,11 @@ function validateReviewResponse(response, expectedItems, requiredChecks) {
       }
     }
 
-    const reason = item.reason === null || item.reason === undefined || typeof item.reason === "string"
-      ? (item.reason || null)
-      : null;
-
     reviewById.set(itemId, {
       id: itemId,
       valid: isValid,
       checks,
-      reason
+      reason: item.reason
     });
   }
 
@@ -286,10 +328,20 @@ function createReviewRunner(config) {
     checkImmutability
   } = config || {};
 
-  const requiredChecks = configChecks || configCheckNames || [];
+  const requiredChecksConfig = configChecks || configCheckNames || [];
   const maxReviewAttempts = configMaxAttempts || 3;
 
+  function resolveRequiredChecks(context) {
+    if (typeof requiredChecksConfig === "function") {
+      const resolved = requiredChecksConfig(context);
+      return Array.isArray(resolved) ? resolved : [];
+    }
+    return Array.isArray(requiredChecksConfig) ? requiredChecksConfig : [];
+  }
+
   return async function runReview(adapter, items, context, mode) {
+    const requiredChecks = resolveRequiredChecks(context);
+
     // Mock mode: use deterministic fixtures
     if (mode === "mock") {
       if (!mockMaker || typeof mockMaker !== "function") {
@@ -300,10 +352,63 @@ function createReviewRunner(config) {
         };
       }
 
-      const reviews = mockMaker(items);
+      let parsed = mockMaker(items, context);
+
+      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, {
+        forbiddenReviewFields
+      });
+      if (!rawValidated.valid) {
+        return {
+          ok: false,
+          reason: "mock review response validation error",
+          details: rawValidated.reason,
+          diagnostics: ["mock_review_validation_error"]
+        };
+      }
+
+      if (responseValidator && typeof responseValidator === "function") {
+        const customValidation = responseValidator(parsed, items, context);
+        if (!customValidation.valid) {
+          return {
+            ok: false,
+            reason: "mock review response custom validation error",
+            details: customValidation.reason,
+            diagnostics: ["mock_review_custom_validation_error"]
+          };
+        }
+        parsed = customValidation.parsedResponse || parsed;
+      }
+
+      const validated = validateReviewResponse(parsed, items, requiredChecks, {
+        forbiddenReviewFields
+      });
+      if (!validated.valid) {
+        return {
+          ok: false,
+          reason: "mock review response post-normalization validation error",
+          details: validated.reason,
+          diagnostics: ["mock_review_post_normalization_validation_error"]
+        };
+      }
+
+      const allItemsValid = validated.reviews.every((review) => review.valid === true);
+      if (!allItemsValid) {
+        return {
+          ok: false,
+          reason: "review rejected one or more items",
+          reviews: validated.reviews,
+          rejectedCount: validated.reviews.filter((r) => !r.valid).length,
+          diagnostics: [
+            "review_attempt=1",
+            `rejected_count=${validated.reviews.filter((r) => !r.valid).length}`,
+            "content_rejection"
+          ]
+        };
+      }
+
       return {
         ok: true,
-        reviews,
+        reviews: validated.reviews,
         diagnostics: ["MOCK_REVIEW", "mock_all_valid=true"]
       };
     }
@@ -364,7 +469,28 @@ function createReviewRunner(config) {
         };
       }
 
-      // Response-specific validation if provided
+      // Raw response validation must happen before normalization.
+      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, {
+        forbiddenReviewFields
+      });
+      if (!rawValidated.valid) {
+        lastReviewError = {
+          step: "validate_raw",
+          message: rawValidated.reason,
+          attempt: reviewAttempt
+        };
+        if (reviewAttempt < maxReviewAttempts) {
+          continue;
+        }
+        return {
+          ok: false,
+          reason: "review response validation error (max attempts reached)",
+          details: lastReviewError.message,
+          diagnostics: [`review_attempt=${reviewAttempt}`, "validation_error_max_attempts"]
+        };
+      }
+
+      // Optional normalization/validation after raw validation.
       if (responseValidator && typeof responseValidator === "function") {
         const customValidation = responseValidator(parsed, items, context);
         if (!customValidation.valid) {
@@ -386,8 +512,10 @@ function createReviewRunner(config) {
         parsed = customValidation.parsedResponse || parsed;
       }
 
-      // Standard structural validation
-      const validated = validateReviewResponse(parsed, items, requiredChecks);
+      // Validate normalized output as well.
+      const validated = validateReviewResponse(parsed, items, requiredChecks, {
+        forbiddenReviewFields
+      });
       if (!validated.valid) {
         lastReviewError = {
           step: "validate",
@@ -404,22 +532,6 @@ function createReviewRunner(config) {
           details: lastReviewError.message,
           diagnostics: [`review_attempt=${reviewAttempt}`, "validation_error_max_attempts"]
         };
-      }
-
-      // Reject forbidden reviewer fields (content-field replacement)
-      if (forbiddenReviewFields && forbiddenReviewFields.length > 0) {
-        for (const review of validated.reviews) {
-          for (const field of forbiddenReviewFields) {
-            if (field in review) {
-              return {
-                ok: false,
-                reason: `review contains forbidden field: ${field}`,
-                details: "reviewer must not provide or replace content fields",
-                diagnostics: [`review_attempt=${reviewAttempt}`, "forbidden_field_rejection"]
-              };
-            }
-          }
-        }
       }
 
       // Optional immutability check if enabled

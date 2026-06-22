@@ -51,11 +51,11 @@ Implemented routes in Phase 1:
 - `transformation_drill`
 - `progressive_sentence_drill`
 - `dialogue_practice`
+- `vocabulary_drill`
 - `auto` (deterministic routing to one of the above)
 
 Not yet implemented in backend generation:
 
-- `vocabulary_drill`
 - `common_phrase_drill`
 - `word_mastery_drill`
 - `contrast_drill`
@@ -70,7 +70,9 @@ Not yet implemented in backend generation:
 | `manual_grammar_point` | `progressive_sentence_drill` | enabled (finalized format) | canonical `progressive_grammar_drill` flow |
 | `free_topic` | `auto` | enabled | resolves to `dialogue_practice` |
 | `free_topic` | `dialogue_practice` | enabled (finalized format) | canonical `dialogue_practice` flow |
-| any source | `vocabulary_drill` | disabled (coming later) | n/a |
+| `free_topic` | `vocabulary_drill` | enabled | canonical `vocabulary_drill` flow |
+| `manual_vocabulary_list` | `vocabulary_drill` | enabled | canonical `vocabulary_drill` flow |
+| any other source | `vocabulary_drill` | unsupported | validation error |
 | any source | `common_phrase_drill` | disabled (coming later) | n/a |
 | any source | `word_mastery_drill` | disabled (coming later) | n/a |
 | any source | `contrast_drill` | disabled (coming later) | n/a |
@@ -176,7 +178,7 @@ Legacy `textbook_exercise_drill_real` requests remain compatible and route to th
 - Progressive Sentence Drill: finalized.
 - Dialogue Practice: finalized.
 - Transformation Drill: finalized.
-- Vocabulary Drill: not implemented.
+- Vocabulary Drill: implemented for `free_topic` and `manual_vocabulary_list`.
 - Common Phrase Drill: not implemented.
 - Word Mastery Drill: not implemented.
 - Contrast Drill: not implemented.
