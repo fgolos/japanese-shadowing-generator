@@ -71,6 +71,12 @@ function buildValidPlannedInput(format, overrides) {
       generatedSupportingMaterial: emptyMaterial()
     },
     generatorInput: buildGeneratorInput(format),
+    planningMetadata: {
+      requestedPracticeFormat: "auto",
+      selectionReason: "Selected because it fits the interpreted goal.",
+      confidence: 0.9,
+      interpretedGoal: "Practise the target structure."
+    },
     adaptationDiagnostics: {
       appliedPlanFields: [],
       unappliedPlanFields: [],
@@ -268,3 +274,195 @@ test("malformed adaptationDiagnostics (non-array field) is rejected", () => {
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_DIAGNOSTICS_INVALID]);
 });
+
+// --- planningMetadata ---
+
+test("missing planningMetadata is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  delete input.planningMetadata;
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+test("planningMetadata with an extra key is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: "auto",
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "goal",
+      extra: true
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+test("planningMetadata with an invalid requestedPracticeFormat is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: "not_a_format",
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "goal"
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+test("planningMetadata with out-of-range confidence is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: "auto",
+      selectionReason: "reason",
+      confidence: 1.5,
+      interpretedGoal: "goal"
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+test("planningMetadata with empty interpretedGoal is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: "auto",
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "   "
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+test("planningMetadata accepts an explicit known requestedPracticeFormat", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "goal"
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+// --- cross-field invariants ---
+
+test("settings.targetDurationSec must equal targetDurationSec", () => {
+  const settings = Object.assign(normalizedSettings(), { targetDurationSec: 180 });
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    targetDurationSec: 300,
+    settings
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_DURATION_MISMATCH]);
+});
+
+test("progressive generatorInput.learnerLevel must equal settings.learnerLevel", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL);
+  generatorInput.learnerLevel = "beginner_review";
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL, { generatorInput });
+  assert.notEqual(generatorInput.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_LEARNER_LEVEL_MISMATCH]);
+});
+
+test("vocabulary generatorInput.learnerLevel must equal settings.learnerLevel", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.learnerLevel = "beginner_review";
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  assert.notEqual(generatorInput.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_LEARNER_LEVEL_MISMATCH]);
+});
+
+test("source_bound grounding with non-empty generated material is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    grounding: {
+      mode: GROUNDING_MODES.SOURCE_BOUND,
+      observedMaterial: emptyMaterial(),
+      generatedSupportingMaterial: Object.assign(emptyMaterial(), { vocabulary: ["leaked"] })
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY]);
+});
+
+test("source_bound grounding with empty generated material is accepted", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    grounding: {
+      mode: GROUNDING_MODES.SOURCE_BOUND,
+      observedMaterial: emptyMaterial(),
+      generatedSupportingMaterial: emptyMaterial()
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+// --- transformation image validation (shared strict validator) ---
+
+function transformationWithImages(images) {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL);
+  generatorInput.images = images;
+  return buildValidPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, { generatorInput });
+}
+
+test("transformation rejects an unsupported image MIME type", () => {
+  const result = validatePlannedGenerationInput(
+    transformationWithImages([{ mimeType: "image/gif", dataUrl: "data:image/gif;base64,AAAA" }])
+  );
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("transformation rejects a MIME/data-URL prefix mismatch", () => {
+  const result = validatePlannedGenerationInput(
+    transformationWithImages([{ mimeType: "image/png", dataUrl: "data:image/jpeg;base64,AAAA" }])
+  );
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("transformation rejects invalid base64 payloads", () => {
+  const result = validatePlannedGenerationInput(
+    transformationWithImages([{ mimeType: "image/png", dataUrl: "data:image/png;base64,@@@@" }])
+  );
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("transformation accepts valid png, jpeg, and webp images", () => {
+  for (const mimeType of ["image/png", "image/jpeg", "image/webp"]) {
+    const result = validatePlannedGenerationInput(
+      transformationWithImages([{ mimeType, dataUrl: `data:${mimeType};base64,AAAA` }])
+    );
+    assert.equal(result.ok, true, `${mimeType} should be accepted: ${JSON.stringify(result)}`);
+  }
+});
+
+test("transformation accepts zero, one, and multiple valid images", () => {
+  const one = [{ mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" }];
+  const many = [
+    { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" },
+    { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,BBBB" }
+  ];
+  for (const images of [[], one, many]) {
+    const result = validatePlannedGenerationInput(transformationWithImages(images));
+    assert.equal(result.ok, true, `images length ${images.length} should be accepted: ${JSON.stringify(result)}`);
+  }
+});
+

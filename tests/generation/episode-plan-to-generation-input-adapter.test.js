@@ -257,3 +257,127 @@ test("the produced planned input passes the planned-generation-input contract", 
     assert.equal(validation.ok, true, JSON.stringify(validation));
   }
 });
+
+// --- plan/request binding ---
+
+test("auto plan paired with an explicit request is rejected", () => {
+  const request = buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE });
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, { requestedPracticeFormat: "auto" });
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_PLAN_REQUEST_MISMATCH);
+});
+
+test("explicit plan paired with an auto request is rejected", () => {
+  const request = buildRequest({ practiceFormat: "auto" });
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
+  });
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_PLAN_REQUEST_MISMATCH);
+});
+
+test("two different explicit formats are rejected", () => {
+  const request = buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  // The plan must keep selected === requested to be a valid plan, so build a
+  // dialogue plan that was explicitly requested as dialogue, paired with a
+  // vocabulary request.
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
+  });
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_PLAN_REQUEST_MISMATCH);
+});
+
+test("matching auto plan and auto request is accepted", () => {
+  const request = buildRequest({ practiceFormat: "auto" });
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, { requestedPracticeFormat: "auto" });
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("matching explicit plan and explicit request is accepted", () => {
+  const request = buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE });
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
+  });
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+// --- planning metadata + field accounting ---
+
+test("planningMetadata is populated directly from the plan", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    selectionReason: "Best fit for the goal.",
+    confidence: 0.42,
+    interpretedGoal: "Order coffee politely."
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.plannedGenerationInput.planningMetadata, {
+    requestedPracticeFormat: "auto",
+    selectionReason: "Best fit for the goal.",
+    confidence: 0.42,
+    interpretedGoal: "Order coffee politely."
+  });
+});
+
+test("request targetDurationSec is not labelled an applied plan field", () => {
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(!result.plannedGenerationInput.adaptationDiagnostics.appliedPlanFields.includes("targetDurationSec"));
+});
+
+test("vocabulary reports selection objective as unapplied", () => {
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(
+    result.plannedGenerationInput.adaptationDiagnostics.unappliedPlanFields.includes(
+      "generationBrief.vocabularySelectionObjective"
+    )
+  );
+});
+
+// --- vocabulary capacity ---
+
+function buildVocabularyPlanWithTerms(termCount) {
+  const terms = [];
+  for (let i = 0; i < termCount; i += 1) {
+    terms.push(`term-${i}`);
+  }
+  return buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: terms })
+  });
+}
+
+const VOCABULARY_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
+
+for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATION)) {
+  const durationSec = Number(duration);
+
+  test(`vocabulary at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
+    const request = buildRequest({ targetDurationSec: durationSec });
+    const plan = buildVocabularyPlanWithTerms(capacity);
+    const result = adaptEpisodePlanToGenerationInput(request, plan);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const terms = result.plannedGenerationInput.generatorInput.vocabularyTerms.split("\n");
+    assert.equal(terms.length, capacity);
+  });
+
+  test(`vocabulary at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
+    const request = buildRequest({ targetDurationSec: durationSec });
+    const plan = buildVocabularyPlanWithTerms(capacity + 1);
+    const result = adaptEpisodePlanToGenerationInput(request, plan);
+    assert.equal(result.ok, false);
+    assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED);
+    assert.deepEqual(result.diagnostics, {
+      suppliedCount: capacity + 1,
+      capacity,
+      targetDurationSec: durationSec
+    });
+  });
+}
+

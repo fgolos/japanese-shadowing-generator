@@ -33,8 +33,22 @@ const {
 const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_REQUEST_INVALID: "ADAPTER_REQUEST_INVALID",
   ADAPTER_PLAN_INVALID: "ADAPTER_PLAN_INVALID",
+  ADAPTER_PLAN_REQUEST_MISMATCH: "ADAPTER_PLAN_REQUEST_MISMATCH",
   ADAPTER_UNSUPPORTED_MAPPING: "ADAPTER_UNSUPPORTED_MAPPING",
+  ADAPTER_VOCABULARY_CAPACITY_EXCEEDED: "ADAPTER_VOCABULARY_CAPACITY_EXCEEDED",
   ADAPTER_UNADAPTABLE_FIELD: "ADAPTER_UNADAPTABLE_FIELD"
+});
+
+// Finalized vocabulary-drill term capacity per supported target duration. This
+// MUST stay aligned with the existing vocabulary generator's duration profile
+// (see vocabularyDrillGenerator.resolveItemProfile / vocabularyDrillPromptBuilder):
+//   180s -> 4 terms, 300s -> 7 terms, 420s -> 10 terms.
+// Phase 2B must keep this compatibility constant aligned with that generator
+// profile; it is the single source of truth used by the adapter.
+const VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC = Object.freeze({
+  180: 4,
+  300: 7,
+  420: 10
 });
 
 function deepClone(value) {
@@ -103,12 +117,10 @@ function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
   ].concat(brief.generationConstraints.map((constraint) => `Constraint: ${constraint}`));
 
   diagnostics.appliedPlanFields.push(
-    "interpretedGoal",
     "generationBrief.targetStructureOrGoal",
     "generationBrief.progressionObjective",
     "generationBrief.sourceMaterialSummary",
-    "generationBrief.generationConstraints",
-    "settings.learnerLevel"
+    "generationBrief.generationConstraints"
   );
 
   return {
@@ -127,27 +139,50 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
     plan.generatedSupportingMaterial.vocabulary
   ]);
 
+  // Enforce the finalized vocabulary generator's term capacity for the chosen
+  // duration. Terms are never truncated or silently discarded; an oversupplied
+  // manual list deterministically fails adaptation.
+  const capacity = VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC[settings.targetDurationSec];
+  if (terms.length > capacity) {
+    return {
+      ok: false,
+      errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED,
+      userMessage: `Manual vocabulary term count (${terms.length}) exceeds the `
+        + `${settings.targetDurationSec}s capacity (${capacity}).`,
+      diagnostics: {
+        suppliedCount: terms.length,
+        capacity,
+        targetDurationSec: settings.targetDurationSec
+      }
+    };
+  }
+
   diagnostics.appliedPlanFields.push(
     "generationBrief.topicOrSourceScope",
     "generationBrief.suppliedTerms",
-    "generatedSupportingMaterial.vocabulary",
-    "settings.learnerLevel"
+    "generatedSupportingMaterial.vocabulary"
   );
 
-  // The existing vocabulary generator has no compatible free-form instruction
-  // input, so generationConstraints cannot be represented. Report it rather than
-  // silently discard it.
-  diagnostics.unappliedPlanFields.push("generationBrief.generationConstraints");
+  // The existing vocabulary generator has no compatible free-form fields for the
+  // selection objective or generation constraints, so they are reported as
+  // unapplied rather than silently discarded.
+  diagnostics.unappliedPlanFields.push(
+    "generationBrief.vocabularySelectionObjective",
+    "generationBrief.generationConstraints"
+  );
 
   const hasTerms = terms.length > 0;
   return {
-    kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-    topic: brief.topicOrSourceScope,
-    learnerLevel: settings.learnerLevel,
-    contentSource: hasTerms
-      ? VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
-      : VOCABULARY_CONTENT_SOURCES.FREE_TOPIC,
-    vocabularyTerms: hasTerms ? terms.join("\n") : ""
+    ok: true,
+    generatorInput: {
+      kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+      topic: brief.topicOrSourceScope,
+      learnerLevel: settings.learnerLevel,
+      contentSource: hasTerms
+        ? VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+        : VOCABULARY_CONTENT_SOURCES.FREE_TOPIC,
+      vocabularyTerms: hasTerms ? terms.join("\n") : ""
+    }
   };
 }
 
@@ -160,12 +195,10 @@ function buildTransformationGeneratorInput(plan, normalizedRequest, diagnostics)
   ].concat(brief.generationConstraints.map((constraint) => `Constraint: ${constraint}`)).join("\n");
 
   diagnostics.appliedPlanFields.push(
-    "interpretedGoal",
     "generationBrief.learningTarget",
     "generationBrief.transformationDimension",
     "generationBrief.sourceMaterialSummary",
-    "generationBrief.generationConstraints",
-    "input.images"
+    "generationBrief.generationConstraints"
   );
 
   return {
@@ -207,6 +240,17 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
   }
   const plan = planValidation.plan;
 
+  // Bind the plan to the request it was planned from: the plan's requested
+  // format must exactly equal the request's (normalized) practiceFormat. This
+  // rejects an auto plan paired with an explicit request, an explicit plan paired
+  // with an auto request, and two different explicit formats.
+  if (plan.requestedPracticeFormat !== validatedRequest.practiceFormat) {
+    return fail(
+      ADAPTER_ERROR_CODES.ADAPTER_PLAN_REQUEST_MISMATCH,
+      "Cannot adapt: the plan's requestedPracticeFormat does not match the request's practiceFormat."
+    );
+  }
+
   const selectedPracticeFormat = plan.selectedPracticeFormat;
   const canonicalEpisodeType = FORMAT_TO_CANONICAL_EPISODE_TYPE[selectedPracticeFormat];
   if (!canonicalEpisodeType) {
@@ -222,8 +266,20 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     targetDurationSec: validatedRequest.targetDurationSec
   });
 
+  // appliedPlanFields lists only plan-derived fields. The top-level
+  // targetDurationSec comes from the request (not the plan) and is intentionally
+  // NOT listed here.
   const diagnostics = {
-    appliedPlanFields: ["selectedPracticeFormat", "groundingMode", "targetDurationSec"],
+    appliedPlanFields: [
+      "requestedPracticeFormat",
+      "selectedPracticeFormat",
+      "selectionReason",
+      "confidence",
+      "interpretedGoal",
+      "groundingMode",
+      "observedMaterial",
+      "generatedSupportingMaterial"
+    ],
     unappliedPlanFields: [],
     warnings: []
   };
@@ -236,9 +292,19 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
       generatorInput = buildProgressiveGeneratorInput(plan, settings, diagnostics);
       break;
-    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
-      generatorInput = buildVocabularyGeneratorInput(plan, settings, diagnostics);
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL: {
+      const vocabularyResult = buildVocabularyGeneratorInput(plan, settings, diagnostics);
+      if (!vocabularyResult.ok) {
+        return {
+          ok: false,
+          errorCodes: [vocabularyResult.errorCode],
+          userMessage: vocabularyResult.userMessage,
+          diagnostics: vocabularyResult.diagnostics
+        };
+      }
+      generatorInput = vocabularyResult.generatorInput;
       break;
+    }
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       generatorInput = buildTransformationGeneratorInput(plan, validatedRequest, diagnostics);
       break;
@@ -261,6 +327,12 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
       generatedSupportingMaterial: deepClone(plan.generatedSupportingMaterial)
     },
     generatorInput,
+    planningMetadata: {
+      requestedPracticeFormat: plan.requestedPracticeFormat,
+      selectionReason: plan.selectionReason,
+      confidence: plan.confidence,
+      interpretedGoal: plan.interpretedGoal
+    },
     adaptationDiagnostics: diagnostics
   };
 

@@ -95,40 +95,65 @@ function isValidBase64Payload(payload) {
   return /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
 }
 
-function normalizeImageEntry(entry) {
+// Structural classifier for a normalized image object. Enforces the supported
+// MIME types, the matching data-URL prefix, and a syntactically valid base64
+// payload. It returns a discriminated reason so callers can map it onto their
+// own error codes. Image bytes are NOT decoded and content is NOT inspected.
+function classifyNormalizedImage(entry) {
   if (!isPlainObject(entry)) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED };
+    return { ok: false, reason: "malformed" };
   }
 
-  const unknownKey = findUnknownKey(entry, ALLOWED_IMAGE_KEYS);
-  if (unknownKey) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED };
+  if (findUnknownKey(entry, ALLOWED_IMAGE_KEYS)) {
+    return { ok: false, reason: "malformed" };
   }
 
   const mimeType = typeof entry.mimeType === "string" ? entry.mimeType.trim().toLowerCase() : "";
   const dataUrl = typeof entry.dataUrl === "string" ? entry.dataUrl.trim() : "";
 
   if (!mimeType || !dataUrl) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED };
+    return { ok: false, reason: "malformed" };
   }
 
   if (!SUPPORTED_IMAGE_MIME_TYPE_SET.has(mimeType)) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED };
+    return { ok: false, reason: "mime" };
   }
 
   // The data URL prefix must match the declared MIME type, and there must be a
   // non-empty base64 payload. Image bytes are NOT decoded here.
   const expectedPrefix = `data:${mimeType};base64,`;
   if (dataUrl.slice(0, expectedPrefix.length).toLowerCase() !== expectedPrefix) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID };
+    return { ok: false, reason: "dataUrl" };
   }
 
   const payload = dataUrl.slice(expectedPrefix.length);
   if (!isValidBase64Payload(payload)) {
-    return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID };
+    return { ok: false, reason: "dataUrl" };
   }
 
   return { ok: true, image: { mimeType, dataUrl } };
+}
+
+const IMAGE_REASON_TO_ERROR_CODE = Object.freeze({
+  malformed: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MALFORMED,
+  mime: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED,
+  dataUrl: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID
+});
+
+function normalizeImageEntry(entry) {
+  const result = classifyNormalizedImage(entry);
+  if (result.ok) {
+    return { ok: true, image: result.image };
+  }
+  return { ok: false, errorCode: IMAGE_REASON_TO_ERROR_CODE[result.reason] };
+}
+
+// Shared boolean structural validator for a normalized image object. Downstream
+// contracts (for example the planned-generation-input contract) reuse this so
+// they enforce identical MIME/data-URL/base64 rules instead of copying a weaker
+// second implementation.
+function isStructurallyValidNormalizedImage(entry) {
+  return classifyNormalizedImage(entry).ok === true;
 }
 
 function normalizePracticeFormat(value) {
@@ -315,5 +340,6 @@ module.exports = {
   ALLOWED_TARGET_DURATIONS_SEC,
   EPISODE_INPUT_ERROR_CODES,
   DEFAULT_TARGET_DURATION_SEC,
+  isStructurallyValidNormalizedImage,
   normalizeEpisodeInputRequest
 };

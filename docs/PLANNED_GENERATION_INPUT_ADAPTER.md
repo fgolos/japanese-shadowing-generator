@@ -24,6 +24,11 @@ validated data structure that a future Phase 2B would feed to the generators.
 - **The mapping is chosen only from `episodePlan.selectedPracticeFormat`.** The
   adapter never changes the selected format and never re-derives a format from
   request text.
+- **The plan is bound to its request.** The plan's `requestedPracticeFormat`
+  must exactly equal the request's normalized `practiceFormat`. An `auto` plan
+  paired with an explicit request, an explicit plan paired with an `auto`
+  request, and two different explicit formats are all rejected with
+  `ADAPTER_PLAN_REQUEST_MISMATCH`.
 - **No mutation.** The adapter never mutates either argument. It re-validates the
   request through the normalizer (yielding a fresh copy) and deep-copies all plan
   material it carries forward.
@@ -69,23 +74,79 @@ This table is the single source of truth, exported as
 - if any terms remain → `contentSource = "manual_vocabulary_list"`,
   `vocabularyTerms` = newline-joined terms
 - otherwise → `contentSource = "free_topic"`, `vocabularyTerms = ""`
-- `generationBrief.generationConstraints` is reported as **unapplied** because the
-  existing vocabulary generator has no compatible free-form instruction input.
+- `generationBrief.vocabularySelectionObjective` and
+  `generationBrief.generationConstraints` are reported as **unapplied** because
+  the existing vocabulary generator has no compatible free-form field for them.
 
 `contentSource` here is an **internal-only compatibility discriminator** that
 exists solely to drive the existing vocabulary generator's manual-list vs
 free-topic behavior. It is **not** a universal-request content source.
 
+#### Vocabulary term capacity
+
+The adapter enforces the finalized vocabulary generator's per-duration term
+capacity. After trimming and exact-deduplicating the term pool, a manual term
+count that exceeds capacity fails adaptation with
+`ADAPTER_VOCABULARY_CAPACITY_EXCEEDED` and deterministic diagnostics
+(`{ suppliedCount, capacity, targetDurationSec }`). Terms are never truncated or
+silently discarded. The capacity mapping lives in one named compatibility
+constant, `VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC`:
+
+| `targetDurationSec` | term capacity |
+| ------------------- | ------------- |
+| `180`               | `4`           |
+| `300`               | `7`           |
+| `420`               | `10`          |
+
+This mirrors `vocabularyDrillGenerator.resolveItemProfile` /
+`vocabularyDrillPromptBuilder`. **Phase 2B must keep this compatibility constant
+aligned with the existing generator profile.**
+
 ### Transformation drill
 - `topic` ← `episodePlan.interpretedGoal`
 - `images` ← `normalizedRequest.input.images`, preserved as an **array** and
-  deep-copied. The adapter never selects a single image.
+  deep-copied. The adapter never selects a single image. The planned-input
+  contract validates every image with the **shared** strict normalized-image
+  validator exported from `episodeInputContract.js`
+  (`isStructurallyValidNormalizedImage`), so the same supported MIME types,
+  matching data-URL prefix, and valid base64 syntax apply here as for universal
+  requests.
 - `optionalInstruction` ← composed from `learningTarget`,
   `transformationDimension`, `sourceMaterialSummary`, and each
   `generationConstraint`
 - `requiresAnalysis` ← `true`. The adapter does **not** call
   `textbookExerciseAnalyzer` and never fabricates analysis or items; downstream
   analysis remains a separate, later step.
+
+## Planning metadata
+
+The planned input carries a strict `planningMetadata` object populated directly
+from the validated plan:
+
+```
+{
+  requestedPracticeFormat,
+  selectionReason,
+  confidence,
+  interpretedGoal
+}
+```
+
+This preserves planner provenance that has no generator-input home, so it is
+never silently lost.
+
+## Cross-field contract invariants
+
+`validatePlannedGenerationInput` enforces, in addition to per-field shape:
+
+- `settings.targetDurationSec === targetDurationSec`
+  (`PLANNED_INPUT_DURATION_MISMATCH`).
+- For `progressive_sentence_drill` and `vocabulary_drill`,
+  `generatorInput.learnerLevel === settings.learnerLevel`
+  (`PLANNED_INPUT_LEARNER_LEVEL_MISMATCH`).
+- When `grounding.mode === "source_bound"`, every
+  `generatedSupportingMaterial` array must be empty
+  (`PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY`).
 
 ## Grounding provenance
 
@@ -114,8 +175,25 @@ Adapter error codes:
 
 - `ADAPTER_REQUEST_INVALID` — the normalized request fails re-validation.
 - `ADAPTER_PLAN_INVALID` — the episode plan fails `validateEpisodePlan`.
+- `ADAPTER_PLAN_REQUEST_MISMATCH` — the plan's `requestedPracticeFormat` does not
+  match the request's `practiceFormat`.
 - `ADAPTER_UNSUPPORTED_MAPPING` — no canonical mapping exists for the format.
+- `ADAPTER_VOCABULARY_CAPACITY_EXCEEDED` — the manual vocabulary term count
+  exceeds the duration capacity (with `{ suppliedCount, capacity,
+  targetDurationSec }` diagnostics).
 - `ADAPTER_UNADAPTABLE_FIELD` — the produced object fails the contract.
+
+## Field accounting
+
+The `targetDurationSec` carried at the top level comes from the **request**, not
+the plan, and is therefore intentionally **not** listed as an applied plan
+field. Every episode-plan field and every format-specific brief field is either
+preserved in the planned input, folded into `generatorInput`, or listed in
+`adaptationDiagnostics.unappliedPlanFields`. Nothing silently disappears.
+
+Plan-level fields (always applied): `requestedPracticeFormat`,
+`selectedPracticeFormat`, `selectionReason`, `confidence`, `interpretedGoal`,
+`groundingMode`, `observedMaterial`, `generatedSupportingMaterial`.
 
 ## Known unrepresented planner fields
 
@@ -124,6 +202,8 @@ either reported as unapplied or folded into existing text fields:
 
 - **Vocabulary `generationConstraints`** — reported in `unappliedPlanFields`
   (vocabulary generator has no instruction input).
+- **Vocabulary `vocabularySelectionObjective`** — reported in
+  `unappliedPlanFields` (no compatible finalized-generator field).
 - **Dialogue / progressive / transformation `generationConstraints`** — folded
   into existing free-form text fields (`learnerBoundaryText`,
   `topicPreferences`, `optionalInstruction`).

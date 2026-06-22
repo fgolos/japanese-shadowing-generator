@@ -19,6 +19,7 @@
 
 const {
   PRACTICE_FORMAT_IDS,
+  AUTO_PRACTICE_FORMAT,
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
@@ -28,6 +29,7 @@ const {
   LEARNER_LEVELS,
   validateAndNormalizeGenerationSettings
 } = require("./generationSettings");
+const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 
 const PLANNED_GENERATION_INPUT_SCHEMA_VERSION = "planned_generation_input_v1";
 
@@ -64,6 +66,7 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   "settings",
   "grounding",
   "generatorInput",
+  "planningMetadata",
   "adaptationDiagnostics"
 ]);
 const ALLOWED_GROUNDING_KEYS = new Set([
@@ -71,13 +74,17 @@ const ALLOWED_GROUNDING_KEYS = new Set([
   "observedMaterial",
   "generatedSupportingMaterial"
 ]);
+const ALLOWED_PLANNING_METADATA_KEYS = new Set([
+  "requestedPracticeFormat",
+  "selectionReason",
+  "confidence",
+  "interpretedGoal"
+]);
 const ALLOWED_DIAGNOSTICS_KEYS = new Set([
   "appliedPlanFields",
   "unappliedPlanFields",
   "warnings"
 ]);
-const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
-
 // Allowed generatorInput keys per format (includes the `kind` discriminator).
 const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
   [PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]: new Set([
@@ -119,10 +126,14 @@ const PLANNED_GENERATION_INPUT_ERROR_CODES = Object.freeze({
   PLANNED_INPUT_CANONICAL_TYPE_INVALID: "PLANNED_INPUT_CANONICAL_TYPE_INVALID",
   PLANNED_INPUT_TARGET_DURATION_INVALID: "PLANNED_INPUT_TARGET_DURATION_INVALID",
   PLANNED_INPUT_SETTINGS_INVALID: "PLANNED_INPUT_SETTINGS_INVALID",
+  PLANNED_INPUT_DURATION_MISMATCH: "PLANNED_INPUT_DURATION_MISMATCH",
   PLANNED_INPUT_GROUNDING_INVALID: "PLANNED_INPUT_GROUNDING_INVALID",
+  PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY: "PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY",
   PLANNED_INPUT_GENERATOR_INPUT_INVALID: "PLANNED_INPUT_GENERATOR_INPUT_INVALID",
   PLANNED_INPUT_GENERATOR_INPUT_KIND_MISMATCH: "PLANNED_INPUT_GENERATOR_INPUT_KIND_MISMATCH",
   PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID: "PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID",
+  PLANNED_INPUT_LEARNER_LEVEL_MISMATCH: "PLANNED_INPUT_LEARNER_LEVEL_MISMATCH",
+  PLANNED_INPUT_PLANNING_METADATA_INVALID: "PLANNED_INPUT_PLANNING_METADATA_INVALID",
   PLANNED_INPUT_DIAGNOSTICS_INVALID: "PLANNED_INPUT_DIAGNOSTICS_INVALID"
 });
 
@@ -152,16 +163,6 @@ function isStrictMaterialContainer(container) {
     }
   }
   return MATERIAL_KEYS.every((key) => Array.isArray(container[key]));
-}
-
-function isValidNormalizedImage(entry) {
-  if (!isPlainObject(entry)) {
-    return false;
-  }
-  if (!hasOnlyAllowedKeys(entry, ALLOWED_IMAGE_KEYS)) {
-    return false;
-  }
-  return isNonEmptyString(entry.mimeType) && isNonEmptyString(entry.dataUrl);
 }
 
 function fail(errorCode, userMessage) {
@@ -254,7 +255,9 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (!isNonEmptyString(generatorInput.topic)) {
         return fieldInvalid;
       }
-      if (!Array.isArray(generatorInput.images) || !generatorInput.images.every(isValidNormalizedImage)) {
+      // Reuse the universal request's strict normalized-image validator so the
+      // same MIME, data-URL-prefix, and base64 rules apply here.
+      if (!Array.isArray(generatorInput.images) || !generatorInput.images.every(isStructurallyValidNormalizedImage)) {
         return fieldInvalid;
       }
       if (!isNonEmptyString(generatorInput.optionalInstruction)) {
@@ -360,6 +363,15 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     );
   }
 
+  // Cross-field invariant: the embedded settings duration must agree with the
+  // top-level targetDurationSec.
+  if (input.settings.targetDurationSec !== input.targetDurationSec) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_DURATION_MISMATCH,
+      "Planned generation input settings.targetDurationSec must equal targetDurationSec."
+    );
+  }
+
   // grounding: strict { mode, observedMaterial, generatedSupportingMaterial }.
   const grounding = input.grounding;
   if (!isPlainObject(grounding) || !hasOnlyAllowedKeys(grounding, ALLOWED_GROUNDING_KEYS)) {
@@ -387,6 +399,21 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     );
   }
 
+  // Cross-field invariant: source_bound grounding may not carry any generated
+  // supporting material; every generatedSupportingMaterial array must be empty.
+  if (grounding.mode === GROUNDING_MODES.SOURCE_BOUND) {
+    const hasGeneratedContent = MATERIAL_KEYS.some(
+      (key) => Array.isArray(grounding.generatedSupportingMaterial[key])
+        && grounding.generatedSupportingMaterial[key].length > 0
+    );
+    if (hasGeneratedContent) {
+      return fail(
+        PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY,
+        "Planned generation input with source_bound grounding must not include generated supporting material."
+      );
+    }
+  }
+
   // generatorInput: discriminated by kind === selectedPracticeFormat.
   const generatorInputResult = validateGeneratorInput(input.generatorInput, selectedPracticeFormat);
   if (!generatorInputResult.ok) {
@@ -394,6 +421,62 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
       ? "Planned generation input generatorInput.kind must equal selectedPracticeFormat."
       : "Planned generation input generatorInput is missing or has invalid fields.";
     return fail(generatorInputResult.errorCode, userMessage);
+  }
+
+  // Cross-field invariant: the learner-level-bearing formats must keep
+  // generatorInput.learnerLevel aligned with settings.learnerLevel.
+  if (
+    (selectedPracticeFormat === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
+      || selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL)
+    && input.generatorInput.learnerLevel !== input.settings.learnerLevel
+  ) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_LEARNER_LEVEL_MISMATCH,
+      "Planned generation input generatorInput.learnerLevel must equal settings.learnerLevel."
+    );
+  }
+
+  // planningMetadata: strict { requestedPracticeFormat, selectionReason,
+  // confidence, interpretedGoal } carried directly from the validated plan.
+  const planningMetadata = input.planningMetadata;
+  if (!isPlainObject(planningMetadata) || !hasOnlyAllowedKeys(planningMetadata, ALLOWED_PLANNING_METADATA_KEYS)) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata has an invalid shape."
+    );
+  }
+  const requestedPracticeFormat = planningMetadata.requestedPracticeFormat;
+  if (
+    requestedPracticeFormat !== AUTO_PRACTICE_FORMAT
+    && !isKnownPracticeFormat(requestedPracticeFormat)
+  ) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata.requestedPracticeFormat is invalid."
+    );
+  }
+  if (!isNonEmptyString(planningMetadata.selectionReason)) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata.selectionReason must be a non-empty string."
+    );
+  }
+  if (
+    typeof planningMetadata.confidence !== "number"
+    || !Number.isFinite(planningMetadata.confidence)
+    || planningMetadata.confidence < 0
+    || planningMetadata.confidence > 1
+  ) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata.confidence must be a number between 0 and 1."
+    );
+  }
+  if (!isNonEmptyString(planningMetadata.interpretedGoal)) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata.interpretedGoal must be a non-empty string."
+    );
   }
 
   // adaptationDiagnostics: strict arrays.
