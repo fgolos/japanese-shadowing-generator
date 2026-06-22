@@ -27,6 +27,7 @@
 //   legacy.contentSource                 -> dropped (planner now infers intent)
 
 const { AUTO_PRACTICE_FORMAT } = require("./episodePracticeFormatRegistry");
+const { TARGET_DURATION_BANDS } = require("./generationSettings");
 
 function normalizeText(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -70,8 +71,15 @@ function adaptLegacyRequestToUniversal(legacyRequest) {
   const targetDurationCandidate = Number(
     typeof source.targetDurationSec !== "undefined" ? source.targetDurationSec : settings.targetDurationSec
   );
-  if (Number.isFinite(targetDurationCandidate) && targetDurationCandidate > 0) {
-    universal.targetDurationSec = Math.round(targetDurationCandidate);
+  // Forward only durations supported by the existing generation settings bands
+  // (180, 300, 420). Unsupported values are dropped so the universal contract
+  // applies its default rather than failing validation. This keeps the adapter a
+  // thin, content-blind structural mapping.
+  if (
+    Number.isFinite(targetDurationCandidate)
+    && Object.prototype.hasOwnProperty.call(TARGET_DURATION_BANDS, targetDurationCandidate)
+  ) {
+    universal.targetDurationSec = targetDurationCandidate;
   }
 
   return universal;

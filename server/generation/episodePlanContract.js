@@ -29,6 +29,21 @@ const GROUNDING_MODES = Object.freeze({
 
 const GROUNDING_MODE_SET = new Set(Object.values(GROUNDING_MODES));
 
+// The complete set of allowed top-level keys in an episode_plan_v1 object. The
+// plan schema is strict: any other top-level property is rejected.
+const ALLOWED_PLAN_KEYS = new Set([
+  "schemaVersion",
+  "requestedPracticeFormat",
+  "selectedPracticeFormat",
+  "selectionReason",
+  "confidence",
+  "interpretedGoal",
+  "groundingMode",
+  "observedMaterial",
+  "generatedSupportingMaterial",
+  "generationBrief"
+]);
+
 // Material provenance keys. The plan explicitly distinguishes supplied material
 // (observedMaterial) from generated supporting material
 // (generatedSupportingMaterial). Both use the same array fields.
@@ -85,6 +100,8 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
 
 const EPISODE_PLAN_ERROR_CODES = Object.freeze({
   EPISODE_PLAN_NOT_OBJECT: "EPISODE_PLAN_NOT_OBJECT",
+  EPISODE_PLAN_UNKNOWN_FIELD: "EPISODE_PLAN_UNKNOWN_FIELD",
+  EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN: "EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN",
   EPISODE_PLAN_SCHEMA_VERSION_INVALID: "EPISODE_PLAN_SCHEMA_VERSION_INVALID",
   EPISODE_PLAN_REQUESTED_FORMAT_INVALID: "EPISODE_PLAN_REQUESTED_FORMAT_INVALID",
   EPISODE_PLAN_SELECTED_FORMAT_UNKNOWN: "EPISODE_PLAN_SELECTED_FORMAT_UNKNOWN",
@@ -96,6 +113,7 @@ const EPISODE_PLAN_ERROR_CODES = Object.freeze({
   EPISODE_PLAN_GROUNDING_MODE_INVALID: "EPISODE_PLAN_GROUNDING_MODE_INVALID",
   EPISODE_PLAN_OBSERVED_MATERIAL_INVALID: "EPISODE_PLAN_OBSERVED_MATERIAL_INVALID",
   EPISODE_PLAN_GENERATED_MATERIAL_INVALID: "EPISODE_PLAN_GENERATED_MATERIAL_INVALID",
+  EPISODE_PLAN_SOURCE_BOUND_GENERATED_NOT_EMPTY: "EPISODE_PLAN_SOURCE_BOUND_GENERATED_NOT_EMPTY",
   EPISODE_PLAN_GENERATION_BRIEF_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_INVALID",
   EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH: "EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH",
   EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID"
@@ -116,6 +134,13 @@ function isArrayOfNonEmptyStrings(value) {
 function validateMaterialContainer(container) {
   if (!isPlainObject(container)) {
     return false;
+  }
+  // Strict: only the documented material keys are allowed, and each must be an
+  // array. Any extra property makes the container invalid.
+  for (const key of Object.keys(container)) {
+    if (!MATERIAL_KEYS.includes(key)) {
+      return false;
+    }
   }
   return MATERIAL_KEYS.every((key) => Array.isArray(container[key]));
 }
@@ -186,6 +211,27 @@ function validateEpisodePlan(plan) {
       errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SCHEMA_VERSION_INVALID],
       userMessage: "Episode plan schemaVersion is invalid."
     };
+  }
+
+  // The discontinued requestedFormatUnavailable escape hatch is explicitly
+  // forbidden. An explicitly requested format can never successfully fall back.
+  if (Object.prototype.hasOwnProperty.call(plan, "requestedFormatUnavailable")) {
+    return {
+      ok: false,
+      errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN],
+      userMessage: "Episode plan must not include requestedFormatUnavailable."
+    };
+  }
+
+  // Strict schema: reject any unknown top-level property.
+  for (const key of Object.keys(plan)) {
+    if (!ALLOWED_PLAN_KEYS.has(key)) {
+      return {
+        ok: false,
+        errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_UNKNOWN_FIELD],
+        userMessage: `Episode plan has an unsupported field: ${key}.`
+      };
+    }
   }
 
   const requestedPracticeFormat = plan.requestedPracticeFormat;
@@ -279,6 +325,23 @@ function validateEpisodePlan(plan) {
       errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID],
       userMessage: "Episode plan generatedSupportingMaterial must be an object with array fields."
     };
+  }
+
+  // Grounding semantics: source_bound output must stay strictly within supplied
+  // material, so every generatedSupportingMaterial array must be empty. The
+  // source_plus_generated and topic_inspired modes remain structurally
+  // permissive here.
+  if (plan.groundingMode === GROUNDING_MODES.SOURCE_BOUND) {
+    const hasGeneratedContent = MATERIAL_KEYS.some(
+      (key) => Array.isArray(generatedSupportingMaterial[key]) && generatedSupportingMaterial[key].length > 0
+    );
+    if (hasGeneratedContent) {
+      return {
+        ok: false,
+        errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SOURCE_BOUND_GENERATED_NOT_EMPTY],
+        userMessage: "Episode plan with source_bound grounding must not include generated supporting material."
+      };
+    }
   }
 
   const briefResult = validateGenerationBrief(plan.generationBrief, selectedPracticeFormat);

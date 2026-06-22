@@ -48,3 +48,39 @@ test("adapted legacy request passes universal validation", () => {
   assert.equal(result.normalizedRequest.practiceFormat, "progressive_sentence_drill");
   assert.equal(result.normalizedRequest.targetDurationSec, 180);
 });
+
+test("legacy supported durations are forwarded", () => {
+  for (const duration of [180, 300, 420]) {
+    const universal = adaptLegacyRequestToUniversal({
+      topic: "x",
+      settings: { targetDurationSec: duration }
+    });
+    assert.equal(universal.targetDurationSec, duration);
+  }
+});
+
+test("legacy unsupported duration is dropped and falls back to default", () => {
+  for (const duration of [250, 600, -10, 0, 181]) {
+    const universal = adaptLegacyRequestToUniversal({
+      topic: "x",
+      settings: { targetDurationSec: duration }
+    });
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(universal, "targetDurationSec"),
+      false,
+      `duration ${duration} should be dropped`
+    );
+    const result = normalizeEpisodeInputRequest(universal);
+    assert.equal(result.ok, true);
+    assert.equal(result.normalizedRequest.targetDurationSec, 300);
+  }
+});
+
+test("legacy top-level targetDurationSec takes precedence over settings", () => {
+  const universal = adaptLegacyRequestToUniversal({
+    topic: "x",
+    targetDurationSec: 420,
+    settings: { targetDurationSec: 180 }
+  });
+  assert.equal(universal.targetDurationSec, 420);
+});

@@ -50,10 +50,12 @@ const EPISODE_INPUT_ERROR_CODES = Object.freeze({
   EPISODE_INPUT_NOT_OBJECT: "EPISODE_INPUT_NOT_OBJECT",
   EPISODE_INPUT_UNKNOWN_FIELD: "EPISODE_INPUT_UNKNOWN_FIELD",
   EPISODE_INPUT_EMPTY: "EPISODE_INPUT_EMPTY",
+  EPISODE_INPUT_TEXT_INVALID: "EPISODE_INPUT_TEXT_INVALID",
   EPISODE_INPUT_IMAGES_NOT_ARRAY: "EPISODE_INPUT_IMAGES_NOT_ARRAY",
   EPISODE_INPUT_IMAGE_MALFORMED: "EPISODE_INPUT_IMAGE_MALFORMED",
   EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED: "EPISODE_INPUT_IMAGE_MIME_UNSUPPORTED",
   EPISODE_INPUT_IMAGE_DATA_URL_INVALID: "EPISODE_INPUT_IMAGE_DATA_URL_INVALID",
+  EPISODE_INPUT_PRACTICE_FORMAT_INVALID: "EPISODE_INPUT_PRACTICE_FORMAT_INVALID",
   EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN: "EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN",
   EPISODE_INPUT_PRACTICE_FORMAT_DISABLED: "EPISODE_INPUT_PRACTICE_FORMAT_DISABLED",
   EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID"
@@ -78,6 +80,19 @@ function findUnknownKey(object, allowedKeys) {
     }
   }
   return null;
+}
+
+// Validate that a string is a syntactically valid, non-empty base64 payload.
+// This checks character set and padding/length only; it never decodes the bytes
+// and never inspects the underlying image content.
+function isValidBase64Payload(payload) {
+  if (typeof payload !== "string" || payload.length === 0) {
+    return false;
+  }
+  if (payload.length % 4 !== 0) {
+    return false;
+  }
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
 }
 
 function normalizeImageEntry(entry) {
@@ -109,7 +124,7 @@ function normalizeImageEntry(entry) {
   }
 
   const payload = dataUrl.slice(expectedPrefix.length);
-  if (!payload) {
+  if (!isValidBase64Payload(payload)) {
     return { ok: false, errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID };
   }
 
@@ -117,7 +132,21 @@ function normalizeImageEntry(entry) {
 }
 
 function normalizePracticeFormat(value) {
-  const requested = typeof value === "string" && value.trim() ? value.trim() : AUTO_PRACTICE_FORMAT;
+  if (typeof value === "undefined" || value === null) {
+    return { ok: true, practiceFormat: AUTO_PRACTICE_FORMAT };
+  }
+
+  // A present practiceFormat must be a string. Malformed typed values are
+  // rejected rather than silently coerced into the default.
+  if (typeof value !== "string") {
+    return {
+      ok: false,
+      errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID,
+      userMessage: "practiceFormat must be a string when provided."
+    };
+  }
+
+  const requested = value.trim() ? value.trim() : AUTO_PRACTICE_FORMAT;
 
   if (requested === AUTO_PRACTICE_FORMAT) {
     return { ok: true, practiceFormat: AUTO_PRACTICE_FORMAT };
@@ -195,6 +224,15 @@ function normalizeEpisodeInputRequest(request) {
       );
     }
     input = request.input;
+  }
+
+  // A present input.text must be a string. Malformed typed values are rejected
+  // rather than silently coerced into an empty string.
+  if (typeof input.text !== "undefined" && typeof input.text !== "string") {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TEXT_INVALID,
+      "input.text must be a string when provided."
+    );
   }
 
   const text = typeof input.text === "string" ? input.text.trim() : "";

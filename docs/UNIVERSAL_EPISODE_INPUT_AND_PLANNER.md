@@ -40,15 +40,32 @@ There is no `contentSource` field. The canonical request is:
 
 Rules (enforced by `server/generation/episodeInputContract.js`):
 
-- `input.text` is optional.
+- The request schema is **strict**. Unknown top-level fields, unknown `input`
+  fields, and unknown image fields are rejected
+  (`EPISODE_INPUT_UNKNOWN_FIELD`). Legacy/source-category fields such as
+  `contentSource`, `topic`, `grammarTarget`, `vocabularyTerms`,
+  `generationFormat`, `image`, and `optionalInstruction` are not part of the
+  canonical request and are rejected; they are only accepted through
+  `legacyEpisodeRequestAdapter.js`.
+- `input.text` is optional, but when present it must be a string. Malformed
+  typed values (numbers, objects, `null`) are rejected
+  (`EPISODE_INPUT_TEXT_INVALID`) rather than silently coerced to `""`.
 - `input.images` is always normalized to an array; missing/null becomes `[]`.
 - Zero images is valid.
 - Supported image MIME types are currently `image/png`, `image/jpeg`,
   `image/webp`.
+- Each image `dataUrl` prefix must match its declared `mimeType`
+  (`data:<mimeType>;base64,`) and must carry a syntactically valid, non-empty
+  base64 payload (valid character set and `% 4` padding). Image bytes are
+  **not** decoded.
 - At least one non-empty text value **or** one usable image is required.
-- `practiceFormat` defaults to `auto`. An explicit value must be a known,
+- `practiceFormat` defaults to `auto` when absent. When present it must be a
+  string (`EPISODE_INPUT_PRACTICE_FORMAT_INVALID` otherwise) naming a known,
   currently enabled format.
-- `targetDurationSec` is optional; when present it must be a positive number.
+- `targetDurationSec` is optional; when present it must be exactly one of
+  `180`, `300`, or `420` (the existing generation-settings duration bands).
+  Any other value is rejected (`EPISODE_INPUT_TARGET_DURATION_INVALID`). When
+  absent it defaults to `300`.
 - Validation is **structural only**. The contract never inspects text using
   keywords, prefixes, regexes, script detection, line counts, or hard-coded
   vocabulary.
@@ -64,7 +81,8 @@ registry and produces an `episode_plan_v1` object that:
 - reports a confidence score;
 - declares how the output should relate to the supplied material
   (`groundingMode`);
-- summarizes any observed material (`observedMaterial`);
+- distinguishes material that was actually supplied (`observedMaterial`) from
+  any supporting material the planner generated (`generatedSupportingMaterial`);
 - produces a format-specific `generationBrief` for the downstream generator.
 
 ## What the planner must NOT do
@@ -116,7 +134,14 @@ enabled-state mechanism observable and testable.
     "examples": [],
     "instructions": []
   },
+  "generatedSupportingMaterial": {
+    "grammarPoints": [],
+    "vocabulary": [],
+    "examples": [],
+    "instructions": []
+  },
   "generationBrief": {
+    "kind": "progressive_sentence_drill",
     "...": "format-specific structured data"
   }
 }
@@ -124,49 +149,77 @@ enabled-state mechanism observable and testable.
 
 Structural validation (`server/generation/episodePlanContract.js`):
 
+- The plan schema is **strict**: only the documented top-level keys are
+  allowed. Any unknown property is rejected (`EPISODE_PLAN_UNKNOWN_FIELD`).
+- `requestedFormatUnavailable` is explicitly forbidden and rejected
+  (`EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN`); there is no
+  successful fallback escape hatch.
 - `schemaVersion` must equal `episode_plan_v1`.
 - `requestedPracticeFormat` must be `auto` or a known format.
 - `selectedPracticeFormat` must be a known **and enabled** format.
+- An explicitly requested (non-`auto`) format must remain selected; any
+  mismatch is rejected (`EPISODE_PLAN_FORMAT_MISMATCH`).
 - `selectionReason` and `interpretedGoal` must be non-empty.
 - `confidence` must be a number in `[0, 1]`.
 - `groundingMode` must be a valid grounding mode.
-- `observedMaterial` must contain the arrays `grammarPoints`, `vocabulary`,
-  `examples`, `instructions`.
-- `generationBrief` must be an object.
+- `observedMaterial` and `generatedSupportingMaterial` must each be objects
+  containing exactly the arrays `grammarPoints`, `vocabulary`, `examples`, and
+  `instructions`. Extra keys are rejected.
+- `generationBrief` must be a discriminated, format-specific object whose
+  `kind` equals `selectedPracticeFormat` (see below).
 
 ### Grounding modes
 
 - `source_bound` — output must stay strictly within supplied material.
+  Because nothing new may be introduced, every `generatedSupportingMaterial`
+  array must be empty; a non-empty array is rejected
+  (`EPISODE_PLAN_SOURCE_BOUND_GENERATED_NOT_EMPTY`).
 - `source_plus_generated` — output grounds in supplied material but may add
-  supporting generated content.
+  supporting generated content. Structurally permissive.
 - `topic_inspired` — supplied material is used as inspiration for a broader
-  episode.
+  episode. Structurally permissive.
+
+### Material provenance
+
+The plan separates two material containers so downstream stages know what was
+actually provided versus what the planner added:
+
+- `observedMaterial` — material the planner observed in the supplied input.
+- `generatedSupportingMaterial` — additional supporting material the planner
+  generated. Under `source_bound` grounding this must be empty.
+
+Both use the same array fields: `grammarPoints`, `vocabulary`, `examples`,
+`instructions`.
 
 ## Format-specific generation briefs
 
-Lightweight documented contracts (field identifiers listed in
-`GENERATION_BRIEF_FIELD_CONTRACTS`). They are not yet adapted into existing
-generator inputs.
+The `generationBrief` is a **discriminated union**: every brief carries a `kind`
+discriminator equal to `selectedPracticeFormat`, and its required fields depend
+on that `kind` (enforced by `GENERATION_BRIEF_CONTRACTS` in
+`episodePlanContract.js`). Required string fields must be non-empty strings,
+required array fields must be present arrays, and `generationConstraints` must
+be an array of non-empty strings. Unknown brief fields are rejected. They are
+not yet adapted into existing generator inputs.
 
-1. `transformation_drill_brief_v1`
+1. `transformation_drill` (`kind: "transformation_drill"`)
    - `learningTarget`
    - `transformationDimension`
    - `sourceMaterialSummary`
    - `generationConstraints`
 
-2. `progressive_sentence_drill_brief_v1`
+2. `progressive_sentence_drill` (`kind: "progressive_sentence_drill"`)
    - `targetStructureOrGoal`
    - `progressionObjective`
    - `sourceMaterialSummary`
    - `generationConstraints`
 
-3. `dialogue_practice_brief_v1`
+3. `dialogue_practice` (`kind: "dialogue_practice"`)
    - `scenario`
    - `communicativeObjective`
    - `targetLanguageOrMaterial`
    - `generationConstraints`
 
-4. `vocabulary_drill_brief_v1`
+4. `vocabulary_drill` (`kind: "vocabulary_drill"`)
    - `vocabularySelectionObjective`
    - `suppliedTerms`
    - `topicOrSourceScope`
@@ -175,9 +228,12 @@ generator inputs.
 ## Explicit-format behaviour
 
 When a request names an explicit enabled format, the plan must keep that format
-selected. The only allowed exception is when the planner explicitly reports it
-could not honor the request by setting `requestedFormatUnavailable: true`.
-Otherwise a mismatch is rejected (`EPISODE_PLAN_FORMAT_MISMATCH`).
+selected. There is **no** successful fallback: an explicit format that the
+planner cannot honor must be surfaced as a planner failure (after bounded
+retries), never as a plan that quietly selects a different format. Any mismatch
+is rejected (`EPISODE_PLAN_FORMAT_MISMATCH`), and the former
+`requestedFormatUnavailable` escape hatch has been removed and is now rejected
+(`EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN`).
 
 ## Auto behaviour
 
@@ -206,7 +262,9 @@ universal request:
 - `legacy.grammarTarget` / `legacy.topic` -> `universal.input.text`
 - `legacy.image` (single) -> `universal.input.images[]` (0 or 1)
 - `legacy.practiceFormat` -> `universal.practiceFormat` (or `auto`)
-- `legacy.settings.targetDurationSec` -> `universal.targetDurationSec`
+- `legacy.settings.targetDurationSec` -> `universal.targetDurationSec` (only
+  when it is a supported band value of `180`, `300`, or `420`; unsupported
+  values are dropped so the universal default applies)
 - `legacy.contentSource` -> dropped (the planner infers intent)
 
 The adapter is a thin structural mapping. It must never become the planner and

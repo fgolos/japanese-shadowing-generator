@@ -269,6 +269,51 @@ test("non-object request is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_NOT_OBJECT]);
 });
 
+test("non-string input.text is rejected rather than coerced", () => {
+  for (const badText of [42, true, { value: "x" }, ["x"], null]) {
+    const result = normalizeEpisodeInputRequest({ input: { text: badText } });
+    assert.equal(result.ok, false, `text ${JSON.stringify(badText)} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TEXT_INVALID]);
+  }
+});
+
+test("non-string practiceFormat is rejected rather than coerced to auto", () => {
+  for (const badFormat of [42, true, { value: "auto" }, ["auto"]]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      practiceFormat: badFormat
+    });
+    assert.equal(result.ok, false, `practiceFormat ${JSON.stringify(badFormat)} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID]);
+  }
+});
+
+test("data URL with invalid base64 characters is rejected", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/png", dataUrl: "data:image/png;base64,@@@@" }] }
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID]);
+});
+
+test("data URL with malformed base64 padding is rejected", () => {
+  // "AAA" is not a multiple of 4; "A===" has too many padding characters.
+  for (const payload of ["AAA", "A===", "AA=A"]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { images: [{ mimeType: "image/png", dataUrl: `data:image/png;base64,${payload}` }] }
+    });
+    assert.equal(result.ok, false, `payload ${payload} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGE_DATA_URL_INVALID]);
+  }
+});
+
+test("data URL with valid padded base64 payload is accepted", () => {
+  const result = normalizeEpisodeInputRequest({
+    input: { images: [{ mimeType: "image/png", dataUrl: "data:image/png;base64,QUJD" }] }
+  });
+  assert.equal(result.ok, true);
+});
+
 test("validator does not mutate caller input", () => {
   const request = {
     input: { text: "study", images: [{ mimeType: "image/png", dataUrl: PNG_DATA_URL }] },

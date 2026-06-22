@@ -246,22 +246,87 @@ test("explicit requested format mismatch is always rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_FORMAT_MISMATCH]);
 });
 
-test("requestedFormatUnavailable no longer produces a successful mismatch plan", () => {
-  const result = validateEpisodePlan(buildValidPlan({
-    requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
-    selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-    requestedFormatUnavailable: true
-  }));
-  assert.equal(result.ok, false);
-  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_FORMAT_MISMATCH]);
-});
-
 test("explicit requested format honored is accepted", () => {
   const result = validateEpisodePlan(buildValidPlan({
     requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
   }));
   assert.equal(result.ok, true);
+});
+
+test("requestedFormatUnavailable is explicitly forbidden", () => {
+  const result = validateEpisodePlan(buildValidPlan({
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+    selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+    requestedFormatUnavailable: true
+  }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN]);
+});
+
+test("requestedFormatUnavailable is forbidden even when set to false", () => {
+  const result = validateEpisodePlan(buildValidPlan({ requestedFormatUnavailable: false }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_REQUESTED_FORMAT_UNAVAILABLE_FORBIDDEN]);
+});
+
+test("unknown top-level plan field is rejected", () => {
+  const result = validateEpisodePlan(buildValidPlan({ unexpectedField: "nope" }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_UNKNOWN_FIELD]);
+});
+
+test("extra key in observedMaterial is rejected", () => {
+  const plan = buildValidPlan();
+  plan.observedMaterial.notAllowed = [];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
+});
+
+test("extra key in generatedSupportingMaterial is rejected", () => {
+  const plan = buildValidPlan();
+  plan.generatedSupportingMaterial.notAllowed = [];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID]);
+});
+
+test("source_bound plan with empty generated material is accepted", () => {
+  const result = validateEpisodePlan(buildValidPlan({
+    groundingMode: GROUNDING_MODES.SOURCE_BOUND,
+    generatedSupportingMaterial: emptyMaterial()
+  }));
+  assert.equal(result.ok, true);
+});
+
+test("source_bound plan with generated content is rejected", () => {
+  const result = validateEpisodePlan(buildValidPlan({
+    groundingMode: GROUNDING_MODES.SOURCE_BOUND,
+    generatedSupportingMaterial: {
+      grammarPoints: [],
+      vocabulary: ["invented term"],
+      examples: [],
+      instructions: []
+    }
+  }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SOURCE_BOUND_GENERATED_NOT_EMPTY]);
+});
+
+test("source_plus_generated and topic_inspired allow generated content", () => {
+  for (const mode of [GROUNDING_MODES.SOURCE_PLUS_GENERATED, GROUNDING_MODES.TOPIC_INSPIRED]) {
+    const result = validateEpisodePlan(buildValidPlan({
+      groundingMode: mode,
+      generatedSupportingMaterial: {
+        grammarPoints: [],
+        vocabulary: ["supporting term"],
+        examples: [],
+        instructions: []
+      }
+    }));
+    assert.equal(result.ok, true, `mode ${mode} should permit generated content`);
+  }
 });
 
 test("validator does not mutate caller input", () => {
