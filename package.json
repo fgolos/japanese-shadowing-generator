@@ -7,9 +7,10 @@
     "dev": "node server/index.js",
     "start": "node server/index.js",
     "check:mojibake": "node scripts/check-mojibake.js",
+    "check:genericity": "node scripts/check-genericity.js",
     "test:m1": "node --test \"prototype/tests/*.test.js\"",
     "test:m2": "node --test \"tests/generation/*.test.js\"",
-    "test": "npm run test:m1 && npm run test:m2"
+    "test": "npm run test:m1 && npm run test:m2 && npm run check:genericity"
   },
   "dependencies": {
     "ajv": "^8.17.1",
