@@ -51,6 +51,10 @@ const SETTINGS_KEYS = [
   "pauseStyle"
 ];
 
+// Stable list of valid learner-level identifiers, derived from the guidance map
+// so it stays in sync. Exported for contract validation in adapter modules.
+const LEARNER_LEVELS = Object.freeze(Object.keys(LEARNER_LEVEL_GUIDANCE));
+
 function normalizeGenerationSettings(rawSettings) {
   const settings = rawSettings && typeof rawSettings === "object" ? rawSettings : {};
 
@@ -166,6 +170,7 @@ function getPauseStyleGuidance(pauseStyle) {
 module.exports = {
   DEFAULT_GENERATION_SETTINGS,
   TARGET_DURATION_BANDS,
+  LEARNER_LEVELS,
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings,
   getTargetDurationBand,

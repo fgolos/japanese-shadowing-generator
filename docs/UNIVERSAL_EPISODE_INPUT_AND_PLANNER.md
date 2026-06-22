@@ -61,11 +61,13 @@ Rules (enforced by `server/generation/episodeInputContract.js`):
 - At least one non-empty text value **or** one usable image is required.
 - `practiceFormat` defaults to `auto` when absent. When present it must be a
   string (`EPISODE_INPUT_PRACTICE_FORMAT_INVALID` otherwise) naming a known,
-  currently enabled format.
-- `targetDurationSec` is optional; when present it must be exactly one of
-  `180`, `300`, or `420` (the existing generation-settings duration bands).
-  Any other value is rejected (`EPISODE_INPUT_TARGET_DURATION_INVALID`). When
-  absent it defaults to `300`.
+  currently enabled format. A present `practiceFormat: null` is rejected rather
+  than treated as `auto`, and a blank/whitespace-only string is rejected.
+- `targetDurationSec` is optional; when present it must be an actual `number`
+  equal to exactly one of `180`, `300`, or `420` (the existing
+  generation-settings duration bands). Numeric strings (for example `"300"`),
+  `null`, and any other value are rejected (`EPISODE_INPUT_TARGET_DURATION_INVALID`)
+  rather than coerced. When absent it defaults to `300`.
 - Validation is **structural only**. The contract never inspects text using
   keywords, prefixes, regexes, script detection, line counts, or hard-coded
   vocabulary.

@@ -132,21 +132,29 @@ function normalizeImageEntry(entry) {
 }
 
 function normalizePracticeFormat(value) {
-  if (typeof value === "undefined" || value === null) {
+  if (typeof value === "undefined") {
     return { ok: true, practiceFormat: AUTO_PRACTICE_FORMAT };
   }
 
-  // A present practiceFormat must be a string. Malformed typed values are
-  // rejected rather than silently coerced into the default.
+  // A present practiceFormat must be a non-empty string. null, blank strings,
+  // and other malformed typed values are rejected rather than silently coerced
+  // into the default.
   if (typeof value !== "string") {
     return {
       ok: false,
       errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID,
-      userMessage: "practiceFormat must be a string when provided."
+      userMessage: "practiceFormat must be a non-empty string when provided."
     };
   }
 
-  const requested = value.trim() ? value.trim() : AUTO_PRACTICE_FORMAT;
+  const requested = value.trim();
+  if (!requested) {
+    return {
+      ok: false,
+      errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID,
+      userMessage: "practiceFormat must be a non-empty string when provided."
+    };
+  }
 
   if (requested === AUTO_PRACTICE_FORMAT) {
     return { ok: true, practiceFormat: AUTO_PRACTICE_FORMAT };
@@ -172,19 +180,20 @@ function normalizePracticeFormat(value) {
 }
 
 function normalizeTargetDurationSec(value) {
-  if (typeof value === "undefined" || value === null) {
+  if (typeof value === "undefined") {
     return { ok: true, targetDurationSec: DEFAULT_TARGET_DURATION_SEC };
   }
 
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || !ALLOWED_TARGET_DURATION_SET.has(numeric)) {
+  // A present targetDurationSec must be an actual number. Numeric strings, null,
+  // and other typed values are rejected rather than coerced.
+  if (typeof value !== "number" || !Number.isFinite(value) || !ALLOWED_TARGET_DURATION_SET.has(value)) {
     return {
       ok: false,
       errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TARGET_DURATION_INVALID
     };
   }
 
-  return { ok: true, targetDurationSec: numeric };
+  return { ok: true, targetDurationSec: value };
 }
 
 // Normalize and structurally validate a universal episode request.

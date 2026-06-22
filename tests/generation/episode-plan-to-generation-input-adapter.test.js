@@ -1,0 +1,259 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  ADAPTER_ERROR_CODES,
+  adaptEpisodePlanToGenerationInput
+} = require("../../server/generation/episodePlanToGenerationInputAdapter");
+const {
+  PLANNED_GENERATION_INPUT_SCHEMA_VERSION,
+  FORMAT_TO_CANONICAL_EPISODE_TYPE,
+  VOCABULARY_CONTENT_SOURCES
+} = require("../../server/generation/plannedGenerationInputContract");
+const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
+const {
+  EPISODE_PLAN_SCHEMA_VERSION,
+  GROUNDING_MODES
+} = require("../../server/generation/episodePlanContract");
+const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
+
+const IMAGE_A = { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" };
+const IMAGE_B = { mimeType: "image/png", dataUrl: "data:image/png;base64,BBBB" };
+
+function emptyMaterial() {
+  return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };
+}
+
+function buildBrief(format, overrides) {
+  let brief;
+  switch (format) {
+    case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
+      brief = {
+        kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+        learningTarget: "te-form mastery",
+        transformationDimension: "tense",
+        sourceMaterialSummary: "supplied sentences",
+        generationConstraints: ["keep it natural", "single clause"]
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
+      brief = {
+        kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+        scenario: "ordering coffee",
+        communicativeObjective: "make a polite request",
+        targetLanguageOrMaterial: "polite request forms",
+        generationConstraints: ["two speakers", "short turns"]
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
+      brief = {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+        vocabularySelectionObjective: "review supplied terms",
+        suppliedTerms: ["term-a", "  term-b  ", "term-a"],
+        topicOrSourceScope: "fruit vocabulary",
+        generationConstraints: ["use each term once"]
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
+    default:
+      brief = {
+        kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+        targetStructureOrGoal: "te-form chaining",
+        progressionObjective: "increase sentence length",
+        sourceMaterialSummary: "supplied grammar point",
+        generationConstraints: ["one structure", "natural pacing"]
+      };
+      break;
+  }
+  return Object.assign(brief, overrides || {});
+}
+
+function buildPlan(format, overrides) {
+  const base = {
+    schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
+    requestedPracticeFormat: "auto",
+    selectedPracticeFormat: format,
+    selectionReason: "Selected because it fits the interpreted goal.",
+    confidence: 0.9,
+    interpretedGoal: "Practise the target structure.",
+    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    observedMaterial: emptyMaterial(),
+    generatedSupportingMaterial: emptyMaterial(),
+    generationBrief: buildBrief(format)
+  };
+  return Object.assign(base, overrides || {});
+}
+
+function buildRequest(overrides) {
+  return Object.assign(
+    {
+      input: { text: "unrelated learner text", images: [] },
+      practiceFormat: "auto",
+      targetDurationSec: 300
+    },
+    overrides || {}
+  );
+}
+
+const FINALIZED_FORMATS = [
+  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
+];
+
+for (const format of FINALIZED_FORMATS) {
+  test(`adapts a valid plan for ${format}`, () => {
+    const request = format === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+      ? buildRequest({ input: { text: "", images: [IMAGE_A] } })
+      : buildRequest();
+    const result = adaptEpisodePlanToGenerationInput(request, buildPlan(format));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const planned = result.plannedGenerationInput;
+    assert.equal(planned.schemaVersion, PLANNED_GENERATION_INPUT_SCHEMA_VERSION);
+    assert.equal(planned.selectedPracticeFormat, format);
+    assert.equal(planned.canonicalEpisodeType, FORMAT_TO_CANONICAL_EPISODE_TYPE[format]);
+    assert.equal(planned.generatorInput.kind, format);
+    assert.equal(planned.targetDurationSec, 300);
+    assert.equal(planned.settings.targetDurationSec, 300);
+  });
+}
+
+test("mapping follows the plan format, not the request text", () => {
+  // The request text mentions vocabulary, but the plan selected dialogue.
+  const request = buildRequest({ input: { text: "vocabulary list: apple banana", images: [] } });
+  const result = adaptEpisodePlanToGenerationInput(request, buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.plannedGenerationInput.selectedPracticeFormat, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+});
+
+test("dialogue folds communicativeObjective and constraints into learnerBoundaryText", () => {
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.topic, "ordering coffee");
+  assert.equal(gi.grammarFocus, "polite request forms");
+  assert.match(gi.learnerBoundaryText, /make a polite request/);
+  assert.match(gi.learnerBoundaryText, /two speakers/);
+  assert.match(gi.learnerBoundaryText, /short turns/);
+  assert.deepEqual(gi.bannedConcepts, []);
+});
+
+test("progressive folds objectives and constraints into topicPreferences", () => {
+  const result = adaptEpisodePlanToGenerationInput(
+    buildRequest(),
+    buildPlan(PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL)
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.topic, "Practise the target structure.");
+  assert.equal(gi.grammarTarget, "te-form chaining");
+  assert.equal(gi.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+  const joined = gi.topicPreferences.join("\n");
+  assert.match(joined, /increase sentence length/);
+  assert.match(joined, /supplied grammar point/);
+  assert.match(joined, /one structure/);
+  assert.match(joined, /natural pacing/);
+});
+
+test("vocabulary trims and exact-deduplicates supplied and generated terms", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generatedSupportingMaterial: Object.assign(emptyMaterial(), {
+      vocabulary: ["term-b", "term-c", "  term-c  "]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
+  assert.equal(gi.vocabularyTerms, "term-a\nterm-b\nterm-c");
+  assert.equal(gi.topic, "fruit vocabulary");
+});
+
+test("vocabulary with an empty term pool falls back to free_topic", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.FREE_TOPIC);
+  assert.equal(gi.vocabularyTerms, "");
+});
+
+test("vocabulary reports constraints as unapplied rather than discarding them", () => {
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(
+    result.plannedGenerationInput.adaptationDiagnostics.unappliedPlanFields.includes(
+      "generationBrief.generationConstraints"
+    )
+  );
+});
+
+test("transformation preserves zero images as an array", () => {
+  const result = adaptEpisodePlanToGenerationInput(
+    buildRequest({ input: { text: "transform me", images: [] } }),
+    buildPlan(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL)
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.plannedGenerationInput.generatorInput.images, []);
+});
+
+test("transformation preserves a single image as an array", () => {
+  const result = adaptEpisodePlanToGenerationInput(
+    buildRequest({ input: { text: "", images: [IMAGE_A] } }),
+    buildPlan(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL)
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.plannedGenerationInput.generatorInput.images, [IMAGE_A]);
+});
+
+test("transformation preserves multiple images as an array and marks requiresAnalysis", () => {
+  const result = adaptEpisodePlanToGenerationInput(
+    buildRequest({ input: { text: "", images: [IMAGE_A, IMAGE_B] } }),
+    buildPlan(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL)
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.deepEqual(gi.images, [IMAGE_A, IMAGE_B]);
+  assert.equal(gi.requiresAnalysis, true);
+  assert.match(gi.optionalInstruction, /te-form mastery/);
+});
+
+test("adapter does not mutate the request or the plan", () => {
+  const request = buildRequest({ input: { text: "", images: [IMAGE_A, IMAGE_B] } });
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL);
+  const requestCopy = JSON.parse(JSON.stringify(request));
+  const planCopy = JSON.parse(JSON.stringify(plan));
+  const result = adaptEpisodePlanToGenerationInput(request, plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(request, requestCopy);
+  assert.deepEqual(plan, planCopy);
+});
+
+test("invalid request fails deterministically", () => {
+  const result = adaptEpisodePlanToGenerationInput({ input: {}, practiceFormat: "auto" }, buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_REQUEST_INVALID);
+});
+
+test("invalid plan fails deterministically", () => {
+  const invalidPlan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, { schemaVersion: "episode_plan_v0" });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), invalidPlan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_PLAN_INVALID);
+});
+
+test("the produced planned input passes the planned-generation-input contract", () => {
+  const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");
+  for (const format of FINALIZED_FORMATS) {
+    const request = format === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+      ? buildRequest({ input: { text: "", images: [IMAGE_A] } })
+      : buildRequest();
+    const result = adaptEpisodePlanToGenerationInput(request, buildPlan(format));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const validation = validatePlannedGenerationInput(result.plannedGenerationInput);
+    assert.equal(validation.ok, true, JSON.stringify(validation));
+  }
+});

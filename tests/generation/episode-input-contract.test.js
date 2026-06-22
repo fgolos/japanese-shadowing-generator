@@ -278,13 +278,36 @@ test("non-string input.text is rejected rather than coerced", () => {
 });
 
 test("non-string practiceFormat is rejected rather than coerced to auto", () => {
-  for (const badFormat of [42, true, { value: "auto" }, ["auto"]]) {
+  // A present `null` practiceFormat must be rejected rather than treated as auto.
+  for (const badFormat of [42, true, { value: "auto" }, ["auto"], null]) {
     const result = normalizeEpisodeInputRequest({
       input: { text: "study" },
       practiceFormat: badFormat
     });
     assert.equal(result.ok, false, `practiceFormat ${JSON.stringify(badFormat)} should be rejected`);
     assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID]);
+  }
+});
+
+test("blank practiceFormat string is rejected", () => {
+  for (const badFormat of ["", "   ", "\t\n"]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      practiceFormat: badFormat
+    });
+    assert.equal(result.ok, false, `practiceFormat ${JSON.stringify(badFormat)} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_INVALID]);
+  }
+});
+
+test("targetDurationSec must be a number, not a numeric string or null", () => {
+  for (const badDuration of ["300", "180", null, true, { value: 300 }]) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: "study" },
+      targetDurationSec: badDuration
+    });
+    assert.equal(result.ok, false, `targetDurationSec ${JSON.stringify(badDuration)} should be rejected`);
+    assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_TARGET_DURATION_INVALID]);
   }
 });
 
