@@ -228,7 +228,6 @@ async function generatePodcastDrillAudioPackage(input, options) {
       byteLength: encoded.mp3Buffer.length,
       format: {
         bitrate: cfg.mp3Bitrate || "96k",
-        // genericity-check: allow -- infrastructure literal per genericity policy
         codec: "libmp3lame",
         sampleRate: 24000,
         channels: 1

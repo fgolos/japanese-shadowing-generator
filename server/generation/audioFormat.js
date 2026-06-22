@@ -1,7 +1,6 @@
 "use strict";
 
 const FIXED_WAV_PCM_FORMAT = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   container: "RIFF",
   waveId: "WAVE",
   audioFormat: 1,

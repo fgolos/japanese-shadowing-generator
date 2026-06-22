@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGrammarDrillPass1PromptBuilder");
 const { stripMarkdownFence } = require("./providerAdapter");
@@ -25,20 +25,17 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       return [];
     }
     const compact = target.replace(/\s+/g, "");
-    const explicit = (compact.match(/[～〜][\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+/g) || [])
+    const explicit = (compact.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF々ヶー〜～]+/g) || [])
       .map((value) => String(value || "").trim())
       .filter(Boolean);
 
     const set = new Set(explicit);
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (compact.includes("たり")) {
       set.add("たり");
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (compact.includes("といい")) {
       set.add("といい");
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (compact.includes("たい")) {
       set.add("たい");
     }
@@ -52,7 +49,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       return true;
     }
 
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (needles.includes("たり")) {
       const tariMatches = sentence.match(/(?:たり|だり)/g) || [];
       if (tariMatches.length >= 2) {
@@ -64,7 +60,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
   }
 
   function grammarTargetUsesTari(grammarTarget) {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     return extractGrammarNeedles(grammarTarget).includes("たり");
   }
 
@@ -87,7 +82,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     const charCount = compact.length;
     const commaCount = (value.match(/[、,]/g) || []).length;
     const tariCount = (value.match(/たり/g) || []).length;
-    const advancedMarkerCount = (value.match(/(ときは|ときに|とき、|前に|あとで|後で|ながら|けれど|ので|から|ために|について|こうして)/g) || []).length;
+    const advancedMarkerCount = (value.match(/(ときは|ときに|とき、|前に|あとで|後で|ながら|けれど|ので|から|ために|について|ことが|ように)/g) || []).length;
 
     return {
       charCount,
@@ -144,7 +139,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       return false;
     }
 
-    // Hard rejection is currently scoped to longer пЅћгЃџг‚ЉпЅћгЃџг‚Љ outputs where
+    // Hard rejection is currently scoped to longer ～たり～たり outputs where
     // noun-substitution flatness most strongly hurts progressive sentence drills.
     if (pairs.length < 8 || !grammarTargetUsesTari(grammarTarget)) {
       return false;
@@ -353,7 +348,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       const strongProgression = hasStrongProgression(pairs);
       if (nonDecreasingLengths < threshold || !strongProgression) {
         normalizedPairs = sortPairsForProgression(pairs);
-        // genericity-check: allow -- infrastructure literal per genericity policy
         if (!warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED")) {
           warnings.push("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED");
         }
@@ -369,7 +363,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         const repairedStageCheck = validateStageBuckets(reSorted, grammarTarget);
         if (repairedStageCheck.valid) {
           normalizedPairs = reSorted;
-          // genericity-check: allow -- infrastructure literal per genericity policy
           if (!warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED")) {
             warnings.push("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED");
           }
@@ -399,26 +392,22 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       const basePairs = [
         {
           englishMeaning: "I listen to Japanese and repeat key lines every day.",
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          japaneseSentence: "жЇЋж—Ґж—Ґжњ¬иЄћг‚’иЃћгЃ„гЃџг‚ЉгЂЃй‡Ќи¦ЃгЃЄж–‡г‚’з№°г‚Љиї”гЃ—гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚",
+          japaneseSentence: "毎日日本語を聞いたり、重要な文を繰り返したりします。",
           estimatedJapaneseSpeechDurationMs: 2600
         },
         {
           englishMeaning: "At home, I read examples and record my voice.",
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          japaneseSentence: "е®¶гЃ§гЃЇдѕ‹ж–‡г‚’иЄ­г‚“гЃ г‚ЉгЂЃи‡Єе€†гЃ®еЈ°г‚’йЊІйџігЃ—гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚",
+          japaneseSentence: "家では例文を読んだり、自分の声を録音したりします。",
           estimatedJapaneseSpeechDurationMs: 2700
         },
         {
           englishMeaning: "On weekdays, I review notes and check pronunciation.",
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          japaneseSentence: "е№іж—ҐгЃЇгѓЋгѓјгѓ€г‚’и¦‹з›ґгЃ—гЃџг‚ЉгЂЃз™єйџіг‚’зўєиЄЌгЃ—гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚",
+          japaneseSentence: "平日はノートを見直したり、発音を確認したりします。",
           estimatedJapaneseSpeechDurationMs: 2400
         },
         {
           englishMeaning: "After class, I ask questions and make short summaries.",
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          japaneseSentence: "жЋ€жҐ­гЃ®гЃ‚гЃЁгЃ§иіЄе•ЏгЃ—гЃџг‚ЉгЂЃзџ­гЃЏгЃѕгЃЁг‚ЃгЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚",
+          japaneseSentence: "授業のあとで質問したり、短くまとめたりします。",
           estimatedJapaneseSpeechDurationMs: 2500
         }
       ];
@@ -427,7 +416,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         const base = basePairs[index % basePairs.length];
         pairs.push({
           englishMeaning: `${base.englishMeaning} (${index + 1})`,
-          japaneseSentence: `${base.japaneseSentence}${index + 1}гЂ‚`,
+          japaneseSentence: `${base.japaneseSentence}${index + 1}。`,
           estimatedJapaneseSpeechDurationMs: base.estimatedJapaneseSpeechDurationMs
         });
       }

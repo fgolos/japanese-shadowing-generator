@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -8,23 +8,14 @@ const { randomUUID } = require("node:crypto");
 // Library-specific error codes
 const LIBRARY_ERROR_CODES = {
   INVALID_LESSON_ID: "LIBRARY_INVALID_LESSON_ID",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   INVALID_INPUT: "LIBRARY_INVALID_INPUT",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   INDEX_READ_FAILED: "LIBRARY_INDEX_READ_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   INDEX_WRITE_FAILED: "LIBRARY_INDEX_WRITE_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   LESSON_SAVE_FAILED: "LIBRARY_LESSON_SAVE_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   LESSON_NOT_FOUND: "LIBRARY_LESSON_NOT_FOUND",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   LESSON_READ_FAILED: "LIBRARY_LESSON_READ_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   LESSON_DELETE_FAILED: "LIBRARY_LESSON_DELETE_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   LESSON_UPDATE_FAILED: "LIBRARY_LESSON_UPDATE_FAILED",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED"
 };
 
@@ -155,7 +146,6 @@ function validateEpisodePreviewPackageInput(input) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview input must include formatVersion=episode_v1.");
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (episodeType !== EPISODE_TYPE_PODCAST_DRILL) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode preview input must include episodeType=podcast_drill.");
   }
@@ -233,7 +223,6 @@ function validateEpisodeRealPackageInput(input) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real input must include formatVersion=episode_v1.");
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (episodeType !== EPISODE_TYPE_PODCAST_DRILL) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode real input must include episodeType=podcast_drill.");
   }
@@ -318,8 +307,6 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
     lessonId,
     generationRequestId: requestId,
     formatVersion: EPISODE_FORMAT_VERSION,
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    // genericity-check: allow -- infrastructure literal per genericity policy
     episodeType: EPISODE_TYPE_PODCAST_DRILL,
     title,
     topic,
@@ -334,7 +321,6 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
     savedAt: nowIso,
     isFavorite: false,
     episodeStats: {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       type: "transcript_only",
       estimatedDurationSec: validationMeta && validationMeta.calculatedEstimatedDurationSec,
       actualAudioDurationSec: null,
@@ -380,8 +366,6 @@ function buildIndexEntryForEpisodeRealPackage(values) {
     lessonId,
     generationRequestId: requestId,
     formatVersion: EPISODE_FORMAT_VERSION,
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    // genericity-check: allow -- infrastructure literal per genericity policy
     episodeType: EPISODE_TYPE_PODCAST_DRILL,
     title,
     topic,
@@ -396,7 +380,6 @@ function buildIndexEntryForEpisodeRealPackage(values) {
     savedAt: nowIso,
     isFavorite: false,
     episodeStats: {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       type: "playback_ready",
       estimatedDurationSec: Number.isFinite(Number(estimatedDurationSec)) ? Number(estimatedDurationSec) : null,
       actualAudioDurationSec: Number.isFinite(Number(actualAudioDurationSec)) ? Number(actualAudioDurationSec) : null,
@@ -695,7 +678,6 @@ function createLibraryStore(options) {
       }
       return parsed;
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code === "ENOENT") {
         // Index doesn't exist yet, create empty structure
         return {
@@ -780,11 +762,9 @@ function createLibraryStore(options) {
         throw createError(LIBRARY_ERROR_CODES.LESSON_SAVE_FAILED, `Lesson ${validatedId} already exists (collision).`);
       } catch (statError) {
         // ENOENT is expected; any other error means stat failed for a real reason
-        // genericity-check: allow -- infrastructure literal per genericity policy
         if (statError && statError.code && statError.code.startsWith("LIBRARY_")) {
           throw statError;
         }
-        // genericity-check: allow -- infrastructure literal per genericity policy
         if (statError && statError.code !== "ENOENT") {
           throw createError(LIBRARY_ERROR_CODES.LESSON_SAVE_FAILED, `Failed to check lesson existence: ${statError && statError.message}`);
         }
@@ -805,10 +785,8 @@ function createLibraryStore(options) {
         generationRequestId: requestId,
         storageKind,
         formatVersion: EPISODE_FORMAT_VERSION,
-        // genericity-check: allow -- infrastructure literal per genericity policy
         episodeType: EPISODE_TYPE_PODCAST_DRILL,
         savedAt: now_iso,
-        // genericity-check: allow -- infrastructure literal per genericity policy
         savedByVersion: "1.0.0"
       };
       const settingsJson = Object.assign({}, settings);
@@ -883,7 +861,6 @@ function createLibraryStore(options) {
         // best effort cleanup
       }
       
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
@@ -931,7 +908,6 @@ function createLibraryStore(options) {
       });
       return active;
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
@@ -967,8 +943,6 @@ function createLibraryStore(options) {
           lessonId: validatedId,
           storageKind,
           formatVersion: EPISODE_FORMAT_VERSION,
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          // genericity-check: allow -- infrastructure literal per genericity policy
           episodeType: EPISODE_TYPE_PODCAST_DRILL,
           generationResult: JSON.parse(generationResultContent),
           metadata,
@@ -993,8 +967,6 @@ function createLibraryStore(options) {
           lessonId: validatedId,
           storageKind,
           formatVersion: EPISODE_FORMAT_VERSION,
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          // genericity-check: allow -- infrastructure literal per genericity policy
           episodeType: EPISODE_TYPE_PODCAST_DRILL,
           generationResult: JSON.parse(generationResultContent),
           sync: JSON.parse(syncContent),
@@ -1011,7 +983,6 @@ function createLibraryStore(options) {
       // Unsupported or invalid storageKind
       throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `Unsupported or invalid storageKind: ${storageKind}`);
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
@@ -1043,7 +1014,6 @@ function createLibraryStore(options) {
 
       return { lessonId: validatedId };
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
@@ -1102,7 +1072,6 @@ function createLibraryStore(options) {
         isFavorite: lessonEntry.isFavorite
       };
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
@@ -1136,7 +1105,6 @@ function createLibraryStore(options) {
         playCount: nextPlayCount
       };
     } catch (error) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }

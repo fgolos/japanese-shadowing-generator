@@ -152,15 +152,10 @@ function validateReviewResponse(response, expectedItems) {
 
     const checks = item.checks;
     const requiredChecks = [
-      // genericity-check: allow -- infrastructure literal per genericity policy
       "sourceFormCorrect",
-      // genericity-check: allow -- infrastructure literal per genericity policy
       "targetFormCorrect",
-      // genericity-check: allow -- infrastructure literal per genericity policy
       "tensePreserved",
-      // genericity-check: allow -- infrastructure literal per genericity policy
       "polarityPreserved",
-      // genericity-check: allow -- infrastructure literal per genericity policy
       "meaningPreserved",
       "naturalJapanese"
     ];
@@ -343,8 +338,6 @@ function buildMockReviewOneInvalid(items) {
 }
 
 function buildMockReviewMalformed() {
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  // genericity-check: allow -- infrastructure literal per genericity policy
   return { invalid: "not an array" };
 }
 

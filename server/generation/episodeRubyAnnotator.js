@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { stripMarkdownFence } = require("./providerAdapter");
 
@@ -38,35 +38,26 @@ function extractRubySpeakableText(text) {
   //
   // Why not extract pure kana readings?
   // Kana-only strings lose word-boundary information. In extracted kana, a word
-  // like гЃЇг‚„гЃЏ placed after particle гЃЊ produces the sequence гЃЊгЃЇг‚„гЃЏ, and Azure
-  // TTS вЂ” correctly applying Japanese particle rules вЂ” reads гЃЇ as гѓЇ, giving
-  // г‚Џг‚„гЃЏ instead of the correct гЃЇг‚„гЃЏ.
+  // like はやく placed after particle が produces the sequence がはやく, and Azure
+  // TTS — correctly applying Japanese particle rules — reads は as ワ, giving
+  // わやく instead of the correct はやく.
   //
-  // With the original kanji+kana text (гЃЉе­ђгЃ•г‚“гЃЊж—©гЃЏвЂ¦), Azure's Japanese
-  // language model knows ж—©гЃЏ is a word and reads its гЃЇ as гЃЇ, while still
-  // reading a standalone particle гЃЇ (жЋж—ҐгЃЇе¤©ж°—гЃЊвЂ¦) correctly as гѓЇ.
+  // With the original kanji+kana text (お子さんが早く…), Azure's Japanese
+  // language model knows 早く is a word and reads its は as は, while still
+  // reading a standalone particle は (明日は天気が…) correctly as ワ.
   return stripRuby(text);
 }
 
 function buildRubyPrompt(items) {
   return [
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "Return JSON only.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "Task: add furigana ruby markup for every kanji token.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "Rules:",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "1) Keep original display text exactly in base layer.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    "2) Use HTML ruby tags: <ruby>жјўе­—<rt>гЃ‹г‚“гЃ</rt></ruby>.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
+    "2) Use HTML ruby tags: <ruby>漢字<rt>かんじ</rt></ruby>.",
     "3) Do not add any tags other than ruby/rt/rp.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "4) Preserve punctuation and spacing.",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "5) Output shape: {\"items\":[{\"stepId\":\"...\",\"rubyText\":\"...\"}]}",
-    // genericity-check: allow -- infrastructure literal per genericity policy
     "Input:",
     JSON.stringify({ items })
   ].join("\n");

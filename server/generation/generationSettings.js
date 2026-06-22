@@ -1,15 +1,12 @@
-﻿"use strict";
+"use strict";
 
 const { ERROR_CODES } = require("./constants");
 
 const DEFAULT_GENERATION_SETTINGS = {
   targetDurationSec: 300,
-  // genericity-check: allow -- infrastructure literal per genericity policy
   learnerLevel: "genki_16",
   lessonFocus: "balanced",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   repetitionIntensity: "standard",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   pauseStyle: "standard"
 };
 
@@ -20,44 +17,29 @@ const TARGET_DURATION_BANDS = {
 };
 
 const LEARNER_LEVEL_GUIDANCE = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   beginner_review: "Beginner review level. Keep grammar very simple, short clauses, and high repetition.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   genki_16: "Approximately Genki Lesson 16 level with lower-intermediate grammar and controlled sentence complexity.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   lower_intermediate: "Lower-intermediate level with practical everyday sentence combinations and moderate clause complexity.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   intermediate: "Intermediate level with natural connected speech while staying clear and shadowing-friendly."
 };
 
 const LESSON_FOCUS_GUIDANCE = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   balanced: "Balanced focus across practical grammar, conversation flow, and vocabulary reuse.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   grammar_pattern: "Prioritize repeated practice of the requested grammar pattern while preserving natural Japanese lines.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   conversation_flow: "Prioritize flowing conversation-like continuity and connected context progression.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   vocabulary_reuse: "Prioritize tight reuse of a small core vocabulary set across all sections.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   natural_recap: "Prioritize natural recap fluency in later sections while keeping earlier scaffolding controlled."
 };
 
 const REPETITION_GUIDANCE = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   light: "Use lighter repetition density; prefer fewer repeats and slightly more compact drilling.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   standard: "Use standard repetition density suitable for typical shadowing comfort.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   heavy: "Use heavier repetition density with frequent reinforcement of key lines."
 };
 
 const PAUSE_STYLE_GUIDANCE = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   short: "Use shorter post-line pauses overall while keeping repeat-after sections speakable.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   standard: "Use standard shadowing pause timing across sections.",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   long: "Use longer repeat-after comfort pauses, especially in controlled practice sections."
 };
 
@@ -90,7 +72,6 @@ function validateAndNormalizeGenerationSettings(rawSettings) {
     return {
       ok: false,
       code: ERROR_CODES.INVALID_GENERATION_SETTINGS,
-      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: ["settings must be a JSON object when provided."]
     };
   }
@@ -109,7 +90,6 @@ function validateAndNormalizeGenerationSettings(rawSettings) {
     }
 
     const value = rawSettings[key];
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (key === "targetDurationSec") {
       const numeric = Number(value);
       if (!Object.prototype.hasOwnProperty.call(TARGET_DURATION_BANDS, numeric)) {
@@ -120,13 +100,10 @@ function validateAndNormalizeGenerationSettings(rawSettings) {
       continue;
     }
 
-    // genericity-check: allow -- infrastructure literal per genericity policy
     const allowed = key === "learnerLevel"
       ? Object.keys(LEARNER_LEVEL_GUIDANCE)
-      // genericity-check: allow -- infrastructure literal per genericity policy
       : key === "lessonFocus"
         ? Object.keys(LESSON_FOCUS_GUIDANCE)
-        // genericity-check: allow -- infrastructure literal per genericity policy
         : key === "repetitionIntensity"
           ? Object.keys(REPETITION_GUIDANCE)
           : Object.keys(PAUSE_STYLE_GUIDANCE);

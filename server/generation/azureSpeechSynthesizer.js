@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { ERROR_CODES } = require("./constants");
 const {
@@ -47,8 +47,6 @@ function isTransientHttpStatus(status) {
 }
 
 function isAbortError(error) {
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  // genericity-check: allow -- infrastructure literal per genericity policy
   return error && (error.name === "AbortError" || error.code === "ABORT_ERR");
 }
 

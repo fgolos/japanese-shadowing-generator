@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { ERROR_CODES } = require("./constants");
 
@@ -128,137 +128,103 @@ function createProviderAdapter(env) {
             {
               id: "item-1",
               englishMeaning: "I watch movies on weekends.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "йЂ±жњ«гЃЇж з”»г‚’и¦‹гЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "йЂ±жњ«гЃЇж з”»г‚’и¦‹г‚‹гЂ‚"
+              sourcePromptJa: "週末は映画を見ます。",
+              answerJa: "週末は映画を見る。"
             },
             {
               id: "item-2",
               englishMeaning: "I did not drink coffee this morning.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "д»ЉжњќгЃЇг‚ігѓјгѓ’гѓјг‚’йЈІгЃїгЃѕгЃ›г‚“гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "д»ЉжњќгЃЇг‚ігѓјгѓ’гѓјг‚’йЈІгЃѕгЃЄгЃ‹гЃЈгЃџгЂ‚"
+              sourcePromptJa: "今朝はコーヒーを飲みませんでした。",
+              answerJa: "今朝はコーヒーを飲まなかった。"
             },
             {
               id: "item-3",
               englishMeaning: "Tomorrow I will study Japanese.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "жЋж—ҐгЃЇж—Ґжњ¬иЄћг‚’е‹‰еј·гЃ—гЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "жЋж—ҐгЃЇж—Ґжњ¬иЄћг‚’е‹‰еј·гЃ™г‚‹гЂ‚"
+              sourcePromptJa: "明日は日本語を勉強します。",
+              answerJa: "明日は日本語を勉強する。"
             },
             {
               id: "item-4",
               englishMeaning: "I eat sushi with my family.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "е®¶ж—ЏгЃЁеЇїеЏёг‚’йЈџгЃ№гЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "е®¶ж—ЏгЃЁеЇїеЏёг‚’йЈџгЃ№г‚‹гЂ‚"
+              sourcePromptJa: "家族と寿司を食べます。",
+              answerJa: "家族と寿司を食べる。"
             },
             {
               id: "item-5",
               englishMeaning: "I did not go to the station yesterday.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "жЁж—ҐгЃЇй§…гЃ«иЎЊгЃЌгЃѕгЃ›г‚“гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "жЁж—ҐгЃЇй§…гЃ«иЎЊгЃ‹гЃЄгЃ‹гЃЈгЃџгЂ‚"
+              sourcePromptJa: "昨日は駅に行きませんでした。",
+              answerJa: "昨日は駅に行かなかった。"
             },
             {
               id: "item-6",
               englishMeaning: "My friend reads this book.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "еЏ‹йЃ”гЃЇгЃ“гЃ®жњ¬г‚’иЄ­гЃїгЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "еЏ‹йЃ”гЃЇгЃ“гЃ®жњ¬г‚’иЄ­г‚ЂгЂ‚"
+              sourcePromptJa: "友達はこの本を読みます。",
+              answerJa: "友達はこの本を読む。"
             },
             {
               id: "item-7",
               englishMeaning: "This room is quiet.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "гЃ“гЃ®йѓЁе±‹гЃЇйќ™гЃ‹гЃ§гЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "гЃ“гЃ®йѓЁе±‹гЃЇйќ™гЃ‹гЃ гЂ‚"
+              sourcePromptJa: "この部屋は静かです。",
+              answerJa: "この部屋は静かだ。"
             },
             {
               id: "item-8",
               englishMeaning: "The teacher was kind.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "е…€з”џгЃЇи¦Єе€‡гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "е…€з”џгЃЇи¦Єе€‡гЃ гЃЈгЃџгЂ‚"
+              sourcePromptJa: "先生は親切でした。",
+              answerJa: "先生は親切だった。"
             },
             {
               id: "item-9",
               englishMeaning: "This problem is not difficult.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "гЃ“гЃ®е•ЏйЎЊгЃЇй›ЈгЃ—гЃЏгЃ‚г‚ЉгЃѕгЃ›г‚“гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "гЃ“гЃ®е•ЏйЎЊгЃЇй›ЈгЃ—гЃЏгЃЄгЃ„гЂ‚"
+              sourcePromptJa: "この問題は難しくありません。",
+              answerJa: "この問題は難しくない。"
             },
             {
               id: "item-10",
               englishMeaning: "The weather was not good.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "е¤©ж°—гЃЇг‚€гЃЏгЃ‚г‚ЉгЃѕгЃ›г‚“гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "е¤©ж°—гЃЇг‚€гЃЏгЃЄгЃ‹гЃЈгЃџгЂ‚"
+              sourcePromptJa: "天気はよくありませんでした。",
+              answerJa: "天気はよくなかった。"
             },
             {
               id: "item-11",
               englishMeaning: "I run in the park every morning.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "жЇЋжњќе…¬ењ’гЃ§иµ°г‚ЉгЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "жЇЋжњќе…¬ењ’гЃ§иµ°г‚‹гЂ‚"
+              sourcePromptJa: "毎朝公園で走ります。",
+              answerJa: "毎朝公園で走る。"
             },
             {
               id: "item-12",
               englishMeaning: "I did not call my mother last night.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "жЁе¤њгЃЇжЇЌгЃ«й›»и©±гЃ—гЃѕгЃ›г‚“гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "жЁе¤њгЃЇжЇЌгЃ«й›»и©±гЃ—гЃЄгЃ‹гЃЈгЃџгЂ‚"
+              sourcePromptJa: "昨夜は母に電話しませんでした。",
+              answerJa: "昨夜は母に電話しなかった。"
             },
             {
               id: "item-13",
               englishMeaning: "My younger sister plays the piano.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "е¦№гЃЇгѓ”г‚ўгѓЋг‚’ејѕгЃЌгЃѕгЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "е¦№гЃЇгѓ”г‚ўгѓЋг‚’ејѕгЃЏгЂ‚"
+              sourcePromptJa: "妹はピアノを弾きます。",
+              answerJa: "妹はピアノを弾く。"
             },
             {
               id: "item-14",
               englishMeaning: "That town is convenient.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "гЃ‚гЃ®з”єгЃЇдѕїе€©гЃ§гЃ™гЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "гЃ‚гЃ®з”єгЃЇдѕїе€©гЃ гЂ‚"
+              sourcePromptJa: "あの町は便利です。",
+              answerJa: "あの町は便利だ。"
             },
             {
               id: "item-15",
               englishMeaning: "The museum was crowded.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "еЌљз‰©й¤ЁгЃЇгЃ«гЃЋг‚„гЃ‹гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "еЌљз‰©й¤ЁгЃЇгЃ«гЃЋг‚„гЃ‹гЃ гЃЈгЃџгЂ‚"
+              sourcePromptJa: "博物館はにぎやかでした。",
+              answerJa: "博物館はにぎやかだった。"
             },
             {
               id: "item-16",
               englishMeaning: "This bag was not heavy.",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              sourcePromptJa: "гЃ“гЃ®гЃ‹гЃ°г‚“гЃЇй‡ЌгЃЏгЃ‚г‚ЉгЃѕгЃ›г‚“гЃ§гЃ—гЃџгЂ‚",
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              answerJa: "гЃ“гЃ®гЃ‹гЃ°г‚“гЃЇй‡ЌгЃЏгЃЄгЃ‹гЃЈгЃџгЂ‚"
+              sourcePromptJa: "このかばんは重くありませんでした。",
+              answerJa: "このかばんは重くなかった。"
             }
           ],
           ambiguities: [],
-          // genericity-check: allow -- infrastructure literal per genericity policy
           diagnostics: ["MOCK_TEXTBOOK_ANALYSIS_PROVIDER"]
         }),
-        // genericity-check: allow -- infrastructure literal per genericity policy
         diagnostics: ["MOCK_TEXTBOOK_ANALYSIS_PROVIDER"]
       };
     }
@@ -266,7 +232,6 @@ function createProviderAdapter(env) {
     return callRealProvider({
       env,
       prompt,
-      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: ["TEXTBOOK_EXERCISE_ANALYSIS_REQUEST"],
       promptKind: "textbook_exercise_analysis",
       requestedTopic,
@@ -298,7 +263,6 @@ function createProviderAdapter(env) {
           exampleMeaningAligned: true,
           naturalJapanese: true,
           learnerLevelAppropriate: true,
-          // genericity-check: allow -- infrastructure literal per genericity policy
           ...(reviewSource === "manual_vocabulary_list"
             ? { requestedTermPreserved: true }
             : { topicRelevant: true })
@@ -307,7 +271,6 @@ function createProviderAdapter(env) {
       }));
       return {
         rawOutput: JSON.stringify(mockReview),
-        // genericity-check: allow -- infrastructure literal per genericity policy
         diagnostics: ["MOCK_VOCABULARY_DRILL_REVIEW"]
       };
     }
@@ -315,10 +278,7 @@ function createProviderAdapter(env) {
     return callRealProvider({
       env,
       prompt,
-      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: ["VOCABULARY_DRILL_LINGUISTIC_REVIEW_REQUEST"],
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       promptKind: "vocabulary_drill_linguistic_review"
     });
   }
@@ -338,13 +298,13 @@ function buildMockPass1Output(topic) {
   const normalizedTopic = String(topic || "").trim() || "general";
   return JSON.stringify({
     dialogueLines: [
-      `д»Љж—ҐгЃЇ${normalizedTopic}гЃ«гЃ¤гЃ„гЃ¦и©±гЃ—гЃѕгЃ™гЂ‚`,
-      "жњќгЃЇе…«ж™‚гЃ«иµ·гЃЌгЃѕгЃ™гЂ‚",
-      "еЌ€еѕЊгЃЇеЏ‹йЃ”гЃЁи©±гЃ—гЃѕгЃ™гЂ‚",
-      "е¤њгЃЇжњ¬г‚’иЄ­г‚“гЃ г‚ЉгЂЃйџіжҐЅг‚’иЃћгЃ„гЃџг‚ЉгЃ—гЃѕгЃ™гЂ‚"
+      `今日は${normalizedTopic}について話します。`,
+      "朝は八時に起きます。",
+      "午後は友達と話します。",
+      "夜は本を読んだり、音楽を聞いたりします。"
     ],
-    anchorVocabulary: ["д»Љж—Ґ", "жњќ", "еЌ€еѕЊ", "е¤њ", "еЏ‹йЃ”", "йЂ±жњ«"],
-    anchorGrammar: ["пЅћгЃѕгЃ™", "пЅћгЃ«"],
+    anchorVocabulary: ["今日", "朝", "午後", "夜", "友達", "週末"],
+    anchorGrammar: ["～ます", "～に"],
     diagnostics: ["mock_pass1_output"],
     warnings: []
   });
@@ -391,24 +351,18 @@ function buildAzureChatCompletionsUrl(env) {
     throw error;
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (endpoint.includes("/openai/responses")) {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (endpoint.includes("api-version=")) {
       return endpoint;
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     const separator = endpoint.includes("?") ? "&" : "?";
     return `${endpoint}${separator}api-version=${encodeURIComponent(apiVersion)}`;
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (endpoint.includes("/openai/deployments/")) {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (endpoint.includes("api-version=")) {
       return endpoint;
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     const separator = endpoint.includes("?") ? "&" : "?";
     return `${endpoint}${separator}api-version=${encodeURIComponent(apiVersion)}`;
   }
@@ -417,8 +371,6 @@ function buildAzureChatCompletionsUrl(env) {
 }
 
 function isAzureResponsesUrl(url) {
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  // genericity-check: allow -- infrastructure literal per genericity policy
   return /\/openai\/responses(?:\?|$)/i.test(String(url || ""));
 }
 
@@ -446,7 +398,6 @@ function extractContentFromResponsesPayload(payload) {
 
 function shouldDebugModelPrompts(env) {
   const enabled = String(env.DEBUG_MODEL_PROMPTS || "false").toLowerCase() === "true";
-  // genericity-check: allow -- infrastructure literal per genericity policy
   const isProduction = String(env.NODE_ENV || "").toLowerCase() === "production";
   return enabled && !isProduction;
 }
@@ -461,15 +412,12 @@ function logAzurePromptDebug(prefix, requestedTopic, requestBody) {
     }
 
     const clone = { ...value };
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (clone.type === "input_image" && typeof clone.image_url === "string") {
       clone.image_url = "[redacted-image-data-url]";
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (clone.type === "image_url" && clone.image_url && typeof clone.image_url === "object") {
       clone.image_url = {
         ...clone.image_url,
-        // genericity-check: allow -- infrastructure literal per genericity policy
         url: "[redacted-image-data-url]"
       };
     }
@@ -513,10 +461,8 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
       ? {
         model: deployment,
         input: [
-          // genericity-check: allow -- infrastructure literal per genericity policy
           { role: "system", content: [{ type: "input_text", text: "Return JSON only." }] },
           {
-            // genericity-check: allow -- infrastructure literal per genericity policy
             role: "user",
             content: hasImage
               ? [
@@ -529,11 +475,8 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
       }
       : {
         messages: [
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          // genericity-check: allow -- infrastructure literal per genericity policy
           { role: "system", content: "Return JSON only." },
           {
-            // genericity-check: allow -- infrastructure literal per genericity policy
             role: "user",
             content: hasImage
               ? [
@@ -552,7 +495,6 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
       };
 
     if (shouldDebugModelPrompts(env)) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       const prefix = promptKind === "repair" ? "REPAIR_PROMPT" : "GENERATION_PROMPT";
       logAzurePromptDebug(prefix, requestedTopic, requestBody);
     }
@@ -593,11 +535,9 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
 
     return {
       rawOutput: String(content || ""),
-      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: [...(diagnostics || []), "REAL_PROVIDER_AZURE_OPENAI"]
     };
   } catch (error) {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (error.name === "AbortError") {
       const timeoutError = new Error("Provider request timed out.");
       timeoutError.code = ERROR_CODES.TIMEOUT;
@@ -634,10 +574,7 @@ async function callOpenAiCompatibleProvider({ env, prompt, timeoutMs, diagnostic
         model,
         temperature: 0.2,
         messages: [
-          // genericity-check: allow -- infrastructure literal per genericity policy
-          // genericity-check: allow -- infrastructure literal per genericity policy
           { role: "system", content: "Return JSON only." },
-          // genericity-check: allow -- infrastructure literal per genericity policy
           { role: "user", content: prompt }
         ]
       }),
@@ -668,11 +605,9 @@ async function callOpenAiCompatibleProvider({ env, prompt, timeoutMs, diagnostic
 
     return {
       rawOutput: String(content || ""),
-      // genericity-check: allow -- infrastructure literal per genericity policy
       diagnostics: [...(diagnostics || []), "REAL_PROVIDER_OPENAI_COMPATIBLE"]
     };
   } catch (error) {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (error.name === "AbortError") {
       const timeoutError = new Error("Provider request timed out.");
       timeoutError.code = ERROR_CODES.TIMEOUT;

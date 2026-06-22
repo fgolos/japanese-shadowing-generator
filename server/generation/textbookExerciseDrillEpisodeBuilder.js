@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
 
@@ -8,11 +8,6 @@ const SECTION_ORDER = [
   "transformation_practice",
   "brief_outro"
 ];
-
-const POLITE_SPEECH_MARKERS = new Set(["丁寧", "ます", "polite", "masu"]);
-const PLAIN_SPEECH_MARKERS = new Set(["普通", "辞書", "plain", "casual"]);
-const INTERACTION_THINK = "think";
-const INTERACTION_SHADOW = "shadow";
 
 const MIN_THINK_PAUSE_MS = 900;
 const MAX_THINK_PAUSE_MS = 5600;
@@ -43,15 +38,11 @@ function toFriendlyFormName(value) {
     return "";
   }
 
-  for (const marker of POLITE_SPEECH_MARKERS) {
-    if (normalized.includes(marker.toLowerCase())) {
-      return "polite";
-    }
+  if (normalized.includes("丁寧") || normalized.includes("ます") || normalized.includes("polite") || normalized.includes("masu")) {
+    return "polite";
   }
-  for (const marker of PLAIN_SPEECH_MARKERS) {
-    if (normalized.includes(marker.toLowerCase())) {
-      return "plain";
-    }
+  if (normalized.includes("普通") || normalized.includes("辞書") || normalized.includes("plain") || normalized.includes("casual")) {
+    return "plain";
   }
 
   if (/^[a-z][a-z\s-]*$/.test(normalized)) {
@@ -68,15 +59,11 @@ function toJapaneseFormName(value) {
     return "";
   }
 
-  for (const marker of POLITE_SPEECH_MARKERS) {
-    if (normalized.includes(marker.toLowerCase())) {
-      return "丁寧形";
-    }
+  if (normalized.includes("丁寧") || normalized.includes("ます") || normalized.includes("polite") || normalized.includes("masu")) {
+    return "丁寧形";
   }
-  for (const marker of PLAIN_SPEECH_MARKERS) {
-    if (normalized.includes(marker.toLowerCase())) {
-      return "普通形";
-    }
+  if (normalized.includes("普通") || normalized.includes("辞書") || normalized.includes("plain") || normalized.includes("casual")) {
+    return "普通形";
   }
 
   return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(raw) ? raw : "";
@@ -141,12 +128,10 @@ function estimateBasePauseMs(sentence) {
 
 function calculatePauseMs(sentence, mode) {
   const base = estimateBasePauseMs(sentence);
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  if (mode === INTERACTION_THINK) {
+  if (mode === "think") {
     return clamp(base * 1.15, MIN_THINK_PAUSE_MS, MAX_THINK_PAUSE_MS);
   }
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  if (mode === INTERACTION_SHADOW) {
+  if (mode === "shadow") {
     return clamp(base * 0.9, MIN_SHADOW_PAUSE_MS, MAX_SHADOW_PAUSE_MS);
   }
   return clamp(base * 1.05, MIN_REPEAT_PAUSE_MS, MAX_REPEAT_PAUSE_MS);
@@ -281,8 +266,6 @@ function buildTextbookExerciseDrillEpisode(input) {
   return {
     formatVersion: "episode_v1",
     format: "podcast_drill",
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    // genericity-check: allow -- infrastructure literal per genericity policy
     episode_type: EPISODE_TYPE,
     title: topic,
     topic,
@@ -304,8 +287,6 @@ function buildTextbookExerciseDrillEpisode(input) {
         sectionType: SECTION_ORDER[0],
         englishText: buildIntroTextEnglish(analysis),
         japaneseText: buildIntroTextJapanese(analysis),
-        // genericity-check: allow -- infrastructure literal per genericity policy
-        // genericity-check: allow -- infrastructure literal per genericity policy
         japaneseRole: "speaker_female_ja",
         englishSynthesisSpeed: 0.96,
         japaneseSynthesisSpeed: 0.98
@@ -321,8 +302,6 @@ function buildTextbookExerciseDrillEpisode(input) {
         sectionType: SECTION_ORDER[2],
         englishText: buildOutroTextEnglish(analysis),
         japaneseText: buildOutroTextJapanese(analysis),
-        // genericity-check: allow -- infrastructure literal per genericity policy
-        // genericity-check: allow -- infrastructure literal per genericity policy
         japaneseRole: "speaker_male_ja",
         englishSynthesisSpeed: 0.96,
         japaneseSynthesisSpeed: 0.98

@@ -9,32 +9,20 @@ function createError(code, message) {
 }
 
 const SECTION_TYPE_LABELS = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   brief_intro: "Brief Intro",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   transformation_practice: "Transformation Practice",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   brief_outro: "Brief Outro",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   setup: "Setup",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   phrase_warmup: "Phrase Warmup",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   sentence_build: "Sentence Build",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   controlled_variation: "Controlled Variation",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   mini_dialogue: "Mini Dialogue",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   final_natural_pass: "Final Natural Pass"
 };
 
 const ROLE_LABELS = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   narrator_en: "[EN]",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   speaker_male_ja: "[JP Male]",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   speaker_female_ja: "[JP Female]"
 };
 

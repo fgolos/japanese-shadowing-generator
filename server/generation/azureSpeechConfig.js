@@ -33,7 +33,6 @@ function resolveSpeechMode(options) {
   const cfg = options || {};
   const env = cfg.env || process.env;
   const rawMode = normalizeMode(cfg.speechMode || env.SPEECH_MODE || DEFAULT_SPEECH_MODE);
-  // genericity-check: allow -- infrastructure literal per genericity policy
   const mode = rawMode === "azure" ? "real" : rawMode;
 
   if (mode !== "mock" && mode !== "real") {
@@ -56,7 +55,6 @@ function resolveSpeechProvider(options) {
     .trim()
     .toLowerCase();
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (provider !== "azure") {
     throw createError(ERROR_CODES.SPEECH_MODE_INVALID, `Unsupported speech provider: ${provider}`);
   }

@@ -91,15 +91,10 @@ function extractDistinctLatinSegmentsFromVocabularyItem(item) {
 }
 
 module.exports = {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   containsLatinLetters,
-  // genericity-check: allow -- infrastructure literal per genericity policy
   isLatinPronunciationSegment,
-  // genericity-check: allow -- infrastructure literal per genericity policy
   extractDistinctLatinSegmentsFromVocabularyItem,
   extractLatinSegmentsFromText,
-  // genericity-check: allow -- infrastructure literal per genericity policy
   normalizeHyphens: normalizeFullWidthToAscii,
-  // genericity-check: allow -- infrastructure literal per genericity policy
   normalizeSegmentForMatching
 };

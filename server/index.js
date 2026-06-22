@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const http = require("node:http");
 const fs = require("node:fs");
@@ -57,7 +57,6 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
 
 function logInfo(entry) {
   const out = {
-    // genericity-check: allow -- infrastructure literal per genericity policy
     level: "info",
     time: new Date().toISOString(),
     ...entry
@@ -118,7 +117,6 @@ function createAppServer(options) {
       if (req.method === "GET" && url.pathname === "/api/runtime-modes") {
         const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
         const speechModeRaw = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
-        // genericity-check: allow -- infrastructure literal per genericity policy
         const speechMode = speechModeRaw === "azure" ? "real" : speechModeRaw;
         const speechProvider = speechMode === "real"
           ? String(process.env.SPEECH_PROVIDER || "azure").trim().toLowerCase()
@@ -275,7 +273,6 @@ function createAppServer(options) {
         try {
           body = await readJsonBody(req, MAX_REQUEST_BODY_BYTES);
         } catch (error) {
-          // genericity-check: allow -- infrastructure literal per genericity policy
           if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
             sendJson(res, 413, {
               status: "error",
@@ -286,7 +283,6 @@ function createAppServer(options) {
             return;
           }
 
-          // genericity-check: allow -- infrastructure literal per genericity policy
           if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
             sendJson(res, 400, {
               status: "error",
@@ -347,13 +343,11 @@ function createAppServer(options) {
         return;
       }
 
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (req.method === "POST" && url.pathname === "/api/generate-lesson") {
         let body;
         try {
           body = await readGenerateLessonBody(req);
         } catch (error) {
-          // genericity-check: allow -- infrastructure literal per genericity policy
           if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
             sendJson(res, 413, {
               status: "error",
@@ -364,7 +358,6 @@ function createAppServer(options) {
             return;
           }
 
-          // genericity-check: allow -- infrastructure literal per genericity policy
           if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
             sendJson(res, 400, {
               status: "error",
@@ -413,7 +406,6 @@ function createAppServer(options) {
         const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
           ? episodePreviewRealService
           : episodePreviewService;
-        // genericity-check: allow -- infrastructure literal per genericity policy
         const streamProgress = url.searchParams.get("streamProgress") === "1";
         const mockStageDelayMs = resolveMockStageDelayMs(body, {
           streamProgress
@@ -423,7 +415,6 @@ function createAppServer(options) {
           topic: routingResult.topic,
           settings: body.settings,
           formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
-          // genericity-check: allow -- infrastructure literal per genericity policy
           episodeType: EPISODE_PREVIEW_TYPE,
           episodeGenerationMode: mode.episodeGenerationMode,
           canonicalEpisodeType: routingResult.canonicalEpisodeType,
@@ -524,13 +515,9 @@ function createAppServer(options) {
               }
             }
 
-            // genericity-check: allow -- infrastructure literal per genericity policy
-            // genericity-check: allow -- infrastructure literal per genericity policy
             writeNdjsonEvent({ type: "result", payload });
           } catch (_error) {
             writeNdjsonEvent({
-              // genericity-check: allow -- infrastructure literal per genericity policy
-              // genericity-check: allow -- infrastructure literal per genericity policy
               type: "result",
               payload: {
                 status: "error",
@@ -650,12 +637,10 @@ function extractErrorMessage(error) {
 function sendLibraryApiError(res, error) {
   const code = error && error.code;
   const errorMessage = extractErrorMessage(error);
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (!code || !String(code).startsWith("LIBRARY_")) {
     return false;
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (code === "LIBRARY_LESSON_NOT_FOUND") {
     sendJson(res, 404, {
       status: "error",
@@ -668,11 +653,8 @@ function sendLibraryApiError(res, error) {
   }
 
   if (
-    // genericity-check: allow -- infrastructure literal per genericity policy
     code === "LIBRARY_INVALID_LESSON_ID"
-    // genericity-check: allow -- infrastructure literal per genericity policy
     || code === "LIBRARY_PATH_TRAVERSAL_DETECTED"
-    // genericity-check: allow -- infrastructure literal per genericity policy
     || code === "LIBRARY_INVALID_INPUT"
   ) {
     sendJson(res, 400, {
@@ -746,8 +728,6 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
   if (!hasFormat && !hasEpisodeType) {
     return {
       valid: true,
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       type: "episode_preview",
       episodeGenerationMode: normalizedEpisodeGenerationMode.value
     };
@@ -761,7 +741,6 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
     };
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (formatVersion === EPISODE_PREVIEW_FORMAT_VERSION && episodeType === EPISODE_PREVIEW_TYPE) {
     if (!normalizedEpisodeGenerationMode.valid) {
       return {
@@ -773,8 +752,6 @@ function resolveGenerationRouteMode(formatVersion, episodeType, episodeGeneratio
 
     return {
       valid: true,
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       type: "episode_preview",
       episodeGenerationMode: normalizedEpisodeGenerationMode.value
     };
@@ -792,8 +769,6 @@ function normalizeEpisodeGenerationMode(value) {
     return {
       valid: true,
       provided: false,
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       value: EPISODE_GENERATION_MODE_REAL
     };
   }
@@ -807,14 +782,10 @@ function normalizeEpisodeGenerationMode(value) {
     return {
       valid: true,
       provided: false,
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       value: EPISODE_GENERATION_MODE_REAL
     };
   }
 
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (normalized === EPISODE_GENERATION_MODE_DETERMINISTIC || normalized === EPISODE_GENERATION_MODE_REAL) {
     return {
       valid: true,
@@ -835,7 +806,6 @@ function buildEpisodePreviewPayload(result, options) {
     requestId: input.requestId ? input.requestId : null,
     userMessage: input.userMessage ? input.userMessage : "Episode preview generated.",
     formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
-    // genericity-check: allow -- infrastructure literal per genericity policy
     episodeType: EPISODE_PREVIEW_TYPE,
     episodeGenerationMode,
     generationResult: Object.prototype.hasOwnProperty.call(input, "generationResult")
@@ -1068,9 +1038,7 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  // genericity-check: allow -- infrastructure literal per genericity policy
   let cleanPath = pathname === "/" ? "/index.html" : pathname;
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (cleanPath === "/favicon.ico") {
     cleanPath = "/favicon.svg";
   }
@@ -1086,7 +1054,7 @@ async function serveStatic(req, res, pathname, root) {
   try {
     stat = await fsp.stat(filePath);
   } catch (_error) {
-    // If the path has no file extension it's an SPA client-side route вЂ” serve index.html
+    // If the path has no file extension it's an SPA client-side route — serve index.html
     // so the browser can reload or share the URL and land on the correct view.
     if (!path.extname(cleanPath)) {
       await serveStatic(req, res, "/index.html", root);

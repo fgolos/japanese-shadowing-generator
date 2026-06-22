@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { buildPodcastDrillPass1Prompt } = require("./podcastDrillPass1PromptBuilder");
 const { ERROR_CODES } = require("./constants");
@@ -139,7 +139,6 @@ function createPodcastDrillPass1Generator(env, options) {
       return {
         ok: false,
         errorCode: "PODCAST_DRILL_PASS1_EMPTY_OUTPUT",
-        // genericity-check: allow -- infrastructure literal per genericity policy
         diagnostics: ["No output from provider"]
       };
     }
@@ -158,7 +157,6 @@ function createPodcastDrillPass1Generator(env, options) {
       return {
         ok: false,
         errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT",
-        // genericity-check: allow -- infrastructure literal per genericity policy
         diagnostics: ["PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT"]
       };
     }
@@ -194,7 +192,7 @@ function buildMockPass1Output(topic, lineCount) {
     { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
     { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
     { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
-    { speaker: "A", englishMeaning: "I will clean my room, then cook dinner.", japaneseText: "私は部屋を片づけて、夜ごはんを作るよ。" },
+    { speaker: "A", englishMeaning: "I will clean my room, then cook dinner.", japaneseText: "私は部屋を片づけてから、夜ごはんを作るよ。" },
     { speaker: "B", englishMeaning: "Great, have a good weekend.", japaneseText: "いいね、週末楽しんで。" },
     { speaker: "A", englishMeaning: "Thanks, you too.", japaneseText: "ありがとう、そっちもね。" },
     { speaker: "B", englishMeaning: "See you next week.", japaneseText: "また来週ね。" },

@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 
@@ -9,7 +9,7 @@ function splitSentences(text, language) {
   }
 
   const sentenceRegex = language === "ja"
-    ? /[^\u3002\uFF01\uFF1F!?]+[\u3002\uFF01\uFF1F!?]?/gu
+    ? /[^。！？!?]+[。！？!?]?/gu
     : /[^.!?]+[.!?]?/g;
   const parts = [];
   for (const match of value.matchAll(sentenceRegex)) {
@@ -26,7 +26,7 @@ function endsWithQuestion(text) {
   if (!value) {
     return false;
   }
-  return /(?:[?\uFF1F]|か(?:[。.!?\u3002\uFF01\uFF1F])?)$/.test(value);
+  return /[?？]$/.test(value) || /か。$/.test(value) || /か$/.test(value);
 }
 
 function containsJapaneseCharacters(text) {

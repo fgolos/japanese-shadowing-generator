@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,7 +17,6 @@ const EPISODE_CANONICAL_TYPES = [
   "textbook_exercise_drill",
   "vocabulary_drill"
 ];
-// genericity-check: allow -- infrastructure literal per genericity policy
 const EPISODE_TYPES = [EPISODE_CANONICAL_FORMAT];
 const DIALOGUE_PRACTICE_SECTION_ORDER = [
   "brief_intro",
@@ -48,20 +47,13 @@ const VOCABULARY_DRILL_SECTION_ORDER = [
 const EPISODE_ROLES = ["narrator_en", "speaker_male_ja", "speaker_female_ja"];
 const EPISODE_INTERACTIONS = ["listen", "repeat", "answer", "shadow"];
 const LEGACY_SECTION_NAMES = [
-  // genericity-check: allow -- infrastructure literal per genericity policy
   "vocabulary_warmup",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   "grammar_sandwich",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   "flowing_dialogue",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   "active_challenge",
-  // genericity-check: allow -- infrastructure literal per genericity policy
   "outro_challenge"
 ];
-// genericity-check: allow -- infrastructure literal per genericity policy
 const FINAL_NARRATOR_ACTION_WORD_RE = /\b(shadow|repeat|answer|say|respond|speak)\b/i;
-// genericity-check: allow -- infrastructure literal per genericity policy
 const PROGRESSIVE_FORBIDDEN_ENGLISH_INSTRUCTION_RE = /(let'?s start|i will add|now connect|use the same pattern|final line)/i;
 const PROGRESSIVE_NATURAL_SPEED_MIN = 0.99;
 
@@ -147,8 +139,6 @@ function buildCanonicalEpisodeV1(input) {
   return buildEpisodeV1({
     ...source,
     format: EPISODE_CANONICAL_FORMAT,
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    // genericity-check: allow -- infrastructure literal per genericity policy
     episode_type: EPISODE_CANONICAL_TYPE
   });
 }
@@ -411,8 +401,6 @@ function validateControlledVariation(section, diagnostics) {
       diagnostics.push(`/sections/3/steps/${index * 2}/role must be narrator_en`);
     }
     const promptText = String(promptStep.text || "").trim();
-    // genericity-check: allow -- infrastructure literal per genericity policy
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (!/^say:/i.test(promptText)) {
       diagnostics.push(`/sections/3/steps/${index * 2}/text must use short Say:-style English prompt`);
     }
@@ -484,7 +472,6 @@ function validateFinalNaturalPassNarration(section, diagnostics) {
       continue;
     }
     const text = String(step.text || "").trim();
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (FINAL_NARRATOR_ACTION_WORD_RE.test(text)) {
       diagnostics.push(`/sections/5/steps/${index}/text must not ask learner action words in listen-only final_natural_pass`);
     }
@@ -586,21 +573,18 @@ function validateProgressiveBoundarySection(section, sectionIndex, expectedType,
 
 function normalizeGrammarNeedles(grammarFocus) {
   const raw = String(grammarFocus || "").trim().replace(/\s+/g, "");
-  const needles = (raw.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFFгЂ…гѓ¶гѓјгЂњпЅћ]+/g) || [])
+  const needles = (raw.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF々ヶー〜～]+/g) || [])
     .map((value) => String(value || "").trim())
     .filter(Boolean);
   const set = new Set(needles);
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  if (raw.includes("гЃџг‚Љ")) {
-    set.add("гЃџг‚Љ");
+  if (raw.includes("たり")) {
+    set.add("たり");
   }
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  if (raw.includes("гЃЁгЃ„гЃ„")) {
-    set.add("гЃЁгЃ„гЃ„");
+  if (raw.includes("といい")) {
+    set.add("といい");
   }
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  if (raw.includes("гЃџгЃ„")) {
-    set.add("гЃџгЃ„");
+  if (raw.includes("たい")) {
+    set.add("たい");
   }
   return Array.from(set);
 }
@@ -640,7 +624,6 @@ function validateProgressiveSentences(section, episode, diagnostics) {
     if (containsJapaneseCharacters(enStep.text)) {
       diagnostics.push(`/sections/1/steps/${index}/text narrator_en steps must not contain Japanese text`);
     }
-    // genericity-check: allow -- infrastructure literal per genericity policy
     if (PROGRESSIVE_FORBIDDEN_ENGLISH_INSTRUCTION_RE.test(String(enStep.text || ""))) {
       diagnostics.push(`/sections/1/steps/${index}/text must be a direct meaning/translation, not instruction text`);
     }
@@ -960,11 +943,9 @@ function validateVocabularyDrillSections(episode) {
     const wordNaturalText = String(wordNatural.text || "").trim();
     const wordHasLatin = containsLatinLetters(wordText) || containsLatinLetters(wordNaturalText);
     if (wordHasLatin) {
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (String(wordClear.chunkType || "") !== "phrase") {
         diagnostics.push(`/sections/1/steps/${index + 1}/chunkType must be phrase for Latin vocabulary display text`);
       }
-      // genericity-check: allow -- infrastructure literal per genericity policy
       if (String(wordNatural.chunkType || "") !== "phrase") {
         diagnostics.push(`/sections/1/steps/${index + 2}/chunkType must be phrase for Latin vocabulary display text`);
       }
@@ -1028,8 +1009,6 @@ function validateVocabularyDrillSections(episode) {
     }
     if (isJapaneseSpeakerRole(step.role) && containsLatinLetters(text)) {
       const stepId = String(step.id || "");
-      // genericity-check: allow -- infrastructure literal per genericity policy
-      // genericity-check: allow -- infrastructure literal per genericity policy
       const isWordStep = /-word-(clear|natural)$/.test(stepId);
       const isSentenceStep = /-(collocation|example)-(clear|natural)$/.test(stepId);
 
@@ -1074,17 +1053,12 @@ function validateEpisodeV1(episode) {
 
   const canonicalType = String((episode && episode.episode_type) || "").trim();
   let sectionValidation;
-  // genericity-check: allow -- infrastructure literal per genericity policy
   if (canonicalType === "dialogue_practice") {
     sectionValidation = validateDialoguePracticeSections(episode);
-  // genericity-check: allow -- infrastructure literal per genericity policy
   } else if (canonicalType === "progressive_grammar_drill") {
     sectionValidation = validateProgressiveGrammarDrillSections(episode);
-  // genericity-check: allow -- infrastructure literal per genericity policy
-  // genericity-check: allow -- infrastructure literal per genericity policy
   } else if (canonicalType === "textbook_exercise_drill" || canonicalType === "transformation_drill") {
     sectionValidation = validateTransformationDrillSections(episode);
-  // genericity-check: allow -- infrastructure literal per genericity policy
   } else if (canonicalType === "vocabulary_drill") {
     sectionValidation = validateVocabularyDrillSections(episode);
   } else {
