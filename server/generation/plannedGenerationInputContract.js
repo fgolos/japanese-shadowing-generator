@@ -30,6 +30,8 @@ const {
   validateAndNormalizeGenerationSettings
 } = require("./generationSettings");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
+const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
+const { parseManualVocabularyList } = require("./vocabularyListParser");
 
 const PLANNED_GENERATION_INPUT_SCHEMA_VERSION = "planned_generation_input_v1";
 
@@ -133,7 +135,9 @@ const PLANNED_GENERATION_INPUT_ERROR_CODES = Object.freeze({
   PLANNED_INPUT_GENERATOR_INPUT_KIND_MISMATCH: "PLANNED_INPUT_GENERATOR_INPUT_KIND_MISMATCH",
   PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID: "PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID",
   PLANNED_INPUT_LEARNER_LEVEL_MISMATCH: "PLANNED_INPUT_LEARNER_LEVEL_MISMATCH",
+  PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED: "PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED",
   PLANNED_INPUT_PLANNING_METADATA_INVALID: "PLANNED_INPUT_PLANNING_METADATA_INVALID",
+  PLANNED_INPUT_REQUESTED_SELECTED_FORMAT_MISMATCH: "PLANNED_INPUT_REQUESTED_SELECTED_FORMAT_MISMATCH",
   PLANNED_INPUT_DIAGNOSTICS_INVALID: "PLANNED_INPUT_DIAGNOSTICS_INVALID"
 });
 
@@ -436,6 +440,33 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     );
   }
 
+  // Cross-field invariant: a manual vocabulary list must parse into at least one
+  // entry and must not exceed the finalized vocabulary generator's term capacity
+  // for the chosen duration. The standalone contract must never accept an input
+  // the existing generator is structurally guaranteed to reject. Parsing here
+  // mirrors the generator's parseManualVocabularyList (newline-delimited), so a
+  // single supplied string holding many newline-separated terms is counted as
+  // many entries rather than one.
+  if (
+    selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
+    && input.generatorInput.contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+  ) {
+    const parsedEntries = parseManualVocabularyList(input.generatorInput.vocabularyTerms);
+    if (parsedEntries.length < 1) {
+      return fail(
+        PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID,
+        "Planned generation input manual vocabulary list must contain at least one entry."
+      );
+    }
+    const capacity = getVocabularyTermCapacity(input.targetDurationSec);
+    if (typeof capacity !== "number" || parsedEntries.length > capacity) {
+      return fail(
+        PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED,
+        "Planned generation input manual vocabulary list exceeds the term capacity for the chosen duration."
+      );
+    }
+  }
+
   // planningMetadata: strict { requestedPracticeFormat, selectionReason,
   // confidence, interpretedGoal } carried directly from the validated plan.
   const planningMetadata = input.planningMetadata;
@@ -446,14 +477,23 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     );
   }
   const requestedPracticeFormat = planningMetadata.requestedPracticeFormat;
-  if (
-    requestedPracticeFormat !== AUTO_PRACTICE_FORMAT
-    && !isKnownPracticeFormat(requestedPracticeFormat)
-  ) {
-    return fail(
-      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
-      "Planned generation input planningMetadata.requestedPracticeFormat is invalid."
-    );
+  if (requestedPracticeFormat !== AUTO_PRACTICE_FORMAT) {
+    // An explicit requested format must be a known, currently enabled format,
+    // not merely a recognized one.
+    if (!isKnownPracticeFormat(requestedPracticeFormat) || !isEnabledPracticeFormat(requestedPracticeFormat)) {
+      return fail(
+        PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+        "Planned generation input planningMetadata.requestedPracticeFormat is invalid."
+      );
+    }
+    // Cross-field invariant: an explicit requested format must equal the format
+    // that was ultimately selected.
+    if (requestedPracticeFormat !== selectedPracticeFormat) {
+      return fail(
+        PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_REQUESTED_SELECTED_FORMAT_MISMATCH,
+        "Planned generation input planningMetadata.requestedPracticeFormat must equal selectedPracticeFormat when not auto."
+      );
+    }
   }
   if (!isNonEmptyString(planningMetadata.selectionReason)) {
     return fail(

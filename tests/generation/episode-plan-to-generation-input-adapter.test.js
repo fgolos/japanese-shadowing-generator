@@ -381,3 +381,22 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
   });
 }
 
+test("vocabulary counts a single multiline supplied string as many entries", () => {
+  // One supplied string holding eight newline-separated entries must be counted
+  // as eight terms, exceeding the 300-second capacity of seven. Without this the
+  // single string would be one term here yet expand to many in the generator.
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedTerms: ["a\nb\nc\nd\ne\nf\ng\nh"]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED);
+  assert.deepEqual(result.diagnostics, {
+    suppliedCount: 8,
+    capacity: 7,
+    targetDurationSec: 300
+  });
+});
+

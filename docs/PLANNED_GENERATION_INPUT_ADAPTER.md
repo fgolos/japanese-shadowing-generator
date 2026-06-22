@@ -70,7 +70,11 @@ This table is the single source of truth, exported as
 - `learnerLevel` ← normalized `settings.learnerLevel`
 - term pool ← non-empty string terms from `generationBrief.suppliedTerms` and
   `generatedSupportingMaterial.vocabulary`, trimmed and exact-deduplicated
-  (first-seen order preserved)
+  (first-seen order preserved). Each supplied candidate string is itself **split
+  on CRLF/LF before trimming**, mirroring the finalized parser
+  (`parseManualVocabularyList`). Without this, a single supplied string holding
+  many newline-separated terms would count as one term in the adapter yet expand
+  into many entries in the generator, bypassing the capacity check.
 - if any terms remain → `contentSource = "manual_vocabulary_list"`,
   `vocabularyTerms` = newline-joined terms
 - otherwise → `contentSource = "free_topic"`, `vocabularyTerms = ""`
@@ -89,8 +93,10 @@ capacity. After trimming and exact-deduplicating the term pool, a manual term
 count that exceeds capacity fails adaptation with
 `ADAPTER_VOCABULARY_CAPACITY_EXCEEDED` and deterministic diagnostics
 (`{ suppliedCount, capacity, targetDurationSec }`). Terms are never truncated or
-silently discarded. The capacity mapping lives in one named compatibility
-constant, `VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC`:
+silently discarded. The capacity mapping lives in **one shared compatibility
+module**, `server/generation/generatorCompatibilityProfiles.js`, which exports
+`VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC` and the
+`getVocabularyTermCapacity(targetDurationSec)` helper:
 
 | `targetDurationSec` | term capacity |
 | ------------------- | ------------- |
@@ -98,9 +104,11 @@ constant, `VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC`:
 | `300`               | `7`           |
 | `420`               | `10`          |
 
-This mirrors `vocabularyDrillGenerator.resolveItemProfile` /
-`vocabularyDrillPromptBuilder`. **Phase 2B must keep this compatibility constant
-aligned with the existing generator profile.**
+This single source of truth is consumed by **both** the adapter and the
+`planned_generation_input_v1` contract, mirroring
+`vocabularyDrillGenerator.resolveItemProfile` /
+`vocabularyDrillPromptBuilder`. **Any later phase must keep this compatibility
+constant aligned with the existing generator profile.**
 
 ### Transformation drill
 - `topic` ← `episodePlan.interpretedGoal`
@@ -147,6 +155,22 @@ never silently lost.
 - When `grounding.mode === "source_bound"`, every
   `generatedSupportingMaterial` array must be empty
   (`PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY`).
+- **Standalone vocabulary capacity.** When `selectedPracticeFormat ===
+  "vocabulary_drill"` and `generatorInput.contentSource ===
+  "manual_vocabulary_list"`, the contract independently re-parses
+  `generatorInput.vocabularyTerms` with the finalized
+  `parseManualVocabularyList` and enforces the shared per-duration capacity
+  (`getVocabularyTermCapacity`). An empty parse fails with
+  `PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID`; an over-capacity parse fails
+  with `PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED`. This makes the contract
+  self-sufficient: it never accepts an input the finalized vocabulary generator
+  is structurally guaranteed to reject, even without the adapter.
+- **Requested/selected format consistency.** In `planningMetadata`, a
+  `requestedPracticeFormat` other than `"auto"` must be a **known and currently
+  enabled** format (`PLANNED_INPUT_PLANNING_METADATA_INVALID` otherwise) and must
+  exactly equal `selectedPracticeFormat`
+  (`PLANNED_INPUT_REQUESTED_SELECTED_FORMAT_MISMATCH` otherwise). An explicit
+  request can never be silently re-selected to a different format.
 
 ## Grounding provenance
 
@@ -210,10 +234,15 @@ either reported as unapplied or folded into existing text fields:
 - **Grounding mode** — preserved in `grounding` but not yet consumed by any
   generator.
 
-## Phase 2B integration plan (not in this commit)
+## Phase 2B integration (implemented separately)
 
-A later phase would: invoke the planner from a service, pass its validated plan
-through this adapter, run any required analysis (for transformation), and route
-`generatorInput` to the matching finalized generator — without changing the
-finalized generators, the universal request contract, or the episode output
-contract.
+Phase 2B now consumes this adapter from an **internal** planner-aware
+orchestrator (`plannedEpisodeGenerationOrchestrator.js`) and a planned generation
+executor (`plannedGenerationExecutor.js`). The orchestrator invokes the planner,
+passes its validated plan through this adapter, re-validates the resulting
+`planned_generation_input_v1`, and the executor deterministically translates it
+into the existing `generateLessonService` input (the only boundary that calls the
+finalized generators). This is wired **only internally** — it does not change the
+finalized generators, the universal request contract, the episode output
+contract, or the HTTP API/UI. See
+`docs/PLANNED_EPISODE_GENERATION_ORCHESTRATOR.md`.

@@ -1,0 +1,294 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  PLANNED_EXECUTION_ERROR_CODES,
+  buildGenerationServiceInput,
+  createPlannedGenerationExecutor
+} = require("../../server/generation/plannedGenerationExecutor");
+const {
+  PLANNED_GENERATION_INPUT_SCHEMA_VERSION,
+  FORMAT_TO_CANONICAL_EPISODE_TYPE,
+  VOCABULARY_CONTENT_SOURCES
+} = require("../../server/generation/plannedGenerationInputContract");
+const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
+const { GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
+
+const IMAGE_A = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
+const IMAGE_B = { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,BBBB" };
+
+function normalizedSettings(overrides) {
+  return Object.assign({}, DEFAULT_GENERATION_SETTINGS, overrides || {});
+}
+
+function emptyMaterial() {
+  return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };
+}
+
+function buildGeneratorInput(format, overrides) {
+  let gi;
+  switch (format) {
+    case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
+      gi = {
+        kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+        topic: "ordering coffee",
+        grammarFocus: "polite requests",
+        learnerBoundaryText: "Make a polite request.",
+        bannedConcepts: ["keigo"]
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
+      gi = {
+        kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+        topic: "daily routine",
+        grammarTarget: "te-form",
+        learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
+        topicPreferences: ["Progression objective: increase length"]
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
+      gi = {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+        topic: "fruit",
+        learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
+        contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+        vocabularyTerms: "りんご\nバナナ"
+      };
+      break;
+    case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
+    default:
+      gi = {
+        kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+        topic: "tense shift",
+        images: [IMAGE_A],
+        optionalInstruction: "Transform each sentence.",
+        requiresAnalysis: true
+      };
+      break;
+  }
+  return Object.assign(gi, overrides || {});
+}
+
+function buildPlannedInput(format, overrides) {
+  const opts = overrides || {};
+  const base = {
+    schemaVersion: PLANNED_GENERATION_INPUT_SCHEMA_VERSION,
+    selectedPracticeFormat: format,
+    canonicalEpisodeType: FORMAT_TO_CANONICAL_EPISODE_TYPE[format],
+    targetDurationSec: 300,
+    settings: normalizedSettings(),
+    grounding: {
+      mode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+      observedMaterial: emptyMaterial(),
+      generatedSupportingMaterial: emptyMaterial()
+    },
+    generatorInput: buildGeneratorInput(format, opts.generatorInput),
+    planningMetadata: {
+      requestedPracticeFormat: "auto",
+      selectionReason: "Selected because it fits the interpreted goal.",
+      confidence: 0.9,
+      interpretedGoal: "Practise the target structure."
+    },
+    adaptationDiagnostics: {
+      appliedPlanFields: [],
+      unappliedPlanFields: [],
+      warnings: []
+    }
+  };
+  const topLevelOverrides = Object.assign({}, opts);
+  delete topLevelOverrides.generatorInput;
+  return Object.assign(base, topLevelOverrides);
+}
+
+function recordingService(impl) {
+  const calls = [];
+  return {
+    calls,
+    generateLesson(input, runtimeOptions) {
+      calls.push({ input, runtimeOptions });
+      if (typeof impl === "function") {
+        return impl(input, runtimeOptions);
+      }
+      return { status: "ok", generationResult: { kind: "episode_v1_podcast_drill_real" } };
+    }
+  };
+}
+
+// --- input validation ---
+
+test("rejects malformed planned input before calling the service", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute({ not: "valid" });
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, "validation");
+  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_INPUT_INVALID);
+  assert.equal(service.calls.length, 0, "service must not be called for invalid input");
+});
+
+test("reports the service as unavailable when none is injected", async () => {
+  const executor = createPlannedGenerationExecutor({});
+  const result = await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_SERVICE_UNAVAILABLE);
+});
+
+// --- exact translation ---
+
+test("buildGenerationServiceInput translates dialogue exactly", () => {
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  const input = buildGenerationServiceInput(planned);
+  assert.deepEqual(input, {
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    canonicalEpisodeType: "dialogue_practice",
+    targetDurationSec: 300,
+    settings: planned.settings,
+    topic: "ordering coffee",
+    grammarFocus: "polite requests",
+    learnerBoundaryText: "Make a polite request.",
+    bannedConcepts: ["keigo"]
+  });
+});
+
+test("buildGenerationServiceInput keeps progressive canonical type and fields", () => {
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL);
+  const input = buildGenerationServiceInput(planned);
+  assert.equal(input.canonicalEpisodeType, "progressive_grammar_drill");
+  assert.equal(input.topic, "daily routine");
+  assert.equal(input.grammarTarget, "te-form");
+  assert.equal(input.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+  assert.deepEqual(input.topicPreferences, ["Progression objective: increase length"]);
+});
+
+test("buildGenerationServiceInput forwards the private vocabulary contentSource", () => {
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  const input = buildGenerationServiceInput(planned);
+  assert.equal(input.canonicalEpisodeType, "vocabulary_drill");
+  assert.equal(input.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
+  assert.equal(input.vocabularyTerms, "りんご\nバナナ");
+  assert.equal(input.topic, "fruit");
+  assert.equal(input.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+});
+
+test("buildGenerationServiceInput maps a single transformation image", () => {
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL);
+  const input = buildGenerationServiceInput(planned);
+  assert.equal(input.canonicalEpisodeType, "transformation_drill");
+  assert.deepEqual(input.image, IMAGE_A);
+  assert.equal(input.optionalInstruction, "Transform each sentence.");
+  assert.ok(!Object.prototype.hasOwnProperty.call(input, "images"), "must not forward images[]");
+});
+
+// --- transformation image-count execution constraint ---
+
+test("transformation with zero images fails and the service is not called", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
+    generatorInput: { images: [] }
+  });
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED);
+  assert.equal(service.calls.length, 0);
+});
+
+test("transformation with one image forwards exactly that image", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
+    generatorInput: { images: [IMAGE_B] }
+  });
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.calls.length, 1);
+  assert.deepEqual(service.calls[0].input.image, IMAGE_B);
+});
+
+test("transformation with multiple images fails and the service is not called", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
+    generatorInput: { images: [IMAGE_A, IMAGE_B] }
+  });
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED);
+  assert.equal(service.calls.length, 0);
+});
+
+// --- result normalization ---
+
+test("generation-service success output is preserved unchanged", async () => {
+  const serviceOutput = {
+    status: "ok",
+    requestId: "req-1",
+    generationResult: { kind: "episode_v1_podcast_drill_real", episode: { episode_type: "dialogue_practice" } },
+    userMessage: "done"
+  };
+  const service = recordingService(() => serviceOutput);
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true);
+  assert.equal(result.generationResult, serviceOutput, "service output must be preserved by reference and unchanged");
+});
+
+test("known service failure is normalized with preserved error codes", async () => {
+  const serviceOutput = {
+    status: "error",
+    errorCodes: ["PROVIDER_ERROR"],
+    userMessage: "Generation failed.",
+    generationResult: { kind: "episode_v1_podcast_drill_real", episode: null }
+  };
+  const service = recordingService(() => serviceOutput);
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, "generation");
+  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED);
+  assert.ok(result.errorCodes.includes("PROVIDER_ERROR"));
+  assert.equal(result.generationResult, serviceOutput);
+});
+
+test("thrown service error is sanitized", async () => {
+  const service = recordingService(() => {
+    throw new Error("data:image/png;base64,SECRET raw provider output");
+  });
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, "generation");
+  assert.deepEqual(result.errorCodes, [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_SERVICE_THROWN]);
+  assert.equal(result.userMessage, "Planned episode generation failed.");
+  assert.ok(!JSON.stringify(result).includes("SECRET"), "thrown details must not leak");
+});
+
+// --- purity + passthrough ---
+
+test("the planned input is not mutated", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  const snapshot = JSON.parse(JSON.stringify(planned));
+  await executor.execute(planned);
+  assert.deepEqual(planned, snapshot);
+});
+
+test("runtimeOptions are passed through to the service unchanged", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const runtimeOptions = { onProgress: () => {}, marker: "passthrough" };
+  await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE), runtimeOptions);
+  assert.equal(service.calls.length, 1);
+  assert.equal(service.calls[0].runtimeOptions, runtimeOptions);
+});
+
+test("the service is invoked at most once (no retries)", async () => {
+  const service = recordingService(() => ({ status: "error", errorCodes: ["PROVIDER_ERROR"], userMessage: "x" }));
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(service.calls.length, 1);
+});

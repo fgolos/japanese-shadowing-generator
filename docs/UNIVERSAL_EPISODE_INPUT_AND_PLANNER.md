@@ -1,8 +1,12 @@
 # Universal Episode Input and AI Planner
 
-Status: Phase 1 (contracts and mock planner only). The generation UI and the
-existing finalized generators are unchanged. The planner is not yet connected to
-generation, and no real AI provider call is made.
+Status: Phase 2B (planner-aware orchestration wired to the finalized generators
+**internally only**). The contracts, mock planner, plan-to-generation-input
+adapter, planned generation executor, and the planner-aware orchestrator are all
+implemented and unit/integration tested. The generation UI and the existing
+finalized generators are unchanged. The orchestrator is **not** connected to
+`/api/generate-lesson` or any UI, and no real AI planner provider call is made
+(the planner is still the deterministic mock).
 
 ## Why remove "What are you studying?"
 
@@ -274,13 +278,26 @@ must not select a format based on content.
 
 ## Phased implementation roadmap
 
-- Phase 1 (this change): contracts, registry, mock planner, legacy adapter
+- Phase 1 (done): contracts, registry, mock planner, legacy adapter
   boundary, documentation, unit tests. No UI changes; planner not connected; no
   real AI call.
-- Phase 2: connect the planner output to a generation-brief adapter that
-  translates briefs into existing generator inputs (without changing finalized
-  output formats).
-- Phase 3: implement the real AI planner provider behind the same contract.
+- Phase 2A (done): deterministic, runtime-inert plan-to-generation-input
+  adapter (`episodePlanToGenerationInputAdapter.js`) plus the strict
+  `planned_generation_input_v1` contract
+  (`plannedGenerationInputContract.js`). Pure translation only; nothing wired to
+  generation.
+- Phase 2B (done): an **internal** planner-aware orchestration pipeline
+  (`plannedEpisodeGenerationOrchestrator.js`) that runs
+  `universal request → normalize/validate → planner → validate plan → adapt →
+  validate planned input → executor → existing generateLessonService`. The
+  executor (`plannedGenerationExecutor.js`) is the only boundary that invokes
+  the finalized generation service (via dependency injection). Finalized
+  generators, prompt builders, episode output contracts, audio, artifacts, the
+  source-category router, and the HTTP API/UI are all untouched. See
+  `docs/PLANNED_EPISODE_GENERATION_ORCHESTRATOR.md`.
+- Phase 3: implement the real AI planner provider behind the same
+  `planEpisode(normalizedRequest)` contract; the orchestrator consumes it as a
+  drop-in replacement for the mock planner.
 - Phase 4: update the generation UI to drop "What are you studying?" and use the
   universal input plus `auto`.
 - Phase 5: migrate legacy callers through the adapter and retire the

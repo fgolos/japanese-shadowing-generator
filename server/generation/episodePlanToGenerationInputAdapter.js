@@ -29,6 +29,7 @@ const {
   VOCABULARY_CONTENT_SOURCES,
   validatePlannedGenerationInput
 } = require("./plannedGenerationInputContract");
+const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
 
 const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_REQUEST_INVALID: "ADAPTER_REQUEST_INVALID",
@@ -37,18 +38,6 @@ const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_UNSUPPORTED_MAPPING: "ADAPTER_UNSUPPORTED_MAPPING",
   ADAPTER_VOCABULARY_CAPACITY_EXCEEDED: "ADAPTER_VOCABULARY_CAPACITY_EXCEEDED",
   ADAPTER_UNADAPTABLE_FIELD: "ADAPTER_UNADAPTABLE_FIELD"
-});
-
-// Finalized vocabulary-drill term capacity per supported target duration. This
-// MUST stay aligned with the existing vocabulary generator's duration profile
-// (see vocabularyDrillGenerator.resolveItemProfile / vocabularyDrillPromptBuilder):
-//   180s -> 4 terms, 300s -> 7 terms, 420s -> 10 terms.
-// Phase 2B must keep this compatibility constant aligned with that generator
-// profile; it is the single source of truth used by the adapter.
-const VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC = Object.freeze({
-  180: 4,
-  300: 7,
-  420: 10
 });
 
 function deepClone(value) {
@@ -65,6 +54,12 @@ function fail(errorCode, userMessage, extraCodes) {
 
 // Collect non-empty trimmed string terms from the supplied sources, preserving
 // first-seen order and exact-deduplicating them.
+//
+// Each supplied candidate is itself split on CRLF or LF before trimming. This
+// mirrors the finalized vocabulary parser (parseManualVocabularyList), which
+// splits vocabularyTerms by newline. Without this, a single supplied string
+// holding many newline-separated terms would be counted as one term here yet be
+// expanded into many entries by the generator, bypassing the capacity check.
 function collectVocabularyTerms(sources) {
   const seen = new Set();
   const terms = [];
@@ -76,12 +71,14 @@ function collectVocabularyTerms(sources) {
       if (typeof candidate !== "string") {
         continue;
       }
-      const trimmed = candidate.trim();
-      if (!trimmed || seen.has(trimmed)) {
-        continue;
+      for (const line of candidate.split(/\r\n|\r|\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || seen.has(trimmed)) {
+          continue;
+        }
+        seen.add(trimmed);
+        terms.push(trimmed);
       }
-      seen.add(trimmed);
-      terms.push(trimmed);
     }
   }
   return terms;
@@ -142,7 +139,7 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   // Enforce the finalized vocabulary generator's term capacity for the chosen
   // duration. Terms are never truncated or silently discarded; an oversupplied
   // manual list deterministically fails adaptation.
-  const capacity = VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC[settings.targetDurationSec];
+  const capacity = getVocabularyTermCapacity(settings.targetDurationSec);
   if (terms.length > capacity) {
     return {
       ok: false,

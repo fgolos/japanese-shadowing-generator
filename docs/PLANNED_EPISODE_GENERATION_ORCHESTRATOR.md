@@ -1,0 +1,204 @@
+# Planned Episode Generation Orchestrator (Phase 2B)
+
+## Scope
+
+Phase 2B adds an **internal**, planner-aware orchestration pipeline that connects
+the universal episode planner architecture to the existing finalized generation
+service. It is fully wired **end to end internally** but is intentionally
+**disconnected from the HTTP API and the UI**, and it does **not** implement the
+real AI planner (the planner is still the deterministic mock).
+
+Two new modules plus the shared compatibility profile make up this phase:
+
+- `server/generation/plannedGenerationExecutor.js` — the single boundary that
+  deterministically translates a validated `planned_generation_input_v1` into the
+  input shape the existing `generateLessonService` already accepts, then invokes
+  that injected service.
+- `server/generation/plannedEpisodeGenerationOrchestrator.js` — runs the full
+  stage pipeline from a universal request to a generated episode.
+- `server/generation/generatorCompatibilityProfiles.js` — the single source of
+  truth for generator compatibility constants (currently the vocabulary
+  per-duration term capacity), shared by the adapter and the
+  `planned_generation_input_v1` contract.
+
+Nothing in `server/index.js`, the source-category router
+(`contentSourcePracticeRouter.js`), the provider adapter, the finalized format
+generators, the prompt builders, the episode output contracts, audio generation,
+artifact storage, or the UI is changed. The existing `generateLessonService` is
+invoked through dependency injection; its implementation is untouched.
+
+## Stage pipeline
+
+```
+universal request
+  → input_validation        (normalizeEpisodeInputRequest)
+  → planning                (planner.planEpisode — always awaited)
+  → plan_validation         (validateEpisodePlan — independent re-check)
+  → adaptation              (adaptEpisodePlanToGenerationInput)
+  → planned_input_validation(validatePlannedGenerationInput — independent re-check)
+  → execution               (executor.execute → generateLessonService.generateLesson)
+```
+
+Each stage is entered in order and the pipeline **stops on the first failure**.
+The planner is **always awaited**, so a future asynchronous real planner is a
+drop-in replacement. `planner.planEpisode` and `executor.execute` are each
+invoked **at most once**; there are **no retries** anywhere.
+
+## Dependency injection
+
+`createPlannedEpisodeGenerationOrchestrator(options)` accepts:
+
+- `planner` — `{ planEpisode(normalizedRequest) }` (required).
+- `executor` — `{ execute(plannedGenerationInput, runtimeOptions) }` (required).
+- `normalizeRequest` — defaults to `normalizeEpisodeInputRequest`.
+- `validatePlan` — defaults to `validateEpisodePlan`.
+- `adaptPlan` — defaults to `adaptEpisodePlanToGenerationInput`.
+- `validatePlannedInput` — defaults to `validatePlannedGenerationInput`.
+
+`createPlannedGenerationExecutor(options)` accepts `generationService`
+(`{ generateLesson(input, runtimeOptions) }`), injected so the executor never
+instantiates `createGenerateLessonService` itself.
+
+## Executor translation
+
+The executor enforces validation, then deterministically translates the validated
+planned input into the existing service input. The common fields are fixed:
+
+```
+{
+  formatVersion: "episode_v1",
+  episodeType: "podcast_drill",
+  episodeGenerationMode: "real",
+  canonicalEpisodeType,   // from the planned input
+  targetDurationSec,
+  settings
+}
+```
+
+Format-specific fields:
+
+| Format                       | Added service-input fields                                        |
+| ---------------------------- | ----------------------------------------------------------------- |
+| `dialogue_practice`          | `topic`, `grammarFocus`, `learnerBoundaryText`, `bannedConcepts`  |
+| `progressive_sentence_drill` | `topic`, `grammarTarget`, `learnerLevel`, `topicPreferences`      |
+| `vocabulary_drill`           | `topic`, `learnerLevel`, `contentSource`, `vocabularyTerms`       |
+| `transformation_drill`       | `topic`, `image` (single), `optionalInstruction`                  |
+
+The executor **never** calls `contentSourcePracticeRouter` and never infers or
+re-selects a format: the planned input already names the format and canonical
+episode type. The vocabulary `contentSource` is a private compatibility
+discriminator passed straight to the existing vocabulary generator path; it is
+**not** a universal-request content source and is never reflected back into the
+universal request.
+
+## Transformation execution limitation
+
+Transformation execution currently supports **exactly one image**:
+
+- **Zero images** fails before the service is called
+  (`PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED`). The existing
+  `textbookExerciseAnalyzer` has an instruction-only path that fabricates
+  deterministic placeholder analysis when no image is present; executing that
+  path would silently invent material, so the boundary refuses it instead.
+- **Multiple images** fails before the service is called
+  (`PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`). The existing analyzer accepts
+  only a single image, so the boundary refuses to drop or merge extras.
+- **Exactly one image** is forwarded as the single `image` object the existing
+  service expects (`generatorInput.images[0]`).
+
+This constraint is enforced **before** translation and **before** the service is
+called, so the service only ever receives a single valid image.
+
+## Result shapes
+
+### Success
+
+```
+{
+  ok: true,
+  generationResult,            // the existing service output, unchanged
+  orchestrationMeta: {
+    schemaVersion: "planned_episode_orchestration_v1",
+    requestedPracticeFormat,
+    selectedPracticeFormat,
+    canonicalEpisodeType,
+    groundingMode,
+    plannerConfidence,
+    stages: [ ...completed stage names ]
+  }
+}
+```
+
+### Failure
+
+```
+{
+  ok: false,
+  stage,                       // the exact stage that failed
+  errorCodes: [ orchestrationCode, ...safe underlying codes ],
+  userMessage,
+  diagnostics?                 // only when present and safe
+}
+```
+
+## No raw-input leakage
+
+Neither success nor failure results expose the normalized request, the episode
+plan, the planned generation input, raw input text, image data URLs, provider
+prompts, or raw provider output. `orchestrationMeta` carries only safe scalar
+provenance (format identifiers, grounding mode, planner confidence, schema
+version, and the list of completed stage names). Thrown planner or executor
+errors are sanitized to a single orchestration error code with a generic
+`userMessage`; their messages and stack traces are never surfaced.
+
+## Progress events
+
+When `runtimeOptions.onProgress` is provided, the orchestrator emits
+orchestration-scope events as it enters each stage:
+
+```
+{ scope: "orchestration", stage }
+```
+
+and forwards the downstream `generateLessonService` progress as generation-scope
+events:
+
+```
+{ scope: "generation", stage, elapsedMs }
+```
+
+A throwing progress consumer **never** fails generation; every callback
+invocation is wrapped defensively.
+
+## Error taxonomy
+
+Orchestrator codes (`PLANNED_ORCHESTRATION_ERROR_CODES`), each prefixed onto the
+safe underlying codes from the failing stage:
+
+- `PLANNED_ORCHESTRATION_INPUT_INVALID` — request normalization failed.
+- `PLANNED_ORCHESTRATION_PLANNER_FAILED` — planner returned a failure (or is
+  unavailable).
+- `PLANNED_ORCHESTRATION_PLANNER_THROWN` — planner threw (sanitized).
+- `PLANNED_ORCHESTRATION_PLAN_INVALID` — the returned plan failed independent
+  validation.
+- `PLANNED_ORCHESTRATION_ADAPTATION_FAILED` — adaptation failed.
+- `PLANNED_ORCHESTRATION_PLANNED_INPUT_INVALID` — the planned input failed
+  independent re-validation.
+- `PLANNED_ORCHESTRATION_EXECUTION_FAILED` — the executor returned a failure (or
+  is unavailable).
+- `PLANNED_ORCHESTRATION_EXECUTOR_THROWN` — the executor threw (sanitized).
+
+Executor codes (`PLANNED_EXECUTION_ERROR_CODES`): `PLANNED_EXECUTION_INPUT_INVALID`,
+`PLANNED_EXECUTION_SERVICE_UNAVAILABLE`,
+`PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED`,
+`PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`,
+`PLANNED_EXECUTION_SERVICE_THROWN`, `PLANNED_EXECUTION_GENERATION_FAILED`.
+
+## What this phase is not
+
+- It is **not** wired into `/api/generate-lesson` or any UI.
+- It does **not** implement the real AI planner. Phase 3 will implement a real
+  planner provider behind the same `planEpisode(normalizedRequest)` interface;
+  the orchestrator consumes it as a drop-in replacement for the mock planner.
+- It does **not** change any finalized generator, prompt builder, episode output
+  contract, audio/artifact path, or the source-category router.

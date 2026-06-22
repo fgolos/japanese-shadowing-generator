@@ -466,3 +466,96 @@ test("transformation accepts zero, one, and multiple valid images", () => {
   }
 });
 
+// --- planningMetadata requested/selected consistency ---
+
+test("planningMetadata explicit requested format must equal selectedPracticeFormat", () => {
+  // Dialogue was selected, but the planner claims an explicit (enabled, known)
+  // vocabulary request. This must be rejected as a requested/selected mismatch.
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "goal"
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.errorCodes,
+    [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_REQUESTED_SELECTED_FORMAT_MISMATCH]
+  );
+});
+
+test("planningMetadata explicit disabled requested format is rejected", () => {
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
+    planningMetadata: {
+      requestedPracticeFormat: "reserved_future_format",
+      selectionReason: "reason",
+      confidence: 0.5,
+      interpretedGoal: "goal"
+    }
+  });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID]);
+});
+
+// --- standalone vocabulary capacity (parsed manual list) ---
+
+function vocabularyWithManualList(vocabularyTerms, durationSec) {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
+  generatorInput.vocabularyTerms = vocabularyTerms;
+  const settings = Object.assign(normalizedSettings(), { targetDurationSec: durationSec });
+  return buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    targetDurationSec: durationSec,
+    settings,
+    generatorInput
+  });
+}
+
+function manualListWithEntries(count) {
+  const lines = [];
+  for (let i = 0; i < count; i += 1) {
+    lines.push(`用語${i}`);
+  }
+  return lines.join("\n");
+}
+
+const VOCAB_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
+
+for (const [duration, capacity] of Object.entries(VOCAB_CAPACITY_BY_DURATION)) {
+  const durationSec = Number(duration);
+
+  test(`standalone vocabulary at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
+    const result = validatePlannedGenerationInput(
+      vocabularyWithManualList(manualListWithEntries(capacity), durationSec)
+    );
+    assert.equal(result.ok, true, JSON.stringify(result));
+  });
+
+  test(`standalone vocabulary at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
+    const result = validatePlannedGenerationInput(
+      vocabularyWithManualList(manualListWithEntries(capacity + 1), durationSec)
+    );
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.errorCodes,
+      [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED]
+    );
+  });
+}
+
+test("standalone vocabulary counts a single multiline string as many entries", () => {
+  // One supplied string holding eight newline-separated entries must exceed the
+  // 300-second capacity of seven, matching the finalized parser's behavior.
+  const eightInOneString = ["a", "b", "c", "d", "e", "f", "g", "h"].join("\n");
+  const result = validatePlannedGenerationInput(vocabularyWithManualList(eightInOneString, 300));
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.errorCodes,
+    [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED]
+  );
+});
+
