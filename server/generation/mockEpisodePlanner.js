@@ -1,0 +1,179 @@
+"use strict";
+
+// Deterministic mock episode planner.
+//
+// This planner exists STRICTLY for tests and local development. It exercises
+// orchestration around the planner contract without pretending to understand
+// the user's input.
+//
+// HARD RULES (intentional non-features):
+// - It must NOT classify arbitrary user text. It performs no keyword matching,
+//   no regexes, no prefixes, no line counting, no Japanese-script detection,
+//   and uses no hard-coded vocabulary.
+// - Format selection depends ONLY on the explicit request and the planner's
+//   configuration, never on the content of input.text or input.images.
+//
+// The real AI planner (a later phase) is what will actually interpret input.
+
+const {
+  AUTO_PRACTICE_FORMAT,
+  PRACTICE_FORMAT_IDS,
+  isEnabledPracticeFormat
+} = require("./episodePracticeFormatRegistry");
+const {
+  EPISODE_PLAN_SCHEMA_VERSION,
+  GROUNDING_MODES,
+  GENERATION_BRIEF_SCHEMA_IDS,
+  validateEpisodePlan
+} = require("./episodePlanContract");
+
+const DEFAULT_AUTO_FORMAT = PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL;
+const DEFAULT_GROUNDING_MODE = GROUNDING_MODES.SOURCE_PLUS_GENERATED;
+const DEFAULT_CONFIDENCE = 0.5;
+
+const MOCK_PLAN_ERROR_CODES = Object.freeze({
+  MOCK_PLAN_DEFAULT_FORMAT_DISABLED: "MOCK_PLAN_DEFAULT_FORMAT_DISABLED",
+  MOCK_PLAN_FIXTURE_INVALID: "MOCK_PLAN_FIXTURE_INVALID"
+});
+
+// Build a neutral, format-specific generation brief. The brief intentionally
+// does not derive structured pedagogy from the input; it only records that the
+// downstream generator should ground itself in whatever material was supplied.
+function buildNeutralGenerationBrief(formatId) {
+  const sourceMaterialSummary = "Mock planner brief. Source interpretation deferred to the real planner.";
+  const generationConstraints = "Mock constraints. No real pedagogical analysis was performed.";
+
+  switch (formatId) {
+    case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
+      return {
+        learningTarget: "Mock learning target.",
+        transformationDimension: "Mock transformation dimension.",
+        sourceMaterialSummary,
+        generationConstraints
+      };
+    case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
+      return {
+        scenario: "Mock scenario.",
+        communicativeObjective: "Mock communicative objective.",
+        targetLanguageOrMaterial: "Mock target language or material.",
+        generationConstraints
+      };
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
+      return {
+        vocabularySelectionObjective: "Mock vocabulary selection objective.",
+        suppliedTerms: [],
+        topicOrSourceScope: "Mock topic or source scope.",
+        generationConstraints
+      };
+    case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
+    default:
+      return {
+        targetStructureOrGoal: "Mock target structure or communicative goal.",
+        progressionObjective: "Mock progression objective.",
+        sourceMaterialSummary,
+        generationConstraints
+      };
+  }
+}
+
+function buildPlan(requestedPracticeFormat, selectedPracticeFormat, options) {
+  const groundingMode = options.groundingMode || DEFAULT_GROUNDING_MODE;
+  const confidence = typeof options.confidence === "number" ? options.confidence : DEFAULT_CONFIDENCE;
+
+  const plan = {
+    schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
+    requestedPracticeFormat,
+    selectedPracticeFormat,
+    selectionReason: requestedPracticeFormat === AUTO_PRACTICE_FORMAT
+      ? "Mock planner selected the configured neutral default format for auto."
+      : "Mock planner honored the explicitly requested practice format.",
+    confidence,
+    interpretedGoal: "Mock planner placeholder goal. The real planner will interpret the input.",
+    groundingMode,
+    observedMaterial: {
+      grammarPoints: [],
+      vocabulary: [],
+      examples: [],
+      instructions: []
+    },
+    generationBrief: buildNeutralGenerationBrief(selectedPracticeFormat),
+    generationBriefSchemaId: GENERATION_BRIEF_SCHEMA_IDS[selectedPracticeFormat] || null
+  };
+
+  return plan;
+}
+
+// Create a deterministic mock planner.
+//
+// config:
+//   - defaultPracticeFormat: neutral format selected for "auto" (must be enabled)
+//   - groundingMode: grounding mode reported in plans
+//   - confidence: confidence reported in plans
+//   - fixturePlan: when provided, planEpisode returns this exact plan after
+//     structural validation (lets tests supply explicit plans)
+function createMockEpisodePlanner(config) {
+  const settings = config && typeof config === "object" ? config : {};
+  const defaultPracticeFormat = settings.defaultPracticeFormat || DEFAULT_AUTO_FORMAT;
+  const groundingMode = settings.groundingMode || DEFAULT_GROUNDING_MODE;
+  const confidence = typeof settings.confidence === "number" ? settings.confidence : DEFAULT_CONFIDENCE;
+  const fixturePlan = settings.fixturePlan;
+
+  // normalizedRequest is the output of normalizeEpisodeInputRequest. The mock
+  // deliberately ignores normalizedRequest.input contents for selection.
+  function planEpisode(normalizedRequest, planOptions) {
+    const options = planOptions && typeof planOptions === "object" ? planOptions : {};
+    const suppliedFixture = Object.prototype.hasOwnProperty.call(options, "fixturePlan")
+      ? options.fixturePlan
+      : fixturePlan;
+
+    if (suppliedFixture) {
+      const validation = validateEpisodePlan(suppliedFixture);
+      if (!validation.ok) {
+        return {
+          ok: false,
+          errorCodes: [MOCK_PLAN_ERROR_CODES.MOCK_PLAN_FIXTURE_INVALID].concat(validation.errorCodes || []),
+          userMessage: "Supplied mock fixture plan is structurally invalid."
+        };
+      }
+      return { ok: true, plan: validation.plan };
+    }
+
+    const request = normalizedRequest && typeof normalizedRequest === "object" ? normalizedRequest : {};
+    const requestedPracticeFormat = request.practiceFormat === AUTO_PRACTICE_FORMAT || !request.practiceFormat
+      ? AUTO_PRACTICE_FORMAT
+      : request.practiceFormat;
+
+    const selectedPracticeFormat = requestedPracticeFormat === AUTO_PRACTICE_FORMAT
+      ? defaultPracticeFormat
+      : requestedPracticeFormat;
+
+    if (!isEnabledPracticeFormat(selectedPracticeFormat)) {
+      return {
+        ok: false,
+        errorCodes: [MOCK_PLAN_ERROR_CODES.MOCK_PLAN_DEFAULT_FORMAT_DISABLED],
+        userMessage: "Mock planner cannot select a disabled practice format."
+      };
+    }
+
+    const plan = buildPlan(requestedPracticeFormat, selectedPracticeFormat, {
+      groundingMode,
+      confidence
+    });
+
+    const validation = validateEpisodePlan(plan);
+    if (!validation.ok) {
+      return validation;
+    }
+
+    return { ok: true, plan: validation.plan };
+  }
+
+  return { planEpisode };
+}
+
+module.exports = {
+  DEFAULT_AUTO_FORMAT,
+  DEFAULT_GROUNDING_MODE,
+  MOCK_PLAN_ERROR_CODES,
+  createMockEpisodePlanner
+};

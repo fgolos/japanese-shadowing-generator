@@ -1,0 +1,121 @@
+"use strict";
+
+// Universal episode practice-format registry.
+//
+// This registry exists so a future AI planner can read pedagogical descriptions
+// of the finalized practice formats and choose one for "auto" requests.
+//
+// IMPORTANT DESIGN CONSTRAINTS:
+// - The registry describes formats only. It must NOT map input categories,
+//   keywords, prefixes, regexes, or any lexical signal to a format.
+// - Format selection is the planner's job (eventually performed by AI). The
+//   registry never inspects user input.
+
+const AUTO_PRACTICE_FORMAT = "auto";
+
+const PRACTICE_FORMAT_IDS = {
+  TRANSFORMATION_DRILL: "transformation_drill",
+  PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
+  DIALOGUE_PRACTICE: "dialogue_practice",
+  VOCABULARY_DRILL: "vocabulary_drill"
+};
+
+// Stable, ordered registry entries.
+//
+// Each entry is a pure description consumed by the planner:
+// - id:                       stable format identifier
+// - name:                     human-facing display name
+// - purpose:                  why a learner would use this format
+// - suitableActivity:         the learning activity this format produces
+// - generationBriefSchemaId:  identifier of the format-specific brief contract
+// - enabled:                  whether the format may currently be selected
+const PRACTICE_FORMAT_REGISTRY = Object.freeze([
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+    name: "Transformation Drill",
+    purpose:
+      "Build automatic control of a grammatical transformation by repeatedly converting prompts from one form to another.",
+    suitableActivity:
+      "Learner hears a base form and produces a transformed form (for example a tense, politeness, or conjugation shift) under time pressure.",
+    generationBriefSchemaId: "transformation_drill_brief_v1",
+    enabled: true
+  }),
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+    name: "Progressive Sentence Drill",
+    purpose:
+      "Internalize a target structure or communicative goal by building sentences that grow in length and complexity.",
+    suitableActivity:
+      "Learner shadows and repeats progressively expanded sentences that reinforce a single structure or goal.",
+    generationBriefSchemaId: "progressive_sentence_drill_brief_v1",
+    enabled: true
+  }),
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+    name: "Dialogue Practice",
+    purpose:
+      "Practice using language in a realistic conversational exchange tied to a scenario and communicative objective.",
+    suitableActivity:
+      "Learner shadows and responds within a short scenario-based dialogue that models natural turn-taking.",
+    generationBriefSchemaId: "dialogue_practice_brief_v1",
+    enabled: true
+  }),
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+    name: "Vocabulary Drill",
+    purpose:
+      "Strengthen recall and usage of a set of vocabulary terms within a topic or supplied list.",
+    suitableActivity:
+      "Learner practices target terms through repetition and contextual usage examples.",
+    generationBriefSchemaId: "vocabulary_drill_brief_v1",
+    enabled: true
+  }),
+  // Reserved placeholder demonstrating the disabled state. It is intentionally
+  // not implemented and must never be selected by the planner. It exists so the
+  // enabled-state mechanism is observable and testable.
+  Object.freeze({
+    id: "reserved_future_format",
+    name: "Reserved Future Format",
+    purpose: "Placeholder reserved for a future finalized practice format.",
+    suitableActivity: "Not available yet.",
+    generationBriefSchemaId: "reserved_future_format_brief_v1",
+    enabled: false
+  })
+]);
+
+const REGISTRY_BY_ID = new Map(PRACTICE_FORMAT_REGISTRY.map((entry) => [entry.id, entry]));
+
+function listPracticeFormats() {
+  return PRACTICE_FORMAT_REGISTRY.slice();
+}
+
+function listEnabledPracticeFormats() {
+  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true);
+}
+
+function getPracticeFormat(formatId) {
+  if (typeof formatId !== "string") {
+    return null;
+  }
+  return REGISTRY_BY_ID.get(formatId.trim()) || null;
+}
+
+function isKnownPracticeFormat(formatId) {
+  return getPracticeFormat(formatId) !== null;
+}
+
+function isEnabledPracticeFormat(formatId) {
+  const entry = getPracticeFormat(formatId);
+  return Boolean(entry && entry.enabled === true);
+}
+
+module.exports = {
+  AUTO_PRACTICE_FORMAT,
+  PRACTICE_FORMAT_IDS,
+  PRACTICE_FORMAT_REGISTRY,
+  listPracticeFormats,
+  listEnabledPracticeFormats,
+  getPracticeFormat,
+  isKnownPracticeFormat,
+  isEnabledPracticeFormat
+};
