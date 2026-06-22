@@ -2,16 +2,17 @@
 
 const HYPHEN_VARIANTS_RE = /[‐‑‒–—―−﹘﹣－]/g;
 const FULL_WIDTH_PLUS_RE = /[＋]/g;
-const FULL_WIDTH_PERIOD_RE = /[．。]/g;
+const FULL_WIDTH_PERIOD_RE = /[．]/g;
 const FULL_WIDTH_UNDERSCORE_RE = /[＿]/g;
 const FULL_WIDTH_AMPERSAND_RE = /[＆]/g;
 const FULL_WIDTH_SLASH_RE = /[／]/g;
 
 // Grammar for Latin/alphanumeric pronunciation segments:
-// Allows: Latin letters, digits, hyphen, period, plus, ampersand, slash, underscore
+// Allows: Latin letters, digits, hyphen, period (ASCII . and full-width ．), plus, ampersand, slash, underscore
 // Supports both ASCII and full-width variants (normalized during matching)
+// Note: Japanese 。 is explicitly excluded (sentence terminal, not token character)
 // Must contain at least one Latin letter
-const LATIN_SEGMENT_RE = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９.．。＿_\-‐‑‒–—―−﹘﹣－+＋&＆/／]+/g;
+const LATIN_SEGMENT_RE = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９.．＿_\-‐‑‒–—―−﹘﹣－+＋&＆/／]+/g;
 
 function normalizeHyphens(text) {
   return String(text || "").replace(HYPHEN_VARIANTS_RE, "-");

@@ -580,7 +580,7 @@ test("manual list over capacity remains a clear error", async () => {
   assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("capacity")));
 });
 
-test("manual list rejects unsupported non-Japanese arbitrary English terms", async () => {
+test("manual list accepts arbitrary English terms under unified vocabulary policy", async () => {
   const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
   const result = await generator.generate({
     contentSource: "manual_vocabulary_list",
@@ -589,9 +589,10 @@ test("manual list rejects unsupported non-Japanese arbitrary English terms", asy
     learnerLevel: "intermediate"
   });
 
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
-  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("unsupported_term=garden")));
+  // Unified policy accepts arbitrary English terms at structural level.
+  // Linguistic review process handles appropriateness.
+  assert.equal(result.ok, true);
+  assert.ok(result.episode);
 });
 
 test("manual list accepts supported Latin-script Japanese terms", async () => {

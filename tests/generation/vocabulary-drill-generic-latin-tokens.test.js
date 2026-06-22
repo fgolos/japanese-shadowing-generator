@@ -24,19 +24,15 @@ const ACCEPTED_TOKEN_CASES = [
 ];
 
 function buildItem(id, token, kana, overrides) {
-  const hasDot = /\./.test(String(token || ""));
-  const collocationJa = hasDot ? `${token}を学ぶ` : `${token}を学ぶ。`;
-  const exampleJa = hasDot ? `毎日${token}を使って練習します` : `毎日${token}を使って練習します。`;
-
   return {
     id,
     wordJa: token,
     readingKana: kana,
     pronunciations: [{ surface: token, readingKana: kana }],
     meaningEn: "technology term",
-    collocationJa,
+    collocationJa: `${token}を学ぶ。`,
     collocationMeaningEn: "learn this term.",
-    exampleJa,
+    exampleJa: `毎日${token}を使って練習します。`,
     exampleEn: "I practice with this term every day.",
     ...(overrides || {})
   };

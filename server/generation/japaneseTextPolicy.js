@@ -78,28 +78,6 @@ function isValidReadingKana(value) {
   }
   return /^[\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FD-\u30FFー・･\s'’\-]+$/.test(text);
 }
-function isAllowedManualVocabularyWordJa(value) {
-  const text = String(value || "").trim();
-  if (!text) {
-    return false;
-  }
-  // Manual entry must be pure Japanese or known technical/brand terms
-  if (!containsLatinLetters(text)) {
-    return containsJapaneseCharacters(text);
-  }
-
-  if (!containsJapaneseCharacters(text)) {
-    // For pure Latin terms in manual entry, only accept known technical terms
-    // (not arbitrary lowercase words like "hello" or "garden")
-    // Accept only: all-uppercase acronyms or terms with special chars (hyphen, period, plus, etc.)
-    const term = text.trim();
-    return /^[A-Z]{2,}$/.test(term)  // All-uppercase: AI, SNS, USB, etc.
-      || /[.\-+&/_]/.test(term);    // Contains special chars: Wi-Fi, USB-C, Node.js, C++, .NET, etc.
-  }
-
-  // Mixed terms (Latin + Japanese) are allowed for manual entry too
-  return true;
-}
 module.exports = {
   containsKanji,
   containsKana,
@@ -110,6 +88,5 @@ module.exports = {
   getLatinSegments,
   isSupportedLatinJapaneseTerm,
   isAllowedVocabularyWordJa,
-  isAllowedManualVocabularyWordJa,
-  isValidReadingKana
+    isValidReadingKana
 };

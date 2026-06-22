@@ -50,6 +50,32 @@ function countSentences(text) {
   return (matches && matches.length) || 0;
 }
 
+function countJapaneseSentenceTerminators(text) {
+  const normalized = String(text || "").trim();
+  if (!normalized) {
+    return 0;
+  }
+  // Count only Japanese terminal punctuation (。！？)
+  // Exclude periods inside Latin tokens, e.g., Node.js or GPT-4.1
+  const matches = normalized.match(/[。！？]/g);
+  return (matches && matches.length) || 0;
+}
+
+function isValidJapaneseSentence(text) {
+  // Must be Japanese text with exactly one Japanese sentence terminator (。！？)
+  // Periods inside Latin tokens (e.g., Node.js) are not counted as terminators
+  const normalized = String(text || "").trim();
+  if (!normalized) {
+    return false;
+  }
+  if (!containsJapaneseCharacters(normalized)) {
+    return false;
+  }
+  // Exactly one terminal punctuation from Japanese set
+  const terminators = countJapaneseSentenceTerminators(normalized);
+  return terminators === 1;
+}
+
 function isSingleSentenceText(text) {
   return countSentences(text) === 1;
 }
@@ -95,6 +121,7 @@ function validateVocabularyItem(item, index) {
   const extractedSegments = extractDistinctLatinSegmentsFromVocabularyItem(item);
   const extractedMap = new Map(extractedSegments.map((seg) => [seg.key, seg.surface]));
   const seenPronunciationSurfaces = new Set();
+  const surfaceReadingMap = new Map();
 
   for (let pIdx = 0; pIdx < pronunciations.length; pIdx += 1) {
     const plan = pronunciations[pIdx];
@@ -133,6 +160,20 @@ function validateVocabularyItem(item, index) {
         reason: `items[${index}] pronunciations[${pIdx}] surface normalization failed`
       };
     }
+
+    // Check for conflicting readings: same normalized surface with different reading
+    if (surfaceReadingMap.has(key)) {
+      const existingReading = surfaceReadingMap.get(key);
+      if (existingReading !== reading) {
+        return {
+          valid: false,
+          reason: `items[${index}] conflicting readings for surface "${surface}": "${existingReading}" vs "${reading}"`
+        };
+      }
+    } else {
+      surfaceReadingMap.set(key, reading);
+    }
+
     if (seenPronunciationSurfaces.has(key)) {
       return {
         valid: false,
@@ -166,17 +207,17 @@ function validateVocabularyItem(item, index) {
     };
   }
 
-  // Validate collocationJa: must be Japanese, single sentence
+  // Validate collocationJa: must be Japanese, single sentence with proper terminal punctuation
   if (!containsJapaneseCharacters(item.collocationJa)) {
     return {
       valid: false,
       reason: `items[${index}] collocationJa must contain Japanese characters`
     };
   }
-  if (!isSingleSentenceText(item.collocationJa)) {
+  if (!isValidJapaneseSentence(item.collocationJa)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationJa must be a single sentence`
+      reason: `items[${index}] collocationJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
     };
   }
   if (detectJapaneseMetaLanguage(item.collocationJa)) {
@@ -194,17 +235,17 @@ function validateVocabularyItem(item, index) {
     };
   }
 
-  // Validate exampleJa: must be Japanese, single sentence, longer than collocation
+  // Validate exampleJa: must be Japanese, single sentence with proper terminal punctuation, longer than collocation
   if (!containsJapaneseCharacters(item.exampleJa)) {
     return {
       valid: false,
       reason: `items[${index}] exampleJa must contain Japanese characters`
     };
   }
-  if (!isSingleSentenceText(item.exampleJa)) {
+  if (!isValidJapaneseSentence(item.exampleJa)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa must be a single sentence`
+      reason: `items[${index}] exampleJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
     };
   }
   if (detectJapaneseMetaLanguage(item.exampleJa)) {
