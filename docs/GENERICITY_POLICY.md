@@ -88,6 +88,8 @@ The required status check name must be `CI / test` on pull requests to `master`.
 Branch protection ruleset for `master` must enforce:
 
 1. Pull requests are required before merge.
-2. Required status check `CI / test` must pass before merge.
-3. Force pushes are blocked.
-4. Bypass is disallowed for everyone except explicitly named administrators.
+2. Code-owner review is required for genericity enforcement files.
+3. Required status check `CI / test` must pass before merge.
+4. Force pushes are blocked.
+5. Automated-agent bypass is disabled.
+6. Bypass is disallowed for everyone except explicitly named administrators.

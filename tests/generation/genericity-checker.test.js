@@ -61,6 +61,11 @@ test("AST checker flags lexical collections regardless of variable names", () =>
   expectFail("fixtures/genericity/fail-return-array-travel.js", /lexical-collection-array/);
   expectFail("fixtures/genericity/fail-function-arg-array-travel.js", /lexical-collection-array/);
   expectFail("fixtures/genericity/fail-return-freeze-object.js", /lexical-collection-object/);
+  expectFail("fixtures/genericity/fail-array-sns-chatgpt-nodejs.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-array-japanese-markers.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-array-openai-youtube.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-array-long-topic.js", /lexical-collection-array/);
+  expectFail("fixtures/genericity/fail-object-lowercase-lookup.js", /lexical-collection-object/);
 });
 
 test("runtime file outside server/generation is scanned by default server scope", () => {
@@ -96,12 +101,24 @@ test("semantic lexical literals and regex tokens are not globally exempt", () =>
   expectFail("fixtures/genericity/fail-eq-grammar-point-toi.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-eq-wordja-masu.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-regex-openai-topic.js", /lexical-regex-literal|lexical-regex-test/);
+  expectFail("fixtures/genericity/fail-eq-wordja-repair.js", /lexical-equality/);
 });
 
 test("const-bound lexical values are resolved for comparisons, methods, and regex", () => {
   expectFail("fixtures/genericity/fail-const-eq-sns.js", /lexical-equality/);
   expectFail("fixtures/genericity/fail-const-includes-travel.js", /lexical-string-method/);
   expectFail("fixtures/genericity/fail-const-regexp-openai.js", /lexical-regexp-constructor|lexical-regex-test/);
+  expectFail("fixtures/genericity/fail-const-alias-chain.js", /lexical-equality/);
+});
+
+test("context-only structural values are allowed only for recognized fields", () => {
+  expectPass("fixtures/genericity/pass-eq-content-source-free-topic.js");
+  expectFail("fixtures/genericity/fail-eq-topic-free-topic.js", /lexical-equality/);
+  expectFail("fixtures/genericity/fail-eq-topic-shadowing.js", /lexical-equality/);
+});
+
+test("filename patterns do not bypass runtime decision checks", () => {
+  expectFail("fixtures/genericity/server/generation/specialTopicValidator.js", /lexical-equality/);
 });
 
 test("structural Unicode and token-boundary regexes pass", () => {

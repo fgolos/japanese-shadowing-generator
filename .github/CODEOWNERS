@@ -1,0 +1,7 @@
+# Genericity enforcement ownership
+/scripts/check-genericity.js @fgolos
+/tests/generation/genericity-checker.test.js @fgolos
+/.github/copilot-instructions.md @fgolos
+/.github/workflows/ @fgolos
+/.github/CODEOWNERS @fgolos
+/docs/GENERICITY_POLICY.md @fgolos

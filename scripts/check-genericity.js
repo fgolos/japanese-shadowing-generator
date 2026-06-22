@@ -58,7 +58,12 @@ const STRUCTURAL_FIELD_ALIASES = new Map([
   ["authorization", "authorization"],
   ["schemaversion", "schemaVersion"],
   ["formatversion", "formatVersion"],
-  ["exercisekind", "exerciseKind"]
+  ["exercisekind", "exerciseKind"],
+  ["sectionorder", "sectionType"],
+  ["episodetype", "episode_type"],
+  ["canonicalepisodetype", "episode_type"],
+  ["mode", "generationMode"],
+  ["schemafields", "schemaFieldName"]
 ]);
 
 const FIELD_ALLOWED_VALUES = {
@@ -89,7 +94,36 @@ const FIELD_ALLOWED_VALUES = {
   pausePromptLabel: new Set(["listen", "repeat", "shadow", "answer", "think"]),
   speechLevel: new Set(["丁寧", "ます", "masu", "polite", "普通", "辞書", "plain", "casual"]),
   language: new Set(["ja", "en"]),
-  sectionType: new Set(["brief_intro", "progressive_sentences", "brief_outro", "transformation_practice", "vocabulary_practice"]),
+  sectionType: new Set([
+    "brief_intro",
+    "progressive_sentences",
+    "brief_outro",
+    "transformation_practice",
+    "vocabulary_practice",
+    "introduction",
+    "short_practice",
+    "expanded_practice",
+    "repeat_after",
+    "shadowing",
+    "natural_speed",
+    "natural_dialogue_first",
+    "guided_dialogue",
+    "natural_dialogue_final",
+    "setup",
+    "phrase_warmup",
+    "sentence_build",
+    "controlled_variation",
+    "mini_dialogue",
+    "final_natural_pass",
+    "vocabulary_warmup",
+    "grammar_sandwich",
+    "flowing_dialogue",
+    "active_challenge",
+    "outro_challenge"
+  ]),
+  schemaFieldName: new Set(["contentSource", "practiceFormat", "generationMode", "episode_type", "role", "interaction"]),
+  formatVersion: new Set(["episode_v1", "textbook_exercise_analysis_v1", "1.0.0"]),
+  exerciseKind: new Set(["form_transformation"]),
   method: new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]),
   contentType: new Set([
     "audio/mpeg",
@@ -118,7 +152,8 @@ const FIELD_ALLOWED_VALUES = {
     "image/webp"
   ]),
   acceptRanges: new Set(["bytes"]),
-  authorization: new Set(["Bearer"])
+  authorization: new Set(["Bearer"]),
+  provider: new Set(["mock", "real", "azure_openai", "openai_compatible"])
 };
 
 const STRUCTURAL_LITERAL_ALLOWLIST = new Set([
@@ -129,123 +164,9 @@ const STRUCTURAL_LITERAL_ALLOWLIST = new Set([
   "boolean",
   "undefined",
   "function",
-  "symbol",
-  "bigint",
   "null",
   "true",
-  "false",
-  "mock",
-  "real",
-  "scaffolding",
-  "deterministic",
-  "azure",
-  "production",
-  "repair",
-  "ok",
-  "error",
-  "contentSource",
-  "practiceFormat",
-  "generationMode",
-  "episode_type",
-  "role",
-  "speaker",
-  "interaction",
-  "chunkType",
-  "pausePromptLabel",
-  "speechLevel",
-  "language",
-  "sectionType",
-  "method",
-  "contentType",
-  "mimeType",
-  "podcast_drill",
-  "narrator_en",
-  "speaker_male_ja",
-  "speaker_female_ja",
-  "listen",
-  "repeat",
-  "shadow",
-  "answer",
-  "think",
-  "sentence",
-  "phrase",
-  "ja",
-  "en",
-  "brief_intro",
-  "transformation_practice",
-  "brief_outro",
-  "form_transformation",
-  "textbook_exercise_analysis_v1",
-  "tense",
-  "polarity",
-  "meaning",
-  "naturalness",
-  "sourceFormCorrect",
-  "targetFormCorrect",
-  "tensePreserved",
-  "polarityPreserved",
-  "meaningPreserved",
-  "naturalJapanese",
-  "sourcePromptJa",
-  "answerJa",
-  "englishMeaning",
-  "SECTION_ORDER",
-  "source",
-  "line",
-  "reason",
-  "checks",
-  "provider",
-  "targetDurationSec",
-  "learnerLevel",
-  "lessonFocus",
-  "repetitionIntensity",
-  "canonicalEpisodeType",
-  "episode_v1",
-  "textbook_exercise_drill_real",
-  "progressive_grammar_drill_real",
-  "podcast_drill_real",
-  "textbook_screenshot",
-  "manual_grammar_point",
-  "free_topic",
-  "manual_vocabulary_list",
-  "auto",
-  "dialogue_practice",
-  "progressive_grammar_drill",
-  "transformation_drill",
-  "vocabulary_drill",
-  "common_phrase_drill",
-  "word_mastery_drill",
-  "contrast_drill",
-  "textbook_exercise_drill",
-  "shadowing_marathon",
-  "RIFF",
-  "WAVE",
-  "fmt ",
-  "data",
-  "VALID",
-  "MIN",
-  "MAX",
-  "repairable",
-  "introduction",
-  "shadowing",
-  "audio/mpeg",
-  "application/json",
-  "text/plain",
-  "text/html",
-  "text/css",
-  "application/javascript",
-  "image/svg+xml",
-  "image/x-icon",
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "\\",
-  "\"",
-  "{",
-  "}",
-  "/",
-  "=",
-  "?"
+  "false"
 ]);
 
 const STRUCTURAL_REGEX_TOKEN_ALLOWLIST = new Set([
@@ -630,14 +551,6 @@ function contextNameHints(node, ancestors = []) {
   return names;
 }
 
-function isArchitecturalContext(node, ancestors = [], filePath = "") {
-  const names = contextNameHints(node, ancestors).map((name) => String(name || ""));
-  if (/(prompt|contract|policy|defaults|settings|adapter|store|index|probe|encoder|ssml|validator|review)/iu.test(String(filePath))) {
-    return true;
-  }
-  return names.some((name) => /(prompt|example|mock|sample|fixture|diagnostic|warning|error|message|header|ssml|schema|constraint|rule|policy|template|builder|analysis|review|provider|voice|locale|codec|format|mime|artifact|range|url|uri|endpoint|contract|constant|default|setting|validator)/iu.test(name));
-}
-
 function isLinguisticMarkerLiteral(value) {
   return new Set([
     "たり",
@@ -659,9 +572,8 @@ function isCodeLikeField(fieldName) {
   return /(diagnostic|errorcodes?|code|kind|provider|status|event|schema|format|version|type|mode|source|route|path|header|artifact|filename)/iu.test(String(fieldName || ""));
 }
 
-function isFreeTextExemptContext(node) {
-  const names = extractFieldNames(node).map((name) => String(name || ""));
-  return names.some((name) => /(prompt|instruction|message|error|reason|description|title|label|text)/iu.test(name));
+function isFreeTextFieldName(fieldName) {
+  return /(text|title|label|message|reason|description)$/iu.test(String(fieldName || ""));
 }
 
 function isAllowedByFieldContext(value, otherNode) {
@@ -679,15 +591,11 @@ function isStructuralLiteral(value, context = {}) {
     return true;
   }
 
-  if (context.otherNode && isFreeTextExemptContext(context.otherNode)) {
-    return true;
-  }
-
-  if (isArchitecturalContext(context.otherNode, context.ancestors || [], context.filePath || "")) {
-    return true;
-  }
-
   if (context.fieldName && isIdentifierLikeField(context.fieldName) && isIdentifierLikeValue(value)) {
+    return true;
+  }
+
+  if (context.allowDataLiteral && context.fieldName && isFreeTextFieldName(context.fieldName)) {
     return true;
   }
 
@@ -710,21 +618,7 @@ function isCollectionCandidateString(value) {
   if (typeof value !== "string") {
     return false;
   }
-  if (value.length === 0) {
-    return false;
-  }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return false;
-  }
-  if (trimmed.length > 64) {
-    return false;
-  }
-  // Focus collection checks on lexical labels (1-3 words, Latin letters) to avoid protocol/options noise.
-  if (!/^[a-z]+(?:[ -][a-z]+){0,2}$/u.test(trimmed)) {
-    return false;
-  }
-  return true;
+  return value.trim().length > 0;
 }
 
 function resolveStaticArrayStrings(node, constBindings, seen = new Set()) {
@@ -801,59 +695,7 @@ function resolveStaticObjectEntries(node, constBindings, seen = new Set()) {
 
 function collectConstBindings(ast) {
   const bindings = new Map();
-
-  function resolveInitializer(node) {
-    const resolvedString = getStaticString(node);
-    if (resolvedString !== null) {
-      return { kind: "string", value: resolvedString };
-    }
-
-    if (node && node.type === "Literal" && node.regex) {
-      return { kind: "regex", value: { pattern: node.regex.pattern, flags: node.regex.flags || "" } };
-    }
-
-    if (node && node.type === "ArrayExpression") {
-      const values = [];
-      for (const element of node.elements) {
-        const s = getStaticString(element);
-        if (s === null) {
-          return null;
-        }
-        values.push(s);
-      }
-      return { kind: "array", value: values };
-    }
-
-    if (node && node.type === "ObjectExpression") {
-      const entries = [];
-      for (const property of node.properties) {
-        if (!property || property.type !== "Property") {
-          return null;
-        }
-        const key = nodeToKeyString(property.key);
-        if (typeof key !== "string") {
-          return null;
-        }
-        const value = getStaticString(property.value);
-        if (value === null) {
-          return null;
-        }
-        entries.push({ key, value });
-      }
-      return { kind: "object", value: entries };
-    }
-
-    if (node && node.type === "NewExpression" && node.callee && node.callee.type === "Identifier" && node.callee.name === "RegExp") {
-      const pattern = getStaticString(node.arguments[0]);
-      if (pattern === null) {
-        return null;
-      }
-      const flags = getStaticString(node.arguments[1]) || "";
-      return { kind: "regex", value: { pattern, flags } };
-    }
-
-    return null;
-  }
+  const pendingInitializers = new Map();
 
   walk.simple(ast, {
     VariableDeclaration(node) {
@@ -864,13 +706,143 @@ function collectConstBindings(ast) {
         if (!declaration.id || declaration.id.type !== "Identifier" || !declaration.init) {
           continue;
         }
-        const resolved = resolveInitializer(declaration.init);
-        if (resolved) {
-          bindings.set(declaration.id.name, resolved);
-        }
+        pendingInitializers.set(declaration.id.name, declaration.init);
       }
     }
   });
+
+  function resolveString(node, seen) {
+    const direct = getStaticString(node);
+    if (direct !== null) {
+      return direct;
+    }
+    if (!node || node.type !== "Identifier") {
+      return null;
+    }
+    const resolved = resolveBinding(node.name, seen);
+    return resolved && resolved.kind === "string" ? resolved.value : null;
+  }
+
+  function resolveRegex(node, seen) {
+    if (!node) {
+      return null;
+    }
+    if (node.type === "Literal" && node.regex) {
+      return { pattern: node.regex.pattern, flags: node.regex.flags || "" };
+    }
+    if (node.type === "Identifier") {
+      const resolved = resolveBinding(node.name, seen);
+      return resolved && resolved.kind === "regex" ? resolved.value : null;
+    }
+    if (node.type === "NewExpression" && node.callee && node.callee.type === "Identifier" && node.callee.name === "RegExp") {
+      const pattern = resolveString(node.arguments[0], seen);
+      if (pattern === null) {
+        return null;
+      }
+      const flags = resolveString(node.arguments[1], seen) || "";
+      return { pattern, flags };
+    }
+    return null;
+  }
+
+  function resolveArray(node, seen) {
+    if (!node) {
+      return null;
+    }
+    if (node.type === "Identifier") {
+      const resolved = resolveBinding(node.name, seen);
+      return resolved && resolved.kind === "array" ? [...resolved.value] : null;
+    }
+    if (node.type !== "ArrayExpression") {
+      return null;
+    }
+    const values = [];
+    for (const element of node.elements) {
+      const value = resolveString(element, new Set(seen));
+      if (value === null) {
+        return null;
+      }
+      values.push(value);
+    }
+    return values;
+  }
+
+  function resolveObject(node, seen) {
+    if (!node) {
+      return null;
+    }
+    if (node.type === "Identifier") {
+      const resolved = resolveBinding(node.name, seen);
+      return resolved && resolved.kind === "object" ? resolved.value.map((entry) => ({ ...entry })) : null;
+    }
+    if (node.type !== "ObjectExpression") {
+      return null;
+    }
+    const entries = [];
+    for (const property of node.properties) {
+      if (!property || property.type !== "Property") {
+        return null;
+      }
+      const key = nodeToKeyString(property.key);
+      if (typeof key !== "string") {
+        return null;
+      }
+      const value = resolveString(property.value, new Set(seen));
+      if (value === null) {
+        return null;
+      }
+      entries.push({ key, value });
+    }
+    return entries;
+  }
+
+  function resolveInitializer(node, seen) {
+    const stringValue = resolveString(node, seen);
+    if (stringValue !== null) {
+      return { kind: "string", value: stringValue };
+    }
+
+    const regexValue = resolveRegex(node, seen);
+    if (regexValue) {
+      return { kind: "regex", value: regexValue };
+    }
+
+    const arrayValue = resolveArray(node, seen);
+    if (arrayValue) {
+      return { kind: "array", value: arrayValue };
+    }
+
+    const objectValue = resolveObject(node, seen);
+    if (objectValue) {
+      return { kind: "object", value: objectValue };
+    }
+
+    return null;
+  }
+
+  function resolveBinding(name, seen = new Set()) {
+    if (bindings.has(name)) {
+      return bindings.get(name);
+    }
+    if (seen.has(name)) {
+      return null;
+    }
+    const init = pendingInitializers.get(name);
+    if (!init) {
+      return null;
+    }
+    const nextSeen = new Set(seen);
+    nextSeen.add(name);
+    const resolved = resolveInitializer(init, nextSeen);
+    if (resolved) {
+      bindings.set(name, resolved);
+    }
+    return resolved;
+  }
+
+  for (const name of pendingInitializers.keys()) {
+    resolveBinding(name);
+  }
 
   return bindings;
 }
@@ -948,16 +920,76 @@ function addViolation(violations, filePath, node, rule, message) {
   });
 }
 
+function isFunctionLikeNode(node) {
+  return Boolean(node && (node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression"));
+}
+
+function shouldInspectObjectKeys(node, ancestors, functionIdentifiers = new Set()) {
+  const parent = ancestors[ancestors.length - 2] || null;
+
+  const hasFunctionValues = node.properties.some((property) => {
+    if (!property || property.type !== "Property") {
+      return false;
+    }
+    if (isFunctionLikeNode(property.value)) {
+      return true;
+    }
+    return Boolean(
+      property.value
+      && property.value.type === "Identifier"
+      && functionIdentifiers.has(property.value.name)
+    );
+  });
+
+  if (hasFunctionValues) {
+    return true;
+  }
+
+  if (parent && parent.type === "MemberExpression" && parent.object === node && parent.computed) {
+    return true;
+  }
+
+  if (
+    parent
+    && parent.type === "CallExpression"
+    && parent.callee
+    && parent.callee.type === "MemberExpression"
+    && parent.callee.object
+    && parent.callee.object.type === "Identifier"
+    && parent.callee.object.name === "Object"
+    && getMemberMethodName(parent.callee) === "freeze"
+  ) {
+    return true;
+  }
+
+  if (
+    parent
+    && parent.type === "NewExpression"
+    && parent.callee
+    && parent.callee.type === "Identifier"
+    && parent.callee.name === "Map"
+  ) {
+    return true;
+  }
+
+  if (
+    parent
+    && (parent.type === "ExportDefaultDeclaration" || parent.type === "ExportNamedDeclaration")
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function analyzeCollections(filePath, node, violations, constBindings, options = {}) {
   const checkObjectKeys = Boolean(options.checkObjectKeys);
   const contextNode = options.contextNode || null;
   const fieldName = options.fieldName || null;
   const ancestors = options.ancestors || [];
+  const allowDataLiteral = Boolean(options.allowDataLiteral);
+  const functionIdentifiers = options.functionIdentifiers || new Set();
   if (!node) {
-    return;
-  }
-
-  if (isArchitecturalContext(contextNode, ancestors, filePath)) {
     return;
   }
 
@@ -965,7 +997,7 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
     const resolvedArray = resolveStaticArrayStrings(node, constBindings);
     if (resolvedArray) {
       for (const value of resolvedArray) {
-        if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName, ancestors, filePath })) {
+        if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })) {
           addViolation(violations, filePath, node, "lexical-collection-array", `Array contains lexical literal ${JSON.stringify(value)}.`);
         }
       }
@@ -975,12 +1007,12 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
     const resolvedObject = resolveStaticObjectEntries(node, constBindings);
     if (resolvedObject) {
       for (const entry of resolvedObject) {
-        if (!isStructuralLiteral(entry.key, { otherNode: contextNode, fieldName, ancestors, filePath })) {
+        if (!isStructuralLiteral(entry.key, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })) {
           addViolation(violations, filePath, node, "lexical-collection-object", `Object key contains lexical literal ${JSON.stringify(entry.key)}.`);
         }
         if (
           isCollectionCandidateString(entry.value)
-          && !isStructuralLiteral(entry.value, { fieldName: entry.key, otherNode: contextNode, ancestors, filePath })
+          && !isStructuralLiteral(entry.value, { fieldName: entry.key, otherNode: contextNode, ancestors, filePath, allowDataLiteral })
         ) {
           addViolation(violations, filePath, node, "lexical-collection-object", `Object value contains lexical literal ${JSON.stringify(entry.value)}.`);
         }
@@ -993,7 +1025,7 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
     const contextField = extractFieldNames(contextNode).find((name) => STRUCTURAL_FIELD_NAMES.has(name)) || fieldName || null;
     for (const element of node.elements) {
       const value = resolveStaticString(element, constBindings);
-      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName: contextField, ancestors, filePath })) {
+      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName: contextField, ancestors, filePath, allowDataLiteral })) {
         addViolation(violations, filePath, element, "lexical-collection-array", `Array contains lexical literal ${JSON.stringify(value)}.`);
       }
     }
@@ -1006,21 +1038,11 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
         continue;
       }
 
-      if (checkObjectKeys) {
+      if (checkObjectKeys && shouldInspectObjectKeys(node, ancestors, functionIdentifiers)) {
         const keyValue = nodeToKeyString(property.key);
-        const isQuotedKey = property.key && property.key.type === "Literal";
-        const isUpperIdentifierKey = property.key && property.key.type === "Identifier" && /^[A-Z][A-Za-z0-9_-]*$/u.test(property.key.name);
-        const isAllCapsConstant = property.key
-          && property.key.type === "Identifier"
-          && /^[A-Z0-9_]+$/u.test(property.key.name)
-          && (property.key.name.includes("_") || property.key.name.length > 8);
-        const hasProtocolPunctuation = typeof keyValue === "string" && /[:;\-/]/u.test(keyValue);
         if (
           typeof keyValue === "string"
-          && (isQuotedKey || isUpperIdentifierKey)
-          && !isAllCapsConstant
-          && !hasProtocolPunctuation
-          && !isStructuralLiteral(keyValue, { otherNode: contextNode, fieldName, ancestors, filePath })
+          && !isStructuralLiteral(keyValue, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })
         ) {
           addViolation(violations, filePath, property.key, "lexical-collection-object", `Object key contains lexical literal ${JSON.stringify(keyValue)}.`);
         }
@@ -1030,7 +1052,7 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
       const propertyFieldName = typeof nodeToKeyString(property.key) === "string" ? nodeToKeyString(property.key) : null;
       if (
         isCollectionCandidateString(valueString)
-        && !isStructuralLiteral(valueString, { otherNode: contextNode, fieldName: propertyFieldName, ancestors, filePath })
+        && !isStructuralLiteral(valueString, { otherNode: contextNode, fieldName: propertyFieldName, ancestors, filePath, allowDataLiteral })
       ) {
         addViolation(violations, filePath, property.value, "lexical-collection-object", `Object value contains lexical literal ${JSON.stringify(valueString)}.`);
       }
@@ -1052,7 +1074,7 @@ function analyzeCollections(filePath, node, violations, constBindings, options =
     }
 
     for (const value of resolvedArray) {
-      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName, ancestors, filePath })) {
+      if (isCollectionCandidateString(value) && !isStructuralLiteral(value, { otherNode: contextNode, fieldName, ancestors, filePath, allowDataLiteral })) {
         addViolation(
           violations,
           filePath,
@@ -1069,6 +1091,20 @@ function collectRawViolations(filePath, ast) {
   const violations = [];
   const dedupe = new Set();
   const constBindings = collectConstBindings(ast);
+  const functionIdentifiers = new Set();
+
+  walk.simple(ast, {
+    FunctionDeclaration(node) {
+      if (node.id && node.id.type === "Identifier") {
+        functionIdentifiers.add(node.id.name);
+      }
+    },
+    VariableDeclarator(node) {
+      if (node.id && node.id.type === "Identifier" && isFunctionLikeNode(node.init)) {
+        functionIdentifiers.add(node.id.name);
+      }
+    }
+  });
 
   function pushUnique(node, rule, message) {
     const key = `${rule}:${node.start}:${node.end}`;
@@ -1121,7 +1157,7 @@ function collectRawViolations(filePath, ast) {
           const argRegex = getRegexFromNode(arg, constBindings);
           if (argRegex) {
             const lexicalToken = regexHasLexicalToken(argRegex.pattern);
-            if (lexicalToken && !isArchitecturalContext(arg, ancestors, filePath)) {
+            if (lexicalToken) {
               pushUnique(arg, "lexical-regex-argument", `${method}() uses lexical regex token ${JSON.stringify(lexicalToken)} from /${argRegex.pattern}/${argRegex.flags}.`);
             }
           }
@@ -1136,7 +1172,7 @@ function collectRawViolations(filePath, ast) {
         const receiverRegex = getRegexFromNode(node.callee.object, constBindings);
         if (receiverRegex) {
           const lexicalToken = regexHasLexicalToken(receiverRegex.pattern);
-          if (lexicalToken && !isArchitecturalContext(node.callee.object, ancestors, filePath)) {
+          if (lexicalToken) {
             pushUnique(node.callee.object, "lexical-regex-test", `Regex test uses lexical token ${JSON.stringify(lexicalToken)} from /${receiverRegex.pattern}/${receiverRegex.flags}.`);
           }
         }
@@ -1146,7 +1182,7 @@ function collectRawViolations(filePath, ast) {
         const regex = getRegexFromNode(node, constBindings);
         if (regex) {
           const lexicalToken = regexHasLexicalToken(regex.pattern);
-          if (lexicalToken && !isArchitecturalContext(node, ancestors, filePath)) {
+          if (lexicalToken) {
             pushUnique(node, "lexical-regexp-constructor", `RegExp constructor includes lexical token ${JSON.stringify(lexicalToken)} in /${regex.pattern}/${regex.flags}.`);
           }
         }
@@ -1165,7 +1201,9 @@ function collectRawViolations(filePath, ast) {
           checkObjectKeys: true,
           contextNode: node.callee,
           fieldName: null,
-          ancestors
+          ancestors,
+          allowDataLiteral: true,
+          functionIdentifiers
         });
       }
 
@@ -1175,7 +1213,9 @@ function collectRawViolations(filePath, ast) {
             checkObjectKeys: argNode.type === "ObjectExpression",
             contextNode: node.callee,
             fieldName: null,
-            ancestors
+            ancestors,
+            allowDataLiteral: true,
+            functionIdentifiers
           });
         }
       }
@@ -1186,7 +1226,7 @@ function collectRawViolations(filePath, ast) {
         return;
       }
       const lexicalToken = regexHasLexicalToken(node.regex.pattern || "");
-      if (lexicalToken && !isArchitecturalContext(node, ancestors, filePath)) {
+      if (lexicalToken) {
         pushUnique(node, "lexical-regex-literal", `Regex literal includes lexical token ${JSON.stringify(lexicalToken)} in /${node.regex.pattern}/${node.regex.flags || ""}.`);
       }
     },
@@ -1200,7 +1240,7 @@ function collectRawViolations(filePath, ast) {
         const regex = getRegexFromNode(node, constBindings);
         if (regex) {
           const lexicalToken = regexHasLexicalToken(regex.pattern);
-          if (lexicalToken && !isArchitecturalContext(node, ancestors, filePath)) {
+          if (lexicalToken) {
             pushUnique(node, "lexical-regexp-constructor", `RegExp constructor includes lexical token ${JSON.stringify(lexicalToken)} in /${regex.pattern}/${regex.flags}.`);
           }
         }
@@ -1214,7 +1254,9 @@ function collectRawViolations(filePath, ast) {
         analyzeCollections(filePath, node, violations, constBindings, {
           checkObjectKeys: false,
           contextNode: node.callee,
-          ancestors
+          ancestors,
+          allowDataLiteral: true,
+          functionIdentifiers
         });
       }
     },
@@ -1233,7 +1275,9 @@ function collectRawViolations(filePath, ast) {
       analyzeCollections(filePath, node, violations, constBindings, {
         checkObjectKeys: false,
         contextNode: parent,
-        ancestors
+        ancestors,
+        allowDataLiteral: true,
+        functionIdentifiers
       });
     },
 
@@ -1254,7 +1298,9 @@ function collectRawViolations(filePath, ast) {
       analyzeCollections(filePath, node, violations, constBindings, {
         checkObjectKeys: true,
         contextNode: parent,
-        ancestors
+        ancestors,
+        allowDataLiteral: true,
+        functionIdentifiers
       });
     },
 
@@ -1267,7 +1313,9 @@ function collectRawViolations(filePath, ast) {
           checkObjectKeys: node.argument.type === "ObjectExpression",
           contextNode: node,
           fieldName: null,
-          ancestors: [node]
+          ancestors: [node],
+          allowDataLiteral: true,
+          functionIdentifiers
         });
       }
       if (
@@ -1284,7 +1332,9 @@ function collectRawViolations(filePath, ast) {
           checkObjectKeys: true,
           contextNode: node.argument.callee,
           fieldName: null,
-          ancestors: [node]
+          ancestors: [node],
+          allowDataLiteral: true,
+          functionIdentifiers
         });
       }
     }
