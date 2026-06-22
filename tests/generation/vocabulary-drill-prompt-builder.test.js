@@ -14,7 +14,7 @@ test("vocabulary prompt contract requests items payload without metadata fields"
 
   assert.ok(prompt.includes('"items": ['));
   assert.ok(prompt.includes('"pronunciations": ['));
-  assert.ok(prompt.includes('exactly one entry for every distinct Latin/alphanumeric segment'));
+  assert.ok(prompt.includes('PRONUNCIATION COMPLETENESS CHECKLIST') && prompt.includes('MUST have pronunciations'));
   assert.equal(prompt.includes('"title"'), false);
   assert.equal(prompt.includes('"focusEn"'), false);
   assert.equal(prompt.includes('"focusJa"'), false);

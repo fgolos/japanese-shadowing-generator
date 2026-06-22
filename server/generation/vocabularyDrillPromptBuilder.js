@@ -91,9 +91,14 @@ Rules:
   * each entry must have: "surface" and "readingKana"
   * "surface" keeps original display form (e.g., "SNS", "Wi-Fi", "GPT-4o")
   * "readingKana" must be kana-only pronunciation for that exact surface
-  * include exactly one entry for every distinct Latin/alphanumeric segment appearing in wordJa, collocationJa, or exampleJa
-  * if the same segment appears in multiple items (e.g., "SNS"), include it in each item's pronunciations with the same readingKana
-  * if no such segment appears, return an empty array []
+  * CRITICAL: scan wordJa, collocationJa, AND exampleJa for EVERY Latin/alphanumeric segment
+  * For EACH distinct segment found (case-insensitive match after NFKC normalization):
+    - Add EXACTLY ONE entry to pronunciations array
+    - Example: if "SNS" appears in wordJa, collocationJa, AND exampleJa, add only ONE entry for "SNS"
+    - Example: if "GPT-4.1" appears in two items, include pronunciation in BOTH items with identical readingKana
+  * DO NOT omit segments from pronunciations array even if they are repeated across items
+  * DO NOT skip pronunciations for items 2-7; every item must have complete segment coverage
+  * if no segments appear, return an empty array []
 - "meaningEn": English translation appropriate for the learner level
 - "collocationJa": a natural, commonly-used short Japanese sentence using the word (must be exactly one sentence ending with 。 and shorter than exampleJa)
 - "collocationMeaningEn": a single English sentence translating collocationJa
@@ -106,10 +111,19 @@ CRITICAL linguistic quality requirements:
 2. Collocations must use common, natural verb-noun combinations (not awkward constructions)
 3. Example sentences must sound like something a native speaker would actually say
 4. Avoid unnatural verb forms or uncommon grammatical structures
-5. Verify that the same word sense is used consistently across collocation and example
-6. Each item must be independent - do not include related/synonym words in the same set
-7. Do not include example sentences that are too complex or use obscure grammar
-8. Incomplete or inconsistent pronunciation plans are invalid; ensure full coverage of all Latin/alphanumeric segments
+5. Verify semantic accuracy: use the precise word needed for each meaning (e.g., distinguish between related terms like フォロー vs フォロワー, 投稿 vs コメント)
+6. Verify that the same word sense is used consistently across collocation and example
+7. Each item must be independent - do not include related/synonym words in the same set
+8. Do not include example sentences that are too complex or use obscure grammar
+9. For each collocation, ask: "Would a native Japanese speaker naturally say this combination in real conversation?"
+10. Incomplete or inconsistent pronunciation plans are invalid; ensure full coverage of all Latin/alphanumeric segments
+
+PRONUNCIATION COMPLETENESS CHECKLIST (non-negotiable):
+- Every item (item-1 through item-${itemCount}) MUST have pronunciations for ALL Latin/alphanumeric segments
+- If "SNS" appears in items 1, 3, and 5, then items 1, 3, and 5 EACH must include {"surface": "SNS", "readingKana": "..."} 
+- If "Wi-Fi" appears only in item 2, then only item 2 needs it
+- This is a hard requirement; generation will fail and retry if ANY item lacks pronunciation for any segment it contains
+- Use consistent readingKana for the same segment across all items
 
 Return ONLY the JSON object. No markdown fences. No explanations.`;
 }
