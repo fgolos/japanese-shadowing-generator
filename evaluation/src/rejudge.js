@@ -19,17 +19,21 @@ function readJsonIfExists(filePath) {
 // Derive the AI judge status of ONE stored execution purely from disk. No
 // generation, no AI/speech/network calls.
 //   not_applicable -> no successful generation to judge
-//   missing        -> generated, judging makes sense, but no ai-review.json
-//   failed         -> ai-review.json with ok:false
 //   ok             -> ai-review.json with ok:true
-function currentAiStatus(response, aiReview) {
+//   failed         -> ai-review.json with ok:false
+//   missing        -> judge was requested (status.judge === "ai") but there is
+//                     no ai-review.json
+//   off            -> judge was not requested for this execution and there is no
+//                     ai-review.json
+function currentAiStatus(response, aiReview, status) {
   if (!response || response.status !== "ok") {
     return "not_applicable";
   }
-  if (!aiReview) {
-    return "missing";
+  if (aiReview) {
+    return aiReview.ok === false ? "failed" : "ok";
   }
-  return aiReview.ok === false ? "failed" : "ok";
+  const judge = status && typeof status.judge === "string" ? status.judge : null;
+  return judge === "ai" ? "missing" : "off";
 }
 
 // Reconstruct judge image data URLs from the copied source-images files plus the
@@ -70,9 +74,11 @@ function loadLearnerProfile(runStore) {
 }
 
 // Decide which stored executions are in scope for rejudging, reading only from
-// disk. Only successfully generated episodes are eligible. By default this
-// includes executions whose AI status is "missing" or "failed"; with force it
-// also re-runs already-successful ("ok") reviews.
+// disk. Only successfully generated episodes are eligible. Because invoking
+// rejudge is an explicit request for AI reviews, by default this includes every
+// eligible execution whose AI status is "missing", "failed", or "off" (i.e. it
+// was generated with the judge off and has no review yet). It skips only "ok"
+// (already reviewed, unless force) and "not_applicable" (no episode to judge).
 async function planRejudgeTargets(runStore, options) {
   const force = Boolean(options && options.force);
   const executionIds = (await runStore.listExecutionIds()).sort();
@@ -81,7 +87,8 @@ async function planRejudgeTargets(runStore, options) {
     const dir = runStore.executionDir(executionId);
     const response = readJsonIfExists(path.join(dir, "response.json"));
     const aiReview = readJsonIfExists(path.join(dir, "ai-review.json"));
-    const status = currentAiStatus(response, aiReview);
+    const execStatus = (await runStore.readExecutionStatus(executionId)) || {};
+    const status = currentAiStatus(response, aiReview, execStatus);
     if (status === "not_applicable") {
       continue;
     }

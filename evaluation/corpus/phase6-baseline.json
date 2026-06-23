@@ -127,19 +127,18 @@
     },
     {
       "id": "auto-image-grammar-explanation",
-      "title": "Auto: image-only grammar explanation (private asset)",
-      "enabled": false,
-      "disabledReason": "Requires the private grammar-explanation worksheet asset, which is not committed to the repository.",
-      "tags": ["auto", "grammar", "image-only"],
+      "title": "Auto: image-only grammar explanation (synthetic fixture)",
+      "enabled": true,
+      "tags": ["auto", "grammar", "image-only", "synthetic-fixture"],
       "input": {
-        "imagePaths": ["../private-assets/grammar-explanation.png"]
+        "imagePaths": ["../fixtures/images/grammar-nagara.png"]
       },
       "practiceFormat": "auto",
       "targetDurationSec": 300,
       "repetitions": 1,
       "expectations": {
         "allowedSelectedPracticeFormats": ["progressive_sentence_drill", "dialogue_practice"],
-        "requiredStrings": [],
+        "requiredStrings": ["ながら"],
         "forbiddenStrings": [],
         "allowedGroundingModes": ["source_bound", "source_plus_generated"],
         "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
@@ -147,19 +146,18 @@
     },
     {
       "id": "auto-image-exercise",
-      "title": "Auto: image-only exercise (private asset)",
-      "enabled": false,
-      "disabledReason": "Requires the private vocabulary-page worksheet asset, which is not committed to the repository.",
-      "tags": ["auto", "exercise", "image-only"],
+      "title": "Auto: image-only exercise (synthetic fixture)",
+      "enabled": true,
+      "tags": ["auto", "exercise", "image-only", "synthetic-fixture"],
       "input": {
-        "imagePaths": ["../private-assets/vocabulary-page.png"]
+        "imagePaths": ["../fixtures/images/travel-vocabulary.png"]
       },
       "practiceFormat": "auto",
       "targetDurationSec": 300,
       "repetitions": 1,
       "expectations": {
         "allowedSelectedPracticeFormats": ["vocabulary_drill", "transformation_drill", "progressive_sentence_drill"],
-        "requiredStrings": [],
+        "requiredStrings": ["空港", "切符"],
         "forbiddenStrings": [],
         "allowedGroundingModes": ["source_bound", "source_plus_generated"],
         "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
@@ -395,12 +393,11 @@
     },
     {
       "id": "transformation-polite-to-plain",
-      "title": "Transformation: polite to plain (single worksheet image, private asset)",
-      "enabled": false,
-      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
-      "tags": ["transformation", "grammar", "image-only"],
+      "title": "Transformation: polite to plain (single worksheet image, synthetic fixture)",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "image-only", "synthetic-fixture"],
       "input": {
-        "imagePaths": ["../private-assets/transformation-polite-to-plain.png"]
+        "imagePaths": ["../fixtures/images/polite-to-plain.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 300,
@@ -415,12 +412,11 @@
     },
     {
       "id": "transformation-present-to-past",
-      "title": "Transformation: present to past (single worksheet image, private asset)",
-      "enabled": false,
-      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
-      "tags": ["transformation", "grammar", "image-only"],
+      "title": "Transformation: present to past (single worksheet image, synthetic fixture)",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "image-only", "synthetic-fixture"],
       "input": {
-        "imagePaths": ["../private-assets/transformation-present-to-past.png"]
+        "imagePaths": ["../fixtures/images/present-to-past.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 300,
@@ -435,12 +431,11 @@
     },
     {
       "id": "transformation-affirmative-to-negative",
-      "title": "Transformation: affirmative to negative (single worksheet image, private asset, 180s)",
-      "enabled": false,
-      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
-      "tags": ["transformation", "grammar", "image-only", "short"],
+      "title": "Transformation: affirmative to negative (single worksheet image, synthetic fixture, 180s)",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "image-only", "short", "synthetic-fixture"],
       "input": {
-        "imagePaths": ["../private-assets/transformation-affirmative-to-negative.png"]
+        "imagePaths": ["../fixtures/images/affirmative-to-negative.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 180,
@@ -455,14 +450,13 @@
     },
     {
       "id": "transformation-single-image",
-      "title": "Transformation: single worksheet image (private asset, 420s)",
-      "enabled": false,
-      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
-      "tags": ["transformation", "grammar", "image-only", "long"],
+      "title": "Transformation: text plus single worksheet image (synthetic fixture, 420s)",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "text-plus-image", "long", "synthetic-fixture"],
       "input": {
-        "text": "Use the attached worksheet page to build a transformation drill.",
+        "text": "Use the attached worksheet page to build a transformation drill. The worksheet has three labelled sections (A polite-to-plain, B present-to-past, C affirmative-to-negative); build the drill from all three sections.",
         "imagePaths": [
-          "../private-assets/form-transformation.png"
+          "../fixtures/images/mixed-transformation.png"
         ]
       },
       "practiceFormat": "transformation_drill",

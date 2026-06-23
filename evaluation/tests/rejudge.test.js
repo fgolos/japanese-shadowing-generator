@@ -92,11 +92,26 @@ async function seedGenerated(store, id, { judge = "ai", state = "judge_failed", 
 }
 
 test("currentAiStatus is derived from stored files only", () => {
-  assert.equal(currentAiStatus(null, null), "not_applicable");
-  assert.equal(currentAiStatus({ status: "error" }, null), "not_applicable");
-  assert.equal(currentAiStatus({ status: "ok" }, null), "missing");
-  assert.equal(currentAiStatus({ status: "ok" }, { ok: false, errorCode: "X" }), "failed");
-  assert.equal(currentAiStatus({ status: "ok" }, { ok: true, review: {} }), "ok");
+  assert.equal(currentAiStatus(null, null, {}), "not_applicable");
+  assert.equal(currentAiStatus({ status: "error" }, null, {}), "not_applicable");
+  // No ai-review.json: distinguish judge requested (missing) from judge off (off).
+  assert.equal(currentAiStatus({ status: "ok" }, null, { judge: "ai" }), "missing");
+  assert.equal(currentAiStatus({ status: "ok" }, null, { judge: "off" }), "off");
+  assert.equal(currentAiStatus({ status: "ok" }, null, {}), "off");
+  assert.equal(currentAiStatus({ status: "ok" }, { ok: false, errorCode: "X" }, { judge: "ai" }), "failed");
+  assert.equal(currentAiStatus({ status: "ok" }, { ok: true, review: {} }, { judge: "ai" }), "ok");
+});
+
+test("rejudge processes off executions by default (explicit invocation wants reviews)", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "rejudge-off" });
+  await runStore.ensureRunDir();
+  // Generated with the judge off and no ai-review.json -> status "off".
+  await seedGenerated(runStore, "off__r01", { state: "evaluated", judge: "off" });
+  // Generated with the judge requested but no review -> status "missing".
+  await seedGenerated(runStore, "missing__r01", { state: "judge_failed", judge: "ai" });
+
+  const targets = await planRejudgeTargets(runStore, { force: false });
+  assert.deepEqual(targets.sort(), ["missing__r01", "off__r01"]);
 });
 
 test("rejudge reads stored outputs, judges, and makes no generation/speech/network calls", async () => {
@@ -158,15 +173,19 @@ test("rejudge preserves deterministic and human reviews", async () => {
   await seedGenerated(runStore, "good__r01", { state: "judge_failed", judge: "ai" });
 
   const detBefore = await runStore.readExecutionJson("good__r01", "deterministic-evaluation.json");
-  const human = { verdict: "needs_work", scores: { japaneseCorrectness: 3 }, notes: "keep me" };
-  await runStore.writeExecutionJson("good__r01", "human-review.json", human);
+  // Human review is stored once per run at <run-dir>/human-review.json (NOT in
+  // the execution directory). Seed the real run-level file and verify rejudge
+  // never touches it.
+  const human = { reviews: { "good__r01": { verdict: "needs_work", scores: { japaneseCorrectness: 3 }, notes: "keep me" } } };
+  const humanReviewPath = path.join(runStore.runDir, "human-review.json");
+  fs.writeFileSync(humanReviewPath, JSON.stringify(human));
 
   const judgeProvider = fakeJudgeProvider();
   await rejudgeRun(runStore, { judgeProvider, learnerProfile: {}, env: {}, force: false });
 
   const detAfter = await runStore.readExecutionJson("good__r01", "deterministic-evaluation.json");
   assert.deepEqual(detAfter, detBefore);
-  const humanAfter = await runStore.readExecutionJson("good__r01", "human-review.json");
+  const humanAfter = JSON.parse(fs.readFileSync(humanReviewPath, "utf8"));
   assert.deepEqual(humanAfter, human);
 });
 

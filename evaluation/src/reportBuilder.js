@@ -23,6 +23,7 @@ const CSV_COLUMNS = [
   "CaseId",
   "Repetition",
   "Tags",
+  "InputMode",
   "RequestedPracticeFormat",
   "SelectedPracticeFormat",
   "CanonicalEpisodeType",
@@ -79,6 +80,29 @@ function readJsonIfExists(filePath) {
     return null;
   }
 }
+
+// Classify a request by its input modality. Mirrors the corpus-level derivation
+// in cli.js so that dry-run plans and produced runs agree.
+//   - non-empty text + no images  -> text_only
+//   - empty text + images         -> image_only
+//   - non-empty text + images     -> text_plus_image
+function deriveInputModeFromSummary(requestSummary) {
+  const hasText = typeof requestSummary.text === "string" && requestSummary.text.trim().length > 0;
+  const hasImages = Array.isArray(requestSummary.images) && requestSummary.images.length > 0;
+  if (hasText && hasImages) {
+    return "text_plus_image";
+  }
+  if (hasImages) {
+    return "image_only";
+  }
+  return "text_only";
+}
+
+const INPUT_MODE_LABELS = {
+  text_only: "text only",
+  image_only: "image only",
+  text_plus_image: "text + image"
+};
 
 // The five distinct outcome categories surfaced in reports and the dashboard.
 // These replace the previously ambiguous "deterministic missing" bucket.
@@ -176,6 +200,7 @@ function loadRunRecords(runStore) {
       repetition: status.repetition || 1,
       title: requestSummary.title || "",
       requestText: typeof requestSummary.text === "string" ? requestSummary.text : "",
+      inputMode: deriveInputModeFromSummary(requestSummary),
       requestedPracticeFormat: requestSummary.requestedPracticeFormat || (metrics && metrics.requestedFormat) || "",
       targetDurationSec: typeof requestSummary.targetDurationSec === "number" ? requestSummary.targetDurationSec : null,
       tags: Array.isArray(requestSummary.tags) ? requestSummary.tags : [],
@@ -229,10 +254,13 @@ function buildSummary(runId, records) {
   const errorCodeDistribution = {};
   const autoFormatSelection = {};
   const durationRatioBuckets = { "<0.6": 0, "0.6-0.8": 0, "0.8-1.2": 0, "1.2-1.4": 0, ">1.4": 0, "n/a": 0 };
+  const inputModeCounts = { text_only: 0, image_only: 0, text_plus_image: 0 };
   const byFormat = {};
   const byTag = {};
 
   for (const record of records) {
+    const inputMode = record.inputMode || "text_only";
+    inputModeCounts[inputMode] = (inputModeCounts[inputMode] || 0) + 1;
     const displayStatus = record.displayStatus || resolveDisplayStatus(record);
     if (displayStatus === DISPLAY_STATUS.GENERATION_FAILED) {
       deterministicCounts.generationFailed += 1;
@@ -309,6 +337,7 @@ function buildSummary(runId, records) {
     generatedAt: new Date().toISOString(),
     executionCount: records.length,
     deterministicCounts,
+    inputModeCounts,
     errorCodeDistribution,
     autoFormatSelection,
     durationRatioBuckets,
@@ -336,6 +365,7 @@ function buildCsv(runId, records) {
       record.caseId,
       record.repetition,
       record.tags.join("|"),
+      record.inputMode,
       metrics.requestedFormat || "",
       metrics.selectedFormat || "",
       metrics.canonicalEpisodeType || "",
@@ -416,6 +446,7 @@ function renderScoreAverages(group) {
 
 function buildHtml(summary, records) {
   const det = summary.deterministicCounts;
+  const inputModes = summary.inputModeCounts || { text_only: 0, image_only: 0, text_plus_image: 0 };
   const executionRows = records.map((record) => {
     const metrics = record.metrics || {};
     const dir = `executions/${encodeURIComponent(record.executionId)}`;
@@ -459,6 +490,7 @@ function buildHtml(summary, records) {
     return `<tr>
       <td>${escapeHtml(record.executionId)}<br/><small>${escapeHtml(record.title)}</small></td>
       <td>${escapeHtml(record.tags.join(", "))}</td>
+      <td>${escapeHtml(INPUT_MODE_LABELS[record.inputMode] || record.inputMode || "")}</td>
       <td>${escapeHtml(record.requestedPracticeFormat || metrics.requestedFormat)} &rarr; ${escapeHtml(metrics.selectedFormat)}</td>
       <td class="${statusClass(displayStatus)}">${escapeHtml(statusLabel)}${errorCodeText}${stageText}${failingText}${warningText}</td>
       <td>${aiCell}</td>
@@ -502,6 +534,12 @@ function buildHtml(summary, records) {
   <span class="status-fail">deterministic fail: ${escapeHtml(det.fail || 0)}</span> ·
   <span class="status-missing">evaluation data missing: ${escapeHtml(det.evaluationDataMissing || 0)}</span>
 </p>
+<h2>Input modes</h2>
+<p>
+  text only: ${escapeHtml(inputModes.text_only || 0)} ·
+  image only: ${escapeHtml(inputModes.image_only || 0)} ·
+  text + image: ${escapeHtml(inputModes.text_plus_image || 0)}
+</p>
 <div class="grid">
   <div><h2>Auto format selection</h2>${renderDistribution(summary.autoFormatSelection)}</div>
   <div><h2>Error codes</h2>${renderDistribution(summary.errorCodeDistribution)}</div>
@@ -514,7 +552,7 @@ ${renderScoreAverages(summary.byTag)}
 <h2>Executions</h2>
 <table>
   <thead><tr>
-    <th>Execution</th><th>Tags</th><th>Format</th><th>Outcome</th><th>AI</th>
+    <th>Execution</th><th>Tags</th><th>Input</th><th>Format</th><th>Outcome</th><th>AI</th>
     <th>Ratio</th><th>Audio</th><th>Images</th><th>Artifacts</th>
   </tr></thead>
   <tbody>${executionRows}</tbody>
@@ -545,6 +583,7 @@ module.exports = {
   CSV_COLUMNS,
   DISPLAY_STATUS,
   resolveDisplayStatus,
+  deriveInputModeFromSummary,
   extractChecks,
   escapeHtml,
   csvCell,

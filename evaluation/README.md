@@ -82,11 +82,23 @@ judge — deterministic, AI, and human evidence are reported separately.
 ## Corpus
 
 `corpus/phase6-baseline.json` (validated by `corpus/phase6-baseline.schema.json`)
-contains 24 curated cases: **18 enabled** text cases spanning the practice
-formats (`auto`, `dialogue_practice`, `progressive_sentence_drill`,
-`vocabulary_drill`), multiple input languages (Japanese / English / Russian),
-and all three durations (180 / 300 / 420s). The remaining **6 cases are
-disabled by default** because they require private image assets (see below).
+contains 24 curated cases, **all enabled by default**. Image-based episode
+generation is part of every standard baseline run. By input mode the enabled
+cases break down as:
+
+- **18 text-only** cases spanning the practice formats (`auto`,
+  `dialogue_practice`, `progressive_sentence_drill`, `vocabulary_drill`),
+  multiple input languages (Japanese / English / Russian), and all three
+  durations (180 / 300 / 420s);
+- **5 image-only** cases (two `auto` interpretation cases and three explicit
+  `transformation_drill` cases); and
+- **1 text-plus-image** case (an explicit `transformation_drill` that combines
+  instructions with one worksheet image).
+
+All six image-bearing cases use the committed synthetic fixtures under
+`fixtures/images/` (see [Synthetic image fixtures](#synthetic-image-fixtures)),
+so a stock clone exercises image coverage with **no private assets and no extra
+setup**.
 
 ### Transformation Drill requires exactly one image
 
@@ -97,38 +109,45 @@ supply **exactly one** `imagePath`:
 - a text-only `transformation_drill` case is rejected at dry-run, and
 - a `transformation_drill` case with two or more images is rejected at dry-run.
 
-Use `auto` (or a planner-only case) for text-driven transformation practice. The
-baseline ships the transformation cases disabled with a `disabledReason` until
-the private worksheet asset is supplied.
+Use `auto` (or a planner-only case) for text-driven transformation practice.
+Every explicit `transformation_drill` in the baseline points at exactly one
+synthetic worksheet fixture.
 
-### Private images
+### Synthetic image fixtures
 
-Image-based cases reference files under `private-assets/`, which is git-ignored
-(only `.gitkeep` is tracked). To exercise them, drop the referenced files into
-`private-assets/` and set the case `"enabled": true`. Enabled cases that
-reference a missing image are reported as a corpus error; disabled image cases
-are skipped without error.
+The baseline's image cases consume the committed fixtures under
+`evaluation/fixtures/`:
 
-#### Onboarding private image coverage
+- `fixtures/source/*.svg` — editable worksheet sources.
+- `fixtures/images/*.png` — the canonical rasterized input (1200×1600 px, text
+  baked into pixels, so no font is needed at evaluation time).
+- `fixtures/render.ps1` — a Windows reproducibility helper that regenerates the
+  PNGs from the SVGs. It is **not** a runtime dependency.
 
-All image-based cases ship **disabled by default**, so a stock run exercises only
-the text corpus. A few facts to internalize before adding image coverage:
+**Provenance:** every fixture was authored specifically for this repository. All
+content and layout are synthetic; there is no third-party textbook content or
+artwork. The fixtures exist only to test the system's image understanding and
+source grounding. See `fixtures/README.md` for details.
 
-- **`recheck`/`rejudge` cannot add cases to an existing run.** They re-evaluate
-  what was already generated; they never generate new executions. To get image
-  coverage you must perform a **new run** with the image case(s) enabled.
-- **Private image files must live under `evaluation/private-assets/`** (the
-  git-ignored directory). Nothing you place there is committed, so you can keep a
-  whole private corpus of worksheets/screenshots in that directory without
-  touching tracked files.
-- **Keep the tracked baseline corpus unedited.** Instead of flipping `enabled`
-  in `corpus/phase6-baseline.json`, copy it to a private corpus file (also kept
-  under the ignored `private-assets/` directory) and enable the case there, then
-  point `--corpus` at your private copy. This keeps the shared baseline stable
-  while letting you run private image cases locally.
+### Private images (optional, personal experiments only)
 
-PowerShell example — enable and run the `auto-image-grammar-explanation` case
-from a private corpus copy without editing the tracked baseline:
+The git-ignored `evaluation/private-assets/` directory remains available **only
+for a maintainer's optional personal experiments** (for example, trying real
+worksheet screenshots locally). It is **not** part of the standard baseline, and
+no private asset is required to run the standard baseline. Enabled cases that
+reference a missing image are reported as a corpus error.
+
+#### Working with a private corpus copy
+
+`recheck`/`rejudge` re-evaluate what was already generated; they **cannot add
+cases to an existing run**. If you change corpus membership (for example, to add
+a private image case), you must perform a **new `eval:run`** to generate those
+executions. Keep the tracked baseline unedited: copy it to a private corpus file
+under the ignored `private-assets/` directory, enable your case there, and point
+`--corpus` at the copy.
+
+PowerShell example — enable and run a private image case from a private corpus
+copy without editing the tracked baseline:
 
 ```powershell
 # 1. Place the private image where the case expects it.
@@ -137,17 +156,17 @@ Copy-Item .\my-grammar-page.png .\evaluation\private-assets\grammar-explanation.
 # 2. Make a private corpus copy (kept in the git-ignored private-assets dir).
 $baseline = Get-Content .\evaluation\corpus\phase6-baseline.json -Raw | ConvertFrom-Json
 foreach ($case in $baseline.cases) {
-  if ($case.id -eq 'auto-image-grammar-explanation') { $case.enabled = $true }
+  if ($case.id -eq 'my-private-image-case') { $case.enabled = $true }
 }
 $baseline | ConvertTo-Json -Depth 100 |
   Set-Content .\evaluation\private-assets\private-corpus.json
 
 # 3. Validate, then run only that case against the private corpus (offline first).
 node evaluation/src/cli.js dry-run --corpus evaluation/private-assets/private-corpus.json `
-  --case auto-image-grammar-explanation
+  --case my-private-image-case
 node evaluation/src/cli.js run --run-id private-image-mock `
   --corpus evaluation/private-assets/private-corpus.json `
-  --case auto-image-grammar-explanation
+  --case my-private-image-case
 ```
 
 (Adjust the image filename to match the `imagePaths` declared on the case. Add
@@ -164,11 +183,13 @@ is "paid" when any of these are selected:
 - `--speech real` (Azure Speech)
 - `--judge ai` (Azure OpenAI judge)
 
-Before any run, the CLI prints the full plan: corpus, enabled case count, total
-generation calls (including repetitions), total AI judge calls, modes,
-concurrency, the run directory, and — for AI judging — whether the judge shares
-the generation deployment. API keys, image data URLs, and full prompts are never
-printed.
+Before any run, the CLI prints the full plan: corpus, enabled case count, the
+breakdown by input mode (text-only / image-only / text-plus-image), the number
+of image-bearing cases and source images to load, enabled cases by requested
+practice format, total generation calls (including repetitions), total AI judge
+calls, modes, concurrency, the run directory, and — for AI judging — whether the
+judge shares the generation deployment. API keys, image data URLs, and full
+prompts are never printed.
 
 The AI judge provider reads its own `EVAL_JUDGE_AZURE_OPENAI_*` settings (falling
 back to `AZURE_OPENAI_*`). Set `EVAL_JUDGE_AZURE_OPENAI_DEPLOYMENT` to a
@@ -239,8 +260,10 @@ npm run eval:rejudge -- --run latest --allow-paid-calls
   (image data URLs are reconstructed from the copied `source-images/` bytes plus
   the stored `mimeType` metadata);
 - judges only **successfully generated** episodes;
-- by default processes only executions whose AI status is `missing` or `failed`;
-  pass `--force` to also re-run executions that already have a successful review;
+- because invoking `rejudge` is an explicit request for AI reviews, by default it
+  processes executions whose AI status is `missing`, `failed`, or `off`
+  (executions generated with the judge off **will receive new AI reviews**); pass
+  `--force` to also re-run executions that already have a successful review;
 - writes `ai-review.json` atomically and, when a previously failed judge
   succeeds, moves the execution state from `judge_failed` to `evaluated`;
 - preserves `deterministic-evaluation.json` and `human-review.json`;
@@ -273,6 +296,25 @@ node evaluation/src/cli.js run --run-id full-real `
 node evaluation/src/cli.js compare --baseline baseline-mock --candidate full-real
 ```
 
+### Standard image-bearing baseline (PowerShell)
+
+The standard baseline includes image coverage with no custom corpus and no
+private assets. A dry-run reports `enabled cases: 24`, `text-only: 18`,
+`image-only: 5`, `text-plus-image: 1`, and `image-bearing cases: 6`:
+
+```powershell
+# 1. See the standard coverage (offline, no calls).
+npm run eval:dry-run
+
+# 2. Generate + judge the full baseline (PAID; real generation, mock speech).
+node evaluation/src/cli.js run `
+  --planner ai --generation real --speech mock --judge ai --allow-paid-calls `
+  --run-id phase6-baseline-with-images
+
+# 3. Review the results, including the source fixture thumbnails.
+npm run eval:review -- --run phase6-baseline-with-images
+```
+
 ## Outputs
 
 Each run lives under `evaluation/runs/<run-id>/` (git-ignored):
@@ -295,5 +337,8 @@ npm run test:eval
 
 All evaluation tests are offline and make no network calls. The AI judge and
 provider tests inject a fake `fetch`; the runner tests perform a full
-mock-mode end-to-end run with no external services; and the `recheck` tests
-assert that recomputation touches no network and preserves stored reviews.
+mock-mode end-to-end run with no external services; the `recheck` tests
+assert that recomputation touches no network and preserves stored reviews; and
+the image-fixture tests verify the committed synthetic PNG/SVG fixtures and the
+baseline's input-mode coverage (24 enabled = 18 text-only + 5 image-only + 1
+text-plus-image).

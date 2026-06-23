@@ -252,6 +252,12 @@ function buildDashboardHtml(runId) {
     <option value="reviewable">reviewable only</option>
     <option value="technical">technical failures only</option>
   </select>
+  <select id="filterInputMode">
+    <option value="">any input mode</option>
+    <option value="text_only">text only</option>
+    <option value="image_only">image only</option>
+    <option value="text_plus_image">text + image</option>
+  </select>
   <select id="filterAi">
     <option value="">any AI judge</option>
     <option value="ok">ai ok</option>
@@ -289,10 +295,12 @@ function passesFilters(r) {
   const verdict = document.getElementById('filterVerdict').value;
   const type = document.getElementById('filterType').value;
   const ai = document.getElementById('filterAi').value;
+  const inputMode = document.getElementById('filterInputMode').value;
   if (tag && !(r.tags || []).includes(tag)) return false;
   if (fmt && r.selectedFormat !== fmt) return false;
   if (det && (r.deterministicStatus || '') !== det) return false;
   if (ai && (r.aiStatus || '') !== ai) return false;
+  if (inputMode && (r.inputMode || 'text_only') !== inputMode) return false;
   if (type === 'reviewable' && !isReviewable(r)) return false;
   if (type === 'technical' && isReviewable(r)) return false;
   const rev = state.reviews[r.executionId];
@@ -490,10 +498,22 @@ function renderCard(r) {
   const durText = (r.targetDurationSec != null ? r.targetDurationSec + 's target' : 'target n/a')
     + ' / ' + (r.actualDurationSec != null ? Math.round(r.actualDurationSec) + 's actual' : 'actual n/a');
   addMeta(card, 'Duration', durText);
+  const inputModeLabels = { text_only: 'text only', image_only: 'image only', text_plus_image: 'text + image' };
+  addMeta(card, 'Input mode', inputModeLabels[r.inputMode] || r.inputMode || 'text only');
 
   renderChecks(card, 'Failing checks', r.failingChecks, 'fail');
   renderChecks(card, 'Warning checks', r.warningChecks, 'warning');
 
+  // Source fixture thumbnails are shown BEFORE the AI review and transcript so a
+  // reviewer can ground the generated content against the actual input image.
+  if ((r.sourceImages || []).length) {
+    const imgLabel = document.createElement('div');
+    imgLabel.className = 'meta-row';
+    const ib = document.createElement('strong');
+    ib.textContent = 'Source images:';
+    imgLabel.appendChild(ib);
+    card.appendChild(imgLabel);
+  }
   for (const name of (r.sourceImages || [])) {
     const img = document.createElement('img');
     img.className = 'thumb'; img.alt = 'source image'; img.src = dir + '/source-images/' + name;
@@ -623,7 +643,7 @@ function jumpUnresolved(direction) {
 }
 
 ['filterTag','filterFormat','filterDet','filterVerdict','filterType'].forEach((id)=>document.getElementById(id).addEventListener('input', render));
-['filterDet','filterVerdict','filterType','filterAi'].forEach((id)=>document.getElementById(id).addEventListener('change', render));
+['filterDet','filterVerdict','filterType','filterAi','filterInputMode'].forEach((id)=>document.getElementById(id).addEventListener('change', render));
 document.getElementById('nextUnresolved').addEventListener('click', ()=>jumpUnresolved(1));
 document.getElementById('prevUnresolved').addEventListener('click', ()=>jumpUnresolved(-1));
 load();
@@ -648,6 +668,7 @@ function buildStatePayload(runStore) {
       executionId: record.executionId,
       title: record.title,
       tags: record.tags,
+      inputMode: record.inputMode || "text_only",
       requestText: record.requestText || "",
       requestedFormat: record.requestedPracticeFormat || metrics.requestedFormat || "",
       selectedFormat: metrics.selectedFormat || "",

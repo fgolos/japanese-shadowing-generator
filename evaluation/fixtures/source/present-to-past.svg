@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600" viewBox="0 0 1200 1600">
+  <style>
+    text { font-family: "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif; fill: #1c1c1c; }
+    .title { font-size: 64px; font-weight: bold; fill: #102a43; }
+    .section { font-size: 46px; font-weight: bold; fill: #1b4965; }
+    .body { font-size: 40px; }
+    .item { font-size: 40px; }
+  </style>
+  <rect x="0" y="0" width="1200" height="1600" fill="#ffffff"/>
+  <rect x="110" y="190" width="980" height="4" fill="#9bb8d3"/>
+
+  <text class="title" x="110" y="160" font-size="64" font-weight="bold" fill="#102a43">現在形から過去形へ</text>
+
+  <text class="section" x="110" y="300" font-size="46" font-weight="bold" fill="#1b4965">れんしゅう</text>
+  <text class="body" x="130" y="372" font-size="40">次の文を過去形に変えてください。</text>
+
+  <text class="item" x="130" y="500" font-size="40">1. 駅へ行きます。</text>
+  <text class="item" x="130" y="585" font-size="40">2. 寿司を食べます。</text>
+  <text class="item" x="130" y="670" font-size="40">3. 今日は寒いです。</text>
+  <text class="item" x="130" y="755" font-size="40">4. この店は静かです。</text>
+  <text class="item" x="130" y="840" font-size="40">5. 宿題をしません。</text>
+</svg>

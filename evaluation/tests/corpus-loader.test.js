@@ -52,10 +52,10 @@ test("baseline corpus has expected enabled / disabled split", () => {
   const result = loadCorpus(BASELINE_CORPUS);
   const enabled = result.corpus.cases.filter((c) => c.enabled !== false);
   const disabled = result.corpus.cases.filter((c) => c.enabled === false);
-  // Explicit Transformation Drill requires exactly one image, so the former
-  // text-only transformation cases are disabled until a private asset exists.
-  assert.equal(enabled.length, 18);
-  assert.equal(disabled.length, 6);
+  // Image coverage is part of every standard baseline run: all 24 cases are
+  // enabled, including the six image-bearing cases backed by synthetic fixtures.
+  assert.equal(enabled.length, 24);
+  assert.equal(disabled.length, 0);
 });
 
 test("rejects duplicate case ids", () => {

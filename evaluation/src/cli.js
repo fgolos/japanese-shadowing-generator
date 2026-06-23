@@ -102,13 +102,39 @@ function selectCases(corpus, options) {
 function computeCounts(corpus, selectedCases, modes) {
   let enabledCaseCount = 0;
   let totalGenerationCalls = 0;
+  const inputModeCounts = { text_only: 0, image_only: 0, text_plus_image: 0 };
+  const byRequestedFormat = {};
+  let imageBearingCases = 0;
+  let totalSourceImages = 0;
   for (const testCase of selectedCases) {
     const normalized = normalizeCase(corpus, testCase);
     enabledCaseCount += 1;
     totalGenerationCalls += normalized.repetitions;
+
+    const hasText = typeof normalized.text === "string" && normalized.text.trim().length > 0;
+    const hasImages = Array.isArray(normalized.imagePaths) && normalized.imagePaths.length > 0;
+    const inputMode = hasText && hasImages
+      ? "text_plus_image"
+      : (hasImages ? "image_only" : "text_only");
+    inputModeCounts[inputMode] += 1;
+    if (hasImages) {
+      imageBearingCases += 1;
+      totalSourceImages += normalized.imagePaths.length;
+    }
+
+    const requestedFormat = normalized.practiceFormat || "unknown";
+    byRequestedFormat[requestedFormat] = (byRequestedFormat[requestedFormat] || 0) + 1;
   }
   const totalJudgeCalls = modes.judge === "ai" ? totalGenerationCalls : 0;
-  return { enabledCaseCount, totalGenerationCalls, totalJudgeCalls };
+  return {
+    enabledCaseCount,
+    totalGenerationCalls,
+    totalJudgeCalls,
+    inputModeCounts,
+    byRequestedFormat,
+    imageBearingCases,
+    totalSourceImages
+  };
 }
 
 // Build the run plan without performing any external calls.
@@ -160,6 +186,15 @@ function printPlan(plan, options) {
   lines.push("Episode evaluation plan");
   lines.push(`  corpus:                 ${plan.corpusPath}`);
   lines.push(`  enabled cases:          ${plan.counts.enabledCaseCount}`);
+  lines.push(`    text-only:            ${plan.counts.inputModeCounts.text_only}`);
+  lines.push(`    image-only:           ${plan.counts.inputModeCounts.image_only}`);
+  lines.push(`    text-plus-image:      ${plan.counts.inputModeCounts.text_plus_image}`);
+  lines.push(`    image-bearing cases:  ${plan.counts.imageBearingCases}`);
+  lines.push(`  source images to load:  ${plan.counts.totalSourceImages}`);
+  lines.push("  enabled by requested practice format:");
+  for (const format of Object.keys(plan.counts.byRequestedFormat).sort()) {
+    lines.push(`    - ${format}: ${plan.counts.byRequestedFormat[format]}`);
+  }
   lines.push(`  generation calls:       ${plan.counts.totalGenerationCalls} (including repetitions)`);
   lines.push(`  AI judge calls:         ${plan.counts.totalJudgeCalls}`);
   lines.push(`  modes:                  planner=${plan.modes.planner} generation=${plan.modes.generation} speech=${plan.modes.speech} judge=${plan.modes.judge}`);
@@ -339,8 +374,10 @@ async function commandRecheck(options) {
 // Offline rejudge: re-run the AI judge over the SUCCESSFULLY generated episodes
 // of a stored run, reading stored outputs only. Performs NO generation and makes
 // NO speech calls; it never starts a production generation server. AI judging is
-// a paid call, so it is guarded by --allow-paid-calls. By default only AI status
-// "missing"/"failed" executions are processed; --force also re-runs "ok" ones.
+// a paid call, so it is guarded by --allow-paid-calls. Because invoking rejudge
+// is an explicit request for AI reviews, by default AI status "missing",
+// "failed", and "off" executions are all processed (executions generated with
+// the judge off receive new AI reviews); --force also re-runs "ok" ones.
 async function commandRejudge(options, env, deps) {
   const dependencies = deps || {};
   const runsRoot = defaultRunsRoot();
@@ -359,7 +396,8 @@ async function commandRejudge(options, env, deps) {
   const targets = await planRejudgeTargets(runStore, { force });
   process.stdout.write(
     `Intended AI judge calls: ${targets.length}` +
-    (force ? " (including already-successful reviews via --force)" : "") + "\n"
+    (force ? " (including already-successful reviews via --force)" : "") + "\n" +
+    "Executions generated with the judge off will receive new AI reviews.\n"
   );
 
   // Normal paid-call guard: AI judging is paid. Refuse unless explicitly allowed.

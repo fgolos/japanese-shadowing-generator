@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600" viewBox="0 0 1200 1600">
+  <style>
+    text { font-family: "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif; fill: #1c1c1c; }
+    .title { font-size: 64px; font-weight: bold; fill: #102a43; }
+    .section { font-size: 46px; font-weight: bold; fill: #1b4965; }
+    .item { font-size: 38px; }
+  </style>
+  <rect x="0" y="0" width="1200" height="1600" fill="#ffffff"/>
+  <rect x="110" y="190" width="980" height="4" fill="#9bb8d3"/>
+
+  <text class="title" x="110" y="160" font-size="64" font-weight="bold" fill="#102a43">文の形を変えましょう</text>
+
+  <rect x="110" y="260" width="980" height="2" fill="#cdd9e5"/>
+  <text class="section" x="110" y="350" font-size="46" font-weight="bold" fill="#1b4965">A. 丁寧体から普通体へ</text>
+  <text class="item" x="130" y="425" font-size="38">1. 毎朝、コーヒーを飲みます。</text>
+  <text class="item" x="130" y="490" font-size="38">2. この本は高いです。</text>
+
+  <rect x="110" y="560" width="980" height="2" fill="#cdd9e5"/>
+  <text class="section" x="110" y="650" font-size="46" font-weight="bold" fill="#1b4965">B. 現在形から過去形へ</text>
+  <text class="item" x="130" y="725" font-size="38">1. 友達に会います。</text>
+  <text class="item" x="130" y="790" font-size="38">2. 部屋を掃除します。</text>
+
+  <rect x="110" y="860" width="980" height="2" fill="#cdd9e5"/>
+  <text class="section" x="110" y="950" font-size="46" font-weight="bold" fill="#1b4965">C. 肯定形から否定形へ</text>
+  <text class="item" x="130" y="1025" font-size="38">1. 新聞を読みます。</text>
+  <text class="item" x="130" y="1090" font-size="38">2. 今日は暑いです。</text>
+</svg>

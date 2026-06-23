@@ -47,9 +47,15 @@ test("parseArgs collects repeatable flags and booleans", () => {
 test("buildPlan counts enabled cases and repetitions without side effects", () => {
   const plan = buildPlan({ corpus: BASELINE_CORPUS, cases: [], tags: [] }, {});
   assert.equal(plan.ok, true);
-  assert.equal(plan.counts.enabledCaseCount, 18);
-  assert.ok(plan.counts.totalGenerationCalls >= 18);
+  assert.equal(plan.counts.enabledCaseCount, 24);
+  assert.ok(plan.counts.totalGenerationCalls >= 24);
   assert.equal(plan.counts.totalJudgeCalls, 0);
+  // Image coverage is part of the standard baseline.
+  assert.equal(plan.counts.inputModeCounts.text_only, 18);
+  assert.equal(plan.counts.inputModeCounts.image_only, 5);
+  assert.equal(plan.counts.inputModeCounts.text_plus_image, 1);
+  assert.equal(plan.counts.imageBearingCases, 6);
+  assert.equal(plan.counts.totalSourceImages, 6);
   assert.equal(plan.paid, false);
   // The plan computes a run directory but must not create it.
   assert.equal(fs.existsSync(plan.runDir), false);

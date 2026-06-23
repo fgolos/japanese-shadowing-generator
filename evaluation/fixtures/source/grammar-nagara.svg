@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600" viewBox="0 0 1200 1600">
+  <style>
+    text { font-family: "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif; fill: #1c1c1c; }
+    .title { font-size: 64px; font-weight: bold; fill: #102a43; }
+    .section { font-size: 46px; font-weight: bold; fill: #1b4965; }
+    .body { font-size: 40px; }
+    .item { font-size: 40px; }
+  </style>
+  <rect x="0" y="0" width="1200" height="1600" fill="#ffffff"/>
+  <rect x="110" y="190" width="980" height="4" fill="#9bb8d3"/>
+
+  <text class="title" x="110" y="160" font-size="64" font-weight="bold" fill="#102a43">日本語文法：～ながら</text>
+
+  <text class="section" x="110" y="300" font-size="46" font-weight="bold" fill="#1b4965">説明</text>
+  <text class="body" x="130" y="372" font-size="40">二つの動作を同時にするときに使います。</text>
+
+  <text class="section" x="110" y="500" font-size="46" font-weight="bold" fill="#1b4965">例文</text>
+  <text class="body" x="130" y="575" font-size="40">音楽を聞きながら、勉強します。</text>
+  <text class="body" x="130" y="645" font-size="40">コーヒーを飲みながら、本を読みます。</text>
+  <text class="body" x="130" y="715" font-size="40">歩きながら、電話をしてはいけません。</text>
+
+  <text class="section" x="110" y="850" font-size="46" font-weight="bold" fill="#1b4965">練習</text>
+  <text class="body" x="130" y="925" font-size="40">文を作りましょう。</text>
+  <text class="item" x="130" y="1015" font-size="40">1. テレビを見る／晩ご飯を食べる</text>
+  <text class="item" x="130" y="1085" font-size="40">2. 電車に乗る／本を読む</text>
+  <text class="item" x="130" y="1155" font-size="40">3. 音楽を聞く／料理をする</text>
+</svg>
