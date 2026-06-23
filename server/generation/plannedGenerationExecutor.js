@@ -21,6 +21,11 @@
 
 const { PRACTICE_FORMAT_IDS } = require("./episodePracticeFormatRegistry");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
+const { sanitizeErrorCodes, sanitizeRequestId } = require("./plannedOrchestrationErrorSanitizer");
+
+// Single generic failure message. The executor never surfaces a provider or
+// service userMessage, which could echo raw input or provider output.
+const GENERIC_GENERATION_FAILURE_MESSAGE = "Planned episode generation failed.";
 
 const PLANNED_EXECUTION_ERROR_CODES = Object.freeze({
   PLANNED_EXECUTION_INPUT_INVALID: "PLANNED_EXECUTION_INPUT_INVALID",
@@ -37,6 +42,13 @@ const PLANNED_EXECUTION_ERROR_CODES = Object.freeze({
 const COMMON_FORMAT_VERSION = "episode_v1";
 const COMMON_EPISODE_TYPE = "podcast_drill";
 const COMMON_EPISODE_GENERATION_MODE = "real";
+
+// Deep-clone a JSON-serializable value. Every translated service-input field
+// (settings, bannedConcepts, topicPreferences, image, vocabularyTerms, scalar
+// fields) is JSON-safe, so this fully isolates the object handed to the service.
+function deepClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
 
 function failure(stage, errorCodes, userMessage, extra) {
   return Object.assign(
@@ -153,8 +165,10 @@ function createPlannedGenerationExecutor(options) {
       }
     }
 
-    // 3. Deterministically translate to the finalized service input.
-    const generationServiceInput = buildGenerationServiceInput(validatedInput);
+    // 3. Deterministically translate to the finalized service input, then
+    //    deep-clone it. The service receives only an isolated copy, so even a
+    //    deliberately mutating service cannot alter the caller's planned input.
+    const generationServiceInput = deepClone(buildGenerationServiceInput(validatedInput));
 
     // 4. Invoke the injected service exactly once. Never retry.
     let serviceResult;
@@ -165,24 +179,34 @@ function createPlannedGenerationExecutor(options) {
       return failure(
         "generation",
         [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_SERVICE_THROWN],
-        "Planned episode generation failed."
+        GENERIC_GENERATION_FAILURE_MESSAGE
       );
     }
 
     // 5. Normalize the result. The existing service uses status "ok"/"error".
+    //    On failure, return ONLY a sanitized summary: never the full service
+    //    result, its userMessage, validationMeta, diagnostics, or nested
+    //    provider output.
     if (!serviceResult || serviceResult.status !== "ok") {
-      const underlyingCodes = serviceResult && Array.isArray(serviceResult.errorCodes)
-        ? serviceResult.errorCodes
-        : [];
+      const safeErrorCodes = sanitizeErrorCodes(serviceResult && serviceResult.errorCodes);
       return failure(
         "generation",
-        [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED].concat(underlyingCodes),
-        (serviceResult && serviceResult.userMessage) || "Planned episode generation failed.",
-        { generationResult: serviceResult || null }
+        [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED].concat(safeErrorCodes),
+        GENERIC_GENERATION_FAILURE_MESSAGE,
+        {
+          generationResult: {
+            status: "error",
+            requestId: sanitizeRequestId(serviceResult && serviceResult.requestId),
+            retryable: Boolean(serviceResult && serviceResult.retryable),
+            errorCodes: safeErrorCodes
+          }
+        }
       );
     }
 
-    // Success: preserve the existing service output unchanged.
+    // Success: preserve the existing service output unchanged. The success path
+    // returns the service's own result and may carry its existing service
+    // metadata; only failures are sanitized.
     return { ok: true, generationResult: serviceResult };
   }
 

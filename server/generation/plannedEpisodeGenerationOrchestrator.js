@@ -22,6 +22,7 @@ const { normalizeEpisodeInputRequest } = require("./episodeInputContract");
 const { validateEpisodePlan } = require("./episodePlanContract");
 const { adaptEpisodePlanToGenerationInput } = require("./episodePlanToGenerationInputAdapter");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
+const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
 
 const PLANNED_ORCHESTRATION_SCHEMA_VERSION = "planned_episode_orchestration_v1";
 
@@ -46,7 +47,7 @@ const PLANNED_ORCHESTRATION_ERROR_CODES = Object.freeze({
 });
 
 function safeUnderlyingCodes(value) {
-  return Array.isArray(value) ? value.filter((code) => typeof code === "string") : [];
+  return sanitizeErrorCodes(value);
 }
 
 function failure(stage, orchestrationCode, underlyingCodes, userMessage, diagnostics) {
@@ -97,7 +98,19 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
 
     // --- Stage 1: input_validation ---
     emitOrchestration(ORCHESTRATION_STAGES.INPUT_VALIDATION);
-    const normalization = normalizeRequest(universalRequest);
+    let normalization;
+    try {
+      normalization = normalizeRequest(universalRequest);
+    } catch (_error) {
+      // A throwing normalizer must never expose its exception. Fail this exact
+      // stage and stop before invoking the planner.
+      return failure(
+        ORCHESTRATION_STAGES.INPUT_VALIDATION,
+        PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_INPUT_INVALID,
+        [],
+        "The episode request is invalid."
+      );
+    }
     if (!normalization || !normalization.ok) {
       return failure(
         ORCHESTRATION_STAGES.INPUT_VALIDATION,
@@ -145,7 +158,17 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
 
     // --- Stage 3: plan_validation (independent of the planner) ---
     emitOrchestration(ORCHESTRATION_STAGES.PLAN_VALIDATION);
-    const planValidation = validatePlan(episodePlan);
+    let planValidation;
+    try {
+      planValidation = validatePlan(episodePlan);
+    } catch (_error) {
+      return failure(
+        ORCHESTRATION_STAGES.PLAN_VALIDATION,
+        PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
+        [],
+        "The produced episode plan is invalid."
+      );
+    }
     if (!planValidation || !planValidation.ok) {
       return failure(
         ORCHESTRATION_STAGES.PLAN_VALIDATION,
@@ -155,10 +178,22 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       );
     }
     completedStages.push(ORCHESTRATION_STAGES.PLAN_VALIDATION);
+    // Use the validated plan from here on, never the raw planner output.
+    const validatedPlan = planValidation.plan;
 
     // --- Stage 4: adaptation ---
     emitOrchestration(ORCHESTRATION_STAGES.ADAPTATION);
-    const adaptation = adaptPlan(normalizedRequest, episodePlan);
+    let adaptation;
+    try {
+      adaptation = adaptPlan(normalizedRequest, validatedPlan);
+    } catch (_error) {
+      return failure(
+        ORCHESTRATION_STAGES.ADAPTATION,
+        PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_ADAPTATION_FAILED,
+        [],
+        "The episode plan could not be adapted to a generation input."
+      );
+    }
     if (!adaptation || !adaptation.ok) {
       return failure(
         ORCHESTRATION_STAGES.ADAPTATION,
@@ -172,7 +207,17 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
 
     // --- Stage 5: planned_input_validation (independent re-check) ---
     emitOrchestration(ORCHESTRATION_STAGES.PLANNED_INPUT_VALIDATION);
-    const plannedInputValidation = validatePlannedInput(plannedGenerationInput);
+    let plannedInputValidation;
+    try {
+      plannedInputValidation = validatePlannedInput(plannedGenerationInput);
+    } catch (_error) {
+      return failure(
+        ORCHESTRATION_STAGES.PLANNED_INPUT_VALIDATION,
+        PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLANNED_INPUT_INVALID,
+        [],
+        "The planned generation input is invalid."
+      );
+    }
     if (!plannedInputValidation || !plannedInputValidation.ok) {
       return failure(
         ORCHESTRATION_STAGES.PLANNED_INPUT_VALIDATION,
@@ -182,6 +227,9 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       );
     }
     completedStages.push(ORCHESTRATION_STAGES.PLANNED_INPUT_VALIDATION);
+    // Use the validated planned input for execution and for orchestration
+    // metadata, never the raw adapter output.
+    const validatedPlannedGenerationInput = plannedInputValidation.plannedGenerationInput;
 
     if (!executor || typeof executor.execute !== "function") {
       return failure(
@@ -214,7 +262,7 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
 
     let executionResult;
     try {
-      executionResult = await executor.execute(plannedGenerationInput, executorRuntimeOptions);
+      executionResult = await executor.execute(validatedPlannedGenerationInput, executorRuntimeOptions);
     } catch (_error) {
       return failure(
         ORCHESTRATION_STAGES.EXECUTION,
@@ -224,11 +272,14 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       );
     }
     if (!executionResult || !executionResult.ok) {
+      // The executor already returns generic, sanitized failures; the
+      // orchestrator additionally uses a generic message and sanitizes the
+      // forwarded codes rather than echoing any executor-supplied message.
       return failure(
         ORCHESTRATION_STAGES.EXECUTION,
         PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTION_FAILED,
         executionResult && executionResult.errorCodes,
-        (executionResult && executionResult.userMessage) || "Planned episode generation failed."
+        "Planned episode generation failed."
       );
     }
     completedStages.push(ORCHESTRATION_STAGES.EXECUTION);
@@ -241,11 +292,11 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       generationResult: executionResult.generationResult,
       orchestrationMeta: {
         schemaVersion: PLANNED_ORCHESTRATION_SCHEMA_VERSION,
-        requestedPracticeFormat: plannedGenerationInput.planningMetadata.requestedPracticeFormat,
-        selectedPracticeFormat: plannedGenerationInput.selectedPracticeFormat,
-        canonicalEpisodeType: plannedGenerationInput.canonicalEpisodeType,
-        groundingMode: plannedGenerationInput.grounding.mode,
-        plannerConfidence: plannedGenerationInput.planningMetadata.confidence,
+        requestedPracticeFormat: validatedPlannedGenerationInput.planningMetadata.requestedPracticeFormat,
+        selectedPracticeFormat: validatedPlannedGenerationInput.selectedPracticeFormat,
+        canonicalEpisodeType: validatedPlannedGenerationInput.canonicalEpisodeType,
+        groundingMode: validatedPlannedGenerationInput.grounding.mode,
+        plannerConfidence: validatedPlannedGenerationInput.planningMetadata.confidence,
         stages: completedStages.slice()
       }
     };

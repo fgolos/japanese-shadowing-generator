@@ -116,7 +116,9 @@ called, so the service only ever receives a single valid image.
 ```
 {
   ok: true,
-  generationResult,            // the existing service output, unchanged
+  generationResult,            // the existing service output, passed through
+                               // unchanged (preserves the existing service
+                               // contract and any service metadata it returns)
   orchestrationMeta: {
     schemaVersion: "planned_episode_orchestration_v1",
     requestedPracticeFormat,
@@ -141,15 +143,35 @@ called, so the service only ever receives a single valid image.
 }
 ```
 
-## No raw-input leakage
+## Leakage boundaries
 
-Neither success nor failure results expose the normalized request, the episode
-plan, the planned generation input, raw input text, image data URLs, provider
-prompts, or raw provider output. `orchestrationMeta` carries only safe scalar
-provenance (format identifiers, grounding mode, planner confidence, schema
-version, and the list of completed stage names). Thrown planner or executor
-errors are sanitized to a single orchestration error code with a generic
-`userMessage`; their messages and stack traces are never surfaced.
+The orchestrator distinguishes between data it **owns** and the successful
+service result it **passes through**.
+
+- **Orchestrator-owned metadata is sanitized.** `orchestrationMeta` carries only
+  safe scalar provenance (format identifiers, grounding mode, planner
+  confidence, schema version, and the list of completed stage names). It never
+  exposes the normalized request, the episode plan, the planned generation
+  input, raw input text, image data URLs, prompts, or raw provider output.
+
+- **Failure results are sanitized.** On failure the orchestrator returns the
+  failing stage, a generic `userMessage`, and an `errorCodes` array consisting of
+  one orchestration code prefixed onto a sanitized set of underlying codes
+  (uppercase letters, digits, and underscores only; everything else is
+  discarded). Thrown stage dependencies — `normalizeRequest`, the planner,
+  `validatePlan`, `adaptPlan`, `validatePlannedInput`, and the executor — are
+  caught and reduced to a single stage-level orchestration code; their messages
+  and stack traces are never surfaced. The executor likewise replaces a failed
+  service result with a generic message and a sanitized failure summary, so no
+  raw service failure metadata (user messages, prompt topic lines, diagnostics,
+  nested provider output, or image data URLs) reaches the orchestrator result.
+
+- **The successful `generationResult` is passed through unchanged.** It is the
+  existing service output and preserves the existing service contract, including
+  whatever metadata that contract already returns. This phase does not strip,
+  rewrite, or make any claim about the contents of a successful service result;
+  it only guarantees that orchestrator-owned metadata and failure results are
+  sanitized.
 
 ## Progress events
 

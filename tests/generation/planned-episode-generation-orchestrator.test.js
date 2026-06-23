@@ -239,6 +239,182 @@ test("a thrown executor error is sanitized", async () => {
   assert.ok(!JSON.stringify(result).includes("SECRET"));
 });
 
+// --- thrown stage dependencies are contained (one per stage) ---
+
+const THROWN_SECRET = "data:image/png;base64,STAGE_SECRET_LEAK";
+
+test("a thrown normalizeRequest is contained at input_validation", async () => {
+  const planner = { planEpisode: () => { throw new Error("planner must not run"); } };
+  const executor = recordingExecutor(successfulGenerationResult("dialogue_practice"));
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner,
+    executor,
+    normalizeRequest: () => { throw new Error(THROWN_SECRET); }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.INPUT_VALIDATION);
+  assert.deepEqual(result.errorCodes, [PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_INPUT_INVALID]);
+  assert.ok(!JSON.stringify(result).includes("STAGE_SECRET_LEAK"));
+  assert.equal(executor.calls.length, 0);
+});
+
+test("a thrown validatePlan is contained at plan_validation", async () => {
+  let adaptCalled = false;
+  const executor = recordingExecutor(successfulGenerationResult("dialogue_practice"));
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor,
+    validatePlan: () => { throw new Error(THROWN_SECRET); },
+    adaptPlan: () => { adaptCalled = true; return { ok: true }; }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.PLAN_VALIDATION);
+  assert.deepEqual(result.errorCodes, [PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID]);
+  assert.ok(!JSON.stringify(result).includes("STAGE_SECRET_LEAK"));
+  assert.equal(adaptCalled, false);
+  assert.equal(executor.calls.length, 0);
+});
+
+test("a thrown adaptPlan is contained at adaptation", async () => {
+  let validatePlannedCalled = false;
+  const executor = recordingExecutor(successfulGenerationResult("dialogue_practice"));
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor,
+    adaptPlan: () => { throw new Error(THROWN_SECRET); },
+    validatePlannedInput: () => { validatePlannedCalled = true; return { ok: true }; }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.ADAPTATION);
+  assert.deepEqual(result.errorCodes, [PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_ADAPTATION_FAILED]);
+  assert.ok(!JSON.stringify(result).includes("STAGE_SECRET_LEAK"));
+  assert.equal(validatePlannedCalled, false);
+  assert.equal(executor.calls.length, 0);
+});
+
+test("a thrown validatePlannedInput is contained at planned_input_validation", async () => {
+  const executor = recordingExecutor(successfulGenerationResult("dialogue_practice"));
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor,
+    validatePlannedInput: () => { throw new Error(THROWN_SECRET); }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.PLANNED_INPUT_VALIDATION);
+  assert.deepEqual(result.errorCodes, [PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLANNED_INPUT_INVALID]);
+  assert.ok(!JSON.stringify(result).includes("STAGE_SECRET_LEAK"));
+  assert.equal(executor.calls.length, 0);
+});
+
+// --- downstream stages consume the VALIDATED outputs, not the raw upstream ---
+
+test("adaptation receives the validated plan copy, not the raw planner plan", async () => {
+  const { validateEpisodePlan } = require("../../server/generation/episodePlanContract");
+  let rawPlan = null;
+  let adaptReceivedPlan = null;
+  const planner = {
+    async planEpisode(normalizedRequest) {
+      const result = await plannerHonoringExplicitFormats().planEpisode(normalizedRequest);
+      rawPlan = result.plan;
+      return result;
+    }
+  };
+  const executor = recordingExecutor(successfulGenerationResult("dialogue_practice"));
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner,
+    executor,
+    // The validator returns an equivalent but DISTINCT copy carrying a marker.
+    validatePlan: (plan) => {
+      const validation = validateEpisodePlan(plan);
+      if (!validation.ok) return validation;
+      const copy = JSON.parse(JSON.stringify(validation.plan));
+      copy.__validatedPlanMarker = "VALIDATED_PLAN_COPY";
+      return { ok: true, plan: copy };
+    },
+    // Capture the plan handed to adaptation, then defer to the real adapter on
+    // a clean copy so the rest of the pipeline still succeeds.
+    adaptPlan: (req, plan) => {
+      adaptReceivedPlan = plan;
+      const { adaptEpisodePlanToGenerationInput } = require("../../server/generation/episodePlanToGenerationInputAdapter");
+      const clean = JSON.parse(JSON.stringify(plan));
+      delete clean.__validatedPlanMarker;
+      return adaptEpisodePlanToGenerationInput(req, clean);
+    }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(adaptReceivedPlan, "adaptation must have been called");
+  assert.equal(adaptReceivedPlan.__validatedPlanMarker, "VALIDATED_PLAN_COPY");
+  assert.notEqual(adaptReceivedPlan, rawPlan, "adaptation must not receive the raw planner plan");
+});
+
+test("execution and metadata consume the validated planned input copy", async () => {
+  const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");
+  let executorReceived = null;
+  const executor = {
+    async execute(plannedGenerationInput) {
+      executorReceived = plannedGenerationInput;
+      return successfulGenerationResult("dialogue_practice");
+    }
+  };
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor,
+    // Return an equivalent but DISTINCT validated copy with marker scalar values
+    // in the exact fields the orchestration metadata reads.
+    validatePlannedInput: (input) => {
+      const validation = validatePlannedGenerationInput(input);
+      if (!validation.ok) return validation;
+      const copy = JSON.parse(JSON.stringify(validation.plannedGenerationInput));
+      copy.selectedPracticeFormat = "MARKER_SELECTED_FORMAT";
+      copy.canonicalEpisodeType = "MARKER_CANONICAL_TYPE";
+      copy.grounding.mode = "MARKER_GROUNDING_MODE";
+      copy.planningMetadata.requestedPracticeFormat = "MARKER_REQUESTED_FORMAT";
+      copy.planningMetadata.confidence = "MARKER_CONFIDENCE";
+      copy.__validatedInputMarker = "VALIDATED_INPUT_COPY";
+      return { ok: true, plannedGenerationInput: copy };
+    }
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(executorReceived, "executor must have been called");
+  assert.equal(executorReceived.__validatedInputMarker, "VALIDATED_INPUT_COPY");
+  // Orchestration metadata is derived from the validated copy.
+  assert.equal(result.orchestrationMeta.selectedPracticeFormat, "MARKER_SELECTED_FORMAT");
+  assert.equal(result.orchestrationMeta.canonicalEpisodeType, "MARKER_CANONICAL_TYPE");
+  assert.equal(result.orchestrationMeta.groundingMode, "MARKER_GROUNDING_MODE");
+  assert.equal(result.orchestrationMeta.requestedPracticeFormat, "MARKER_REQUESTED_FORMAT");
+  assert.equal(result.orchestrationMeta.plannerConfidence, "MARKER_CONFIDENCE");
+});
+
+test("executor-supplied failure secrets never reach the orchestrator result", async () => {
+  const SECRET = "ORCH_LEVEL_SECRET_marker";
+  const executor = recordingExecutor({
+    ok: false,
+    stage: "generation",
+    errorCodes: ["EXEC_X", `LEAK ${SECRET}`],
+    userMessage: `Underlying failure exposed ${SECRET}`,
+    generationResult: { status: "error", diagnostics: [SECRET] }
+  });
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.EXECUTION);
+  assert.ok(!JSON.stringify(result).includes(SECRET), `secret leaked: ${JSON.stringify(result)}`);
+  assert.equal(result.userMessage, "Planned episode generation failed.");
+  assert.deepEqual(result.errorCodes, [
+    PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTION_FAILED,
+    "EXEC_X"
+  ]);
+});
+
 // --- at-most-once / no retries ---
 
 test("every dependency is invoked at most once with no retries", async () => {

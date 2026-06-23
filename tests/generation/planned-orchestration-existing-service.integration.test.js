@@ -51,14 +51,12 @@ function buildRequest(format) {
   return { input: { text: "Practice the target structure." }, practiceFormat: format, targetDurationSec: 300 };
 }
 
-// Formats whose finalized generators are self-consistent in pure offline mock
-// generation mode (no provider adapter). progressive_sentence_drill is
-// intentionally excluded here: its finalized generator only produces a valid
-// episode through a real provider adapter that returns exact duration-bucketed
-// sentence pairs. Its offline mock fixtures are not self-consistent (they trip
-// the generator's own Japanese meta-language guard), so it is exercised in its
-// own dedicated generator suites rather than through this offline boundary test.
-// The orchestrator unit suite already covers progressive end to end.
+// Each finalized generator is exercised through the actual generation service.
+// dialogue_practice, vocabulary_drill, and transformation_drill are
+// self-consistent in pure offline mock generation mode (no provider adapter).
+// progressive_sentence_drill is driven below through the real progressive
+// branch with an injected deterministic Pass-1 fixture, since its generator
+// produces sentence pairs through a provider adapter rather than a static mock.
 const OFFLINE_DRIVEABLE_FORMATS = [
   PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
   PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
@@ -84,3 +82,81 @@ for (const format of OFFLINE_DRIVEABLE_FORMATS) {
     assert.ok(!serviceResult.audio, "audio must not be produced without a generator");
   });
 }
+
+// --- progressive_sentence_drill through the actual service + real branch ---
+
+// A deterministic, valid Pass-1 fixture reused from the progressive generator's
+// own real-flow tests. 17 sentence pairs match the 17-pair duration bucket for a
+// 420-second target. The sentences are clean Japanese (no meta-language), so the
+// finalized generator's own guards accept them.
+const PROGRESSIVE_WISH_PREDICATES = [
+  "電車が時間どおりに来る",
+  "会議が予定どおりに終わる",
+  "天気が晴れる",
+  "資料が今日中に完成する",
+  "予約が取れる",
+  "荷物が明日届く",
+  "試験の結果がいい",
+  "店がまだ開いている",
+  "バスがすぐ来る",
+  "静かな席に座れる",
+  "発表がうまくいく",
+  "渋滞が少ない",
+  "友だちが参加できる",
+  "体調が早く良くなる",
+  "予算内で買える",
+  "操作が簡単に終わる",
+  "連絡が早く来る"
+];
+
+function buildProgressivePass1Adapter() {
+  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
+    englishMeaning: `I hope item ${index + 1} goes well.`,
+    japaneseSentence: `${predicate}といいですね。`,
+    estimatedJapaneseSpeechDurationMs: 2500 + index
+  }));
+  return {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    })
+  };
+}
+
+function buildProgressiveOrchestrator() {
+  // The real progressive branch consumes a deterministic injected Pass-1
+  // adapter. No network provider is used; the adapter returns a fixed fixture.
+  const generationService = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: buildProgressivePass1Adapter(),
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
+    }
+  );
+  const executor = createPlannedGenerationExecutor({ generationService });
+  const planner = createMockEpisodePlanner({
+    defaultPracticeFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
+  });
+  return createPlannedEpisodeGenerationOrchestrator({ planner, executor });
+}
+
+test("isolated orchestration drives the real service to a progressive_grammar_drill episode", async () => {
+  const orchestrator = buildProgressiveOrchestrator();
+  const result = await orchestrator.generate({
+    input: { text: "Practice the target structure." },
+    practiceFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+    targetDurationSec: 420
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(
+    result.orchestrationMeta.selectedPracticeFormat,
+    PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
+  );
+
+  const serviceResult = result.generationResult;
+  assert.equal(serviceResult.status, "ok");
+  assert.equal(serviceResult.generationResult.kind, "episode_v1_podcast_drill_real");
+  assert.equal(serviceResult.generationResult.episode.episode_type, "progressive_grammar_drill");
+});

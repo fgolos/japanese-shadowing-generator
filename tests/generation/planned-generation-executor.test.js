@@ -236,9 +236,11 @@ test("generation-service success output is preserved unchanged", async () => {
   assert.equal(result.generationResult, serviceOutput, "service output must be preserved by reference and unchanged");
 });
 
-test("known service failure is normalized with preserved error codes", async () => {
+test("known service failure is normalized to a sanitized summary", async () => {
   const serviceOutput = {
     status: "error",
+    requestId: "req-1",
+    retryable: true,
     errorCodes: ["PROVIDER_ERROR"],
     userMessage: "Generation failed.",
     generationResult: { kind: "episode_v1_podcast_drill_real", episode: null }
@@ -250,7 +252,15 @@ test("known service failure is normalized with preserved error codes", async () 
   assert.equal(result.stage, "generation");
   assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED);
   assert.ok(result.errorCodes.includes("PROVIDER_ERROR"));
-  assert.equal(result.generationResult, serviceOutput);
+  assert.equal(result.userMessage, "Planned episode generation failed.");
+  // The full service result must NOT be forwarded. Only a safe summary survives.
+  assert.notEqual(result.generationResult, serviceOutput);
+  assert.deepEqual(result.generationResult, {
+    status: "error",
+    requestId: "req-1",
+    retryable: true,
+    errorCodes: ["PROVIDER_ERROR"]
+  });
 });
 
 test("thrown service error is sanitized", async () => {
@@ -264,6 +274,52 @@ test("thrown service error is sanitized", async () => {
   assert.deepEqual(result.errorCodes, [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_SERVICE_THROWN]);
   assert.equal(result.userMessage, "Planned episode generation failed.");
   assert.ok(!JSON.stringify(result).includes("SECRET"), "thrown details must not leak");
+});
+
+test("service failure secrets in every channel never reach the executor result", async () => {
+  const SECRET = "TOPSECRET_leak_marker_42";
+  const serviceOutput = {
+    status: "error",
+    requestId: `req with ${SECRET} and spaces`,
+    retryable: false,
+    userMessage: `Provider failed because ${SECRET} was rejected.`,
+    errorCodes: ["PROVIDER_ERROR", `LEAK ${SECRET}`, `data:image/png;base64,${SECRET}`],
+    validationMeta: { promptTopicLine: `Topic: ${SECRET}` },
+    diagnostics: [`diagnostic mentioning ${SECRET}`],
+    promptTopicLine: `Topic line ${SECRET}`,
+    requestedTopic: `Requested ${SECRET}`,
+    errorMessage: `Error message ${SECRET}`,
+    generationResult: {
+      kind: "episode_v1_podcast_drill_real",
+      episode: null,
+      diagnostics: [`nested provider output ${SECRET}`],
+      prompt: `generated prompt ${SECRET}`,
+      image: { dataUrl: `data:image/png;base64,${SECRET}` }
+    }
+  };
+  const service = recordingService(() => serviceOutput);
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+
+  assert.equal(result.ok, false);
+  const serialized = JSON.stringify(result);
+  assert.ok(!serialized.includes(SECRET), `secret leaked: ${serialized}`);
+  // Only the safe, sanitized fields survive.
+  assert.deepEqual(Object.keys(result.generationResult).sort(), [
+    "errorCodes",
+    "requestId",
+    "retryable",
+    "status"
+  ]);
+  assert.equal(result.generationResult.status, "error");
+  assert.equal(result.generationResult.requestId, null, "unsafe requestId must become null");
+  assert.deepEqual(result.generationResult.errorCodes, ["PROVIDER_ERROR"]);
+  assert.equal(result.userMessage, "Planned episode generation failed.");
+  // The outer errorCodes must also drop the malformed/secret-bearing codes.
+  assert.deepEqual(result.errorCodes, [
+    PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED,
+    "PROVIDER_ERROR"
+  ]);
 });
 
 // --- purity + passthrough ---
@@ -292,3 +348,53 @@ test("the service is invoked at most once (no retries)", async () => {
   await executor.execute(buildPlannedInput(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
   assert.equal(service.calls.length, 1);
 });
+
+// --- adversarial mutation: a mutating service must not alter the planned input ---
+
+// A service that aggressively mutates every mutable part of the input it
+// receives, then returns success.
+function mutatingService() {
+  return {
+    calls: [],
+    generateLesson(input) {
+      this.calls.push(input);
+      if (input.settings && typeof input.settings === "object") {
+        input.settings.learnerLevel = "MUTATED_LEVEL";
+        input.settings.targetDurationSec = 999;
+      }
+      if (Array.isArray(input.bannedConcepts)) {
+        input.bannedConcepts.push("MUTATED_BANNED");
+      }
+      if (Array.isArray(input.topicPreferences)) {
+        input.topicPreferences.push("MUTATED_PREFERENCE");
+      }
+      if (input.image && typeof input.image === "object") {
+        input.image.dataUrl = "data:image/png;base64,MUTATED";
+        input.image.mimeType = "image/MUTATED";
+      }
+      input.topic = "MUTATED_TOPIC";
+      return { status: "ok", generationResult: { kind: "episode_v1_podcast_drill_real" } };
+    }
+  };
+}
+
+for (const format of [
+  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+]) {
+  test(`a mutating service cannot alter the ${format} planned input`, async () => {
+    const service = mutatingService();
+    const executor = createPlannedGenerationExecutor({ generationService: service });
+    const planned = buildPlannedInput(format);
+    const snapshot = JSON.parse(JSON.stringify(planned));
+
+    const result = await executor.execute(planned);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    // The service did receive (and mutate) its own isolated copy.
+    assert.equal(service.calls.length, 1);
+    assert.equal(service.calls[0].topic, "MUTATED_TOPIC");
+    // The caller's planned input is byte-for-byte unchanged.
+    assert.deepEqual(planned, snapshot);
+  });
+}
