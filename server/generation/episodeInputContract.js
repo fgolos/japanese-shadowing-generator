@@ -2,11 +2,13 @@
 
 // Universal episode input contract.
 //
-// This is the new canonical generation request. It replaces the old
+// This is the only public generation request shape. It replaces the old
 // source-category model ("What are you studying?"). There is intentionally NO
 // contentSource field here, and the canonical schema is strict: unknown
-// top-level fields and unknown nested fields are rejected. Legacy fields are
-// only accepted through legacyEpisodeRequestAdapter.js.
+// top-level fields (including retired legacy fields such as topic,
+// contentSource, generationFormat, or episodeType) and unknown nested fields
+// are rejected. There is no legacy request adapter; legacy requests are not
+// accepted.
 //
 // Canonical shape:
 //   {

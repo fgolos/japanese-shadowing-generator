@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$apiUrl = "http://localhost:3000/api/generate-lesson"
+$apiUrl = "http://localhost:3000/api/generate-episode"
 $streamApiUrl = "$apiUrl?streamProgress=1"
 $topicsFile = Join-Path $PSScriptRoot "topics.json"
 $outputDir = Join-Path $PSScriptRoot "results"
@@ -11,14 +11,12 @@ $topics = Get-Content $topicsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $summary = @()
 
 $stageLabelMap = @{
-    validate_input    = "Input validated"
-    generating_script = "Generating script"
-    script_generated  = "Script generated"
-    composing_episode = "Composing episode"
-    episode_composed  = "Episode composed"
-    generating_audio  = "Generating audio"
-    audio_generated   = "Audio generated"
-    saving_artifacts  = "Saving artifacts"
+    input_validation         = "Input validated"
+    planning                 = "Planning episode"
+    plan_validation          = "Plan validated"
+    adaptation               = "Adapting plan"
+    planned_input_validation = "Planned input validated"
+    execution                = "Executing generation"
 }
 
 $httpClient = [System.Net.Http.HttpClient]::new()
@@ -28,8 +26,13 @@ foreach ($item in $topics) {
     Write-Host "Generating: $($item.topic)" -ForegroundColor Cyan
 
     $body = @{
-        topic = $item.topic
-    } | ConvertTo-Json -Compress
+        input = @{
+            text   = $item.topic
+            images = @()
+        }
+        practiceFormat   = "auto"
+        targetDurationSec = 300
+    } | ConvertTo-Json -Compress -Depth 5
 
     $started = Get-Date
     $lastActiveStageLine = ""

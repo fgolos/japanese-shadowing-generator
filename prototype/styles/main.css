@@ -1172,7 +1172,7 @@ body {
   color: rgb(59, 130, 246);
 }
 
-.textbook-drop-zone {
+.reference-drop-zone {
   display: grid;
   gap: 0.18rem;
   justify-items: start;
@@ -1186,65 +1186,65 @@ body {
   transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
-.textbook-drop-zone strong {
+.reference-drop-zone strong {
   font-size: 0.9rem;
 }
 
-.textbook-drop-zone span {
+.reference-drop-zone span {
   font-size: 0.82rem;
   color: #476784;
 }
 
-.textbook-input-grid {
+.reference-input-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.65rem;
   align-items: stretch;
 }
 
-.textbook-image-panel,
-.textbook-instruction-panel {
+.reference-image-panel,
+.reference-instruction-panel {
   border: 1px solid #e4ebf3;
   border-radius: 8px;
   background: #fbfdff;
   padding: 0.55rem;
 }
 
-.textbook-image-panel > .label {
+.reference-image-panel > .label {
   margin-bottom: 0.32rem;
 }
 
-.textbook-instruction-panel {
+.reference-instruction-panel {
   display: flex;
   flex-direction: column;
   gap: 0.32rem;
 }
 
-.textbook-instruction-panel textarea.input {
+.reference-instruction-panel textarea.input {
   flex: 1 1 auto;
   min-height: 140px;
   resize: none;
   overflow-y: hidden;
 }
 
-.textbook-image-actions {
+.reference-image-actions {
   display: flex;
   gap: 0.4rem;
   margin-top: 0.4rem;
 }
 
-.textbook-image-actions .button.compact {
+.reference-image-actions .button.compact {
   padding: 0.38rem 0.58rem;
   font-size: 0.84rem;
 }
 
-.textbook-requirement-hint {
+.reference-requirement-hint {
   margin-top: 0.3rem;
   color: #0f4f98;
   font-weight: 600;
 }
 
-.textbook-image-preview {
+.reference-image-preview {
   margin-top: 0.35rem;
   max-height: 140px;
   width: 100%;
@@ -1259,18 +1259,18 @@ body {
     grid-template-columns: 1fr;
   }
 
-  .textbook-input-grid {
+  .reference-input-grid {
     grid-template-columns: 1fr;
   }
 
-  .textbook-instruction-panel textarea.input {
+  .reference-instruction-panel textarea.input {
     min-height: 110px;
   }
 }
 
-.textbook-drop-zone:hover,
-.textbook-drop-zone:focus-visible,
-.textbook-drop-zone.is-drag-over {
+.reference-drop-zone:hover,
+.reference-drop-zone:focus-visible,
+.reference-drop-zone.is-drag-over {
   border-color: #3b82f6;
   background: #eef6ff;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);

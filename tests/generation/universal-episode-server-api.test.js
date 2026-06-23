@@ -680,16 +680,9 @@ test("runtime-modes reports the planner mode without inferring from GENERATION_M
   }
 });
 
-test("the legacy /api/generate-lesson endpoint still works", async () => {
-  const seen = [];
+test("the legacy /api/generate-lesson endpoint is retired (410 Gone)", async () => {
   await withServer(
     {
-      serviceEpisodePreviewReal: {
-        async generateLesson(input) {
-          seen.push(input);
-          return serviceResultSuccess();
-        }
-      },
       libraryStore: recordingLibraryStore(),
       artifactStore: noopArtifactStore(),
       plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult())
@@ -706,9 +699,9 @@ test("the legacy /api/generate-lesson endpoint still works", async () => {
         }),
         { "Content-Type": "application/json" }
       );
-      assert.equal(res.statusCode, 200, res.body);
-      assert.equal(seen.length, 1);
-      assert.equal(seen[0].contentSource, "free_topic");
+      assert.equal(res.statusCode, 410, res.body);
+      const payload = JSON.parse(res.body);
+      assert.deepEqual(payload.errorCodes, ["LEGACY_GENERATION_ENDPOINT_REMOVED"]);
     }
   );
 });

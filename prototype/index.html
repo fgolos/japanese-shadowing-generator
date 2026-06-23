@@ -118,15 +118,15 @@
         </div>
 
         <div id="universalImageField" class="form-group">
-          <div class="textbook-image-panel">
+          <div class="reference-image-panel">
             <label for="universalImageInput" class="label">Reference image</label>
-            <div id="universalImageDropZone" class="textbook-drop-zone" tabindex="0" role="button" aria-describedby="universalImageHelp">
+            <div id="universalImageDropZone" class="reference-drop-zone" tabindex="0" role="button" aria-describedby="universalImageHelp">
               <strong>Drop or paste image</strong>
               <span>Or click to choose PNG, JPEG, or WebP.</span>
             </div>
             <input id="universalImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="universalImageHelp" hidden>
-            <img id="universalImagePreview" class="textbook-image-preview" alt="Reference image preview" hidden>
-            <div class="textbook-image-actions">
+            <img id="universalImagePreview" class="reference-image-preview" alt="Reference image preview" hidden>
+            <div class="reference-image-actions">
               <button id="universalImageSelectBtn" class="button compact" type="button">Upload image</button>
               <button id="universalImageRemoveBtn" class="button compact" type="button">Remove</button>
             </div>
@@ -250,7 +250,6 @@
 
   <script src="scripts/sync.js"></script>
   <script src="scripts/lesson-view-model.js"></script>
-  <script src="scripts/generationModelConfig.js"></script>
   <script src="scripts/app.js"></script>
 </body>
 </html>

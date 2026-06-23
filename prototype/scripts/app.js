@@ -1,46 +1,16 @@
 ﻿"use strict";
 
 (function (globalScope) {
-  const GENERATION_FORMATS = {
-    PODCAST_DRILL_REAL: "podcast_drill_real",
-    PODCAST_DRILL_DETERMINISTIC: "podcast_drill_deterministic",
-    PROGRESSIVE_GRAMMAR_DRILL_REAL: "progressive_grammar_drill_real",
-    TEXTBOOK_EXERCISE_DRILL_REAL: "textbook_exercise_drill_real"
-  };
-
-  const generationModel = (function resolveGenerationModel() {
-    if (globalScope.GenerationModelConfig) {
-      return globalScope.GenerationModelConfig;
-    }
-
-    if (typeof require === "function") {
-      try {
-        return require("./generationModelConfig.js");
-      } catch (_error) {
-        return {};
-      }
-    }
-
-    return {};
-  })();
-
-  const CONTENT_SOURCES = generationModel.CONTENT_SOURCES || {
-    TEXTBOOK_SCREENSHOT: "textbook_screenshot",
-    MANUAL_GRAMMAR_POINT: "manual_grammar_point",
-    FREE_TOPIC: "free_topic",
-    MANUAL_VOCABULARY_LIST: "manual_vocabulary_list"
-  };
-
-  const PRACTICE_FORMATS = generationModel.PRACTICE_FORMATS || {
+  const PRACTICE_FORMATS = Object.freeze({
     AUTO: "auto",
     TRANSFORMATION_DRILL: "transformation_drill",
     PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
     DIALOGUE_PRACTICE: "dialogue_practice",
     VOCABULARY_DRILL: "vocabulary_drill"
-  };
+  });
 
-  const TEXTBOOK_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-  const TEXTBOOK_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+  const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const REFERENCE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
   const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
 
   function resolveResponseKind(normalizedResponse) {
@@ -48,107 +18,6 @@
       ? normalizedResponse.responseKind.trim()
       : "";
     return kind || "legacy_lesson";
-  }
-
-  function resolveLegacySourceAndPractice(generationFormat) {
-    if (generationFormat === GENERATION_FORMATS.PROGRESSIVE_GRAMMAR_DRILL_REAL) {
-      return {
-        contentSource: CONTENT_SOURCES.MANUAL_GRAMMAR_POINT,
-        practiceFormat: PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL
-      };
-    }
-    if (generationFormat === GENERATION_FORMATS.TEXTBOOK_EXERCISE_DRILL_REAL) {
-      return {
-        contentSource: CONTENT_SOURCES.TEXTBOOK_SCREENSHOT,
-        practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL
-      };
-    }
-    return {
-      contentSource: CONTENT_SOURCES.FREE_TOPIC,
-      practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE
-    };
-  }
-
-  function buildGenerationRequestPayload(topicOrInput, generationFormat, options) {
-    const isCanonicalInput = topicOrInput && typeof topicOrInput === "object" && !Array.isArray(topicOrInput);
-    const canonicalInput = isCanonicalInput ? topicOrInput : null;
-    const legacyInput = options && typeof options === "object" ? options : {};
-    const legacyTopic = String(topicOrInput || "").trim();
-    const legacyResolved = resolveLegacySourceAndPractice(generationFormat);
-
-    const input = canonicalInput || {
-      contentSource: legacyResolved.contentSource,
-      practiceFormat: legacyResolved.practiceFormat,
-      topic: legacyTopic,
-      grammarTarget: legacyInput.grammarTarget || legacyTopic,
-      optionalInstruction: legacyInput.optionalInstruction,
-      image: legacyInput.image,
-      targetDurationSec: legacyInput.targetDurationSec
-    };
-
-    const normalizedContentSource = String(input.contentSource || CONTENT_SOURCES.FREE_TOPIC).trim();
-    const normalizedPracticeFormat = String(input.practiceFormat || PRACTICE_FORMATS.AUTO).trim();
-    const normalizedTopic = String(input.topic || "").trim();
-    const normalizedGrammarTarget = String(input.grammarTarget || "").trim();
-
-    const payload = {
-      topic: normalizedTopic,
-      formatVersion: "episode_v1",
-      episodeType: "podcast_drill",
-      episodeGenerationMode: generationFormat === GENERATION_FORMATS.PODCAST_DRILL_DETERMINISTIC
-        ? "deterministic"
-        : "real",
-      contentSource: normalizedContentSource,
-      practiceFormat: normalizedPracticeFormat
-    };
-
-    if (Number.isFinite(Number(input.targetDurationSec))) {
-      payload.targetDurationSec = Number(input.targetDurationSec);
-    }
-
-    if (normalizedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT) {
-      const grammarTarget = normalizedGrammarTarget || normalizedTopic;
-      if (grammarTarget) {
-        payload.grammarTarget = grammarTarget;
-      }
-      if (typeof input.learnerLevel === "string" && input.learnerLevel.trim()) {
-        payload.learnerLevel = input.learnerLevel.trim();
-      }
-      if (Array.isArray(input.topicPreferences)) {
-        payload.topicPreferences = input.topicPreferences;
-      }
-    }
-
-    if (normalizedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
-      const vocabularyTerms = typeof input.vocabularyTerms === "string"
-        ? input.vocabularyTerms.trim()
-        : "";
-      if (vocabularyTerms) {
-        payload.vocabularyTerms = vocabularyTerms;
-      }
-    }
-
-    if (normalizedContentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT) {
-      const optionalInstruction = typeof input.optionalInstruction === "string"
-        ? input.optionalInstruction.trim()
-        : "";
-      if (optionalInstruction) {
-        payload.optionalInstruction = optionalInstruction;
-      }
-
-      if (input.image && typeof input.image === "object") {
-        payload.image = {
-          mimeType: String(input.image.mimeType || "").trim().toLowerCase(),
-          dataUrl: String(input.image.dataUrl || "").trim()
-        };
-      }
-    }
-
-    if (typeof input.requestedPracticeFormat === "string" && input.requestedPracticeFormat.trim()) {
-      payload.requestedPracticeFormat = input.requestedPracticeFormat.trim();
-    }
-
-    return payload;
   }
 
   // Universal episode request builder for POST /api/generate-episode.
@@ -809,7 +678,7 @@
     }
   }
 
-  function extractTextbookImageFileFromDataTransfer(dataTransfer) {
+  function extractReferenceImageFileFromDataTransfer(dataTransfer) {
     if (!dataTransfer || typeof dataTransfer !== "object") {
       return null;
     }
@@ -847,10 +716,7 @@
   }
 
   const appApi = {
-    GENERATION_FORMATS,
-    CONTENT_SOURCES,
     PRACTICE_FORMATS,
-    buildGenerationRequestPayload,
     buildUniversalEpisodeRequestPayload,
     isUniversalEpisodeRequestReady,
     resolveResponseKind,
@@ -870,9 +736,8 @@
     resolveLibraryLessonIdForRequestId,
     isLibraryLessonActive,
     isLibraryRowInteractiveTarget,
-    validateTextbookImageFile,
-    isGenerateRequestReady,
-    extractTextbookImageFileFromDataTransfer
+    validateReferenceImageFile,
+    extractReferenceImageFileFromDataTransfer
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -922,8 +787,8 @@
     pendingDeleteEpisodeIds: [],
     pendingDeleteEpisodeCount: 1,
     isRenamingEpisode: false,
-    textbookImage: null,
-    textbookImageError: "",
+    referenceImage: null,
+    referenceImageError: "",
     progressStartedAtMs: null,
     progressTimerId: null
   };
@@ -1499,7 +1364,7 @@
 
     if (dom.universalImageRemoveBtn) {
       dom.universalImageRemoveBtn.addEventListener("click", function () {
-        clearTextbookImageState();
+        clearReferenceImageState();
         updateGenerateButtonState();
       });
     }
@@ -1535,8 +1400,8 @@
       dom.universalImageDropZone.addEventListener("drop", async function (event) {
         event.preventDefault();
         dom.universalImageDropZone.classList.remove("is-drag-over");
-        const file = extractTextbookImageFileFromDataTransfer(event.dataTransfer);
-        await ingestTextbookImageFile(file, {
+        const file = extractReferenceImageFileFromDataTransfer(event.dataTransfer);
+        await ingestReferenceImageFile(file, {
           missingMessage: "Drop an image file onto the image area.",
           invalidReadMessage: "Dropped image could not be read. Try another file."
         });
@@ -1548,7 +1413,7 @@
         const file = dom.universalImageInput.files && dom.universalImageInput.files[0]
           ? dom.universalImageInput.files[0]
           : null;
-        await ingestTextbookImageFile(file, {
+        await ingestReferenceImageFile(file, {
           missingMessage: "Please choose an image.",
           invalidReadMessage: "Image could not be read. Try selecting another file."
         });
@@ -1557,15 +1422,15 @@
 
     if (dom.generateView) {
       dom.generateView.addEventListener("paste", async function (event) {
-        if (!canIngestTextbookImage()) {
+        if (!canIngestReferenceImage()) {
           return;
         }
-        const file = extractTextbookImageFileFromDataTransfer(event.clipboardData);
+        const file = extractReferenceImageFileFromDataTransfer(event.clipboardData);
         if (!file) {
           return;
         }
         event.preventDefault();
-        await ingestTextbookImageFile(file, {
+        await ingestReferenceImageFile(file, {
           missingMessage: "Paste an image from your clipboard into the Generate Episode view.",
           invalidReadMessage: "Pasted image could not be read. Try copying it again."
         });
@@ -1808,7 +1673,7 @@
     if (dom.universalTextInput) {
       dom.universalTextInput.value = "";
     }
-    clearTextbookImageState();
+    clearReferenceImageState();
 
     resetLoadedLessonState();
     state.assetsReady = true;
@@ -3525,20 +3390,6 @@
     ]);
   }
 
-  function getSelectedContentSourceFromDom() {
-    const value = dom.contentSourceSelect ? String(dom.contentSourceSelect.value || "").trim() : "";
-    if (value === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT) {
-      return CONTENT_SOURCES.MANUAL_GRAMMAR_POINT;
-    }
-    if (value === CONTENT_SOURCES.FREE_TOPIC) {
-      return CONTENT_SOURCES.FREE_TOPIC;
-    }
-    if (value === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
-      return CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
-    }
-    return CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
-  }
-
   function getSelectedPracticeFormatFromDom() {
     const value = dom.practiceFormatSelect ? String(dom.practiceFormatSelect.value || "").trim() : "";
     if (!value) {
@@ -3547,117 +3398,27 @@
     return value;
   }
 
-  function isTextbookFormatSelected() {
-    return getSelectedContentSourceFromDom() === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
-  }
-
-  function getCombinationState(contentSource, practiceFormat) {
-    if (generationModel && typeof generationModel.getCombinationState === "function") {
-      return generationModel.getCombinationState(contentSource, practiceFormat);
-    }
-    if (practiceFormat === PRACTICE_FORMATS.AUTO) {
-      return { enabled: true, reason: "" };
-    }
-    return { enabled: false, reason: "This source and practice combination is not yet supported." };
-  }
-
-  function getDefaultPracticeFormat(contentSource) {
-    if (generationModel && typeof generationModel.getDefaultPracticeFormat === "function") {
-      return generationModel.getDefaultPracticeFormat(contentSource);
-    }
-    return PRACTICE_FORMATS.AUTO;
-  }
-
-  function getContentSourceOption(contentSource) {
-    if (generationModel && typeof generationModel.getContentSourceOption === "function") {
-      return generationModel.getContentSourceOption(contentSource);
-    }
-    return null;
-  }
-
-  function getPracticeFormatOption(practiceFormat) {
-    if (generationModel && typeof generationModel.getPracticeFormatOption === "function") {
-      return generationModel.getPracticeFormatOption(practiceFormat);
-    }
-    return null;
-  }
-
-  function configurePracticeFormatOptionsForSource(contentSource) {
-    if (!dom.practiceFormatSelect) {
-      return;
-    }
-
-    const options = Array.from(dom.practiceFormatSelect.options || []);
-    for (const option of options) {
-      const value = String(option.value || "").trim();
-      const state = getCombinationState(contentSource, value);
-      option.disabled = !state.enabled;
-      option.title = state.enabled ? "" : (state.reason || "This option is unavailable for the selected source.");
-      if (!state.enabled && state.reason) {
-        option.textContent = option.textContent.replace(/\s*\(Coming later\)$/i, "");
-        if (!/\(Coming later\)$/i.test(option.textContent) && state.reason.toLowerCase().includes("coming later")) {
-          option.textContent = option.textContent + " (Coming later)";
-        }
-      }
-    }
-
-    const selected = getSelectedPracticeFormatFromDom();
-    const selectedState = getCombinationState(contentSource, selected);
-    if (selectedState.enabled) {
-      return;
-    }
-
-    dom.practiceFormatSelect.value = getDefaultPracticeFormat(contentSource);
-  }
-
-  function updatePracticeFormatHelpState(contentSource, practiceFormat) {
-    if (dom.contentSourceHelp) {
-      const sourceOption = getContentSourceOption(contentSource);
-      dom.contentSourceHelp.textContent = sourceOption && sourceOption.helpText
-        ? sourceOption.helpText
-        : "Select what you are studying.";
-    }
-
-    if (dom.practiceFormatHelp) {
-      const practiceOption = getPracticeFormatOption(practiceFormat);
-      dom.practiceFormatHelp.textContent = practiceOption && practiceOption.helpText
-        ? practiceOption.helpText
-        : "Select how you want to practise.";
-    }
-
-    if (dom.practiceFormatStatus) {
-      const state = getCombinationState(contentSource, practiceFormat);
-      if (state.enabled) {
-        dom.practiceFormatStatus.hidden = true;
-        dom.practiceFormatStatus.textContent = "";
-      } else {
-        dom.practiceFormatStatus.hidden = false;
-        dom.practiceFormatStatus.textContent = state.reason || "This combination is currently unavailable.";
-      }
-    }
-  }
-
-  function canIngestTextbookImage() {
+  function canIngestReferenceImage() {
     return viewManager.currentView === "generate";
   }
 
-  function clearTextbookImageState() {
-    state.textbookImage = null;
-    state.textbookImageError = "";
+  function clearReferenceImageState() {
+    state.referenceImage = null;
+    state.referenceImageError = "";
     if (dom.universalImageInput) {
       dom.universalImageInput.value = "";
     }
-    renderTextbookImageState();
+    renderReferenceImageState();
   }
 
-  function renderTextbookImageState() {
-    const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+  function renderReferenceImageState() {
+    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
     if (dom.universalImageDropZone) {
       dom.universalImageDropZone.classList.remove("is-drag-over");
     }
     if (dom.universalImagePreview) {
       dom.universalImagePreview.hidden = !hasImage;
-      dom.universalImagePreview.src = hasImage ? state.textbookImage.dataUrl : "";
+      dom.universalImagePreview.src = hasImage ? state.referenceImage.dataUrl : "";
     }
     if (dom.universalImageRemoveBtn) {
       dom.universalImageRemoveBtn.disabled = !hasImage;
@@ -3672,7 +3433,7 @@
       return;
     }
 
-    const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
     const ready = isUniversalEpisodeRequestReady({
       text,
@@ -3683,40 +3444,40 @@
   }
 
   function updateGenerationFormState() {
-    renderTextbookImageState();
+    renderReferenceImageState();
     updateGenerateButtonState();
   }
 
-  function validateTextbookImageFile(file) {
+  function validateReferenceImageFile(file) {
     if (!file) {
-      return { valid: false, errorCode: "TEXTBOOK_IMAGE_REQUIRED", message: "Please choose an image." };
+      return { valid: false, errorCode: "REFERENCE_IMAGE_REQUIRED", message: "Please choose an image." };
     }
 
     const mimeType = String(file.type || "").trim().toLowerCase();
-    if (!TEXTBOOK_IMAGE_MIME_TYPES.has(mimeType)) {
-      return { valid: false, errorCode: "TEXTBOOK_IMAGE_TYPE_UNSUPPORTED", message: "Only PNG, JPEG, or WebP images are supported." };
+    if (!REFERENCE_IMAGE_MIME_TYPES.has(mimeType)) {
+      return { valid: false, errorCode: "REFERENCE_IMAGE_TYPE_UNSUPPORTED", message: "Only PNG, JPEG, or WebP images are supported." };
     }
 
-    if (Number(file.size) > TEXTBOOK_IMAGE_MAX_BYTES) {
-      return { valid: false, errorCode: "TEXTBOOK_IMAGE_TOO_LARGE", message: "Image is too large. Choose a smaller file." };
+    if (Number(file.size) > REFERENCE_IMAGE_MAX_BYTES) {
+      return { valid: false, errorCode: "REFERENCE_IMAGE_TOO_LARGE", message: "Image is too large. Choose a smaller file." };
     }
 
     return { valid: true, mimeType };
   }
 
-  async function ingestTextbookImageFile(file, messages) {
-    if (!canIngestTextbookImage()) {
+  async function ingestReferenceImageFile(file, messages) {
+    if (!canIngestReferenceImage()) {
       return false;
     }
 
     const messageConfig = messages && typeof messages === "object" ? messages : {};
-    const validation = validateTextbookImageFile(file);
+    const validation = validateReferenceImageFile(file);
     if (!validation.valid) {
-      state.textbookImage = null;
-      state.textbookImageError = validation.errorCode;
-      renderTextbookImageState();
+      state.referenceImage = null;
+      state.referenceImageError = validation.errorCode;
+      renderReferenceImageState();
       updateGenerateButtonState();
-      const validationMessage = validation.errorCode === "TEXTBOOK_IMAGE_REQUIRED"
+      const validationMessage = validation.errorCode === "REFERENCE_IMAGE_REQUIRED"
         ? (messageConfig.missingMessage || validation.message)
         : validation.message;
       showErrors([validationMessage]);
@@ -3725,52 +3486,23 @@
 
     try {
       const dataUrl = await readFileAsDataUrl(file);
-      state.textbookImage = {
+      state.referenceImage = {
         mimeType: validation.mimeType,
         dataUrl
       };
-      state.textbookImageError = "";
+      state.referenceImageError = "";
       clearErrors();
-      renderTextbookImageState();
+      renderReferenceImageState();
       updateGenerateButtonState();
       return true;
     } catch (_error) {
-      state.textbookImage = null;
-      state.textbookImageError = "TEXTBOOK_IMAGE_INVALID";
-      renderTextbookImageState();
+      state.referenceImage = null;
+      state.referenceImageError = "REFERENCE_IMAGE_INVALID";
+      renderReferenceImageState();
       updateGenerateButtonState();
       showErrors([messageConfig.invalidReadMessage || "Image could not be read. Try selecting another file."]);
       return false;
     }
-  }
-
-  function isGenerateRequestReady(input) {
-    const source = input && typeof input === "object" ? input : {};
-    const contentSource = String(source.contentSource || "").trim();
-    const practiceFormat = String(source.practiceFormat || "").trim();
-    const isGenerating = Boolean(source.isGenerating);
-    if (isGenerating) {
-      return false;
-    }
-
-    const combinationState = getCombinationState(contentSource, practiceFormat);
-    if (!combinationState.enabled) {
-      return false;
-    }
-
-    if (contentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT) {
-      return Boolean(source.hasTextbookImage);
-    }
-
-    if (contentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT) {
-      return Boolean(String(source.grammarTarget || "").trim());
-    }
-
-    if (contentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
-      return Boolean(String(source.vocabularyTerms || "").trim());
-    }
-
-    return Boolean(String(source.topic || "").trim());
   }
 
   function readFileAsDataUrl(file) {
@@ -3786,14 +3518,14 @@
     });
   }
 
-  function getTextbookImagePayloadFromState() {
-    if (!state.textbookImage || !state.textbookImage.dataUrl) {
+  function getReferenceImagePayloadFromState() {
+    if (!state.referenceImage || !state.referenceImage.dataUrl) {
       return null;
     }
 
     return {
-      mimeType: String(state.textbookImage.mimeType || "").trim().toLowerCase(),
-      dataUrl: String(state.textbookImage.dataUrl || "").trim()
+      mimeType: String(state.referenceImage.mimeType || "").trim().toLowerCase(),
+      dataUrl: String(state.referenceImage.dataUrl || "").trim()
     };
   }
 
@@ -4044,7 +3776,7 @@
     }
 
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
-    const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
     if (!text && !hasImage) {
       showErrors(["Enter some text or add an image before generating."]);
       return;
@@ -4055,7 +3787,7 @@
     // that no synthetic topic is ever written into the textarea and read back.
     const requestPayload = buildUniversalEpisodeRequestPayload({
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
-      image: getTextbookImagePayloadFromState(),
+      image: getReferenceImagePayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
       targetDurationSec: getSelectedDurationSecFromDom()
     });

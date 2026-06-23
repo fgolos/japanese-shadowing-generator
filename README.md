@@ -92,7 +92,8 @@ Azure usage requirements:
 - `POST /api/generate-episode` (universal AI episode generation; accepts the
   canonical `input.images[]` array and an Auto-or-explicit `practiceFormat`).
   Append `?streamProgress=1` for NDJSON progress streaming.
-- `POST /api/generate-lesson` (legacy; still operational and unchanged, removed in a later phase)
+- `POST /api/generate-lesson` (retired; responds `410 Gone` with
+  `LEGACY_GENERATION_ENDPOINT_REMOVED`. Use `/api/generate-episode`.)
 - `GET /artifacts/:requestId/lesson.mp3`
 - `GET /artifacts/:requestId/lesson.txt`
 

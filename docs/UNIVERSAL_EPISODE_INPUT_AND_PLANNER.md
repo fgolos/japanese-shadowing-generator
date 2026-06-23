@@ -3,12 +3,12 @@
 Status: Phase 3 (real multimodal AI episode planner implemented behind the same
 `planEpisode(normalizedRequest)` contract). The contracts, mock planner,
 plan-to-generation-input adapter, planned generation executor, the planner-aware
-orchestrator, and now the real AI planner are all implemented and unit/integration
-tested. The AI planner is **internal**: the deterministic mock planner remains
-available, and neither planner is connected to `/api/generate-lesson` or any UI.
-No network call is made during `npm test` (the only real Azure call is the opt-in
-smoke test). Connecting a planner to the HTTP API/UI is a later phase. See
-`docs/AI_EPISODE_PLANNER.md`.
+orchestrator, and the real AI planner are all implemented and unit/integration
+tested. They are wired into the runtime behind `POST /api/generate-episode`,
+which is the only generation endpoint; the deterministic mock planner remains
+available via `EPISODE_PLANNER_MODE=mock`, and the legacy `/api/generate-lesson`
+route is retired. No network call is made during `npm test` (the only real Azure
+call is the opt-in smoke test). See `docs/AI_EPISODE_PLANNER.md`.
 
 ## Why remove "What are you studying?"
 

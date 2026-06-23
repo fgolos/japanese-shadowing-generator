@@ -14,10 +14,6 @@ const {
 const { createLibraryStore } = require("./generation/libraryStore");
 const { ERROR_CODES } = require("./generation/constants");
 const {
-  resolveGenerationInput,
-  isTextbookRequestLike
-} = require("./generation/contentSourcePracticeRouter");
-const {
   resolveEpisodePlannerMode,
   createConfiguredPlannedEpisodeRuntime
 } = require("./generation/plannedEpisodeRuntime");
@@ -34,7 +30,6 @@ const MIME_BY_EXT = {
 };
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
-const MAX_TEXTBOOK_REQUEST_BODY_BYTES = Number(process.env.TEXTBOOK_REQUEST_BODY_MAX_BYTES || 6 * 1024 * 1024);
 const DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES = 33554432;
 
 // Resolve the universal route's body-size limit from the supplied environment.
@@ -99,18 +94,11 @@ function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
   const env = (options && options.env && typeof options.env === "object") ? options.env : process.env;
   const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
-  const episodePreviewService = (options && options.serviceEpisodePreview) || createGenerateLessonService(
-    process.env,
-    {
-      episodeMode: "scaffolding",
-      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS
-    }
-  );
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: process.env,
     repoRoot: path.join(__dirname, "..")
   });
-  const episodePreviewRealService = (options && options.serviceEpisodePreviewReal) || createGenerateLessonService(
+  const episodeGenerationService = (options && options.episodeGenerationService) || createGenerateLessonService(
     process.env,
     {
       episodeMode: "podcast_drill_real",
@@ -141,7 +129,7 @@ function createAppServer(options) {
     try {
       plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
         env: process.env,
-        generationService: episodePreviewRealService
+        generationService: episodeGenerationService
       });
     } catch (_error) {
       // An invalid EPISODE_PLANNER_MODE (or missing generation service) leaves the
@@ -521,176 +509,23 @@ function createAppServer(options) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/generate-lesson") {
-        let body;
-        try {
-          body = await readGenerateLessonBody(req);
-        } catch (error) {
-          if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
-            sendJson(res, 413, {
-              status: "error",
-              retryable: false,
-              errorCodes: ["REQUEST_BODY_TOO_LARGE"],
-              userMessage: "Request body is too large."
-            });
-            return;
-          }
-
-          if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
-            sendJson(res, 400, {
-              status: "error",
-              retryable: false,
-              errorCodes: ["INVALID_JSON_REQUEST_BODY"],
-              userMessage: "Request body must be valid JSON."
-            });
-            return;
-          }
-
-          throw error;
-        }
-
-        const routedInput = resolveGenerationInput(body);
-        if (!routedInput.ok) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: Array.isArray(routedInput.errorCodes) ? routedInput.errorCodes : [ERROR_CODES.PROVIDER_ERROR],
-            userMessage: routedInput.userMessage || "Could not validate generation input."
-          });
-          return;
-        }
-
-        const routingResult = routedInput.normalizedRequest;
-        const routingMetadata = routedInput.responseMetadata || {};
-
-        const requestedFormatVersion = normalizeOptionalString(body.formatVersion);
-        const requestedEpisodeType = normalizeOptionalString(body.episodeType);
-        const mode = resolveGenerationRouteMode(
-          requestedFormatVersion,
-          requestedEpisodeType,
-          body.episodeGenerationMode
-        );
-
-        if (!mode.valid) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["UNSUPPORTED_GENERATION_MODE"],
-            userMessage: mode.message
-          });
-          return;
-        }
-
-        const selectedEpisodeService = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
-          ? episodePreviewRealService
-          : episodePreviewService;
-        const streamProgress = url.searchParams.get("streamProgress") === "1";
-        const mockStageDelayMs = resolveMockStageDelayMs(body, {
-          streamProgress
+        // Phase 5: the legacy content-source generation endpoint has been retired.
+        // It no longer parses the request body or invokes the planner, generation
+        // service, library, or artifact store. Clients must use /api/generate-episode.
+        sendJson(res, 410, {
+          status: "error",
+          retryable: false,
+          errorCodes: ["LEGACY_GENERATION_ENDPOINT_REMOVED"],
+          userMessage: "This generation endpoint has been retired. Use /api/generate-episode."
         });
-
-        const generationInput = {
-          topic: routingResult.topic,
-          settings: body.settings,
-          formatVersion: EPISODE_PREVIEW_FORMAT_VERSION,
-          episodeType: EPISODE_PREVIEW_TYPE,
-          episodeGenerationMode: mode.episodeGenerationMode,
-          canonicalEpisodeType: routingResult.canonicalEpisodeType,
-          generationFormat: routingResult.compatibilityGenerationFormat,
-          contentSource: routingResult.contentSource,
-          practiceFormat: routingResult.practiceFormat,
-          requestedPracticeFormat: routingResult.requestedPracticeFormat || undefined,
-          optionalInstruction: routingResult.optionalInstruction,
-          image: routingResult.image,
-          grammarTarget: routingResult.grammarTarget,
-          learnerLevel: normalizeOptionalString(body.learnerLevel),
-          targetDurationSec: Number.isFinite(Number(body.targetDurationSec)) ? Number(body.targetDurationSec) : undefined,
-          topicPreferences: Array.isArray(body.topicPreferences) ? body.topicPreferences : undefined,
-          grammarFocus: normalizeOptionalString(body.grammarFocus),
-          learnerBoundaryText: normalizeOptionalString(body.learnerBoundaryText),
-          bannedConcepts: Array.isArray(body.bannedConcepts) ? body.bannedConcepts : undefined
-        };
-
-        const writeNdjsonEvent = (event) => {
-          res.write(`${JSON.stringify(event)}\n`);
-        };
-
-        if (streamProgress) {
-          res.writeHead(200, {
-            "Content-Type": "application/x-ndjson; charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Accel-Buffering": "no"
-          });
-
-          try {
-            const episodeResult = await selectedEpisodeService.generateLesson(
-              generationInput,
-              {
-                mockStageDelayMs,
-                onProgress: (entry) => {
-                  writeNdjsonEvent({
-                    type: "milestone",
-                    stage: entry.stage,
-                    elapsedMs: entry.elapsedMs
-                  });
-                }
-              }
-            );
-
-            const payload = buildEpisodePreviewPayload(episodeResult, {
-              episodeGenerationMode: mode.episodeGenerationMode,
-              routingMetadata
-            });
-
-            await persistEpisodeToLibrary({
-              payload,
-              episodeResult,
-              settings: body.settings,
-              episodeGenerationMode: mode.episodeGenerationMode
-            });
-
-            writeNdjsonEvent({ type: "result", payload });
-          } catch (_error) {
-            writeNdjsonEvent({
-              type: "result",
-              payload: {
-                status: "error",
-                retryable: false,
-                errorCodes: [ERROR_CODES.PROVIDER_ERROR],
-                userMessage: "Internal server error"
-              }
-            });
-          }
-
-          res.end();
-          return;
-        }
-
-        const episodeResult = await selectedEpisodeService.generateLesson(generationInput);
-
-        const payload = buildEpisodePreviewPayload(episodeResult, {
-          episodeGenerationMode: mode.episodeGenerationMode,
-          routingMetadata
-        });
-
-        await persistEpisodeToLibrary({
-          payload,
-          episodeResult,
-          settings: body.settings,
-          episodeGenerationMode: mode.episodeGenerationMode
-        });
-
-        const isInvalidSettings = Array.isArray(payload.errorCodes)
-          && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
-        sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);
         return;
       }
 
-      // --- Phase 4: universal episode endpoint ---
+      // --- Universal episode endpoint ---
       //
-      // This route accepts ONLY the universal request shape and never touches the
-      // legacy content-source router, isTextbookRequestLike, or resolveGenerationInput.
-      // Request validation is delegated entirely to the orchestrator's
-      // normalizeEpisodeInputRequest.
+      // This is the only working generation endpoint. It accepts ONLY the
+      // universal request shape; request validation is delegated entirely to the
+      // orchestrator's normalizeEpisodeInputRequest.
       if (req.method === "POST" && url.pathname === "/api/generate-episode") {
         let body;
         try {
@@ -885,119 +720,6 @@ function normalizeOptionalString(value) {
   return value.trim();
 }
 
-async function readGenerateLessonBody(req) {
-  const parsed = await readJsonBodyWithMetadata(req, MAX_TEXTBOOK_REQUEST_BODY_BYTES);
-  const body = parsed.body;
-  const byteLength = parsed.byteLength;
-  const isTextbookFormat = isTextbookRequestLike(body);
-
-  if (!isTextbookFormat && byteLength > MAX_REQUEST_BODY_BYTES) {
-    const err = new Error("Request body exceeds size limit.");
-    err.code = "REQUEST_BODY_TOO_LARGE";
-    throw err;
-  }
-
-  return body;
-}
-
-function resolveMockStageDelayMs(body, options) {
-  const opts = options || {};
-  if (!opts.streamProgress) {
-    return 0;
-  }
-
-  const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
-  const speechMode = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
-  const isFullMock = generationMode === "mock" && speechMode === "mock";
-  if (!isFullMock) {
-    return 0;
-  }
-
-  const requestedDelay = Number(body && body.mockStageDelayMs);
-  if (Number.isFinite(requestedDelay)) {
-    return Math.max(0, Math.min(5000, Math.round(requestedDelay)));
-  }
-
-  return 350;
-}
-
-function resolveGenerationRouteMode(formatVersion, episodeType, episodeGenerationMode) {
-  const hasFormat = Boolean(formatVersion);
-  const hasEpisodeType = Boolean(episodeType);
-  const normalizedEpisodeGenerationMode = normalizeEpisodeGenerationMode(episodeGenerationMode);
-
-  if (!hasFormat && !hasEpisodeType) {
-    return {
-      valid: true,
-      type: "episode_preview",
-      episodeGenerationMode: normalizedEpisodeGenerationMode.value
-    };
-  }
-
-  if ((hasFormat && !hasEpisodeType) || (!hasFormat && hasEpisodeType)) {
-    return {
-      valid: false,
-      message:
-        "Unsupported generation mode. Provide both formatVersion=episode_v1 and episodeType=podcast_drill, or omit both to use canonical podcast drill real mode."
-    };
-  }
-
-  if (formatVersion === EPISODE_PREVIEW_FORMAT_VERSION && episodeType === EPISODE_PREVIEW_TYPE) {
-    if (!normalizedEpisodeGenerationMode.valid) {
-      return {
-        valid: false,
-        message:
-          "Unsupported generation mode. episodeGenerationMode must be 'deterministic' or 'real'."
-      };
-    }
-
-    return {
-      valid: true,
-      type: "episode_preview",
-      episodeGenerationMode: normalizedEpisodeGenerationMode.value
-    };
-  }
-
-  return {
-    valid: false,
-    message:
-      "Unsupported generation mode. Use formatVersion=episode_v1 with episodeType=podcast_drill, or omit both to use canonical podcast drill real mode."
-  };
-}
-
-function normalizeEpisodeGenerationMode(value) {
-  if (typeof value === "undefined" || value === null) {
-    return {
-      valid: true,
-      provided: false,
-      value: EPISODE_GENERATION_MODE_REAL
-    };
-  }
-
-  if (typeof value !== "string") {
-    return { valid: false, provided: true, value: "" };
-  }
-
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return {
-      valid: true,
-      provided: false,
-      value: EPISODE_GENERATION_MODE_REAL
-    };
-  }
-
-  if (normalized === EPISODE_GENERATION_MODE_DETERMINISTIC || normalized === EPISODE_GENERATION_MODE_REAL) {
-    return {
-      valid: true,
-      provided: true,
-      value: normalized
-    };
-  }
-
-  return { valid: false, provided: true, value: normalized };
-}
-
 function buildEpisodePreviewPayload(result, options) {
   const payloadOptions = options && typeof options === "object" ? options : {};
   const episodeGenerationMode = payloadOptions.episodeGenerationMode || EPISODE_GENERATION_MODE_DETERMINISTIC;
@@ -1042,27 +764,6 @@ function buildEpisodePreviewPayload(result, options) {
   if (input.status === "error") {
     base.retryable = typeof input.retryable === "boolean" ? input.retryable : false;
     base.errorCodes = Array.isArray(input.errorCodes) ? input.errorCodes : [ERROR_CODES.PROVIDER_ERROR];
-  }
-
-  const routingMetadata = payloadOptions.routingMetadata && typeof payloadOptions.routingMetadata === "object"
-    ? payloadOptions.routingMetadata
-    : null;
-  if (routingMetadata) {
-    base.requestRouting = routingMetadata;
-    base.validationMeta = base.validationMeta && typeof base.validationMeta === "object"
-      ? {
-          ...base.validationMeta,
-          contentSource: routingMetadata.contentSource || null,
-          practiceFormat: routingMetadata.practiceFormat || null,
-          requestedPracticeFormat: routingMetadata.requestedPracticeFormat || null,
-          practiceRecommendationReason: routingMetadata.recommendationReason || null
-        }
-      : {
-          contentSource: routingMetadata.contentSource || null,
-          practiceFormat: routingMetadata.practiceFormat || null,
-          requestedPracticeFormat: routingMetadata.requestedPracticeFormat || null,
-          practiceRecommendationReason: routingMetadata.recommendationReason || null
-        };
   }
 
   // Phase 4: the universal route attaches the orchestrator's safe scalar
@@ -1412,7 +1113,6 @@ module.exports = {
   DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES,
   resolveUniversalEpisodeRequestBodyMaxBytes,
   parseByteRange,
-  resolveGenerationRouteMode,
   buildEpisodePreviewPayload,
   mapUniversalOrchestrationFailure
 };

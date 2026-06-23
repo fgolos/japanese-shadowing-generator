@@ -11,16 +11,16 @@ planner interface the rest of the architecture already depends on:
 
 The planner semantically understands arbitrary learner input (free-form text
 and/or images), inspects every supplied image in order, and produces a strict
-`episode_plan_v1` object. It is **internal only**:
+`episode_plan_v1` object. It is wired into the runtime:
 
-- It is **not** connected to `/api/generate-lesson` or any UI.
+- It runs inside the planned-episode orchestrator behind
+  `POST /api/generate-episode` (the only generation endpoint; the legacy
+  `/api/generate-lesson` route is retired).
 - The deterministic `mockEpisodePlanner.js` remains available for tests and
-  local development.
-- The Phase 2B orchestrator (`plannedEpisodeGenerationOrchestrator.js`) consumes
+  local development (`EPISODE_PLANNER_MODE=mock`).
+- The orchestrator (`plannedEpisodeGenerationOrchestrator.js`) consumes
   the AI planner as a **drop-in replacement** for the mock planner, with **no
   modification** to the orchestrator or executor.
-
-Connecting a planner to the runtime HTTP API/UI is a later phase.
 
 ## Modules
 

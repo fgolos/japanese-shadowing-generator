@@ -26,8 +26,9 @@ curl / PowerShell        ─┘        │
               audio (SPEECH_MODE) + artifacts + saved library
 ```
 
-The legacy `POST /api/generate-lesson` endpoint remains operational and
-unchanged for now. It will be removed in a later phase.
+The legacy `POST /api/generate-lesson` endpoint is retired: it responds
+`410 Gone` with `LEGACY_GENERATION_ENDPOINT_REMOVED` and performs no work. Use
+`POST /api/generate-episode`.
 
 ## Runtime mode combinations
 
