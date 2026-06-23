@@ -190,3 +190,34 @@ test("progressive pass1 generator enforces staged complexity buckets for 12-pair
   assert.equal(result.valid, false);
   assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION");
 });
+
+test("progressive pass1 mock generation produces valid pairs for たり grammar at every duration", async () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  for (const [targetDurationSec, expectedPairCount] of [[180, 8], [300, 12], [420, 17]]) {
+    const result = await generator.generatePass1({
+      topic: "週末",
+      grammarTarget: "～たり～たりする",
+      learnerLevel: "genki_16",
+      targetDurationSec
+    });
+
+    assert.equal(result.ok, true, `expected ok for duration ${targetDurationSec}`);
+    assert.equal(result.pass1Result.sentencePairs.length, expectedPairCount);
+  }
+});
+
+test("progressive pass1 mock generation embeds an arbitrary grammar target without meta-language", async () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = await generator.generatePass1({
+    topic: "希望を伝える",
+    grammarTarget: "～といい",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.pass1Result.sentencePairs.length, 12);
+  assert.ok(result.pass1Result.sentencePairs.every((pair) => pair.japaneseSentence.includes("といい")));
+});

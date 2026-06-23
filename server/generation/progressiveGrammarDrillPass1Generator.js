@@ -382,6 +382,115 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     };
   }
 
+  function pickPrimaryGrammarNeedle(grammarTarget) {
+    const needles = extractGrammarNeedles(grammarTarget);
+    return needles.length > 0 ? needles[0] : "";
+  }
+
+  function pickUniqueMockSentence(pool, index) {
+    if (index < pool.length) {
+      return pool[index];
+    }
+    const base = pool[index % pool.length];
+    const cycle = Math.floor(index / pool.length) + 1;
+    return base.replace(/。$/, `（${cycle}）。`);
+  }
+
+  // Builds deterministic, validator-clean sentence pairs for mock generation.
+  // The pairs avoid Japanese meta-language, embed the grammar target, and follow
+  // the simple -> medium -> complex progression that validateOutput enforces.
+  function buildMockSentencePairs(expectedPairCount, grammarTarget) {
+    if (grammarTargetUsesTari(grammarTarget)) {
+      return buildMockTariPairs(expectedPairCount);
+    }
+    return buildMockNeedlePairs(expectedPairCount, grammarTarget);
+  }
+
+  function buildMockTariPairs(expectedPairCount) {
+    const simplePool = [
+      "朝は走ったり、歌ったりします。",
+      "昼は休んだり、話したりします。",
+      "夜は読んだり、書いたりします。",
+      "家で歌ったり、踊ったりします。",
+      "公園で歩いたり、座ったりします。",
+      "週末に寝たり、休んだりします。",
+      "朝に作ったり、食べたりします。"
+    ];
+    const mediumPool = [
+      "週末は買い物をしたり、店で昼ごはんを食べたりします。",
+      "休みの日は部屋を片づけたり、服を洗ったりします。",
+      "午前中は公園で散歩をしたり、写真をとったりします。",
+      "夕方は台所で料理をしたり、音楽を聞いたりします。",
+      "今日は友だちに手紙を書いたり、荷物を送ったりします。",
+      "明日は朝早く起きたり、軽い運動をしたりします。",
+      "連休は電車で旅行に行ったり、海で泳いだりします。"
+    ];
+    const complexPool = [
+      "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。",
+      "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。",
+      "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。",
+      "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。",
+      "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。",
+      "雨が降っているときは、家で映画を見たり、ゆっくり料理をしたり、早めに休んだりします。",
+      "朝早く起きたときは、軽く散歩したり、コーヒーを飲んだり、今日の計画を立てたりします。"
+    ];
+
+    const profile = resolveStageBucketProfile(expectedPairCount) || {
+      simpleStart: 0,
+      simpleEnd: expectedPairCount,
+      mediumStart: expectedPairCount,
+      mediumEnd: expectedPairCount,
+      complexStart: expectedPairCount,
+      complexEnd: expectedPairCount
+    };
+    const simpleCount = profile.simpleEnd - profile.simpleStart;
+    const mediumCount = profile.mediumEnd - profile.mediumStart;
+    const complexCount = profile.complexEnd - profile.complexStart;
+
+    const pairs = [];
+    const pushTier = (pool, count, estimatedMs) => {
+      for (let index = 0; index < count; index += 1) {
+        pairs.push({
+          englishMeaning: `Daily routine sentence ${pairs.length + 1} using the target grammar.`,
+          japaneseSentence: pickUniqueMockSentence(pool, index),
+          estimatedJapaneseSpeechDurationMs: estimatedMs
+        });
+      }
+    };
+    pushTier(simplePool, simpleCount, 2400);
+    pushTier(mediumPool, mediumCount, 3000);
+    pushTier(complexPool, complexCount, 3800);
+    return pairs;
+  }
+
+  function buildMockNeedlePairs(expectedPairCount, grammarTarget) {
+    const needle = pickPrimaryGrammarNeedle(grammarTarget);
+    const activities = [
+      "散歩し",
+      "料理し",
+      "運動し",
+      "買い物し",
+      "掃除し",
+      "電話し",
+      "音楽を聞い",
+      "写真をとっ",
+      "手紙を書い",
+      "公園を歩い"
+    ];
+
+    const pairs = [];
+    for (let index = 0; index < expectedPairCount; index += 1) {
+      const activity = activities[index % activities.length];
+      const tail = needle ? `${needle}と思います。` : "楽しく過ごします。";
+      pairs.push({
+        englishMeaning: `Target-grammar practice sentence ${index + 1}.`,
+        japaneseSentence: `${index + 1}日目は${activity}て、${tail}`,
+        estimatedJapaneseSpeechDurationMs: 2600 + (index * 20)
+      });
+    }
+    return pairs;
+  }
+
   async function generatePass1(input) {
     const normalized = normalizeInput(input);
     const expectedPairCount = resolveExpectedPairCount(normalized.targetDurationSec);
@@ -389,40 +498,8 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
     let rawOutput;
     if (mode === "mock" || !adapter) {
-      const basePairs = [
-        {
-          englishMeaning: "I listen to Japanese and repeat key lines every day.",
-          japaneseSentence: "毎日日本語を聞いたり、重要な文を繰り返したりします。",
-          estimatedJapaneseSpeechDurationMs: 2600
-        },
-        {
-          englishMeaning: "At home, I read examples and record my voice.",
-          japaneseSentence: "家では例文を読んだり、自分の声を録音したりします。",
-          estimatedJapaneseSpeechDurationMs: 2700
-        },
-        {
-          englishMeaning: "On weekdays, I review notes and check pronunciation.",
-          japaneseSentence: "平日はノートを見直したり、発音を確認したりします。",
-          estimatedJapaneseSpeechDurationMs: 2400
-        },
-        {
-          englishMeaning: "After class, I ask questions and make short summaries.",
-          japaneseSentence: "授業のあとで質問したり、短くまとめたりします。",
-          estimatedJapaneseSpeechDurationMs: 2500
-        }
-      ];
-      const pairs = [];
-      for (let index = 0; index < expectedPairCount; index += 1) {
-        const base = basePairs[index % basePairs.length];
-        pairs.push({
-          englishMeaning: `${base.englishMeaning} (${index + 1})`,
-          japaneseSentence: `${base.japaneseSentence}${index + 1}。`,
-          estimatedJapaneseSpeechDurationMs: base.estimatedJapaneseSpeechDurationMs
-        });
-      }
-
       rawOutput = JSON.stringify({
-        sentencePairs: pairs,
+        sentencePairs: buildMockSentencePairs(expectedPairCount, normalized.grammarTarget),
         diagnostics: ["mock_progressive_pairs"],
         warnings: []
       });
