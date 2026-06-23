@@ -251,3 +251,41 @@ test("progressive pass1 mock generation fails honestly for unsupported direct gr
   assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET");
   assert.equal(result.pass1Result, undefined);
 });
+
+// Integration: the canonical matcher governs grammar-target acceptance inside the
+// generator's validateOutput. A valid INFLECTED ～たことがある target is accepted
+// even though no sentence contains the literal display form, and a sentence that
+// genuinely omits the target is rejected with a stable error code.
+test("progressive pass1 validateOutput accepts valid inflected ～たことがある sentences", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "I have been to Japan.", japaneseSentence: "日本へ行ったことがあります。" },
+      { englishMeaning: "I have never eaten that dish.", japaneseSentence: "その料理を食べたことがない。" },
+      { englishMeaning: "I had met that teacher once before.", japaneseSentence: "その先生に一度だけ会ったことがあった。" },
+      { englishMeaning: "I have never climbed such a tall mountain alone.", japaneseSentence: "そんなに高い山に一人で登ったことがありません。" }
+    ]
+  }), 4, "～たことがある");
+
+  assert.equal(result.valid, true, JSON.stringify(result));
+  assert.equal(result.parsed.sentencePairs.length, 4);
+});
+
+test("progressive pass1 validateOutput rejects a sentence omitting ～たことがある with a stable error", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "I have been to Japan.", japaneseSentence: "日本へ行ったことがあります。" },
+      { englishMeaning: "I have never eaten that dish.", japaneseSentence: "その料理を食べたことがない。" },
+      // This line genuinely omits the experience construction.
+      { englishMeaning: "I went to Japan last year.", japaneseSentence: "去年、日本へ行きました。" },
+      { englishMeaning: "I have never climbed such a tall mountain alone.", japaneseSentence: "そんなに高い山に一人で登ったことがありません。" }
+    ]
+  }), 4, "～たことがある");
+
+  assert.equal(result.valid, false);
+  assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MISSING_GRAMMAR_TARGET");
+});
+

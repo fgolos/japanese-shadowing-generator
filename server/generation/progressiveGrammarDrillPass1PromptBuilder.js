@@ -1,5 +1,10 @@
 "use strict";
 
+const {
+  canonicalizeGrammarTarget,
+  describeGrammarFamilyInflections
+} = require("./progressiveGrammarTargetMatcher");
+
 function buildProgressiveGrammarDrillPass1Prompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const topic = String(source.topic || "").trim();
@@ -11,6 +16,18 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
   const topicPreferenceLine = topicPreferences.length > 0
     ? `- topicPreferences: ${JSON.stringify(topicPreferences)}`
     : "- topicPreferences: (none)";
+
+  // When the requested target is one of the explicitly supported grammar
+  // families, describe the permitted inflections so the model knows exactly what
+  // counts as correct usage. The guidance never says omission is acceptable.
+  const grammarFamilyId = canonicalizeGrammarTarget(grammarTarget);
+  const grammarInflectionGuidance = grammarFamilyId
+    ? describeGrammarFamilyInflections(grammarFamilyId)
+    : null;
+  const grammarGuidanceLine = grammarInflectionGuidance
+    ? `- Permitted inflections for the grammar target: ${grammarInflectionGuidance}`
+    : null;
+
   const requestedPairCount = targetDurationSec <= 180
     ? 8
     : targetDurationSec <= 300
@@ -45,6 +62,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "- Japanese lines must be natural, practical, and varied in situation/topic.",
     "- Every japaneseSentence MUST clearly use the requested grammarTarget.",
     "- Do not output japaneseSentence items that omit the grammarTarget pattern.",
+    ...(grammarGuidanceLine ? [grammarGuidanceLine] : []),
     "- Do not output near-duplicates; keep each pair semantically distinct.",
     "- Build true progression: start with shorter/simple Japanese lines and advance to longer/more complex lines.",
     "- Progression must not be only noun-substitution; vary predicate structure and detail depth.",

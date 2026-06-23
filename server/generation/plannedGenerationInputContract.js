@@ -30,7 +30,7 @@ const {
   validateAndNormalizeGenerationSettings
 } = require("./generationSettings");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
-const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
+const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const { parseManualVocabularyList } = require("./vocabularyListParser");
 
 const PLANNED_GENERATION_INPUT_SCHEMA_VERSION = "planned_generation_input_v1";
@@ -441,12 +441,12 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
   }
 
   // Cross-field invariant: a manual vocabulary list must parse into at least one
-  // entry and must not exceed the finalized vocabulary generator's term capacity
-  // for the chosen duration. The standalone contract must never accept an input
-  // the existing generator is structurally guaranteed to reject. Parsing here
-  // mirrors the generator's parseManualVocabularyList (newline-delimited), so a
-  // single supplied string holding many newline-separated terms is counted as
-  // many entries rather than one.
+  // entry. A manual list is the user's authoritative term set, so it is NOT
+  // rejected against the per-duration capacity table (4/7/10); only an absurd /
+  // unsafe list size is rejected, matching the finalized vocabulary generator's
+  // absolute cap. Parsing here mirrors the generator's parseManualVocabularyList
+  // (newline-delimited), so a single supplied string holding many
+  // newline-separated terms is counted as many entries rather than one.
   if (
     selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
     && input.generatorInput.contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
@@ -458,11 +458,10 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
         "Planned generation input manual vocabulary list must contain at least one entry."
       );
     }
-    const capacity = getVocabularyTermCapacity(input.targetDurationSec);
-    if (typeof capacity !== "number" || parsedEntries.length > capacity) {
+    if (parsedEntries.length > MANUAL_VOCABULARY_MAX_TERMS) {
       return fail(
         PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED,
-        "Planned generation input manual vocabulary list exceeds the term capacity for the chosen duration."
+        "Planned generation input manual vocabulary list exceeds the maximum supported list size."
       );
     }
   }

@@ -156,7 +156,11 @@ test("progressive folds objectives and constraints into topicPreferences", () =>
   assert.match(joined, /natural pacing/);
 });
 
-test("vocabulary trims and exact-deduplicates supplied and generated terms", () => {
+test("vocabulary manual mode uses only supplied terms and ignores generated vocabulary", () => {
+  // OLD CONTRACT (now corrected): the adapter merged brief.suppliedTerms with
+  // plan.generatedSupportingMaterial.vocabulary into a single pool. That was
+  // wrong — when the user supplies terms, those terms are authoritative and the
+  // planner's generated vocabulary must be ignored entirely.
   const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
     generatedSupportingMaterial: Object.assign(emptyMaterial(), {
       vocabulary: ["term-b", "term-c", "  term-c  "]
@@ -166,7 +170,9 @@ test("vocabulary trims and exact-deduplicates supplied and generated terms", () 
   assert.equal(result.ok, true, JSON.stringify(result));
   const gi = result.plannedGenerationInput.generatorInput;
   assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
-  assert.equal(gi.vocabularyTerms, "term-a\nterm-b\nterm-c");
+  // Supplied terms only (["term-a", "  term-b  ", "term-a"] trimmed + deduped),
+  // with NO generated "term-c" leaking in.
+  assert.equal(gi.vocabularyTerms, "term-a\nterm-b");
   assert.equal(gi.topic, "fruit vocabulary");
 });
 
@@ -341,9 +347,9 @@ test("vocabulary reports selection objective as unapplied", () => {
   );
 });
 
-// --- vocabulary capacity ---
+// --- vocabulary manual term mode (supplied terms are authoritative) ---
 
-function buildVocabularyPlanWithTerms(termCount) {
+function buildVocabularyPlanWithSuppliedTerms(termCount) {
   const terms = [];
   for (let i = 0; i < termCount; i += 1) {
     terms.push(`term-${i}`);
@@ -353,24 +359,108 @@ function buildVocabularyPlanWithTerms(termCount) {
   });
 }
 
+// The 4/7/10 duration capacity table previously rejected these manual lists.
+// Under the corrected contract a user-supplied list is authoritative and must
+// NOT be rejected merely for exceeding that table (duration budgeting is a later,
+// systemic concern). These are the exact Phase 6 cases that used to fail.
+const MANUAL_SUCCESS_CASES = [
+  { durationSec: 180, termCount: 5 },
+  { durationSec: 300, termCount: 8 }
+];
+
+for (const { durationSec, termCount } of MANUAL_SUCCESS_CASES) {
+  test(`vocabulary accepts ${termCount} supplied terms at ${durationSec}s (was rejected by old capacity table)`, () => {
+    const request = buildRequest({ targetDurationSec: durationSec });
+    const result = adaptEpisodePlanToGenerationInput(request, buildVocabularyPlanWithSuppliedTerms(termCount));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const gi = result.plannedGenerationInput.generatorInput;
+    assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
+    const terms = gi.vocabularyTerms.split("\n");
+    // Every supplied term is present exactly once, in supplied order.
+    assert.equal(terms.length, termCount);
+    for (let i = 0; i < termCount; i += 1) {
+      assert.equal(terms[i], `term-${i}`);
+    }
+    // No supplied term silently removed and no extra term invented.
+    const unique = new Set(terms);
+    assert.equal(unique.size, termCount);
+  });
+}
+
+test("vocabulary manual mode preserves a multiline supplied string as many ordered entries", () => {
+  // OLD CONTRACT (now corrected): a single supplied string holding eight
+  // newline-separated entries was counted as eight terms and rejected against the
+  // 300s capacity of seven. The supplied list is now authoritative and preserved.
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedTerms: ["a\nb\nc\nd\ne\nf\ng\nh"]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(
+    result.plannedGenerationInput.generatorInput.vocabularyTerms,
+    "a\nb\nc\nd\ne\nf\ng\nh"
+  );
+});
+
+test("vocabulary manual mode rejects only an absurdly large supplied list", () => {
+  const plan = buildVocabularyPlanWithSuppliedTerms(51);
+  const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_LIST_TOO_LARGE);
+  assert.equal(result.diagnostics.suppliedCount, 51);
+  assert.equal(result.diagnostics.maxTerms, 50);
+});
+
+// --- auto vocabulary mode (no supplied terms; generated pool may be used) ---
+
+test("auto vocabulary mode uses generated supporting vocabulary", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+    generatedSupportingMaterial: Object.assign(emptyMaterial(), {
+      vocabulary: ["gen-a", "gen-b", "gen-c"]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
+  assert.equal(gi.vocabularyTerms, "gen-a\ngen-b\ngen-c");
+});
+
 const VOCABULARY_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
 
 for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATION)) {
   const durationSec = Number(duration);
 
-  test(`vocabulary at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
-    const request = buildRequest({ targetDurationSec: durationSec });
-    const plan = buildVocabularyPlanWithTerms(capacity);
-    const result = adaptEpisodePlanToGenerationInput(request, plan);
+  test(`auto vocabulary generated pool at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
+    const vocabulary = [];
+    for (let i = 0; i < capacity; i += 1) {
+      vocabulary.push(`gen-${i}`);
+    }
+    const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+      generatedSupportingMaterial: Object.assign(emptyMaterial(), { vocabulary })
+    });
+    const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: durationSec }), plan);
     assert.equal(result.ok, true, JSON.stringify(result));
-    const terms = result.plannedGenerationInput.generatorInput.vocabularyTerms.split("\n");
-    assert.equal(terms.length, capacity);
+    assert.equal(
+      result.plannedGenerationInput.generatorInput.vocabularyTerms.split("\n").length,
+      capacity
+    );
   });
 
-  test(`vocabulary at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
-    const request = buildRequest({ targetDurationSec: durationSec });
-    const plan = buildVocabularyPlanWithTerms(capacity + 1);
-    const result = adaptEpisodePlanToGenerationInput(request, plan);
+  test(`auto vocabulary generated pool at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
+    const vocabulary = [];
+    for (let i = 0; i < capacity + 1; i += 1) {
+      vocabulary.push(`gen-${i}`);
+    }
+    const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+      generatedSupportingMaterial: Object.assign(emptyMaterial(), { vocabulary })
+    });
+    const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: durationSec }), plan);
     assert.equal(result.ok, false);
     assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED);
     assert.deepEqual(result.diagnostics, {
@@ -380,23 +470,4 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
     });
   });
 }
-
-test("vocabulary counts a single multiline supplied string as many entries", () => {
-  // One supplied string holding eight newline-separated entries must be counted
-  // as eight terms, exceeding the 300-second capacity of seven. Without this the
-  // single string would be one term here yet expand to many in the generator.
-  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-      suppliedTerms: ["a\nb\nc\nd\ne\nf\ng\nh"]
-    })
-  });
-  const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED);
-  assert.deepEqual(result.diagnostics, {
-    suppliedCount: 8,
-    capacity: 7,
-    targetDurationSec: 300
-  });
-});
 

@@ -29,7 +29,7 @@ const {
   VOCABULARY_CONTENT_SOURCES,
   validatePlannedGenerationInput
 } = require("./plannedGenerationInputContract");
-const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
+const { getVocabularyTermCapacity, MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 
 const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_REQUEST_INVALID: "ADAPTER_REQUEST_INVALID",
@@ -37,6 +37,7 @@ const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_PLAN_REQUEST_MISMATCH: "ADAPTER_PLAN_REQUEST_MISMATCH",
   ADAPTER_UNSUPPORTED_MAPPING: "ADAPTER_UNSUPPORTED_MAPPING",
   ADAPTER_VOCABULARY_CAPACITY_EXCEEDED: "ADAPTER_VOCABULARY_CAPACITY_EXCEEDED",
+  ADAPTER_VOCABULARY_LIST_TOO_LARGE: "ADAPTER_VOCABULARY_LIST_TOO_LARGE",
   ADAPTER_UNADAPTABLE_FIELD: "ADAPTER_UNADAPTABLE_FIELD"
 });
 
@@ -131,34 +132,69 @@ function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
 
 function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   const brief = plan.generationBrief;
-  const terms = collectVocabularyTerms([
-    brief.suppliedTerms,
-    plan.generatedSupportingMaterial.vocabulary
-  ]);
 
-  // Enforce the finalized vocabulary generator's term capacity for the chosen
-  // duration. Terms are never truncated or silently discarded; an oversupplied
-  // manual list deterministically fails adaptation.
-  const capacity = getVocabularyTermCapacity(settings.targetDurationSec);
-  if (terms.length > capacity) {
-    return {
-      ok: false,
-      errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED,
-      userMessage: `Manual vocabulary term count (${terms.length}) exceeds the `
-        + `${settings.targetDurationSec}s capacity (${capacity}).`,
-      diagnostics: {
-        suppliedCount: terms.length,
-        capacity,
-        targetDurationSec: settings.targetDurationSec
-      }
-    };
+  // Two clearly distinct vocabulary modes:
+  //
+  // MANUAL TERM MODE  — brief.suppliedTerms is non-empty. The supplied terms are
+  //   authoritative: use exactly those, in their supplied order, never merged
+  //   with planner-generated vocabulary, never truncated, and never rejected
+  //   merely for exceeding the per-duration capacity table. Only an absurd /
+  //   unsafe list size is rejected. (Duration budgeting is a later, systemic
+  //   concern; a manual list may legitimately make the episode shorter than the
+  //   nominal target rather than dropping or inventing terms.)
+  //
+  // AUTO VOCABULARY MODE — no supplied terms. Planner-generated supporting
+  //   vocabulary may be used, and the finalized generator's duration capacity
+  //   still applies to that generated pool.
+  const suppliedTerms = collectVocabularyTerms([brief.suppliedTerms]);
+  const isManualMode = suppliedTerms.length > 0;
+
+  let terms;
+  if (isManualMode) {
+    terms = suppliedTerms;
+    if (terms.length > MANUAL_VOCABULARY_MAX_TERMS) {
+      return {
+        ok: false,
+        errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_LIST_TOO_LARGE,
+        userMessage: `Supplied vocabulary term count (${terms.length}) exceeds the `
+          + `maximum supported list size (${MANUAL_VOCABULARY_MAX_TERMS}).`,
+        diagnostics: {
+          suppliedCount: terms.length,
+          maxTerms: MANUAL_VOCABULARY_MAX_TERMS
+        }
+      };
+    }
+
+    diagnostics.appliedPlanFields.push(
+      "generationBrief.topicOrSourceScope",
+      "generationBrief.suppliedTerms"
+    );
+  } else {
+    terms = collectVocabularyTerms([plan.generatedSupportingMaterial.vocabulary]);
+
+    // Enforce the finalized vocabulary generator's term capacity for the chosen
+    // duration. Generated terms are never truncated or silently discarded; an
+    // oversupplied generated pool deterministically fails adaptation.
+    const capacity = getVocabularyTermCapacity(settings.targetDurationSec);
+    if (terms.length > capacity) {
+      return {
+        ok: false,
+        errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED,
+        userMessage: `Generated vocabulary term count (${terms.length}) exceeds the `
+          + `${settings.targetDurationSec}s capacity (${capacity}).`,
+        diagnostics: {
+          suppliedCount: terms.length,
+          capacity,
+          targetDurationSec: settings.targetDurationSec
+        }
+      };
+    }
+
+    diagnostics.appliedPlanFields.push(
+      "generationBrief.topicOrSourceScope",
+      "generatedSupportingMaterial.vocabulary"
+    );
   }
-
-  diagnostics.appliedPlanFields.push(
-    "generationBrief.topicOrSourceScope",
-    "generationBrief.suppliedTerms",
-    "generatedSupportingMaterial.vocabulary"
-  );
 
   // The existing vocabulary generator has no compatible free-form fields for the
   // selection objective or generation constraints, so they are reported as

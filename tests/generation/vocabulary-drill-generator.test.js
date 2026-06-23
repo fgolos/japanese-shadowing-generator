@@ -566,7 +566,10 @@ test("manual short list remains valid and reports profile shortfall", async () =
   assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("manual_list_short_of_profile")));
 });
 
-test("manual list over capacity remains a clear error", async () => {
+test("manual list above the old duration capacity now succeeds (5 terms at 180s)", async () => {
+  // OLD CONTRACT (now corrected): the generator rejected a manual list whose
+  // length exceeded the duration profile (180s -> 4 items). Supplied terms are
+  // authoritative, so this Phase 6 case must now generate successfully.
   const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
   const result = await generator.generate({
     contentSource: "manual_vocabulary_list",
@@ -575,9 +578,36 @@ test("manual list over capacity remains a clear error", async () => {
     learnerLevel: "intermediate"
   });
 
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).includes("item_count=5"));
+});
+
+test("manual list of eight terms at 300s succeeds and preserves every term", async () => {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms: "りんご\nみかん\nぶどう\nもも\nなし\nかき\nいちご\nメロン",
+    targetDurationSec: 300,
+    learnerLevel: "intermediate"
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).includes("item_count=8"));
+});
+
+test("manual list beyond the absolute safety cap remains a clear error", async () => {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const vocabularyTerms = Array.from({ length: 51 }, (_, i) => `語${i}`).join("\n");
+  const result = await generator.generate({
+    contentSource: "manual_vocabulary_list",
+    vocabularyTerms,
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
-  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("capacity")));
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("maximum supported size")));
 });
 
 test("manual list accepts arbitrary English terms under unified vocabulary policy", async () => {

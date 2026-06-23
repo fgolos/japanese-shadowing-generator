@@ -4,6 +4,7 @@ const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGramma
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
+const { sentenceUsesGrammarTarget } = require("./progressiveGrammarTargetMatcher");
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
     function resolveExpectedPairCount(targetDurationSec) {
@@ -44,6 +45,15 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
   function usesGrammarTarget(japaneseSentence, grammarTarget) {
     const sentence = String(japaneseSentence || "").replace(/\s+/g, "");
+    // For the explicitly supported grammar families use the canonical matcher,
+    // which recognizes valid inflections and rejects unrelated lexical hits.
+    // Targets outside those families return null and fall back to the original
+    // needle/substring behavior, so arbitrary targets are not weakened.
+    const canonicalResult = sentenceUsesGrammarTarget(sentence, grammarTarget);
+    if (canonicalResult !== null) {
+      return canonicalResult;
+    }
+
     const needles = extractGrammarNeedles(grammarTarget);
     if (!sentence || needles.length === 0) {
       return true;

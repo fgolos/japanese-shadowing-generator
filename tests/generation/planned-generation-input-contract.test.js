@@ -528,30 +528,36 @@ const VOCAB_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
 for (const [duration, capacity] of Object.entries(VOCAB_CAPACITY_BY_DURATION)) {
   const durationSec = Number(duration);
 
-  test(`standalone vocabulary at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
+  test(`standalone vocabulary at the old capacity (${capacity}) for ${durationSec}s is accepted`, () => {
     const result = validatePlannedGenerationInput(
       vocabularyWithManualList(manualListWithEntries(capacity), durationSec)
     );
     assert.equal(result.ok, true, JSON.stringify(result));
   });
 
-  test(`standalone vocabulary at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
+  test(`standalone vocabulary above the old capacity (${capacity + 1}) for ${durationSec}s is now accepted`, () => {
+    // OLD CONTRACT (now corrected): a manual list exceeding the per-duration
+    // capacity table was rejected here. A manual list is authoritative, so it is
+    // accepted regardless of that table; only an absurd size is rejected below.
     const result = validatePlannedGenerationInput(
       vocabularyWithManualList(manualListWithEntries(capacity + 1), durationSec)
     );
-    assert.equal(result.ok, false);
-    assert.deepEqual(
-      result.errorCodes,
-      [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED]
-    );
+    assert.equal(result.ok, true, JSON.stringify(result));
   });
 }
 
-test("standalone vocabulary counts a single multiline string as many entries", () => {
-  // One supplied string holding eight newline-separated entries must exceed the
-  // 300-second capacity of seven, matching the finalized parser's behavior.
+test("standalone vocabulary accepts a single multiline string of many entries", () => {
+  // OLD CONTRACT (now corrected): eight newline-separated entries in one string
+  // exceeded the 300-second capacity of seven and were rejected. The parser still
+  // counts them as eight entries, but the authoritative manual list is accepted.
   const eightInOneString = ["a", "b", "c", "d", "e", "f", "g", "h"].join("\n");
   const result = validatePlannedGenerationInput(vocabularyWithManualList(eightInOneString, 300));
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("standalone vocabulary rejects a manual list beyond the absolute safety cap", () => {
+  const fiftyOne = manualListWithEntries(51);
+  const result = validatePlannedGenerationInput(vocabularyWithManualList(fiftyOne, 300));
   assert.equal(result.ok, false);
   assert.deepEqual(
     result.errorCodes,

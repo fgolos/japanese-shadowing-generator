@@ -14,6 +14,7 @@ const {
 const { stripMarkdownFence } = require("./providerAdapter");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
+const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const {
   isAllowedVocabularyWordJa,
   normalizeVocabularyTermForComparison,
@@ -340,12 +341,12 @@ function createVocabularyDrillGenerator(env, options) {
         };
       }
 
-      if (manualEntries.length > requiredItemCount) {
+      if (manualEntries.length > MANUAL_VOCABULARY_MAX_TERMS) {
         return {
           ok: false,
           errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
           diagnostics: [
-            `manual list exceeds ${profile.durationLabel} capacity (${requiredItemCount} items)`,
+            `manual list exceeds maximum supported size (${MANUAL_VOCABULARY_MAX_TERMS} terms)`,
             `provided_terms=${manualEntries.length}`
           ]
         };
