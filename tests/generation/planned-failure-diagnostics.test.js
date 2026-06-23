@@ -140,6 +140,35 @@ test("validationErrors caps count and length", () => {
   }
 });
 
+test("validationErrors drops credential and raw-output markers but keeps safe messages", () => {
+  const result = sanitizePlannedFailureDiagnostics({
+    validationErrors: [
+      "Drill line 3 exceeded the maximum length.",
+      "Authorization: Bearer abc123def456",
+      "api-key=ABCDEF",
+      "api_key: ABCDEF",
+      "subscription-key: zzzz",
+      "client_secret=shhh",
+      "password=hunter2",
+      "token=opaque",
+      "leaked sk-ABCDEFGHIJKLMNOPQRSTUV here",
+      "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0",
+      "raw_sample={\"choices\":[]}",
+      "raw_output=stuff",
+      "provider_body={}",
+      "response_body=hello",
+      "ドリル行が長すぎます。"
+    ]
+  });
+  // Only the two genuinely safe validation messages survive.
+  assert.deepEqual(result, {
+    validationErrors: [
+      "Drill line 3 exceeded the maximum length.",
+      "ドリル行が長すぎます。"
+    ]
+  });
+});
+
 // --- provider (the single allowlisted nested object) ---
 
 test("provider keeps only allowlisted scalar fields", () => {

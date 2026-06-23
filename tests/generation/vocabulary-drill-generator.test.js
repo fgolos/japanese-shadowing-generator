@@ -697,6 +697,107 @@ test("manual vocabulary drill metadata is deterministic", async () => {
   assert.equal(result.episode.sections[0].steps[1].text, "選んだ語彙を練習します。");
 });
 
+// --- Part B: generated manual items must match requested terms exactly-once and in order ---
+
+const PART_B_ITEMS = {
+  週末: {
+    id: "item-week", wordJa: "週末", readingKana: "しゅうまつ", meaningEn: "weekend",
+    collocationJa: "週末を過ごす。", collocationMeaningEn: "spend the weekend.",
+    exampleJa: "週末は家でゆっくり過ごします。", exampleEn: "I spend the weekend relaxing at home."
+  },
+  散歩: {
+    id: "item-walk", wordJa: "散歩", readingKana: "さんぽ", meaningEn: "walk",
+    collocationJa: "公園を散歩する。", collocationMeaningEn: "take a walk in the park.",
+    exampleJa: "午後に公園を散歩します。", exampleEn: "I take a walk in the park in the afternoon."
+  },
+  料理: {
+    id: "item-cook", wordJa: "料理", readingKana: "りょうり", meaningEn: "cooking",
+    collocationJa: "夕食を料理する。", collocationMeaningEn: "cook dinner.",
+    exampleJa: "週末の夜は家で夕食を料理します。", exampleEn: "I cook dinner at home on weekend nights."
+  },
+  掃除: {
+    id: "item-clean", wordJa: "掃除", readingKana: "そうじ", meaningEn: "cleaning",
+    collocationJa: "部屋を掃除する。", collocationMeaningEn: "clean the room.",
+    exampleJa: "週末に部屋を掃除して片づけます。", exampleEn: "I clean and tidy my room on the weekend."
+  }
+};
+
+function buildManualGeneratedAdapter(generatedTerms) {
+  // The provider returns one item per requested generated term, in the given
+  // order, each a distinct object so ids do not collide.
+  const items = generatedTerms.map((term, index) => ({
+    ...PART_B_ITEMS[term],
+    id: `${PART_B_ITEMS[term].id}-${index}`
+  }));
+  return {
+    async generatePass1() {
+      return { rawOutput: JSON.stringify({ items }) };
+    },
+    async reviewVocabularyDrill(request) {
+      return {
+        rawOutput: JSON.stringify(buildReview(request.items, {
+          checks: { requestedTermPreserved: true }
+        }))
+      };
+    }
+  };
+}
+
+async function runManualGeneration(generatedTerms) {
+  const generator = createVocabularyDrillGenerator(
+    { GENERATION_MODE: "real" },
+    { adapter: buildManualGeneratedAdapter(generatedTerms) }
+  );
+  return generator.generate({
+    topic: "selected vocabulary",
+    contentSource: "manual_vocabulary_list",
+    // Requested manual order: 週末, 散歩, 料理.
+    vocabularyTerms: "週末\n散歩\n料理",
+    targetDurationSec: 180,
+    learnerLevel: "intermediate"
+  });
+}
+
+test("manual generation accepts provider items matching requested terms exactly and in order", async () => {
+  const result = await runManualGeneration(["週末", "散歩", "料理"]);
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.ok((result.diagnostics || []).includes("item_count=3"));
+});
+
+test("manual generation rejects reordered provider items", async () => {
+  // [散歩, 週末, 料理] vs requested [週末, 散歩, 料理] — an order mismatch.
+  const result = await runManualGeneration(["散歩", "週末", "料理"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("order mismatch")));
+});
+
+test("manual generation rejects duplicated provider items", async () => {
+  // [週末, 週末, 散歩, 料理] — duplicate term and a count mismatch (4 vs 3). A
+  // duplicate surface is rejected (whether by structural or preservation checks),
+  // so the generation fails after exhausting its retries.
+  const result = await runManualGeneration(["週末", "週末", "散歩", "料理"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("generation_failed_after_3_attempts")));
+});
+
+test("manual generation rejects provider output missing a requested term", async () => {
+  // [週末, 散歩] vs requested [週末, 散歩, 料理] — count mismatch (2 vs 3).
+  const result = await runManualGeneration(["週末", "散歩"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("count mismatch")));
+});
+
+test("manual generation rejects provider output with an additional term", async () => {
+  // [週末, 散歩, 料理, 掃除] vs requested [週末, 散歩, 料理] — count mismatch (4 vs 3).
+  const result = await runManualGeneration(["週末", "散歩", "料理", "掃除"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
+  assert.ok((result.diagnostics || []).some((entry) => String(entry).includes("count mismatch")));
+});
+
 test("free-topic mixed Japanese+Latin topic keeps intros contract-safe", async () => {
   const items = buildFreeTopicItems();
   const adapter = {

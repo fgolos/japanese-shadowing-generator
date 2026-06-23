@@ -49,7 +49,10 @@ function buildBrief(format, overrides) {
       brief = {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a", "  term-b  ", "term-a"],
+        // Distinct supplied terms. The corrected manual-mode contract rejects
+        // duplicate supplied terms rather than silently deduplicating them, so
+        // the shared default fixture must be duplicate-free.
+        suppliedTerms: ["term-a", "  term-b  ", "term-c"],
         topicOrSourceScope: "fruit vocabulary",
         generationConstraints: ["use each term once"]
       };
@@ -163,16 +166,16 @@ test("vocabulary manual mode uses only supplied terms and ignores generated voca
   // planner's generated vocabulary must be ignored entirely.
   const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
     generatedSupportingMaterial: Object.assign(emptyMaterial(), {
-      vocabulary: ["term-b", "term-c", "  term-c  "]
+      vocabulary: ["term-b", "term-d", "  term-d  "]
     })
   });
   const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
   assert.equal(result.ok, true, JSON.stringify(result));
   const gi = result.plannedGenerationInput.generatorInput;
   assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
-  // Supplied terms only (["term-a", "  term-b  ", "term-a"] trimmed + deduped),
-  // with NO generated "term-c" leaking in.
-  assert.equal(gi.vocabularyTerms, "term-a\nterm-b");
+  // Supplied terms only (["term-a", "  term-b  ", "term-c"] trimmed, order
+  // preserved, none silently removed), with NO generated vocabulary leaking in.
+  assert.equal(gi.vocabularyTerms, "term-a\nterm-b\nterm-c");
   assert.equal(gi.topic, "fruit vocabulary");
 });
 
@@ -411,6 +414,43 @@ test("vocabulary manual mode rejects only an absurdly large supplied list", () =
   assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_LIST_TOO_LARGE);
   assert.equal(result.diagnostics.suppliedCount, 51);
   assert.equal(result.diagnostics.maxTerms, 50);
+});
+
+// --- manual duplicates must NOT be silently removed (Part A) ---
+
+function buildVocabularyPlanWithExactSuppliedTerms(suppliedTerms) {
+  return buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms })
+  });
+}
+
+test("vocabulary manual mode rejects a duplicate supplied term instead of silently removing it", () => {
+  // OLD CONTRACT (now corrected): the adapter exact-deduplicated supplied terms,
+  // silently dropping the user's duplicate. A duplicate is now a clear failure.
+  const plan = buildVocabularyPlanWithExactSuppliedTerms(["猫", "犬", "猫"]);
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
+  assert.ok(result.diagnostics.duplicateTerms.includes("猫"));
+  assert.equal(result.diagnostics.suppliedCount, 3);
+});
+
+test("vocabulary manual mode rejects a duplicate inside a single multiline supplied string", () => {
+  const plan = buildVocabularyPlanWithExactSuppliedTerms(["猫\n犬\n猫"]);
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
+  assert.ok(result.diagnostics.duplicateTerms.includes("猫"));
+});
+
+test("vocabulary manual mode preserves distinct supplied terms exactly in supplied order", () => {
+  const plan = buildVocabularyPlanWithExactSuppliedTerms(["猫", "犬", "鳥"]);
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  // Order is preserved and no supplied term is silently removed.
+  assert.equal(gi.vocabularyTerms, "猫\n犬\n鳥");
+  assert.deepEqual(gi.vocabularyTerms.split("\n"), ["猫", "犬", "鳥"]);
 });
 
 // --- auto vocabulary mode (no supplied terms; generated pool may be used) ---

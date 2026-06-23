@@ -39,6 +39,32 @@ test("progressive pass1 generator validates sentencePairs shape", () => {
   assert.equal(good.parsed.sentencePairs.length, 4);
 });
 
+test("progressive pass1 validateOutput accepts verb-stem ～ながら and rejects noun concessive (Part D)", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const valid = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "I walk while listening to music.", japaneseSentence: "音楽を聞きながら歩く。" },
+      { englishMeaning: "I read the newspaper while drinking coffee.", japaneseSentence: "コーヒーを飲みながら新聞を読む。" },
+      { englishMeaning: "I eat dinner with my family while watching TV.", japaneseSentence: "テレビを見ながら家族と晩ご飯を食べる。" },
+      { englishMeaning: "I slowly walked around the park while talking with my friend.", japaneseSentence: "友だちと話しながら、ゆっくり公園のまわりを散歩しました。" }
+    ]
+  }), 4, "～ながら");
+  assert.equal(valid.valid, true, JSON.stringify(valid));
+
+  const invalid = generator.validateOutput(JSON.stringify({
+    sentencePairs: [
+      { englishMeaning: "I walk while listening to music.", japaneseSentence: "音楽を聞きながら歩く。" },
+      { englishMeaning: "I read the newspaper while drinking coffee.", japaneseSentence: "コーヒーを飲みながら新聞を読む。" },
+      // Noun concessive ながら ("even as a child") must be rejected as missing the target.
+      { englishMeaning: "Even as a child, he behaved admirably.", japaneseSentence: "子供ながら立派に振る舞う。" },
+      { englishMeaning: "I slowly walked around the park while talking with my friend.", japaneseSentence: "友だちと話しながら、ゆっくり公園のまわりを散歩しました。" }
+    ]
+  }), 4, "～ながら");
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MISSING_GRAMMAR_TARGET");
+});
+
 test("progressive pass1 generator uses adapter in real mode", async () => {
   const adapter = {
     generatePass1: async ({ prompt }) => {

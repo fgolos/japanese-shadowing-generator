@@ -32,6 +32,12 @@ const SECRET_DATA_URL = "data:image/png;base64,SECRETIMAGEPAYLOAD";
 const SECRET_BASE64 = "QWxhZGRpbjpvcGVuc2VzYW1lQWxhZGRpbjpvcGVuc2VzYW1lWA==";
 const SECRET_BEARER = "Bearer sk-SECRETKEY";
 const SECRET_RAW_OUTPUT = "RAW_MODEL_OUTPUT_SECRET";
+// Credential / raw-output markers placed DIRECTLY inside validationMeta.diagnostics
+// (the free-form field that becomes validationErrors), not just inside unknown
+// provider fields. These must be redacted by the diagnostics sanitizer itself.
+const SECRET_AUTH_DIAG = "Authorization: Bearer abc123def456";
+const SECRET_TOKEN_DIAG = "token=opaque-session-token";
+const SECRET_RAW_SAMPLE_DIAG = "raw_sample={\"choices\":[{\"text\":\"leak\"}]}";
 
 // A fake finalized generation service whose failure payload mirrors the real
 // buildEpisodePodcastDrillRealFailurePayload shape, enriched with attemptCount
@@ -63,7 +69,10 @@ function buildFakeFailingService() {
           diagnostics: [
             "Drill line 3 exceeded the maximum length.",
             SECRET_DATA_URL,
-            SECRET_BASE64
+            SECRET_BASE64,
+            SECRET_AUTH_DIAG,
+            SECRET_TOKEN_DIAG,
+            SECRET_RAW_SAMPLE_DIAG
           ],
           podcastDrillRealError: {
             stage: "episode_podcast_drill_real",
@@ -132,7 +141,16 @@ test("service failure diagnostics survive into the failed evaluation record", as
 
   // Nothing sensitive leaked anywhere in the persisted record.
   const serialized = JSON.stringify(deterministic);
-  for (const secret of [SECRET_DATA_URL, SECRET_BASE64, SECRET_BEARER, SECRET_RAW_OUTPUT, "data:image/"]) {
+  for (const secret of [
+    SECRET_DATA_URL,
+    SECRET_BASE64,
+    SECRET_BEARER,
+    SECRET_RAW_OUTPUT,
+    SECRET_AUTH_DIAG,
+    SECRET_TOKEN_DIAG,
+    SECRET_RAW_SAMPLE_DIAG,
+    "data:image/"
+  ]) {
     assert.ok(!serialized.includes(secret), `leaked sensitive material: ${secret}`);
   }
   // No unknown provider fields survived.
@@ -144,7 +162,15 @@ test("the HTTP failure payload itself never carries sensitive service material",
   const orchestratorResult = await orchestrator.generate(DIALOGUE_REQUEST);
   const { payload } = mapUniversalOrchestrationFailure(orchestratorResult);
   const serialized = JSON.stringify(payload);
-  for (const secret of [SECRET_DATA_URL, SECRET_BASE64, SECRET_BEARER, SECRET_RAW_OUTPUT]) {
+  for (const secret of [
+    SECRET_DATA_URL,
+    SECRET_BASE64,
+    SECRET_BEARER,
+    SECRET_RAW_OUTPUT,
+    SECRET_AUTH_DIAG,
+    SECRET_TOKEN_DIAG,
+    SECRET_RAW_SAMPLE_DIAG
+  ]) {
     assert.ok(!serialized.includes(secret), `leaked sensitive material: ${secret}`);
   }
   // The generic orchestration message replaces any service userMessage.

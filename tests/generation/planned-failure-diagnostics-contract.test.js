@@ -65,7 +65,29 @@ const CASES = [
     provider: { authorization: "Bearer sk-secret", responseBody: "raw" }
   },
   { provider: ["x"] },
-  { provider: "azure" }
+  { provider: "azure" },
+  {
+    // Sensitive credential / raw-output markers placed directly in the
+    // free-form validationErrors field must be dropped identically by both
+    // sanitizers, while genuinely safe validation messages survive.
+    component: "generation",
+    validationErrors: [
+      "Drill line 3 exceeded the maximum length.",
+      "Authorization: Bearer abc123def456",
+      "api-key=ABCDEF",
+      "subscription-key: zzzz",
+      "client_secret=shhh",
+      "password=hunter2",
+      "token=opaque",
+      "key sk-ABCDEFGHIJKLMNOPQRSTUV is leaked",
+      "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0",
+      "raw_sample={\"choices\":[]}",
+      "raw_output=stuff",
+      "provider_body={}",
+      "response_body=hello",
+      "ドリル行が長すぎます。"
+    ]
+  }
 ];
 
 test("server and evaluation sanitizers agree on every contract case", () => {

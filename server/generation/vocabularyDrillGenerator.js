@@ -145,21 +145,48 @@ function validateManualRequestedTerms(entries) {
 function validateManualTermPreservation(items, requestedEntries) {
   const sourceItems = Array.isArray(items) ? items : [];
   const requested = Array.isArray(requestedEntries) ? requestedEntries : [];
-  const requestedSet = new Set(requested.map((entry) => entry.normalizedTerm));
-  const seen = new Set();
 
-  for (const item of sourceItems) {
-    const generated = normalizeJapaneseTerm(item && item.wordJa);
-    if (!generated) {
-      return { valid: false, reason: "generated item missing wordJa for requested-term preservation" };
-    }
-    if (!requestedSet.has(generated)) {
-      return { valid: false, reason: `generated item term not in manual list: ${generated}` };
-    }
-    seen.add(generated);
+  // Manual mode is exact: the generated items must reproduce the requested terms
+  // one-for-one, in order, with no duplicates, no missing terms, and no extra
+  // terms. A Set-based comparison (the previous approach) silently accepted
+  // reordered or duplicated provider output, so we compare positionally instead.
+  if (sourceItems.length !== requested.length) {
+    return {
+      valid: false,
+      reason: `manual term count mismatch: expected ${requested.length}, got ${sourceItems.length}`
+    };
   }
 
-  for (const expected of requestedSet) {
+  const expectedTerms = requested.map((entry) => entry.normalizedTerm);
+  const seen = new Set();
+
+  for (let index = 0; index < sourceItems.length; index += 1) {
+    const generated = normalizeJapaneseTerm(sourceItems[index] && sourceItems[index].wordJa);
+    if (!generated) {
+      return {
+        valid: false,
+        reason: `generated item ${index + 1} missing wordJa for requested-term preservation`
+      };
+    }
+    // No duplicate generated terms.
+    if (seen.has(generated)) {
+      return { valid: false, reason: `duplicate generated manual term: ${generated}` };
+    }
+    seen.add(generated);
+    // Exact order: the term at index N must equal the requested term at N.
+    if (generated !== expectedTerms[index]) {
+      return {
+        valid: false,
+        reason: `manual term order mismatch at position ${index + 1}: `
+          + `expected ${expectedTerms[index]}, got ${generated}`
+      };
+    }
+  }
+
+  // With an equal count, an exact positional match, and no duplicates every
+  // requested term is present exactly once and no unexpected term exists. This
+  // final pass keeps a clear reason for a missing/unexpected term defensively.
+  for (const expected of expectedTerms) {
     if (!seen.has(expected)) {
       return { valid: false, reason: `missing requested manual term: ${expected}` };
     }

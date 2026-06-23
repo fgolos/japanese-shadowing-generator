@@ -30,6 +30,7 @@ const {
   validatePlannedGenerationInput
 } = require("./plannedGenerationInputContract");
 const { getVocabularyTermCapacity, MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
+const { normalizeVocabularyTermForComparison } = require("./japaneseTextPolicy");
 
 const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_REQUEST_INVALID: "ADAPTER_REQUEST_INVALID",
@@ -38,6 +39,7 @@ const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_UNSUPPORTED_MAPPING: "ADAPTER_UNSUPPORTED_MAPPING",
   ADAPTER_VOCABULARY_CAPACITY_EXCEEDED: "ADAPTER_VOCABULARY_CAPACITY_EXCEEDED",
   ADAPTER_VOCABULARY_LIST_TOO_LARGE: "ADAPTER_VOCABULARY_LIST_TOO_LARGE",
+  ADAPTER_VOCABULARY_DUPLICATE_TERMS: "ADAPTER_VOCABULARY_DUPLICATE_TERMS",
   ADAPTER_UNADAPTABLE_FIELD: "ADAPTER_UNADAPTABLE_FIELD"
 });
 
@@ -53,17 +55,12 @@ function fail(errorCode, userMessage, extraCodes) {
   };
 }
 
-// Collect non-empty trimmed string terms from the supplied sources, preserving
-// first-seen order and exact-deduplicating them.
-//
-// Each supplied candidate is itself split on CRLF or LF before trimming. This
-// mirrors the finalized vocabulary parser (parseManualVocabularyList), which
-// splits vocabularyTerms by newline. Without this, a single supplied string
-// holding many newline-separated terms would be counted as one term here yet be
-// expanded into many entries by the generator, bypassing the capacity check.
-function collectVocabularyTerms(sources) {
-  const seen = new Set();
-  const terms = [];
+// Split each supplied candidate string into trimmed, non-empty lines, preserving
+// order. This mirrors the finalized vocabulary parser (parseManualVocabularyList),
+// which splits vocabularyTerms by newline, so a single supplied string holding
+// many newline-separated terms is counted as many terms rather than one.
+function splitVocabularySourceLines(sources) {
+  const lines = [];
   for (const source of sources) {
     if (!Array.isArray(source)) {
       continue;
@@ -74,13 +71,50 @@ function collectVocabularyTerms(sources) {
       }
       for (const line of candidate.split(/\r\n|\r|\n/)) {
         const trimmed = line.trim();
-        if (!trimmed || seen.has(trimmed)) {
+        if (!trimmed) {
           continue;
         }
-        seen.add(trimmed);
-        terms.push(trimmed);
+        lines.push(trimmed);
       }
     }
+  }
+  return lines;
+}
+
+// MANUAL collection: the supplied list is authoritative and must NEVER be
+// silently deduplicated. Every supplied term is preserved in first-seen order.
+// Duplicates are detected using the same normalization the finalized generator
+// applies (normalizeVocabularyTermForComparison) and reported to the caller so
+// it can fail with a clear, stable error instead of dropping user input.
+function collectManualVocabularyTerms(sources) {
+  const terms = splitVocabularySourceLines(sources);
+  const seenNormalized = new Set();
+  const duplicates = [];
+  for (const term of terms) {
+    const normalized = normalizeVocabularyTermForComparison(term);
+    if (seenNormalized.has(normalized)) {
+      if (!duplicates.includes(normalized)) {
+        duplicates.push(normalized);
+      }
+      continue;
+    }
+    seenNormalized.add(normalized);
+  }
+  return { terms, duplicates };
+}
+
+// AUTO collection: planner-generated supporting vocabulary may legitimately be
+// exact-deduplicated (preserving first-seen order), matching the prior intended
+// behavior for the generated pool.
+function collectAutoVocabularyTerms(sources) {
+  const seen = new Set();
+  const terms = [];
+  for (const line of splitVocabularySourceLines(sources)) {
+    if (seen.has(line)) {
+      continue;
+    }
+    seen.add(line);
+    terms.push(line);
   }
   return terms;
 }
@@ -146,12 +180,28 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   // AUTO VOCABULARY MODE — no supplied terms. Planner-generated supporting
   //   vocabulary may be used, and the finalized generator's duration capacity
   //   still applies to that generated pool.
-  const suppliedTerms = collectVocabularyTerms([brief.suppliedTerms]);
-  const isManualMode = suppliedTerms.length > 0;
+  const manual = collectManualVocabularyTerms([brief.suppliedTerms]);
+  const isManualMode = manual.terms.length > 0;
 
   let terms;
   if (isManualMode) {
-    terms = suppliedTerms;
+    // The supplied list is authoritative: never silently deduplicate. A duplicate
+    // supplied term is a clear contract violation and fails deterministically
+    // instead of dropping user input.
+    if (manual.duplicates.length > 0) {
+      return {
+        ok: false,
+        errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS,
+        userMessage: "Supplied vocabulary list contains duplicate terms. Remove the "
+          + "duplicates so every supplied term is unique.",
+        diagnostics: {
+          suppliedCount: manual.terms.length,
+          duplicateTerms: manual.duplicates
+        }
+      };
+    }
+
+    terms = manual.terms;
     if (terms.length > MANUAL_VOCABULARY_MAX_TERMS) {
       return {
         ok: false,
@@ -170,7 +220,7 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
       "generationBrief.suppliedTerms"
     );
   } else {
-    terms = collectVocabularyTerms([plan.generatedSupportingMaterial.vocabulary]);
+    terms = collectAutoVocabularyTerms([plan.generatedSupportingMaterial.vocabulary]);
 
     // Enforce the finalized vocabulary generator's term capacity for the chosen
     // duration. Generated terms are never truncated or silently discarded; an

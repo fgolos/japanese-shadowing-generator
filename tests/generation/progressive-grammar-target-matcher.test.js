@@ -47,6 +47,17 @@ test("NAGARA rejects unrelated lexical occurrences and missing target", () => {
   assert.equal(sentenceUsesGrammarFamily("音楽を聞いて勉強します。", GRAMMAR_FAMILY_IDS.NAGARA), false);
 });
 
+test("NAGARA accepts the verb-stem cases and rejects noun/adjective concessives (Part D)", () => {
+  // Simultaneous-action verb-stem ながら — must pass.
+  for (const sentence of ["見ながら歩く。", "聞きながら書く。", "食べながら話す。", "勉強しながら音楽を聞く。", "歩きながら考える。"]) {
+    assert.equal(sentenceUsesGrammarFamily(sentence, GRAMMAR_FAMILY_IDS.NAGARA), true, sentence);
+  }
+  // Noun / adjectival-noun / i-adjective concessive ながら — must NOT pass.
+  for (const sentence of ["子供ながらよく考える。", "小さいながら立派な家だ。", "不便ながら我慢する。", "残念ながら行けません。", "昔ながらの味だ。"]) {
+    assert.equal(sentenceUsesGrammarFamily(sentence, GRAMMAR_FAMILY_IDS.NAGARA), false, sentence);
+  }
+});
+
 // --- ～たことがある ---------------------------------------------------------
 
 test("TA_KOTO_GA_ARU accepts polite/plain/past/negative experience variants", () => {
@@ -115,6 +126,34 @@ test("TO_II accepts the broad family only for the bare target", () => {
   assert.equal(sentenceUsesGrammarTarget("明日晴れるといいね。", "～といい"), true);
   assert.equal(sentenceUsesGrammarTarget("明日晴れるといいですね。", "～といい"), true);
   assert.equal(sentenceUsesGrammarTarget("明日晴れてほしいです。", "～といい"), false);
+});
+
+test("TO_II specific variant matching is exact, not a prefix substring (Part C)", () => {
+  // A shorter requested variant must NOT match a longer variant used.
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいなあ。", "～といいな"), false);
+  // A longer requested variant must NOT match a shorter variant used.
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいな。", "～といいなあ"), false);
+  // A different ending must NOT match.
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいですね。", "～といいね"), false);
+
+  // Each exact matching form passes.
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいな。", "～といいな"), true);
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいなあ。", "～といいなあ"), true);
+  assert.equal(sentenceUsesGrammarTarget("明日晴れるといいね。", "～といいね"), true);
+  assert.equal(sentenceUsesGrammarTarget("間に合うといいんですが。", "～といいんですが"), true);
+});
+
+test("TO_II bare target still accepts every supported variant (Part C)", () => {
+  for (const sentence of [
+    "明日晴れるといいですね。",
+    "明日晴れるといいね。",
+    "明日晴れるといいな。",
+    "明日晴れるといいなあ。",
+    "間に合うといいんですが。",
+    "間に合うといいんだけど。"
+  ]) {
+    assert.equal(sentenceUsesGrammarTarget(sentence, "～といい"), true, sentence);
+  }
 });
 
 // --- guidance ---------------------------------------------------------------

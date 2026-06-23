@@ -21,6 +21,30 @@ const MAX_VALIDATION_ERRORS = 20;
 const VALIDATION_ERROR_MAX_LENGTH = 200;
 const MAX_ATTEMPT_COUNT = 1000;
 const BASE64_RUN_PATTERN = /[A-Za-z0-9+/]{40,}={0,2}/;
+// Reject any string carrying a credential or a raw provider-output marker so
+// secrets and raw model output can never reach a "sanitized" validation
+// message, even when they contain the spaces/colons that the base64 guard
+// tolerates. Kept verbatim in lock-step with the server-side sanitizer in
+// server/generation/plannedFailureDiagnostics.js (enforced by the cross-module
+// contract test).
+const SENSITIVE_DIAGNOSTIC_PATTERN = new RegExp(
+  [
+    "authorization\\s*:", // Authorization: <secret>
+    "bearer\\s+[A-Za-z0-9._-]+", // Bearer <token>
+    "api[_-]?key", // api-key / api_key / apikey
+    "subscription[_-]?key", // subscription-key
+    "client_secret", // OAuth client secret
+    "password\\s*=", // password=...
+    "token\\s*=", // token=...
+    "\\bsk-[A-Za-z0-9]{16,}", // sk-... style credential keys
+    "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", // JWT-like header.payload
+    "raw_sample\\s*=", // raw model output excerpt
+    "raw_output\\s*=",
+    "provider_body\\s*=",
+    "response_body\\s*="
+  ].join("|"),
+  "i"
+);
 
 function safeString(value) {
   return typeof value === "string"
@@ -71,6 +95,9 @@ function safeMessage(value) {
     return undefined;
   }
   if (/data:/i.test(collapsed) || BASE64_RUN_PATTERN.test(collapsed)) {
+    return undefined;
+  }
+  if (SENSITIVE_DIAGNOSTIC_PATTERN.test(collapsed)) {
     return undefined;
   }
   return collapsed.length > VALIDATION_ERROR_MAX_LENGTH

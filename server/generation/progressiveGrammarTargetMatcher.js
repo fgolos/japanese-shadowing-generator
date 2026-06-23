@@ -62,10 +62,27 @@ function canonicalizeGrammarTarget(displayTarget) {
 
 // ～ながら ----------------------------------------------------------------
 // Simultaneous-action ながら attaches to a verb continuative (masu-stem). The
-// concessive / fixed lexical ながら ("残念ながら" = unfortunately, "我ながら",
-// "昔ながら" ...) attaches to nouns/adjective stems and must NOT count as the
-// target. We strip the common lexical expressions, then require a verb-stem
-// (i-row or e-row kana, or a kanji ichidan stem) immediately before ながら.
+// concessive ながら attaches to nouns and adjective(-stem)s — 残念ながら
+// (unfortunately), 子供ながら (even as a child), 小さいながら (although small),
+// 不便ながら (though inconvenient), 昔ながら (old-fashioned) — and must NOT count
+// as the target.
+//
+// The previous rule accepted ANY kanji (or plain い) before ながら, so noun /
+// adjectival-noun / i-adjective concessives passed as false positives. We use a
+// deliberately conservative explicit rule instead:
+//   1. Strip a small denylist of fixed lexical/concessive ながら expressions.
+//   2. Accept an unambiguous verb-stem kana immediately before ながら.
+//   3. Accept a small explicit allowlist of single-kanji verb stems commonly
+//      written with no okurigana (ichidan / irregular), e.g. 見ながら.
+//
+// LIMITATION (documented honestly): plain い is intentionally excluded from the
+// verb-stem kana set, because i-adjectives also end in い (小さい, 大きい) and a
+// single preceding character cannot distinguish an i-adjective concessive from a
+// rarer godan -う verb stem ながら (使いながら, 言いながら). Excluding い prevents
+// the listed adjective false positives at the cost of not recognizing those
+// bare -い verb stems directly before ながら. The kanji allowlist is curated, not
+// exhaustive, so uncommon single-kanji verb stems may not be recognized. This is
+// a pragmatic heuristic, not a universal Japanese parser.
 const LEXICAL_NAGARA_EXPRESSIONS = Object.freeze([
   "残念ながら",
   "我ながら",
@@ -85,14 +102,25 @@ const LEXICAL_NAGARA_EXPRESSIONS = Object.freeze([
   "及ばずながら"
 ]);
 
-const VERB_STEM_BEFORE_NAGARA = /[いきぎしじちぢにひびぴみりえけげせぜてでねへべぺめれ\u4E00-\u9FFF\u3005]ながら/;
+// Verb continuative (masu-stem) endings written in kana, EXCLUDING plain い (see
+// LIMITATION above). Covers godan i-row stems (き, ぎ, し, ...) and ichidan
+// e-row / i-row stems (べ, め, て, け, ...).
+const VERB_STEM_KANA = "きぎしじちぢにひびぴみりえけげせぜてでねへべぺめれ";
+const VERB_STEM_KANA_BEFORE_NAGARA = new RegExp(`[${VERB_STEM_KANA}]ながら`);
+
+// Small explicit allowlist of single-kanji verb stems commonly written with no
+// okurigana directly before ながら (ichidan / irregular verbs).
+const DIRECT_KANJI_VERB_STEMS = Object.freeze(["見", "寝", "着", "来", "居", "出"]);
 
 function matchNagara(sentence) {
   let stripped = sentence;
   for (const expression of LEXICAL_NAGARA_EXPRESSIONS) {
     stripped = stripped.split(expression).join("");
   }
-  return VERB_STEM_BEFORE_NAGARA.test(stripped);
+  if (VERB_STEM_KANA_BEFORE_NAGARA.test(stripped)) {
+    return true;
+  }
+  return DIRECT_KANJI_VERB_STEMS.some((stem) => stripped.includes(`${stem}ながら`));
 }
 
 // ～たことがある --------------------------------------------------------------
@@ -158,22 +186,46 @@ const TO_II_VARIANTS = Object.freeze([
   "といいが",
   "といいけど"
 ]);
-const TO_II_FAMILY_PATTERN =
-  /といい(?:ですね|ですが|ですけど|んですが|んだけど|んだが|なあ|ね|な|が|けど|。|です。|$)/;
+// Variants ordered longest-first so extraction is greedy and never returns a
+// shorter variant that is a prefix of a longer one (e.g. といいな vs といいなあ).
+const TO_II_VARIANTS_BY_LENGTH = TO_II_VARIANTS.slice().sort((a, b) => b.length - a.length);
 
 function findRequestedToIiVariant(displayTarget) {
   const compact = compactJapanese(displayTarget);
-  // Longest variants first so "といいですね" is preferred over "といいね".
-  const byLength = TO_II_VARIANTS.slice().sort((a, b) => b.length - a.length);
-  return byLength.find((variant) => compact.includes(variant)) || null;
+  return TO_II_VARIANTS_BY_LENGTH.find((variant) => compact.includes(variant)) || null;
+}
+
+// Extract the COMPLETE といい variant actually used in the sentence. Returns the
+// longest recognized variant anchored at といい, or the bare "といい" when the
+// ending is unrecognized, or null when the sentence contains no といい at all.
+// This prevents a shorter requested variant from matching a longer one via a
+// naive substring check (the previous bug).
+function extractToIiVariant(sentence) {
+  const anchor = sentence.indexOf("といい");
+  if (anchor < 0) {
+    return null;
+  }
+  const tail = sentence.slice(anchor);
+  for (const variant of TO_II_VARIANTS_BY_LENGTH) {
+    if (tail.startsWith(variant)) {
+      return variant;
+    }
+  }
+  return "といい";
 }
 
 function matchToII(sentence, displayTarget) {
+  const actualVariant = extractToIiVariant(sentence);
+  if (!actualVariant) {
+    return false;
+  }
   const requestedVariant = findRequestedToIiVariant(displayTarget);
   if (requestedVariant) {
-    return sentence.includes(requestedVariant);
+    // Specific variant requested: the complete variant used must match exactly.
+    return actualVariant === requestedVariant;
   }
-  return TO_II_FAMILY_PATTERN.test(sentence);
+  // Bare ～といい target: any recognized といい variant is accepted (broad family).
+  return true;
 }
 
 // Does a sentence use the given grammar family? `options.displayTarget` is used
