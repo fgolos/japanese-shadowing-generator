@@ -326,6 +326,46 @@ test("an invalid request fails before any provider call", async () => {
   assert.equal(provider.callCount, 0);
 });
 
+test("a thrown normalizer is sanitized and the provider is never called", async () => {
+  const SECRET = "secret-thrown-by-normalizer";
+  const provider = succeedWith(buildValidPlan());
+  const planner = createAiEpisodePlanner(
+    {},
+    {
+      provider,
+      normalizeRequest: () => {
+        throw new Error(SECRET);
+      }
+    }
+  );
+  const result = await planner.planEpisode(buildRequest());
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [AI_EPISODE_PLANNER_ERROR_CODES.REQUEST_INVALID]);
+  assert.equal(provider.callCount, 0);
+  assert.ok(!JSON.stringify(result).includes(SECRET));
+});
+
+test("a thrown validator is sanitized to PLAN_INVALID only", async () => {
+  const SECRET = "secret-thrown-by-validator";
+  const provider = succeedWith(buildValidPlan());
+  const planner = createAiEpisodePlanner(
+    {},
+    {
+      provider,
+      validatePlan: () => {
+        throw new Error(SECRET);
+      }
+    }
+  );
+  const result = await planner.planEpisode(buildRequest());
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID]);
+  assert.equal(provider.callCount, 1);
+  assert.ok(!JSON.stringify(result).includes(SECRET));
+});
+
 test("the request and provider result are not mutated", async () => {
   const plan = buildValidPlan();
   const provider = succeedWith(plan);

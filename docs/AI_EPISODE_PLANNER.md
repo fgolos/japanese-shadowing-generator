@@ -145,9 +145,12 @@ the same guarantees hold for any transport.
 
 ## Optional smoke test
 
-`tests/generation/azure-episode-planner-smoke.test.js` makes a real, paid Azure
-call and is **skipped** unless `RUN_AZURE_EPISODE_PLANNER_SMOKE=1` and Azure
-configuration is present. It is never part of `npm test`. Run it manually:
+`tests/generation/azure-episode-planner-smoke.test.js` is discovered by
+`npm test` (it matches `tests/generation/*.test.js`), but it stays **skipped**
+unless it is explicitly enabled with `RUN_AZURE_EPISODE_PLANNER_SMOKE=1` and
+Azure configuration is present. Under the default `npm test` environment **no
+paid Azure call happens**. It makes a real, paid Azure call only when manually
+enabled. Run it manually:
 
 ```powershell
 $env:RUN_AZURE_EPISODE_PLANNER_SMOKE = "1"

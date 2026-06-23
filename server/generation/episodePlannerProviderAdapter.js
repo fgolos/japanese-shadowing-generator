@@ -28,7 +28,8 @@ const BASE64_MARKER = "base64,";
 
 function estimateDataUrlDecodedBytes(dataUrl) {
   const text = String(dataUrl || "");
-  const markerIndex = text.indexOf(BASE64_MARKER);
+  // Locate the ";base64," marker case-insensitively without decoding the image.
+  const markerIndex = text.toLowerCase().indexOf(BASE64_MARKER);
   if (markerIndex < 0) {
     return 0;
   }
@@ -264,44 +265,51 @@ function createEpisodePlannerProviderAdapter(env, options) {
   }
 
   async function executeSingleRequest({ url, headers, requestBody, providerMeta, extractContent }) {
+    // Keep the abort timer active across the entire operation: the fetch, the
+    // status check, response-body parsing, and content extraction. A slow
+    // response body that never resolves must still trip the timeout, so the
+    // signal is honored until a result is produced.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    let response;
     try {
-      response = await fetchImpl(url, {
+      const response = await fetchImpl(url, {
         method: "POST",
         headers,
         body: JSON.stringify(requestBody),
         signal: controller.signal
       });
+
+      if (!response || !response.ok) {
+        // Never surface the response body, prompts, or image data on failure.
+        return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.REQUEST_FAILED), { providerMeta });
+      }
+
+      let payload;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        // A body parse that aborts is a timeout; anything else is malformed.
+        if (error && error.name === "AbortError") {
+          return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.TIMEOUT), { providerMeta });
+        }
+        return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.RESPONSE_INVALID), { providerMeta });
+      }
+
+      const content = String(extractContent(payload) || "");
+      if (!content.trim()) {
+        return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.RESPONSE_INVALID), { providerMeta });
+      }
+
+      return { ok: true, rawOutput: content, providerMeta };
     } catch (error) {
-      clearTimeout(timer);
       if (error && error.name === "AbortError") {
         return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.TIMEOUT), { providerMeta });
       }
       return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.REQUEST_FAILED), { providerMeta });
+    } finally {
+      clearTimeout(timer);
     }
-    clearTimeout(timer);
-
-    if (!response || !response.ok) {
-      // Never surface the response body, prompts, or image data on failure.
-      return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.REQUEST_FAILED), { providerMeta });
-    }
-
-    let payload;
-    try {
-      payload = await response.json();
-    } catch (_error) {
-      return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.RESPONSE_INVALID), { providerMeta });
-    }
-
-    const content = String(extractContent(payload) || "");
-    if (!content.trim()) {
-      return Object.assign(failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.RESPONSE_INVALID), { providerMeta });
-    }
-
-    return { ok: true, rawOutput: content, providerMeta };
   }
 
   return { generateEpisodePlan };

@@ -8,8 +8,10 @@ const {
   isEnabledPracticeFormat
 } = require("../../server/generation/episodePracticeFormatRegistry");
 
-// This smoke test makes a REAL, paid Azure OpenAI call. It is opt-in only and is
-// never part of `npm test`. Enable it manually with:
+// This smoke test is discovered by `npm test` (it matches tests/generation/*.test.js),
+// but it stays SKIPPED unless it is explicitly enabled AND Azure configuration is
+// present. Under the default `npm test` environment no paid Azure call happens.
+// It only makes a REAL, paid Azure OpenAI call when manually enabled with:
 //
 //   $env:RUN_AZURE_EPISODE_PLANNER_SMOKE = "1"
 //   $env:MODEL_PROVIDER = "azure_openai"

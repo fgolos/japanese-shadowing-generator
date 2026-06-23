@@ -308,6 +308,45 @@ test("timeout abort maps to planner timeout error", async () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLANNER_PROVIDER_ERROR_CODES.TIMEOUT]);
 });
 
+test("a response body that aborts during parsing maps to timeout", async () => {
+  // fetch resolves immediately with an ok response, but response.json() never
+  // settles until the request's AbortSignal fires. The timer must still trip the
+  // timeout because it stays active across body parsing.
+  const SECRET = "secret-abort-detail-must-not-leak";
+  const fetchImpl = recordingFetch((_callIndex, { init }) => ({
+    ok: true,
+    status: 200,
+    json() {
+      return new Promise((_resolve, reject) => {
+        const signal = init.signal;
+        const onAbort = () => {
+          const error = new Error(SECRET);
+          error.name = "AbortError";
+          reject(error);
+        };
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    },
+    async text() {
+      return "";
+    }
+  }));
+  const adapter = createEpisodePlannerProviderAdapter(
+    azureChatEnv({ EPISODE_PLANNER_TIMEOUT_MS: "20" }),
+    { fetchImpl }
+  );
+  const result = await adapter.generateEpisodePlan({ systemPrompt: "S", userPrompt: "U", images: [] });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLANNER_PROVIDER_ERROR_CODES.TIMEOUT]);
+  assert.equal(fetchImpl.calls.length, 1);
+  assert.ok(!JSON.stringify(result).includes(SECRET));
+});
+
 test("non-2xx response never exposes secrets or body", async () => {
   const fetchImpl = recordingFetch(() =>
     jsonResponse({ error: "internal", leaked: SECRET_API_KEY }, { ok: false, status: 500 })
@@ -379,4 +418,34 @@ test("estimateDataUrlDecodedBytes approximates decoded size without full decode"
   // padding reduces estimate
   assert.equal(estimateDataUrlDecodedBytes("data:image/png;base64,AAA="), 2);
   assert.equal(estimateDataUrlDecodedBytes("data:image/png;base64,AA=="), 1);
+});
+
+test("estimateDataUrlDecodedBytes finds the base64 marker case-insensitively", () => {
+  // lowercase marker
+  assert.equal(estimateDataUrlDecodedBytes("data:image/png;base64,AAAA"), 3);
+  // uppercase marker
+  assert.equal(estimateDataUrlDecodedBytes("data:image/png;BASE64,AAAA"), 3);
+  // mixed-case marker
+  assert.equal(estimateDataUrlDecodedBytes("data:image/png;Base64,AAAA"), 3);
+});
+
+test("uppercase-marker images exceeding the aggregate byte limit are rejected before fetch", async () => {
+  const fetchImpl = recordingFetch(() => jsonResponse(chatPayload(RAW_PLAN_JSON)));
+  const adapter = createEpisodePlannerProviderAdapter(
+    azureChatEnv({ EPISODE_PLANNER_MAX_TOTAL_IMAGE_BYTES: "150" }),
+    { fetchImpl }
+  );
+  // 100-byte image but with an uppercase BASE64 marker. Estimation must still
+  // count its bytes so the aggregate limit cannot be bypassed via marker casing.
+  const upper = makeImage(100);
+  upper.dataUrl = upper.dataUrl.replace("base64,", "BASE64,");
+  const result = await adapter.generateEpisodePlan({
+    systemPrompt: "S",
+    userPrompt: "U",
+    images: [upper, makeImage(100)]
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLANNER_PROVIDER_ERROR_CODES.INPUT_TOO_LARGE]);
+  assert.equal(fetchImpl.calls.length, 0);
 });

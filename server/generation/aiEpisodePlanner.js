@@ -45,7 +45,14 @@ function createAiEpisodePlanner(env, options) {
 
   async function planEpisode(request) {
     // (1) Normalize and validate the request. Use only the normalized output.
-    const normalization = normalizeRequest(request);
+    // A thrown normalizer must never expose its exception (it may echo raw
+    // input) and must stop before the provider is ever called.
+    let normalization;
+    try {
+      normalization = normalizeRequest(request);
+    } catch (_error) {
+      return failure([AI_EPISODE_PLANNER_ERROR_CODES.REQUEST_INVALID]);
+    }
     if (!normalization || normalization.ok !== true) {
       return failure([
         AI_EPISODE_PLANNER_ERROR_CODES.REQUEST_INVALID,
@@ -98,8 +105,14 @@ function createAiEpisodePlanner(env, options) {
       return failure([AI_EPISODE_PLANNER_ERROR_CODES.RESPONSE_INVALID_JSON]);
     }
 
-    // (7) Validate against the strict local contract. No coercion.
-    const validation = validatePlan(parsedPlan);
+    // (7) Validate against the strict local contract. No coercion. A thrown
+    // validator must never leak its exception message or stack.
+    let validation;
+    try {
+      validation = validatePlan(parsedPlan);
+    } catch (_error) {
+      return failure([AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID]);
+    }
     if (!validation || validation.ok !== true) {
       return failure([
         AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID,
