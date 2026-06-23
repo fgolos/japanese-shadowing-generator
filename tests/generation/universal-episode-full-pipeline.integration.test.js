@@ -1,0 +1,380 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const path = require("node:path");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+
+const { createAppServer } = require("../../server/index");
+const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
+const { createArtifactStore } = require("../../server/generation/artifactStore");
+const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createConfiguredPlannedEpisodeRuntime } = require("../../server/generation/plannedEpisodeRuntime");
+const { createMockEpisodePlanner } = require("../../server/generation/mockEpisodePlanner");
+const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
+const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/generation/plannedEpisodeGenerationOrchestrator");
+const { PRACTICE_FORMAT_IDS, AUTO_PRACTICE_FORMAT } = require("../../server/generation/episodePracticeFormatRegistry");
+const { FORMAT_TO_CANONICAL_EPISODE_TYPE } = require("../../server/generation/plannedGenerationInputContract");
+const {
+  EPISODE_PLAN_SCHEMA_VERSION,
+  GROUNDING_MODES
+} = require("../../server/generation/episodePlanContract");
+
+// ---------------------------------------------------------------------------
+// Shared offline fixtures
+// ---------------------------------------------------------------------------
+
+const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
+  defaults: { locale: "ja-JP", outputFormat: "riff-24khz-16bit-mono-pcm", synthesisSettingsVersion: 1 },
+  roleVoiceMap: {
+    narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
+    speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
+  }
+};
+
+const PNG_1X1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const VALID_IMAGE = { mimeType: "image/png", dataUrl: PNG_1X1 };
+
+// A deterministic Pass-1 adapter for the real progressive_sentence_drill branch.
+const PROGRESSIVE_WISH_PREDICATES = [
+  "電車が時間どおりに来る",
+  "会議が予定どおりに終わる",
+  "天気が晴れる",
+  "資料が今日中に完成する",
+  "予約が取れる",
+  "荷物が明日届く",
+  "試験の結果がいい",
+  "店がまだ開いている",
+  "バスがすぐ来る",
+  "静かな席に座れる",
+  "発表がうまくいく",
+  "渋滞が少ない",
+  "友だちが参加できる",
+  "体調が早く良くなる",
+  "予算内で買える",
+  "操作が簡単に終わる",
+  "連絡が早く来る"
+];
+
+function buildProgressivePass1Adapter() {
+  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
+    englishMeaning: `I hope item ${index + 1} goes well.`,
+    japaneseSentence: `${predicate}といいですね。`,
+    estimatedJapaneseSpeechDurationMs: 2500 + index
+  }));
+  return {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    })
+  };
+}
+
+// Real audio generator running in mock speech mode (no network, no paid call).
+const audioGenerator = async (scaffoldingResult, audioOptions) => {
+  const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
+  return generatePodcastDrillAudioPackage(scaffoldingResult, audioOptions);
+};
+
+function emptyMaterial() {
+  return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };
+}
+
+function buildBrief(format) {
+  switch (format) {
+    case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
+      return {
+        kind: format,
+        learningTarget: "te-form",
+        transformationDimension: "tense",
+        sourceMaterialSummary: "supplied sentences",
+        generationConstraints: ["keep it natural"]
+      };
+    case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
+      return {
+        kind: format,
+        scenario: "ordering coffee",
+        communicativeObjective: "make a request",
+        targetLanguageOrMaterial: "polite requests",
+        generationConstraints: ["two speakers"]
+      };
+    case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
+      return {
+        kind: format,
+        vocabularySelectionObjective: "review supplied terms",
+        suppliedTerms: ["term-a"],
+        topicOrSourceScope: "fruit",
+        generationConstraints: ["use each term"]
+      };
+    case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
+    default:
+      return {
+        kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+        targetStructureOrGoal: "build sentences",
+        progressionObjective: "increase length",
+        sourceMaterialSummary: "supplied grammar point",
+        generationConstraints: ["one structure"]
+      };
+  }
+}
+
+function buildPlan(requestedPracticeFormat, selectedPracticeFormat) {
+  return {
+    schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
+    requestedPracticeFormat,
+    selectedPracticeFormat,
+    selectionReason: "Selected because it fits the interpreted goal.",
+    confidence: 0.8,
+    interpretedGoal: "Practise the interpreted goal.",
+    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    observedMaterial: emptyMaterial(),
+    generatedSupportingMaterial: emptyMaterial(),
+    generationBrief: buildBrief(selectedPracticeFormat)
+  };
+}
+
+// An injected "AI" planner that returns a fixture plan honoring the requested
+// format, or selecting dialogue_practice for an auto request. This stands in for
+// the real AI planner without any network call.
+function injectedPlanner(autoSelectedFormat) {
+  const calls = { count: 0 };
+  return {
+    calls,
+    planEpisode(normalizedRequest) {
+      calls.count += 1;
+      const requested = normalizedRequest.practiceFormat;
+      const selected = requested === AUTO_PRACTICE_FORMAT ? autoSelectedFormat : requested;
+      const { validateEpisodePlan } = require("../../server/generation/episodePlanContract");
+      const validation = validateEpisodePlan(buildPlan(requested, selected));
+      if (!validation.ok) {
+        return { ok: false, errorCodes: validation.errorCodes, userMessage: "bad fixture" };
+      }
+      return { ok: true, plan: validation.plan };
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+function httpRequest(port, method, route, body) {
+  return new Promise((resolve, reject) => {
+    const req = require("node:http").request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: route,
+        method,
+        headers: typeof body === "string" ? { "Content-Type": "application/json" } : {}
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ statusCode: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      }
+    );
+    req.on("error", reject);
+    if (typeof body !== "undefined") req.write(body);
+    req.end();
+  });
+}
+
+async function withTempDirs(fn) {
+  const base = await fsp.mkdtemp(path.join(os.tmpdir(), "phase4-e2e-"));
+  const artifactRoot = path.join(base, "artifacts");
+  const libraryRoot = path.join(base, "library");
+  await fsp.mkdir(artifactRoot, { recursive: true });
+  await fsp.mkdir(libraryRoot, { recursive: true });
+  try {
+    await fn({ artifactRoot, libraryRoot });
+  } finally {
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+}
+
+// Build a server whose universal route uses the ACTUAL finalized generation
+// service (mock generation, mock speech), real artifact store, real library
+// store, and the real orchestrator/adapter/executor over the supplied planner.
+function buildServerOptions({ artifactRoot, libraryRoot, planner, env }) {
+  const artifactStore = createArtifactStore({ artifactRoot });
+  const libraryStore = createLibraryStore({ libraryRoot });
+
+  const generationService = createGenerateLessonService(env, {
+    adapter: buildProgressivePass1Adapter(),
+    episodeMode: "podcast_drill_real",
+    episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
+    artifactStore,
+    podcastDrillAudioGenerator: audioGenerator
+  });
+
+  const executor = createPlannedGenerationExecutor({ generationService });
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({ planner, executor });
+  const runtime = createConfiguredPlannedEpisodeRuntime({
+    env: { EPISODE_PLANNER_MODE: "ai" },
+    generationService,
+    planner,
+    executor,
+    orchestrator
+  });
+
+  // Provide the real service for both legacy and universal slots, plus the same
+  // artifact and library store the universal route persists into.
+  return {
+    serviceEpisodePreviewReal: generationService,
+    artifactStore,
+    libraryStore,
+    plannedEpisodeRuntime: runtime
+  };
+}
+
+function buildUniversalRequest(format) {
+  if (format === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL) {
+    return { input: { images: [VALID_IMAGE] }, practiceFormat: format, targetDurationSec: 420 };
+  }
+  return { input: { text: "Practice the target structure." }, practiceFormat: format, targetDurationSec: 420 };
+}
+
+// ---------------------------------------------------------------------------
+// Tests: each explicit format through the new runtime/API path.
+// ---------------------------------------------------------------------------
+
+const EXPLICIT_FORMATS = [
+  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
+  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
+];
+
+// dialogue_practice, vocabulary_drill, and transformation_drill are
+// self-consistent in pure offline mock generation mode. progressive_sentence_drill
+// runs through its real provider branch driven by the deterministic injected
+// Pass-1 adapter (still offline, no network), matching the existing finalized
+// progressive integration coverage.
+function generationEnvForFormat(format) {
+  if (format === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL) {
+    return { GENERATION_MODE: "real", SPEECH_MODE: "mock" };
+  }
+  return { GENERATION_MODE: "mock", SPEECH_MODE: "mock" };
+}
+
+for (const format of EXPLICIT_FORMATS) {
+  test(`universal pipeline produces a real ${format} episode end to end`, async () => {
+    await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
+      const planner = injectedPlanner(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+      const options = buildServerOptions({
+        artifactRoot,
+        libraryRoot,
+        planner,
+        env: generationEnvForFormat(format)
+      });
+      const server = createAppServer(options);
+      await new Promise((resolve) => server.listen(0, resolve));
+      const port = server.address().port;
+      try {
+        const res = await httpRequest(
+          port,
+          "POST",
+          "/api/generate-episode",
+          JSON.stringify(buildUniversalRequest(format))
+        );
+        assert.equal(res.statusCode, 200, res.body);
+        const payload = JSON.parse(res.body);
+
+        // Generated episode is valid and matches the selected format.
+        assert.equal(payload.status, "ok");
+        assert.equal(payload.generationResult.kind, "episode_v1_podcast_drill_real");
+        assert.equal(
+          payload.generationResult.episode.episode_type,
+          FORMAT_TO_CANONICAL_EPISODE_TYPE[format]
+        );
+        assert.equal(payload.validationMeta.selectedPracticeFormat, format);
+        assert.equal(payload.validationMeta.plannerMode, "ai");
+
+        // Audio package exists in mock speech mode; artifacts exist on disk.
+        assert.ok(payload.audio, "audio must be present in mock speech mode");
+        const requestId = payload.requestId;
+        assert.ok(requestId, "requestId is required");
+        assert.ok(fs.existsSync(path.join(artifactRoot, requestId, "lesson.mp3")));
+        assert.ok(fs.existsSync(path.join(artifactRoot, requestId, "lesson.txt")));
+
+        // Planner called once; finalized service produced one episode.
+        assert.equal(planner.calls.count, 1);
+
+        // Saved library entry exists and can be loaded as a playable episode.
+        const listRes = await httpRequest(port, "GET", "/api/library/lessons");
+        const listPayload = JSON.parse(listRes.body);
+        assert.equal(listPayload.status, "ok");
+        assert.equal(listPayload.lessons.length, 1);
+        const lessonId = listPayload.lessons[0].lessonId;
+
+        const lessonRes = await httpRequest(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}`);
+        assert.equal(lessonRes.statusCode, 200, lessonRes.body);
+        const lessonPayload = JSON.parse(lessonRes.body);
+        assert.equal(lessonPayload.status, "ok");
+        assert.equal(lessonPayload.generationResult.episode.episode_type, FORMAT_TO_CANONICAL_EPISODE_TYPE[format]);
+        assert.ok(lessonPayload.audio && lessonPayload.audio.base64, "saved episode must be playable");
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Test: one Auto request whose injected AI plan selects a format.
+// ---------------------------------------------------------------------------
+
+test("an Auto universal request lets the injected planner select the format", async () => {
+  await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
+    const planner = injectedPlanner(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+    const options = buildServerOptions({
+      artifactRoot,
+      libraryRoot,
+      planner,
+      env: { GENERATION_MODE: "mock", SPEECH_MODE: "mock" }
+    });
+    const server = createAppServer(options);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const port = server.address().port;
+    try {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify({ input: { text: "I want to order coffee politely." }, practiceFormat: "auto", targetDurationSec: 420 })
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      const payload = JSON.parse(res.body);
+      // The planner chose dialogue_practice for auto.
+      assert.equal(payload.validationMeta.requestedPracticeFormat, "auto");
+      assert.equal(payload.validationMeta.selectedPracticeFormat, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+      assert.equal(
+        payload.generationResult.episode.episode_type,
+        FORMAT_TO_CANONICAL_EPISODE_TYPE[PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]
+      );
+      assert.equal(planner.calls.count, 1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Test: the universal route never consults the content-source router.
+// ---------------------------------------------------------------------------
+
+test("the universal route does not consult the content-source router", () => {
+  // The route source must not reference the legacy router helpers in the
+  // universal request path. (resolveGenerationInput/isTextbookRequestLike belong
+  // to the legacy /api/generate-lesson route only.)
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "server", "index.js"), "utf8");
+  const universalRouteIndex = source.indexOf('"/api/generate-episode"');
+  assert.ok(universalRouteIndex > 0, "universal route must exist");
+  // Within the universal route block, ensure no router call appears before the
+  // next route or the end of the handler.
+  const afterUniversal = source.slice(universalRouteIndex, universalRouteIndex + 4000);
+  assert.ok(!afterUniversal.includes("resolveGenerationInput("));
+  assert.ok(!afterUniversal.includes("isTextbookRequestLike("));
+});

@@ -151,6 +151,51 @@
     return payload;
   }
 
+  // Universal episode request builder for POST /api/generate-episode.
+  // Produces the canonical universal request: free-form text plus zero or one
+  // browser image, an explicit-or-Auto practice format, and a target duration.
+  // No content-source category and no client-side Auto resolution are involved.
+  function buildUniversalEpisodeRequestPayload(options) {
+    const cfg = options && typeof options === "object" ? options : {};
+    const trimmedText = String(cfg.text || "").trim();
+    const practiceFormat = String(cfg.practiceFormat || PRACTICE_FORMATS.AUTO).trim() || PRACTICE_FORMATS.AUTO;
+
+    const images = [];
+    if (cfg.image && typeof cfg.image === "object") {
+      const mimeType = String(cfg.image.mimeType || "").trim().toLowerCase();
+      const dataUrl = String(cfg.image.dataUrl || "").trim();
+      if (mimeType && dataUrl) {
+        images.push({ mimeType, dataUrl });
+      }
+    }
+
+    const payload = {
+      input: {
+        text: trimmedText,
+        images
+      },
+      practiceFormat
+    };
+
+    if (Number.isFinite(Number(cfg.targetDurationSec))) {
+      payload.targetDurationSec = Number(cfg.targetDurationSec);
+    }
+
+    return payload;
+  }
+
+  // Browser readiness for the universal request: at least non-empty trimmed text
+  // OR exactly one valid image. No source category and no format inference.
+  function isUniversalEpisodeRequestReady(input) {
+    const source = input && typeof input === "object" ? input : {};
+    if (Boolean(source.isGenerating)) {
+      return false;
+    }
+    const hasText = Boolean(String(source.text || "").trim());
+    const hasImage = Boolean(source.hasImage);
+    return hasText || hasImage;
+  }
+
   function resolveDownloadState(audioMeta, scriptMeta) {
     const hasAudioLink = audioMeta && typeof audioMeta.src === "string" && audioMeta.src.trim();
     const hasScriptLink = scriptMeta && typeof scriptMeta.src === "string" && scriptMeta.src.trim();
@@ -806,6 +851,8 @@
     CONTENT_SOURCES,
     PRACTICE_FORMATS,
     buildGenerationRequestPayload,
+    buildUniversalEpisodeRequestPayload,
+    isUniversalEpisodeRequestReady,
     resolveResponseKind,
     resolveDownloadState,
     sanitizeMp3DownloadNameBase,
@@ -882,6 +929,12 @@
   };
 
   const PROGRESS_STAGE_LABELS = {
+    input_validation: "Validating request",
+    planning: "AI planning episode",
+    plan_validation: "Validating plan",
+    adaptation: "Preparing practice",
+    planned_input_validation: "Checking generator input",
+    execution: "Starting generation",
     validate_input: "Input validated",
     generating_script: "Generating script",
     composing_episode: "Composing episode",
@@ -911,28 +964,17 @@
     backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
     backToLibraryFromPlayBtn: document.getElementById("backToLibraryFromPlayBtn"),
     playNewBtn: document.getElementById("playNewBtn"),
-    topicField: document.getElementById("topicField"),
-    topicInput: document.getElementById("topicInput"),
-    topicHelp: document.getElementById("topicHelp"),
-    manualGrammarField: document.getElementById("manualGrammarField"),
-    manualGrammarInput: document.getElementById("manualGrammarInput"),
-    manualGrammarHelp: document.getElementById("manualGrammarHelp"),
-    manualVocabularyField: document.getElementById("manualVocabularyField"),
-    manualVocabularyInput: document.getElementById("manualVocabularyInput"),
-    manualVocabularyHelp: document.getElementById("manualVocabularyHelp"),
-    contentSourceSelect: document.getElementById("contentSourceSelect"),
-    contentSourceHelp: document.getElementById("contentSourceHelp"),
+    universalTextInput: document.getElementById("universalTextInput"),
+    universalTextHelp: document.getElementById("universalTextHelp"),
+    universalImageDropZone: document.getElementById("universalImageDropZone"),
+    universalImageInput: document.getElementById("universalImageInput"),
+    universalImageHelp: document.getElementById("universalImageHelp"),
+    universalImagePreview: document.getElementById("universalImagePreview"),
+    universalImageSelectBtn: document.getElementById("universalImageSelectBtn"),
+    universalImageRemoveBtn: document.getElementById("universalImageRemoveBtn"),
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
     practiceFormatHelp: document.getElementById("practiceFormatHelp"),
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
-    textbookExerciseControls: document.getElementById("textbookExerciseControls"),
-    textbookImageDropZone: document.getElementById("textbookImageDropZone"),
-    textbookImageInput: document.getElementById("textbookImageInput"),
-    textbookRequirementHint: document.getElementById("textbookRequirementHint"),
-    textbookImagePreview: document.getElementById("textbookImagePreview"),
-    textbookImageSelectBtn: document.getElementById("textbookImageSelectBtn"),
-    textbookImageRemoveBtn: document.getElementById("textbookImageRemoveBtn"),
-    textbookOptionalInstruction: document.getElementById("textbookOptionalInstruction"),
     durationSelect: document.getElementById("durationSelect"),
     generateBtn: document.getElementById("generateBtn"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
@@ -1189,8 +1231,8 @@
 
     resetLoadedLessonState();
     state.enteredTopic = nextTopic;
-    if (dom.topicInput) {
-      dom.topicInput.value = nextTopic;
+    if (dom.universalTextInput && nextTopic) {
+      dom.universalTextInput.value = nextTopic;
     }
 
     applyRoute({
@@ -1380,21 +1422,23 @@
         return;
       }
 
-      const isGenerationMock = Boolean(payload.isGenerationMock);
-      const isSpeechMock = Boolean(payload.isSpeechMock);
-      if (!isGenerationMock && !isSpeechMock) {
-        dom.runtimeModeBadge.hidden = true;
-        return;
-      }
+      const plannerLabel = payload.isPlannerMock
+        ? "Mock planner"
+        : "AI planner";
+      const generationLabel = payload.isGenerationMock
+        ? "Mock generation"
+        : "Real generation";
 
-      if (isGenerationMock && isSpeechMock) {
-        dom.runtimeModeBadge.textContent = "Mock generation + mock speech";
-      } else if (isGenerationMock) {
-        dom.runtimeModeBadge.textContent = "Mock generation";
+      let speechLabel;
+      if (payload.isSpeechMock) {
+        speechLabel = "Mock speech";
+      } else if (String(payload.speechProvider || "").trim().toLowerCase() === "azure") {
+        speechLabel = "Azure speech";
       } else {
-        dom.runtimeModeBadge.textContent = "Mock speech";
+        speechLabel = "Real speech";
       }
 
+      dom.runtimeModeBadge.textContent = plannerLabel + " \u00b7 " + generationLabel + " \u00b7 " + speechLabel;
       dom.runtimeModeBadge.hidden = false;
     } catch (_error) {
       dom.runtimeModeBadge.hidden = true;
@@ -1418,128 +1462,77 @@
 
     dom.generateBtn.addEventListener("click", onGenerateClicked);
 
-    if (dom.topicInput) {
-      dom.topicInput.addEventListener("input", function () {
+    if (dom.universalTextInput) {
+      dom.universalTextInput.addEventListener("input", function () {
         updateGenerateButtonState();
-      });
-
-      dom.topicInput.addEventListener("keydown", function (event) {
-        if (event.key !== "Enter") {
-          return;
-        }
-
-        if (event.isComposing || event.keyCode === 229) {
-          return;
-        }
-
-        event.preventDefault();
-        onGenerateClicked();
-      });
-    }
-
-    if (dom.manualGrammarInput) {
-      dom.manualGrammarInput.addEventListener("input", function () {
-        updateGenerateButtonState();
-      });
-
-      dom.manualGrammarInput.addEventListener("keydown", function (event) {
-        if (event.key !== "Enter") {
-          return;
-        }
-
-        if (event.isComposing || event.keyCode === 229) {
-          return;
-        }
-
-        event.preventDefault();
-        onGenerateClicked();
-      });
-    }
-
-    if (dom.manualVocabularyInput) {
-      dom.manualVocabularyInput.addEventListener("input", function () {
-        updateGenerateButtonState();
-      });
-    }
-
-    if (dom.contentSourceSelect) {
-      dom.contentSourceSelect.addEventListener("change", function () {
-        updateGenerationFormState();
       });
     }
 
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.addEventListener("change", function () {
-        updateGenerationFormState();
-      });
-    }
-
-    if (dom.textbookOptionalInstruction) {
-      dom.textbookOptionalInstruction.addEventListener("input", function () {
-        autoResizeTextbookInstructionTextarea();
         updateGenerateButtonState();
       });
     }
 
-    if (dom.textbookImageSelectBtn && dom.textbookImageInput) {
-      dom.textbookImageSelectBtn.addEventListener("click", function () {
-        dom.textbookImageInput.click();
+    if (dom.universalImageSelectBtn && dom.universalImageInput) {
+      dom.universalImageSelectBtn.addEventListener("click", function () {
+        dom.universalImageInput.click();
       });
     }
 
-    if (dom.textbookImageRemoveBtn) {
-      dom.textbookImageRemoveBtn.addEventListener("click", function () {
+    if (dom.universalImageRemoveBtn) {
+      dom.universalImageRemoveBtn.addEventListener("click", function () {
         clearTextbookImageState();
         updateGenerateButtonState();
       });
     }
 
-    if (dom.textbookImageDropZone && dom.textbookImageInput) {
-      dom.textbookImageDropZone.addEventListener("click", function () {
-        dom.textbookImageInput.click();
+    if (dom.universalImageDropZone && dom.universalImageInput) {
+      dom.universalImageDropZone.addEventListener("click", function () {
+        dom.universalImageInput.click();
       });
 
-      dom.textbookImageDropZone.addEventListener("keydown", function (event) {
+      dom.universalImageDropZone.addEventListener("keydown", function (event) {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          dom.textbookImageInput.click();
+          dom.universalImageInput.click();
         }
       });
 
-      dom.textbookImageDropZone.addEventListener("dragenter", function (event) {
+      dom.universalImageDropZone.addEventListener("dragenter", function (event) {
         event.preventDefault();
-        dom.textbookImageDropZone.classList.add("is-drag-over");
+        dom.universalImageDropZone.classList.add("is-drag-over");
       });
 
-      dom.textbookImageDropZone.addEventListener("dragover", function (event) {
+      dom.universalImageDropZone.addEventListener("dragover", function (event) {
         event.preventDefault();
-        dom.textbookImageDropZone.classList.add("is-drag-over");
+        dom.universalImageDropZone.classList.add("is-drag-over");
       });
 
-      dom.textbookImageDropZone.addEventListener("dragleave", function (event) {
-        if (!dom.textbookImageDropZone.contains(event.relatedTarget)) {
-          dom.textbookImageDropZone.classList.remove("is-drag-over");
+      dom.universalImageDropZone.addEventListener("dragleave", function (event) {
+        if (!dom.universalImageDropZone.contains(event.relatedTarget)) {
+          dom.universalImageDropZone.classList.remove("is-drag-over");
         }
       });
 
-      dom.textbookImageDropZone.addEventListener("drop", async function (event) {
+      dom.universalImageDropZone.addEventListener("drop", async function (event) {
         event.preventDefault();
-        dom.textbookImageDropZone.classList.remove("is-drag-over");
+        dom.universalImageDropZone.classList.remove("is-drag-over");
         const file = extractTextbookImageFileFromDataTransfer(event.dataTransfer);
         await ingestTextbookImageFile(file, {
-          missingMessage: "Drop an image file onto the screenshot area.",
+          missingMessage: "Drop an image file onto the image area.",
           invalidReadMessage: "Dropped image could not be read. Try another file."
         });
       });
     }
 
-    if (dom.textbookImageInput) {
-      dom.textbookImageInput.addEventListener("change", async function () {
-        const file = dom.textbookImageInput.files && dom.textbookImageInput.files[0]
-          ? dom.textbookImageInput.files[0]
+    if (dom.universalImageInput) {
+      dom.universalImageInput.addEventListener("change", async function () {
+        const file = dom.universalImageInput.files && dom.universalImageInput.files[0]
+          ? dom.universalImageInput.files[0]
           : null;
         await ingestTextbookImageFile(file, {
-          missingMessage: "Please choose a textbook screenshot.",
+          missingMessage: "Please choose an image.",
           invalidReadMessage: "Image could not be read. Try selecting another file."
         });
       });
@@ -1790,30 +1783,13 @@
       dom.sampleModeNote.textContent =
         "Generate or load an episode to start shadowing.";
     }
-    if (dom.topicHelp) {
-      dom.topicHelp.textContent =
-        "Enter a topic to generate a podcast drill transcript.";
-    }
-
-    if (dom.contentSourceSelect) {
-      dom.contentSourceSelect.value = CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
-    }
 
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.value = PRACTICE_FORMATS.AUTO;
     }
 
-    if (dom.textbookOptionalInstruction) {
-      dom.textbookOptionalInstruction.value = "";
-    }
-    if (dom.manualGrammarInput) {
-      dom.manualGrammarInput.value = "";
-    }
-    if (dom.manualVocabularyInput) {
-      dom.manualVocabularyInput.value = "";
-    }
-    if (dom.topicInput) {
-      dom.topicInput.value = "";
+    if (dom.universalTextInput) {
+      dom.universalTextInput.value = "";
     }
     clearTextbookImageState();
 
@@ -3026,6 +3002,27 @@
     appendReviewRow("Episode type", review.episodeType);
     appendReviewRow("Canonical format", review.format);
     appendReviewRow("Canonical episode type", review.episode_type);
+
+    const orchestrationReviewMeta = normalizedResponse && normalizedResponse.validationMeta
+      && typeof normalizedResponse.validationMeta === "object"
+      ? normalizedResponse.validationMeta
+      : {};
+    if (orchestrationReviewMeta.plannerMode) {
+      appendReviewRow("Planner mode", orchestrationReviewMeta.plannerMode);
+    }
+    if (orchestrationReviewMeta.requestedPracticeFormat) {
+      appendReviewRow("Requested practice format", orchestrationReviewMeta.requestedPracticeFormat);
+    }
+    if (orchestrationReviewMeta.selectedPracticeFormat) {
+      appendReviewRow("Selected practice format", orchestrationReviewMeta.selectedPracticeFormat);
+    }
+    if (orchestrationReviewMeta.groundingMode) {
+      appendReviewRow("Grounding mode", orchestrationReviewMeta.groundingMode);
+    }
+    if (Number.isFinite(Number(orchestrationReviewMeta.plannerConfidence))) {
+      appendReviewRow("Planner confidence", Number(orchestrationReviewMeta.plannerConfidence));
+    }
+
     appendReviewRow("Generation mode", review.generationMode);
     appendReviewRow("Speech provider", review.speechProvider);
     appendReviewRow("Requested topic", review.requestedTopic);
@@ -3119,15 +3116,11 @@
 
   function setGenerationControlsEnabled(enabled) {
     const controls = [
-      dom.contentSourceSelect,
       dom.practiceFormatSelect,
       dom.durationSelect,
-      dom.topicInput,
-      dom.manualGrammarInput,
-      dom.manualVocabularyInput,
-      dom.textbookOptionalInstruction,
-      dom.textbookImageSelectBtn,
-      dom.textbookImageRemoveBtn
+      dom.universalTextInput,
+      dom.universalImageSelectBtn,
+      dom.universalImageRemoveBtn
     ];
 
     for (const control of controls) {
@@ -3628,32 +3621,32 @@
   }
 
   function canIngestTextbookImage() {
-    return isTextbookFormatSelected() && viewManager.currentView === "generate";
+    return viewManager.currentView === "generate";
   }
 
   function clearTextbookImageState() {
     state.textbookImage = null;
     state.textbookImageError = "";
-    if (dom.textbookImageInput) {
-      dom.textbookImageInput.value = "";
+    if (dom.universalImageInput) {
+      dom.universalImageInput.value = "";
     }
     renderTextbookImageState();
   }
 
   function renderTextbookImageState() {
     const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
-    if (dom.textbookImageDropZone) {
-      dom.textbookImageDropZone.classList.remove("is-drag-over");
+    if (dom.universalImageDropZone) {
+      dom.universalImageDropZone.classList.remove("is-drag-over");
     }
-    if (dom.textbookImagePreview) {
-      dom.textbookImagePreview.hidden = !hasImage;
-      dom.textbookImagePreview.src = hasImage ? state.textbookImage.dataUrl : "";
+    if (dom.universalImagePreview) {
+      dom.universalImagePreview.hidden = !hasImage;
+      dom.universalImagePreview.src = hasImage ? state.textbookImage.dataUrl : "";
     }
-    if (dom.textbookImageRemoveBtn) {
-      dom.textbookImageRemoveBtn.disabled = !hasImage;
+    if (dom.universalImageRemoveBtn) {
+      dom.universalImageRemoveBtn.disabled = !hasImage;
     }
-    if (dom.textbookImageSelectBtn) {
-      dom.textbookImageSelectBtn.disabled = false;
+    if (dom.universalImageSelectBtn) {
+      dom.universalImageSelectBtn.disabled = false;
     }
   }
 
@@ -3662,158 +3655,24 @@
       return;
     }
 
-    const contentSource = getSelectedContentSourceFromDom();
-    const practiceFormat = getSelectedPracticeFormatFromDom();
-    const hasTextbookImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
-    const textbookOptionalInstruction = String(dom.textbookOptionalInstruction && dom.textbookOptionalInstruction.value || "");
-    const ready = isGenerateRequestReady({
-      contentSource,
-      practiceFormat,
-      topic: String(dom.topicInput && dom.topicInput.value || ""),
-      grammarTarget: String(dom.manualGrammarInput && dom.manualGrammarInput.value || ""),
-      vocabularyTerms: String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || ""),
-      hasTextbookImage,
-      textbookOptionalInstruction,
+    const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
+    const ready = isUniversalEpisodeRequestReady({
+      text,
+      hasImage,
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
-
-    updateTextbookRequirementHint(hasTextbookImage, textbookOptionalInstruction);
-    updatePracticeFormatHelpState(contentSource, practiceFormat);
-  }
-
-  function updateTextbookRequirementHint(hasImageInput, optionalInstructionInput) {
-    if (!dom.textbookRequirementHint) {
-      return;
-    }
-
-    if (!isTextbookFormatSelected()) {
-      dom.textbookRequirementHint.hidden = true;
-      return;
-    }
-
-    const hasImage = Boolean(hasImageInput);
-    const hasInstruction = Boolean(String(optionalInstructionInput || "").trim());
-
-    dom.textbookRequirementHint.hidden = false;
-    if (hasImage) {
-      dom.textbookRequirementHint.textContent = hasInstruction
-        ? "Ready: screenshot and instruction provided."
-        : "Ready: screenshot provided. Instruction is optional.";
-      return;
-    }
-
-    dom.textbookRequirementHint.textContent = "Required: add a screenshot.";
-  }
-
-  function resetTextbookInstructionTextareaSize() {
-    if (!dom.textbookOptionalInstruction) {
-      return;
-    }
-    dom.textbookOptionalInstruction.style.height = "";
-    delete dom.textbookOptionalInstruction.dataset.baseHeightPx;
-  }
-
-  function autoResizeTextbookInstructionTextarea(options) {
-    if (!dom.textbookOptionalInstruction) {
-      return;
-    }
-    if (!isTextbookFormatSelected()) {
-      resetTextbookInstructionTextareaSize();
-      return;
-    }
-
-    const textarea = dom.textbookOptionalInstruction;
-    const cfg = options && typeof options === "object" ? options : {};
-    const shouldCaptureBase = Boolean(cfg.captureBase);
-
-    if (shouldCaptureBase) {
-      const liveHeight = Math.round(textarea.clientHeight || 0);
-      if (liveHeight > 0) {
-        textarea.dataset.baseHeightPx = String(liveHeight);
-      }
-    }
-
-    const storedBase = Number(textarea.dataset.baseHeightPx || 0);
-    const baseHeight = storedBase > 0 ? storedBase : 110;
-
-    textarea.style.height = "auto";
-    const nextHeight = Math.max(baseHeight, Math.round(textarea.scrollHeight || 0));
-    textarea.style.height = nextHeight + "px";
   }
 
   function updateGenerationFormState() {
-    const contentSource = getSelectedContentSourceFromDom();
-    configurePracticeFormatOptionsForSource(contentSource);
-    const practiceFormat = getSelectedPracticeFormatFromDom();
-    const textbookMode = contentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT;
-    const manualMode = contentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT;
-    const freeTopicMode = contentSource === CONTENT_SOURCES.FREE_TOPIC;
-    const manualVocabularyMode = contentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
-
-    if (dom.textbookExerciseControls) {
-      dom.textbookExerciseControls.hidden = !textbookMode;
-    }
-
-    if (dom.manualGrammarField) {
-      dom.manualGrammarField.hidden = !manualMode;
-    }
-
-    if (dom.manualVocabularyField) {
-      dom.manualVocabularyField.hidden = !manualVocabularyMode;
-    }
-
-    if (dom.topicField) {
-      dom.topicField.hidden = !freeTopicMode;
-    }
-
-    if (dom.topicInput) {
-      dom.topicInput.required = freeTopicMode;
-    }
-
-    if (dom.manualGrammarInput) {
-      dom.manualGrammarInput.required = manualMode;
-    }
-
-    if (dom.manualVocabularyInput) {
-      dom.manualVocabularyInput.required = manualVocabularyMode;
-    }
-
-    if (dom.topicHelp) {
-      dom.topicHelp.textContent = "Required: enter a topic for free-topic practice.";
-    }
-
-    if (dom.manualGrammarHelp) {
-      dom.manualGrammarHelp.textContent = "Required: enter the grammar point you want to practise.";
-    }
-
-    if (dom.manualVocabularyHelp) {
-      dom.manualVocabularyHelp.textContent = "Required: enter 2-20 terms, one per line.";
-    }
-
-    if (dom.textbookRequirementHint) {
-      dom.textbookRequirementHint.hidden = !textbookMode;
-    }
-
-    if (!textbookMode) {
-      state.textbookImageError = "";
-      resetTextbookInstructionTextareaSize();
-    }
-
-    updatePracticeFormatHelpState(contentSource, practiceFormat);
     renderTextbookImageState();
     updateGenerateButtonState();
-
-    if (textbookMode) {
-      globalScope.requestAnimationFrame(function () {
-        autoResizeTextbookInstructionTextarea({ captureBase: true });
-      });
-    }
   }
 
   function validateTextbookImageFile(file) {
     if (!file) {
-      return { valid: false, errorCode: "TEXTBOOK_IMAGE_REQUIRED", message: "Please choose a textbook screenshot." };
+      return { valid: false, errorCode: "TEXTBOOK_IMAGE_REQUIRED", message: "Please choose an image." };
     }
 
     const mimeType = String(file.type || "").trim().toLowerCase();
@@ -4096,7 +3955,7 @@
   }
 
   async function requestGenerationWithProgress(requestPayload) {
-    const response = await fetch("/api/generate-lesson?streamProgress=1", {
+    const response = await fetch("/api/generate-episode?streamProgress=1", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -4167,35 +4026,14 @@
       return;
     }
 
-    const selectedContentSource = getSelectedContentSourceFromDom();
-    if (selectedContentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT
-      && !(state.textbookImage && state.textbookImage.dataUrl)) {
-      showErrors(["Add a textbook screenshot before generating."]);
+    const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
+    const hasImage = Boolean(state.textbookImage && state.textbookImage.dataUrl);
+    if (!text && !hasImage) {
+      showErrors(["Enter some text or add an image before generating."]);
       return;
     }
 
-    if (selectedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT
-      && !String(dom.manualGrammarInput && dom.manualGrammarInput.value || "").trim()) {
-      showErrors(["Please enter a grammar point before generating a lesson."]);
-      return;
-    }
-
-    if (selectedContentSource === CONTENT_SOURCES.FREE_TOPIC && !String(dom.topicInput.value || "").trim()) {
-      showErrors(["Please enter a topic before generating a lesson."]);
-      return;
-    }
-
-    if (selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
-      && !String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || "").trim()) {
-      showErrors(["Please enter vocabulary terms before generating a lesson."]);
-      return;
-    }
-
-    state.enteredTopic = selectedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT
-      ? String(dom.manualGrammarInput && dom.manualGrammarInput.value || "").trim()
-      : (selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
-        ? "vocabulary drill"
-        : String(dom.topicInput && dom.topicInput.value || "").trim());
+    state.enteredTopic = text || "image-based episode";
     state.isGenerating = true;
     updateGenerateButtonState();
     dom.progressPanel.hidden = false;
@@ -4211,32 +4049,23 @@
   async function generateMilestone2Lesson() {
     try {
       resetLoadedLessonState();
-      const selectedContentSource = getSelectedContentSourceFromDom();
-      const selectedPracticeFormat = getSelectedPracticeFormatFromDom();
-      const requestPayload = buildGenerationRequestPayload(
-        {
-          contentSource: selectedContentSource,
-          practiceFormat: selectedPracticeFormat,
-          topic: selectedContentSource === CONTENT_SOURCES.FREE_TOPIC ? state.enteredTopic : "",
-          grammarTarget: selectedContentSource === CONTENT_SOURCES.MANUAL_GRAMMAR_POINT ? state.enteredTopic : "",
-          vocabularyTerms: selectedContentSource === CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
-            ? String(dom.manualVocabularyInput && dom.manualVocabularyInput.value || "").trim()
-            : "",
-          targetDurationSec: getSelectedDurationSecFromDom(),
-          optionalInstruction: dom.textbookOptionalInstruction ? dom.textbookOptionalInstruction.value : "",
-          image: selectedContentSource === CONTENT_SOURCES.TEXTBOOK_SCREENSHOT
-            ? getTextbookImagePayloadFromState()
-            : null
-        }
-      );
+      const requestPayload = buildUniversalEpisodeRequestPayload({
+        text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
+        image: getTextbookImagePayloadFromState(),
+        practiceFormat: getSelectedPracticeFormatFromDom(),
+        targetDurationSec: getSelectedDurationSecFromDom()
+      });
 
       const payload = await requestGenerationWithProgress(requestPayload);
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {
         const errorLines = [
-          (payload && payload.userMessage) || "Could not generate a valid episode. Your topic was preserved. Please retry."
+          (payload && payload.userMessage) || "Could not generate a valid episode. Your input was preserved. Please retry."
         ];
+        if (payload && payload.orchestrationStage) {
+          errorLines.push("Stage: " + String(payload.orchestrationStage));
+        }
         if (payload && payload.errorMessage) {
           errorLines.push("Details: " + payload.errorMessage);
         }
@@ -4334,8 +4163,8 @@
       refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
     } catch (_error) {
       showErrors([
-        "Could not generate a valid episode. Your topic was preserved. Please retry.",
-        "Network or server error occurred while contacting /api/generate-lesson."
+        "Could not generate a valid episode. Your input was preserved. Please retry.",
+        "Network or server error occurred while contacting /api/generate-episode."
       ]);
     } finally {
       stopProgressElapsedTimer();

@@ -305,7 +305,23 @@ must not select a format based on content.
   drop-in replacement for the mock planner with no modification. The mock
   planner remains for tests and local development. No HTTP/UI wiring. See
   `docs/AI_EPISODE_PLANNER.md`.
-- Phase 4: update the generation UI to drop "What are you studying?" and use the
-  universal input plus `auto`.
+- Phase 4 (done): connect the universal pipeline end to end. A configurable
+  planned-episode runtime (`server/generation/plannedEpisodeRuntime.js`) composes
+  the planner (`EPISODE_PLANNER_MODE` = `mock` | `ai`, never inferred from
+  `GENERATION_MODE`), the executor, and the orchestrator, and is wired into the
+  HTTP server. The new `POST /api/generate-episode` endpoint accepts the
+  canonical universal request (`input.text` + `input.images[]`, Auto-or-explicit
+  `practiceFormat`, `targetDurationSec`), supports `?streamProgress=1` NDJSON
+  progress, finalizes results, generates real audio/artifacts, and saves to the
+  library. The browser **Generate Episode** view now uses a single free-form
+  "What would you like to practise?" field plus one optional reference image (the
+  API accepts multiple images; the browser is limited to one). `GET
+  /api/runtime-modes` reports planner, generation, and speech modes
+  independently. Legacy `POST /api/generate-lesson` remains operational and
+  unchanged. The finalized generators, prompt builders, episode output
+  contracts, the planner/orchestrator/executor contracts, audio, artifact store,
+  and library store were not modified. See
+  `docs/PHASE_4_REAL_END_TO_END_TEST.md`.
 - Phase 5: migrate legacy callers through the adapter and retire the
-  source-category router once parity is confirmed.
+  source-category router and the legacy `POST /api/generate-lesson` endpoint once
+  parity is confirmed.

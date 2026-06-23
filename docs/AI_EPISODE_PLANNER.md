@@ -165,3 +165,19 @@ node --test tests/generation/azure-episode-planner-smoke.test.js
 It asserts only that a simple `auto` text request returns `ok: true`, a plan that
 passes `validateEpisodePlan`, a `requestedPracticeFormat` of `auto`, and an
 enabled selected format.
+
+## Selecting the planner at runtime (Phase 4)
+
+As of Phase 4 the planner is selected at runtime by `EPISODE_PLANNER_MODE`:
+
+- `EPISODE_PLANNER_MODE=mock` (default): the deterministic offline planner.
+- `EPISODE_PLANNER_MODE=ai`: this real multimodal AI planner.
+
+The mode is resolved by `server/generation/plannedEpisodeRuntime.js`, which
+composes the planner, executor, and orchestrator and is wired into the universal
+`POST /api/generate-episode` endpoint. The planner reuses the same Azure OpenAI /
+`MODEL_PROVIDER` credentials as finalized generation — there is no separate
+planner API key. The mode is **never** inferred from `GENERATION_MODE`, and
+`GET /api/runtime-modes` reports it independently as `plannerMode`. An invalid
+value is surfaced (it does not silently fall back). See
+`docs/PHASE_4_REAL_END_TO_END_TEST.md`.

@@ -8,14 +8,17 @@ function readIndexHtml() {
   return fs.readFileSync(filePath, "utf8");
 }
 
-test("content source and practice format controls are visible", () => {
+test("universal text, image, and practice format controls are visible", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"contentSourceSelect\""));
+  assert.ok(html.includes("id=\"universalTextInput\""));
+  assert.ok(html.includes("id=\"universalImageInput\""));
   assert.ok(html.includes("id=\"practiceFormatSelect\""));
-  assert.ok(html.includes("What are you studying?"));
-  assert.ok(html.includes("How would you like to practise?"));
+  assert.ok(html.includes("What would you like to practise?"));
+  assert.ok(html.includes("Practice format"));
   assert.ok(html.includes("Generate Episode"));
+  // The legacy content-source selector must be gone from the universal form.
+  assert.equal(html.includes("id=\"contentSourceSelect\""), false);
 });
 
 test("duration selector exposes 3, 5, and 7 minute options with 5 as default", () => {
@@ -45,17 +48,17 @@ test("obsolete generated-lesson option is not exposed in generation format contr
   assert.equal(html.includes("Legacy generated lesson (audio + sync)"), false);
 });
 
-test("textbook screenshot and auto are default selected options", () => {
+test("auto is the default practice format and content-source controls are removed", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"contentSourceSelect\""));
   assert.ok(html.includes("id=\"practiceFormatSelect\""));
-  assert.ok(html.includes("id=\"topicField\""));
-  assert.ok(html.includes("id=\"manualGrammarField\""));
-  assert.ok(html.includes("value=\"textbook_screenshot\" selected"));
-  assert.ok(html.includes("value=\"manual_grammar_point\""));
-  assert.ok(html.includes("value=\"free_topic\""));
-  assert.ok(html.includes("value=\"manual_vocabulary_list\""));
+  assert.equal(html.includes("id=\"contentSourceSelect\""), false);
+  assert.equal(html.includes("id=\"topicField\""), false);
+  assert.equal(html.includes("id=\"manualGrammarField\""), false);
+  assert.equal(html.includes("value=\"textbook_screenshot\" selected"), false);
+  assert.equal(html.includes("value=\"manual_grammar_point\""), false);
+  assert.equal(html.includes("value=\"free_topic\""), false);
+  assert.equal(html.includes("value=\"manual_vocabulary_list\""), false);
   assert.ok(html.includes("value=\"auto\" selected"));
   assert.ok(html.includes("value=\"transformation_drill\""));
   assert.ok(html.includes("value=\"progressive_sentence_drill\""));
@@ -71,44 +74,45 @@ test("textbook screenshot and auto are default selected options", () => {
   assert.ok(html.includes("id=\"progressMilestoneLog\""));
 });
 
-test("textbook controls are present for screenshot upload flow", () => {
+test("a single universal reference image control is present", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"textbookExerciseControls\""));
-  assert.ok(html.includes("id=\"textbookImageDropZone\""));
-  assert.ok(html.includes("id=\"textbookImageInput\""));
-  assert.ok(html.includes("id=\"textbookImagePreview\""));
-  assert.ok(html.includes("id=\"textbookImageSelectBtn\""));
-  assert.ok(html.includes("id=\"textbookImageRemoveBtn\""));
-  assert.ok(html.includes("id=\"textbookOptionalInstruction\""));
-  assert.ok(html.includes("id=\"textbookRequirementHint\""));
-  assert.ok(html.includes("Drop or paste screenshot"));
-  assert.ok(html.includes("Textbook screenshot"));
-  assert.equal(html.includes("Provide screenshot, instruction, or both."), false);
-  assert.ok(html.includes("Instruction for AI"));
-  assert.ok(html.includes("Upload Screenshot"));
-  assert.ok(html.includes("Required: add a screenshot."));
+  assert.ok(html.includes("id=\"universalImageDropZone\""));
+  assert.ok(html.includes("id=\"universalImageInput\""));
+  assert.ok(html.includes("id=\"universalImagePreview\""));
+  assert.ok(html.includes("id=\"universalImageSelectBtn\""));
+  assert.ok(html.includes("id=\"universalImageRemoveBtn\""));
+  assert.ok(html.includes("Reference image"));
+  assert.ok(html.includes("accept=\"image/png,image/jpeg,image/webp\""));
+  // Legacy textbook-specific controls and labels must be gone.
+  assert.equal(html.includes("id=\"textbookExerciseControls\""), false);
+  assert.equal(html.includes("id=\"textbookImageInput\""), false);
+  assert.equal(html.includes("id=\"textbookOptionalInstruction\""), false);
+  assert.equal(html.includes("Textbook screenshot"), false);
+  assert.equal(html.includes("Instruction for AI"), false);
 });
 
-test("manual grammar, manual vocabulary, and free topic controls are present", () => {
+test("legacy manual grammar, vocabulary, and free topic controls are removed", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"manualGrammarInput\""));
-  assert.ok(html.includes("id=\"manualGrammarHelp\""));
-  assert.ok(html.includes("id=\"manualVocabularyInput\""));
-  assert.ok(html.includes("id=\"manualVocabularyHelp\""));
-  assert.ok(html.includes("id=\"topicInput\""));
-  assert.ok(html.includes("id=\"topicHelp\""));
+  assert.equal(html.includes("id=\"manualGrammarInput\""), false);
+  assert.equal(html.includes("id=\"manualVocabularyInput\""), false);
+  assert.equal(html.includes("id=\"topicInput\""), false);
 });
 
-test("coming-later practice formats are listed as disabled", () => {
+test("only Auto and the four supported practice formats are listed", () => {
   const html = readIndexHtml();
 
-  assert.equal(/value="vocabulary_drill" disabled/.test(html), false);
-  assert.match(html, /value="common_phrase_drill" disabled/);
-  assert.match(html, /value="word_mastery_drill" disabled/);
-  assert.match(html, /value="contrast_drill" disabled/);
-  assert.ok(html.includes("Coming later"));
+  assert.match(html, /value="auto" selected/);
+  assert.match(html, /value="transformation_drill"/);
+  assert.match(html, /value="progressive_sentence_drill"/);
+  assert.match(html, /value="dialogue_practice"/);
+  assert.match(html, /value="vocabulary_drill"/);
+  // No disabled "coming later" fictional formats remain.
+  assert.equal(html.includes("value=\"common_phrase_drill\""), false);
+  assert.equal(html.includes("value=\"word_mastery_drill\""), false);
+  assert.equal(html.includes("value=\"contrast_drill\""), false);
+  assert.equal(html.includes("Coming later"), false);
 });
 
 test("playback controls use compact speed button", () => {
@@ -146,7 +150,7 @@ test("progressive sentence drill option is visible", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("value=\"progressive_sentence_drill\""));
-  assert.ok(html.includes(">Progressive sentence drill<"));
+  assert.ok(html.includes(">Progressive Sentence Drill<"));
 });
 
 test("removed settings controls are not exposed", () => {

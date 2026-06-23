@@ -1,0 +1,710 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { createAppServer } = require("../../server/index");
+const {
+  createConfiguredPlannedEpisodeRuntime
+} = require("../../server/generation/plannedEpisodeRuntime");
+const {
+  PRACTICE_FORMAT_IDS
+} = require("../../server/generation/episodePracticeFormatRegistry");
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+function httpRequest(port, method, route, body, headers) {
+  return new Promise((resolve, reject) => {
+    const req = require("node:http").request(
+      { host: "127.0.0.1", port, path: route, method, headers: headers || {} },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          resolve({ statusCode: res.statusCode, body: Buffer.concat(chunks).toString("utf8") });
+        });
+      }
+    );
+    req.on("error", reject);
+    if (typeof body !== "undefined") {
+      req.write(body);
+    }
+    req.end();
+  });
+}
+
+// Read an NDJSON streaming response, returning the parsed milestone events and
+// the final result payload.
+function streamRequest(port, route, body) {
+  return new Promise((resolve, reject) => {
+    const req = require("node:http").request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: route,
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      },
+      (res) => {
+        let buffer = "";
+        const milestones = [];
+        let result = null;
+        res.on("data", (chunk) => {
+          buffer += chunk.toString("utf8");
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            const event = JSON.parse(trimmed);
+            if (event.type === "milestone") milestones.push(event);
+            if (event.type === "result") result = event.payload;
+          }
+        });
+        res.on("end", () => {
+          const trailing = buffer.trim();
+          if (trailing) {
+            const event = JSON.parse(trailing);
+            if (event.type === "milestone") milestones.push(event);
+            if (event.type === "result") result = event.payload;
+          }
+          resolve({ statusCode: res.statusCode, milestones, result });
+        });
+      }
+    );
+    req.on("error", reject);
+    req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+async function withServer(serverOptions, fn) {
+  const server = createAppServer(serverOptions);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  try {
+    await fn(port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+// A finalized service result (the shape the executor wraps and the orchestrator
+// returns as generationResult). It mimics a real podcast_drill episode.
+function serviceResultSuccess(extra) {
+  return Object.assign(
+    {
+      status: "ok",
+      requestId: "universal-req-1",
+      userMessage: "Episode generated.",
+      generationResult: {
+        kind: "episode_v1_podcast_drill_real",
+        formatVersion: "episode_v1",
+        episode: {
+          formatVersion: "episode_v1",
+          format: "podcast_drill",
+          episode_type: "progressive_grammar_drill",
+          title: "Universal Episode",
+          topic: "topic",
+          language: "ja",
+          sections: []
+        }
+      },
+      validationMeta: { settings: { targetDurationSec: 300 }, errorCodes: [] }
+    },
+    extra || {}
+  );
+}
+
+// A real generation service stub that records its inputs and returns success.
+function recordingGenerationService(behavior) {
+  const calls = [];
+  return {
+    calls,
+    async generateLesson(input, runtimeOptions) {
+      calls.push({ input, runtimeOptions });
+      if (typeof behavior === "function") {
+        return behavior(input, runtimeOptions, calls.length);
+      }
+      return serviceResultSuccess();
+    }
+  };
+}
+
+// Build server options wired with the REAL planned runtime (real normalize, real
+// mock planner, real adapter, real executor) over a stubbed generation service.
+function realPipelineOptions(generationService, extra) {
+  const runtime = createConfiguredPlannedEpisodeRuntime({
+    env: { EPISODE_PLANNER_MODE: "mock" },
+    generationService
+  });
+  return Object.assign(
+    {
+      plannedEpisodeRuntime: runtime,
+      libraryStore: recordingLibraryStore(),
+      artifactStore: noopArtifactStore()
+    },
+    extra || {}
+  );
+}
+
+function recordingLibraryStore() {
+  const saved = [];
+  return {
+    saved,
+    async saveLessonPackage(input) {
+      saved.push(input);
+      return { lessonId: `saved-${saved.length}`, savedAt: new Date().toISOString() };
+    },
+    async listLessons() {
+      return [];
+    }
+  };
+}
+
+function noopArtifactStore() {
+  return {
+    getArtifactPaths: () => ({ mp3Path: "/nonexistent.mp3", scriptPath: "/nonexistent.txt" }),
+    async statArtifact() {
+      throw new Error("not found");
+    },
+    async cleanupExpiredArtifacts() {}
+  };
+}
+
+// A fake orchestrator that records calls and returns a canned result (or emits
+// progress before resolving). Used for HTTP mapping and wiring tests.
+function recordingOrchestrator(behavior) {
+  const calls = [];
+  return {
+    calls,
+    async generate(request, runtimeOptions) {
+      calls.push({ request, runtimeOptions });
+      return behavior(request, runtimeOptions, calls.length);
+    }
+  };
+}
+
+function orchestratorSuccessResult(extra) {
+  return {
+    ok: true,
+    generationResult: serviceResultSuccess(extra),
+    orchestrationMeta: {
+      schemaVersion: "planned_episode_orchestration_v1",
+      requestedPracticeFormat: "auto",
+      selectedPracticeFormat: "progressive_sentence_drill",
+      canonicalEpisodeType: "progressive_grammar_drill",
+      groundingMode: "source_plus_generated",
+      plannerConfidence: 0.5,
+      stages: [
+        "input_validation",
+        "planning",
+        "plan_validation",
+        "adaptation",
+        "planned_input_validation",
+        "execution"
+      ]
+    }
+  };
+}
+
+const TEXT_ONLY = { input: { text: "Practice ～といい for expressing hopes." }, practiceFormat: "auto", targetDurationSec: 300 };
+const IMAGE = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
+const IMAGE_B = { mimeType: "image/png", dataUrl: "data:image/png;base64,BBBB" };
+
+// ---------------------------------------------------------------------------
+// Acceptance tests (real pipeline)
+// ---------------------------------------------------------------------------
+
+test("accepts a text-only universal request", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify(TEXT_ONLY),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(service.calls.length, 1);
+  });
+});
+
+test("accepts an image-only universal request", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { images: [IMAGE] }, practiceFormat: "auto", targetDurationSec: 300 }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(service.calls.length, 1);
+  });
+});
+
+test("accepts a text-plus-image universal request", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({
+        input: { text: "ordering coffee politely", images: [IMAGE] },
+        practiceFormat: "auto",
+        targetDurationSec: 300
+      }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(service.calls.length, 1);
+  });
+});
+
+test("accepts multiple images at the API level", async () => {
+  // The universal contract accepts multiple images. (The executor only limits
+  // transformation drills to one image; a progressive auto request is fine.)
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({
+        input: { text: "study these", images: [IMAGE, IMAGE_B] },
+        practiceFormat: "auto",
+        targetDurationSec: 300
+      }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(service.calls.length, 1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rejection tests (real pipeline -> real normalize -> input_validation 400)
+// ---------------------------------------------------------------------------
+
+test("rejects an empty request", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: {}, practiceFormat: "auto", targetDurationSec: 300 }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    const payload = JSON.parse(res.body);
+    assert.equal(payload.status, "error");
+    assert.equal(payload.orchestrationStage, "input_validation");
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("rejects an unknown top-level field", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { text: "hi" }, practiceFormat: "auto", targetDurationSec: 300, episodeType: "podcast_drill" }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("rejects a contentSource field (does not call the legacy router)", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { text: "hi" }, contentSource: "free_topic", practiceFormat: "auto" }),
+      { "Content-Type": "application/json" }
+    );
+    // The legacy router would accept contentSource; the universal contract
+    // rejects it, proving the legacy router is not consulted.
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("rejects a legacy topic field", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { text: "hi" }, topic: "anything", practiceFormat: "auto" }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("rejects a requestedPracticeFormat field", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { text: "hi" }, requestedPracticeFormat: "auto", practiceFormat: "auto" }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("rejects malformed images", async () => {
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { images: [{ mimeType: "image/png" }] }, practiceFormat: "auto" }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+test("enforces the universal body-size limit", async () => {
+  // Build a server whose runtime should never be reached because the body is
+  // rejected before parsing.
+  const service = recordingGenerationService();
+  await withServer(realPipelineOptions(service), async (port) => {
+    const huge = "a".repeat(40 * 1024 * 1024);
+    const res = await httpRequest(
+      port,
+      "POST",
+      "/api/generate-episode",
+      JSON.stringify({ input: { text: huge }, practiceFormat: "auto" }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 413, res.body);
+    assert.equal(service.calls.length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Orchestrator wiring (fake orchestrator)
+// ---------------------------------------------------------------------------
+
+test("invokes the planned orchestrator exactly once", async () => {
+  const orchestrator = recordingOrchestrator(() => orchestratorSuccessResult());
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(orchestrator.calls.length, 1);
+      // The raw universal request is forwarded unchanged to the orchestrator.
+      assert.deepEqual(orchestrator.calls[0].request, TEXT_ONLY);
+      // A runtime options object (with onProgress for streaming) is forwarded.
+      assert.equal(typeof orchestrator.calls[0].runtimeOptions, "object");
+    }
+  );
+});
+
+test("streaming milestones retain their scope", async () => {
+  const orchestrator = recordingOrchestrator((request, runtimeOptions) => {
+    runtimeOptions.onProgress({ scope: "orchestration", stage: "planning" });
+    runtimeOptions.onProgress({ scope: "generation", stage: "generating_script", elapsedMs: 12 });
+    return orchestratorSuccessResult();
+  });
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await streamRequest(port, "/api/generate-episode?streamProgress=1", TEXT_ONLY);
+      assert.equal(res.milestones.length, 2);
+      assert.equal(res.milestones[0].scope, "orchestration");
+      assert.equal(res.milestones[0].stage, "planning");
+      assert.equal(res.milestones[1].scope, "generation");
+      assert.equal(res.milestones[1].stage, "generating_script");
+      assert.equal(res.milestones[1].elapsedMs, 12);
+      assert.equal(res.result.status, "ok");
+    }
+  );
+});
+
+test("success preserves the playable service payload and safe orchestrationMeta", async () => {
+  const orchestrator = recordingOrchestrator(() =>
+    orchestratorSuccessResult({
+      audio: { contentType: "audio/mpeg", byteLength: 10 },
+      script: { text: "script" },
+      sync: { instances: [] }
+    })
+  );
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.status, "ok");
+      assert.equal(payload.formatVersion, "episode_v1");
+      assert.equal(payload.episodeType, "podcast_drill");
+      assert.equal(payload.episodeGenerationMode, "real");
+      assert.ok(payload.generationResult.episode);
+      assert.ok(payload.audio);
+      assert.ok(payload.script);
+      assert.ok(payload.sync);
+      // Safe scalar orchestration metadata at top level.
+      assert.equal(payload.orchestrationMeta.schemaVersion, "planned_episode_orchestration_v1");
+      assert.equal(payload.orchestrationMeta.selectedPracticeFormat, "progressive_sentence_drill");
+      // Safe planning fields folded into validationMeta.
+      assert.equal(payload.validationMeta.plannerMode, "mock");
+      assert.equal(payload.validationMeta.selectedPracticeFormat, "progressive_sentence_drill");
+      assert.equal(payload.validationMeta.canonicalEpisodeType, "progressive_grammar_drill");
+      assert.equal(payload.validationMeta.groundingMode, "source_plus_generated");
+      // Never expose the plan, planned input, normalized request, prompts, or images.
+      assert.ok(!Object.prototype.hasOwnProperty.call(payload, "episodePlan"));
+      assert.ok(!Object.prototype.hasOwnProperty.call(payload, "plannedGenerationInput"));
+      assert.ok(!Object.prototype.hasOwnProperty.call(payload, "normalizedRequest"));
+    }
+  );
+});
+
+test("a successful episode is saved to the library", async () => {
+  const libraryStore = recordingLibraryStore();
+  const orchestrator = recordingOrchestrator(() => orchestratorSuccessResult());
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore, artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(libraryStore.saved.length, 1);
+      const saved = libraryStore.saved[0];
+      assert.equal(saved.formatVersion, "episode_v1");
+      assert.equal(saved.episodeType, "podcast_drill");
+      assert.equal(saved.validationMeta.plannerMode, "mock");
+      assert.equal(saved.validationMeta.selectedPracticeFormat, "progressive_sentence_drill");
+      // The raw universal input and image data are never persisted.
+      assert.ok(!Object.prototype.hasOwnProperty.call(saved, "input"));
+      assert.ok(!Object.prototype.hasOwnProperty.call(saved, "images"));
+      assert.ok(!Object.prototype.hasOwnProperty.call(saved, "episodePlan"));
+    }
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Failure mapping (fake orchestrator)
+// ---------------------------------------------------------------------------
+
+function failureResult(stage, errorCodes) {
+  return {
+    ok: false,
+    stage,
+    errorCodes,
+    userMessage: "Episode generation failed."
+  };
+}
+
+const FAILURE_STAGE_STATUS = [
+  ["input_validation", ["PLANNED_ORCHESTRATION_INPUT_INVALID"], 400],
+  ["planning", ["PLANNED_ORCHESTRATION_PLANNER_FAILED"], 502],
+  ["plan_validation", ["PLANNED_ORCHESTRATION_PLAN_INVALID"], 422],
+  ["adaptation", ["PLANNED_ORCHESTRATION_ADAPTATION_FAILED"], 422],
+  ["planned_input_validation", ["PLANNED_ORCHESTRATION_PLANNED_INPUT_INVALID"], 422],
+  ["execution", ["PLANNED_ORCHESTRATION_EXECUTION_FAILED"], 422]
+];
+
+for (const [stage, codes, expectedStatus] of FAILURE_STAGE_STATUS) {
+  test(`failure stage ${stage} maps to HTTP ${expectedStatus}`, async () => {
+    const orchestrator = recordingOrchestrator(() => failureResult(stage, codes));
+    await withServer(
+      { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+      async (port) => {
+        const res = await httpRequest(
+          port,
+          "POST",
+          "/api/generate-episode",
+          JSON.stringify(TEXT_ONLY),
+          { "Content-Type": "application/json" }
+        );
+        assert.equal(res.statusCode, expectedStatus, res.body);
+        const payload = JSON.parse(res.body);
+        assert.equal(payload.status, "error");
+        assert.equal(payload.orchestrationStage, stage);
+        assert.deepEqual(payload.errorCodes, codes);
+      }
+    );
+  });
+}
+
+test("a planning provider timeout maps to HTTP 504", async () => {
+  const orchestrator = recordingOrchestrator(() =>
+    failureResult("planning", [
+      "PLANNED_ORCHESTRATION_PLANNER_FAILED",
+      "AI_EPISODE_PLANNER_PROVIDER_FAILED",
+      "EPISODE_PLANNER_PROVIDER_TIMEOUT"
+    ])
+  );
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 504, res.body);
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.orchestrationStage, "planning");
+      assert.equal(payload.retryable, true);
+    }
+  );
+});
+
+test("a failure never exposes source text or image data", async () => {
+  const SECRET_TEXT = "TOP-SECRET-LEARNER-TEXT-9q8w7e";
+  const SECRET_IMAGE = "data:image/png;base64,SECRETIMAGEPAYLOADZZZZ";
+  const orchestrator = recordingOrchestrator(() =>
+    failureResult("execution", ["PLANNED_ORCHESTRATION_EXECUTION_FAILED"])
+  );
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify({
+          input: { text: SECRET_TEXT, images: [{ mimeType: "image/png", dataUrl: SECRET_IMAGE }] },
+          practiceFormat: "auto"
+        }),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 422, res.body);
+      assert.ok(!res.body.includes(SECRET_TEXT));
+      assert.ok(!res.body.includes("SECRETIMAGEPAYLOAD"));
+    }
+  );
+});
+
+test("an unexpected orchestrator throw becomes a generic 500", async () => {
+  const orchestrator = recordingOrchestrator(() => {
+    throw new Error("boom secret internal detail");
+  });
+  await withServer(
+    { plannedEpisodeOrchestrator: orchestrator, libraryStore: recordingLibraryStore(), artifactStore: noopArtifactStore() },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 500, res.body);
+      assert.ok(!res.body.includes("boom secret"));
+    }
+  );
+});
+
+// ---------------------------------------------------------------------------
+// runtime-modes + legacy coexistence
+// ---------------------------------------------------------------------------
+
+test("runtime-modes reports the planner mode without inferring from GENERATION_MODE", async () => {
+  const previous = process.env.EPISODE_PLANNER_MODE;
+  process.env.EPISODE_PLANNER_MODE = "ai";
+  try {
+    await withServer(
+      {
+        plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult()),
+        libraryStore: recordingLibraryStore(),
+        artifactStore: noopArtifactStore()
+      },
+      async (port) => {
+        const res = await httpRequest(port, "GET", "/api/runtime-modes");
+        const payload = JSON.parse(res.body);
+        assert.equal(payload.status, "ok");
+        assert.equal(payload.plannerMode, "ai");
+        assert.equal(payload.isPlannerMock, false);
+        assert.equal(typeof payload.generationMode, "string");
+        assert.equal(typeof payload.speechMode, "string");
+      }
+    );
+  } finally {
+    if (typeof previous === "undefined") {
+      delete process.env.EPISODE_PLANNER_MODE;
+    } else {
+      process.env.EPISODE_PLANNER_MODE = previous;
+    }
+  }
+});
+
+test("the legacy /api/generate-lesson endpoint still works", async () => {
+  const seen = [];
+  await withServer(
+    {
+      serviceEpisodePreviewReal: {
+        async generateLesson(input) {
+          seen.push(input);
+          return serviceResultSuccess();
+        }
+      },
+      libraryStore: recordingLibraryStore(),
+      artifactStore: noopArtifactStore(),
+      plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult())
+    },
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-lesson",
+        JSON.stringify({
+          contentSource: "free_topic",
+          practiceFormat: "dialogue_practice",
+          topic: "ordering coffee"
+        }),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].contentSource, "free_topic");
+    }
+  );
+});

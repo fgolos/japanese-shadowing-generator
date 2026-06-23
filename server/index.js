@@ -17,6 +17,10 @@ const {
   resolveGenerationInput,
   isTextbookRequestLike
 } = require("./generation/contentSourcePracticeRouter");
+const {
+  resolveEpisodePlannerMode,
+  createConfiguredPlannedEpisodeRuntime
+} = require("./generation/plannedEpisodeRuntime");
 
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
@@ -31,6 +35,22 @@ const MIME_BY_EXT = {
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const MAX_TEXTBOOK_REQUEST_BODY_BYTES = Number(process.env.TEXTBOOK_REQUEST_BODY_MAX_BYTES || 6 * 1024 * 1024);
+const UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES = Number(
+  process.env.UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES || 32 * 1024 * 1024
+);
+// Fixed orchestration stage names. The universal route maps ONLY these names to
+// HTTP statuses; arbitrary free-form strings are never used to derive status.
+const ORCHESTRATION_STAGE_NAMES = Object.freeze({
+  INPUT_VALIDATION: "input_validation",
+  PLANNING: "planning",
+  PLAN_VALIDATION: "plan_validation",
+  ADAPTATION: "adaptation",
+  PLANNED_INPUT_VALIDATION: "planned_input_validation",
+  EXECUTION: "execution"
+});
+// The provider timeout code surfaced by the planner provider adapter. A planning
+// failure carrying this code is the only thing that maps to HTTP 504.
+const EPISODE_PLANNER_PROVIDER_TIMEOUT_CODE = "EPISODE_PLANNER_PROVIDER_TIMEOUT";
 const EPISODE_PREVIEW_FORMAT_VERSION = "episode_v1";
 const EPISODE_PREVIEW_TYPE = "podcast_drill";
 const EPISODE_GENERATION_MODE_DETERMINISTIC = "deterministic";
@@ -93,6 +113,132 @@ function createAppServer(options) {
     repoRoot: path.join(__dirname, "..")
   });
 
+  // --- Phase 4: planned (universal) episode runtime composition ---
+  //
+  // The universal route reuses the SAME real episode service, artifact store,
+  // and media pipeline as the legacy route. No second generation service and no
+  // second artifact store is created here.
+  //
+  // Test injection priority:
+  //   1. an explicit plannedEpisodeOrchestrator
+  //   2. an injected plannedEpisodeRuntime.orchestrator
+  //   3. the default configured runtime (built from EPISODE_PLANNER_MODE)
+  let plannedEpisodeRuntime = (options && options.plannedEpisodeRuntime) || null;
+  if (!plannedEpisodeRuntime && !(options && options.plannedEpisodeOrchestrator)) {
+    try {
+      plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
+        env: process.env,
+        generationService: episodePreviewRealService
+      });
+    } catch (_error) {
+      // An invalid EPISODE_PLANNER_MODE (or missing generation service) leaves the
+      // universal route unavailable rather than crashing the whole server. The
+      // route then returns a generic failure and the diagnostic endpoint reports
+      // a safe "invalid" planner mode.
+      plannedEpisodeRuntime = null;
+    }
+  }
+  const plannedEpisodeOrchestrator = (options && options.plannedEpisodeOrchestrator)
+    || (plannedEpisodeRuntime && plannedEpisodeRuntime.orchestrator)
+    || null;
+  const plannerModeResolution = resolveEpisodePlannerMode(process.env);
+  const resolvedPlannerMode = plannedEpisodeRuntime && plannedEpisodeRuntime.plannerMode
+    ? plannedEpisodeRuntime.plannerMode
+    : (plannerModeResolution.ok ? plannerModeResolution.plannerMode : "invalid");
+
+  // Single focused library-persistence helper shared by the legacy and universal
+  // routes. It preserves the existing legacy save behavior exactly.
+  const persistEpisodeToLibrary = async (saveArgs) => {
+    const args = saveArgs && typeof saveArgs === "object" ? saveArgs : {};
+    const payload = args.payload || {};
+    const episodeResult = args.episodeResult || null;
+    const episodeGenerationMode = args.episodeGenerationMode || EPISODE_GENERATION_MODE_DETERMINISTIC;
+    if (payload.status !== "ok") {
+      return;
+    }
+    try {
+      const baseLibraryInput = {
+        formatVersion: payload.formatVersion,
+        episodeType: payload.episodeType,
+        generationResult: payload.generationResult,
+        settings: args.settings && typeof args.settings === "object" ? args.settings : {},
+        diagnostics: payload.diagnostics
+          || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics)
+          || {},
+        validationMeta: payload.validationMeta && typeof payload.validationMeta === "object"
+          ? payload.validationMeta
+          : {},
+        requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
+      };
+
+      const canPersistEpisodeRealMedia = episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
+        && payload.audio
+        && payload.script
+        && payload.sync
+        && typeof artifactStore.getArtifactPaths === "function"
+        && typeof payload.requestId === "string"
+        && payload.requestId.trim();
+
+      if (canPersistEpisodeRealMedia) {
+        const artifactPaths = artifactStore.getArtifactPaths(payload.requestId);
+        const [audioBuffer, scriptText] = await Promise.all([
+          fsp.readFile(artifactPaths.mp3Path),
+          fsp.readFile(artifactPaths.scriptPath, "utf8")
+        ]);
+
+        await libraryStore.saveLessonPackage({
+          ...baseLibraryInput,
+          storageKind: "episode_real_package",
+          sync: payload.sync,
+          scriptText,
+          audioBuffer
+        });
+      } else {
+        await libraryStore.saveLessonPackage({
+          ...baseLibraryInput,
+          storageKind: "episode_scaffold_preview"
+        });
+      }
+    } catch (error) {
+      logInfo({
+        event: "library_save_failed",
+        requestId: payload.requestId,
+        errorCode: (error && error.code) || "UNKNOWN_ERROR"
+      });
+    }
+  };
+
+  // Convert an orchestrator result into the universal route's playable response.
+  // Success is presented through the SAME episode-preview presentation the legacy
+  // route uses, then persisted to the library. Failures are mapped to safe HTTP
+  // responses. Returns { httpStatus, payload }.
+  const finalizeUniversalEpisodeResult = async (orchestratorResult) => {
+    if (orchestratorResult && orchestratorResult.ok) {
+      const payload = buildEpisodePreviewPayload(orchestratorResult.generationResult, {
+        episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
+        orchestrationMeta: orchestratorResult.orchestrationMeta,
+        plannerMode: resolvedPlannerMode
+      });
+
+      const settings = payload.validationMeta
+        && payload.validationMeta.settings
+        && typeof payload.validationMeta.settings === "object"
+        ? payload.validationMeta.settings
+        : {};
+
+      await persistEpisodeToLibrary({
+        payload,
+        episodeResult: orchestratorResult.generationResult,
+        settings,
+        episodeGenerationMode: EPISODE_GENERATION_MODE_REAL
+      });
+
+      return { httpStatus: 200, payload };
+    }
+
+    return mapUniversalOrchestrationFailure(orchestratorResult);
+  };
+
   artifactStore.cleanupExpiredArtifacts().catch((error) => {
     logInfo({
       event: "artifact_cleanup_failed",
@@ -122,11 +268,19 @@ function createAppServer(options) {
           ? String(process.env.SPEECH_PROVIDER || "azure").trim().toLowerCase()
           : "mock";
 
+        // plannerMode comes ONLY from EPISODE_PLANNER_MODE. It is never inferred
+        // from GENERATION_MODE. An invalid configuration reports the safe value
+        // "invalid" rather than exposing any exception.
+        const plannerModeResult = resolveEpisodePlannerMode(process.env);
+        const plannerMode = plannerModeResult.ok ? plannerModeResult.plannerMode : "invalid";
+
         sendJson(res, 200, {
           status: "ok",
+          plannerMode,
           generationMode,
           speechMode,
           speechProvider,
+          isPlannerMock: plannerMode === "mock",
           isGenerationMock: generationMode === "mock",
           isSpeechMock: speechMode === "mock"
         });
@@ -464,56 +618,12 @@ function createAppServer(options) {
               routingMetadata
             });
 
-            const shouldSaveEpisodePreview = payload.status === "ok";
-
-            if (shouldSaveEpisodePreview) {
-              try {
-                const baseLibraryInput = {
-                  formatVersion: payload.formatVersion,
-                  episodeType: payload.episodeType,
-                  generationResult: payload.generationResult,
-                  settings: body.settings && typeof body.settings === "object" ? body.settings : {},
-                  diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
-                  validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
-                  requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
-                };
-
-                const canPersistEpisodeRealMedia = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
-                  && payload.audio
-                  && payload.script
-                  && payload.sync
-                  && typeof artifactStore.getArtifactPaths === "function"
-                  && typeof payload.requestId === "string"
-                  && payload.requestId.trim();
-
-                if (canPersistEpisodeRealMedia) {
-                  const artifactPaths = artifactStore.getArtifactPaths(payload.requestId);
-                  const [audioBuffer, scriptText] = await Promise.all([
-                    fsp.readFile(artifactPaths.mp3Path),
-                    fsp.readFile(artifactPaths.scriptPath, "utf8")
-                  ]);
-
-                  await libraryStore.saveLessonPackage({
-                    ...baseLibraryInput,
-                    storageKind: "episode_real_package",
-                    sync: payload.sync,
-                    scriptText,
-                    audioBuffer
-                  });
-                } else {
-                  await libraryStore.saveLessonPackage({
-                    ...baseLibraryInput,
-                    storageKind: "episode_scaffold_preview"
-                  });
-                }
-              } catch (error) {
-                logInfo({
-                  event: "library_save_failed",
-                  requestId: payload.requestId,
-                  errorCode: (error && error.code) || "UNKNOWN_ERROR"
-                });
-              }
-            }
+            await persistEpisodeToLibrary({
+              payload,
+              episodeResult,
+              settings: body.settings,
+              episodeGenerationMode: mode.episodeGenerationMode
+            });
 
             writeNdjsonEvent({ type: "result", payload });
           } catch (_error) {
@@ -539,60 +649,128 @@ function createAppServer(options) {
           routingMetadata
         });
 
-        const shouldSaveEpisodePreview = payload.status === "ok";
-
-        if (shouldSaveEpisodePreview) {
-          try {
-            const baseLibraryInput = {
-              formatVersion: payload.formatVersion,
-              episodeType: payload.episodeType,
-              generationResult: payload.generationResult,
-              settings: body.settings && typeof body.settings === "object" ? body.settings : {},
-              diagnostics: payload.diagnostics || (episodeResult && episodeResult.generationResult && episodeResult.generationResult.diagnostics) || {},
-              validationMeta: payload.validationMeta && typeof payload.validationMeta === "object" ? payload.validationMeta : {},
-              requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
-            };
-
-            const canPersistEpisodeRealMedia = mode.episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
-              && payload.audio
-              && payload.script
-              && payload.sync
-              && typeof artifactStore.getArtifactPaths === "function"
-              && typeof payload.requestId === "string"
-              && payload.requestId.trim();
-
-            if (canPersistEpisodeRealMedia) {
-              const artifactPaths = artifactStore.getArtifactPaths(payload.requestId);
-              const [audioBuffer, scriptText] = await Promise.all([
-                fsp.readFile(artifactPaths.mp3Path),
-                fsp.readFile(artifactPaths.scriptPath, "utf8")
-              ]);
-
-              await libraryStore.saveLessonPackage({
-                ...baseLibraryInput,
-                storageKind: "episode_real_package",
-                sync: payload.sync,
-                scriptText,
-                audioBuffer
-              });
-            } else {
-              await libraryStore.saveLessonPackage({
-                ...baseLibraryInput,
-                storageKind: "episode_scaffold_preview"
-              });
-            }
-          } catch (error) {
-            logInfo({
-              event: "library_save_failed",
-              requestId: payload.requestId,
-              errorCode: (error && error.code) || "UNKNOWN_ERROR"
-            });
-          }
-        }
+        await persistEpisodeToLibrary({
+          payload,
+          episodeResult,
+          settings: body.settings,
+          episodeGenerationMode: mode.episodeGenerationMode
+        });
 
         const isInvalidSettings = Array.isArray(payload.errorCodes)
           && payload.errorCodes.includes(ERROR_CODES.INVALID_GENERATION_SETTINGS);
         sendJson(res, payload.status === "ok" ? 200 : isInvalidSettings ? 400 : 422, payload);
+        return;
+      }
+
+      // --- Phase 4: universal episode endpoint ---
+      //
+      // This route accepts ONLY the universal request shape and never touches the
+      // legacy content-source router, isTextbookRequestLike, or resolveGenerationInput.
+      // Request validation is delegated entirely to the orchestrator's
+      // normalizeEpisodeInputRequest.
+      if (req.method === "POST" && url.pathname === "/api/generate-episode") {
+        let body;
+        try {
+          // Read with the universal route's own (large) body-size constant.
+          body = await readJsonBody(req, UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES);
+        } catch (error) {
+          if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
+            sendJson(res, 413, {
+              status: "error",
+              retryable: false,
+              errorCodes: ["REQUEST_BODY_TOO_LARGE"],
+              userMessage: "Request body is too large."
+            });
+            return;
+          }
+
+          if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
+            sendJson(res, 400, {
+              status: "error",
+              retryable: false,
+              errorCodes: ["INVALID_JSON_REQUEST_BODY"],
+              userMessage: "Request body must be valid JSON."
+            });
+            return;
+          }
+
+          throw error;
+        }
+
+        if (!plannedEpisodeOrchestrator || typeof plannedEpisodeOrchestrator.generate !== "function") {
+          sendJson(res, 500, {
+            status: "error",
+            retryable: false,
+            errorCodes: [ERROR_CODES.PROVIDER_ERROR],
+            userMessage: "Internal server error"
+          });
+          return;
+        }
+
+        const streamProgress = url.searchParams.get("streamProgress") === "1";
+
+        if (streamProgress) {
+          res.writeHead(200, {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no"
+          });
+
+          const writeNdjsonEvent = (event) => {
+            res.write(`${JSON.stringify(event)}\n`);
+          };
+
+          try {
+            const orchestratorResult = await plannedEpisodeOrchestrator.generate(body, {
+              // Forward orchestration- and generation-scope milestones. Stage and
+              // scope are preserved verbatim; no input text, prompts, plans, or
+              // images are ever placed into progress events.
+              onProgress: (entry) => {
+                if (!entry || typeof entry !== "object") {
+                  return;
+                }
+                writeNdjsonEvent({
+                  type: "milestone",
+                  scope: entry.scope,
+                  stage: entry.stage,
+                  elapsedMs: entry.elapsedMs
+                });
+              }
+            });
+
+            const finalized = await finalizeUniversalEpisodeResult(orchestratorResult);
+            writeNdjsonEvent({ type: "result", payload: finalized.payload });
+          } catch (_error) {
+            writeNdjsonEvent({
+              type: "result",
+              payload: {
+                status: "error",
+                retryable: false,
+                errorCodes: [ERROR_CODES.PROVIDER_ERROR],
+                userMessage: "Internal server error"
+              }
+            });
+          }
+
+          res.end();
+          return;
+        }
+
+        let orchestratorResult;
+        try {
+          orchestratorResult = await plannedEpisodeOrchestrator.generate(body, {});
+        } catch (_error) {
+          sendJson(res, 500, {
+            status: "error",
+            retryable: false,
+            errorCodes: [ERROR_CODES.PROVIDER_ERROR],
+            userMessage: "Internal server error"
+          });
+          return;
+        }
+
+        const finalized = await finalizeUniversalEpisodeResult(orchestratorResult);
+        sendJson(res, finalized.httpStatus, finalized.payload);
         return;
       }
 
@@ -864,7 +1042,96 @@ function buildEpisodePreviewPayload(result, options) {
         };
   }
 
+  // Phase 4: the universal route attaches the orchestrator's safe scalar
+  // metadata at top level and folds the safe planning fields into validationMeta.
+  // Only safe scalars are exposed; the full episode plan is never present.
+  const orchestrationMeta = payloadOptions.orchestrationMeta && typeof payloadOptions.orchestrationMeta === "object"
+    ? payloadOptions.orchestrationMeta
+    : null;
+  if (orchestrationMeta) {
+    base.orchestrationMeta = orchestrationMeta;
+    const planningValidationMeta = {
+      plannerMode: payloadOptions.plannerMode || null,
+      requestedPracticeFormat: orchestrationMeta.requestedPracticeFormat || null,
+      selectedPracticeFormat: orchestrationMeta.selectedPracticeFormat || null,
+      canonicalEpisodeType: orchestrationMeta.canonicalEpisodeType || null,
+      groundingMode: orchestrationMeta.groundingMode || null,
+      plannerConfidence: typeof orchestrationMeta.plannerConfidence === "number"
+        ? orchestrationMeta.plannerConfidence
+        : null
+    };
+    base.validationMeta = base.validationMeta && typeof base.validationMeta === "object"
+      ? { ...base.validationMeta, ...planningValidationMeta }
+      : planningValidationMeta;
+  }
+
   return base;
+}
+
+// Map a planned-orchestration failure onto the universal route's HTTP response.
+// HTTP status is derived ONLY from the fixed orchestration stage names (plus the
+// single provider-timeout code), never from arbitrary free-form strings. The
+// response exposes only sanitized error codes, a generic userMessage, and the
+// fixed orchestration stage. An unknown stage becomes a generic internal error.
+function mapUniversalOrchestrationFailure(orchestratorResult) {
+  const result = orchestratorResult && typeof orchestratorResult === "object" ? orchestratorResult : {};
+  const stage = typeof result.stage === "string" ? result.stage : "";
+  const errorCodes = Array.isArray(result.errorCodes) ? result.errorCodes.slice() : [];
+  const userMessage = typeof result.userMessage === "string" && result.userMessage
+    ? result.userMessage
+    : "Episode generation failed.";
+
+  let httpStatus;
+  let retryable;
+  switch (stage) {
+    case ORCHESTRATION_STAGE_NAMES.INPUT_VALIDATION:
+      httpStatus = 400;
+      retryable = false;
+      break;
+    case ORCHESTRATION_STAGE_NAMES.PLANNING:
+      if (errorCodes.includes(EPISODE_PLANNER_PROVIDER_TIMEOUT_CODE)) {
+        httpStatus = 504;
+        retryable = true;
+      } else {
+        httpStatus = 502;
+        retryable = true;
+      }
+      break;
+    case ORCHESTRATION_STAGE_NAMES.PLAN_VALIDATION:
+    case ORCHESTRATION_STAGE_NAMES.ADAPTATION:
+    case ORCHESTRATION_STAGE_NAMES.PLANNED_INPUT_VALIDATION:
+    case ORCHESTRATION_STAGE_NAMES.EXECUTION:
+      httpStatus = 422;
+      retryable = false;
+      break;
+    default:
+      httpStatus = 500;
+      retryable = false;
+      break;
+  }
+
+  if (httpStatus === 500) {
+    return {
+      httpStatus: 500,
+      payload: {
+        status: "error",
+        retryable: false,
+        errorCodes: [ERROR_CODES.PROVIDER_ERROR],
+        userMessage: "Internal server error"
+      }
+    };
+  }
+
+  return {
+    httpStatus,
+    payload: {
+      status: "error",
+      retryable,
+      errorCodes,
+      userMessage,
+      orchestrationStage: stage
+    }
+  };
 }
 
 function parseByteRange(rangeHeader, size) {
@@ -1119,7 +1386,9 @@ module.exports = {
   startServer,
   readJsonBody,
   MAX_REQUEST_BODY_BYTES,
+  UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES,
   parseByteRange,
   resolveGenerationRouteMode,
-  buildEpisodePreviewPayload
+  buildEpisodePreviewPayload,
+  mapUniversalOrchestrationFailure
 };

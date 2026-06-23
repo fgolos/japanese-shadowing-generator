@@ -111,31 +111,40 @@
       </header>
 
       <div class="generate-content">
+        <div id="universalTextField" class="form-group">
+          <label for="universalTextInput" class="label">What would you like to practise?</label>
+          <textarea id="universalTextInput" class="textarea" rows="7" placeholder="e.g.&#10;Practice ～といい for expressing hopes.&#10;Ordering coffee politely.&#10;買い物&#10;値段&#10;支払う&#10;Use the attached textbook exercise." aria-describedby="universalTextHelp"></textarea>
+          <p id="universalTextHelp" class="help-text">Paste a grammar explanation, vocabulary list, exercise text, conversation goal, or describe what you want to practise. You may also provide only an image.</p>
+        </div>
+
+        <div id="universalImageField" class="form-group">
+          <div class="textbook-image-panel">
+            <label for="universalImageInput" class="label">Reference image</label>
+            <div id="universalImageDropZone" class="textbook-drop-zone" tabindex="0" role="button" aria-describedby="universalImageHelp">
+              <strong>Drop or paste image</strong>
+              <span>Or click to choose PNG, JPEG, or WebP.</span>
+            </div>
+            <input id="universalImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="universalImageHelp" hidden>
+            <img id="universalImagePreview" class="textbook-image-preview" alt="Reference image preview" hidden>
+            <div class="textbook-image-actions">
+              <button id="universalImageSelectBtn" class="button compact" type="button">Upload image</button>
+              <button id="universalImageRemoveBtn" class="button compact" type="button">Remove</button>
+            </div>
+            <p id="universalImageHelp" class="help-text">Optional. Upload, paste, or drop one PNG, JPEG, or WebP image.</p>
+          </div>
+        </div>
+
         <div class="generate-row" role="group" aria-label="Generation options">
           <div class="form-group compact-group">
-            <label for="contentSourceSelect" class="label">What are you studying?</label>
-            <select id="contentSourceSelect" class="select">
-              <option value="textbook_screenshot" selected>Textbook screenshot</option>
-              <option value="manual_grammar_point">Manual grammar point</option>
-              <option value="free_topic">Free topic</option>
-              <option value="manual_vocabulary_list">Manual vocabulary list</option>
-            </select>
-            <p id="contentSourceHelp" class="help-text">Upload a screenshot from your textbook exercise page.</p>
-          </div>
-
-          <div class="form-group compact-group">
-            <label for="practiceFormatSelect" class="label">How would you like to practise?</label>
+            <label for="practiceFormatSelect" class="label">Practice format</label>
             <select id="practiceFormatSelect" class="select">
               <option value="auto" selected>Auto</option>
-              <option value="transformation_drill">Transformation drill</option>
-              <option value="progressive_sentence_drill">Progressive sentence drill</option>
-              <option value="dialogue_practice">Dialogue practice</option>
-              <option value="vocabulary_drill">Vocabulary drill</option>
-              <option value="common_phrase_drill" disabled>Common phrase drill (Coming later)</option>
-              <option value="word_mastery_drill" disabled>Word mastery drill (Coming later)</option>
-              <option value="contrast_drill" disabled>Contrast drill (Coming later)</option>
+              <option value="transformation_drill">Transformation Drill</option>
+              <option value="progressive_sentence_drill">Progressive Sentence Drill</option>
+              <option value="dialogue_practice">Dialogue Practice</option>
+              <option value="vocabulary_drill">Vocabulary Drill</option>
             </select>
-            <p id="practiceFormatHelp" class="help-text">Auto picks the best currently supported format for this source.</p>
+            <p id="practiceFormatHelp" class="help-text">Auto lets the AI choose the most suitable activity for your material.</p>
             <p id="practiceFormatStatus" class="help-text" hidden></p>
           </div>
 
@@ -146,48 +155,6 @@
               <option value="300" selected>5 minutes</option>
               <option value="420">7 minutes</option>
             </select>
-          </div>
-        </div>
-
-        <div id="manualGrammarField" class="form-group" hidden>
-          <label for="manualGrammarInput" class="label">Grammar point</label>
-          <input id="manualGrammarInput" class="input" type="text" placeholder="e.g. ～たり～たりする" aria-describedby="manualGrammarHelp">
-          <p id="manualGrammarHelp" class="help-text">Required: enter the grammar point you want to practise.</p>
-        </div>
-
-        <div id="topicField" class="form-group" hidden>
-          <label for="topicInput" class="label">Topic</label>
-          <input id="topicInput" class="input" type="text" placeholder="e.g. weekend routines" aria-describedby="topicHelp">
-          <p id="topicHelp" class="help-text">Required: enter a free topic for dialogue practice.</p>
-        </div>
-
-        <div id="manualVocabularyField" class="form-group" hidden>
-          <label for="manualVocabularyInput" class="label">Vocabulary list</label>
-          <textarea id="manualVocabularyInput" class="textarea" rows="6" placeholder="e.g.&#10;買い物&#10;値段&#10;支払う" aria-describedby="manualVocabularyHelp"></textarea>
-          <p id="manualVocabularyHelp" class="help-text">Required: enter 2-20 terms, one per line.</p>
-        </div>
-
-        <div id="textbookExerciseControls" class="form-group" hidden>
-          <div class="textbook-input-grid">
-            <div class="textbook-image-panel">
-              <label for="textbookImageInput" class="label">Textbook screenshot</label>
-              <div id="textbookImageDropZone" class="textbook-drop-zone" tabindex="0" role="button" aria-describedby="textbookRequirementHint">
-                <strong>Drop or paste screenshot</strong>
-                <span>Or click to choose PNG, JPEG, or WebP.</span>
-              </div>
-              <input id="textbookImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="textbookRequirementHint" hidden>
-              <img id="textbookImagePreview" class="textbook-image-preview" alt="Textbook screenshot preview" hidden>
-              <div class="textbook-image-actions">
-                <button id="textbookImageSelectBtn" class="button compact" type="button">Upload Screenshot</button>
-                <button id="textbookImageRemoveBtn" class="button compact" type="button">Remove</button>
-              </div>
-            </div>
-
-            <div class="textbook-instruction-panel">
-              <label for="textbookOptionalInstruction" class="label">Instruction for AI</label>
-              <textarea id="textbookOptionalInstruction" class="input" rows="2" placeholder="e.g. common phrases used at a hospital" aria-describedby="textbookRequirementHint"></textarea>
-              <p id="textbookRequirementHint" class="help-text textbook-requirement-hint" aria-live="polite">Required: add a screenshot.</p>
-            </div>
           </div>
         </div>
 

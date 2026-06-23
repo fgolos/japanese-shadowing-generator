@@ -231,3 +231,29 @@ Executor codes (`PLANNED_EXECUTION_ERROR_CODES`): `PLANNED_EXECUTION_INPUT_INVAL
   the orchestrator consumes it as a drop-in replacement for the mock planner.
 - It does **not** change any finalized generator, prompt builder, episode output
   contract, audio/artifact path, or the source-category router.
+
+## Phase 4 runtime composition and HTTP wiring
+
+As of Phase 4 the orchestrator is composed and served at runtime by
+`server/generation/plannedEpisodeRuntime.js`. That module:
+
+- resolves the planner from `EPISODE_PLANNER_MODE` (`mock` | `ai`), never from
+  `GENERATION_MODE`, and surfaces an invalid value instead of falling back;
+- builds the default `plannedGenerationExecutor` (which requires a generation
+  service) unless an executor or a complete orchestrator is injected;
+- builds the `plannedEpisodeGenerationOrchestrator` from the planner and
+  executor, or uses an injected one.
+
+The HTTP server wires the resulting orchestrator into the universal
+`POST /api/generate-episode` endpoint. The endpoint maps orchestration failures
+to HTTP status by stage: `input_validation` → 400 (non-retryable);
+`planning` → 504 when the error codes include `EPISODE_PLANNER_PROVIDER_TIMEOUT`,
+otherwise 502 (both retryable); `plan_validation`, `adaptation`,
+`planned_input_validation`, and `execution` → 422 (non-retryable); any unmapped
+stage → a generic 500. On success the endpoint finalizes the result, generates
+real audio/artifacts, and saves to the library. With `?streamProgress=1` it
+forwards orchestration milestones as NDJSON before the final result event.
+
+The orchestrator, executor, and their contracts were **not** modified in Phase 4;
+only composition and HTTP/UI wiring were added. Legacy `POST /api/generate-lesson`
+remains operational and unchanged. See `docs/PHASE_4_REAL_END_TO_END_TEST.md`.

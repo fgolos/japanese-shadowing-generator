@@ -50,6 +50,14 @@ http://localhost:3000
 
 ## Modes
 
+Episode planner mode (universal `POST /api/generate-episode` pipeline):
+
+- `EPISODE_PLANNER_MODE=mock`: deterministic offline planner (default; no network).
+- `EPISODE_PLANNER_MODE=ai`: real multimodal AI episode planner that selects the
+  practice format and grounds generation on the universal input.
+- This mode is independent of `GENERATION_MODE` and `SPEECH_MODE` and is never
+  inferred from them. `GET /api/runtime-modes` reports all three independently.
+
 Generation mode:
 
 - `GENERATION_MODE=mock`: deterministic/sample lesson generation for local development and tests.
@@ -80,9 +88,19 @@ Azure usage requirements:
 ## API and artifacts
 
 - `GET /api/health`
-- `POST /api/generate-lesson`
+- `GET /api/runtime-modes` (reports planner, generation, and speech modes)
+- `POST /api/generate-episode` (universal AI episode generation; accepts the
+  canonical `input.images[]` array and an Auto-or-explicit `practiceFormat`).
+  Append `?streamProgress=1` for NDJSON progress streaming.
+- `POST /api/generate-lesson` (legacy; still operational and unchanged, removed in a later phase)
 - `GET /artifacts/:requestId/lesson.mp3`
 - `GET /artifacts/:requestId/lesson.txt`
+
+The browser **Generate Episode** view drives the universal endpoint with a single
+free-form "What would you like to practise?" field plus an optional single
+reference image. The HTTP API accepts multiple images; the browser is limited to
+one. Successful episodes are saved to the library with audio and artifacts. See
+`docs/PHASE_4_REAL_END_TO_END_TEST.md` for a full real end-to-end walkthrough.
 
 Artifacts are stored in local ephemeral storage (`runtime/artifacts` by default) and cleaned up by TTL.
 

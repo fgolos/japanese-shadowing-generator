@@ -68,13 +68,15 @@ test("initialize preserves /create route during startup without opening library 
   );
 });
 
-test("topic input Enter key triggers generation through canonical click handler", () => {
+test("universal text input updates the generate button state on input", () => {
   const source = readAppSource();
 
   assert.match(
     source,
-    /dom\.topicInput\.addEventListener\("keydown", function \(event\) \{\s+if \(event\.key !== "Enter"\) \{\s+return;\s+\}\s+if \(event\.isComposing \|\| event\.keyCode === 229\) \{\s+return;\s+\}\s+event\.preventDefault\(\);\s+onGenerateClicked\(\);\s+\}\);/m
+    /dom\.universalTextInput\.addEventListener\("input", function \(\) \{\s+updateGenerateButtonState\(\);\s+\}\);/m
   );
+  // The universal multi-line textarea must NOT submit on Enter.
+  assert.equal(source.includes("dom.topicInput.addEventListener(\"keydown\""), false);
 });
 
 test("new action resets loaded playback state before opening create view", () => {
@@ -82,7 +84,7 @@ test("new action resets loaded playback state before opening create view", () =>
 
   assert.match(
     source,
-    /function openCreateEpisode\(options\) \{\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.topicInput\) \{\s+dom\.topicInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
+    /function openCreateEpisode\(options\) \{\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
   );
 });
 
