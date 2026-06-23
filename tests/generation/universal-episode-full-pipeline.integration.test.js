@@ -61,12 +61,28 @@ function buildProgressivePass1Adapter() {
   const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
   return {
     mode: "real",
     generatePass1: async () => ({
       rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 }

@@ -90,6 +90,7 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
   const sentencePairs = wishPredicates.map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
 
@@ -101,6 +102,21 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
         diagnostics: ["provider_ok"],
         warnings: []
       })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 
@@ -177,6 +193,7 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
   const sentencePairs = wishPredicates.map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
 
@@ -188,6 +205,21 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
         diagnostics: ["provider_ok"],
         warnings: []
       })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 

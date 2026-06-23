@@ -4,7 +4,30 @@ const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGramma
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
-const { sentenceUsesGrammarTarget } = require("./progressiveGrammarTargetMatcher");
+const { createReviewRunner } = require("./itemReviewPipeline");
+const {
+  PROGRESSIVE_REVIEW_CHECKS,
+  buildProgressiveReviewPrompt,
+  buildMockProgressiveReviewAllValid
+} = require("./progressiveDrillLinguisticReviewer");
+
+// Bounds on the grammar-agnostic evidence-span contract (PART A). These cap the
+// number and length of spans regardless of which grammar target is requested.
+const MAX_EVIDENCE_SPANS = 6;
+const MAX_EVIDENCE_SPAN_LENGTH = 40;
+
+// Independent linguistic reviewer for progressive sentence pairs. All grammar
+// correctness judgement lives here; the generator's deterministic validation
+// only proves structural facts about the evidence spans (PART B/C).
+const progressiveReviewRunner = createReviewRunner({
+  reviewerMethod: "reviewProgressiveGrammarDrill",
+  promptBuilder: (context, items) => buildProgressiveReviewPrompt(context, items),
+  requiredChecks: PROGRESSIVE_REVIEW_CHECKS,
+  maxReviewAttempts: 3,
+  unavailableErrorCode: ERROR_CODES.PROGRESSIVE_GRAMMAR_DRILL_REVIEWER_UNAVAILABLE,
+  mockMaker: buildMockProgressiveReviewAllValid,
+  forbiddenReviewFields: ["englishMeaning", "japaneseSentence", "targetEvidenceSpansJa"]
+});
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
     function resolveExpectedPairCount(targetDurationSec) {
@@ -20,57 +43,44 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
   const adapter = (options && options.adapter) || null;
   const mode = (env && env.GENERATION_MODE) || "mock";
 
-  function extractGrammarNeedles(grammarTarget) {
-    const target = String(grammarTarget || "").trim();
-    if (!target) {
-      return [];
+  // Grammar-agnostic evidence-span validation (PART A/B). Proves only structural
+  // facts: spans are present, each is an exact substring of the sentence, spans
+  // appear in sentence order, and count/length are bounded. It makes NO claim
+  // about whether the grammar target is linguistically correct — that is the
+  // reviewer's job.
+  function validateEvidenceSpans(japaneseSentence, spans) {
+    const sentence = String(japaneseSentence || "");
+    if (!Array.isArray(spans) || spans.length === 0) {
+      return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MISSING_EVIDENCE" };
     }
-    const compact = target.replace(/\s+/g, "");
-    const explicit = (compact.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF々ヶー〜～]+/g) || [])
-      .map((value) => String(value || "").trim())
-      .filter(Boolean);
-
-    const set = new Set(explicit);
-    if (compact.includes("たり")) {
-      set.add("たり");
-    }
-    if (compact.includes("といい")) {
-      set.add("といい");
-    }
-    if (compact.includes("たい")) {
-      set.add("たい");
-    }
-    return Array.from(set);
-  }
-
-  function usesGrammarTarget(japaneseSentence, grammarTarget) {
-    const sentence = String(japaneseSentence || "").replace(/\s+/g, "");
-    // For the explicitly supported grammar families use the canonical matcher,
-    // which recognizes valid inflections and rejects unrelated lexical hits.
-    // Targets outside those families return null and fall back to the original
-    // needle/substring behavior, so arbitrary targets are not weakened.
-    const canonicalResult = sentenceUsesGrammarTarget(sentence, grammarTarget);
-    if (canonicalResult !== null) {
-      return canonicalResult;
+    if (spans.length > MAX_EVIDENCE_SPANS) {
+      return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_EVIDENCE" };
     }
 
-    const needles = extractGrammarNeedles(grammarTarget);
-    if (!sentence || needles.length === 0) {
-      return true;
-    }
-
-    if (needles.includes("たり")) {
-      const tariMatches = sentence.match(/(?:たり|だり)/g) || [];
-      if (tariMatches.length >= 2) {
-        return true;
+    let searchFrom = 0;
+    for (const rawSpan of spans) {
+      if (typeof rawSpan !== "string") {
+        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_EVIDENCE" };
       }
+      const span = rawSpan;
+      if (span.length === 0 || span.length > MAX_EVIDENCE_SPAN_LENGTH) {
+        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_EVIDENCE" };
+      }
+      // Each span must be copied EXACTLY from the sentence.
+      const foundAt = sentence.indexOf(span, searchFrom);
+      if (foundAt < 0) {
+        // Distinguish "absent entirely" from "present but out of order".
+        if (sentence.indexOf(span) < 0) {
+          return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_EVIDENCE" };
+        }
+        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_EVIDENCE_OUT_OF_ORDER" };
+      }
+      // Discontinuous constructions are supported via multiple spans; the next
+      // span must start at or after the end of the current one (sentence order).
+      searchFrom = foundAt + span.length;
     }
 
-    return needles.some((needle) => needle && sentence.includes(needle));
-  }
-
-  function grammarTargetUsesTari(grammarTarget) {
-    return extractGrammarNeedles(grammarTarget).includes("たり");
+    return { valid: true };
   }
 
   function countNonDecreasingLengths(pairs) {
@@ -86,30 +96,24 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     return nonDecreasing;
   }
 
+  // Grammar-agnostic complexity signal (PART D). Uses only surface features that
+  // apply to any target: sentence length and punctuation/clause-boundary count.
+  // It does NOT inspect any specific grammar construction.
   function extractSentenceComplexityFeatures(sentence) {
     const value = String(sentence || "").trim();
     const compact = value.replace(/\s+/g, "");
     const charCount = compact.length;
-    const commaCount = (value.match(/[、,]/g) || []).length;
-    const tariCount = (value.match(/たり/g) || []).length;
-    const advancedMarkerCount = (value.match(/(ときは|ときに|とき、|前に|あとで|後で|ながら|けれど|ので|から|ために|について|ことが|ように)/g) || []).length;
+    const clauseBoundaryCount = (value.match(/[、，,；;]/g) || []).length;
 
     return {
       charCount,
-      commaCount,
-      tariCount,
-      advancedMarkerCount
+      clauseBoundaryCount
     };
   }
 
   function sentenceComplexityScore(sentence) {
     const features = extractSentenceComplexityFeatures(sentence);
-    return (
-      features.charCount
-      + (features.commaCount * 4)
-      + (Math.max(0, features.tariCount - 2) * 5)
-      + (features.advancedMarkerCount * 7)
-    );
+    return features.charCount + (features.clauseBoundaryCount * 4);
   }
 
   function countNonDecreasingScores(scores) {
@@ -142,97 +146,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     const lastMean = lastWindow.reduce((sum, value) => sum + value, 0) / lastWindow.length;
 
     return nonDecreasing >= threshold && spread >= 10 && (lastMean - firstMean) >= 8;
-  }
-
-  function isSeverelyFlatProgression(pairs, grammarTarget) {
-    if (!Array.isArray(pairs) || pairs.length < 4) {
-      return false;
-    }
-
-    // Hard rejection is currently scoped to longer ～たり～たり outputs where
-    // noun-substitution flatness most strongly hurts progressive sentence drills.
-    if (pairs.length < 8 || !grammarTargetUsesTari(grammarTarget)) {
-      return false;
-    }
-
-    const featureList = pairs.map((pair) => extractSentenceComplexityFeatures(pair && pair.japaneseSentence));
-    const scores = pairs.map((pair) => sentenceComplexityScore(pair && pair.japaneseSentence));
-    const spread = Math.max(...scores) - Math.min(...scores);
-    const advancedTotal = featureList.reduce((sum, feature) => sum + feature.advancedMarkerCount, 0);
-    const allTwoAction = featureList.every((feature) => feature.tariCount <= 2);
-    const maxCommaCount = Math.max(...featureList.map((feature) => feature.commaCount));
-
-    return spread < 8 && advancedTotal === 0 && allTwoAction && maxCommaCount <= 1;
-  }
-
-  function resolveStageBucketProfile(pairCount) {
-    const total = Number.isFinite(Number(pairCount)) ? Math.max(0, Math.trunc(Number(pairCount))) : 0;
-    if (total <= 0) {
-      return null;
-    }
-
-    const simpleCount = Math.max(2, Math.floor(total / 3));
-    const complexCount = Math.max(2, Math.floor(total / 3));
-    const mediumCount = Math.max(0, total - simpleCount - complexCount);
-
-    return {
-      simpleStart: 0,
-      simpleEnd: simpleCount,
-      mediumStart: simpleCount,
-      mediumEnd: simpleCount + mediumCount,
-      complexStart: simpleCount + mediumCount,
-      complexEnd: total
-    };
-  }
-
-  function average(values) {
-    if (!Array.isArray(values) || values.length === 0) {
-      return 0;
-    }
-    return values.reduce((sum, value) => sum + Number(value || 0), 0) / values.length;
-  }
-
-  function validateStageBuckets(pairs, grammarTarget) {
-    if (!Array.isArray(pairs) || pairs.length < 8 || !grammarTargetUsesTari(grammarTarget)) {
-      return { valid: true };
-    }
-
-    const bucket = resolveStageBucketProfile(pairs.length);
-    const features = pairs.map((pair) => extractSentenceComplexityFeatures(pair && pair.japaneseSentence));
-
-    const simple = features.slice(bucket.simpleStart, bucket.simpleEnd);
-    const medium = features.slice(bucket.mediumStart, bucket.mediumEnd);
-    const complex = features.slice(bucket.complexStart, bucket.complexEnd);
-
-    const simpleChars = simple.map((item) => item.charCount);
-    const mediumChars = medium.map((item) => item.charCount);
-    const complexChars = complex.map((item) => item.charCount);
-
-    const simpleAvg = average(simpleChars);
-    const mediumAvg = average(mediumChars);
-    const complexAvg = average(complexChars);
-
-    const simpleAdvanced = simple.reduce((sum, item) => sum + item.advancedMarkerCount, 0);
-    const complexAdvanced = complex.reduce((sum, item) => sum + item.advancedMarkerCount, 0);
-    const complexWithMarker = complex.filter((item) => item.advancedMarkerCount > 0).length;
-
-    if (simpleAdvanced > 0) {
-      return { valid: false, reason: "simple_bucket_has_advanced_markers" };
-    }
-
-    if (medium.length > 0 && (mediumAvg - simpleAvg) < 2) {
-      return { valid: false, reason: "medium_bucket_not_above_simple" };
-    }
-
-    if ((complexAvg - mediumAvg) < 2 || (complexAvg - simpleAvg) < 5) {
-      return { valid: false, reason: "complex_bucket_not_sufficiently_harder" };
-    }
-
-    if (complexAdvanced < 1 || complexWithMarker < 1) {
-      return { valid: false, reason: "complex_bucket_missing_subordinate_structure" };
-    }
-
-    return { valid: true };
   }
 
   function sortPairsForProgression(pairs) {
@@ -330,9 +243,18 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       if (detectJapaneseMetaLanguage(japaneseSentence)) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_TALK" };
       }
-      if (!usesGrammarTarget(japaneseSentence, grammarTarget)) {
-        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MISSING_GRAMMAR_TARGET" };
+
+      const rawSpans = Array.isArray(pair.targetEvidenceSpansJa) ? pair.targetEvidenceSpansJa : null;
+      if (rawSpans === null) {
+        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MISSING_EVIDENCE" };
       }
+      // Evidence spans are validated against the ORIGINAL (untrimmed) sentence so
+      // that an exact-substring match is meaningful.
+      const evidenceCheck = validateEvidenceSpans(String(pair.japaneseSentence || ""), rawSpans);
+      if (!evidenceCheck.valid) {
+        return { valid: false, errorCode: evidenceCheck.errorCode };
+      }
+      const evidenceSpans = rawSpans.map((span) => String(span));
 
       const pairKey = `${englishMeaning}::${japaneseSentence}`;
       if (seenPairKeys.has(pairKey) || seenJapanese.has(japaneseSentence)) {
@@ -345,11 +267,14 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       pairs.push({
         englishMeaning,
         japaneseSentence,
+        targetEvidenceSpansJa: evidenceSpans,
         estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
       });
     }
 
-    // If provider order is weak, recover by sorting pairs for complexity progression.
+    // If provider order is weak, recover by sorting pairs for complexity
+    // progression. Progression is a grammar-agnostic, best-effort signal: a weak
+    // ordering is repaired and flagged with a warning, never a hard rejection.
     let normalizedPairs = pairs;
     const warnings = Array.isArray(parsed.warnings) ? parsed.warnings.map((w) => String(w || "")).filter(Boolean) : [];
     if (pairs.length >= 3) {
@@ -360,24 +285,6 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         normalizedPairs = sortPairsForProgression(pairs);
         if (!warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED")) {
           warnings.push("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED");
-        }
-
-        if (!hasStrongProgression(normalizedPairs) && isSeverelyFlatProgression(normalizedPairs, grammarTarget)) {
-          return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION" };
-        }
-      }
-
-      const stageCheck = validateStageBuckets(normalizedPairs, grammarTarget);
-      if (!stageCheck.valid) {
-        const reSorted = sortPairsForProgression(normalizedPairs);
-        const repairedStageCheck = validateStageBuckets(reSorted, grammarTarget);
-        if (repairedStageCheck.valid) {
-          normalizedPairs = reSorted;
-          if (!warnings.includes("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED")) {
-            warnings.push("PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION_REPAIRED");
-          }
-        } else {
-          return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_WEAK_PROGRESSION" };
         }
       }
     }
@@ -392,133 +299,180 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     };
   }
 
-  // Curated, linguistically valid ～たり～たりする fixture pools used ONLY by mock
-  // generation. Each tier is hand-written to satisfy the staged simple -> medium
-  // -> complex progression and to avoid Japanese meta-language. Pool sizes (7 per
-  // tier) cover every bucket size the pair-count caps can produce (<= 17 pairs),
-  // so a fixed sentence is never synthesized from a grammar label.
-  const MOCK_TARI_SIMPLE_PAIRS = [
-    { englishMeaning: "In the morning, I run and sing.", japaneseSentence: "朝は走ったり、歌ったりします。" },
-    { englishMeaning: "At noon, I rest and chat.", japaneseSentence: "昼は休んだり、話したりします。" },
-    { englishMeaning: "At night, I read and write.", japaneseSentence: "夜は読んだり、書いたりします。" },
-    { englishMeaning: "At home, I sing and dance.", japaneseSentence: "家で歌ったり、踊ったりします。" },
-    { englishMeaning: "In the park, I walk and sit.", japaneseSentence: "公園で歩いたり、座ったりします。" },
-    { englishMeaning: "On weekends, I sleep and rest.", japaneseSentence: "週末に寝たり、休んだりします。" },
-    { englishMeaning: "In the morning, I cook and eat.", japaneseSentence: "朝に作ったり、食べたりします。" }
+  // Generic time/place context prefixes for the mock fixture. These are ordinary
+  // setting phrases (not grammar constructions) of gradually increasing length so
+  // the mock output exhibits a simple complexity progression. There is no list of
+  // recognized grammar targets here.
+  const MOCK_CONTEXT_PREFIXES = [
+    "朝に", "昼に", "夜に", "週末に", "休みの日に", "旅行のときに",
+    "放課後に", "仕事のあとに", "天気がいい日に", "雨の日の午後に",
+    "時間があるときに", "友だちと会うときに", "新しい場所へ行くときに",
+    "家でゆっくりしているときに", "近くの公園を歩いているときに",
+    "授業がすべて終わったあとに", "出かける前の静かな時間に", "夜おそく寝る前のひとときに"
   ];
-  const MOCK_TARI_MEDIUM_PAIRS = [
-    { englishMeaning: "On weekends, I go shopping and eat lunch at a shop.", japaneseSentence: "週末は買い物をしたり、店で昼ごはんを食べたりします。" },
-    { englishMeaning: "On my days off, I tidy my room and wash clothes.", japaneseSentence: "休みの日は部屋を片づけたり、服を洗ったりします。" },
-    { englishMeaning: "In the morning, I take walks in the park and take photos.", japaneseSentence: "午前中は公園で散歩をしたり、写真をとったりします。" },
-    { englishMeaning: "In the evening, I cook in the kitchen and listen to music.", japaneseSentence: "夕方は台所で料理をしたり、音楽を聞いたりします。" },
-    { englishMeaning: "Today, I write letters to friends and send packages.", japaneseSentence: "今日は友だちに手紙を書いたり、荷物を送ったりします。" },
-    { englishMeaning: "Tomorrow, I will get up early and do light exercise.", japaneseSentence: "明日は朝早く起きたり、軽い運動をしたりします。" },
-    { englishMeaning: "During the long weekend, I travel by train and swim in the sea.", japaneseSentence: "連休は電車で旅行に行ったり、海で泳いだりします。" }
-  ];
-  const MOCK_TARI_COMPLEX_PAIRS = [
-    { englishMeaning: "When I have time, I cook, take photos, and invite friends over.", japaneseSentence: "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。" },
-    { englishMeaning: "When I'm tired, I drink warm tea, listen to music I like, and rest a little.", japaneseSentence: "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。" },
-    { englishMeaning: "When the weather is nice, I walk in a nearby park, read a book on a bench, and gaze at the sky.", japaneseSentence: "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。" },
-    { englishMeaning: "When I have spare time on weekends, I clean the house, cook, and go shopping.", japaneseSentence: "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。" },
-    { englishMeaning: "After school, I chat with friends, do homework, and make dinner.", japaneseSentence: "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。" },
-    { englishMeaning: "When it is raining, I watch movies at home, cook slowly, and rest early.", japaneseSentence: "雨が降っているときは、家で映画を見たり、ゆっくり料理をしたり、早めに休んだりします。" },
-    { englishMeaning: "When I wake up early, I take a light walk, drink coffee, and plan my day.", japaneseSentence: "朝早く起きたときは、軽く散歩したり、コーヒーを飲んだり、今日の計画を立てたりします。" }
-  ];
+
+  // Extracts a representative Japanese token from the requested grammar target so
+  // the mock fixture can embed it verbatim and report it as the evidence span.
+  // This works for ANY real grammar string by reusing the target's own
+  // characters; it does not enumerate or recognize specific grammar points. For
+  // labels without Japanese characters a neutral fallback ending is used.
+  function extractMockEvidenceToken(grammarTarget) {
+    const runs = (String(grammarTarget || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF々ヶ]+/g) || [])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+    if (runs.length === 0) {
+      return "ます";
+    }
+    return runs.sort((left, right) => right.length - left.length)[0];
+  }
 
   // Builds deterministic, validator-clean sentence pairs for mock generation.
   //
-  // Mock generation only supports the ～たり～たりする family, for which carefully
-  // written staged pools exist. Any other grammar target fails honestly so the
-  // mock path never assembles malformed Japanese from a grammar label. Real,
-  // provider-backed generation handles arbitrary targets and is unchanged.
+  // This is a clearly identified GENERIC fixture: it embeds a token taken from
+  // whatever grammar target was requested into neutral context sentences and
+  // reports that token as the evidence span. It supports arbitrary targets and
+  // makes no claim that only one grammar target is supported. Real, provider-
+  // backed generation produces genuine sentences for arbitrary targets.
   function buildMockSentencePairs(expectedPairCount, grammarTarget) {
-    if (!grammarTargetUsesTari(grammarTarget)) {
-      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
-    }
-
-    const profile = resolveStageBucketProfile(expectedPairCount);
-    if (!profile) {
-      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
-    }
-    const simpleCount = profile.simpleEnd - profile.simpleStart;
-    const mediumCount = profile.mediumEnd - profile.mediumStart;
-    const complexCount = profile.complexEnd - profile.complexStart;
-
-    if (
-      simpleCount > MOCK_TARI_SIMPLE_PAIRS.length
-      || mediumCount > MOCK_TARI_MEDIUM_PAIRS.length
-      || complexCount > MOCK_TARI_COMPLEX_PAIRS.length
-    ) {
-      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
-    }
+    const count = Number.isFinite(Number(expectedPairCount)) && Number(expectedPairCount) > 0
+      ? Math.min(MOCK_CONTEXT_PREFIXES.length, Math.round(Number(expectedPairCount)))
+      : MOCK_CONTEXT_PREFIXES.length;
+    const token = extractMockEvidenceToken(grammarTarget);
 
     const pairs = [];
-    const pushTier = (pool, count, estimatedMs) => {
-      for (let index = 0; index < count; index += 1) {
-        pairs.push({
-          englishMeaning: pool[index].englishMeaning,
-          japaneseSentence: pool[index].japaneseSentence,
-          estimatedJapaneseSpeechDurationMs: estimatedMs
-        });
-      }
-    };
-    pushTier(MOCK_TARI_SIMPLE_PAIRS, simpleCount, 2400);
-    pushTier(MOCK_TARI_MEDIUM_PAIRS, mediumCount, 3000);
-    pushTier(MOCK_TARI_COMPLEX_PAIRS, complexCount, 3800);
+    for (let index = 0; index < count; index += 1) {
+      const prefix = MOCK_CONTEXT_PREFIXES[index];
+      const japaneseSentence = `${prefix}${token}。`;
+      pairs.push({
+        englishMeaning: `Mock progressive sentence ${index + 1} for the requested grammar target.`,
+        japaneseSentence,
+        targetEvidenceSpansJa: [token],
+        estimatedJapaneseSpeechDurationMs: 2400 + (index * 120)
+      });
+    }
     return { ok: true, pairs };
+  }
+
+  function buildReviewItems(sentencePairs) {
+    return (Array.isArray(sentencePairs) ? sentencePairs : []).map((pair, index) => ({
+      id: `ps-pair-${index + 1}`,
+      englishMeaning: pair.englishMeaning,
+      japaneseSentence: pair.japaneseSentence,
+      targetEvidenceSpansJa: Array.isArray(pair.targetEvidenceSpansJa) ? pair.targetEvidenceSpansJa : []
+    }));
   }
 
   async function generatePass1(input) {
     const normalized = normalizeInput(input);
     const expectedPairCount = resolveExpectedPairCount(normalized.targetDurationSec);
-    const prompt = buildProgressiveGrammarDrillPass1Prompt(normalized);
+    const generationAttempts = mode === "mock" ? 1 : 3;
 
-    let rawOutput;
-    if (mode === "mock" || !adapter) {
-      const mockPairs = buildMockSentencePairs(expectedPairCount, normalized.grammarTarget);
-      if (!mockPairs.ok) {
-        return {
-          ok: false,
-          errorCode: mockPairs.errorCode,
-          diagnostics: [mockPairs.errorCode]
-        };
-      }
-      rawOutput = JSON.stringify({
-        sentencePairs: mockPairs.pairs,
-        diagnostics: ["mock_progressive_pairs"],
-        warnings: []
-      });
-    } else {
-      try {
-        const providerResult = await adapter.generatePass1({
-          prompt,
-          input: normalized
+    let lastFailureDiagnostics = ["progressive_generation_failed"];
+    let rejectionFeedback = [];
+
+    for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
+      const prompt = buildProgressiveGrammarDrillPass1Prompt(normalized);
+
+      let rawOutput;
+      if (mode === "mock" || !adapter) {
+        const mockPairs = buildMockSentencePairs(expectedPairCount, normalized.grammarTarget);
+        rawOutput = JSON.stringify({
+          sentencePairs: mockPairs.pairs,
+          diagnostics: ["mock_progressive_pairs"],
+          warnings: []
         });
-        rawOutput = providerResult && providerResult.rawOutput ? String(providerResult.rawOutput) : null;
-      } catch (error) {
-        return {
-          ok: false,
-          errorCode: error.code || ERROR_CODES.PROVIDER_ERROR,
-          diagnostics: [String(error.message || "Provider error")]
-        };
+      } else {
+        try {
+          const providerResult = await adapter.generatePass1({
+            prompt,
+            input: normalized,
+            rejectionFeedback
+          });
+          rawOutput = providerResult && providerResult.rawOutput ? String(providerResult.rawOutput) : null;
+        } catch (error) {
+          // Transport-style failures are not retried here; fail closed.
+          return {
+            ok: false,
+            errorCode: error.code || ERROR_CODES.PROVIDER_ERROR,
+            diagnostics: [String(error.message || "Provider error")]
+          };
+        }
       }
-    }
 
-    const validation = validateOutput(rawOutput, expectedPairCount, normalized.grammarTarget);
-    if (!validation.valid) {
+      const validation = validateOutput(rawOutput, expectedPairCount, normalized.grammarTarget);
+      if (!validation.valid) {
+        lastFailureDiagnostics = [`attempt_${attempt}_${validation.errorCode}`];
+        if (mode === "mock" || attempt >= generationAttempts) {
+          return {
+            ok: false,
+            errorCode: validation.errorCode,
+            diagnostics: [validation.errorCode]
+          };
+        }
+        continue;
+      }
+
+      const reviewItems = buildReviewItems(validation.parsed.sentencePairs);
+      const reviewContext = {
+        grammarTarget: normalized.grammarTarget,
+        learnerLevel: normalized.learnerLevel
+      };
+      const reviewResult = await progressiveReviewRunner(adapter, reviewItems, reviewContext, mode);
+
+      if (!reviewResult.ok) {
+        // A reviewer-unavailable/transport failure carries an errorCode: fail
+        // closed immediately rather than accepting unreviewed content.
+        if (reviewResult.errorCode) {
+          return {
+            ok: false,
+            errorCode: reviewResult.errorCode,
+            diagnostics: Array.isArray(reviewResult.diagnostics) && reviewResult.diagnostics.length > 0
+              ? reviewResult.diagnostics
+              : [reviewResult.errorCode]
+          };
+        }
+
+        // Otherwise the reviewer rejected content: regenerate with concise
+        // structured feedback up to the bounded attempt count.
+        const rejected = (Array.isArray(reviewResult.reviews) ? reviewResult.reviews : [])
+          .filter((review) => review && review.valid === false)
+          .map((review) => `${review.id}:${review.reason || "rejected"}`);
+        rejectionFeedback = rejected;
+        lastFailureDiagnostics = [
+          `attempt_${attempt}_review_rejected`,
+          ...(rejected.length > 0 ? [`rejected_items=${rejected.join("; ")}`] : []),
+          ...(Array.isArray(reviewResult.diagnostics) ? reviewResult.diagnostics : [])
+        ];
+        if (attempt >= generationAttempts) {
+          return {
+            ok: false,
+            errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_REVIEW_REJECTED",
+            diagnostics: [
+              `review_rejected_after_${generationAttempts}_attempts`,
+              ...lastFailureDiagnostics
+            ]
+          };
+        }
+        continue;
+      }
+
       return {
-        ok: false,
-        errorCode: validation.errorCode,
-        diagnostics: [validation.errorCode]
+        ok: true,
+        pass1Result: {
+          ...normalized,
+          ...validation.parsed,
+          diagnostics: [
+            ...(Array.isArray(validation.parsed.diagnostics) ? validation.parsed.diagnostics : []),
+            ...(Array.isArray(reviewResult.diagnostics) ? reviewResult.diagnostics : [])
+          ]
+        }
       };
     }
 
     return {
-      ok: true,
-      pass1Result: {
-        ...normalized,
-        ...validation.parsed
-      }
+      ok: false,
+      errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_GENERATION_INVALID",
+      diagnostics: [`generation_failed_after_${generationAttempts}_attempts`, ...lastFailureDiagnostics]
     };
   }
 

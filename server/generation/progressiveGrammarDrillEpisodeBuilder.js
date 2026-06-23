@@ -127,29 +127,9 @@ function calculateProgressivePauseMs(japaneseSentence, estimatedSpeechDurationMs
   return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, candidate));
 }
 
-function buildSentenceSeed(normalized) {
-  const grammarTarget = String(normalized && normalized.grammarTarget || "");
-  if (grammarTarget.includes("たり")) {
-    return [
-      {
-        meaning: "On weekends, I watch movies and read books.",
-        sentence: "週末は映画を見たり、本を読んだりします。"
-      },
-      {
-        meaning: "In the morning, I walk and drink coffee before studying.",
-        sentence: "朝は散歩したり、コーヒーを飲んでから勉強したりします。"
-      },
-      {
-        meaning: "At night, I listen to music, write my diary, and review tomorrow's plan.",
-        sentence: "夜は音楽を聞いたり、日記を書いたり、明日の予定を見直したりします。"
-      },
-      {
-        meaning: "On holidays, I cook, meet friends, and prepare meals for the next week.",
-        sentence: "休みの日は料理をしたり、友だちに会ったり、来週の作り置きをしたりします。"
-      }
-    ];
-  }
-
+function buildSentenceSeed() {
+  // Grammar-agnostic fallback seed used only when no generated sentence pairs are
+  // supplied. It does not depend on any specific grammar target.
   return [
     {
       meaning: "I study in the morning and exercise in the evening.",
@@ -174,27 +154,7 @@ function selectSentenceCount(targetDurationSec) {
   return resolveProgressiveDurationProfile(targetDurationSec).sentenceCount;
 }
 
-function normalizeJapaneseSentenceText(value) {
-  return String(value || "").trim().replace(/[。！？.!?]+$/u, "").trim();
-}
-
-function extractWishPredicateSignature(sentence) {
-  const normalized = normalizeJapaneseSentenceText(sentence);
-  if (!normalized || !normalized.includes("といい")) {
-    return "";
-  }
-
-  const toIiIndex = normalized.indexOf("といい");
-  const head = toIiIndex >= 0 ? normalized.slice(0, toIiIndex) : normalized;
-  const withoutSubject = head.replace(/^[^はがをにでへも]*[はがをにでへも]/u, "").trim();
-  const collapsed = (withoutSubject || head)
-    .replace(/\s+/g, "")
-    // Normalize accidental repeated kana/kanji typing like "混んんで" -> "混んで"
-    .replace(/([ぁ-ゖァ-ヺ一-龯ー])\1+/gu, "$1");
-  return collapsed;
-}
-
-function expandSentencePairsToCount(pairs, count, normalized) {
+function expandSentencePairsToCount(pairs, count) {
   if (!Array.isArray(pairs) || pairs.length === 0) {
     return [];
   }
@@ -203,7 +163,6 @@ function expandSentencePairsToCount(pairs, count, normalized) {
   const deduped = [];
   const seenSourceSentences = new Set();
   const seenSourcePairKeys = new Set();
-  const seenSourceSignatures = new Set();
   for (const pair of pairs) {
     const meaning = String(pair && pair.meaning || "").trim();
     const sentence = String(pair && pair.sentence || "").trim();
@@ -214,15 +173,8 @@ function expandSentencePairsToCount(pairs, count, normalized) {
     if (seenSourcePairKeys.has(pairKey) || seenSourceSentences.has(sentence)) {
       continue;
     }
-    const signature = extractWishPredicateSignature(sentence);
-    if (signature && seenSourceSignatures.has(signature)) {
-      continue;
-    }
     seenSourcePairKeys.add(pairKey);
     seenSourceSentences.add(sentence);
-    if (signature) {
-      seenSourceSignatures.add(signature);
-    }
     deduped.push(pair);
   }
 
@@ -237,17 +189,8 @@ function clampPauseMs(value) {
   return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
 }
 
-function describeGrammarTargetInEnglish(grammarTarget) {
-  const target = String(grammarTarget || "");
-  if (target.includes("たり")) {
-    return "listing multiple actions naturally";
-  }
-  if (target.includes("といい")) {
-    return "expressing hopes and wishes naturally";
-  }
-  if (target.includes("たい")) {
-    return "talking about what you want to do";
-  }
+function describeGrammarTargetInEnglish() {
+  // Grammar-agnostic: the cue never names or special-cases a construction.
   return "using the target grammar naturally";
 }
 

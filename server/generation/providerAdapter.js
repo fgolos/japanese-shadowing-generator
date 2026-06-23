@@ -283,12 +283,46 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewProgressiveGrammarDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item, index) => ({
+        id: item.id || `ps-pair-${index + 1}`,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_PROGRESSIVE_GRAMMAR_DRILL_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["PROGRESSIVE_GRAMMAR_DRILL_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "progressive_drill_linguistic_review"
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
     generateTextbookExerciseAnalysis,
     reviewTransformationDrill,
     reviewVocabularyDrill,
+    reviewProgressiveGrammarDrill,
     stripMarkdownFence,
     mode
   };
