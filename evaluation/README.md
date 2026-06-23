@@ -21,12 +21,31 @@ This harness is **evaluation-only**:
 Three independent layers of evidence — never collapsed into a single score:
 
 1. **Deterministic checks** (always run, free, offline). Structural and contract
-   guarantees: canonical formats/episode types, grounding mode, planner
-   confidence range, non-empty sections/script, non-zero audio, monotonic and
-   well-ordered playback sync (`endMs >= speechEndMs >= startMs`), library
-   playback, required/forbidden strings, duration ratio, and a **response
-   privacy** check (no plans, normalized requests, prompts, or image data URLs
-   leak into the public response). These are objective pass/warning/fail signals.
+   guarantees: generation success, canonical formats/episode types, grounding
+   mode, planner confidence range, non-empty sections/script, non-zero audio,
+   monotonic and well-ordered playback sync (`endMs >= speechEndMs >= startMs`),
+   library playback, required/forbidden strings, duration ratio, and a
+   **response privacy** check (no plans, normalized requests, prompts, or image
+   data URLs leak into the public response). Every execution receives a result
+   with one of these statuses:
+   - **pass** — all hard checks passed and no warnings fired.
+   - **warning** — all hard checks passed but one or more soft-quality checks
+     (low planner confidence, small script, low Japanese-character count, low
+     unique-line ratio) fired.
+   - **fail** — at least one hard rule was violated.
+   - **generation failed** — generation itself did not succeed (HTTP/request,
+     planner, adaptation, generation, or artifact failure). The hard
+     `generation_succeeded` check fails, the episode/audio/sync/library checks
+     are recorded as `skip` (not a wall of redundant failures), and the
+     preserved error codes plus orchestration stage are carried into the report
+     and dashboard. A failed generation is **always** a deterministic `fail`,
+     never `missing`.
+   - **evaluation data missing** — reserved *only* for genuinely incomplete or
+     corrupted run storage (e.g. no `response.json` was ever written). It is
+     never produced for a generation that ran and failed.
+
+   These are objective signals: a deterministic `fail` flags something to look
+   at, but does **not** by itself mean you must reject the episode.
 
 2. **AI judge** (opt-in, paid). A rigorous Japanese-pedagogy reviewer scores
    eight dimensions (1–5) and lists concrete critical issues. The judge prompt
@@ -40,9 +59,22 @@ Three independent layers of evidence — never collapsed into a single score:
      deployment when possible.
    - The judge does **not** score audio/pronunciation.
 
-3. **Human review** (free, offline dashboard). The final authority. The
-   dashboard adds an `audioAndShadowingExperience` dimension the AI judge cannot
-   assess, plus a verdict (`accept` / `needs_work` / `reject`) and notes.
+3. **Human review** (free, offline dashboard). The final authority. Listen to
+   the audio, read the transcript, score each dimension (1–5), and record a
+   verdict. The dashboard adds an `audioAndShadowingExperience` dimension the AI
+   judge cannot assess.
+
+   **Score anchors (every dimension):** 1 = unusable · 2 = weak ·
+   3 = acceptable · 4 = good · 5 = excellent.
+
+   **Verdicts:**
+   - `accept` — good enough to use as-is.
+   - `needs_work` — usable idea but requires fixes.
+   - `reject` — not usable.
+
+   Generation failures are shown for diagnosis but are **not human-reviewable**
+   and are excluded from review completion. A deterministic failure does **not**
+   automatically force a `reject` — your judgement is the source of truth.
 
 A candidate run is **never** declared better than a baseline solely from the AI
 judge — deterministic, AI, and human evidence are reported separately.
@@ -50,12 +82,24 @@ judge — deterministic, AI, and human evidence are reported separately.
 ## Corpus
 
 `corpus/phase6-baseline.json` (validated by `corpus/phase6-baseline.schema.json`)
-contains 24 curated cases: 21 enabled text cases spanning all five practice
+contains 24 curated cases: **18 enabled** text cases spanning the practice
 formats (`auto`, `dialogue_practice`, `progressive_sentence_drill`,
-`vocabulary_drill`, `transformation_drill`), multiple input languages
-(Japanese / English / Russian), and all three durations (180 / 300 / 420s).
-Three image cases are present but **disabled by default** because they reference
-private assets.
+`vocabulary_drill`), multiple input languages (Japanese / English / Russian),
+and all three durations (180 / 300 / 420s). The remaining **6 cases are
+disabled by default** because they require private image assets (see below).
+
+### Transformation Drill requires exactly one image
+
+The finalized **Transformation Drill** generator operates on a single source
+worksheet image. An explicit, enabled `transformation_drill` case must therefore
+supply **exactly one** `imagePath`:
+
+- a text-only `transformation_drill` case is rejected at dry-run, and
+- a `transformation_drill` case with two or more images is rejected at dry-run.
+
+Use `auto` (or a planner-only case) for text-driven transformation practice. The
+baseline ships the transformation cases disabled with a `disabledReason` until
+the private worksheet asset is supplied.
 
 ### Private images
 
@@ -96,19 +140,38 @@ scripts). Safe defaults: `planner=mock`, `generation=mock`, `speech=mock`,
 | `dry-run` | Validate the corpus + enabled images, compute call counts, print the plan. No server, no calls. |
 | `run` | Execute the pipeline and write per-execution artifacts + reports. |
 | `report` | Regenerate `summary.json` / `summary.csv` / `report.html` for a run. |
+| `recheck` | Recompute deterministic evaluations for a stored run **from disk** and regenerate reports. No generation, no server, no AI/speech — used to correct an already-paid run without regenerating it. AI and human reviews are preserved. |
 | `review` | Serve the localhost human-review dashboard (binds to `127.0.0.1` only). |
 | `compare` | Compare a candidate run against a baseline run. |
 
 Key options: `--corpus <path>`, `--run-id <id>`, `--case <id>` (repeatable),
 `--tag <tag>` (repeatable), `--max-cases <n>`, `--planner mock|ai`,
 `--generation mock|real`, `--speech mock|real`, `--judge off|ai`,
-`--concurrency 1..3`, `--retries 0..1`, `--resume`, `--allow-paid-calls`,
-`--dry-run`. `review` and `report` accept `--run latest`. `compare` requires
-`--baseline <id>` and `--candidate <id>`.
+`--concurrency 1..3`, `--retries 0..1`, `--resume`, `--force`,
+`--allow-paid-calls`, `--dry-run`. `review`, `report`, and `recheck` accept
+`--run latest`. `compare` requires `--baseline <id>` and `--candidate <id>`.
 
 Runs are **resumable**: re-run with `--resume` and the same `--run-id` to skip
 already-completed executions. `Ctrl+C` stops cleanly and marks remaining work
-`interrupted`.
+`interrupted`. If a run directory already exists, the CLI refuses to start
+unless you pass `--resume` (continue it) or `--force` (safely delete and
+recreate **only** that run's directory — the deletion is always contained within
+`evaluation/runs/`). `--resume` and `--force` are mutually exclusive.
+
+To correct an already-paid run without regenerating anything — for example after
+this evaluation hardening — recompute its deterministic results from the stored
+files:
+
+```powershell
+npm run eval:recheck -- --run latest
+```
+
+`recheck` reads each execution's stored `response.json`, `script.txt`,
+`audio.mp3`, and saved library response, recomputes the deterministic
+evaluation (turning any stored failed generation into a deterministic `fail`),
+updates `deterministicStatus`, and regenerates the reports. It makes **no**
+network, AI, or speech calls and never touches `ai-review.json` or
+`human-review.json`.
 
 ## Recommended first run (PowerShell)
 
@@ -157,4 +220,5 @@ npm run test:eval
 
 All evaluation tests are offline and make no network calls. The AI judge and
 provider tests inject a fake `fetch`; the runner tests perform a full
-mock-mode end-to-end run with no external services.
+mock-mode end-to-end run with no external services; and the `recheck` tests
+assert that recomputation touches no network and preserves stored reviews.

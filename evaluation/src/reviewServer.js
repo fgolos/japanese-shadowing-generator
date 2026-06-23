@@ -22,6 +22,20 @@ const HUMAN_SCORE_DIMENSIONS = [
   "overallUsefulness"
 ];
 
+// Friendly names and one-line descriptions for each human scoring dimension,
+// shown in the dashboard so reviewers do not have to interpret camelCase keys.
+const HUMAN_SCORE_DIMENSION_META = [
+  { key: "japaneseCorrectness", label: "Japanese correctness", description: "Grammar, particles, conjugation, and word choice are correct." },
+  { key: "naturalness", label: "Naturalness", description: "Sounds like natural Japanese a native speaker would actually say." },
+  { key: "grounding", label: "Grounding", description: "Faithful to the source text/images and the requested topic." },
+  { key: "formatSuitability", label: "Format suitability", description: "Content fits the selected practice format." },
+  { key: "pedagogicalUsefulness", label: "Pedagogical usefulness", description: "Actually helps the learner practise and improve." },
+  { key: "progressionAndRepetition", label: "Progression & repetition", description: "Sensible ordering and useful, not excessive, repetition." },
+  { key: "levelAppropriateness", label: "Level appropriateness", description: "Matches a lower-intermediate (Genki II ~L16) learner." },
+  { key: "audioAndShadowingExperience", label: "Audio & shadowing experience", description: "Pacing, pauses, and audio support comfortable shadowing." },
+  { key: "overallUsefulness", label: "Overall usefulness", description: "Overall, how useful is this episode for the learner." }
+];
+
 const VERDICTS = new Set(["accept", "needs_work", "reject"]);
 
 const MIME_BY_EXT = {
@@ -157,39 +171,72 @@ function buildDashboardHtml(runId) {
 <style>
   body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 1rem; color: #1c1c1c; }
   header { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-  .filters { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.75rem 0; }
+  .filters { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.75rem 0; align-items: center; }
   .card { border: 1px solid #d0d0d0; border-radius: 6px; padding: 1rem; margin-bottom: 1rem; }
-  .scores { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.5rem; }
+  .card.failed { background: #fcf3f2; border-color: #e6b4ae; }
+  .scores { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.6rem; margin: 0.6rem 0; }
+  .score label { font-size: 0.85rem; display: block; font-weight: 600; }
+  .score .desc { font-size: 0.75rem; color: #555; font-weight: 400; }
   label { font-size: 0.85rem; display: block; }
-  pre { background: #f6f6f6; padding: 0.5rem; overflow:auto; max-height: 220px; font-size: 0.8rem; }
+  pre { background: #f6f6f6; padding: 0.5rem; overflow:auto; max-height: 240px; font-size: 0.8rem; white-space: pre-wrap; }
   audio { width: 320px; }
   .thumb { max-width: 120px; max-height: 120px; border: 1px solid #ccc; margin-right: 4px; }
-  .done { opacity: 0.6; }
+  .done { opacity: 0.65; }
   button { cursor: pointer; }
-  .pill { padding: 1px 6px; border-radius: 10px; font-size: 0.75rem; }
-  .status-pass { background:#d8f2de; } .status-warning { background:#fbf0c6; } .status-fail { background:#f7d6d3; }
+  .pill { padding: 1px 6px; border-radius: 10px; font-size: 0.75rem; margin-right: 4px; }
+  .status-pass { background:#d8f2de; } .status-warning { background:#fbf0c6; }
+  .status-fail { background:#f7d6d3; } .status-missing { background:#e3e3e3; }
+  .status-generation_failed { background:#f7d6d3; }
+  .panel { background:#eef4fb; border:1px solid #c5d8ef; border-radius:6px; padding:0.75rem 1rem; margin-bottom:1rem; }
+  .panel h2 { margin: 0.2rem 0; font-size: 1rem; }
+  .panel ul { margin: 0.3rem 0; padding-left: 1.2rem; }
+  .meta-row { margin: 0.3rem 0; font-size: 0.85rem; }
+  .checks li.fail { color:#b3261e; } .checks li.warning { color:#8a6d00; }
+  .failed-banner { font-weight:600; color:#b3261e; margin:0.4rem 0; }
+  .saved-note { font-size:0.8rem; color:#176f2c; margin-left:0.5rem; }
 </style>
 </head>
 <body>
 <header>
   <h1>Human review</h1>
   <span id="completion"></span>
-  <button id="prevUnresolved">Prev unresolved</button>
-  <button id="nextUnresolved">Next unresolved</button>
+  <button id="prevUnresolved">◀ Prev unresolved</button>
+  <button id="nextUnresolved">Next unresolved ▶</button>
   <a href="/api/export/human-review.json" download>Export JSON</a>
   <a href="/api/export/human-review.csv" download>Export CSV</a>
   <a href="/report.html">Open report</a>
 </header>
+
+<section class="panel" id="explanation">
+  <h2>How to use this dashboard</h2>
+  <ul>
+    <li><strong>Deterministic evaluation</strong> — automated, objective checks (status ok, canonical formats, sync ordering, library playability, privacy, etc.). <em>pass</em> = all checks passed; <em>warning</em> = soft-quality concerns; <em>fail</em> = a hard rule was violated; <em>generation failed</em> = no episode was produced. A deterministic failure does <strong>not</strong> automatically mean you should reject the episode — it flags something to look at.</li>
+    <li><strong>AI review</strong> — an automated LLM judge's opinion (summary, per-dimension scores, strengths, and issues). It is advisory input, not a verdict.</li>
+    <li><strong>Human review (you)</strong> — listen to the audio, read the transcript, and score the episode on each dimension (1–5), then record a verdict. Your judgement is the source of truth.</li>
+  </ul>
+  <div class="meta-row"><strong>Score anchors:</strong> 1 = unusable · 2 = weak · 3 = acceptable · 4 = good · 5 = excellent.</div>
+  <div class="meta-row"><strong>Verdicts:</strong> <em>accept</em> = good enough to use as-is · <em>needs_work</em> = usable idea but requires fixes · <em>reject</em> = not usable.</div>
+  <div class="meta-row">Generation failures are shown for diagnosis but are <strong>not human-reviewable</strong> and are excluded from review completion.</div>
+</section>
+
 <div class="filters">
   <input id="filterTag" placeholder="filter tag" />
   <input id="filterFormat" placeholder="filter selected format" />
   <select id="filterDet"><option value="">any deterministic</option><option>pass</option><option>warning</option><option>fail</option></select>
   <select id="filterVerdict"><option value="">any verdict</option><option>accept</option><option>needs_work</option><option>reject</option><option value="__none">unreviewed</option></select>
+  <select id="filterType">
+    <option value="">all executions</option>
+    <option value="reviewable">reviewable only</option>
+    <option value="technical">technical failures only</option>
+  </select>
 </div>
 <div id="list"></div>
 <script>
-const DIMS = ${JSON.stringify(HUMAN_SCORE_DIMENSIONS)};
+const DIMS = ${JSON.stringify(HUMAN_SCORE_DIMENSION_META)};
 let state = { records: [], reviews: {} };
+const cardIndex = new Map();   // executionId -> { el, setSaved }
+let visibleOrder = [];         // executionIds in current visible order
+let focusIndex = -1;           // pointer for prev/next unresolved navigation
 
 async function load() {
   const res = await fetch('/api/state');
@@ -197,36 +244,87 @@ async function load() {
   render();
 }
 
+function isReviewable(r) { return !r.generationFailed; }
+function isReviewed(r) {
+  const rev = state.reviews[r.executionId];
+  return Boolean(rev && rev.verdict);
+}
+
 function passesFilters(r) {
   const tag = document.getElementById('filterTag').value.trim();
   const fmt = document.getElementById('filterFormat').value.trim();
   const det = document.getElementById('filterDet').value;
   const verdict = document.getElementById('filterVerdict').value;
+  const type = document.getElementById('filterType').value;
   if (tag && !(r.tags || []).includes(tag)) return false;
-  if (fmt && (r.metrics && r.metrics.selectedFormat) !== fmt) return false;
+  if (fmt && r.selectedFormat !== fmt) return false;
   if (det && (r.deterministicStatus || '') !== det) return false;
+  if (type === 'reviewable' && !isReviewable(r)) return false;
+  if (type === 'technical' && isReviewable(r)) return false;
   const rev = state.reviews[r.executionId];
   if (verdict === '__none' && rev && rev.verdict) return false;
   if (verdict && verdict !== '__none' && (!rev || rev.verdict !== verdict)) return false;
   return true;
 }
 
+function updateCompletion() {
+  const reviewable = state.records.filter(isReviewable);
+  const reviewed = reviewable.filter(isReviewed).length;
+  document.getElementById('completion').textContent =
+    reviewed + ' / ' + reviewable.length + ' reviewable episodes reviewed';
+}
+
 function render() {
   const list = document.getElementById('list');
   list.textContent = '';
+  cardIndex.clear();
   const visible = state.records.filter(passesFilters);
-  let reviewed = 0;
-  for (const r of state.records) { if (state.reviews[r.executionId] && state.reviews[r.executionId].verdict) reviewed++; }
-  document.getElementById('completion').textContent = reviewed + ' / ' + state.records.length + ' reviewed';
+  visibleOrder = visible.map((r) => r.executionId);
+  focusIndex = -1;
   for (const r of visible) { list.appendChild(renderCard(r)); }
+  updateCompletion();
+}
+
+function addMeta(card, labelText, valueText) {
+  if (!valueText && valueText !== 0) return;
+  const div = document.createElement('div');
+  div.className = 'meta-row';
+  const b = document.createElement('strong');
+  b.textContent = labelText + ': ';
+  div.appendChild(b);
+  const span = document.createElement('span');
+  span.textContent = String(valueText);
+  div.appendChild(span);
+  card.appendChild(div);
+}
+
+function renderChecks(card, title, checks, cls) {
+  if (!checks || checks.length === 0) return;
+  const h = document.createElement('div');
+  h.className = 'meta-row';
+  const b = document.createElement('strong');
+  b.textContent = title + ':';
+  h.appendChild(b);
+  card.appendChild(h);
+  const ul = document.createElement('ul');
+  ul.className = 'checks';
+  for (const c of checks) {
+    const li = document.createElement('li');
+    li.className = cls;
+    li.textContent = c.id + ' — ' + (c.message || '');
+    ul.appendChild(li);
+  }
+  card.appendChild(ul);
 }
 
 function renderCard(r) {
   const dir = 'executions/' + encodeURIComponent(r.executionId);
   const card = document.createElement('div');
   card.className = 'card';
+  const failed = r.generationFailed;
+  if (failed) card.classList.add('failed');
   const existing = state.reviews[r.executionId] || { scores: {}, verdict: '', notes: '' };
-  if (existing.verdict) card.classList.add('done');
+  if (!failed && existing.verdict) card.classList.add('done');
 
   const h = document.createElement('h3');
   h.textContent = r.executionId + ' — ' + (r.title || '');
@@ -234,46 +332,77 @@ function renderCard(r) {
 
   const meta = document.createElement('div');
   const detPill = document.createElement('span');
-  detPill.className = 'pill status-' + (r.deterministicStatus || 'fail');
-  detPill.textContent = 'deterministic: ' + (r.deterministicStatus || 'missing');
+  detPill.className = 'pill status-' + (failed ? 'generation_failed' : (r.deterministicStatus || 'missing'));
+  detPill.textContent = failed ? 'generation failed' : ('deterministic: ' + (r.deterministicStatus || 'missing'));
   meta.appendChild(detPill);
-  const fmt = document.createElement('span');
-  fmt.textContent = '  ' + ((r.metrics && r.metrics.requestedFormat) || '') + ' \u2192 ' + ((r.metrics && r.metrics.selectedFormat) || '');
-  meta.appendChild(fmt);
   card.appendChild(meta);
 
-  if (r.hasAudio) {
-    const audio = document.createElement('audio');
-    audio.controls = true; audio.preload = 'none'; audio.src = dir + '/audio.mp3';
-    card.appendChild(audio);
-  }
+  addMeta(card, 'Original request', r.requestText || '(none)');
+  addMeta(card, 'Format', (r.requestedFormat || '(auto)') + ' \\u2192 ' + (r.selectedFormat || '(n/a)'));
+  addMeta(card, 'Generation status', r.generationStatus || '(unknown)');
+  if (r.orchestrationStage) addMeta(card, 'Orchestration stage', r.orchestrationStage);
+  if (r.errorCodes && r.errorCodes.length) addMeta(card, 'Error codes', r.errorCodes.join(', '));
+  const durText = (r.targetDurationSec != null ? r.targetDurationSec + 's target' : 'target n/a')
+    + ' / ' + (r.actualDurationSec != null ? Math.round(r.actualDurationSec) + 's actual' : 'actual n/a');
+  addMeta(card, 'Duration', durText);
+
+  renderChecks(card, 'Failing checks', r.failingChecks, 'fail');
+  renderChecks(card, 'Warning checks', r.warningChecks, 'warning');
+
   for (const name of (r.sourceImages || [])) {
     const img = document.createElement('img');
     img.className = 'thumb'; img.alt = 'source image'; img.src = dir + '/source-images/' + name;
     card.appendChild(img);
   }
 
+  if (r.aiReview) {
+    const aiWrap = document.createElement('div');
+    aiWrap.className = 'meta-row';
+    const b = document.createElement('strong');
+    b.textContent = 'AI review:';
+    aiWrap.appendChild(b);
+    card.appendChild(aiWrap);
+    const ai = document.createElement('pre');
+    ai.textContent = JSON.stringify(r.aiReview, null, 2);
+    card.appendChild(ai);
+  }
+
+  if (failed) {
+    const banner = document.createElement('div');
+    banner.className = 'failed-banner';
+    banner.textContent = 'Generation failed — not human-reviewable. No quality score is collected for this execution.';
+    card.appendChild(banner);
+    cardIndex.set(r.executionId, { el: card, setSaved: () => {} });
+    return card;
+  }
+
+  if (r.hasAudio) {
+    const audio = document.createElement('audio');
+    audio.controls = true; audio.preload = 'none'; audio.src = dir + '/audio.mp3';
+    card.appendChild(audio);
+  }
   const transcript = document.createElement('pre');
   transcript.textContent = r.scriptText || '(no transcript)';
   card.appendChild(transcript);
-
-  if (r.aiReview) {
-    const ai = document.createElement('pre');
-    ai.textContent = 'AI review: ' + JSON.stringify(r.aiReview, null, 2);
-    card.appendChild(ai);
-  }
 
   const scores = document.createElement('div');
   scores.className = 'scores';
   const inputs = {};
   for (const dim of DIMS) {
+    const wrap = document.createElement('div');
+    wrap.className = 'score';
     const label = document.createElement('label');
-    label.textContent = dim;
+    label.textContent = dim.label;
+    const desc = document.createElement('span');
+    desc.className = 'desc';
+    desc.textContent = dim.description;
+    label.appendChild(document.createElement('br'));
+    label.appendChild(desc);
     const select = document.createElement('select');
     const blank = document.createElement('option'); blank.value=''; blank.textContent='—'; select.appendChild(blank);
     for (let n = 1; n <= 5; n++) { const o = document.createElement('option'); o.value=String(n); o.textContent=String(n); select.appendChild(o); }
-    if (existing.scores && existing.scores[dim]) select.value = String(existing.scores[dim]);
-    label.appendChild(select); scores.appendChild(label); inputs[dim] = select;
+    if (existing.scores && existing.scores[dim.key]) select.value = String(existing.scores[dim.key]);
+    wrap.appendChild(label); wrap.appendChild(select); scores.appendChild(wrap); inputs[dim.key] = select;
   }
   card.appendChild(scores);
 
@@ -288,37 +417,78 @@ function renderCard(r) {
   notes.value = existing.notes || '';
   card.appendChild(notes);
 
-  const status = document.createElement('span');
-  const save = async () => {
-    const payload = { scores: {}, verdict: verdict.value || null, notes: notes.value };
-    for (const dim of DIMS) { if (inputs[dim].value) payload.scores[dim] = Number(inputs[dim].value); }
-    status.textContent = ' saving…';
-    const res = await fetch('/api/reviews/' + encodeURIComponent(r.executionId), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (data.status === 'ok') { state.reviews[r.executionId] = data.review; status.textContent = ' saved'; render(); }
-    else { status.textContent = ' error'; }
+  const saveBtn = document.createElement('button');
+  saveBtn.textContent = 'Save review';
+  const savedNote = document.createElement('span');
+  savedNote.className = 'saved-note';
+  const refreshSavedNote = () => {
+    const rev = state.reviews[r.executionId];
+    savedNote.textContent = rev && rev.reviewedAt
+      ? 'Saved ' + new Date(rev.reviewedAt).toLocaleString() + (rev.verdict ? ' · ' + rev.verdict : '')
+      : '';
   };
-  for (const dim of DIMS) inputs[dim].addEventListener('change', save);
-  verdict.addEventListener('change', save);
-  notes.addEventListener('change', save);
-  card.appendChild(status);
+  refreshSavedNote();
+
+  saveBtn.addEventListener('click', async () => {
+    const payload = { scores: {}, verdict: verdict.value || null, notes: notes.value };
+    for (const dim of DIMS) { if (inputs[dim.key].value) payload.scores[dim.key] = Number(inputs[dim.key].value); }
+    saveBtn.disabled = true;
+    savedNote.textContent = ' saving…';
+    try {
+      const res = await fetch('/api/reviews/' + encodeURIComponent(r.executionId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        // Update internal state only; do NOT rebuild the list or jump the page.
+        state.reviews[r.executionId] = data.review;
+        if (data.review.verdict) card.classList.add('done'); else card.classList.remove('done');
+        refreshSavedNote();
+        updateCompletion();
+      } else {
+        savedNote.textContent = ' error: ' + (data.message || 'save failed');
+      }
+    } catch (_e) {
+      savedNote.textContent = ' error saving';
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  const actionRow = document.createElement('div');
+  actionRow.appendChild(saveBtn);
+  actionRow.appendChild(savedNote);
+  card.appendChild(actionRow);
+
+  cardIndex.set(r.executionId, { el: card, setSaved: refreshSavedNote });
   return card;
 }
 
-function jumpUnresolved(dir) {
-  const visible = state.records.filter(passesFilters);
-  const idx = visible.findIndex((r) => !(state.reviews[r.executionId] && state.reviews[r.executionId].verdict));
-  const target = idx >= 0 ? visible[idx] : null;
-  if (target) {
-    const cards = document.querySelectorAll('.card');
-    const pos = visible.indexOf(target);
-    if (cards[pos]) cards[pos].scrollIntoView({ behavior: 'smooth' });
+// Navigate to the next/prev unresolved reviewable card among visible cards.
+// Both directions genuinely move relative to the current focus position.
+function jumpUnresolved(direction) {
+  const isUnresolved = (executionId) => {
+    const r = state.records.find((x) => x.executionId === executionId);
+    return r && isReviewable(r) && !isReviewed(r);
+  };
+  const n = visibleOrder.length;
+  if (n === 0) return;
+  let idx = focusIndex;
+  for (let step = 0; step < n; step++) {
+    idx += direction;
+    if (idx < 0) idx = n - 1;
+    if (idx >= n) idx = 0;
+    if (isUnresolved(visibleOrder[idx])) {
+      focusIndex = idx;
+      const entry = cardIndex.get(visibleOrder[idx]);
+      if (entry && entry.el) entry.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
   }
 }
 
-['filterTag','filterFormat','filterDet','filterVerdict'].forEach((id)=>document.getElementById(id).addEventListener('input', render));
+['filterTag','filterFormat','filterDet','filterVerdict','filterType'].forEach((id)=>document.getElementById(id).addEventListener('input', render));
+['filterDet','filterVerdict','filterType'].forEach((id)=>document.getElementById(id).addEventListener('change', render));
 document.getElementById('nextUnresolved').addEventListener('click', ()=>jumpUnresolved(1));
 document.getElementById('prevUnresolved').addEventListener('click', ()=>jumpUnresolved(-1));
 load();
@@ -337,16 +507,30 @@ function buildStatePayload(runStore) {
     } catch (_error) {
       scriptText = "";
     }
+    const metrics = record.metrics || {};
+    const aiReviewBody = record.aiReview && record.aiReview.review ? record.aiReview.review : null;
     return {
       executionId: record.executionId,
       title: record.title,
       tags: record.tags,
-      metrics: record.metrics,
+      requestText: record.requestText || "",
+      requestedFormat: record.requestedPracticeFormat || metrics.requestedFormat || "",
+      selectedFormat: metrics.selectedFormat || "",
+      generationStatus: record.generationStatus || "",
+      displayStatus: record.displayStatus,
+      generationFailed: record.displayStatus === "generation_failed",
+      orchestrationStage: record.orchestrationStage || null,
+      errorCodes: Array.isArray(record.errorCodes) ? record.errorCodes : [],
+      targetDurationSec: record.targetDurationSec,
+      actualDurationSec: typeof metrics.actualDurationSec === "number" ? metrics.actualDurationSec : null,
       deterministicStatus: record.deterministic ? record.deterministic.status : "missing",
+      failingChecks: record.failingChecks || [],
+      warningChecks: record.warningChecks || [],
       hasAudio: record.hasAudio,
       sourceImages: record.sourceImages,
       scriptText,
-      aiReview: record.aiReview && record.aiReview.review ? record.aiReview.review : null
+      aiStatus: record.aiStatus,
+      aiReview: aiReviewBody
     };
   });
   return slim;
@@ -484,5 +668,6 @@ module.exports = {
   writeHumanReview,
   buildHumanReviewCsv,
   buildDashboardHtml,
+  buildStatePayload,
   createReviewServer
 };

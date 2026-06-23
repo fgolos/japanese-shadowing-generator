@@ -79,6 +79,44 @@ function readJsonIfExists(filePath) {
   }
 }
 
+// The five distinct outcome categories surfaced in reports and the dashboard.
+// These replace the previously ambiguous "deterministic missing" bucket.
+const DISPLAY_STATUS = Object.freeze({
+  GENERATION_FAILED: "generation_failed",
+  PASS: "pass",
+  WARNING: "warning",
+  FAIL: "fail",
+  DATA_MISSING: "evaluation_data_missing"
+});
+
+// Distinguish failure types for an execution:
+//   - generation_failed: generation itself failed (no episode produced).
+//   - pass / warning / fail: a deterministic evaluation exists and graded it.
+//   - evaluation_data_missing: run storage is incomplete or corrupted (no
+//     deterministic evaluation was ever recorded for a non-failed execution).
+function resolveDisplayStatus(record) {
+  const det = record.deterministic;
+  const generationFailed = record.generationStatus === "failed"
+    || (det && det.generationSucceeded === false);
+  if (generationFailed) {
+    return DISPLAY_STATUS.GENERATION_FAILED;
+  }
+  if (!det) {
+    return DISPLAY_STATUS.DATA_MISSING;
+  }
+  return det.status;
+}
+
+function extractChecks(record, statuses) {
+  const det = record.deterministic;
+  if (!det || !Array.isArray(det.checks)) {
+    return [];
+  }
+  return det.checks
+    .filter((check) => statuses.includes(check.status))
+    .map((check) => ({ id: check.id, message: check.message || "" }));
+}
+
 // Assemble per-execution records from a run directory on disk.
 function loadRunRecords(runStore) {
   const records = [];
@@ -105,24 +143,42 @@ function loadRunRecords(runStore) {
       : (status.judge === "ai" ? "missing" : "off");
     const scores = aiReview && aiReview.review && aiReview.review.scores ? aiReview.review.scores : {};
 
-    records.push({
+    const errorCodes = Array.isArray(status.errorCodes) && status.errorCodes.length
+      ? status.errorCodes
+      : (Array.isArray(metrics.errorCodes) ? metrics.errorCodes : []);
+    const orchestrationStage = status.orchestrationStage
+      || (metrics && metrics.orchestrationStage)
+      || null;
+
+    const record = {
       executionId,
       caseId: status.caseId || requestSummary.caseId || "",
       repetition: status.repetition || 1,
       title: requestSummary.title || "",
+      requestText: typeof requestSummary.text === "string" ? requestSummary.text : "",
+      requestedPracticeFormat: requestSummary.requestedPracticeFormat || (metrics && metrics.requestedFormat) || "",
+      targetDurationSec: typeof requestSummary.targetDurationSec === "number" ? requestSummary.targetDurationSec : null,
       tags: Array.isArray(requestSummary.tags) ? requestSummary.tags : [],
       generationStatus: status.state || "",
+      orchestrationStage,
       lessonId: status.lessonId || "",
-      errorCodes: Array.isArray(status.errorCodes) ? status.errorCodes : [],
+      errorCodes,
       hasAudio: fs.existsSync(path.join(dir, "audio.mp3")),
       hasScript: fs.existsSync(path.join(dir, "script.txt")),
+      hasResponse: fs.existsSync(path.join(dir, "response.json")),
+      hasAiReviewFile: fs.existsSync(path.join(dir, "ai-review.json")),
+      hasDeterministicFile: fs.existsSync(path.join(dir, "deterministic-evaluation.json")),
       sourceImages: listSourceImages(dir),
       metrics,
       deterministic: deterministic || null,
       aiStatus,
       aiReview: aiReview || null,
       scores
-    });
+    };
+    record.displayStatus = resolveDisplayStatus(record);
+    record.failingChecks = extractChecks(record, ["fail"]);
+    record.warningChecks = extractChecks(record, ["warning"]);
+    records.push(record);
   }
 
   return records;
@@ -147,7 +203,7 @@ function average(values) {
 }
 
 function buildSummary(runId, records) {
-  const deterministicCounts = { pass: 0, warning: 0, fail: 0, missing: 0 };
+  const deterministicCounts = { pass: 0, warning: 0, fail: 0, generationFailed: 0, evaluationDataMissing: 0 };
   const errorCodeDistribution = {};
   const autoFormatSelection = {};
   const durationRatioBuckets = { "<0.6": 0, "0.6-0.8": 0, "0.8-1.2": 0, "1.2-1.4": 0, ">1.4": 0, "n/a": 0 };
@@ -155,11 +211,13 @@ function buildSummary(runId, records) {
   const byTag = {};
 
   for (const record of records) {
-    const det = record.deterministic;
-    if (!det) {
-      deterministicCounts.missing += 1;
+    const displayStatus = record.displayStatus || resolveDisplayStatus(record);
+    if (displayStatus === DISPLAY_STATUS.GENERATION_FAILED) {
+      deterministicCounts.generationFailed += 1;
+    } else if (displayStatus === DISPLAY_STATUS.DATA_MISSING) {
+      deterministicCounts.evaluationDataMissing += 1;
     } else {
-      deterministicCounts[det.status] = (deterministicCounts[det.status] || 0) + 1;
+      deterministicCounts[displayStatus] = (deterministicCounts[displayStatus] || 0) + 1;
     }
 
     for (const code of record.errorCodes) {
@@ -262,7 +320,7 @@ function buildCsv(runId, records) {
       metrics.groundingMode || "",
       round(metrics.plannerConfidence, 3),
       record.generationStatus,
-      record.deterministic ? record.deterministic.status : "",
+      record.displayStatus || resolveDisplayStatus(record),
       record.deterministic ? record.deterministic.failureCount : "",
       record.deterministic ? record.deterministic.warningCount : "",
       record.aiStatus,
@@ -299,32 +357,88 @@ function renderDistribution(distribution) {
   return `<table><thead><tr><th>Key</th><th>Count</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+const DISPLAY_STATUS_LABELS = {
+  generation_failed: "generation failed",
+  pass: "deterministic pass",
+  warning: "deterministic warning",
+  fail: "deterministic fail",
+  evaluation_data_missing: "evaluation data missing"
+};
+
+function statusClass(displayStatus) {
+  if (displayStatus === "pass") return "status-pass";
+  if (displayStatus === "warning") return "status-warning";
+  if (displayStatus === "fail" || displayStatus === "generation_failed") return "status-fail";
+  return "status-missing";
+}
+
+// Render a table of average scores by group key (format or tag).
+function renderScoreAverages(group) {
+  const keys = Object.keys(group || {});
+  if (keys.length === 0) {
+    return "<p>No scored executions.</p>";
+  }
+  const head = `<tr><th>Key</th><th>Count</th>${SCORE_DIMENSIONS
+    .map((d) => `<th>${escapeHtml(d)}</th>`).join("")}</tr>`;
+  const rows = keys.sort().map((key) => {
+    const entry = group[key] || { count: 0, averageScores: {} };
+    const cells = SCORE_DIMENSIONS.map((d) => {
+      const value = entry.averageScores ? entry.averageScores[d] : null;
+      return `<td>${escapeHtml(round(value, 2))}</td>`;
+    }).join("");
+    return `<tr><td>${escapeHtml(key)}</td><td>${escapeHtml(entry.count)}</td>${cells}</tr>`;
+  }).join("");
+  return `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+}
+
 function buildHtml(summary, records) {
   const det = summary.deterministicCounts;
   const executionRows = records.map((record) => {
     const metrics = record.metrics || {};
     const dir = `executions/${encodeURIComponent(record.executionId)}`;
+    const displayStatus = record.displayStatus || resolveDisplayStatus(record);
     const audioCell = record.hasAudio
       ? `<audio controls preload="none" src="${escapeHtml(`${dir}/audio.mp3`)}"></audio>`
       : "—";
     const imageCells = record.sourceImages.map((name) =>
       `<img class="thumb" alt="source image" src="${escapeHtml(`${dir}/source-images/${name}`)}" />`).join(" ");
-    const detStatus = record.deterministic ? record.deterministic.status : "missing";
+
+    const statusLabel = DISPLAY_STATUS_LABELS[displayStatus] || displayStatus;
+    const errorCodeText = record.errorCodes.length
+      ? `<div><small>error codes: ${escapeHtml(record.errorCodes.join(", "))}</small></div>`
+      : "";
+    const stageText = record.orchestrationStage
+      ? `<div><small>stage: ${escapeHtml(record.orchestrationStage)}</small></div>`
+      : "";
+    const failingChecks = record.failingChecks || extractChecks(record, ["fail"]);
+    const warningChecks = record.warningChecks || extractChecks(record, ["warning"]);
+    const failingIds = failingChecks.map((c) => c.id);
+    const warningIds = warningChecks.map((c) => c.id);
+    const failingText = failingIds.length
+      ? `<div><small>failing checks: ${escapeHtml(failingIds.join(", "))}</small></div>`
+      : "";
+    const warningText = warningIds.length
+      ? `<div><small>warning checks: ${escapeHtml(warningIds.join(", "))}</small></div>`
+      : "";
+
+    // Only link to artifacts that actually exist on disk.
+    const links = [];
+    if (record.hasScript) links.push(`<a href="${escapeHtml(`${dir}/script.txt`)}">script</a>`);
+    if (record.hasResponse) links.push(`<a href="${escapeHtml(`${dir}/response.json`)}">response</a>`);
+    if (record.hasDeterministicFile) links.push(`<a href="${escapeHtml(`${dir}/deterministic-evaluation.json`)}">checks</a>`);
+    if (record.hasAiReviewFile) links.push(`<a href="${escapeHtml(`${dir}/ai-review.json`)}">ai</a>`);
+    const linksCell = links.length ? links.join(" · ") : "—";
+
     return `<tr>
       <td>${escapeHtml(record.executionId)}<br/><small>${escapeHtml(record.title)}</small></td>
       <td>${escapeHtml(record.tags.join(", "))}</td>
-      <td>${escapeHtml(metrics.requestedFormat)} &rarr; ${escapeHtml(metrics.selectedFormat)}</td>
-      <td class="status-${escapeHtml(detStatus)}">${escapeHtml(detStatus)}</td>
+      <td>${escapeHtml(record.requestedPracticeFormat || metrics.requestedFormat)} &rarr; ${escapeHtml(metrics.selectedFormat)}</td>
+      <td class="${statusClass(displayStatus)}">${escapeHtml(statusLabel)}${errorCodeText}${stageText}${failingText}${warningText}</td>
       <td>${escapeHtml(record.aiStatus)}</td>
       <td>${escapeHtml(round(metrics.durationRatio, 2))}</td>
       <td>${audioCell}</td>
       <td>${imageCells}</td>
-      <td>
-        <a href="${escapeHtml(`${dir}/script.txt`)}">script</a> ·
-        <a href="${escapeHtml(`${dir}/response.json`)}">response</a> ·
-        <a href="${escapeHtml(`${dir}/deterministic-evaluation.json`)}">checks</a> ·
-        <a href="${escapeHtml(`${dir}/ai-review.json`)}">ai</a>
-      </td>
+      <td>${linksCell}</td>
     </tr>`;
   }).join("");
 
@@ -345,6 +459,7 @@ function buildHtml(summary, records) {
   .status-pass { color: #176f2c; font-weight: 600; }
   .status-warning { color: #8a6d00; font-weight: 600; }
   .status-fail { color: #b3261e; font-weight: 600; }
+  .status-missing { color: #555; font-weight: 600; }
   .grid { display: flex; flex-wrap: wrap; gap: 2rem; }
   .grid > div { min-width: 220px; }
 </style>
@@ -352,22 +467,27 @@ function buildHtml(summary, records) {
 <body>
 <h1>Episode evaluation report</h1>
 <p>Run: <strong>${escapeHtml(summary.runId)}</strong> · Generated: ${escapeHtml(summary.generatedAt)} · Executions: ${escapeHtml(summary.executionCount)}</p>
-<h2>Deterministic outcomes</h2>
+<h2>Outcomes</h2>
 <p>
-  <span class="status-pass">pass: ${escapeHtml(det.pass || 0)}</span> ·
-  <span class="status-warning">warning: ${escapeHtml(det.warning || 0)}</span> ·
-  <span class="status-fail">fail: ${escapeHtml(det.fail || 0)}</span> ·
-  missing: ${escapeHtml(det.missing || 0)}
+  <span class="status-fail">generation failed: ${escapeHtml(det.generationFailed || 0)}</span> ·
+  <span class="status-pass">deterministic pass: ${escapeHtml(det.pass || 0)}</span> ·
+  <span class="status-warning">deterministic warning: ${escapeHtml(det.warning || 0)}</span> ·
+  <span class="status-fail">deterministic fail: ${escapeHtml(det.fail || 0)}</span> ·
+  <span class="status-missing">evaluation data missing: ${escapeHtml(det.evaluationDataMissing || 0)}</span>
 </p>
 <div class="grid">
   <div><h2>Auto format selection</h2>${renderDistribution(summary.autoFormatSelection)}</div>
   <div><h2>Error codes</h2>${renderDistribution(summary.errorCodeDistribution)}</div>
   <div><h2>Duration ratio</h2>${renderDistribution(summary.durationRatioBuckets)}</div>
 </div>
+<h2>Average scores by practice format</h2>
+${renderScoreAverages(summary.byFormat)}
+<h2>Average scores by tag</h2>
+${renderScoreAverages(summary.byTag)}
 <h2>Executions</h2>
 <table>
   <thead><tr>
-    <th>Execution</th><th>Tags</th><th>Format</th><th>Deterministic</th><th>AI</th>
+    <th>Execution</th><th>Tags</th><th>Format</th><th>Outcome</th><th>AI</th>
     <th>Ratio</th><th>Audio</th><th>Images</th><th>Artifacts</th>
   </tr></thead>
   <tbody>${executionRows}</tbody>
@@ -396,6 +516,9 @@ module.exports = {
   SUMMARY_SCHEMA_VERSION,
   SCORE_DIMENSIONS,
   CSV_COLUMNS,
+  DISPLAY_STATUS,
+  resolveDisplayStatus,
+  extractChecks,
   escapeHtml,
   csvCell,
   loadRunRecords,

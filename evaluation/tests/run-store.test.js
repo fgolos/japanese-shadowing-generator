@@ -79,3 +79,22 @@ test("manifest write injects schema version and run id", async () => {
   assert.equal(manifest.schemaVersion, "episode_evaluation_run_v1");
   assert.equal(manifest.status, "running");
 });
+
+test("runDirExists and removeRunDir delete only the contained run directory", async () => {
+  const runsRoot = tempRunsRoot();
+  const runStore = createRunStore({ runsRoot, runId: "run-force" });
+  assert.equal(runStore.runDirExists(), false);
+  await runStore.ensureRunDir();
+  await runStore.writeExecutionStatus(buildExecutionId("case", 1), { state: EXECUTION_STATES.EVALUATED });
+  assert.equal(runStore.runDirExists(), true);
+
+  // A sibling run directory must be untouched by the deletion.
+  const sibling = createRunStore({ runsRoot, runId: "run-keep" });
+  await sibling.ensureRunDir();
+
+  await runStore.removeRunDir();
+  assert.equal(runStore.runDirExists(), false);
+  assert.equal(fs.existsSync(runsRoot), true, "runs root must remain");
+  assert.equal(sibling.runDirExists(), true, "sibling run must remain");
+});
+

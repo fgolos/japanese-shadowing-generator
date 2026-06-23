@@ -47,8 +47,8 @@ test("parseArgs collects repeatable flags and booleans", () => {
 test("buildPlan counts enabled cases and repetitions without side effects", () => {
   const plan = buildPlan({ corpus: BASELINE_CORPUS, cases: [], tags: [] }, {});
   assert.equal(plan.ok, true);
-  assert.equal(plan.counts.enabledCaseCount, 21);
-  assert.ok(plan.counts.totalGenerationCalls >= 21);
+  assert.equal(plan.counts.enabledCaseCount, 18);
+  assert.ok(plan.counts.totalGenerationCalls >= 18);
   assert.equal(plan.counts.totalJudgeCalls, 0);
   assert.equal(plan.paid, false);
   // The plan computes a run directory but must not create it.
@@ -72,6 +72,29 @@ test("run refuses paid modes without --allow-paid-calls", async () => {
   assert.equal(result.exitCode, 2);
   // Refusal happens before any run directory is created.
   assert.equal(fs.existsSync(result.plan.runDir), false);
+});
+
+test("run refuses an existing run directory unless --resume or --force", async () => {
+  const runsRoot = path.join(__dirname, "..", "runs");
+  const runId = `test-existing-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  const runDir = path.join(runsRoot, runId);
+  fs.mkdirSync(runDir, { recursive: true });
+  const marker = path.join(runDir, "keep-me.txt");
+  fs.writeFileSync(marker, "preserve");
+
+  try {
+    const result = await commandRun(
+      { corpus: BASELINE_CORPUS, cases: ["dialogue-restaurant"], tags: [], runId },
+      {}
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.refusedExisting, true);
+    assert.equal(result.exitCode, 2);
+    // The existing directory and its contents are left intact (no overwrite).
+    assert.equal(fs.existsSync(marker), true);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
 });
 
 test("offline mock run executes the full pipeline with no network", { timeout: 180000 }, async () => {

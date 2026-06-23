@@ -52,8 +52,10 @@ test("baseline corpus has expected enabled / disabled split", () => {
   const result = loadCorpus(BASELINE_CORPUS);
   const enabled = result.corpus.cases.filter((c) => c.enabled !== false);
   const disabled = result.corpus.cases.filter((c) => c.enabled === false);
-  assert.equal(enabled.length, 21);
-  assert.equal(disabled.length, 3);
+  // Explicit Transformation Drill requires exactly one image, so the former
+  // text-only transformation cases are disabled until a private asset exists.
+  assert.equal(enabled.length, 18);
+  assert.equal(disabled.length, 6);
 });
 
 test("rejects duplicate case ids", () => {
@@ -102,6 +104,34 @@ test("disabled case referencing a missing image is allowed", () => {
   ]);
   const result = loadCorpus(writeCorpus(dir, corpus));
   assert.equal(result.ok, true, JSON.stringify(result.errors));
+});
+
+test("enabled transformation_drill requires exactly one source image", () => {
+  const dir = tempDir();
+  const imagePath = path.join(dir, "form.png");
+  fs.writeFileSync(imagePath, TINY_PNG);
+
+  // Text-only is rejected.
+  const textOnly = loadCorpus(writeCorpus(dir, minimalCorpus([
+    { id: "tx-text", title: "A", input: { text: "x" }, practiceFormat: "transformation_drill" }
+  ])));
+  assert.equal(textOnly.ok, false);
+  assert.ok(textOnly.errors.some((e) => /transformation_drill/i.test(e) && /image/i.test(e)));
+
+  // Two images are rejected.
+  const second = path.join(dir, "form2.png");
+  fs.writeFileSync(second, TINY_PNG);
+  const multiImage = loadCorpus(writeCorpus(dir, minimalCorpus([
+    { id: "tx-multi", title: "A", input: { imagePaths: ["./form.png", "./form2.png"] }, practiceFormat: "transformation_drill" }
+  ])));
+  assert.equal(multiImage.ok, false);
+  assert.ok(multiImage.errors.some((e) => /transformation_drill/i.test(e) && /image/i.test(e)));
+
+  // Exactly one image is accepted.
+  const single = loadCorpus(writeCorpus(dir, minimalCorpus([
+    { id: "tx-single", title: "A", input: { imagePaths: ["./form.png"] }, practiceFormat: "transformation_drill" }
+  ])));
+  assert.equal(single.ok, true, JSON.stringify(single.errors));
 });
 
 test("buildImageDescriptor produces metadata, sha256 and a data url", () => {

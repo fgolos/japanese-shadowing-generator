@@ -22,10 +22,54 @@ const CANONICAL_GROUNDING_MODES = new Set([
   "topic_inspired"
 ]);
 
-// Keys/patterns that must NEVER appear in the public response payload.
-const FORBIDDEN_RESPONSE_KEYS = ["episodePlan", "plannedGenerationInput", "normalizedRequest"];
+// Exact keys that must NEVER appear anywhere in the public response payload.
+// These are planner internals and raw provider prompts. The safe production
+// field `validationMeta.promptTopicLine` (a short "requestedTopic: ..." line) is
+// intentionally NOT in this list and is allowed, even when long.
+const FORBIDDEN_RESPONSE_KEYS = Object.freeze([
+  "episodePlan",
+  "plannedGenerationInput",
+  "normalizedRequest",
+  "systemPrompt",
+  "userPrompt",
+  "providerPrompt",
+  "rawPrompt"
+]);
 
 const STATUS = Object.freeze({ PASS: "pass", WARNING: "warning", FAIL: "fail", SKIP: "skip" });
+
+// Deterministic checks that depend on a successfully generated episode (episode
+// content, audio, sync, or library record). When generation fails these are
+// recorded as `skip` rather than emitting a wall of redundant failures.
+const CHECKS_REQUIRING_GENERATED_EPISODE = Object.freeze([
+  "request_id_present",
+  "lesson_id_present",
+  "generation_result_and_episode_present",
+  "selected_format_canonical",
+  "requested_equals_selected_when_explicit",
+  "canonical_episode_type_matches",
+  "grounding_mode_canonical",
+  "planner_confidence_in_range",
+  "episode_has_sections",
+  "script_non_empty",
+  "audio_artifact_non_zero",
+  "script_artifact_non_zero",
+  "sync_has_instances",
+  "sync_values_finite_non_negative",
+  "sync_instances_monotonic",
+  "sync_ordering_within_instances",
+  "library_save_succeeds",
+  "library_playable",
+  "required_strings_present",
+  "forbidden_strings_absent",
+  "duration_ratio_in_range",
+  "planner_confidence_warning",
+  "script_size_warning",
+  "japanese_char_warning",
+  "unique_line_ratio_warning",
+  "auto_selected_format_allowed",
+  "grounding_mode_expected"
+]);
 
 const SMALL_SCRIPT_CHAR_THRESHOLD = 200;
 const LOW_JAPANESE_CHAR_THRESHOLD = 120;
@@ -81,12 +125,9 @@ function findResponseLeaks(value) {
       if (FORBIDDEN_RESPONSE_KEYS.includes(key)) {
         leaks.push(`forbidden key "${key}" at ${pathLabel}.${key}`);
       }
-      // input.images / any "images" object that carries image payloads
+      // input.images / any "images" array carrying image payloads on input
       if (key === "images" && Array.isArray(node[key]) && pathLabel.endsWith("input")) {
         leaks.push(`input.images present at ${pathLabel}.images`);
-      }
-      if (/prompt/i.test(key) && typeof node[key] === "string" && node[key].length > 40) {
-        leaks.push(`possible provider prompt at ${pathLabel}.${key}`);
       }
       walk(node[key], `${pathLabel}.${key}`);
     }
@@ -108,6 +149,83 @@ function safeCheck(id, fn) {
   } catch (error) {
     return buildCheck(id, STATUS.FAIL, `Check threw: ${error.message}`, null, null);
   }
+}
+
+// The canonical empty metrics shape, used for failed generations and as the
+// base for successful ones so every record carries the same keys.
+function buildBaseMetrics(extra) {
+  const ex = extra && typeof extra === "object" ? extra : {};
+  return {
+    elapsedGenerationSec: null,
+    actualDurationSec: null,
+    targetDurationSec: isFiniteNumber(ex.targetDurationSec) ? ex.targetDurationSec : null,
+    durationRatio: null,
+    audioBytes: 0,
+    scriptBytes: 0,
+    scriptCharacters: 0,
+    japaneseCharacterCount: 0,
+    sectionCount: null,
+    playbackStepCount: null,
+    playbackInstanceCount: 0,
+    uniqueSynthesisRequestCount: null,
+    japaneseSpokenLineCount: 0,
+    uniqueJapaneseSpokenLineCount: 0,
+    uniqueLineRatio: null,
+    plannerConfidence: null,
+    requestedFormat: ex.requestedFormat || null,
+    selectedFormat: ex.selectedFormat || null,
+    canonicalEpisodeType: null,
+    groundingMode: null,
+    errorCodes: Array.isArray(ex.errorCodes) ? ex.errorCodes : [],
+    orchestrationStage: ex.orchestrationStage || null
+  };
+}
+
+// Build a deterministic evaluation for a FAILED generation. Every execution —
+// including HTTP/request, planner, adaptation, generation, and artifact
+// failures — receives a result: one hard `generation_succeeded` failure, the
+// remaining episode/audio/sync/library checks marked `skip` (not a wall of
+// redundant failures), and an overall status of `fail`. `missing` is reserved
+// for genuinely incomplete or corrupted run storage and is never produced here.
+function buildFailedGenerationEvaluation(args) {
+  const response = (args && args.response && typeof args.response === "object") ? args.response : {};
+  const errorCodes = Array.isArray(args && args.errorCodes) ? args.errorCodes : [];
+  const orchestrationStage = (args && args.orchestrationStage) || null;
+  const requestedFormat = (response.validationMeta && response.validationMeta.requestedPracticeFormat) || null;
+
+  const checks = [];
+  checks.push(buildCheck(
+    "generation_succeeded",
+    STATUS.FAIL,
+    "Generation must succeed before episode quality can be evaluated.",
+    "ok",
+    { status: response.status || null, errorCodes, orchestrationStage }
+  ));
+  for (const id of CHECKS_REQUIRING_GENERATED_EPISODE) {
+    checks.push(buildCheck(id, STATUS.SKIP, "Skipped: generation did not succeed.", null, null));
+  }
+  // Response privacy still applies to whatever the server returned, even on failure.
+  checks.push(safeCheck("response_privacy", () => {
+    const leaks = findResponseLeaks(response);
+    return buildCheck(
+      "response_privacy",
+      leaks.length === 0 ? STATUS.PASS : STATUS.FAIL,
+      "Response must not expose plans, normalized requests, prompts, or image data URLs.",
+      "no leaks",
+      leaks
+    );
+  }));
+
+  const failureCount = checks.filter((c) => c.status === STATUS.FAIL).length;
+  return {
+    schemaVersion: DETERMINISTIC_SCHEMA_VERSION,
+    status: STATUS.FAIL,
+    generationSucceeded: false,
+    checks,
+    metrics: buildBaseMetrics({ requestedFormat, errorCodes, orchestrationStage }),
+    failureCount,
+    warningCount: 0
+  };
 }
 
 function evaluateEpisode(input) {
@@ -141,7 +259,35 @@ function evaluateEpisode(input) {
   const groundingMode = validationMeta.groundingMode || null;
   const plannerConfidence = validationMeta.plannerConfidence;
 
+  // Generation failure short-circuit: a failed generation receives a
+  // deterministic `fail` (never `missing`), with content-dependent checks
+  // recorded as `skip` rather than a wall of redundant failures.
+  const failureErrorCodes = Array.isArray(cfg.errorCodes) && cfg.errorCodes.length
+    ? cfg.errorCodes.slice()
+    : (Array.isArray(response.errorCodes) ? response.errorCodes.slice() : []);
+  const failureOrchestrationStage = cfg.orchestrationStage
+    || response.orchestrationStage
+    || (response.orchestrationMeta && typeof response.orchestrationMeta === "object"
+      ? response.orchestrationMeta.stage
+      : null)
+    || null;
+  if (response.status !== "ok") {
+    return buildFailedGenerationEvaluation({
+      response,
+      errorCodes: failureErrorCodes,
+      orchestrationStage: failureOrchestrationStage
+    });
+  }
+
   // ---- Hard checks ----
+  checks.push(buildCheck(
+    "generation_succeeded",
+    STATUS.PASS,
+    "Generation completed successfully.",
+    "ok",
+    response.status
+  ));
+
   checks.push(safeCheck("server_status_ok", () => buildCheck(
     "server_status_ok",
     response.status === "ok" ? STATUS.PASS : STATUS.FAIL,
@@ -418,7 +564,9 @@ function evaluateEpisode(input) {
     requestedFormat,
     selectedFormat,
     canonicalEpisodeType,
-    groundingMode
+    groundingMode,
+    errorCodes: [],
+    orchestrationStage: null
   };
 
   // ---- Warning checks ----
@@ -520,6 +668,7 @@ function evaluateEpisode(input) {
   return {
     schemaVersion: DETERMINISTIC_SCHEMA_VERSION,
     status,
+    generationSucceeded: true,
     checks,
     metrics,
     failureCount,
@@ -533,6 +682,8 @@ module.exports = {
   CANONICAL_PRACTICE_FORMATS,
   FORMAT_TO_CANONICAL_EPISODE_TYPE,
   CANONICAL_GROUNDING_MODES,
+  FORBIDDEN_RESPONSE_KEYS,
+  CHECKS_REQUIRING_GENERATED_EPISODE,
   evaluateEpisode,
   countJapaneseChars,
   extractJapaneseLines,

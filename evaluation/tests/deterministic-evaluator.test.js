@@ -154,3 +154,79 @@ test("library save failure fails the playable checks", () => {
   assert.ok(result.checks.some((c) => c.id === "library_save_succeeds" && c.status === STATUS.FAIL));
   assert.ok(result.checks.some((c) => c.id === "library_playable" && c.status === STATUS.FAIL));
 });
+
+test("a failed generation produces a deterministic fail, never missing", () => {
+  const result = evaluateEpisode({
+    response: {
+      status: "error",
+      retryable: false,
+      errorCodes: ["PROVIDER_ERROR"],
+      userMessage: "Internal server error"
+    },
+    orchestrationStage: "generation",
+    scriptText: ""
+  });
+  assert.equal(result.status, STATUS.FAIL);
+  assert.equal(result.generationSucceeded, false);
+  // The hard generation gate fails, never reported as "missing".
+  const gate = result.checks.find((c) => c.id === "generation_succeeded");
+  assert.equal(gate.status, STATUS.FAIL);
+  assert.deepEqual(gate.actual.errorCodes, ["PROVIDER_ERROR"]);
+  assert.equal(gate.actual.orchestrationStage, "generation");
+  // Episode/audio/sync/library checks are skipped, not a wall of failures.
+  const selected = result.checks.find((c) => c.id === "selected_format_canonical");
+  assert.equal(selected.status, STATUS.SKIP);
+  const audio = result.checks.find((c) => c.id === "audio_artifact_non_zero");
+  assert.equal(audio.status, STATUS.SKIP);
+  // Only the generation gate (and any privacy leak) counts as a failure.
+  assert.equal(result.failureCount, 1);
+  assert.equal(result.warningCount, 0);
+  // Error codes and stage are preserved in metrics for the dashboard/report.
+  assert.deepEqual(result.metrics.errorCodes, ["PROVIDER_ERROR"]);
+  assert.equal(result.metrics.orchestrationStage, "generation");
+});
+
+test("a failed generation that also leaks internals fails privacy too", () => {
+  const result = evaluateEpisode({
+    response: {
+      status: "error",
+      errorCodes: ["ADAPTATION_FAILED"],
+      episodePlan: { secret: "plan" }
+    },
+    orchestrationStage: "adaptation",
+    scriptText: ""
+  });
+  assert.equal(result.status, STATUS.FAIL);
+  const privacy = result.checks.find((c) => c.id === "response_privacy");
+  assert.equal(privacy.status, STATUS.FAIL);
+  assert.equal(result.failureCount, 2);
+});
+
+test("a long safe promptTopicLine does not trigger a privacy failure", () => {
+  const input = buildPassingInput();
+  input.response.validationMeta.promptTopicLine =
+    "requestedTopic: " + "とても ながい トピックの せつめいが ここに つづきます。".repeat(8);
+  const result = evaluateEpisode(input);
+  const privacy = result.checks.find((c) => c.id === "response_privacy");
+  assert.equal(privacy.status, STATUS.PASS, JSON.stringify(privacy.actual));
+});
+
+test("provider prompts, planner internals and image URLs each fail privacy", () => {
+  for (const mutate of [
+    (r) => { r.providerPrompt = "x".repeat(500); },
+    (r) => { r.systemPrompt = "you are..."; },
+    (r) => { r.userPrompt = "translate..."; },
+    (r) => { r.rawPrompt = "..."; },
+    (r) => { r.plannedGenerationInput = { foo: 1 }; },
+    (r) => { r.normalizedRequest = { input: "x" }; },
+    (r) => { r.generationResult.episodePlan = { plan: 1 }; },
+    (r) => { r.input = { images: [{ data: "AAAA" }] }; },
+    (r) => { r.thumbnail = "data:image/png;base64,AAAA"; }
+  ]) {
+    const input = buildPassingInput();
+    mutate(input.response);
+    const result = evaluateEpisode(input);
+    const privacy = result.checks.find((c) => c.id === "response_privacy");
+    assert.equal(privacy.status, STATUS.FAIL, `expected privacy failure for ${mutate}`);
+  }
+});

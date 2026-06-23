@@ -14,6 +14,7 @@ const {
 } = require("./runStore");
 const { runEvaluation, modeToEnv } = require("./evaluationRunner");
 const { generateReports } = require("./reportBuilder");
+const { recheckRun } = require("./recheck");
 const { createReviewServer, REVIEW_HOST } = require("./reviewServer");
 const { runComparison } = require("./compareRuns");
 const { judgeIndependentDeployment } = require("./aiJudgeProvider");
@@ -124,12 +125,23 @@ function buildPlan(options, env) {
   const runDir = path.join(runsRoot, runId);
   const sameDeployment = !judgeIndependentDeployment(env);
 
+  // Disabled cases (with reasons) so dry-run can explain why coverage is reduced.
+  const disabledCases = (Array.isArray(loaded.corpus.cases) ? loaded.corpus.cases : [])
+    .map((testCase) => normalizeCase(loaded.corpus, testCase))
+    .filter((normalized) => !normalized.enabled)
+    .map((normalized) => ({
+      id: normalized.id,
+      title: normalized.title,
+      reason: normalized.disabledReason || "Disabled (no reason provided)."
+    }));
+
   return {
     ok: true,
     corpusPath,
     corpus: loaded.corpus,
     corpusDir: loaded.corpusDir,
     selectedCases,
+    disabledCases,
     modes,
     counts,
     runId,
@@ -155,6 +167,12 @@ function printPlan(plan, options) {
   lines.push(`  run directory:          ${plan.runDir}`);
   if (plan.modes.judge === "ai") {
     lines.push(`  judge == generation deployment: ${plan.judgeSharesGenerationDeployment ? "yes (not independent)" : "no"}`);
+  }
+  if (Array.isArray(plan.disabledCases) && plan.disabledCases.length > 0) {
+    lines.push(`  disabled cases:         ${plan.disabledCases.length} (excluded from this run)`);
+    for (const disabled of plan.disabledCases) {
+      lines.push(`    - ${disabled.id}: ${disabled.reason}`);
+    }
   }
   if (plan.paid) {
     lines.push("  WARNING: this configuration will make PAID external provider calls.");
@@ -198,6 +216,26 @@ async function commandRun(options, env, deps) {
   }
 
   const runStore = createRunStore({ runsRoot: plan.runsRoot, runId: plan.runId });
+
+  // Run-directory collision handling:
+  //   - neither --resume nor --force: refuse (never silently overwrite).
+  //   - --resume: keep the existing directory; completed executions/reviews are
+  //     preserved by runEvaluation's resume logic.
+  //   - --force: safely delete and recreate ONLY this run's directory (the
+  //     deletion is contained within evaluation/runs).
+  if (runStore.runDirExists()) {
+    if (options.force && !options.resume) {
+      await runStore.removeRunDir();
+      process.stdout.write(`--force: removed existing run directory ${runStore.runDir}\n`);
+    } else if (!options.resume) {
+      process.stderr.write(
+        `Run directory already exists: ${runStore.runDir}\n` +
+        "Pass --resume to continue it, or --force to delete and recreate it.\n"
+      );
+      return { ok: false, exitCode: 2, refusedExisting: true, plan };
+    }
+  }
+
   await runStore.ensureRunDir();
 
   await runStore.writeManifest({
@@ -274,6 +312,29 @@ async function commandReport(options) {
   return { ok: true, exitCode: 0, runId };
 }
 
+// Offline recheck: recompute deterministic evaluations for a stored run and
+// regenerate reports. Performs NO generation and makes NO external calls. Used
+// to correct an already-paid run without regeneration.
+async function commandRecheck(options) {
+  const runsRoot = defaultRunsRoot();
+  const runId = resolveRunId(runsRoot, options.run);
+  if (!runId) {
+    process.stderr.write("No run found to recheck.\n");
+    return { ok: false, exitCode: 1 };
+  }
+  const runStore = createRunStore({ runsRoot, runId });
+  if (!runStore.runDirExists()) {
+    process.stderr.write(`Run directory not found: ${runStore.runDir}\n`);
+    return { ok: false, exitCode: 1 };
+  }
+  const result = await recheckRun(runStore);
+  process.stdout.write(
+    `Rechecked ${result.executionCount} execution(s) for ${runId} (no generation, no external calls).\n` +
+    `Reports regenerated at ${runStore.runDir}\n`
+  );
+  return { ok: true, exitCode: 0, runId, result };
+}
+
 async function commandReview(options) {
   const runsRoot = defaultRunsRoot();
   const runId = resolveRunId(runsRoot, options.run);
@@ -318,12 +379,14 @@ async function main(argv) {
       return commandRun(options, env);
     case "report":
       return commandReport(options);
+    case "recheck":
+      return commandRecheck(options);
     case "review":
       return commandReview(options);
     case "compare":
       return commandCompare(options);
     default:
-      process.stderr.write("Usage: cli.js <dry-run|run|report|review|compare> [options]\n");
+      process.stderr.write("Usage: cli.js <dry-run|run|report|recheck|review|compare> [options]\n");
       return { ok: false, exitCode: 1 };
   }
 }
@@ -352,6 +415,7 @@ module.exports = {
   commandDryRun,
   commandRun,
   commandReport,
+  commandRecheck,
   commandReview,
   commandCompare,
   resolveRunId,

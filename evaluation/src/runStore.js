@@ -172,6 +172,24 @@ function createRunStore(options) {
     return Boolean(status && TERMINAL_COMPLETED_STATES.has(status.state));
   }
 
+  function runDirExists() {
+    return fs.existsSync(runDir);
+  }
+
+  // Safely delete THIS run's directory. The deletion target is verified to be
+  // strictly contained within the runs root; deleting the runs root itself or
+  // any path outside it (e.g. via a ".." runId) is refused. Used by --force.
+  async function removeRunDir() {
+    const resolvedRoot = path.resolve(runsRoot);
+    const resolvedRunDir = path.resolve(runDir);
+    const rel = path.relative(resolvedRoot, resolvedRunDir);
+    const contained = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    if (!contained) {
+      throw new Error(`Refusing to delete a run directory outside the runs root: ${resolvedRunDir}`);
+    }
+    await fsp.rm(runDir, { recursive: true, force: true });
+  }
+
   return {
     runId,
     runDir,
@@ -187,7 +205,9 @@ function createRunStore(options) {
     readExecutionJson,
     writeExecutionFile,
     listExecutionIds,
-    isCompleted
+    isCompleted,
+    runDirExists,
+    removeRunDir
   };
 }
 

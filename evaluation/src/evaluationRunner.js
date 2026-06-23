@@ -7,8 +7,6 @@ const path = require("node:path");
 
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
-const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
-const { createConfiguredPlannedEpisodeRuntime } = require("../../server/generation/plannedEpisodeRuntime");
 const { createAppServer } = require("../../server/index");
 
 const { normalizeCase, buildImageDescriptor, resolveImagePath } = require("./corpusLoader");
@@ -17,18 +15,6 @@ const { evaluateEpisode } = require("./deterministicEvaluator");
 const { runJudge } = require("./aiJudge");
 const { createAiJudgeProvider, judgeIndependentDeployment } = require("./aiJudgeProvider");
 const { generateReports } = require("./reportBuilder");
-
-// Production-neutral synthesis options, identical to the universal route's
-// configuration. Defined here (evaluation-side composition) so the evaluator
-// never has to import a non-exported production constant.
-const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
-  defaults: { locale: "ja-JP", outputFormat: "riff-24khz-16bit-mono-pcm", synthesisSettingsVersion: 1 },
-  roleVoiceMap: {
-    narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
-    speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
-    speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
-  }
-};
 
 function modeToEnv(modes) {
   const generationMode = modes.generation === "real" ? "real" : "mock";
@@ -62,34 +48,18 @@ function applyEnvOverrides(modes) {
   };
 }
 
-// Compose an isolated in-process app server using the REAL production modules,
-// the run's own artifact and library stores, and the configured planner runtime.
+// Compose an isolated in-process app server using the REAL production server
+// composition. Mode overrides are applied to process.env BEFORE this is called
+// (see applyEnvOverrides), so createAppServer composes its normal generation
+// service and planned runtime from process.env. We inject only the run's own
+// isolated artifact and library stores; we never duplicate production synthesis
+// configuration in evaluation code.
 function composeIsolatedServer(options) {
   const env = options.env || process.env;
   const artifactStore = createArtifactStore({ artifactRoot: options.artifactRoot, env });
   const libraryStore = createLibraryStore({ libraryRoot: options.libraryRoot });
 
-  const generationService = createGenerateLessonService(env, {
-    episodeMode: "podcast_drill_real",
-    episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
-    artifactStore,
-    podcastDrillAudioGenerator: async (scaffoldingResult, audioOptions) => {
-      const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
-      return generatePodcastDrillAudioPackage(scaffoldingResult, audioOptions);
-    }
-  });
-
-  const runtime = createConfiguredPlannedEpisodeRuntime({
-    env: { ...env, EPISODE_PLANNER_MODE: options.plannerMode },
-    generationService
-  });
-
-  const server = createAppServer({
-    episodeGenerationService: generationService,
-    artifactStore,
-    libraryStore,
-    plannedEpisodeRuntime: runtime
-  });
+  const server = createAppServer({ artifactStore, libraryStore });
 
   return { server, artifactStore, libraryStore };
 }
@@ -235,30 +205,77 @@ async function executeOne(context, normalized, repetition) {
 
   const startedAt = Date.now();
   let generation;
+  let transportError = null;
   try {
     generation = await generateEpisodeStreaming(port, JSON.stringify(requestBody));
   } catch (error) {
+    transportError = error;
+  }
+  const elapsedGenerationMs = Date.now() - startedAt;
+
+  // Transport/HTTP failure (no response received). Still produce a deterministic
+  // result so the execution is recorded as a genuine FAIL, never "missing".
+  if (transportError) {
+    const failureResponse = {
+      status: "error",
+      retryable: false,
+      errorCodes: ["GENERATION_REQUEST_FAILED"],
+      userMessage: "Episode generation request failed before a response was received.",
+      orchestrationStage: null
+    };
+    await runStore.writeExecutionJson(executionId, "response.json", failureResponse);
+    const deterministic = evaluateEpisode({
+      response: failureResponse,
+      errorCodes: failureResponse.errorCodes,
+      orchestrationStage: null,
+      expectations: normalized.expectations,
+      targetDurationSec: normalized.targetDurationSec,
+      audioByteLength: 0,
+      scriptText: ""
+    });
+    await runStore.writeExecutionJson(executionId, "deterministic-evaluation.json", deterministic);
     await runStore.writeExecutionStatus(executionId, {
       caseId: normalized.id,
       repetition,
       state: EXECUTION_STATES.FAILED,
-      errorCodes: ["GENERATION_REQUEST_FAILED"],
+      deterministicStatus: deterministic.status,
+      orchestrationStage: null,
+      errorCodes: failureResponse.errorCodes,
       judge: modes.judge
     });
     return { executionId, state: EXECUTION_STATES.FAILED };
   }
-  const elapsedGenerationMs = Date.now() - startedAt;
 
   const payload = generation.payload || {};
   await runStore.writeExecutionJson(executionId, "response.json", payload);
   await runStore.writeExecutionJson(executionId, "progress.json", { milestones: generation.milestones });
 
+  // Generation failure (planner / adaptation / generation / artifact stage).
+  // Every failed generation receives a deterministic FAIL result with a hard
+  // `generation_succeeded` failure and the remaining content checks skipped.
+  // We never return before the deterministic result is written.
   if (payload.status !== "ok") {
+    const errorCodes = Array.isArray(payload.errorCodes) && payload.errorCodes.length
+      ? payload.errorCodes
+      : ["GENERATION_FAILED"];
+    const orchestrationStage = typeof payload.orchestrationStage === "string" ? payload.orchestrationStage : null;
+    const deterministic = evaluateEpisode({
+      response: payload,
+      errorCodes,
+      orchestrationStage,
+      expectations: normalized.expectations,
+      targetDurationSec: normalized.targetDurationSec,
+      audioByteLength: 0,
+      scriptText: ""
+    });
+    await runStore.writeExecutionJson(executionId, "deterministic-evaluation.json", deterministic);
     await runStore.writeExecutionStatus(executionId, {
       caseId: normalized.id,
       repetition,
       state: EXECUTION_STATES.FAILED,
-      errorCodes: Array.isArray(payload.errorCodes) ? payload.errorCodes : ["GENERATION_FAILED"],
+      deterministicStatus: deterministic.status,
+      orchestrationStage,
+      errorCodes,
       judge: modes.judge
     });
     return { executionId, state: EXECUTION_STATES.FAILED };
@@ -362,6 +379,7 @@ async function executeOne(context, normalized, repetition) {
     state: finalState,
     lessonId: payload.lessonId || "",
     deterministicStatus: deterministic.status,
+    orchestrationStage: null,
     errorCodes: [],
     judge: modes.judge
   });
@@ -402,12 +420,10 @@ async function runEvaluation(options) {
   await runStore.ensureRunDir();
 
   const restoreEnv = applyEnvOverrides(modes);
-  const { plannerMode } = modeToEnv(modes);
 
   const composeServer = typeof cfg.composeServer === "function" ? cfg.composeServer : composeIsolatedServer;
   const composed = composeServer({
     env,
-    plannerMode,
     artifactRoot: path.join(runStore.runDir, "artifact-store"),
     libraryRoot: path.join(runStore.runDir, "library-store")
   });
@@ -504,7 +520,6 @@ async function runEvaluation(options) {
 }
 
 module.exports = {
-  EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
   modeToEnv,
   applyEnvOverrides,
   composeIsolatedServer,

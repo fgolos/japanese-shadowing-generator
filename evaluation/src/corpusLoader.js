@@ -115,6 +115,25 @@ function validateSemantics(corpus, corpusDir) {
         }
       }
     }
+
+    // The finalized Transformation Drill generator requires EXACTLY ONE source
+    // image. An explicit, enabled `transformation_drill` case must therefore
+    // supply exactly one image: text-only and multiple-image cases are rejected
+    // during dry-run validation. (Multiple-image coverage must use Auto or a
+    // planner-only case, never an explicit Transformation Drill case.)
+    if (enabled && practiceFormat === "transformation_drill") {
+      if (imagePaths.length === 0) {
+        errors.push(
+          `Case ${id}: explicit transformation_drill requires exactly one image; ` +
+          `text-only transformation cases are not supported by the finalized generator.`
+        );
+      } else if (imagePaths.length > 1) {
+        errors.push(
+          `Case ${id}: explicit transformation_drill requires exactly one image, ` +
+          `but ${imagePaths.length} were provided. Use Auto or a planner-only case for multi-image coverage.`
+        );
+      }
+    }
   }
 
   return errors;
@@ -168,6 +187,7 @@ function normalizeCase(corpus, testCase) {
     id: testCase.id,
     title: testCase.title,
     enabled: testCase.enabled !== false,
+    disabledReason: typeof testCase.disabledReason === "string" ? testCase.disabledReason : null,
     tags: Array.isArray(testCase.tags) ? testCase.tags.slice() : [],
     text: typeof input.text === "string" ? input.text : "",
     imagePaths: Array.isArray(input.imagePaths) ? input.imagePaths.slice() : [],

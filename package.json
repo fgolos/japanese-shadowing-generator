@@ -14,6 +14,7 @@
     "eval:dry-run": "node evaluation/src/cli.js dry-run",
     "eval:run": "node evaluation/src/cli.js run",
     "eval:report": "node evaluation/src/cli.js report",
+    "eval:recheck": "node evaluation/src/cli.js recheck",
     "eval:review": "node evaluation/src/cli.js review",
     "eval:compare": "node evaluation/src/cli.js compare"
   },

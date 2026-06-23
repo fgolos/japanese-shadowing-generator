@@ -12,6 +12,8 @@ const {
   validateReview,
   upsertReview,
   createReviewServer,
+  buildDashboardHtml,
+  buildStatePayload,
   REVIEW_HOST
 } = require("../src/reviewServer");
 const { createRunStore } = require("../src/runStore");
@@ -108,3 +110,83 @@ test("review server binds to loopback only", async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("buildStatePayload exposes review context and marks failed generations", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "run-state" });
+  await runStore.ensureRunDir();
+
+  // A successful, reviewable execution.
+  await runStore.writeExecutionStatus("good__r01", { caseId: "good", repetition: 1, state: "evaluated", judge: "off" });
+  await runStore.writeExecutionJson("good__r01", "request-summary.json", {
+    caseId: "good",
+    title: "Restaurant dialogue",
+    text: "レストランで注文する",
+    tags: ["dialogue"],
+    requestedPracticeFormat: "dialogue_practice",
+    targetDurationSec: 180
+  });
+  await runStore.writeExecutionJson("good__r01", "deterministic-evaluation.json", {
+    status: "pass",
+    generationSucceeded: true,
+    failureCount: 0,
+    warningCount: 0,
+    checks: [],
+    metrics: { requestedFormat: "dialogue_practice", selectedFormat: "dialogue_practice", actualDurationSec: 180 }
+  });
+  await runStore.writeExecutionFile("good__r01", "script.txt", "Aさん: こんにちは。");
+
+  // A failed generation: must be flagged, not human-reviewable.
+  await runStore.writeExecutionStatus("bad__r01", {
+    caseId: "bad",
+    repetition: 1,
+    state: "failed",
+    errorCodes: ["PROVIDER_ERROR"],
+    orchestrationStage: "generation"
+  });
+  await runStore.writeExecutionJson("bad__r01", "request-summary.json", { caseId: "bad", title: "Broken", text: "x", tags: [] });
+  await runStore.writeExecutionJson("bad__r01", "deterministic-evaluation.json", {
+    status: "fail",
+    generationSucceeded: false,
+    failureCount: 1,
+    warningCount: 0,
+    checks: [{ id: "generation_succeeded", status: "fail", message: "failed" }],
+    metrics: { errorCodes: ["PROVIDER_ERROR"], orchestrationStage: "generation" }
+  });
+
+  const records = buildStatePayload(runStore);
+  const good = records.find((r) => r.executionId === "good__r01");
+  const bad = records.find((r) => r.executionId === "bad__r01");
+
+  assert.equal(good.generationFailed, false);
+  assert.equal(good.requestText, "レストランで注文する");
+  assert.equal(good.requestedFormat, "dialogue_practice");
+  assert.equal(good.deterministicStatus, "pass");
+  assert.match(good.scriptText, /こんにちは/);
+
+  assert.equal(bad.generationFailed, true);
+  assert.equal(bad.displayStatus, "generation_failed");
+  assert.equal(bad.deterministicStatus, "fail");
+  assert.deepEqual(bad.errorCodes, ["PROVIDER_ERROR"]);
+  assert.equal(bad.orchestrationStage, "generation");
+  assert.ok(bad.failingChecks.some((c) => c.id === "generation_succeeded"));
+});
+
+test("dashboard html explains scoring, verdicts, failures and unresolved navigation", () => {
+  const html = buildDashboardHtml("run-state");
+  // Explanation of the three review layers and what deterministic status means.
+  assert.match(html, /How to use this dashboard/);
+  assert.match(html, /Deterministic evaluation/);
+  assert.match(html, /does <strong>not<\/strong> automatically mean you should reject/);
+  // Score anchors and verdict definitions.
+  assert.match(html, /Score anchors:/);
+  assert.match(html, /Verdicts:/);
+  // Generation failures excluded from completion.
+  assert.match(html, /not human-reviewable/);
+  assert.match(html, /excluded from review completion/);
+  // Prev/next unresolved navigation in both directions.
+  assert.match(html, /Prev unresolved/);
+  assert.match(html, /Next unresolved/);
+  // Technical-failure filter is present.
+  assert.match(html, /technical failures only/);
+});
+

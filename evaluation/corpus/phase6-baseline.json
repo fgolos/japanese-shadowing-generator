@@ -129,6 +129,7 @@
       "id": "auto-image-grammar-explanation",
       "title": "Auto: image-only grammar explanation (private asset)",
       "enabled": false,
+      "disabledReason": "Requires the private grammar-explanation worksheet asset, which is not committed to the repository.",
       "tags": ["auto", "grammar", "image-only"],
       "input": {
         "imagePaths": ["../private-assets/grammar-explanation.png"]
@@ -148,6 +149,7 @@
       "id": "auto-image-exercise",
       "title": "Auto: image-only exercise (private asset)",
       "enabled": false,
+      "disabledReason": "Requires the private vocabulary-page worksheet asset, which is not committed to the repository.",
       "tags": ["auto", "exercise", "image-only"],
       "input": {
         "imagePaths": ["../private-assets/vocabulary-page.png"]
@@ -393,11 +395,12 @@
     },
     {
       "id": "transformation-polite-to-plain",
-      "title": "Transformation: polite to plain",
-      "enabled": true,
-      "tags": ["transformation", "grammar", "english-text"],
+      "title": "Transformation: polite to plain (single worksheet image, private asset)",
+      "enabled": false,
+      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
+      "tags": ["transformation", "grammar", "image-only"],
       "input": {
-        "text": "Create a transformation drill where polite (ます/です) sentences are converted to the plain form."
+        "imagePaths": ["../private-assets/transformation-polite-to-plain.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 300,
@@ -406,17 +409,18 @@
         "allowedSelectedPracticeFormats": ["transformation_drill"],
         "requiredStrings": [],
         "forbiddenStrings": [],
-        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
         "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
       }
     },
     {
       "id": "transformation-present-to-past",
-      "title": "Transformation: present to past",
-      "enabled": true,
-      "tags": ["transformation", "grammar", "english-text"],
+      "title": "Transformation: present to past (single worksheet image, private asset)",
+      "enabled": false,
+      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
+      "tags": ["transformation", "grammar", "image-only"],
       "input": {
-        "text": "Create a transformation drill where present-tense sentences are converted to the past tense."
+        "imagePaths": ["../private-assets/transformation-present-to-past.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 300,
@@ -425,17 +429,18 @@
         "allowedSelectedPracticeFormats": ["transformation_drill"],
         "requiredStrings": [],
         "forbiddenStrings": [],
-        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
         "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
       }
     },
     {
       "id": "transformation-affirmative-to-negative",
-      "title": "Transformation: affirmative to negative (180s)",
-      "enabled": true,
-      "tags": ["transformation", "grammar", "english-text", "short", "audio-subset"],
+      "title": "Transformation: affirmative to negative (single worksheet image, private asset, 180s)",
+      "enabled": false,
+      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
+      "tags": ["transformation", "grammar", "image-only", "short"],
       "input": {
-        "text": "Create a transformation drill where affirmative sentences are converted to the negative form."
+        "imagePaths": ["../private-assets/transformation-affirmative-to-negative.png"]
       },
       "practiceFormat": "transformation_drill",
       "targetDurationSec": 180,
@@ -444,20 +449,20 @@
         "allowedSelectedPracticeFormats": ["transformation_drill"],
         "requiredStrings": [],
         "forbiddenStrings": [],
-        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
         "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
       }
     },
     {
-      "id": "transformation-mixed-image",
-      "title": "Transformation: mixed exercise (text plus image, private assets, 420s)",
+      "id": "transformation-single-image",
+      "title": "Transformation: single worksheet image (private asset, 420s)",
       "enabled": false,
-      "tags": ["transformation", "grammar", "text-plus-image", "long"],
+      "disabledReason": "Finalized Transformation Drill requires exactly one source image. This case needs the private worksheet asset to be supplied before it can be enabled.",
+      "tags": ["transformation", "grammar", "image-only", "long"],
       "input": {
-        "text": "Use the attached worksheet pages to build a mixed transformation drill.",
+        "text": "Use the attached worksheet page to build a transformation drill.",
         "imagePaths": [
-          "../private-assets/form-transformation.png",
-          "../private-assets/mixed-exercise.png"
+          "../private-assets/form-transformation.png"
         ]
       },
       "practiceFormat": "transformation_drill",
