@@ -121,17 +121,7 @@ function parseProviderAnalysisJson(rawOutput) {
 function buildDeterministicMockAnalysis(optionalInstruction) {
   const note = normalizeOptionalText(optionalInstruction);
   const objectiveDescription = note || "Practice useful Japanese sentence patterns based on learner-provided context.";
-  return {
-    schemaVersion: "textbook_exercise_analysis_v1",
-    exerciseKind: "form_transformation",
-    confidence: 0.96,
-    objective: {
-      description: objectiveDescription,
-      fromForm: "learner-provided context",
-      toForm: "natural conversational Japanese",
-      mustPreserve: ["meaning", "naturalness"]
-    },
-    items: [
+  const mockItems = [
       {
         id: "item-1",
         englishMeaning: "I watch movies on weekends.",
@@ -228,30 +218,39 @@ function buildDeterministicMockAnalysis(optionalInstruction) {
         sourcePromptJa: "このかばんは重くありませんでした。",
         answerJa: "このかばんは重くなかった。"
       }
-    ],
+  ];
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.96,
+    objective: {
+      description: objectiveDescription,
+      fromForm: "learner-provided context",
+      toForm: "natural conversational Japanese",
+      mustPreserve: ["meaning", "naturalness"]
+    },
+    items: mockItems.map((item, index) => Object.assign({}, item, { sourceIndex: index + 1 })),
     ambiguities: [],
     diagnostics: note ? ["MOCK_TEXTBOOK_ANALYSIS", `LEARNER_NOTE:${note}`] : ["MOCK_TEXTBOOK_ANALYSIS"]
   };
 }
 
 /**
- * Stamp deterministic source provenance onto an analysis so every analyzed item
- * can be traced back to the exact source it came from (which image, which
- * section, and its source order). This never alters sourcePromptJa/answerJa text;
+ * Synthesize source provenance for analyses that are NOT source-bound (the
+ * instruction-only generative path). Because there is no uploaded worksheet to
+ * bind to, this path is permitted to synthesize a single default section and to
+ * derive a sequential source order. It never alters sourcePromptJa/answerJa text;
  * it only attaches structural provenance metadata. The base64 image is never
  * persisted here — only a stable synthetic image id.
  */
-function stampSourceProvenance(analysis, imageId) {
+function stampSyntheticProvenance(analysis, imageId) {
   if (!analysis || typeof analysis !== "object") {
     return analysis;
   }
 
   const items = Array.isArray(analysis.items) ? analysis.items : [];
 
-  // Resolve ordered sections. When the provider omits sections, synthesize a
-  // single implicit section from the global objective so downstream code can
-  // treat single- and multi-section worksheets uniformly.
-  let sections = Array.isArray(analysis.sections) && analysis.sections.length > 0
+  const sections = Array.isArray(analysis.sections) && analysis.sections.length > 0
     ? analysis.sections.map((section, index) => ({
         id: String((section && section.id) || `section-${index + 1}`).trim() || `section-${index + 1}`,
         objective: section && section.objective && typeof section.objective === "object"
@@ -260,16 +259,13 @@ function stampSourceProvenance(analysis, imageId) {
       }))
     : [{ id: "section-1", objective: analysis.objective }];
 
-  const sectionIds = new Set(sections.map((section) => section.id));
   const defaultSectionId = sections[0].id;
+  const sectionIds = new Set(sections.map((section) => section.id));
 
   const stampedItems = items.map((item, index) => {
     const rawSectionId = String((item && item.sectionId) || "").trim();
     const sectionId = rawSectionId && sectionIds.has(rawSectionId) ? rawSectionId : defaultSectionId;
-    const rawSourceIndex = Number(item && item.sourceIndex);
-    const sourceIndex = Number.isInteger(rawSourceIndex) && rawSourceIndex >= 1
-      ? rawSourceIndex
-      : index + 1;
+    const sourceIndex = index + 1;
 
     return Object.assign({}, item, {
       sectionId,
@@ -288,6 +284,114 @@ function stampSourceProvenance(analysis, imageId) {
   });
 }
 
+/**
+ * Fail-closed provenance for image-derived (source-bound) analysis. The uploaded
+ * worksheet is the single source of truth, so provenance metadata is VALIDATED
+ * rather than repaired:
+ *   - section ids must be unique;
+ *   - every item.sectionId must reference an existing section (no silent
+ *     substitution with the first section);
+ *   - sourceIndex values must be exactly 1..N in array order (no silent repair);
+ *     missing, duplicate, reordered, or out-of-range indexes are rejected.
+ * Provenance is stamped only after every check passes. Source text is never
+ * altered, and the base64 image is never persisted.
+ */
+function validateAndStampImageProvenance(analysis, imageId) {
+  if (!analysis || typeof analysis !== "object") {
+    return { ok: false, diagnostics: ["analysis missing"] };
+  }
+
+  const items = Array.isArray(analysis.items) ? analysis.items : [];
+  if (items.length === 0) {
+    return { ok: false, diagnostics: ["image-derived analysis contained no items"] };
+  }
+
+  const explicitSections = Array.isArray(analysis.sections) ? analysis.sections : [];
+  let sections;
+  let multipleSections;
+
+  if (explicitSections.length > 0) {
+    const seenSectionIds = new Set();
+    sections = [];
+    for (let index = 0; index < explicitSections.length; index += 1) {
+      const section = explicitSections[index] || {};
+      const id = String(section.id || "").trim();
+      if (!id) {
+        return { ok: false, diagnostics: [`sections[${index}] is missing a stable id`] };
+      }
+      if (seenSectionIds.has(id)) {
+        return { ok: false, diagnostics: [`duplicate section id: ${id}`] };
+      }
+      seenSectionIds.add(id);
+      sections.push({
+        id,
+        objective: section.objective && typeof section.objective === "object"
+          ? section.objective
+          : analysis.objective
+      });
+    }
+    multipleSections = sections.length > 1;
+  } else {
+    sections = [{ id: "section-1", objective: analysis.objective }];
+    multipleSections = false;
+  }
+
+  const sectionIds = new Set(sections.map((section) => section.id));
+  const singleSectionId = sections[0].id;
+
+  const stampedItems = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index] || {};
+
+    const rawSourceIndex = item.sourceIndex;
+    if (!Number.isInteger(rawSourceIndex)) {
+      return { ok: false, diagnostics: [`item[${index}] is missing an integer sourceIndex`] };
+    }
+    if (rawSourceIndex !== index + 1) {
+      return {
+        ok: false,
+        diagnostics: [`item[${index}] sourceIndex must be ${index + 1} in source order, got ${rawSourceIndex}`]
+      };
+    }
+
+    const rawSectionId = String(item.sectionId || "").trim();
+    let sectionId;
+    if (multipleSections) {
+      if (!rawSectionId) {
+        return { ok: false, diagnostics: [`item[${index}] is missing sectionId in a multi-section worksheet`] };
+      }
+      if (!sectionIds.has(rawSectionId)) {
+        return { ok: false, diagnostics: [`item[${index}] sectionId ${rawSectionId} does not reference an existing section`] };
+      }
+      sectionId = rawSectionId;
+    } else {
+      if (rawSectionId && !sectionIds.has(rawSectionId)) {
+        return { ok: false, diagnostics: [`item[${index}] sectionId ${rawSectionId} does not reference an existing section`] };
+      }
+      sectionId = rawSectionId || singleSectionId;
+    }
+
+    stampedItems.push(Object.assign({}, item, {
+      sectionId,
+      sourceIndex: index + 1,
+      provenance: {
+        imageId,
+        sectionId,
+        sourceIndex: index + 1
+      }
+    }));
+  }
+
+  return {
+    ok: true,
+    analysis: Object.assign({}, analysis, {
+      sections,
+      items: stampedItems
+    }),
+    diagnostics: []
+  };
+}
+
 function createTextbookExerciseAnalyzer(env, options) {
   const cfg = options || {};
   const adapter = cfg.adapter || null;
@@ -296,26 +400,32 @@ function createTextbookExerciseAnalyzer(env, options) {
   async function analyze(input) {
     const source = input && typeof input === "object" ? input : {};
 
-    // Source-bound integrity: multiple images are not supported. Fail explicitly
-    // rather than silently using only the first image.
-    if (Array.isArray(source.images) && source.images.length > 1) {
+    // Source-bound integrity: exactly one source image is supported. Reject any
+    // conflicting input that represents more than one source image — both when
+    // `images` carries multiple entries and when a single `image` is combined
+    // with a non-empty `images` array. Fail explicitly rather than silently
+    // using only the first image.
+    const hasSingleImage = Boolean(source.image && typeof source.image === "object");
+    const imagesArray = Array.isArray(source.images)
+      ? source.images.filter((candidate) => candidate && typeof candidate === "object")
+      : [];
+    const totalImageSources = (hasSingleImage ? 1 : 0) + imagesArray.length;
+    if (totalImageSources > 1) {
       return {
         ok: false,
         errorCode: ERROR_CODES.TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED,
-        diagnostics: [`received ${source.images.length} images; exactly one is supported`]
+        diagnostics: [`received ${totalImageSources} source images; exactly one is supported`]
       };
     }
 
-    const image = source.image && typeof source.image === "object"
+    const image = hasSingleImage
       ? source.image
-      : (Array.isArray(source.images) && source.images.length === 1 && source.images[0] && typeof source.images[0] === "object"
-        ? source.images[0]
-        : null);
+      : (imagesArray.length === 1 ? imagesArray[0] : null);
     const optionalInstruction = normalizeOptionalText(source.optionalInstruction);
 
     if (!image) {
       if (optionalInstruction) {
-        const analysis = stampSourceProvenance(
+        const analysis = stampSyntheticProvenance(
           buildDeterministicMockAnalysis(optionalInstruction),
           "instruction-1"
         );
@@ -445,9 +555,21 @@ function createTextbookExerciseAnalyzer(env, options) {
       };
     }
 
+    // Fail-closed provenance: the uploaded worksheet is the single source of
+    // truth, so section/source-index metadata is validated (never repaired)
+    // before provenance is stamped.
+    const stamped = validateAndStampImageProvenance(analysis, "image-1");
+    if (!stamped.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: stamped.diagnostics
+      };
+    }
+
     return {
       ok: true,
-      analysis: stampSourceProvenance(analysis, "image-1")
+      analysis: stamped.analysis
     };
   }
 

@@ -223,19 +223,27 @@ function buildOutroTextJapanese(analysis) {
   return "おつかれさまでした。文の変換を練習しました。この調子で続けましょう。";
 }
 
-function buildTransformationPracticeSteps(items) {
+function buildTransformationPracticeSteps(items, options) {
   const source = Array.isArray(items) ? items : [];
+  const opts = options && typeof options === "object" ? options : {};
+  const sourceBound = Boolean(opts.sourceBound);
   const steps = [];
 
   for (let index = 0; index < source.length; index += 1) {
     const item = source[index] || {};
     const role = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
     const meaning = normalizeSentence(item.englishMeaning);
-    const sourcePrompt = normalizeSentence(item.sourcePromptJa);
-    const answer = normalizeSentence(item.answerJa);
-    const thinkPauseMs = calculatePauseMs(sourcePrompt, "think");
-    const repeatPauseMs = calculatePauseMs(answer, "repeat");
-    const shadowPauseMs = calculatePauseMs(answer, "shadow");
+    const sourcePromptRaw = String(item.sourcePromptJa || "");
+    const answerRaw = String(item.answerJa || "");
+    // In source-bound mode the worksheet text is authoritative: render it exactly,
+    // never trimming or collapsing whitespace. Timing still derives from the
+    // normalized text (calculatePauseMs normalizes internally) so pause behavior
+    // is unchanged.
+    const sourcePrompt = sourceBound ? sourcePromptRaw : normalizeSentence(sourcePromptRaw);
+    const answer = sourceBound ? answerRaw : normalizeSentence(answerRaw);
+    const thinkPauseMs = calculatePauseMs(sourcePromptRaw, "think");
+    const repeatPauseMs = calculatePauseMs(answerRaw, "repeat");
+    const shadowPauseMs = calculatePauseMs(answerRaw, "shadow");
     const idBase = `tp-item-${index + 1}`;
 
     steps.push({
@@ -344,7 +352,7 @@ function buildTextbookExerciseDrillEpisode(input) {
       {
         id: "sec-2",
         type: SECTION_ORDER[1],
-        steps: buildTransformationPracticeSteps(practiceItems)
+        steps: buildTransformationPracticeSteps(practiceItems, { sourceBound: Boolean(source.sourceBound) })
       },
       buildBilingualBoundarySection({
         sectionId: "sec-3",

@@ -9,7 +9,8 @@ const {
   validateTransformationDrillOutputShape,
   validateTransformationDrillItems,
   validateSourceBoundDrillItems,
-  assertSourceBoundIntegrity
+  assertSourceBoundIntegrity,
+  assertEpisodeSourceTextPreserved
 } = require("./transformationDrillStructuredValidator");
 const {
   buildLinguisticReviewPrompt,
@@ -132,6 +133,24 @@ async function runLinguisticReview(adapter, items, objective, mode) {
   return transformationReviewRunner(adapter, items, objective, mode);
 }
 
+/**
+ * Resolve the transformation objective that governs a specific item, looked up
+ * through its sectionId. For a mixed worksheet each section carries its own
+ * objective, so an item must be judged against ITS section — never against a
+ * single global objective. Falls back to the global objective only when no
+ * matching section objective exists.
+ */
+function resolveSectionObjective(analysis, sectionId) {
+  const sections = Array.isArray(analysis && analysis.sections) ? analysis.sections : [];
+  const match = sections.find((section) => section && String(section.id) === String(sectionId));
+  if (match && match.objective && typeof match.objective === "object") {
+    return match.objective;
+  }
+  return analysis && analysis.objective && typeof analysis.objective === "object"
+    ? analysis.objective
+    : {};
+}
+
 
 function isFragmentaryItem(item) {
   const sourcePromptJa = String(item && item.sourcePromptJa || "").trim();
@@ -176,38 +195,56 @@ function createTextbookExerciseDrillGenerator(env, options) {
       };
     }
 
-    // 2. Linguistic review validates the source items only. It can accept or
-    //    reject, but it can never rewrite or replace source content. Reviewer
-    //    unavailability / transport errors fail closed; content rejection fails
-    //    closed (we do NOT regenerate, because there is nothing to regenerate —
-    //    the worksheet is the source of truth).
-    const reviewResult = await runLinguisticReview(adapter, vetted.items, analysis.objective, runMode);
-    if (!reviewResult.ok) {
-      if (reviewResult.errorCode) {
+    // 2. Section-aware linguistic review. Each item is judged against the
+    //    objective of its OWN section (resolved through sectionId). For a
+    //    uniform worksheet this is a single group judged against the global
+    //    objective. The reviewer can accept or reject, but it can never rewrite
+    //    or replace source content. Reviewer unavailability / transport errors
+    //    fail closed; content rejection fails closed (we do NOT regenerate,
+    //    because there is nothing to regenerate — the worksheet is the source of
+    //    truth).
+    const reviewGroups = new Map();
+    for (const item of vetted.items) {
+      const sectionId = item.sectionId;
+      if (!reviewGroups.has(sectionId)) {
+        reviewGroups.set(sectionId, []);
+      }
+      reviewGroups.get(sectionId).push(item);
+    }
+
+    const reviewDiagnostics = [];
+    for (const [sectionId, groupItems] of reviewGroups) {
+      const sectionObjective = resolveSectionObjective(analysis, sectionId);
+      const reviewResult = await runLinguisticReview(adapter, groupItems, sectionObjective, runMode);
+      if (!reviewResult.ok) {
+        if (reviewResult.errorCode) {
+          return {
+            ok: false,
+            errorCode: reviewResult.errorCode,
+            diagnostics: [
+              `section ${sectionId}`,
+              ...(reviewResult.diagnostics || []),
+              reviewResult.details || "review failed"
+            ]
+          };
+        }
         return {
           ok: false,
-          errorCode: reviewResult.errorCode,
+          errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
           diagnostics: [
-            ...(reviewResult.diagnostics || []),
-            reviewResult.details || "review failed"
+            `section ${sectionId}: ${reviewResult.reason || "linguistic review rejected source items"}`,
+            ...(Array.isArray(reviewResult.reviews)
+              ? reviewResult.reviews.filter((r) => !r.valid).map((r) => `  ${r.id}: ${r.reason || "rejected"}`)
+              : []),
+            reviewResult.details ? `details: ${reviewResult.details}` : "",
+            ...(reviewResult.diagnostics || [])
           ]
         };
       }
-      return {
-        ok: false,
-        errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
-        diagnostics: [
-          reviewResult.reason || "linguistic review rejected source items",
-          ...(Array.isArray(reviewResult.reviews)
-            ? reviewResult.reviews.filter((r) => !r.valid).map((r) => `  ${r.id}: ${r.reason || "rejected"}`)
-            : []),
-          reviewResult.details ? `details: ${reviewResult.details}` : "",
-          ...(reviewResult.diagnostics || [])
-        ]
-      };
+      reviewDiagnostics.push(`section ${sectionId}: reviewed ${groupItems.length} items`);
     }
 
-    // 3. Defense-in-depth: prove the final items are byte-for-byte the analyzed
+    // 3. Defense-in-depth: prove the vetted items are byte-for-byte the analyzed
     //    source items (no invention/rewrite/omission/duplication/reorder).
     const integrity = assertSourceBoundIntegrity(vetted.items, analysis.items);
     if (!integrity.ok) {
@@ -218,20 +255,35 @@ function createTextbookExerciseDrillGenerator(env, options) {
       };
     }
 
+    const episode = buildTextbookExerciseDrillEpisode({
+      analysis,
+      items: vetted.items,
+      topic: source.topic,
+      targetDurationSec: source.targetDurationSec,
+      optionalInstruction: source.optionalInstruction,
+      preferUserTopic: Boolean(source.preferUserTopic),
+      sourceBound: true
+    });
+
+    // 4. Post-build integrity: the rendered episode practice-step text must
+    //    EXACTLY equal the analyzed source/answer text (no trimming, whitespace
+    //    collapse, or other normalization). Fail closed on any drift.
+    const episodeIntegrity = assertEpisodeSourceTextPreserved(episode, vetted.items);
+    if (!episodeIntegrity.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: episodeIntegrity.diagnostics
+      };
+    }
+
     return {
       ok: true,
-      episode: buildTextbookExerciseDrillEpisode({
-        analysis,
-        items: vetted.items,
-        topic: source.topic,
-        targetDurationSec: source.targetDurationSec,
-        optionalInstruction: source.optionalInstruction,
-        preferUserTopic: Boolean(source.preferUserTopic),
-        sourceBound: true
-      }),
+      episode,
       diagnostics: [
         "SOURCE_BOUND_TEXTBOOK_DRILL",
         `source_items=${vetted.items.length}`,
+        ...reviewDiagnostics,
         ...vetted.diagnostics
       ]
     };

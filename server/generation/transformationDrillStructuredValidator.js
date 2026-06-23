@@ -373,9 +373,53 @@ function assertSourceBoundIntegrity(finalItems, analyzedItems) {
   return { ok: true, diagnostics: [] };
 }
 
+/**
+ * Post-build integrity check for source-bound mode: the rendered episode
+ * practice steps must carry the analyzed source/answer text EXACTLY — no
+ * trimming, whitespace collapse, or other normalization. Any drift means the
+ * episode builder mutated source content and must fail closed.
+ */
+function assertEpisodeSourceTextPreserved(episode, analyzedItems) {
+  const sources = Array.isArray(analyzedItems) ? analyzedItems : [];
+  const sections = episode && Array.isArray(episode.sections) ? episode.sections : [];
+  const practiceSection = sections.find((section) => section && section.type === "transformation_practice");
+
+  if (!practiceSection || !Array.isArray(practiceSection.steps)) {
+    return { ok: false, diagnostics: ["episode is missing a transformation_practice section"] };
+  }
+
+  const stepById = new Map();
+  for (const step of practiceSection.steps) {
+    if (step && typeof step.id === "string") {
+      stepById.set(step.id, step);
+    }
+  }
+
+  for (let index = 0; index < sources.length; index += 1) {
+    const item = sources[index] || {};
+    const base = `tp-item-${index + 1}`;
+    const sourceStep = stepById.get(`${base}-source`);
+    const clearStep = stepById.get(`${base}-answer-clear`);
+    const naturalStep = stepById.get(`${base}-answer-natural`);
+
+    if (!sourceStep || String(sourceStep.text || "") !== String(item.sourcePromptJa || "")) {
+      return { ok: false, diagnostics: [`episode sourcePromptJa drift at item ${index + 1} (${item.id || base})`] };
+    }
+    if (!clearStep || String(clearStep.text || "") !== String(item.answerJa || "")) {
+      return { ok: false, diagnostics: [`episode answerJa (clear) drift at item ${index + 1} (${item.id || base})`] };
+    }
+    if (!naturalStep || String(naturalStep.text || "") !== String(item.answerJa || "")) {
+      return { ok: false, diagnostics: [`episode answerJa (natural) drift at item ${index + 1} (${item.id || base})`] };
+    }
+  }
+
+  return { ok: true, diagnostics: [] };
+}
+
 module.exports = {
   validateTransformationDrillOutputShape,
   validateTransformationDrillItems,
   validateSourceBoundDrillItems,
-  assertSourceBoundIntegrity
+  assertSourceBoundIntegrity,
+  assertEpisodeSourceTextPreserved
 };

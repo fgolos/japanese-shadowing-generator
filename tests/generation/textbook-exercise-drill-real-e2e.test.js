@@ -12,17 +12,7 @@ function buildImage(dataUrl, mimeType) {
 }
 
 function buildMockAnalysis() {
-  return {
-    schemaVersion: "textbook_exercise_analysis_v1",
-    exerciseKind: "form_transformation",
-    confidence: 0.92,
-    objective: {
-      description: "Convert polite to plain",
-      fromForm: "polite",
-      toForm: "plain",
-      mustPreserve: ["tense", "polarity"]
-    },
-    items: [
+  const items = [
       {
         id: "item-1",
         englishMeaning: "I eat sushi every Friday.",
@@ -71,7 +61,18 @@ function buildMockAnalysis() {
         sourcePromptJa: "あの店は近くありませんでした。",
         answerJa: "あの店は近くなかった。"
       }
-    ],
+  ];
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.92,
+    objective: {
+      description: "Convert polite to plain",
+      fromForm: "polite",
+      toForm: "plain",
+      mustPreserve: ["tense", "polarity"]
+    },
+    items: items.map((item, index) => Object.assign({}, item, { sourceIndex: index + 1 })),
     ambiguities: [],
     diagnostics: []
   };
