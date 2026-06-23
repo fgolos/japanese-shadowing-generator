@@ -38,6 +38,19 @@ const HUMAN_SCORE_DIMENSION_META = [
 
 const VERDICTS = new Set(["accept", "needs_work", "reject"]);
 
+// Friendly labels for the AI judge's eight scoring dimensions, used to render a
+// structured (non-raw-JSON) AI review in the dashboard.
+const AI_SCORE_DIMENSION_META = [
+  { key: "japaneseCorrectness", label: "Japanese correctness" },
+  { key: "naturalness", label: "Naturalness" },
+  { key: "grounding", label: "Grounding" },
+  { key: "formatSuitability", label: "Format suitability" },
+  { key: "pedagogicalUsefulness", label: "Pedagogical usefulness" },
+  { key: "progressionAndRepetition", label: "Progression & repetition" },
+  { key: "levelAppropriateness", label: "Level appropriateness" },
+  { key: "overallUsefulness", label: "Overall usefulness" }
+];
+
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
   ".json": "application/json; charset=utf-8",
@@ -187,6 +200,16 @@ function buildDashboardHtml(runId) {
   .status-pass { background:#d8f2de; } .status-warning { background:#fbf0c6; }
   .status-fail { background:#f7d6d3; } .status-missing { background:#e3e3e3; }
   .status-generation_failed { background:#f7d6d3; }
+  .ai-ok { background:#d8f2de; } .ai-failed { background:#f7d6d3; }
+  .ai-missing { background:#fbf0c6; } .ai-off { background:#e3e3e3; } .ai-not_applicable { background:#e3e3e3; }
+  .ai-panel { border:1px solid #cdd9e6; border-radius:6px; padding:0.5rem 0.75rem; margin:0.5rem 0; background:#f7fafe; }
+  .ai-panel h4 { margin:0.2rem 0; font-size:0.9rem; }
+  .ai-scores { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:0.2rem 0.8rem; font-size:0.8rem; }
+  .ai-issue { border-left:3px solid #b3261e; padding-left:0.5rem; margin:0.4rem 0; }
+  .ai-issue.minor { border-left-color:#8a6d00; }
+  .ai-issue.major { border-left-color:#d2601a; }
+  .ai-note { font-size:0.85rem; color:#555; }
+  details.raw summary { cursor:pointer; font-size:0.8rem; color:#555; }
   .panel { background:#eef4fb; border:1px solid #c5d8ef; border-radius:6px; padding:0.75rem 1rem; margin-bottom:1rem; }
   .panel h2 { margin: 0.2rem 0; font-size: 1rem; }
   .panel ul { margin: 0.3rem 0; padding-left: 1.2rem; }
@@ -229,10 +252,19 @@ function buildDashboardHtml(runId) {
     <option value="reviewable">reviewable only</option>
     <option value="technical">technical failures only</option>
   </select>
+  <select id="filterAi">
+    <option value="">any AI judge</option>
+    <option value="ok">ai ok</option>
+    <option value="failed">ai failed</option>
+    <option value="missing">ai missing</option>
+    <option value="off">ai off</option>
+    <option value="not_applicable">ai n/a</option>
+  </select>
 </div>
 <div id="list"></div>
 <script>
 const DIMS = ${JSON.stringify(HUMAN_SCORE_DIMENSION_META)};
+const AI_DIMS = ${JSON.stringify(AI_SCORE_DIMENSION_META)};
 let state = { records: [], reviews: {} };
 const cardIndex = new Map();   // executionId -> { el, setSaved }
 let visibleOrder = [];         // executionIds in current visible order
@@ -256,9 +288,11 @@ function passesFilters(r) {
   const det = document.getElementById('filterDet').value;
   const verdict = document.getElementById('filterVerdict').value;
   const type = document.getElementById('filterType').value;
+  const ai = document.getElementById('filterAi').value;
   if (tag && !(r.tags || []).includes(tag)) return false;
   if (fmt && r.selectedFormat !== fmt) return false;
   if (det && (r.deterministicStatus || '') !== det) return false;
+  if (ai && (r.aiStatus || '') !== ai) return false;
   if (type === 'reviewable' && !isReviewable(r)) return false;
   if (type === 'technical' && isReviewable(r)) return false;
   const rev = state.reviews[r.executionId];
@@ -317,6 +351,117 @@ function renderChecks(card, title, checks, cls) {
   card.appendChild(ul);
 }
 
+function renderAiReview(card, r) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ai-panel ai-' + (r.aiStatus || 'off');
+  const head = document.createElement('h4');
+  head.textContent = 'AI judge: ' + (r.aiStatus || 'off');
+  wrap.appendChild(head);
+
+  const note = (text) => {
+    const p = document.createElement('div');
+    p.className = 'ai-note';
+    p.textContent = text;
+    wrap.appendChild(p);
+  };
+
+  if (r.aiStatus === 'not_applicable') {
+    note('No episode was generated for this execution, so there was nothing for the AI judge to review.');
+    card.appendChild(wrap);
+    return;
+  }
+  if (r.aiStatus === 'off') {
+    note('AI judging was not requested for this execution.');
+    card.appendChild(wrap);
+    return;
+  }
+  if (r.aiStatus === 'missing') {
+    note('AI judging was requested, but no AI review result was recorded for this execution. Run eval:rejudge to produce one.');
+    card.appendChild(wrap);
+    return;
+  }
+  if (r.aiStatus === 'failed') {
+    note('The AI judge failed to produce a review for this execution.');
+    if (r.aiErrorCode) addMeta(wrap, 'Error code', r.aiErrorCode);
+    if (r.aiMessage) addMeta(wrap, 'Message', r.aiMessage);
+    card.appendChild(wrap);
+    return;
+  }
+
+  // aiStatus === 'ok' — render a structured, friendly review.
+  const review = r.aiReview || {};
+  if (review.summary) {
+    const p = document.createElement('div');
+    p.className = 'ai-note';
+    p.textContent = review.summary;
+    wrap.appendChild(p);
+  }
+  addMeta(wrap, 'Manual review priority', review.manualReviewPriority);
+  if (typeof review.confidence === 'number') addMeta(wrap, 'Confidence', String(review.confidence));
+
+  const scores = review.scores || {};
+  const scoreKeys = AI_DIMS.filter((d) => scores[d.key] != null);
+  if (scoreKeys.length) {
+    const sh = document.createElement('strong');
+    sh.textContent = 'Scores (1–5):';
+    wrap.appendChild(sh);
+    const grid = document.createElement('div');
+    grid.className = 'ai-scores';
+    for (const d of scoreKeys) {
+      const cell = document.createElement('div');
+      cell.textContent = d.label + ': ' + scores[d.key];
+      grid.appendChild(cell);
+    }
+    wrap.appendChild(grid);
+  }
+
+  if (Array.isArray(review.strengths) && review.strengths.length) {
+    const sh = document.createElement('strong');
+    sh.textContent = 'Strengths:';
+    wrap.appendChild(sh);
+    const ul = document.createElement('ul');
+    ul.className = 'checks';
+    for (const s of review.strengths) {
+      const li = document.createElement('li');
+      li.textContent = String(s);
+      ul.appendChild(li);
+    }
+    wrap.appendChild(ul);
+  }
+
+  if (Array.isArray(review.criticalIssues) && review.criticalIssues.length) {
+    const sh = document.createElement('strong');
+    sh.textContent = 'Critical issues:';
+    wrap.appendChild(sh);
+    for (const issue of review.criticalIssues) {
+      const box = document.createElement('div');
+      box.className = 'ai-issue ' + (issue.severity || '');
+      const title = document.createElement('div');
+      const sev = document.createElement('strong');
+      sev.textContent = '[' + (issue.severity || 'issue') + '] ' + (issue.code || '');
+      title.appendChild(sev);
+      box.appendChild(title);
+      if (issue.location) addMeta(box, 'Location', issue.location);
+      if (issue.explanation) addMeta(box, 'Explanation', issue.explanation);
+      if (issue.suggestedFix) addMeta(box, 'Suggested fix', issue.suggestedFix);
+      wrap.appendChild(box);
+    }
+  }
+
+  // Collapsible raw JSON remains available for diagnosis only.
+  const details = document.createElement('details');
+  details.className = 'raw';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Raw AI review JSON';
+  details.appendChild(summary);
+  const pre = document.createElement('pre');
+  pre.textContent = JSON.stringify(review, null, 2);
+  details.appendChild(pre);
+  wrap.appendChild(details);
+
+  card.appendChild(wrap);
+}
+
 function renderCard(r) {
   const dir = 'executions/' + encodeURIComponent(r.executionId);
   const card = document.createElement('div');
@@ -355,17 +500,7 @@ function renderCard(r) {
     card.appendChild(img);
   }
 
-  if (r.aiReview) {
-    const aiWrap = document.createElement('div');
-    aiWrap.className = 'meta-row';
-    const b = document.createElement('strong');
-    b.textContent = 'AI review:';
-    aiWrap.appendChild(b);
-    card.appendChild(aiWrap);
-    const ai = document.createElement('pre');
-    ai.textContent = JSON.stringify(r.aiReview, null, 2);
-    card.appendChild(ai);
-  }
+  renderAiReview(card, r);
 
   if (failed) {
     const banner = document.createElement('div');
@@ -488,7 +623,7 @@ function jumpUnresolved(direction) {
 }
 
 ['filterTag','filterFormat','filterDet','filterVerdict','filterType'].forEach((id)=>document.getElementById(id).addEventListener('input', render));
-['filterDet','filterVerdict','filterType'].forEach((id)=>document.getElementById(id).addEventListener('change', render));
+['filterDet','filterVerdict','filterType','filterAi'].forEach((id)=>document.getElementById(id).addEventListener('change', render));
 document.getElementById('nextUnresolved').addEventListener('click', ()=>jumpUnresolved(1));
 document.getElementById('prevUnresolved').addEventListener('click', ()=>jumpUnresolved(-1));
 load();
@@ -530,6 +665,8 @@ function buildStatePayload(runStore) {
       sourceImages: record.sourceImages,
       scriptText,
       aiStatus: record.aiStatus,
+      aiErrorCode: record.aiErrorCode || "",
+      aiMessage: record.aiMessage || "",
       aiReview: aiReviewBody
     };
   });

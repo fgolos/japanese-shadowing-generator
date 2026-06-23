@@ -15,6 +15,7 @@
     "eval:run": "node evaluation/src/cli.js run",
     "eval:report": "node evaluation/src/cli.js report",
     "eval:recheck": "node evaluation/src/cli.js recheck",
+    "eval:rejudge": "node evaluation/src/cli.js rejudge",
     "eval:review": "node evaluation/src/cli.js review",
     "eval:compare": "node evaluation/src/cli.js compare"
   },

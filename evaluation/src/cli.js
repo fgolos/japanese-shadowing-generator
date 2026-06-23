@@ -15,9 +15,10 @@ const {
 const { runEvaluation, modeToEnv } = require("./evaluationRunner");
 const { generateReports } = require("./reportBuilder");
 const { recheckRun } = require("./recheck");
+const { planRejudgeTargets, rejudgeRun, loadLearnerProfile } = require("./rejudge");
 const { createReviewServer, REVIEW_HOST } = require("./reviewServer");
 const { runComparison } = require("./compareRuns");
-const { judgeIndependentDeployment } = require("./aiJudgeProvider");
+const { judgeIndependentDeployment, createAiJudgeProvider } = require("./aiJudgeProvider");
 
 const REPO_ROOT = path.join(__dirname, "..", "..");
 const DEFAULT_CORPUS = path.join(__dirname, "..", "corpus", "phase6-baseline.json");
@@ -335,6 +336,60 @@ async function commandRecheck(options) {
   return { ok: true, exitCode: 0, runId, result };
 }
 
+// Offline rejudge: re-run the AI judge over the SUCCESSFULLY generated episodes
+// of a stored run, reading stored outputs only. Performs NO generation and makes
+// NO speech calls; it never starts a production generation server. AI judging is
+// a paid call, so it is guarded by --allow-paid-calls. By default only AI status
+// "missing"/"failed" executions are processed; --force also re-runs "ok" ones.
+async function commandRejudge(options, env, deps) {
+  const dependencies = deps || {};
+  const runsRoot = defaultRunsRoot();
+  const runId = resolveRunId(runsRoot, options.run);
+  if (!runId) {
+    process.stderr.write("No run found to rejudge.\n");
+    return { ok: false, exitCode: 1 };
+  }
+  const runStore = createRunStore({ runsRoot, runId });
+  if (!runStore.runDirExists()) {
+    process.stderr.write(`Run directory not found: ${runStore.runDir}\n`);
+    return { ok: false, exitCode: 1 };
+  }
+
+  const force = Boolean(options.force);
+  const targets = await planRejudgeTargets(runStore, { force });
+  process.stdout.write(
+    `Intended AI judge calls: ${targets.length}` +
+    (force ? " (including already-successful reviews via --force)" : "") + "\n"
+  );
+
+  // Normal paid-call guard: AI judging is paid. Refuse unless explicitly allowed.
+  if (targets.length > 0 && !options.allowPaidCalls) {
+    process.stderr.write(
+      "Refusing to rejudge: AI judging is a paid call. Pass --allow-paid-calls to proceed.\n"
+    );
+    return { ok: false, exitCode: 2, refusedPaid: true, runId, intended: targets.length };
+  }
+
+  const judgeProvider = dependencies.judgeProviderFactory
+    ? dependencies.judgeProviderFactory({ env })
+    : createAiJudgeProvider({ env });
+  const learnerProfile = loadLearnerProfile(runStore);
+
+  const result = await rejudgeRun(runStore, {
+    judgeProvider,
+    learnerProfile,
+    env,
+    force,
+    targets
+  });
+  process.stdout.write(
+    `Rejudged ${result.judgedCount} of ${targets.length} target execution(s) for ${runId} ` +
+    "(no generation, no speech calls).\n" +
+    `Reports regenerated at ${runStore.runDir}\n`
+  );
+  return { ok: true, exitCode: 0, runId, result };
+}
+
 async function commandReview(options) {
   const runsRoot = defaultRunsRoot();
   const runId = resolveRunId(runsRoot, options.run);
@@ -381,12 +436,14 @@ async function main(argv) {
       return commandReport(options);
     case "recheck":
       return commandRecheck(options);
+    case "rejudge":
+      return commandRejudge(options, env);
     case "review":
       return commandReview(options);
     case "compare":
       return commandCompare(options);
     default:
-      process.stderr.write("Usage: cli.js <dry-run|run|report|recheck|review|compare> [options]\n");
+      process.stderr.write("Usage: cli.js <dry-run|run|report|recheck|rejudge|review|compare> [options]\n");
       return { ok: false, exitCode: 1 };
   }
 }
@@ -416,6 +473,7 @@ module.exports = {
   commandRun,
   commandReport,
   commandRecheck,
+  commandRejudge,
   commandReview,
   commandCompare,
   resolveRunId,

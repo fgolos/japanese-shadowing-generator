@@ -33,6 +33,7 @@ const CSV_COLUMNS = [
   "DeterministicFailures",
   "DeterministicWarnings",
   "AiJudgeStatus",
+  "AiJudgeErrorCode",
   "JapaneseCorrectness",
   "Naturalness",
   "Grounding",
@@ -138,9 +139,28 @@ function loadRunRecords(runStore) {
     const aiReview = readJsonIfExists(path.join(dir, "ai-review.json"));
     const metrics = deterministic && deterministic.metrics ? deterministic.metrics : {};
 
-    const aiStatus = aiReview
-      ? (aiReview.ok === false ? "failed" : "ok")
-      : (status.judge === "ai" ? "missing" : "off");
+    // AI judge status is one of: ok | failed | missing | off | not_applicable.
+    //   - generation failed         -> not_applicable (no episode to judge)
+    //   - judge mode off            -> off
+    //   - ai-review.json ok:true    -> ok
+    //   - ai-review.json ok:false   -> failed
+    //   - judge requested, no file  -> missing
+    const generationFailed = status.state === "failed"
+      || (deterministic && deterministic.generationSucceeded === false);
+    let aiStatus;
+    if (generationFailed) {
+      aiStatus = "not_applicable";
+    } else if (aiReview) {
+      aiStatus = aiReview.ok === false ? "failed" : "ok";
+    } else {
+      aiStatus = status.judge === "ai" ? "missing" : "off";
+    }
+    const aiErrorCode = aiReview && aiReview.ok === false && typeof aiReview.errorCode === "string"
+      ? aiReview.errorCode
+      : "";
+    const aiMessage = aiReview && aiReview.ok === false && typeof aiReview.message === "string"
+      ? aiReview.message
+      : "";
     const scores = aiReview && aiReview.review && aiReview.review.scores ? aiReview.review.scores : {};
 
     const errorCodes = Array.isArray(status.errorCodes) && status.errorCodes.length
@@ -172,6 +192,8 @@ function loadRunRecords(runStore) {
       metrics,
       deterministic: deterministic || null,
       aiStatus,
+      aiErrorCode,
+      aiMessage,
       aiReview: aiReview || null,
       scores
     };
@@ -324,6 +346,7 @@ function buildCsv(runId, records) {
       record.deterministic ? record.deterministic.failureCount : "",
       record.deterministic ? record.deterministic.warningCount : "",
       record.aiStatus,
+      record.aiErrorCode || "",
       scores.japaneseCorrectness ?? "",
       scores.naturalness ?? "",
       scores.grounding ?? "",
@@ -429,12 +452,16 @@ function buildHtml(summary, records) {
     if (record.hasAiReviewFile) links.push(`<a href="${escapeHtml(`${dir}/ai-review.json`)}">ai</a>`);
     const linksCell = links.length ? links.join(" · ") : "—";
 
+    const aiCell = record.aiStatus === "failed" && record.aiErrorCode
+      ? `${escapeHtml(record.aiStatus)}<br/><small>${escapeHtml(record.aiErrorCode)}</small>`
+      : escapeHtml(record.aiStatus);
+
     return `<tr>
       <td>${escapeHtml(record.executionId)}<br/><small>${escapeHtml(record.title)}</small></td>
       <td>${escapeHtml(record.tags.join(", "))}</td>
       <td>${escapeHtml(record.requestedPracticeFormat || metrics.requestedFormat)} &rarr; ${escapeHtml(metrics.selectedFormat)}</td>
       <td class="${statusClass(displayStatus)}">${escapeHtml(statusLabel)}${errorCodeText}${stageText}${failingText}${warningText}</td>
-      <td>${escapeHtml(record.aiStatus)}</td>
+      <td>${aiCell}</td>
       <td>${escapeHtml(round(metrics.durationRatio, 2))}</td>
       <td>${audioCell}</td>
       <td>${imageCells}</td>

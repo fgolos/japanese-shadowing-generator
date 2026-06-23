@@ -190,3 +190,85 @@ test("dashboard html explains scoring, verdicts, failures and unresolved navigat
   assert.match(html, /technical failures only/);
 });
 
+// --- AI judge status exposure on the dashboard (Phase 6 review correction) ---
+
+const PASS_DET = {
+  status: "pass",
+  generationSucceeded: true,
+  failureCount: 0,
+  warningCount: 0,
+  checks: [],
+  metrics: { requestedFormat: "auto", selectedFormat: "dialogue_practice", actualDurationSec: 180 }
+};
+
+async function seedAiExecution(store, id, { state, judge, response, deterministic, aiReview }) {
+  await store.writeExecutionStatus(id, { caseId: id, repetition: 1, state, judge });
+  await store.writeExecutionJson(id, "request-summary.json", { caseId: id, title: id, text: "x", tags: [] });
+  if (response) await store.writeExecutionJson(id, "response.json", response);
+  if (deterministic) await store.writeExecutionJson(id, "deterministic-evaluation.json", deterministic);
+  if (aiReview) await store.writeExecutionJson(id, "ai-review.json", aiReview);
+}
+
+test("buildStatePayload exposes every AI judge status with structured/safe fields", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "run-ai-status" });
+  await runStore.ensureRunDir();
+
+  await seedAiExecution(runStore, "off__r01", { state: "evaluated", judge: "off", response: { status: "ok" }, deterministic: PASS_DET });
+  await seedAiExecution(runStore, "missing__r01", { state: "evaluated", judge: "ai", response: { status: "ok" }, deterministic: PASS_DET });
+  await seedAiExecution(runStore, "ok__r01", {
+    state: "evaluated",
+    judge: "ai",
+    response: { status: "ok" },
+    deterministic: PASS_DET,
+    aiReview: { ok: true, judgeIndependentDeployment: true, review: { summary: "Great drill", scores: { japaneseCorrectness: 5 }, manualReviewPriority: "low", confidence: 0.9, strengths: ["clear"], criticalIssues: [] } }
+  });
+  await seedAiExecution(runStore, "failed__r01", {
+    state: "judge_failed",
+    judge: "ai",
+    response: { status: "ok" },
+    deterministic: PASS_DET,
+    aiReview: { ok: false, errorCode: "JUDGE_OUTPUT_INVALID", message: "Judge output failed validation after one repair attempt." }
+  });
+  await seedAiExecution(runStore, "na__r01", {
+    state: "failed",
+    judge: "ai",
+    response: { status: "error", errorCodes: ["PROVIDER_ERROR"] },
+    deterministic: { status: "fail", generationSucceeded: false, failureCount: 1, warningCount: 0, checks: [], metrics: {} }
+  });
+
+  const records = buildStatePayload(runStore);
+  const byId = Object.fromEntries(records.map((r) => [r.executionId, r]));
+
+  assert.equal(byId["off__r01"].aiStatus, "off");
+  assert.equal(byId["missing__r01"].aiStatus, "missing");
+
+  // ok: structured review body exposed (not just raw JSON).
+  assert.equal(byId["ok__r01"].aiStatus, "ok");
+  assert.equal(byId["ok__r01"].aiReview.summary, "Great drill");
+  assert.equal(byId["ok__r01"].aiReview.manualReviewPriority, "low");
+
+  // failed: safe error code + message exposed, no review body.
+  assert.equal(byId["failed__r01"].aiStatus, "failed");
+  assert.equal(byId["failed__r01"].aiErrorCode, "JUDGE_OUTPUT_INVALID");
+  assert.match(byId["failed__r01"].aiMessage, /failed validation/);
+  assert.equal(byId["failed__r01"].aiReview, null);
+
+  // generation failure -> not_applicable.
+  assert.equal(byId["na__r01"].aiStatus, "not_applicable");
+});
+
+test("dashboard html renders AI reviews structurally with an AI filter and collapsible raw JSON", () => {
+  const html = buildDashboardHtml("run-ai-status");
+  // A dedicated AI judge status filter exists with all five statuses.
+  assert.match(html, /id="filterAi"/);
+  assert.match(html, /not_applicable/);
+  // Structured renderer (not raw-JSON-as-primary) with collapsible raw view.
+  assert.match(html, /function renderAiReview/);
+  assert.match(html, /Manual review priority/);
+  assert.match(html, /Critical issues:/);
+  assert.match(html, /Raw AI review JSON/);
+  // Explanatory text for the non-ok statuses.
+  assert.match(html, /AI judging was not requested/);
+  assert.match(html, /nothing for the AI judge to review/);
+});
+

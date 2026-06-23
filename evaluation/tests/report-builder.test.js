@@ -11,6 +11,7 @@ const {
   buildCsv,
   buildHtml,
   generateReports,
+  loadRunRecords,
   CSV_COLUMNS
 } = require("../src/reportBuilder");
 const { createRunStore } = require("../src/runStore");
@@ -144,4 +145,91 @@ test("runComparison detects missing and extra executions", async () => {
   const result = await runComparison({ runsRoot, baselineRunId: "base2", candidateRunId: "cand2" });
   assert.deepEqual(result.comparison.missingInCandidate, ["only-base__r01"]);
   assert.deepEqual(result.comparison.extraInCandidate, ["only-cand__r01"]);
+});
+
+// --- AI judge status semantics (Phase 6 review correction) ---
+
+const PASS_DET = {
+  status: "pass",
+  generationSucceeded: true,
+  failureCount: 0,
+  warningCount: 0,
+  metrics: { requestedFormat: "auto", selectedFormat: "dialogue_practice", durationRatio: 1.0 }
+};
+
+async function seedExecution(store, executionId, { state, judge, response, deterministic, aiReview }) {
+  await store.writeExecutionStatus(executionId, { caseId: "case", repetition: 1, state, judge });
+  await store.writeExecutionJson(executionId, "request-summary.json", { caseId: "case", title: "t", tags: [] });
+  if (response) await store.writeExecutionJson(executionId, "response.json", response);
+  if (deterministic) await store.writeExecutionJson(executionId, "deterministic-evaluation.json", deterministic);
+  if (aiReview) await store.writeExecutionJson(executionId, "ai-review.json", aiReview);
+}
+
+test("aiStatus is off when judging was not requested", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "ai-off" });
+  await runStore.ensureRunDir();
+  await seedExecution(runStore, "case__r01", { state: "evaluated", judge: "off", response: { status: "ok" }, deterministic: PASS_DET });
+  const [record] = await loadRunRecords(runStore);
+  assert.equal(record.aiStatus, "off");
+});
+
+test("aiStatus is missing when judging was requested but no review recorded", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "ai-missing" });
+  await runStore.ensureRunDir();
+  await seedExecution(runStore, "case__r01", { state: "evaluated", judge: "ai", response: { status: "ok" }, deterministic: PASS_DET });
+  const [record] = await loadRunRecords(runStore);
+  assert.equal(record.aiStatus, "missing");
+});
+
+test("aiStatus is ok and exposes the review body when judging succeeded", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "ai-ok" });
+  await runStore.ensureRunDir();
+  await seedExecution(runStore, "case__r01", {
+    state: "evaluated",
+    judge: "ai",
+    response: { status: "ok" },
+    deterministic: PASS_DET,
+    aiReview: { ok: true, judgeIndependentDeployment: true, review: { summary: "Good", scores: { japaneseCorrectness: 4 }, manualReviewPriority: "low", confidence: 0.8, criticalIssues: [], strengths: [] } }
+  });
+  const [record] = await loadRunRecords(runStore);
+  assert.equal(record.aiStatus, "ok");
+  assert.equal(record.aiReview.review.summary, "Good");
+});
+
+test("aiStatus is failed and exposes the safe error code", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "ai-failed" });
+  await runStore.ensureRunDir();
+  await seedExecution(runStore, "case__r01", {
+    state: "judge_failed",
+    judge: "ai",
+    response: { status: "ok" },
+    deterministic: PASS_DET,
+    aiReview: { ok: false, errorCode: "JUDGE_OUTPUT_INVALID", message: "Judge output failed validation after one repair attempt." }
+  });
+  const [record] = await loadRunRecords(runStore);
+  assert.equal(record.aiStatus, "failed");
+  assert.equal(record.aiErrorCode, "JUDGE_OUTPUT_INVALID");
+
+  const csv = buildCsv("ai-failed", [record]);
+  const header = csv.split("\n")[0].split(",");
+  const rowCells = csv.split("\n")[1].split(",");
+  const idx = header.indexOf("AiJudgeErrorCode");
+  assert.ok(idx >= 0);
+  assert.equal(rowCells[idx], "JUDGE_OUTPUT_INVALID");
+
+  const html = buildHtml(buildSummary("ai-failed", [record]), [record]);
+  assert.match(html, /JUDGE_OUTPUT_INVALID/);
+});
+
+test("aiStatus is not_applicable for a failed generation even when judge=ai", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "ai-na" });
+  await runStore.ensureRunDir();
+  await seedExecution(runStore, "case__r01", {
+    state: "failed",
+    judge: "ai",
+    response: { status: "error", errorCodes: ["PROVIDER_ERROR"] },
+    deterministic: { status: "fail", generationSucceeded: false, failureCount: 1, warningCount: 0, metrics: {} }
+  });
+  const [record] = await loadRunRecords(runStore);
+  assert.equal(record.aiStatus, "not_applicable");
 });

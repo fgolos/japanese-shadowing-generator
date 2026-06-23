@@ -109,6 +109,51 @@ Image-based cases reference files under `private-assets/`, which is git-ignored
 reference a missing image are reported as a corpus error; disabled image cases
 are skipped without error.
 
+#### Onboarding private image coverage
+
+All image-based cases ship **disabled by default**, so a stock run exercises only
+the text corpus. A few facts to internalize before adding image coverage:
+
+- **`recheck`/`rejudge` cannot add cases to an existing run.** They re-evaluate
+  what was already generated; they never generate new executions. To get image
+  coverage you must perform a **new run** with the image case(s) enabled.
+- **Private image files must live under `evaluation/private-assets/`** (the
+  git-ignored directory). Nothing you place there is committed, so you can keep a
+  whole private corpus of worksheets/screenshots in that directory without
+  touching tracked files.
+- **Keep the tracked baseline corpus unedited.** Instead of flipping `enabled`
+  in `corpus/phase6-baseline.json`, copy it to a private corpus file (also kept
+  under the ignored `private-assets/` directory) and enable the case there, then
+  point `--corpus` at your private copy. This keeps the shared baseline stable
+  while letting you run private image cases locally.
+
+PowerShell example — enable and run the `auto-image-grammar-explanation` case
+from a private corpus copy without editing the tracked baseline:
+
+```powershell
+# 1. Place the private image where the case expects it.
+Copy-Item .\my-grammar-page.png .\evaluation\private-assets\grammar-explanation.png
+
+# 2. Make a private corpus copy (kept in the git-ignored private-assets dir).
+$baseline = Get-Content .\evaluation\corpus\phase6-baseline.json -Raw | ConvertFrom-Json
+foreach ($case in $baseline.cases) {
+  if ($case.id -eq 'auto-image-grammar-explanation') { $case.enabled = $true }
+}
+$baseline | ConvertTo-Json -Depth 100 |
+  Set-Content .\evaluation\private-assets\private-corpus.json
+
+# 3. Validate, then run only that case against the private corpus (offline first).
+node evaluation/src/cli.js dry-run --corpus evaluation/private-assets/private-corpus.json `
+  --case auto-image-grammar-explanation
+node evaluation/src/cli.js run --run-id private-image-mock `
+  --corpus evaluation/private-assets/private-corpus.json `
+  --case auto-image-grammar-explanation
+```
+
+(Adjust the image filename to match the `imagePaths` declared on the case. Add
+paid modes such as `--judge ai --allow-paid-calls` only when you intend to make
+paid calls.)
+
 ## Paid-call safety
 
 The CLI refuses to start a paid run unless you pass `--allow-paid-calls`. A mode
@@ -141,6 +186,7 @@ scripts). Safe defaults: `planner=mock`, `generation=mock`, `speech=mock`,
 | `run` | Execute the pipeline and write per-execution artifacts + reports. |
 | `report` | Regenerate `summary.json` / `summary.csv` / `report.html` for a run. |
 | `recheck` | Recompute deterministic evaluations for a stored run **from disk** and regenerate reports. No generation, no server, no AI/speech — used to correct an already-paid run without regenerating it. AI and human reviews are preserved. |
+| `rejudge` | Re-run the AI judge over the **successfully generated** episodes of a stored run, reading stored outputs only. No generation, no server, no speech. AI judging is paid, so it is guarded by `--allow-paid-calls`. Deterministic and human reviews are preserved. |
 | `review` | Serve the localhost human-review dashboard (binds to `127.0.0.1` only). |
 | `compare` | Compare a candidate run against a baseline run. |
 
@@ -148,8 +194,9 @@ Key options: `--corpus <path>`, `--run-id <id>`, `--case <id>` (repeatable),
 `--tag <tag>` (repeatable), `--max-cases <n>`, `--planner mock|ai`,
 `--generation mock|real`, `--speech mock|real`, `--judge off|ai`,
 `--concurrency 1..3`, `--retries 0..1`, `--resume`, `--force`,
-`--allow-paid-calls`, `--dry-run`. `review`, `report`, and `recheck` accept
-`--run latest`. `compare` requires `--baseline <id>` and `--candidate <id>`.
+`--allow-paid-calls`, `--dry-run`. `review`, `report`, `recheck`, and `rejudge`
+accept `--run latest`. `compare` requires `--baseline <id>` and
+`--candidate <id>`.
 
 Runs are **resumable**: re-run with `--resume` and the same `--run-id` to skip
 already-completed executions. `Ctrl+C` stops cleanly and marks remaining work
@@ -172,6 +219,34 @@ evaluation (turning any stored failed generation into a deterministic `fail`),
 updates `deterministicStatus`, and regenerates the reports. It makes **no**
 network, AI, or speech calls and never touches `ai-review.json` or
 `human-review.json`.
+
+### Rejudging a stored run (paid)
+
+If an AI judge result is missing or failed for some executions — or you want to
+re-run the judge after fixing judge configuration — you can rejudge a stored run
+**without regenerating** it:
+
+```powershell
+npm run eval:rejudge -- --run latest --allow-paid-calls
+```
+
+`rejudge`:
+
+- makes **no** generation calls, starts **no** production generation server, and
+  makes **no** speech calls;
+- reads each execution's stored `request-summary.json`, `response.json`,
+  `script.txt`, `deterministic-evaluation.json`, and copied source images
+  (image data URLs are reconstructed from the copied `source-images/` bytes plus
+  the stored `mimeType` metadata);
+- judges only **successfully generated** episodes;
+- by default processes only executions whose AI status is `missing` or `failed`;
+  pass `--force` to also re-run executions that already have a successful review;
+- writes `ai-review.json` atomically and, when a previously failed judge
+  succeeds, moves the execution state from `judge_failed` to `evaluated`;
+- preserves `deterministic-evaluation.json` and `human-review.json`;
+- regenerates `summary.json`, `summary.csv`, and `report.html`;
+- uses the normal paid-call guard and prints the number of intended judge calls
+  before starting (AI judging is paid).
 
 ## Recommended first run (PowerShell)
 
