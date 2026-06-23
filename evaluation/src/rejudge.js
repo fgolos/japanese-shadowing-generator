@@ -79,8 +79,14 @@ function loadLearnerProfile(runStore) {
 // eligible execution whose AI status is "missing", "failed", or "off" (i.e. it
 // was generated with the judge off and has no review yet). It skips only "ok"
 // (already reviewed, unless force) and "not_applicable" (no episode to judge).
+// When options.caseIds is a non-empty list, only executions whose corpus case ID
+// (status.caseId) is in that list are considered, so a single case can be
+// rejudged without touching unrelated executions.
 async function planRejudgeTargets(runStore, options) {
   const force = Boolean(options && options.force);
+  const caseIds = options && Array.isArray(options.caseIds) && options.caseIds.length > 0
+    ? new Set(options.caseIds)
+    : null;
   const executionIds = (await runStore.listExecutionIds()).sort();
   const targets = [];
   for (const executionId of executionIds) {
@@ -88,6 +94,12 @@ async function planRejudgeTargets(runStore, options) {
     const response = readJsonIfExists(path.join(dir, "response.json"));
     const aiReview = readJsonIfExists(path.join(dir, "ai-review.json"));
     const execStatus = (await runStore.readExecutionStatus(executionId)) || {};
+    if (caseIds) {
+      const caseId = typeof execStatus.caseId === "string" ? execStatus.caseId : null;
+      if (!caseId || !caseIds.has(caseId)) {
+        continue;
+      }
+    }
     const status = currentAiStatus(response, aiReview, execStatus);
     if (status === "not_applicable") {
       continue;
@@ -171,7 +183,9 @@ async function rejudgeExecution(runStore, executionId, options) {
   await runStore.writeExecutionJson(executionId, "ai-review.json", {
     ok: false,
     errorCode: judgeResult.errorCode,
-    message: judgeResult.message
+    message: judgeResult.message,
+    ...(Array.isArray(judgeResult.validationErrors) ? { validationErrors: judgeResult.validationErrors } : {}),
+    ...(judgeResult.diagnostics ? { diagnostics: judgeResult.diagnostics } : {})
   });
   nextStatus.state = EXECUTION_STATES.JUDGE_FAILED;
   await runStore.writeExecutionStatus(executionId, nextStatus);

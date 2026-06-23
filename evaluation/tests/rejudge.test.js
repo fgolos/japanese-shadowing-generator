@@ -66,10 +66,11 @@ async function withFetchForbidden(fn) {
 }
 
 // Seed a successfully generated execution that is missing an AI review.
-async function seedGenerated(store, id, { judge = "ai", state = "judge_failed", aiReview } = {}) {
-  await store.writeExecutionStatus(id, { caseId: id, repetition: 1, state, judge });
+async function seedGenerated(store, id, { judge = "ai", state = "judge_failed", aiReview, caseId } = {}) {
+  const corpusCaseId = caseId || id;
+  await store.writeExecutionStatus(id, { caseId: corpusCaseId, repetition: 1, state, judge });
   await store.writeExecutionJson(id, "request-summary.json", {
-    caseId: id,
+    caseId: corpusCaseId,
     title: id,
     text: "レストランで注文する",
     targetDurationSec: 180,
@@ -144,6 +145,87 @@ test("rejudge reads stored outputs, judges, and makes no generation/speech/netwo
   assert.ok(fs.existsSync(path.join(runStore.runDir, "summary.json")));
   assert.ok(fs.existsSync(path.join(runStore.runDir, "summary.csv")));
   assert.ok(fs.existsSync(path.join(runStore.runDir, "report.html")));
+});
+
+test("planRejudgeTargets and commandRejudge target by corpus case ID, not execution ID", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "rejudge-case-filter" });
+  await runStore.ensureRunDir();
+  // Two repetitions of one corpus case, plus one execution of another case.
+  await seedGenerated(runStore, "auto-film__r01", { state: "judge_failed", judge: "ai", caseId: "auto-film" });
+  await seedGenerated(runStore, "auto-film__r02", { state: "judge_failed", judge: "ai", caseId: "auto-film" });
+  await seedGenerated(runStore, "auto-other__r01", { state: "judge_failed", judge: "ai", caseId: "auto-other" });
+
+  // --case values are corpus case IDs (status.caseId), not execution IDs.
+  const filtered = await planRejudgeTargets(runStore, { caseIds: ["auto-film"] });
+  assert.deepEqual(filtered.sort(), ["auto-film__r01", "auto-film__r02"]);
+
+  // Repeated --case flags are supported via a list of case IDs.
+  const multiple = await planRejudgeTargets(runStore, { caseIds: ["auto-film", "auto-other"] });
+  assert.deepEqual(multiple.sort(), ["auto-film__r01", "auto-film__r02", "auto-other__r01"]);
+
+  // No filter keeps every eligible execution.
+  const all = await planRejudgeTargets(runStore, {});
+  assert.deepEqual(all.sort(), ["auto-film__r01", "auto-film__r02", "auto-other__r01"]);
+});
+
+test("commandRejudge honors repeated --case flags and judges only those executions", async () => {
+  const runsRoot = defaultRunsRoot();
+  const runId = `test-rejudge-case-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  const runStore = createRunStore({ runsRoot, runId });
+  await runStore.ensureRunDir();
+  try {
+    await seedGenerated(runStore, "film__r01", { state: "judge_failed", judge: "ai", caseId: "film" });
+    await seedGenerated(runStore, "talk__r01", { state: "judge_failed", judge: "ai", caseId: "talk" });
+    await seedGenerated(runStore, "news__r01", { state: "judge_failed", judge: "ai", caseId: "news" });
+
+    const provider = fakeJudgeProvider();
+    let result;
+    const fetchCalled = await withFetchForbidden(async () => {
+      result = await commandRejudge(
+        { run: runId, allowPaidCalls: true, cases: ["film", "news"] },
+        {},
+        { judgeProviderFactory: () => provider }
+      );
+    });
+
+    // No generation / speech / network calls during rejudge.
+    assert.equal(fetchCalled, false);
+    assert.equal(result.ok, true);
+    assert.equal(result.result.intended, 2);
+    assert.equal(provider.calls.length, 2);
+
+    // The unrelated execution is never judged or written.
+    assert.equal(
+      fs.existsSync(path.join(runStore.runDir, "executions", "talk__r01", "ai-review.json")),
+      false
+    );
+    // The selected executions are judged.
+    assert.equal((await runStore.readExecutionJson("film__r01", "ai-review.json")).ok, true);
+    assert.equal((await runStore.readExecutionJson("news__r01", "ai-review.json")).ok, true);
+  } finally {
+    fs.rmSync(runStore.runDir, { recursive: true, force: true });
+  }
+});
+
+test("rejudge persists safe diagnostics on JUDGE_OUTPUT_INVALID", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "rejudge-diagnostics" });
+  await runStore.ensureRunDir();
+  await seedGenerated(runStore, "good__r01", { state: "judge_failed", judge: "ai" });
+
+  // Provider returns invalid JSON twice -> JUDGE_OUTPUT_INVALID with diagnostics.
+  const judgeProvider = fakeJudgeProvider("not json at all");
+  await rejudgeRun(runStore, { judgeProvider, learnerProfile: {}, env: {}, force: false });
+
+  const ai = await runStore.readExecutionJson("good__r01", "ai-review.json");
+  assert.equal(ai.ok, false);
+  assert.equal(ai.errorCode, "JUDGE_OUTPUT_INVALID");
+  assert.ok(ai.diagnostics && Array.isArray(ai.diagnostics.attempts));
+  assert.equal(ai.diagnostics.attempts.length, 2);
+  const attempt = ai.diagnostics.attempts[0];
+  assert.ok(Array.isArray(attempt.parseErrors));
+  assert.equal(attempt.rawOutputPreview, "not json at all");
+  // No raw provider body or review object leaks into the stored failure.
+  assert.equal(ai.review, undefined);
 });
 
 test("rejudge skips successful reviews unless --force", async () => {

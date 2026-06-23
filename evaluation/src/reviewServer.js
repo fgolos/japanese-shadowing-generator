@@ -359,6 +359,66 @@ function renderChecks(card, title, checks, cls) {
   card.appendChild(ul);
 }
 
+// Render a collapsed diagnostics section for a failed AI review: the sanitized
+// validation errors and, per attempt, the finish reason, output length, and a
+// length-capped, redacted preview of the model output. Collapsed by default so
+// it never dominates the card.
+function renderAiDiagnostics(wrap, r) {
+  const errors = Array.isArray(r.aiValidationErrors) ? r.aiValidationErrors : [];
+  const diagnostics = r.aiDiagnostics && typeof r.aiDiagnostics === 'object' ? r.aiDiagnostics : null;
+  const attempts = diagnostics && Array.isArray(diagnostics.attempts) ? diagnostics.attempts : [];
+  if (errors.length === 0 && attempts.length === 0) {
+    return;
+  }
+  const details = document.createElement('details');
+  details.className = 'raw';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Judge diagnostics';
+  details.appendChild(summary);
+
+  if (errors.length > 0) {
+    const sh = document.createElement('strong');
+    sh.textContent = 'Validation errors:';
+    details.appendChild(sh);
+    const ul = document.createElement('ul');
+    ul.className = 'checks';
+    for (const message of errors) {
+      const li = document.createElement('li');
+      li.textContent = String(message);
+      ul.appendChild(li);
+    }
+    details.appendChild(ul);
+  }
+
+  attempts.forEach((attempt, index) => {
+    const box = document.createElement('div');
+    box.className = 'ai-issue';
+    const title = document.createElement('strong');
+    title.textContent = 'Attempt ' + (index + 1);
+    box.appendChild(title);
+    if (attempt && attempt.finishReason) addMeta(box, 'Finish reason', String(attempt.finishReason));
+    if (attempt && typeof attempt.outputCharacters === 'number') addMeta(box, 'Output characters', String(attempt.outputCharacters));
+    if (attempt && Array.isArray(attempt.parseErrors) && attempt.parseErrors.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'checks';
+      for (const message of attempt.parseErrors) {
+        const li = document.createElement('li');
+        li.textContent = String(message);
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+    }
+    if (attempt && attempt.rawOutputPreview) {
+      const pre = document.createElement('pre');
+      pre.textContent = String(attempt.rawOutputPreview);
+      box.appendChild(pre);
+    }
+    details.appendChild(box);
+  });
+
+  wrap.appendChild(details);
+}
+
 function renderAiReview(card, r) {
   const wrap = document.createElement('div');
   wrap.className = 'ai-panel ai-' + (r.aiStatus || 'off');
@@ -392,6 +452,7 @@ function renderAiReview(card, r) {
     note('The AI judge failed to produce a review for this execution.');
     if (r.aiErrorCode) addMeta(wrap, 'Error code', r.aiErrorCode);
     if (r.aiMessage) addMeta(wrap, 'Message', r.aiMessage);
+    renderAiDiagnostics(wrap, r);
     card.appendChild(wrap);
     return;
   }
@@ -688,7 +749,13 @@ function buildStatePayload(runStore) {
       aiStatus: record.aiStatus,
       aiErrorCode: record.aiErrorCode || "",
       aiMessage: record.aiMessage || "",
-      aiReview: aiReviewBody
+      aiReview: aiReviewBody,
+      aiValidationErrors: record.aiReview && Array.isArray(record.aiReview.validationErrors)
+        ? record.aiReview.validationErrors
+        : [],
+      aiDiagnostics: record.aiReview && record.aiReview.diagnostics && typeof record.aiReview.diagnostics === "object"
+        ? record.aiReview.diagnostics
+        : null
     };
   });
   return slim;

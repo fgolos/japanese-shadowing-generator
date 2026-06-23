@@ -378,6 +378,8 @@ async function commandRecheck(options) {
 // is an explicit request for AI reviews, by default AI status "missing",
 // "failed", and "off" executions are all processed (executions generated with
 // the judge off receive new AI reviews); --force also re-runs "ok" ones.
+// Repeated --case <corpusCaseId> flags narrow rejudging to specific corpus cases
+// (matched against status.json caseId), leaving unrelated executions untouched.
 async function commandRejudge(options, env, deps) {
   const dependencies = deps || {};
   const runsRoot = defaultRunsRoot();
@@ -393,8 +395,13 @@ async function commandRejudge(options, env, deps) {
   }
 
   const force = Boolean(options.force);
-  const targets = await planRejudgeTargets(runStore, { force });
+  const caseIds = Array.isArray(options.cases) ? options.cases.filter((id) => typeof id === "string" && id) : [];
+  const targets = await planRejudgeTargets(runStore, { force, caseIds });
+  if (caseIds.length > 0) {
+    process.stdout.write(`Targeted rejudge for case(s): ${caseIds.join(", ")}\n`);
+  }
   process.stdout.write(
+    `Selected execution(s): ${targets.length > 0 ? targets.join(", ") : "(none)"}\n` +
     `Intended AI judge calls: ${targets.length}` +
     (force ? " (including already-successful reviews via --force)" : "") + "\n" +
     "Executions generated with the judge off will receive new AI reviews.\n"

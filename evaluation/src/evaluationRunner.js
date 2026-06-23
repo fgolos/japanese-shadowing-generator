@@ -368,7 +368,9 @@ async function executeOne(context, normalized, repetition) {
       await runStore.writeExecutionJson(executionId, "ai-review.json", {
         ok: false,
         errorCode: judgeResult.errorCode,
-        message: judgeResult.message
+        message: judgeResult.message,
+        ...(Array.isArray(judgeResult.validationErrors) ? { validationErrors: judgeResult.validationErrors } : {}),
+        ...(judgeResult.diagnostics ? { diagnostics: judgeResult.diagnostics } : {})
       });
     }
   }

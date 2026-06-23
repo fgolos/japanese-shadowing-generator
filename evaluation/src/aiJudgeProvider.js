@@ -7,10 +7,13 @@
 // entirely separate so production provider behavior is never changed for the
 // evaluator. Tests inject a fake fetch; no network is performed by `npm test`.
 
-const DEFAULT_TIMEOUT_MS = 60000;
+const { JUDGE_PROVIDER_SCHEMA } = require("./aiJudge");
+
+const DEFAULT_TIMEOUT_MS = 120000;
 const DEFAULT_API_VERSION = "2024-06-01";
 const DEFAULT_MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024;
 const DEFAULT_MAX_PROMPT_CHARS = 60000;
+const STRUCTURED_OUTPUT_NAME = "episode_quality_review";
 
 function readConfig(env) {
   const source = env && typeof env === "object" ? env : process.env;
@@ -118,7 +121,16 @@ function buildChatCompletionsBody(systemPrompt, userPrompt, imageDataUrls) {
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent }
     ],
-    temperature: 0.2
+    temperature: 0.2,
+    // Request strict structured output so the model returns the exact contract.
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: STRUCTURED_OUTPUT_NAME,
+        strict: true,
+        schema: JUDGE_PROVIDER_SCHEMA
+      }
+    }
   };
 }
 
@@ -132,8 +144,82 @@ function buildResponsesBody(systemPrompt, userPrompt, imageDataUrls, deployment)
     input: [
       { role: "system", content: [{ type: "input_text", text: systemPrompt }] },
       { role: "user", content: userContent }
-    ]
+    ],
+    // Responses API form of strict structured output.
+    text: {
+      format: {
+        type: "json_schema",
+        name: STRUCTURED_OUTPUT_NAME,
+        strict: true,
+        schema: JUDGE_PROVIDER_SCHEMA
+      }
+    }
   };
+}
+
+// Detect whether a provider error body explicitly rejects structured outputs as
+// unsupported. The body is used ONLY for this classification and is discarded;
+// it is never surfaced or persisted.
+function bodyRejectsStructuredOutput(bodyText, status) {
+  if (status !== 400 || typeof bodyText !== "string" || !bodyText) {
+    return false;
+  }
+  const mentionsStructured = /response_format|json_schema|json schema|text\.format|structured output/i.test(bodyText);
+  const mentionsUnsupported = /unsupported|not supported|does not support|isn't supported|is not supported|unknown|unrecognized/i.test(bodyText);
+  return mentionsStructured && mentionsUnsupported;
+}
+
+function extractChatFinishReason(payload) {
+  if (payload && Array.isArray(payload.choices) && payload.choices[0]) {
+    const reason = payload.choices[0].finish_reason;
+    return typeof reason === "string" ? reason : null;
+  }
+  return null;
+}
+
+function extractResponsesFinishReason(payload) {
+  if (payload && typeof payload.status === "string") {
+    return payload.status;
+  }
+  const output = payload && Array.isArray(payload.output) ? payload.output : [];
+  for (const item of output) {
+    if (item && typeof item.status === "string") {
+      return item.status;
+    }
+  }
+  return null;
+}
+
+// Normalize token usage across the Chat Completions and Responses payload forms.
+function extractUsage(payload) {
+  const usage = payload && typeof payload.usage === "object" ? payload.usage : null;
+  if (!usage) {
+    return null;
+  }
+  const num = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  return {
+    promptTokens: num(usage.prompt_tokens) ?? num(usage.input_tokens),
+    completionTokens: num(usage.completion_tokens) ?? num(usage.output_tokens),
+    totalTokens: num(usage.total_tokens)
+  };
+}
+
+function readRequestId(response) {
+  if (!response || !response.headers || typeof response.headers.get !== "function") {
+    return null;
+  }
+  const candidates = ["apim-request-id", "x-request-id", "x-ms-request-id", "request-id"];
+  for (const name of candidates) {
+    try {
+      const value = response.headers.get(name);
+      if (typeof value === "string" && value.trim()) {
+        return value.trim();
+      }
+    } catch (_error) {
+      // ignore header read failures
+    }
+  }
+  return null;
 }
 
 function extractContentFromResponsesPayload(payload) {
@@ -204,9 +290,11 @@ function createAiJudgeProvider(options) {
     const body = isResponses
       ? buildResponsesBody(systemPrompt, userPrompt, imageDataUrls, config.deployment)
       : buildChatCompletionsBody(systemPrompt, userPrompt, imageDataUrls);
+    const apiSurface = isResponses ? "responses" : "chat_completions";
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+    const startedAt = Date.now();
 
     let response;
     try {
@@ -221,6 +309,7 @@ function createAiJudgeProvider(options) {
       if (error && error.name === "AbortError") {
         const timeoutError = new Error("Judge provider request timed out.");
         timeoutError.code = "JUDGE_PROVIDER_TIMEOUT";
+        // Do NOT retry: a second attempt would be an unexpected second paid call.
         throw timeoutError;
       }
       const providerError = new Error("Judge provider request failed.");
@@ -230,17 +319,27 @@ function createAiJudgeProvider(options) {
 
     try {
       if (!response || !response.ok) {
-        // Read and DISCARD the body (sanitized). Provider internals never surface.
+        // Read the body ONLY to classify a structured-output rejection, then
+        // discard it. Provider internals never surface or get persisted.
+        let bodyText = "";
         try {
           if (response && typeof response.text === "function") {
-            await response.text();
+            bodyText = String((await response.text()) || "");
           }
         } catch (_error) {
-          // ignore
+          bodyText = "";
         }
         const status = response ? response.status : "unknown";
+        const numericStatus = typeof status === "number" ? status : null;
+        if (bodyRejectsStructuredOutput(bodyText, numericStatus)) {
+          const unsupported = new Error("Judge provider does not support structured output.");
+          unsupported.code = "JUDGE_STRUCTURED_OUTPUT_UNSUPPORTED";
+          unsupported.diagnostics = { apiSurface, httpStatus: numericStatus };
+          throw unsupported;
+        }
         const error = new Error(`Judge provider returned status ${status}.`);
         error.code = "JUDGE_PROVIDER_ERROR";
+        error.diagnostics = { apiSurface, httpStatus: numericStatus };
         throw error;
       }
 
@@ -250,14 +349,29 @@ function createAiJudgeProvider(options) {
       } catch (_error) {
         const error = new Error("Judge provider returned an unreadable body.");
         error.code = "JUDGE_PROVIDER_ERROR";
+        error.diagnostics = { apiSurface, httpStatus: typeof response.status === "number" ? response.status : null };
         throw error;
       }
 
       const rawText = isResponses
         ? extractContentFromResponsesPayload(payload)
         : extractContentFromChatPayload(payload);
+      const text = String(rawText || "");
 
-      return { rawText: String(rawText || "") };
+      return {
+        rawText: text,
+        diagnostics: {
+          apiSurface,
+          httpStatus: typeof response.status === "number" ? response.status : null,
+          requestId: readRequestId(response),
+          finishReason: isResponses
+            ? extractResponsesFinishReason(payload)
+            : extractChatFinishReason(payload),
+          outputCharacters: text.length,
+          usage: extractUsage(payload),
+          elapsedMs: Date.now() - startedAt
+        }
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -292,9 +406,12 @@ module.exports = {
   readConfig,
   buildAzureUrl,
   isAzureResponsesUrl,
+  buildChatCompletionsBody,
+  buildResponsesBody,
   capImages,
   estimateImageBytes,
   judgeIndependentDeployment,
+  DEFAULT_TIMEOUT_MS,
   DEFAULT_MAX_TOTAL_IMAGE_BYTES,
   DEFAULT_MAX_PROMPT_CHARS
 };
