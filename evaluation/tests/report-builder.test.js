@@ -74,6 +74,55 @@ test("buildCsv quotes cells containing commas or quotes", () => {
   assert.match(csv, /"a,b""c"/);
 });
 
+test("buildCsv keeps RequestedPracticeFormat for a failed record without deterministic metrics", () => {
+  // A failed generation has no deterministic-evaluation.json, so metrics is
+  // empty; the requested format must still come from request-summary, which
+  // loadRunRecords preserves on record.requestedPracticeFormat.
+  const record = sampleRecord({
+    executionId: "case__r01",
+    generationStatus: "failed",
+    requestedPracticeFormat: "dialogue_practice",
+    metrics: {},
+    deterministic: null,
+    displayStatus: "generation_failed"
+  });
+  const csv = buildCsv("run-x", [record]);
+  const header = csv.split("\n")[0].split(",");
+  const dataRow = csv.split("\n")[1].split(",");
+  const col = header.indexOf("RequestedPracticeFormat");
+  assert.equal(dataRow[col], "dialogue_practice");
+});
+
+test("buildCsv RequestedPracticeFormat survives into a failed execution report row", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "run-failed-format" });
+  await runStore.ensureRunDir();
+  // A failed execution: status failed, request-summary has the requested format,
+  // and there is no deterministic-evaluation.json (so no metrics.requestedFormat).
+  await runStore.writeExecutionStatus("case__r01", {
+    caseId: "case",
+    repetition: 1,
+    state: "failed",
+    judge: "off",
+    errorCodes: ["GENERATION_FAILED"]
+  });
+  await runStore.writeExecutionJson("case__r01", "request-summary.json", {
+    caseId: "case",
+    title: "t",
+    tags: ["grammar"],
+    requestedPracticeFormat: "vocabulary_drill"
+  });
+
+  const result = await generateReports(runStore);
+  assert.equal(result.summary.executionCount, 1);
+  const csv = fs.readFileSync(path.join(runStore.runDir, "summary.csv"), "utf8");
+  const header = csv.split("\n")[0].split(",");
+  const dataRow = csv.split("\n")[1].split(",");
+  const col = header.indexOf("RequestedPracticeFormat");
+  assert.equal(dataRow[col], "vocabulary_drill");
+  // The generation-status column still reflects the failure.
+  assert.equal(dataRow[header.indexOf("GenerationStatus")], "failed");
+});
+
 test("buildSummary aggregates deterministic counts and auto-format selection", () => {
   const summary = buildSummary("run-x", [
     sampleRecord(),

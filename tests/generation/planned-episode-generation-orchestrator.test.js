@@ -226,6 +226,22 @@ test("an executor failure is normalized", async () => {
   assert.ok(result.errorCodes.includes("EXEC_X"));
 });
 
+test("an execution failure attaches allowlisted triage diagnostics", async () => {
+  const executor = recordingExecutor({ ok: false, stage: "generation", errorCodes: ["EXEC_X"], userMessage: "exec failed" });
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner: plannerHonoringExplicitFormats(),
+    executor
+  });
+  const result = await orchestrator.generate(buildRequest(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, STAGES.EXECUTION);
+  assert.ok(result.diagnostics, "diagnostics must be attached on execution failure");
+  assert.equal(result.diagnostics.component, "generation");
+  assert.equal(result.diagnostics.selectedPracticeFormat, PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
+  assert.equal(result.diagnostics.canonicalEpisodeType, FORMAT_TO_CANONICAL_EPISODE_TYPE[PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]);
+  assert.deepEqual(result.diagnostics.errorCodes, ["EXEC_X"]);
+});
+
 test("a thrown executor error is sanitized", async () => {
   const executor = { execute: async () => { throw new Error("data:image/png;base64,SECRET"); } };
   const orchestrator = createPlannedEpisodeGenerationOrchestrator({
@@ -237,6 +253,7 @@ test("a thrown executor error is sanitized", async () => {
   assert.equal(result.stage, STAGES.EXECUTION);
   assert.deepEqual(result.errorCodes, [PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTOR_THROWN]);
   assert.ok(!JSON.stringify(result).includes("SECRET"));
+  assert.equal(result.diagnostics, undefined, "thrown-executor failures must not attach diagnostics");
 });
 
 // --- thrown stage dependencies are contained (one per stage) ---

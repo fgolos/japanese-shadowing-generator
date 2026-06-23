@@ -366,7 +366,10 @@ function buildCsv(runId, records) {
       record.repetition,
       record.tags.join("|"),
       record.inputMode,
-      metrics.requestedFormat || "",
+      // Precedence: deterministic metrics requestedFormat first; otherwise the
+      // request-summary requestedPracticeFormat (preserved on record), so failed
+      // generations without deterministic metrics still report the format.
+      metrics.requestedFormat || record.requestedPracticeFormat || "",
       metrics.selectedFormat || "",
       metrics.canonicalEpisodeType || "",
       metrics.groundingMode || "",

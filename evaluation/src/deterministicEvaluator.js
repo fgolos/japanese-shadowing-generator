@@ -2,6 +2,8 @@
 
 const DETERMINISTIC_SCHEMA_VERSION = "episode_deterministic_evaluation_v1";
 
+const { sanitizeFailureDiagnostics } = require("./failureDiagnostics");
+
 const CANONICAL_PRACTICE_FORMATS = new Set([
   "dialogue_practice",
   "progressive_sentence_drill",
@@ -177,7 +179,10 @@ function buildBaseMetrics(extra) {
     canonicalEpisodeType: null,
     groundingMode: null,
     errorCodes: Array.isArray(ex.errorCodes) ? ex.errorCodes : [],
-    orchestrationStage: ex.orchestrationStage || null
+    orchestrationStage: ex.orchestrationStage || null,
+    // Allowlisted failure triage diagnostics (null unless a failed generation
+    // surfaced safe diagnostics). Sanitized independently from the server.
+    failureDiagnostics: ex.failureDiagnostics || null
   };
 }
 
@@ -217,12 +222,13 @@ function buildFailedGenerationEvaluation(args) {
   }));
 
   const failureCount = checks.filter((c) => c.status === STATUS.FAIL).length;
+  const failureDiagnostics = sanitizeFailureDiagnostics(response.diagnostics);
   return {
     schemaVersion: DETERMINISTIC_SCHEMA_VERSION,
     status: STATUS.FAIL,
     generationSucceeded: false,
     checks,
-    metrics: buildBaseMetrics({ requestedFormat, errorCodes, orchestrationStage }),
+    metrics: buildBaseMetrics({ requestedFormat, errorCodes, orchestrationStage, failureDiagnostics }),
     failureCount,
     warningCount: 0
   };
@@ -566,7 +572,10 @@ function evaluateEpisode(input) {
     canonicalEpisodeType,
     groundingMode,
     errorCodes: [],
-    orchestrationStage: null
+    orchestrationStage: null,
+    // Successful generations never carry failure diagnostics; kept for a stable
+    // metrics shape across passing and failing records.
+    failureDiagnostics: null
   };
 
   // ---- Warning checks ----

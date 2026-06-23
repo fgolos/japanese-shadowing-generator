@@ -22,6 +22,7 @@
 const { PRACTICE_FORMAT_IDS } = require("./episodePracticeFormatRegistry");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
 const { sanitizeErrorCodes, sanitizeRequestId } = require("./plannedOrchestrationErrorSanitizer");
+const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
 
 // Single generic failure message. The executor never surfaces a provider or
 // service userMessage, which could echo raw input or provider output.
@@ -60,6 +61,45 @@ function failure(stage, errorCodes, userMessage, extra) {
     },
     extra || {}
   );
+}
+
+// Extract the SAFE diagnostics the finalized generation service ALREADY emits on
+// failure and reduce them to the allowlisted shape. The service failure payload
+// carries the real failing stage, stable error/warning codes, sanitized
+// validation detail strings, and (when present) attempt count and provider
+// metadata inside validationMeta; this helper threads exactly those through and
+// never the service userMessage, raw provider output, prompts, or nested plans.
+// The result is already allowlist-sanitized, so the executor honors its hard
+// rule of never returning raw service metadata.
+function extractServiceFailureDiagnostics(serviceResult, validatedInput, safeErrorCodes) {
+  const result = (serviceResult && typeof serviceResult === "object") ? serviceResult : {};
+  const validationMeta = (result.validationMeta && typeof result.validationMeta === "object")
+    ? result.validationMeta
+    : {};
+  const podcastDrillRealError = (validationMeta.podcastDrillRealError && typeof validationMeta.podcastDrillRealError === "object")
+    ? validationMeta.podcastDrillRealError
+    : {};
+  // Attempt count / provider metadata may live on the service result or inside
+  // validationMeta depending on the generator; read both, where available.
+  const attemptCount = typeof result.attemptCount === "number"
+    ? result.attemptCount
+    : validationMeta.attemptCount;
+  const provider = (result.provider && typeof result.provider === "object")
+    ? result.provider
+    : validationMeta.provider;
+
+  return sanitizePlannedFailureDiagnostics({
+    stage: podcastDrillRealError.stage || validationMeta.generationPath,
+    generatorId: validatedInput.generatorInput && validatedInput.generatorInput.kind,
+    selectedPracticeFormat: validatedInput.selectedPracticeFormat,
+    canonicalEpisodeType: validatedInput.canonicalEpisodeType,
+    attemptCount,
+    errorCodes: safeErrorCodes,
+    validationCodes: validationMeta.warningCodes,
+    validationErrors: validationMeta.diagnostics,
+    retryable: Boolean(result.retryable),
+    provider
+  });
 }
 
 // Build the shared, format-agnostic portion of the generation-service input.
@@ -189,18 +229,25 @@ function createPlannedGenerationExecutor(options) {
     //    provider output.
     if (!serviceResult || serviceResult.status !== "ok") {
       const safeErrorCodes = sanitizeErrorCodes(serviceResult && serviceResult.errorCodes);
+      // Thread the safe diagnostics the service already produced (failing stage,
+      // stable codes, sanitized validation details, attempt count, provider
+      // metadata). Already allowlist-sanitized; omitted when nothing is safe.
+      const diagnostics = extractServiceFailureDiagnostics(serviceResult, validatedInput, safeErrorCodes);
       return failure(
         "generation",
         [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED].concat(safeErrorCodes),
         GENERIC_GENERATION_FAILURE_MESSAGE,
-        {
-          generationResult: {
-            status: "error",
-            requestId: sanitizeRequestId(serviceResult && serviceResult.requestId),
-            retryable: Boolean(serviceResult && serviceResult.retryable),
-            errorCodes: safeErrorCodes
-          }
-        }
+        Object.assign(
+          {
+            generationResult: {
+              status: "error",
+              requestId: sanitizeRequestId(serviceResult && serviceResult.requestId),
+              retryable: Boolean(serviceResult && serviceResult.retryable),
+              errorCodes: safeErrorCodes
+            }
+          },
+          diagnostics ? { diagnostics } : {}
+        )
       );
     }
 

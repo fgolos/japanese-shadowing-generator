@@ -23,6 +23,7 @@ const { validateEpisodePlan } = require("./episodePlanContract");
 const { adaptEpisodePlanToGenerationInput } = require("./episodePlanToGenerationInputAdapter");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
 const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
+const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
 
 const PLANNED_ORCHESTRATION_SCHEMA_VERSION = "planned_episode_orchestration_v1";
 
@@ -275,11 +276,32 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       // The executor already returns generic, sanitized failures; the
       // orchestrator additionally uses a generic message and sanitizes the
       // forwarded codes rather than echoing any executor-supplied message.
+      // Preserve a SMALL allowlisted set of triage diagnostics: the failing
+      // component, the selected format/canonical type (already exposed as safe
+      // scalars on success), and any safe executor-supplied diagnostics. The
+      // sanitizer drops everything else, so no provider body, prompt, or raw
+      // output can leak through this channel.
+      const executorDiagnostics = executionResult && typeof executionResult.diagnostics === "object"
+        ? executionResult.diagnostics
+        : {};
+      const diagnostics = sanitizePlannedFailureDiagnostics(Object.assign(
+        {},
+        executorDiagnostics,
+        {
+          component: typeof (executionResult && executionResult.stage) === "string"
+            ? executionResult.stage
+            : undefined,
+          selectedPracticeFormat: validatedPlannedGenerationInput.selectedPracticeFormat,
+          canonicalEpisodeType: validatedPlannedGenerationInput.canonicalEpisodeType,
+          errorCodes: safeUnderlyingCodes(executionResult && executionResult.errorCodes)
+        }
+      ));
       return failure(
         ORCHESTRATION_STAGES.EXECUTION,
         PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTION_FAILED,
         executionResult && executionResult.errorCodes,
-        "Planned episode generation failed."
+        "Planned episode generation failed.",
+        diagnostics
       );
     }
     completedStages.push(ORCHESTRATION_STAGES.EXECUTION);
