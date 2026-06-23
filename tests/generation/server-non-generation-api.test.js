@@ -364,3 +364,205 @@ test("server returns 400 for invalid library lessonId", async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+// ---------------------------------------------------------------------------
+// Other non-generation routes: health, static SPA, library mutation endpoints.
+// ---------------------------------------------------------------------------
+
+// Build a server with a minimal library/artifact store. Individual tests pass
+// overrides for the library methods they exercise.
+function createNonGenerationServer(libraryOverrides) {
+  const baseLibrary = {
+    listLessons: async () => [],
+    readLesson: async () => {
+      throw new Error("not used");
+    },
+    deleteLesson: async () => ({ lessonId: "x" }),
+    saveLessonPackage: async () => ({ lessonId: "x", savedAt: new Date().toISOString() }),
+    updateLesson: async () => {
+      throw new Error("not used");
+    },
+    incrementLessonPlayCount: async () => {
+      throw new Error("not used");
+    }
+  };
+  return createAppServer({
+    libraryStore: Object.assign(baseLibrary, libraryOverrides || {}),
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => ({ ok: true, removedCount: 0, ttlMs: 1000 })
+    }
+  });
+}
+
+test("GET /api/health returns ok", async () => {
+  const server = createNonGenerationServer();
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(port, "GET", "/api/health");
+    assert.equal(res.statusCode, 200);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("static /create route serves the SPA shell", async () => {
+  const server = createNonGenerationServer();
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(port, "GET", "/create");
+    assert.equal(res.statusCode, 200);
+    assert.match(res.body, /<!DOCTYPE html>/i);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("static /episodes/{id} SPA route serves the SPA shell", async () => {
+  const server = createNonGenerationServer();
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "GET",
+      "/episodes/11111111-1111-1111-1111-111111111111"
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(res.body, /<!DOCTYPE html>/i);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("PATCH /api/library/lessons/{id} updates a saved lesson", async () => {
+  let seenLessonId = null;
+  let seenUpdates = null;
+  const server = createNonGenerationServer({
+    updateLesson: async (lessonId, updates) => {
+      seenLessonId = lessonId;
+      seenUpdates = updates;
+      return { lessonId, displayName: updates.displayName, isFavorite: updates.isFavorite };
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "11111111-1111-1111-1111-111111111111";
+
+  try {
+    const res = await httpRequest(
+      port,
+      "PATCH",
+      `/api/library/lessons/${lessonId}`,
+      JSON.stringify({ displayName: "My weekend", isFavorite: true }),
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 200, res.body);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(parsed.displayName, "My weekend");
+    assert.equal(parsed.isFavorite, true);
+    assert.equal(seenLessonId, lessonId);
+    assert.deepEqual(seenUpdates, { displayName: "My weekend", isFavorite: true });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("PATCH /api/library/lessons/{id} rejects malformed JSON with 400", async () => {
+  let updateCalled = false;
+  const server = createNonGenerationServer({
+    updateLesson: async () => {
+      updateCalled = true;
+      return { lessonId: "x" };
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await httpRequest(
+      port,
+      "PATCH",
+      "/api/library/lessons/11111111-1111-1111-1111-111111111111",
+      "{ not valid json",
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("INVALID_JSON_REQUEST_BODY"));
+    assert.equal(updateCalled, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("PATCH /api/library/lessons/{id} rejects an oversized body with 413", async () => {
+  let updateCalled = false;
+  const server = createNonGenerationServer({
+    updateLesson: async () => {
+      updateCalled = true;
+      return { lessonId: "x" };
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    // The PATCH route caps the body at 64 KiB; send well past it.
+    const huge = JSON.stringify({ displayName: "x".repeat(128 * 1024) });
+    const res = await httpRequest(
+      port,
+      "PATCH",
+      "/api/library/lessons/11111111-1111-1111-1111-111111111111",
+      huge,
+      { "Content-Type": "application/json" }
+    );
+    assert.equal(res.statusCode, 413, res.body);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "error");
+    assert.equal(parsed.retryable, false);
+    assert.ok(parsed.errorCodes.includes("REQUEST_BODY_TOO_LARGE"));
+    assert.equal(updateCalled, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("POST /api/library/lessons/{id}/play increments the play count", async () => {
+  let seenLessonId = null;
+  const server = createNonGenerationServer({
+    incrementLessonPlayCount: async (lessonId) => {
+      seenLessonId = lessonId;
+      return { lessonId, playCount: 4 };
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+  const lessonId = "11111111-1111-1111-1111-111111111111";
+
+  try {
+    const res = await httpRequest(port, "POST", `/api/library/lessons/${lessonId}/play`);
+    assert.equal(res.statusCode, 200, res.body);
+    const parsed = JSON.parse(res.body);
+    assert.equal(parsed.status, "ok");
+    assert.equal(parsed.lessonId, lessonId);
+    assert.equal(parsed.playCount, 4);
+    assert.equal(seenLessonId, lessonId);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -1,14 +1,17 @@
 # Universal Episode Input and AI Planner
 
-Status: Phase 3 (real multimodal AI episode planner implemented behind the same
-`planEpisode(normalizedRequest)` contract). The contracts, mock planner,
-plan-to-generation-input adapter, planned generation executor, the planner-aware
-orchestrator, and the real AI planner are all implemented and unit/integration
-tested. They are wired into the runtime behind `POST /api/generate-episode`,
-which is the only generation endpoint; the deterministic mock planner remains
-available via `EPISODE_PLANNER_MODE=mock`, and the legacy `/api/generate-lesson`
-route is retired. No network call is made during `npm test` (the only real Azure
-call is the opt-in smoke test). See `docs/AI_EPISODE_PLANNER.md`.
+Status: Phase 5 / current architecture. The universal episode input contract,
+mock planner, real multimodal AI planner (behind the same
+`planEpisode(normalizedRequest)` contract), plan-to-generation-input adapter,
+planned generation executor, and the planner-aware orchestrator are all
+implemented, unit/integration tested, and wired into the runtime behind
+`POST /api/generate-episode` — the only generation endpoint. The legacy
+content-source generation architecture (the `/api/generate-lesson` route, the
+content-source router, and the legacy request adapter) has been retired: the old
+route now returns `410 Gone`. The deterministic mock planner remains available
+via `EPISODE_PLANNER_MODE=mock`. No network call is made during `npm test` (the
+only real Azure call is the opt-in smoke test). See `docs/AI_EPISODE_PLANNER.md`
+and `docs/PHASE_5_LEGACY_ARCHITECTURE_REMOVAL.md`.
 
 ## Why remove "What are you studying?"
 

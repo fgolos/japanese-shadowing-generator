@@ -1,0 +1,46 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+// Phase 5 browser-side retirement assertions. These pin the removal of the
+// legacy content-source generation architecture from the browser bundle so the
+// only active generation path is the universal /api/generate-episode endpoint.
+
+function readAppSource() {
+  return fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
+}
+
+function readIndexHtml() {
+  return fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+}
+
+test("index.html does not load the retired generationModelConfig.js script", () => {
+  const html = readIndexHtml();
+  assert.equal(html.includes("generationModelConfig.js"), false);
+});
+
+test("app.js no longer references CONTENT_SOURCES", () => {
+  const source = readAppSource();
+  assert.equal(/CONTENT_SOURCES/.test(source), false);
+});
+
+test("app.js no longer defines or calls buildGenerationRequestPayload", () => {
+  const source = readAppSource();
+  assert.equal(/buildGenerationRequestPayload/.test(source), false);
+});
+
+test("app.js no longer accesses GenerationModelConfig", () => {
+  const source = readAppSource();
+  assert.equal(/GenerationModelConfig/.test(source), false);
+});
+
+test("the only generation endpoint the browser fetches is /api/generate-episode", () => {
+  const source = readAppSource();
+  // The active generation flow targets the universal endpoint.
+  assert.match(source, /fetch\("\/api\/generate-episode\?streamProgress=1"/);
+  // The retired legacy generation endpoint is never fetched.
+  assert.equal(source.includes("/api/generate-lesson"), false);
+});

@@ -219,10 +219,11 @@ function buildServerOptions({ artifactRoot, libraryRoot, planner, env }) {
     orchestrator
   });
 
-  // Provide the real service for both legacy and universal slots, plus the same
-  // artifact and library store the universal route persists into.
+  // Wire the real generation service into the current universal injection seam
+  // (episodeGenerationService), plus the same artifact and library store the
+  // universal route persists into.
   return {
-    serviceEpisodePreviewReal: generationService,
+    episodeGenerationService: generationService,
     artifactStore,
     libraryStore,
     plannedEpisodeRuntime: runtime

@@ -10,14 +10,42 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $topics = Get-Content $topicsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $summary = @()
 
+# Friendly labels for every milestone the universal endpoint can emit. The six
+# orchestration stages are emitted by the planned-episode orchestrator; the
+# generation stages are emitted by the finalized generation service during the
+# execution stage.
 $stageLabelMap = @{
+    # Orchestration stages
     input_validation         = "Input validated"
     planning                 = "Planning episode"
     plan_validation          = "Plan validated"
     adaptation               = "Adapting plan"
     planned_input_validation = "Planned input validated"
     execution                = "Executing generation"
+    # Generation stages
+    validate_input           = "Input validated"
+    generating_script        = "Generating script"
+    script_generated         = "Script generated"
+    composing_episode        = "Composing episode"
+    episode_composed         = "Episode composed"
+    generating_audio         = "Generating audio"
+    audio_generated          = "Audio generated"
+    saving_artifacts         = "Saving artifacts"
 }
+
+# Read the first non-empty value from a list of candidate sources. Used to pull
+# planning metadata safely from orchestrationMeta and/or validationMeta without
+# assuming either object (or any field) is present.
+function Get-FirstNonEmpty {
+    param([object[]]$Values)
+    foreach ($value in $Values) {
+        if ($null -ne $value -and "$value".Trim().Length -gt 0) {
+            return $value
+        }
+    }
+    return ""
+}
+
 
 $httpClient = [System.Net.Http.HttpClient]::new()
 
@@ -97,15 +125,19 @@ foreach ($item in $topics) {
         $errorPath = Join-Path $outputDir "$($item.id)-error.txt"
         $errorBody | Set-Content -Path $errorPath -Encoding UTF8
 
+        $errorCodes = if ($streamError) { "STREAM_ERROR" } else { "NO_RESULT" }
+
         $summary += [PSCustomObject]@{
             Id = $item.id
-            Topic = $item.topic
+            RequestedText = $item.topic
             Status = "error"
+            SelectedPracticeFormat = ""
+            CanonicalEpisodeType = ""
+            GroundingMode = ""
+            PlannerConfidence = ""
             Title = ""
-            EstimatedDurationSec = ""
-            RepairApplied = ""
-            WarningCodes = ""
             ElapsedSec = $elapsed
+            ErrorCodes = $errorCodes
             File = "$($item.id)-error.txt"
         }
 
@@ -119,13 +151,15 @@ foreach ($item in $topics) {
 
         $summary += [PSCustomObject]@{
             Id = $item.id
-            Topic = $item.topic
+            RequestedText = $item.topic
             Status = "error"
+            SelectedPracticeFormat = ""
+            CanonicalEpisodeType = ""
+            GroundingMode = ""
+            PlannerConfidence = ""
             Title = ""
-            EstimatedDurationSec = ""
-            RepairApplied = ""
-            WarningCodes = ""
             ElapsedSec = $elapsed
+            ErrorCodes = ($response.errorCodes -join ", ")
             File = "$($item.id)-error.txt"
         }
 
@@ -137,21 +171,26 @@ foreach ($item in $topics) {
             ConvertTo-Json -Depth 30 |
             Set-Content -Path $outputPath -Encoding UTF8
 
+        $orchestrationMeta = $response.orchestrationMeta
+        $validationMeta = $response.validationMeta
+
         $lessonTitle = if ($null -ne $response.generationResult -and $null -ne $response.generationResult.episode) {
             $response.generationResult.episode.title
         } else {
-            $response.lesson.title
+            ""
         }
 
         $summary += [PSCustomObject]@{
             Id = $item.id
-            Topic = $item.topic
+            RequestedText = $item.topic
             Status = $response.status
+            SelectedPracticeFormat = Get-FirstNonEmpty @($orchestrationMeta.selectedPracticeFormat, $validationMeta.selectedPracticeFormat)
+            CanonicalEpisodeType = Get-FirstNonEmpty @($orchestrationMeta.canonicalEpisodeType, $validationMeta.canonicalEpisodeType)
+            GroundingMode = Get-FirstNonEmpty @($orchestrationMeta.groundingMode, $validationMeta.groundingMode)
+            PlannerConfidence = Get-FirstNonEmpty @($orchestrationMeta.plannerConfidence, $validationMeta.plannerConfidence)
             Title = $lessonTitle
-            EstimatedDurationSec = $response.validationMeta.calculatedEstimatedDurationSec
-            RepairApplied = $response.validationMeta.repairApplied
-            WarningCodes = ($response.validationMeta.warningCodes -join ", ")
             ElapsedSec = $elapsed
+            ErrorCodes = ""
             File = "$($item.id).json"
         }
 
