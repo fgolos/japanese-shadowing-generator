@@ -371,7 +371,13 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     let rejectionFeedback = [];
 
     for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
-      const prompt = buildProgressiveGrammarDrillPass1Prompt(normalized);
+      // Reviewer rejection feedback from a prior attempt is folded directly into
+      // the prompt so the provider sees the correction. We do not depend on a
+      // separate adapter property, which providerAdapter would ignore.
+      const prompt = buildProgressiveGrammarDrillPass1Prompt({
+        ...normalized,
+        rejectionFeedback
+      });
 
       let rawOutput;
       if (mode === "mock" || !adapter) {
@@ -385,8 +391,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         try {
           const providerResult = await adapter.generatePass1({
             prompt,
-            input: normalized,
-            rejectionFeedback
+            input: normalized
           });
           rawOutput = providerResult && providerResult.rawOutput ? String(providerResult.rawOutput) : null;
         } catch (error) {

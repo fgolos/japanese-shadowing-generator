@@ -102,6 +102,86 @@ test("progressive pass1 prompt keeps translation/meta rules and documents eviden
   assert.ok(prompt.includes("need NOT equal the display grammarTarget"));
 });
 
+test("production prompt contains no hardcoded Phase 6 grammar examples and uses placeholders", () => {
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "any invented grammar marker",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300
+  });
+
+  // The grammar-neutral JSON schema example must use placeholders, not a named
+  // Japanese construction.
+  assert.ok(prompt.includes("<natural Japanese sentence that uses the requested grammar target>"));
+  assert.ok(prompt.includes("<exact substring 1>"));
+
+  // No named Phase 6 grammar construction may appear anywhere in the prompt.
+  for (const phaseSixGrammar of ["たり", "といい", "ながら", "たことがある", "てしまう"]) {
+    assert.ok(
+      !prompt.includes(phaseSixGrammar),
+      `prompt must not hardcode grammar example: ${phaseSixGrammar}`
+    );
+  }
+  // The previously hardcoded example sentence must be gone.
+  assert.ok(!prompt.includes("週末は映画を見たり"));
+});
+
+test("first-attempt prompt contains no correction section", () => {
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "any invented grammar marker",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300
+  });
+
+  assert.ok(!prompt.includes("CORRECTION FROM PREVIOUS ATTEMPT"));
+});
+
+test("subsequent-attempt prompt includes a sanitized, bounded correction section", () => {
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "any invented grammar marker",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300,
+    rejectionFeedback: ["ps-pair-3:requested grammar target is not actually used in this sentence"]
+  });
+
+  assert.ok(prompt.includes("CORRECTION FROM PREVIOUS ATTEMPT"));
+  assert.ok(prompt.includes("ps-pair-3"));
+  assert.ok(prompt.includes("requested grammar target is not actually used in this sentence"));
+});
+
+test("correction section strips control characters and bounds feedback item count and length", () => {
+  const longReason = "x".repeat(500);
+  const feedback = [];
+  for (let index = 0; index < 30; index += 1) {
+    feedback.push(`ps-pair-${index + 1}:reason ${index}`);
+  }
+  // Inject one entry with control characters and excessive whitespace/length.
+  feedback[0] = `ps-pair-1:bad\u0000\u0007reason\n\twith\r\ncontrol   chars ${longReason}`;
+
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "any invented grammar marker",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300,
+    rejectionFeedback: feedback
+  });
+
+  // Control characters must be removed.
+  // eslint-disable-next-line no-control-regex
+  const correctionLines = prompt.split("\n").filter((line) => line.startsWith("- ps-pair-"));
+  // Item count is capped (well below the 30 supplied entries).
+  assert.ok(correctionLines.length <= 12, `expected <= 12 correction lines, got ${correctionLines.length}`);
+  // No raw control characters remain anywhere in the prompt.
+  // eslint-disable-next-line no-control-regex
+  assert.equal(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(prompt), false);
+  // Each correction line is length-bounded (id + ": " + capped reason).
+  for (const line of correctionLines) {
+    assert.ok(line.length <= 240, `correction line too long: ${line.length}`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Deterministic validation (PART B) — structural only, grammar-agnostic
 // ---------------------------------------------------------------------------
@@ -310,9 +390,11 @@ test("PART E.7: reviewer unavailability in real mode fails closed with a stable 
 test("real-mode generation regenerates with feedback and then succeeds when the second attempt passes review", async () => {
   let generationCalls = 0;
   let reviewCalls = 0;
+  const seenPrompts = [];
   const adapter = {
-    generatePass1: async () => {
+    generatePass1: async ({ prompt }) => {
       generationCalls += 1;
+      seenPrompts.push(prompt);
       return { rawOutput: buildGenerationOutput(8) };
     },
     reviewProgressiveGrammarDrill: async ({ items }) => {
@@ -334,6 +416,14 @@ test("real-mode generation regenerates with feedback and then succeeds when the 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(generationCalls, 2);
   assert.equal(reviewCalls, 2);
+
+  // The second generation prompt must differ from the first and must carry the
+  // sanitized reviewer rejection reason in a correction section.
+  assert.equal(seenPrompts.length, 2);
+  assert.notEqual(seenPrompts[0], seenPrompts[1]);
+  assert.ok(!seenPrompts[0].includes("CORRECTION FROM PREVIOUS ATTEMPT"));
+  assert.ok(seenPrompts[1].includes("CORRECTION FROM PREVIOUS ATTEMPT"));
+  assert.ok(seenPrompts[1].includes("requested grammar target is not actually used in this sentence"));
 });
 
 // ---------------------------------------------------------------------------
