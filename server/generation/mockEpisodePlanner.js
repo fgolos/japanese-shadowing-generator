@@ -72,8 +72,11 @@ function buildNeutralGenerationBrief(formatId) {
     default:
       return {
         kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-        targetStructureOrGoal: "Mock target structure or communicative goal.",
-        progressionObjective: "Mock progression objective.",
+        // The mock planner emits a known, mock-supported grammar target so the
+        // deterministic offline pipeline produces linguistically valid Japanese.
+        // The real planner interprets arbitrary targets from the actual input.
+        targetStructureOrGoal: "～たり～たりする",
+        progressionObjective: "Practice listing parallel actions with ～たり～たりする, progressing from short to longer sentences.",
         sourceMaterialSummary,
         generationConstraints
       };

@@ -382,113 +382,80 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     };
   }
 
-  function pickPrimaryGrammarNeedle(grammarTarget) {
-    const needles = extractGrammarNeedles(grammarTarget);
-    return needles.length > 0 ? needles[0] : "";
-  }
-
-  function pickUniqueMockSentence(pool, index) {
-    if (index < pool.length) {
-      return pool[index];
-    }
-    const base = pool[index % pool.length];
-    const cycle = Math.floor(index / pool.length) + 1;
-    return base.replace(/。$/, `（${cycle}）。`);
-  }
+  // Curated, linguistically valid ～たり～たりする fixture pools used ONLY by mock
+  // generation. Each tier is hand-written to satisfy the staged simple -> medium
+  // -> complex progression and to avoid Japanese meta-language. Pool sizes (7 per
+  // tier) cover every bucket size the pair-count caps can produce (<= 17 pairs),
+  // so a fixed sentence is never synthesized from a grammar label.
+  const MOCK_TARI_SIMPLE_PAIRS = [
+    { englishMeaning: "In the morning, I run and sing.", japaneseSentence: "朝は走ったり、歌ったりします。" },
+    { englishMeaning: "At noon, I rest and chat.", japaneseSentence: "昼は休んだり、話したりします。" },
+    { englishMeaning: "At night, I read and write.", japaneseSentence: "夜は読んだり、書いたりします。" },
+    { englishMeaning: "At home, I sing and dance.", japaneseSentence: "家で歌ったり、踊ったりします。" },
+    { englishMeaning: "In the park, I walk and sit.", japaneseSentence: "公園で歩いたり、座ったりします。" },
+    { englishMeaning: "On weekends, I sleep and rest.", japaneseSentence: "週末に寝たり、休んだりします。" },
+    { englishMeaning: "In the morning, I cook and eat.", japaneseSentence: "朝に作ったり、食べたりします。" }
+  ];
+  const MOCK_TARI_MEDIUM_PAIRS = [
+    { englishMeaning: "On weekends, I go shopping and eat lunch at a shop.", japaneseSentence: "週末は買い物をしたり、店で昼ごはんを食べたりします。" },
+    { englishMeaning: "On my days off, I tidy my room and wash clothes.", japaneseSentence: "休みの日は部屋を片づけたり、服を洗ったりします。" },
+    { englishMeaning: "In the morning, I take walks in the park and take photos.", japaneseSentence: "午前中は公園で散歩をしたり、写真をとったりします。" },
+    { englishMeaning: "In the evening, I cook in the kitchen and listen to music.", japaneseSentence: "夕方は台所で料理をしたり、音楽を聞いたりします。" },
+    { englishMeaning: "Today, I write letters to friends and send packages.", japaneseSentence: "今日は友だちに手紙を書いたり、荷物を送ったりします。" },
+    { englishMeaning: "Tomorrow, I will get up early and do light exercise.", japaneseSentence: "明日は朝早く起きたり、軽い運動をしたりします。" },
+    { englishMeaning: "During the long weekend, I travel by train and swim in the sea.", japaneseSentence: "連休は電車で旅行に行ったり、海で泳いだりします。" }
+  ];
+  const MOCK_TARI_COMPLEX_PAIRS = [
+    { englishMeaning: "When I have time, I cook, take photos, and invite friends over.", japaneseSentence: "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。" },
+    { englishMeaning: "When I'm tired, I drink warm tea, listen to music I like, and rest a little.", japaneseSentence: "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。" },
+    { englishMeaning: "When the weather is nice, I walk in a nearby park, read a book on a bench, and gaze at the sky.", japaneseSentence: "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。" },
+    { englishMeaning: "When I have spare time on weekends, I clean the house, cook, and go shopping.", japaneseSentence: "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。" },
+    { englishMeaning: "After school, I chat with friends, do homework, and make dinner.", japaneseSentence: "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。" },
+    { englishMeaning: "When it is raining, I watch movies at home, cook slowly, and rest early.", japaneseSentence: "雨が降っているときは、家で映画を見たり、ゆっくり料理をしたり、早めに休んだりします。" },
+    { englishMeaning: "When I wake up early, I take a light walk, drink coffee, and plan my day.", japaneseSentence: "朝早く起きたときは、軽く散歩したり、コーヒーを飲んだり、今日の計画を立てたりします。" }
+  ];
 
   // Builds deterministic, validator-clean sentence pairs for mock generation.
-  // The pairs avoid Japanese meta-language, embed the grammar target, and follow
-  // the simple -> medium -> complex progression that validateOutput enforces.
+  //
+  // Mock generation only supports the ～たり～たりする family, for which carefully
+  // written staged pools exist. Any other grammar target fails honestly so the
+  // mock path never assembles malformed Japanese from a grammar label. Real,
+  // provider-backed generation handles arbitrary targets and is unchanged.
   function buildMockSentencePairs(expectedPairCount, grammarTarget) {
-    if (grammarTargetUsesTari(grammarTarget)) {
-      return buildMockTariPairs(expectedPairCount);
+    if (!grammarTargetUsesTari(grammarTarget)) {
+      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
     }
-    return buildMockNeedlePairs(expectedPairCount, grammarTarget);
-  }
 
-  function buildMockTariPairs(expectedPairCount) {
-    const simplePool = [
-      "朝は走ったり、歌ったりします。",
-      "昼は休んだり、話したりします。",
-      "夜は読んだり、書いたりします。",
-      "家で歌ったり、踊ったりします。",
-      "公園で歩いたり、座ったりします。",
-      "週末に寝たり、休んだりします。",
-      "朝に作ったり、食べたりします。"
-    ];
-    const mediumPool = [
-      "週末は買い物をしたり、店で昼ごはんを食べたりします。",
-      "休みの日は部屋を片づけたり、服を洗ったりします。",
-      "午前中は公園で散歩をしたり、写真をとったりします。",
-      "夕方は台所で料理をしたり、音楽を聞いたりします。",
-      "今日は友だちに手紙を書いたり、荷物を送ったりします。",
-      "明日は朝早く起きたり、軽い運動をしたりします。",
-      "連休は電車で旅行に行ったり、海で泳いだりします。"
-    ];
-    const complexPool = [
-      "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。",
-      "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。",
-      "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。",
-      "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。",
-      "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。",
-      "雨が降っているときは、家で映画を見たり、ゆっくり料理をしたり、早めに休んだりします。",
-      "朝早く起きたときは、軽く散歩したり、コーヒーを飲んだり、今日の計画を立てたりします。"
-    ];
-
-    const profile = resolveStageBucketProfile(expectedPairCount) || {
-      simpleStart: 0,
-      simpleEnd: expectedPairCount,
-      mediumStart: expectedPairCount,
-      mediumEnd: expectedPairCount,
-      complexStart: expectedPairCount,
-      complexEnd: expectedPairCount
-    };
+    const profile = resolveStageBucketProfile(expectedPairCount);
+    if (!profile) {
+      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
+    }
     const simpleCount = profile.simpleEnd - profile.simpleStart;
     const mediumCount = profile.mediumEnd - profile.mediumStart;
     const complexCount = profile.complexEnd - profile.complexStart;
+
+    if (
+      simpleCount > MOCK_TARI_SIMPLE_PAIRS.length
+      || mediumCount > MOCK_TARI_MEDIUM_PAIRS.length
+      || complexCount > MOCK_TARI_COMPLEX_PAIRS.length
+    ) {
+      return { ok: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET" };
+    }
 
     const pairs = [];
     const pushTier = (pool, count, estimatedMs) => {
       for (let index = 0; index < count; index += 1) {
         pairs.push({
-          englishMeaning: `Daily routine sentence ${pairs.length + 1} using the target grammar.`,
-          japaneseSentence: pickUniqueMockSentence(pool, index),
+          englishMeaning: pool[index].englishMeaning,
+          japaneseSentence: pool[index].japaneseSentence,
           estimatedJapaneseSpeechDurationMs: estimatedMs
         });
       }
     };
-    pushTier(simplePool, simpleCount, 2400);
-    pushTier(mediumPool, mediumCount, 3000);
-    pushTier(complexPool, complexCount, 3800);
-    return pairs;
-  }
-
-  function buildMockNeedlePairs(expectedPairCount, grammarTarget) {
-    const needle = pickPrimaryGrammarNeedle(grammarTarget);
-    const activities = [
-      "散歩し",
-      "料理し",
-      "運動し",
-      "買い物し",
-      "掃除し",
-      "電話し",
-      "音楽を聞い",
-      "写真をとっ",
-      "手紙を書い",
-      "公園を歩い"
-    ];
-
-    const pairs = [];
-    for (let index = 0; index < expectedPairCount; index += 1) {
-      const activity = activities[index % activities.length];
-      const tail = needle ? `${needle}と思います。` : "楽しく過ごします。";
-      pairs.push({
-        englishMeaning: `Target-grammar practice sentence ${index + 1}.`,
-        japaneseSentence: `${index + 1}日目は${activity}て、${tail}`,
-        estimatedJapaneseSpeechDurationMs: 2600 + (index * 20)
-      });
-    }
-    return pairs;
+    pushTier(MOCK_TARI_SIMPLE_PAIRS, simpleCount, 2400);
+    pushTier(MOCK_TARI_MEDIUM_PAIRS, mediumCount, 3000);
+    pushTier(MOCK_TARI_COMPLEX_PAIRS, complexCount, 3800);
+    return { ok: true, pairs };
   }
 
   async function generatePass1(input) {
@@ -498,8 +465,16 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
     let rawOutput;
     if (mode === "mock" || !adapter) {
+      const mockPairs = buildMockSentencePairs(expectedPairCount, normalized.grammarTarget);
+      if (!mockPairs.ok) {
+        return {
+          ok: false,
+          errorCode: mockPairs.errorCode,
+          diagnostics: [mockPairs.errorCode]
+        };
+      }
       rawOutput = JSON.stringify({
-        sentencePairs: buildMockSentencePairs(expectedPairCount, normalized.grammarTarget),
+        sentencePairs: mockPairs.pairs,
         diagnostics: ["mock_progressive_pairs"],
         warnings: []
       });

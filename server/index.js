@@ -35,9 +35,20 @@ const MIME_BY_EXT = {
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const MAX_TEXTBOOK_REQUEST_BODY_BYTES = Number(process.env.TEXTBOOK_REQUEST_BODY_MAX_BYTES || 6 * 1024 * 1024);
-const UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES = Number(
-  process.env.UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES || 32 * 1024 * 1024
-);
+const DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES = 33554432;
+
+// Resolve the universal route's body-size limit from the supplied environment.
+// Only a positive finite integer overrides the default; invalid, zero, negative,
+// NaN, and infinite values fall back to the default. Resolved per server creation
+// (inside createAppServer) so .env loading order cannot freeze a stale value.
+function resolveUniversalEpisodeRequestBodyMaxBytes(env) {
+  const source = env && typeof env === "object" ? env : {};
+  const numeric = Number(source.UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES);
+  if (Number.isInteger(numeric) && numeric > 0) {
+    return numeric;
+  }
+  return DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES;
+}
 // Fixed orchestration stage names. The universal route maps ONLY these names to
 // HTTP statuses; arbitrary free-form strings are never used to derive status.
 const ORCHESTRATION_STAGE_NAMES = Object.freeze({
@@ -86,6 +97,8 @@ function logInfo(entry) {
 
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
+  const env = (options && options.env && typeof options.env === "object") ? options.env : process.env;
+  const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
   const episodePreviewService = (options && options.serviceEpisodePreview) || createGenerateLessonService(
     process.env,
     {
@@ -154,7 +167,7 @@ function createAppServer(options) {
     const episodeResult = args.episodeResult || null;
     const episodeGenerationMode = args.episodeGenerationMode || EPISODE_GENERATION_MODE_DETERMINISTIC;
     if (payload.status !== "ok") {
-      return;
+      return null;
     }
     try {
       const baseLibraryInput = {
@@ -186,25 +199,26 @@ function createAppServer(options) {
           fsp.readFile(artifactPaths.scriptPath, "utf8")
         ]);
 
-        await libraryStore.saveLessonPackage({
+        return await libraryStore.saveLessonPackage({
           ...baseLibraryInput,
           storageKind: "episode_real_package",
           sync: payload.sync,
           scriptText,
           audioBuffer
         });
-      } else {
-        await libraryStore.saveLessonPackage({
-          ...baseLibraryInput,
-          storageKind: "episode_scaffold_preview"
-        });
       }
+
+      return await libraryStore.saveLessonPackage({
+        ...baseLibraryInput,
+        storageKind: "episode_scaffold_preview"
+      });
     } catch (error) {
       logInfo({
         event: "library_save_failed",
         requestId: payload.requestId,
         errorCode: (error && error.code) || "UNKNOWN_ERROR"
       });
+      return null;
     }
   };
 
@@ -226,12 +240,21 @@ function createAppServer(options) {
         ? payload.validationMeta.settings
         : {};
 
-      await persistEpisodeToLibrary({
+      const saveResult = await persistEpisodeToLibrary({
         payload,
         episodeResult: orchestratorResult.generationResult,
         settings,
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL
       });
+
+      // Expose only the safe saved lesson identifier so the browser can route to
+      // the canonical /episodes/{lessonId} URL. No other persistence detail leaks.
+      const savedLessonId = saveResult && typeof saveResult.lessonId === "string"
+        ? saveResult.lessonId.trim()
+        : "";
+      if (savedLessonId) {
+        payload.lessonId = savedLessonId;
+      }
 
       return { httpStatus: 200, payload };
     }
@@ -672,7 +695,7 @@ function createAppServer(options) {
         let body;
         try {
           // Read with the universal route's own (large) body-size constant.
-          body = await readJsonBody(req, UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES);
+          body = await readJsonBody(req, universalEpisodeRequestBodyMaxBytes);
         } catch (error) {
           if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
             sendJson(res, 413, {
@@ -1386,7 +1409,8 @@ module.exports = {
   startServer,
   readJsonBody,
   MAX_REQUEST_BODY_BYTES,
-  UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES,
+  DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES,
+  resolveUniversalEpisodeRequestBodyMaxBytes,
   parseByteRange,
   resolveGenerationRouteMode,
   buildEpisodePreviewPayload,

@@ -85,34 +85,36 @@ for (const format of OFFLINE_DRIVEABLE_FORMATS) {
 
 // --- progressive_sentence_drill through the actual service + real branch ---
 
-// A deterministic, valid Pass-1 fixture reused from the progressive generator's
-// own real-flow tests. 17 sentence pairs match the 17-pair duration bucket for a
-// 420-second target. The sentences are clean Japanese (no meta-language), so the
-// finalized generator's own guards accept them.
-const PROGRESSIVE_WISH_PREDICATES = [
-  "電車が時間どおりに来る",
-  "会議が予定どおりに終わる",
-  "天気が晴れる",
-  "資料が今日中に完成する",
-  "予約が取れる",
-  "荷物が明日届く",
-  "試験の結果がいい",
-  "店がまだ開いている",
-  "バスがすぐ来る",
-  "静かな席に座れる",
-  "発表がうまくいく",
-  "渋滞が少ない",
-  "友だちが参加できる",
-  "体調が早く良くなる",
-  "予算内で買える",
-  "操作が簡単に終わる",
-  "連絡が早く来る"
+// A deterministic, valid Pass-1 fixture of clean ～たり～たりする sentences. The
+// mock episode planner declares the ～たり～たりする target, so the finalized
+// generator's own guards validate the provider output against that structure.
+// These 17 pairs (5 short + 7 medium + 5 longer, matching the 17-pair bucket for
+// a 420-second target) form a genuine short→long progression and contain no
+// meta-language, so the generator accepts them.
+const PROGRESSIVE_TARI_PAIRS = [
+  { englishMeaning: "In the morning, I run and sing.", japaneseSentence: "朝は走ったり、歌ったりします。" },
+  { englishMeaning: "At noon, I rest and chat.", japaneseSentence: "昼は休んだり、話したりします。" },
+  { englishMeaning: "At night, I read and write.", japaneseSentence: "夜は読んだり、書いたりします。" },
+  { englishMeaning: "At home, I sing and dance.", japaneseSentence: "家で歌ったり、踊ったりします。" },
+  { englishMeaning: "In the park, I walk and sit.", japaneseSentence: "公園で歩いたり、座ったりします。" },
+  { englishMeaning: "On weekends, I go shopping and eat lunch at a shop.", japaneseSentence: "週末は買い物をしたり、店で昼ごはんを食べたりします。" },
+  { englishMeaning: "On my days off, I tidy my room and wash clothes.", japaneseSentence: "休みの日は部屋を片づけたり、服を洗ったりします。" },
+  { englishMeaning: "In the morning, I take walks in the park and take photos.", japaneseSentence: "午前中は公園で散歩をしたり、写真をとったりします。" },
+  { englishMeaning: "In the evening, I cook in the kitchen and listen to music.", japaneseSentence: "夕方は台所で料理をしたり、音楽を聞いたりします。" },
+  { englishMeaning: "Today, I write letters to friends and send packages.", japaneseSentence: "今日は友だちに手紙を書いたり、荷物を送ったりします。" },
+  { englishMeaning: "Tomorrow, I will get up early and do light exercise.", japaneseSentence: "明日は朝早く起きたり、軽い運動をしたりします。" },
+  { englishMeaning: "During the long weekend, I travel by train and swim in the sea.", japaneseSentence: "連休は電車で旅行に行ったり、海で泳いだりします。" },
+  { englishMeaning: "When I have time, I cook, take photos, and invite friends over.", japaneseSentence: "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。" },
+  { englishMeaning: "When I'm tired, I drink warm tea, listen to music I like, and rest a little.", japaneseSentence: "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。" },
+  { englishMeaning: "When the weather is nice, I walk in a nearby park, read a book on a bench, and gaze at the sky.", japaneseSentence: "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。" },
+  { englishMeaning: "When I have spare time on weekends, I clean the house, cook, and go shopping.", japaneseSentence: "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。" },
+  { englishMeaning: "After school, I chat with friends, do homework, and make dinner.", japaneseSentence: "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。" }
 ];
 
 function buildProgressivePass1Adapter() {
-  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
-    englishMeaning: `I hope item ${index + 1} goes well.`,
-    japaneseSentence: `${predicate}といいですね。`,
+  const sentencePairs = PROGRESSIVE_TARI_PAIRS.map((pair, index) => ({
+    englishMeaning: pair.englishMeaning,
+    japaneseSentence: pair.japaneseSentence,
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
   return {

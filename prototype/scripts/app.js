@@ -1266,7 +1266,15 @@
     }
 
     state.currentLoadedLibraryLessonId = resolvedLessonId;
-    if (state.route) {
+
+    // When the late-resolved library ID differs from the route we are already on,
+    // replace history with the canonical /episodes/{lessonId} URL so a reload (or
+    // back/forward) lands on the saved episode rather than a stale or empty route.
+    const onEpisodeView = state.route && state.route.view === "episode";
+    const alreadyCanonical = onEpisodeView && state.route.episodeId === resolvedLessonId;
+    if (onEpisodeView && !alreadyCanonical) {
+      applyRoute({ view: "episode", episodeId: resolvedLessonId }, { historyMode: "replace" });
+    } else if (state.route) {
       state.route.episodeId = resolvedLessonId;
     }
 
@@ -1422,9 +1430,18 @@
         return;
       }
 
-      const plannerLabel = payload.isPlannerMock
-        ? "Mock planner"
-        : "AI planner";
+      // Derive the planner label from plannerMode directly. AI is NEVER inferred
+      // from isPlannerMock === false, so an invalid configuration is surfaced
+      // honestly rather than mislabelled as "AI planner".
+      const plannerMode = String(payload.plannerMode || "").trim().toLowerCase();
+      let plannerLabel;
+      if (plannerMode === "mock") {
+        plannerLabel = "Mock planner";
+      } else if (plannerMode === "ai") {
+        plannerLabel = "AI planner";
+      } else {
+        plannerLabel = "Invalid planner configuration";
+      }
       const generationLabel = payload.isGenerationMock
         ? "Mock generation"
         : "Real generation";
@@ -4033,28 +4050,31 @@
       return;
     }
 
-    state.enteredTopic = text || "image-based episode";
+    // Build the immutable universal request payload BEFORE mutating state or
+    // navigating. This guarantees image-only input keeps input.text === "" and
+    // that no synthetic topic is ever written into the textarea and read back.
+    const requestPayload = buildUniversalEpisodeRequestPayload({
+      text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
+      image: getTextbookImagePayloadFromState(),
+      practiceFormat: getSelectedPracticeFormatFromDom(),
+      targetDurationSec: getSelectedDurationSecFromDom()
+    });
+
+    state.enteredTopic = text;
     state.isGenerating = true;
     updateGenerateButtonState();
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
-    openCreateEpisode();
     resetProgressDisplay();
     dom.repairStatus.hidden = true;
     clearErrors();
 
-    await generateMilestone2Lesson();
+    await generateMilestone2Lesson(requestPayload);
   }
 
-  async function generateMilestone2Lesson() {
+  async function generateMilestone2Lesson(requestPayload) {
     try {
       resetLoadedLessonState();
-      const requestPayload = buildUniversalEpisodeRequestPayload({
-        text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
-        image: getTextbookImagePayloadFromState(),
-        practiceFormat: getSelectedPracticeFormatFromDom(),
-        targetDurationSec: getSelectedDurationSecFromDom()
-      });
 
       const payload = await requestGenerationWithProgress(requestPayload);
       renderProgressMilestonesFromLog(payload && payload.generationLog);

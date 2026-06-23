@@ -1,7 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { createAppServer } = require("../../server/index");
+const {
+  createAppServer,
+  resolveUniversalEpisodeRequestBodyMaxBytes,
+  DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES
+} = require("../../server/index");
 const {
   createConfiguredPlannedEpisodeRuntime
 } = require("../../server/generation/plannedEpisodeRuntime");
@@ -708,3 +712,73 @@ test("the legacy /api/generate-lesson endpoint still works", async () => {
     }
   );
 });
+
+// ---------------------------------------------------------------------------
+// Universal request body-size limit (resolved after environment loading)
+// ---------------------------------------------------------------------------
+
+test("resolveUniversalEpisodeRequestBodyMaxBytes accepts a positive integer override", () => {
+  assert.equal(
+    resolveUniversalEpisodeRequestBodyMaxBytes({ UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES: "1048576" }),
+    1048576
+  );
+  assert.equal(
+    resolveUniversalEpisodeRequestBodyMaxBytes({ UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES: 4096 }),
+    4096
+  );
+});
+
+test("resolveUniversalEpisodeRequestBodyMaxBytes falls back to the default for invalid values", () => {
+  for (const invalid of ["0", "-1", "abc", "", "  ", "12.5", "Infinity", "NaN", undefined, null]) {
+    assert.equal(
+      resolveUniversalEpisodeRequestBodyMaxBytes({ UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES: invalid }),
+      DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES
+    );
+  }
+  assert.equal(resolveUniversalEpisodeRequestBodyMaxBytes(undefined), DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES);
+  assert.equal(resolveUniversalEpisodeRequestBodyMaxBytes({}), DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES);
+});
+
+test("an env override is honored at server creation and rejects an oversized body", async () => {
+  const service = recordingGenerationService();
+  // A tiny limit set via the (injected) environment at server creation. The
+  // default (32 MiB) would accept this normal-size body, so a 413 proves the
+  // override took effect.
+  await withServer(
+    realPipelineOptions(service, { env: { EPISODE_PLANNER_MODE: "mock", UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES: "64" } }),
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify({ input: { text: "x".repeat(512) }, practiceFormat: "auto", targetDurationSec: 300 }),
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(res.statusCode, 413, res.body);
+      const payload = JSON.parse(res.body);
+      assert.deepEqual(payload.errorCodes, ["REQUEST_BODY_TOO_LARGE"]);
+      assert.equal(service.calls.length, 0);
+    }
+  );
+});
+
+test("an invalid env body-size setting falls back to the default and accepts a normal body", async () => {
+  const service = recordingGenerationService();
+  await withServer(
+    realPipelineOptions(service, { env: { EPISODE_PLANNER_MODE: "mock", UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES: "not-a-number" } }),
+    async (port) => {
+      const res = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify(TEXT_ONLY),
+        { "Content-Type": "application/json" }
+      );
+      // The default (32 MiB) limit applies, so the request is not rejected as
+      // oversized and reaches the runtime.
+      assert.notEqual(res.statusCode, 413, res.body);
+      assert.equal(service.calls.length, 1);
+    }
+  );
+});
+

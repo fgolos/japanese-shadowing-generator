@@ -207,7 +207,37 @@ test("progressive pass1 mock generation produces valid pairs for たり grammar 
   }
 });
 
-test("progressive pass1 mock generation embeds an arbitrary grammar target without meta-language", async () => {
+test("progressive pass1 mock generation emits the exact curated たり fixture sentences", async () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+
+  const result = await generator.generatePass1({
+    topic: "週末",
+    grammarTarget: "～たり～たりする",
+    learnerLevel: "genki_16",
+    targetDurationSec: 180
+  });
+
+  assert.equal(result.ok, true);
+  const sentences = result.pass1Result.sentencePairs.map((pair) => pair.japaneseSentence);
+  // 8 pairs => 2 simple, 4 medium, 2 complex (resolveStageBucketProfile). The
+  // pairs are emitted from the curated fixed pools (not synthesized from a
+  // grammar label). Compare as a set, since the progression sorter reorders
+  // sentences for difficulty.
+  assert.deepEqual([...sentences].sort(), [
+    "朝は走ったり、歌ったりします。",
+    "昼は休んだり、話したりします。",
+    "週末は買い物をしたり、店で昼ごはんを食べたりします。",
+    "休みの日は部屋を片づけたり、服を洗ったりします。",
+    "午前中は公園で散歩をしたり、写真をとったりします。",
+    "夕方は台所で料理をしたり、音楽を聞いたりします。",
+    "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。",
+    "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。"
+  ].sort());
+  // Every fixture sentence uses the target structure and is meta-language free.
+  assert.ok(sentences.every((sentence) => sentence.includes("たり")));
+});
+
+test("progressive pass1 mock generation fails honestly for unsupported direct grammar targets", async () => {
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
 
   const result = await generator.generatePass1({
@@ -217,7 +247,7 @@ test("progressive pass1 mock generation embeds an arbitrary grammar target witho
     targetDurationSec: 300
   });
 
-  assert.equal(result.ok, true);
-  assert.equal(result.pass1Result.sentencePairs.length, 12);
-  assert.ok(result.pass1Result.sentencePairs.every((pair) => pair.japaneseSentence.includes("といい")));
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_MOCK_UNSUPPORTED_TARGET");
+  assert.equal(result.pass1Result, undefined);
 });
