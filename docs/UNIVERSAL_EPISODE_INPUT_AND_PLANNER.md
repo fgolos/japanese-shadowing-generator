@@ -1,12 +1,14 @@
 # Universal Episode Input and AI Planner
 
-Status: Phase 2B (planner-aware orchestration wired to the finalized generators
-**internally only**). The contracts, mock planner, plan-to-generation-input
-adapter, planned generation executor, and the planner-aware orchestrator are all
-implemented and unit/integration tested. The generation UI and the existing
-finalized generators are unchanged. The orchestrator is **not** connected to
-`/api/generate-lesson` or any UI, and no real AI planner provider call is made
-(the planner is still the deterministic mock).
+Status: Phase 3 (real multimodal AI episode planner implemented behind the same
+`planEpisode(normalizedRequest)` contract). The contracts, mock planner,
+plan-to-generation-input adapter, planned generation executor, the planner-aware
+orchestrator, and now the real AI planner are all implemented and unit/integration
+tested. The AI planner is **internal**: the deterministic mock planner remains
+available, and neither planner is connected to `/api/generate-lesson` or any UI.
+No network call is made during `npm test` (the only real Azure call is the opt-in
+smoke test). Connecting a planner to the HTTP API/UI is a later phase. See
+`docs/AI_EPISODE_PLANNER.md`.
 
 ## Why remove "What are you studying?"
 
@@ -295,9 +297,14 @@ must not select a format based on content.
   generators, prompt builders, episode output contracts, audio, artifacts, the
   source-category router, and the HTTP API/UI are all untouched. See
   `docs/PLANNED_EPISODE_GENERATION_ORCHESTRATOR.md`.
-- Phase 3: implement the real AI planner provider behind the same
-  `planEpisode(normalizedRequest)` contract; the orchestrator consumes it as a
-  drop-in replacement for the mock planner.
+- Phase 3 (done): the real multimodal AI planner
+  (`server/generation/aiEpisodePlanner.js`) implemented behind the same
+  `planEpisode(normalizedRequest)` contract, with its own prompt builder
+  (`episodePlannerPromptBuilder.js`) and provider adapter
+  (`episodePlannerProviderAdapter.js`). The orchestrator consumes it as a
+  drop-in replacement for the mock planner with no modification. The mock
+  planner remains for tests and local development. No HTTP/UI wiring. See
+  `docs/AI_EPISODE_PLANNER.md`.
 - Phase 4: update the generation UI to drop "What are you studying?" and use the
   universal input plus `auto`.
 - Phase 5: migrate legacy callers through the adapter and retire the

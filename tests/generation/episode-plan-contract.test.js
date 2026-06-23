@@ -335,3 +335,107 @@ test("validator does not mutate caller input", () => {
   validateEpisodePlan(plan);
   assert.deepEqual(plan, snapshot);
 });
+
+// --- untrusted material-array element validation (provider output hardening) ---
+
+const MATERIAL_CONTAINER_FIELDS = ["grammarPoints", "vocabulary", "examples", "instructions"];
+
+test("empty material arrays are accepted", () => {
+  const result = validateEpisodePlan(buildValidPlan({
+    observedMaterial: emptyMaterial(),
+    generatedSupportingMaterial: emptyMaterial()
+  }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("material arrays of non-empty strings are accepted", () => {
+  const result = validateEpisodePlan(buildValidPlan({
+    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    observedMaterial: {
+      grammarPoints: ["は particle", "です/ます"],
+      vocabulary: ["コーヒー"],
+      examples: ["コーヒーをください。"],
+      instructions: ["Order politely."]
+    },
+    generatedSupportingMaterial: {
+      grammarPoints: ["ませんか invitation"],
+      vocabulary: ["お願いします"],
+      examples: [],
+      instructions: []
+    }
+  }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+for (const field of MATERIAL_CONTAINER_FIELDS) {
+  test(`observedMaterial.${field} with a blank string is rejected`, () => {
+    const plan = buildValidPlan();
+    plan.observedMaterial[field] = ["valid", "   "];
+    const result = validateEpisodePlan(plan);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
+  });
+
+  test(`observedMaterial.${field} with a number is rejected`, () => {
+    const plan = buildValidPlan();
+    plan.observedMaterial[field] = [42];
+    const result = validateEpisodePlan(plan);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
+  });
+
+  test(`observedMaterial.${field} with an object is rejected`, () => {
+    const plan = buildValidPlan();
+    plan.observedMaterial[field] = [{ text: "nested" }];
+    const result = validateEpisodePlan(plan);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
+  });
+
+  test(`observedMaterial.${field} with a nested array is rejected`, () => {
+    const plan = buildValidPlan();
+    plan.observedMaterial[field] = [["nested"]];
+    const result = validateEpisodePlan(plan);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_OBSERVED_MATERIAL_INVALID]);
+  });
+}
+
+test("generatedSupportingMaterial with a blank string is rejected", () => {
+  const plan = buildValidPlan({ groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED });
+  plan.generatedSupportingMaterial.vocabulary = [""];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID]);
+});
+
+test("generatedSupportingMaterial with a number is rejected", () => {
+  const plan = buildValidPlan({ groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED });
+  plan.generatedSupportingMaterial.examples = [7];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID]);
+});
+
+test("vocabulary brief suppliedTerms with a blank entry is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedTerms = ["ok", "  "];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("vocabulary brief suppliedTerms with a non-string entry is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedTerms = ["ok", { term: "bad" }];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("vocabulary brief with an empty suppliedTerms array remains valid", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedTerms = [];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});

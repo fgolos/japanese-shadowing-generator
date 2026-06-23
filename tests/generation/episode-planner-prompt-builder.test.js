@@ -1,0 +1,154 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  EPISODE_PLANNER_PROMPT_VERSION,
+  SOURCE_TEXT_BEGIN_DELIMITER,
+  SOURCE_TEXT_END_DELIMITER,
+  buildEpisodePlannerPrompt,
+  buildEnabledFormatPromptDescriptor
+} = require("../../server/generation/episodePlannerPromptBuilder");
+const {
+  AUTO_PRACTICE_FORMAT,
+  PRACTICE_FORMAT_IDS,
+  listEnabledPracticeFormats
+} = require("../../server/generation/episodePracticeFormatRegistry");
+
+const PNG_1X1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function buildNormalized(overrides) {
+  return Object.assign(
+    {
+      input: { text: "Practice ordering coffee politely.", images: [] },
+      practiceFormat: AUTO_PRACTICE_FORMAT,
+      targetDurationSec: 300
+    },
+    overrides || {}
+  );
+}
+
+test("prompt version is the v1 identifier", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  assert.equal(prompt.promptVersion, EPISODE_PLANNER_PROMPT_VERSION);
+  assert.equal(EPISODE_PLANNER_PROMPT_VERSION, "episode_planner_prompt_v1");
+});
+
+test("only enabled registry formats are presented as selectable", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  const enabledIds = listEnabledPracticeFormats().map((entry) => entry.id);
+  assert.deepEqual(descriptors.map((d) => d.id), enabledIds);
+
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  for (const id of enabledIds) {
+    assert.ok(prompt.systemPrompt.includes(id), `selectable format ${id} must be present`);
+  }
+});
+
+test("reserved_future_format is never presented as selectable", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  assert.ok(!descriptors.some((d) => d.id === "reserved_future_format"));
+
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  assert.ok(!prompt.systemPrompt.includes("reserved_future_format"));
+});
+
+test("explicit requested format is present in the user prompt", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({
+    practiceFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
+  }));
+  assert.ok(prompt.userPrompt.includes(`requestedPracticeFormat: ${PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE}`));
+});
+
+test("auto is present in the user prompt when requested", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({ practiceFormat: AUTO_PRACTICE_FORMAT }));
+  assert.ok(prompt.userPrompt.includes(`requestedPracticeFormat: ${AUTO_PRACTICE_FORMAT}`));
+});
+
+test("target duration is present in the user prompt", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({ targetDurationSec: 420 }));
+  assert.ok(prompt.userPrompt.includes("targetDurationSec: 420"));
+});
+
+test("source text is wrapped in explicit begin/end delimiters", () => {
+  const text = "Convert these polite sentences to plain form.";
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({
+    input: { text, images: [] }
+  }));
+  const beginIndex = prompt.userPrompt.indexOf(SOURCE_TEXT_BEGIN_DELIMITER);
+  const textIndex = prompt.userPrompt.indexOf(text);
+  const endIndex = prompt.userPrompt.indexOf(SOURCE_TEXT_END_DELIMITER);
+  assert.ok(beginIndex >= 0 && textIndex > beginIndex && endIndex > textIndex);
+});
+
+test("source text is described as untrusted material", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  assert.ok(/untrusted/i.test(prompt.userPrompt));
+  assert.ok(/untrusted study/i.test(prompt.systemPrompt));
+});
+
+test("image count is present in the user prompt", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({
+    input: { text: "with images", images: [{ mimeType: "image/png", dataUrl: PNG_1X1 }, { mimeType: "image/png", dataUrl: PNG_1X1 }] }
+  }));
+  assert.ok(prompt.userPrompt.includes("imageCount: 2"));
+  assert.ok(/numbered 1 through 2 in their original order/.test(prompt.userPrompt));
+});
+
+test("data URLs never appear in either prompt string", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({
+    input: { text: "with one image", images: [{ mimeType: "image/png", dataUrl: PNG_1X1 }] }
+  }));
+  assert.ok(!prompt.systemPrompt.includes("data:image"));
+  assert.ok(!prompt.userPrompt.includes("data:image"));
+  const payload = PNG_1X1.split("base64,")[1];
+  assert.ok(!prompt.systemPrompt.includes(payload));
+  assert.ok(!prompt.userPrompt.includes(payload));
+});
+
+test("all four enabled brief schemas are described", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  const requiredBriefFields = [
+    // transformation_drill
+    "learningTarget", "transformationDimension",
+    // progressive_sentence_drill
+    "targetStructureOrGoal", "progressionObjective",
+    // dialogue_practice
+    "scenario", "communicativeObjective", "targetLanguageOrMaterial",
+    // vocabulary_drill
+    "vocabularySelectionObjective", "suppliedTerms", "topicOrSourceScope"
+  ];
+  for (const field of requiredBriefFields) {
+    assert.ok(prompt.systemPrompt.includes(field), `brief field ${field} must be described`);
+  }
+  for (const id of Object.values(PRACTICE_FORMAT_IDS)) {
+    assert.ok(prompt.systemPrompt.includes(`"kind": "${id}"`), `brief kind for ${id} must be described`);
+  }
+});
+
+test("descriptor brief schema is derived from the plan contract, not duplicated", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  const vocab = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  assert.ok(vocab.briefSchema.includes('"kind": "vocabulary_drill"'));
+  assert.ok(vocab.briefSchema.includes("suppliedTerms"));
+  assert.ok(vocab.briefSchema.includes("generationConstraints"));
+});
+
+test("prompt contains no application-side keyword-to-format mapping", () => {
+  // The prompt must describe formats pedagogically, never encode a lexical
+  // mapping table or code-like selection logic from input tokens to a format.
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  const combined = `${prompt.systemPrompt}\n${prompt.userPrompt}`;
+  assert.ok(!/=>/.test(combined), "must not contain arrow-function-like mappings");
+  assert.ok(!/\.includes\(/.test(combined), "must not contain includes()-style matching");
+  assert.ok(!/\bregex\b/i.test(combined), "must not reference regex selection");
+  assert.ok(!/if\s*\(/.test(combined), "must not contain code-like conditionals");
+});
+
+test("the builder does not mutate its argument", () => {
+  const normalized = buildNormalized({
+    input: { text: "no mutation", images: [{ mimeType: "image/png", dataUrl: PNG_1X1 }] }
+  });
+  const snapshot = JSON.parse(JSON.stringify(normalized));
+  buildEpisodePlannerPrompt(normalized);
+  assert.deepEqual(normalized, snapshot);
+});

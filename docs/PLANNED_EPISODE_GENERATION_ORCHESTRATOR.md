@@ -5,8 +5,14 @@
 Phase 2B adds an **internal**, planner-aware orchestration pipeline that connects
 the universal episode planner architecture to the existing finalized generation
 service. It is fully wired **end to end internally** but is intentionally
-**disconnected from the HTTP API and the UI**, and it does **not** implement the
-real AI planner (the planner is still the deterministic mock).
+**disconnected from the HTTP API and the UI**.
+
+The orchestrator is **planner-agnostic**: it consumes any injected planner that
+implements `{ planEpisode(normalizedRequest) }`. As of Phase 3 this may be the
+deterministic mock planner (`mockEpisodePlanner.js`) **or** the real multimodal
+AI planner (`aiEpisodePlanner.js`); the orchestrator code is unchanged and is
+unaware of which planner it was given. Which planner the runtime selects, and
+when it is connected to the HTTP API/UI, is a later phase.
 
 Two new modules plus the shared compatibility profile make up this phase:
 
@@ -48,7 +54,8 @@ invoked **at most once**; there are **no retries** anywhere.
 
 `createPlannedEpisodeGenerationOrchestrator(options)` accepts:
 
-- `planner` — `{ planEpisode(normalizedRequest) }` (required).
+- `planner` — `{ planEpisode(normalizedRequest) }` (required). May be the mock
+  planner or the real AI planner; the orchestrator does not distinguish.
 - `executor` — `{ execute(plannedGenerationInput, runtimeOptions) }` (required).
 - `normalizeRequest` — defaults to `normalizeEpisodeInputRequest`.
 - `validatePlan` — defaults to `validateEpisodePlan`.

@@ -136,13 +136,16 @@ function validateMaterialContainer(container) {
     return false;
   }
   // Strict: only the documented material keys are allowed, and each must be an
-  // array. Any extra property makes the container invalid.
+  // array of non-empty strings. Any extra property, non-array value, or
+  // non-empty-string entry makes the container invalid. Empty arrays remain
+  // valid. Provider output is untrusted, so blank strings, numbers, objects,
+  // and nested arrays are all rejected here structurally.
   for (const key of Object.keys(container)) {
     if (!MATERIAL_KEYS.includes(key)) {
       return false;
     }
   }
-  return MATERIAL_KEYS.every((key) => Array.isArray(container[key]));
+  return MATERIAL_KEYS.every((key) => isArrayOfNonEmptyStrings(container[key]));
 }
 
 // Validate a discriminated, format-specific generation brief.
@@ -178,8 +181,11 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     }
   }
 
+  // Required brief arrays (for example vocabulary suppliedTerms) must contain
+  // only non-empty strings. Empty arrays remain valid. Provider output is
+  // untrusted, so malformed entries are rejected structurally.
   for (const field of contract.requiredArrayFields) {
-    if (!Array.isArray(brief[field])) {
+    if (!isArrayOfNonEmptyStrings(brief[field])) {
       return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
     }
   }
