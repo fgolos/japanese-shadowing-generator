@@ -40,6 +40,33 @@
         }
       }
     },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "objective"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "objective": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["description", "fromForm", "toForm", "mustPreserve"],
+            "properties": {
+              "description": { "type": "string", "minLength": 1 },
+              "fromForm": { "type": "string", "minLength": 1 },
+              "toForm": { "type": "string", "minLength": 1 },
+              "mustPreserve": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
     "items": {
       "type": "array",
       "minItems": 1,
@@ -51,7 +78,19 @@
           "id": { "type": "string", "minLength": 1 },
           "englishMeaning": { "type": "string", "minLength": 1 },
           "sourcePromptJa": { "type": "string", "minLength": 1 },
-          "answerJa": { "type": "string", "minLength": 1 }
+          "answerJa": { "type": "string", "minLength": 1 },
+          "sectionId": { "type": "string", "minLength": 1 },
+          "sourceIndex": { "type": "integer", "minimum": 1 },
+          "provenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["imageId", "sectionId", "sourceIndex"],
+            "properties": {
+              "imageId": { "type": "string", "minLength": 1 },
+              "sectionId": { "type": "string", "minLength": 1 },
+              "sourceIndex": { "type": "integer", "minimum": 1 }
+            }
+          }
         }
       }
     },

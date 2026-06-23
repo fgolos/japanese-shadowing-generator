@@ -7,7 +7,9 @@ const {
 } = require("./textbookExerciseDrillEpisodeBuilder");
 const {
   validateTransformationDrillOutputShape,
-  validateTransformationDrillItems
+  validateTransformationDrillItems,
+  validateSourceBoundDrillItems,
+  assertSourceBoundIntegrity
 } = require("./transformationDrillStructuredValidator");
 const {
   buildLinguisticReviewPrompt,
@@ -161,6 +163,80 @@ function createTextbookExerciseDrillGenerator(env, options) {
   const adapter = cfg.adapter || null;
   const mode = String((env && env.GENERATION_MODE) || "mock").trim().toLowerCase();
 
+  async function generateSourceBound({ analysis, adapter, mode: runMode, source }) {
+    // 1. Take the analyzed source items exactly as extracted. Preserve every item,
+    //    its id, its order, and its exact Japanese text. Fail closed if the
+    //    analysis is structurally incomplete.
+    const vetted = validateSourceBoundDrillItems(analysis.items);
+    if (!vetted.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: vetted.diagnostics
+      };
+    }
+
+    // 2. Linguistic review validates the source items only. It can accept or
+    //    reject, but it can never rewrite or replace source content. Reviewer
+    //    unavailability / transport errors fail closed; content rejection fails
+    //    closed (we do NOT regenerate, because there is nothing to regenerate —
+    //    the worksheet is the source of truth).
+    const reviewResult = await runLinguisticReview(adapter, vetted.items, analysis.objective, runMode);
+    if (!reviewResult.ok) {
+      if (reviewResult.errorCode) {
+        return {
+          ok: false,
+          errorCode: reviewResult.errorCode,
+          diagnostics: [
+            ...(reviewResult.diagnostics || []),
+            reviewResult.details || "review failed"
+          ]
+        };
+      }
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
+        diagnostics: [
+          reviewResult.reason || "linguistic review rejected source items",
+          ...(Array.isArray(reviewResult.reviews)
+            ? reviewResult.reviews.filter((r) => !r.valid).map((r) => `  ${r.id}: ${r.reason || "rejected"}`)
+            : []),
+          reviewResult.details ? `details: ${reviewResult.details}` : "",
+          ...(reviewResult.diagnostics || [])
+        ]
+      };
+    }
+
+    // 3. Defense-in-depth: prove the final items are byte-for-byte the analyzed
+    //    source items (no invention/rewrite/omission/duplication/reorder).
+    const integrity = assertSourceBoundIntegrity(vetted.items, analysis.items);
+    if (!integrity.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: integrity.diagnostics
+      };
+    }
+
+    return {
+      ok: true,
+      episode: buildTextbookExerciseDrillEpisode({
+        analysis,
+        items: vetted.items,
+        topic: source.topic,
+        targetDurationSec: source.targetDurationSec,
+        optionalInstruction: source.optionalInstruction,
+        preferUserTopic: Boolean(source.preferUserTopic),
+        sourceBound: true
+      }),
+      diagnostics: [
+        "SOURCE_BOUND_TEXTBOOK_DRILL",
+        `source_items=${vetted.items.length}`,
+        ...vetted.diagnostics
+      ]
+    };
+  }
+
   async function generate(input) {
     const source = input && typeof input === "object" ? input : {};
     const analysis = source.analysis && typeof source.analysis === "object" ? source.analysis : null;
@@ -173,6 +249,14 @@ function createTextbookExerciseDrillGenerator(env, options) {
         errorCode: ERROR_CODES.TEXTBOOK_EXERCISE_UNSUPPORTED,
         diagnostics: ["analysis exerciseKind must be form_transformation"]
       };
+    }
+
+    // Source-bound mode: the uploaded worksheet image determines exactly WHAT is
+    // practised. The analyzed items are used verbatim — no second creative
+    // generation call, no rewriting, no duration-based item scaling. Review may
+    // validate but can never replace source content; any failure fails closed.
+    if (source.sourceBound) {
+      return generateSourceBound({ analysis, adapter, mode, source });
     }
 
     let candidateItems = Array.isArray(analysis.items) ? analysis.items : [];

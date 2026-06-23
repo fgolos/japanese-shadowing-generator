@@ -110,10 +110,14 @@ test("production prompt contains no hardcoded Phase 6 grammar examples and uses 
     targetDurationSec: 300
   });
 
-  // The grammar-neutral JSON schema example must use placeholders, not a named
-  // Japanese construction.
-  assert.ok(prompt.includes("<natural Japanese sentence that uses the requested grammar target>"));
-  assert.ok(prompt.includes("<exact substring 1>"));
+  // The grammar-neutral JSON output shape must be described field-by-field
+  // without fake field values, so it never contradicts its own rules (e.g. no
+  // English placeholder text inside the Japanese-only japaneseSentence field).
+  assert.ok(prompt.includes("japaneseSentence: string"));
+  assert.ok(prompt.includes("targetEvidenceSpansJa: array of strings"));
+  // No fake placeholder values may be present.
+  assert.ok(!prompt.includes("<natural Japanese sentence that uses the requested grammar target>"));
+  assert.ok(!prompt.includes("<exact substring 1>"));
 
   // No named Phase 6 grammar construction may appear anywhere in the prompt.
   for (const phaseSixGrammar of ["たり", "といい", "ながら", "たことがある", "てしまう"]) {

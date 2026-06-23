@@ -267,7 +267,115 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
   };
 }
 
+/**
+ * Source-bound validation. In source-bound mode the analyzed items ARE the
+ * exercise: they are taken verbatim from the uploaded worksheet. This validator
+ * therefore preserves every item exactly (no normalization of the Japanese text,
+ * no rewriting, no dropping, no reordering) and only verifies structural
+ * integrity so the pipeline can fail closed instead of silently mutating source.
+ */
+function validateSourceBoundDrillItems(analyzedItems) {
+  const items = Array.isArray(analyzedItems) ? analyzedItems : [];
+  if (items.length === 0) {
+    return { ok: false, diagnostics: ["source-bound analysis contained no items"] };
+  }
+
+  const selected = [];
+  const seenIds = new Set();
+  const seenProvenance = new Set();
+  const diagnostics = [];
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index] && typeof items[index] === "object" ? items[index] : {};
+    const id = String(item.id || "").trim();
+    const englishMeaning = String(item.englishMeaning || "");
+    const sourcePromptJa = String(item.sourcePromptJa || "");
+    const answerJa = String(item.answerJa || "");
+
+    if (!id) {
+      return { ok: false, diagnostics: [`source item[${index}] is missing a stable id`] };
+    }
+    if (!englishMeaning.trim() || !sourcePromptJa.trim() || !answerJa.trim()) {
+      return {
+        ok: false,
+        diagnostics: [`source item ${id} is missing englishMeaning, sourcePromptJa, or answerJa`]
+      };
+    }
+    if (seenIds.has(id)) {
+      return { ok: false, diagnostics: [`source item id is duplicated: ${id}`] };
+    }
+    seenIds.add(id);
+
+    const provenance = item.provenance && typeof item.provenance === "object" ? item.provenance : null;
+    if (!provenance || !provenance.imageId || !provenance.sectionId || !Number.isInteger(provenance.sourceIndex)) {
+      return { ok: false, diagnostics: [`source item ${id} is missing complete provenance`] };
+    }
+    const provenanceKey = `${provenance.imageId}::${provenance.sectionId}::${provenance.sourceIndex}`;
+    if (seenProvenance.has(provenanceKey)) {
+      return { ok: false, diagnostics: [`source item ${id} has duplicate provenance ${provenanceKey}`] };
+    }
+    seenProvenance.add(provenanceKey);
+
+    // Preserve the source text EXACTLY. Do not normalize, trim, or rewrite.
+    selected.push({
+      id,
+      englishMeaning,
+      sourcePromptJa,
+      answerJa,
+      sectionId: provenance.sectionId,
+      sourceIndex: provenance.sourceIndex,
+      provenance: {
+        imageId: provenance.imageId,
+        sectionId: provenance.sectionId,
+        sourceIndex: provenance.sourceIndex
+      }
+    });
+  }
+
+  return { ok: true, items: selected, diagnostics };
+}
+
+/**
+ * Defense-in-depth integrity check: the items that will be rendered into the
+ * episode must be exactly the analyzed source items — same count, same ids, same
+ * order, and byte-for-byte identical Japanese source/answer text. Any deviation
+ * means the pipeline invented, rewrote, omitted, duplicated, or reordered source
+ * content and must fail closed.
+ */
+function assertSourceBoundIntegrity(finalItems, analyzedItems) {
+  const finals = Array.isArray(finalItems) ? finalItems : [];
+  const sources = Array.isArray(analyzedItems) ? analyzedItems : [];
+
+  if (finals.length !== sources.length) {
+    return {
+      ok: false,
+      diagnostics: [`source-bound item count changed: source=${sources.length}, final=${finals.length}`]
+    };
+  }
+
+  for (let index = 0; index < sources.length; index += 1) {
+    const source = sources[index] || {};
+    const final = finals[index] || {};
+    const sourceId = String(source.id || "");
+    const finalId = String(final.id || "");
+
+    if (sourceId !== finalId) {
+      return { ok: false, diagnostics: [`source-bound order/id mismatch at index ${index}: ${sourceId} != ${finalId}`] };
+    }
+    if (String(source.sourcePromptJa || "") !== String(final.sourcePromptJa || "")) {
+      return { ok: false, diagnostics: [`source-bound sourcePromptJa altered for item ${sourceId}`] };
+    }
+    if (String(source.answerJa || "") !== String(final.answerJa || "")) {
+      return { ok: false, diagnostics: [`source-bound answerJa altered for item ${sourceId}`] };
+    }
+  }
+
+  return { ok: true, diagnostics: [] };
+}
+
 module.exports = {
   validateTransformationDrillOutputShape,
-  validateTransformationDrillItems
+  validateTransformationDrillItems,
+  validateSourceBoundDrillItems,
+  assertSourceBoundIntegrity
 };

@@ -87,7 +87,41 @@ function resolvePracticeTopicLabels(analysis) {
   };
 }
 
+/**
+ * Collect the distinct transformation directions present in the analysis. A
+ * mixed worksheet (e.g. polite->plain in one section and present->past in
+ * another) yields more than one distinct direction, in which case episode-level
+ * labels must not claim a single global transformation.
+ */
+function resolveDistinctObjectives(analysis) {
+  const sections = Array.isArray(analysis && analysis.sections) && analysis.sections.length > 0
+    ? analysis.sections
+    : (analysis && analysis.objective ? [{ objective: analysis.objective }] : []);
+
+  const distinct = new Map();
+  for (const section of sections) {
+    const objective = section && section.objective && typeof section.objective === "object"
+      ? section.objective
+      : {};
+    const fromForm = String(objective.fromForm || "").trim().toLowerCase();
+    const toForm = String(objective.toForm || "").trim().toLowerCase();
+    const key = `${fromForm}->${toForm}`;
+    if (!distinct.has(key)) {
+      distinct.set(key, objective);
+    }
+  }
+  return Array.from(distinct.values());
+}
+
+function isMixedWorksheet(analysis) {
+  return resolveDistinctObjectives(analysis).length > 1;
+}
+
 function buildPracticeTopicLabel(analysis, fallbackTopic) {
+  if (isMixedWorksheet(analysis)) {
+    return "Transformation Drill: Mixed transformations (混合変換)";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
   if (labels.fromFormEn && labels.toFormEn && labels.fromFormJa && labels.toFormJa) {
     return `Transformation Drill: ${labels.fromFormEn} to ${labels.toFormEn} (${labels.fromFormJa} -> ${labels.toFormJa})`;
@@ -138,6 +172,10 @@ function calculatePauseMs(sentence, mode) {
 }
 
 function buildIntroTextEnglish(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "Today you will practise several different sentence transformations from your worksheet. Hear each source sentence, answer during the pause, then repeat and shadow the correct answer.";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
   if (labels.fromFormEn && labels.toFormEn) {
     return `Today you will transform ${labels.fromFormEn} forms into ${labels.toFormEn} forms. Hear the source sentence, answer during the pause, then repeat and shadow the correct answer.`;
@@ -147,6 +185,10 @@ function buildIntroTextEnglish(analysis) {
 }
 
 function buildIntroTextJapanese(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "いろいろな文の変換を練習します。元の文を聞いたら、ポーズ中に答えて、そのあと正しい文をリピートしてシャドーイングしましょう。";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
   if (labels.fromFormJa && labels.toFormJa) {
     return `${labels.fromFormJa}を${labels.toFormJa}に変える練習です。元の文を聞いたら、ポーズ中に答えて、そのあと正しい文をリピートしてシャドーイングしましょう。`;
@@ -156,6 +198,10 @@ function buildIntroTextJapanese(analysis) {
 }
 
 function buildOutroTextEnglish(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "Great work. You practised several sentence transformations from your worksheet. Keep going.";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
   if (labels.fromFormEn && labels.toFormEn) {
     return `Great work. You practised transforming ${labels.fromFormEn} forms into ${labels.toFormEn} forms. Keep going.`;
@@ -165,6 +211,10 @@ function buildOutroTextEnglish(analysis) {
 }
 
 function buildOutroTextJapanese(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "おつかれさまでした。いろいろな文の変換を練習しました。この調子で続けましょう。";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
   if (labels.fromFormJa && labels.toFormJa) {
     return `おつかれさまでした。${labels.fromFormJa}から${labels.toFormJa}への変換を練習しました。この調子で続けましょう。`;

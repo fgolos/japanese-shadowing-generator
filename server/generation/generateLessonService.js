@@ -171,9 +171,12 @@ function createGenerateLessonService(env, options) {
       ) {
         const normalizedOptionalInstruction = normalizeOptionalText(generationInput.optionalInstruction);
         const resolvedTextbookTopic = requestedTopic || normalizedOptionalInstruction;
+        const hasSourceImage = Boolean(generationInput.image)
+          || (Array.isArray(generationInput.images) && generationInput.images.length >= 1);
         await trackStage("analyzing_textbook_exercise");
         const analysisResult = await textbookExerciseAnalyzer.analyze({
           image: generationInput.image,
+          images: generationInput.images,
           optionalInstruction: normalizedOptionalInstruction,
           minimumConfidence: Number(env.TEXTBOOK_ANALYSIS_MIN_CONFIDENCE || 0.65),
           maxImageBytes: Number(env.TEXTBOOK_IMAGE_MAX_BYTES || 4 * 1024 * 1024)
@@ -196,7 +199,11 @@ function createGenerateLessonService(env, options) {
           topic: resolvedTextbookTopic,
           targetDurationSec: resolvedTargetDurationSec,
           optionalInstruction: normalizedOptionalInstruction,
-          preferUserTopic: Boolean(resolvedTextbookTopic)
+          preferUserTopic: Boolean(resolvedTextbookTopic),
+          // Image-derived worksheets are strictly source-bound: the analyzed
+          // items are used verbatim with no second creative generation call.
+          // Instruction-only requests keep the generative path.
+          sourceBound: hasSourceImage
         });
 
         if (!drillResult.ok) {

@@ -234,6 +234,60 @@ function buildDeterministicMockAnalysis(optionalInstruction) {
   };
 }
 
+/**
+ * Stamp deterministic source provenance onto an analysis so every analyzed item
+ * can be traced back to the exact source it came from (which image, which
+ * section, and its source order). This never alters sourcePromptJa/answerJa text;
+ * it only attaches structural provenance metadata. The base64 image is never
+ * persisted here — only a stable synthetic image id.
+ */
+function stampSourceProvenance(analysis, imageId) {
+  if (!analysis || typeof analysis !== "object") {
+    return analysis;
+  }
+
+  const items = Array.isArray(analysis.items) ? analysis.items : [];
+
+  // Resolve ordered sections. When the provider omits sections, synthesize a
+  // single implicit section from the global objective so downstream code can
+  // treat single- and multi-section worksheets uniformly.
+  let sections = Array.isArray(analysis.sections) && analysis.sections.length > 0
+    ? analysis.sections.map((section, index) => ({
+        id: String((section && section.id) || `section-${index + 1}`).trim() || `section-${index + 1}`,
+        objective: section && section.objective && typeof section.objective === "object"
+          ? section.objective
+          : analysis.objective
+      }))
+    : [{ id: "section-1", objective: analysis.objective }];
+
+  const sectionIds = new Set(sections.map((section) => section.id));
+  const defaultSectionId = sections[0].id;
+
+  const stampedItems = items.map((item, index) => {
+    const rawSectionId = String((item && item.sectionId) || "").trim();
+    const sectionId = rawSectionId && sectionIds.has(rawSectionId) ? rawSectionId : defaultSectionId;
+    const rawSourceIndex = Number(item && item.sourceIndex);
+    const sourceIndex = Number.isInteger(rawSourceIndex) && rawSourceIndex >= 1
+      ? rawSourceIndex
+      : index + 1;
+
+    return Object.assign({}, item, {
+      sectionId,
+      sourceIndex,
+      provenance: {
+        imageId,
+        sectionId,
+        sourceIndex
+      }
+    });
+  });
+
+  return Object.assign({}, analysis, {
+    sections,
+    items: stampedItems
+  });
+}
+
 function createTextbookExerciseAnalyzer(env, options) {
   const cfg = options || {};
   const adapter = cfg.adapter || null;
@@ -241,12 +295,30 @@ function createTextbookExerciseAnalyzer(env, options) {
 
   async function analyze(input) {
     const source = input && typeof input === "object" ? input : {};
-    const image = source.image && typeof source.image === "object" ? source.image : null;
+
+    // Source-bound integrity: multiple images are not supported. Fail explicitly
+    // rather than silently using only the first image.
+    if (Array.isArray(source.images) && source.images.length > 1) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED,
+        diagnostics: [`received ${source.images.length} images; exactly one is supported`]
+      };
+    }
+
+    const image = source.image && typeof source.image === "object"
+      ? source.image
+      : (Array.isArray(source.images) && source.images.length === 1 && source.images[0] && typeof source.images[0] === "object"
+        ? source.images[0]
+        : null);
     const optionalInstruction = normalizeOptionalText(source.optionalInstruction);
 
     if (!image) {
       if (optionalInstruction) {
-        const analysis = buildDeterministicMockAnalysis(optionalInstruction);
+        const analysis = stampSourceProvenance(
+          buildDeterministicMockAnalysis(optionalInstruction),
+          "instruction-1"
+        );
         return {
           ok: true,
           analysis,
@@ -375,7 +447,7 @@ function createTextbookExerciseAnalyzer(env, options) {
 
     return {
       ok: true,
-      analysis
+      analysis: stampSourceProvenance(analysis, "image-1")
     };
   }
 

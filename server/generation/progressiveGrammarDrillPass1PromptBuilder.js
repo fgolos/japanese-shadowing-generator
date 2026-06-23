@@ -135,18 +135,14 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "- No romaji.",
     "",
     "OUTPUT JSON SHAPE:",
-    JSON.stringify({
-      sentencePairs: [
-        {
-          englishMeaning: "<direct English meaning of the Japanese sentence>",
-          japaneseSentence: "<natural Japanese sentence that uses the requested grammar target>",
-          targetEvidenceSpansJa: ["<exact substring 1>", "<exact substring 2>"],
-          estimatedJapaneseSpeechDurationMs: 2600
-        }
-      ],
-      diagnostics: ["optional_diagnostic"],
-      warnings: ["optional_warning"]
-    }, null, 2),
+    "Return one JSON object with these fields (described, not exemplified — do not copy any placeholder text into the output):",
+    "- sentencePairs: array of objects, each object having:",
+    "    - englishMeaning: string — the direct English meaning of the Japanese sentence (English only)",
+    "    - japaneseSentence: string — a natural Japanese sentence that uses the requested grammar target (Japanese only)",
+    "    - targetEvidenceSpansJa: array of strings — 1-6 exact substrings of japaneseSentence, in sentence order",
+    "    - estimatedJapaneseSpeechDurationMs: optional positive integer",
+    "- diagnostics: optional array of strings",
+    "- warnings: optional array of strings",
     "",
     "HARD CONSTRAINTS:",
     `- sentencePairs: array length exactly ${requestedPairCount}`,
