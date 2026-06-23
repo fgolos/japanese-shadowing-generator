@@ -135,10 +135,10 @@ async function runLinguisticReview(adapter, items, objective, mode) {
 
 /**
  * Resolve the transformation objective that governs a specific item, looked up
- * through its sectionId. For a mixed worksheet each section carries its own
- * objective, so an item must be judged against ITS section — never against a
- * single global objective. Falls back to the global objective only when no
- * matching section objective exists.
+ * strictly through its sectionId. For a source-bound worksheet each section
+ * carries its own objective, so an item must be judged against ITS section.
+ * Returns null when no matching section objective exists — source-bound
+ * generation must then fail closed rather than fall back to a global objective.
  */
 function resolveSectionObjective(analysis, sectionId) {
   const sections = Array.isArray(analysis && analysis.sections) ? analysis.sections : [];
@@ -146,9 +146,7 @@ function resolveSectionObjective(analysis, sectionId) {
   if (match && match.objective && typeof match.objective === "object") {
     return match.objective;
   }
-  return analysis && analysis.objective && typeof analysis.objective === "object"
-    ? analysis.objective
-    : {};
+  return null;
 }
 
 
@@ -215,6 +213,15 @@ function createTextbookExerciseDrillGenerator(env, options) {
     const reviewDiagnostics = [];
     for (const [sectionId, groupItems] of reviewGroups) {
       const sectionObjective = resolveSectionObjective(analysis, sectionId);
+      // Fail closed: source-bound generation must never substitute a global
+      // objective when a section objective cannot be resolved.
+      if (!sectionObjective) {
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+          diagnostics: [`section ${sectionId} has no resolvable objective`]
+        };
+      }
       const reviewResult = await runLinguisticReview(adapter, groupItems, sectionObjective, runMode);
       if (!reviewResult.ok) {
         if (reviewResult.errorCode) {

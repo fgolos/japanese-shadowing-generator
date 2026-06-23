@@ -62,17 +62,22 @@ function buildMockAnalysis() {
         answerJa: "あの店は近くなかった。"
       }
   ];
+  const objective = {
+    description: "Convert polite to plain",
+    fromForm: "polite",
+    toForm: "plain",
+    mustPreserve: ["tense", "polarity"]
+  };
   return {
     schemaVersion: "textbook_exercise_analysis_v1",
     exerciseKind: "form_transformation",
     confidence: 0.92,
-    objective: {
-      description: "Convert polite to plain",
-      fromForm: "polite",
-      toForm: "plain",
-      mustPreserve: ["tense", "polarity"]
-    },
-    items: items.map((item, index) => Object.assign({}, item, { sourceIndex: index + 1 })),
+    objective,
+    sections: [{ id: "section-1", objective }],
+    items: items.map((item, index) => Object.assign({}, item, {
+      sectionId: "section-1",
+      sourceIndex: index + 1
+    })),
     ambiguities: [],
     diagnostics: []
   };

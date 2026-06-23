@@ -44,13 +44,16 @@ function analyzerReturning(analysisObject) {
 }
 
 // A schema-valid analysis with controllable section/sourceIndex metadata.
+// Defaults to a single section so tests can isolate the specific invalid aspect
+// under test.
 function buildAnalysis({ sections, items }) {
+  const resolvedSections = sections || [{ id: "section-1", objective: objective("polite", "plain") }];
   return {
     schemaVersion: "textbook_exercise_analysis_v1",
     exerciseKind: "form_transformation",
     confidence: 0.95,
     objective: objective("polite", "plain"),
-    ...(sections ? { sections } : {}),
+    sections: resolvedSections,
     items,
     ambiguities: [],
     diagnostics: []
@@ -63,7 +66,8 @@ function item(id, sourceIndex, extra) {
       id,
       englishMeaning: `meaning ${id}`,
       sourcePromptJa: "食べます。",
-      answerJa: "食べる。"
+      answerJa: "食べる。",
+      sectionId: "section-1"
     },
     typeof sourceIndex === "number" ? { sourceIndex } : {},
     extra || {}
@@ -198,7 +202,7 @@ test("multi-section worksheet requires every item to carry a sectionId", async (
       ],
       items: [
         item("a", 1, { sectionId: "section-1" }),
-        item("b", 2) // missing sectionId in a multi-section worksheet
+        item("b", 2, { sectionId: undefined }) // explicitly missing sectionId
       ]
     })
   );
@@ -206,6 +210,56 @@ test("multi-section worksheet requires every item to carry a sectionId", async (
 
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
+});
+
+// Requirement (final): image-derived analysis must carry its own structure.
+
+test("image analysis without a sections array fails closed", async () => {
+  const analysis = buildAnalysis({
+    items: [item("a", 1), item("b", 2)]
+  });
+  delete analysis.sections;
+  const analyzer = analyzerReturning(analysis);
+  const result = await analyzer.analyze({ image: buildImage() });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
+  assert.ok(result.diagnostics.some((d) => /sections/.test(d)));
+});
+
+test("a single-section image item without sectionId fails closed", async () => {
+  const analyzer = analyzerReturning(
+    buildAnalysis({
+      sections: [{ id: "section-1", objective: objective("polite", "plain") }],
+      items: [
+        item("a", 1, { sectionId: "section-1" }),
+        item("b", 2, { sectionId: undefined }) // single section, but sectionId still required
+      ]
+    })
+  );
+  const result = await analyzer.analyze({ image: buildImage() });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
+  assert.ok(result.diagnostics.some((d) => /sectionId/.test(d)));
+});
+
+test("a section without a valid objective fails closed", async () => {
+  const analysis = buildAnalysis({
+    sections: [{ id: "section-1" }], // no objective
+    items: [item("a", 1, { sectionId: "section-1" })]
+  });
+  const analyzer = analyzerReturning(analysis);
+  const result = await analyzer.analyze({ image: buildImage() });
+
+  assert.equal(result.ok, false);
+  // The schema rejects a section without an objective before stamping; either
+  // way the pipeline fails closed and never emits unbound source content.
+  assert.ok(
+    result.errorCode === "TEXTBOOK_ANALYSIS_INVALID_JSON"
+      || result.errorCode === "TEXTBOOK_SOURCE_BINDING_VIOLATION"
+  );
+  assert.ok(result.diagnostics.some((d) => /objective/.test(d)));
 });
 
 // Requirement 1 (conflicting images)
@@ -436,3 +490,78 @@ test("assertEpisodeSourceTextPreserved detects rendered text drift", () => {
   };
   assert.equal(assertEpisodeSourceTextPreserved(driftedEpisode, stamped).ok, false);
 });
+
+// ===========================================================================
+// Requirement 7: unresolved section objective fails closed in generation
+// ===========================================================================
+
+test("unresolved section objective fails closed in source-bound generation (no global fallback)", async () => {
+  // The stamped item references section-99, which has no objective in sections.
+  // Source-bound generation must fail closed rather than fall back to the global
+  // objective.
+  const items = [
+    {
+      id: "item-1",
+      englishMeaning: "I eat sushi.",
+      sourcePromptJa: "私は寿司を食べます。",
+      answerJa: "私は寿司を食べる。",
+      sectionId: "section-99",
+      sourceIndex: 1,
+      provenance: { imageId: "image-1", sectionId: "section-99", sourceIndex: 1 }
+    }
+  ];
+  const analysis = {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.95,
+    objective: objective("polite", "plain"),
+    sections: [{ id: "section-1", objective: objective("polite", "plain") }],
+    items,
+    ambiguities: [],
+    diagnostics: []
+  };
+
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis,
+    topic: "Worksheet",
+    targetDurationSec: 180,
+    sourceBound: true
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
+  assert.ok(result.diagnostics.some((d) => /objective/.test(d)));
+});
+
+// ===========================================================================
+// Instruction-only mode still synthesizes valid provenance
+// ===========================================================================
+
+test("instruction-only mode synthesizes a valid single section and provenance", async () => {
+  const analyzer = createTextbookExerciseAnalyzer({ GENERATION_MODE: "mock" });
+  const result = await analyzer.analyze({ optionalInstruction: "practice polite to plain" });
+
+  assert.equal(result.ok, true);
+  assert.ok(result.diagnostics.includes("TEXTBOOK_ANALYSIS_FROM_INSTRUCTION_ONLY"));
+  assert.ok(Array.isArray(result.analysis.sections) && result.analysis.sections.length === 1);
+  const sectionId = result.analysis.sections[0].id;
+  result.analysis.items.forEach((it, index) => {
+    assert.equal(it.sectionId, sectionId);
+    assert.equal(it.sourceIndex, index + 1);
+    assert.equal(it.provenance.imageId, "instruction-1");
+    assert.equal(it.provenance.sectionId, sectionId);
+    assert.equal(it.provenance.sourceIndex, index + 1);
+  });
+});
+

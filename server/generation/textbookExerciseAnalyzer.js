@@ -219,17 +219,22 @@ function buildDeterministicMockAnalysis(optionalInstruction) {
         answerJa: "このかばんは重くなかった。"
       }
   ];
+  const objective = {
+    description: objectiveDescription,
+    fromForm: "learner-provided context",
+    toForm: "natural conversational Japanese",
+    mustPreserve: ["meaning", "naturalness"]
+  };
   return {
     schemaVersion: "textbook_exercise_analysis_v1",
     exerciseKind: "form_transformation",
     confidence: 0.96,
-    objective: {
-      description: objectiveDescription,
-      fromForm: "learner-provided context",
-      toForm: "natural conversational Japanese",
-      mustPreserve: ["meaning", "naturalness"]
-    },
-    items: mockItems.map((item, index) => Object.assign({}, item, { sourceIndex: index + 1 })),
+    objective,
+    sections: [{ id: "section-1", objective }],
+    items: mockItems.map((item, index) => Object.assign({}, item, {
+      sectionId: "section-1",
+      sourceIndex: index + 1
+    })),
     ambiguities: [],
     diagnostics: note ? ["MOCK_TEXTBOOK_ANALYSIS", `LEARNER_NOTE:${note}`] : ["MOCK_TEXTBOOK_ANALYSIS"]
   };
@@ -288,14 +293,27 @@ function stampSyntheticProvenance(analysis, imageId) {
  * Fail-closed provenance for image-derived (source-bound) analysis. The uploaded
  * worksheet is the single source of truth, so provenance metadata is VALIDATED
  * rather than repaired:
- *   - section ids must be unique;
- *   - every item.sectionId must reference an existing section (no silent
+ *   - a non-empty sections array is required (never synthesized for images);
+ *   - section ids must be unique and every section must carry a valid objective;
+ *   - every item must declare a sectionId — even with a single section — and that
+ *     sectionId must reference an existing section (no defaulting, no silent
  *     substitution with the first section);
  *   - sourceIndex values must be exactly 1..N in array order (no silent repair);
  *     missing, duplicate, reordered, or out-of-range indexes are rejected.
  * Provenance is stamped only after every check passes. Source text is never
  * altered, and the base64 image is never persisted.
  */
+function isValidSectionObjective(objective) {
+  if (!objective || typeof objective !== "object") {
+    return false;
+  }
+  const description = String(objective.description || "").trim();
+  const fromForm = String(objective.fromForm || "").trim();
+  const toForm = String(objective.toForm || "").trim();
+  const mustPreserve = Array.isArray(objective.mustPreserve) ? objective.mustPreserve : [];
+  return Boolean(description) && Boolean(fromForm) && Boolean(toForm) && mustPreserve.length > 0;
+}
+
 function validateAndStampImageProvenance(analysis, imageId) {
   if (!analysis || typeof analysis !== "object") {
     return { ok: false, diagnostics: ["analysis missing"] };
@@ -306,38 +324,35 @@ function validateAndStampImageProvenance(analysis, imageId) {
     return { ok: false, diagnostics: ["image-derived analysis contained no items"] };
   }
 
+  // Image-derived analysis must provide its own non-empty sections. Sections are
+  // never synthesized here — the worksheet's structure is authoritative.
   const explicitSections = Array.isArray(analysis.sections) ? analysis.sections : [];
-  let sections;
-  let multipleSections;
+  if (explicitSections.length === 0) {
+    return { ok: false, diagnostics: ["image-derived analysis is missing a non-empty sections array"] };
+  }
 
-  if (explicitSections.length > 0) {
-    const seenSectionIds = new Set();
-    sections = [];
-    for (let index = 0; index < explicitSections.length; index += 1) {
-      const section = explicitSections[index] || {};
-      const id = String(section.id || "").trim();
-      if (!id) {
-        return { ok: false, diagnostics: [`sections[${index}] is missing a stable id`] };
-      }
-      if (seenSectionIds.has(id)) {
-        return { ok: false, diagnostics: [`duplicate section id: ${id}`] };
-      }
-      seenSectionIds.add(id);
-      sections.push({
-        id,
-        objective: section.objective && typeof section.objective === "object"
-          ? section.objective
-          : analysis.objective
-      });
+  const seenSectionIds = new Set();
+  const sections = [];
+  for (let index = 0; index < explicitSections.length; index += 1) {
+    const section = explicitSections[index] || {};
+    const id = String(section.id || "").trim();
+    if (!id) {
+      return { ok: false, diagnostics: [`sections[${index}] is missing a stable id`] };
     }
-    multipleSections = sections.length > 1;
-  } else {
-    sections = [{ id: "section-1", objective: analysis.objective }];
-    multipleSections = false;
+    if (seenSectionIds.has(id)) {
+      return { ok: false, diagnostics: [`duplicate section id: ${id}`] };
+    }
+    seenSectionIds.add(id);
+    if (!isValidSectionObjective(section.objective)) {
+      return { ok: false, diagnostics: [`section ${id} is missing a valid objective`] };
+    }
+    sections.push({
+      id,
+      objective: section.objective
+    });
   }
 
   const sectionIds = new Set(sections.map((section) => section.id));
-  const singleSectionId = sections[0].id;
 
   const stampedItems = [];
   for (let index = 0; index < items.length; index += 1) {
@@ -354,22 +369,15 @@ function validateAndStampImageProvenance(analysis, imageId) {
       };
     }
 
+    // Every item must declare a sectionId — even when there is only one section.
     const rawSectionId = String(item.sectionId || "").trim();
-    let sectionId;
-    if (multipleSections) {
-      if (!rawSectionId) {
-        return { ok: false, diagnostics: [`item[${index}] is missing sectionId in a multi-section worksheet`] };
-      }
-      if (!sectionIds.has(rawSectionId)) {
-        return { ok: false, diagnostics: [`item[${index}] sectionId ${rawSectionId} does not reference an existing section`] };
-      }
-      sectionId = rawSectionId;
-    } else {
-      if (rawSectionId && !sectionIds.has(rawSectionId)) {
-        return { ok: false, diagnostics: [`item[${index}] sectionId ${rawSectionId} does not reference an existing section`] };
-      }
-      sectionId = rawSectionId || singleSectionId;
+    if (!rawSectionId) {
+      return { ok: false, diagnostics: [`item[${index}] is missing a sectionId`] };
     }
+    if (!sectionIds.has(rawSectionId)) {
+      return { ok: false, diagnostics: [`item[${index}] sectionId ${rawSectionId} does not reference an existing section`] };
+    }
+    const sectionId = rawSectionId;
 
     stampedItems.push(Object.assign({}, item, {
       sectionId,
