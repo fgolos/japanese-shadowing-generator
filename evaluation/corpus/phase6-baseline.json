@@ -1,0 +1,475 @@
+{
+  "schemaVersion": "phase6_evaluation_corpus_v1",
+  "name": "Phase 6 baseline",
+  "learnerProfile": {
+    "levelDescription": "Lower intermediate, approximately Genki II Lesson 16",
+    "knownLanguages": ["Russian", "English"],
+    "goal": "Natural Japanese shadowing and speaking practice"
+  },
+  "defaults": {
+    "targetDurationSec": 300,
+    "repetitions": 1
+  },
+  "cases": [
+    {
+      "id": "auto-grammar-toii",
+      "title": "Auto: ～といい grammar target (Japanese text)",
+      "enabled": true,
+      "tags": ["auto", "grammar", "japanese-text"],
+      "input": {
+        "text": "「～といい」という文法を練習したいです。希望や願望を表す自然な使い方を学びたいです。"
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill", "dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-last-weekend",
+      "title": "Auto: talking naturally about last weekend (English text)",
+      "enabled": true,
+      "tags": ["auto", "conversation", "english-text"],
+      "input": {
+        "text": "I want to be able to talk naturally about what I did last weekend in casual Japanese."
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice", "progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-restaurant-ordering",
+      "title": "Auto: restaurant ordering (English text, 180s)",
+      "enabled": true,
+      "tags": ["auto", "conversation", "english-text", "short", "audio-subset"],
+      "input": {
+        "text": "Help me practise ordering food politely at a Japanese restaurant."
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 180,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice", "vocabulary_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-russian-weekend",
+      "title": "Auto: Russian request about weekend plans (Russian text)",
+      "enabled": true,
+      "tags": ["auto", "conversation", "russian-text"],
+      "input": {
+        "text": "Хочу научиться естественно рассказывать о планах на выходные по-японски."
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice", "progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-japanese-vocab-list",
+      "title": "Auto: Japanese vocabulary list (multiline vocabulary, 420s)",
+      "enabled": true,
+      "tags": ["auto", "vocabulary", "japanese-text", "multiline", "long"],
+      "input": {
+        "text": "次の単語を練習したいです。\n旅行\n空港\n切符\n予約\n荷物\n案内\n出発\n到着"
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 420,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill", "progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-discussing-film",
+      "title": "Auto: discussing a film (English text)",
+      "enabled": true,
+      "tags": ["auto", "conversation", "english-text"],
+      "input": {
+        "text": "I want to discuss a film I watched recently and share my opinion in Japanese."
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice", "progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-image-grammar-explanation",
+      "title": "Auto: image-only grammar explanation (private asset)",
+      "enabled": false,
+      "tags": ["auto", "grammar", "image-only"],
+      "input": {
+        "imagePaths": ["../private-assets/grammar-explanation.png"]
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill", "dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "auto-image-exercise",
+      "title": "Auto: image-only exercise (private asset)",
+      "enabled": false,
+      "tags": ["auto", "exercise", "image-only"],
+      "input": {
+        "imagePaths": ["../private-assets/vocabulary-page.png"]
+      },
+      "practiceFormat": "auto",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill", "transformation_drill", "progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "dialogue-restaurant",
+      "title": "Dialogue: restaurant",
+      "enabled": true,
+      "tags": ["dialogue", "conversation", "english-text"],
+      "input": {
+        "text": "Create a restaurant dialogue where a customer orders a meal and asks about recommendations."
+      },
+      "practiceFormat": "dialogue_practice",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "dialogue-hotel-checkin",
+      "title": "Dialogue: hotel check-in",
+      "enabled": true,
+      "tags": ["dialogue", "conversation", "english-text"],
+      "input": {
+        "text": "Create a hotel check-in dialogue where a guest gives their reservation name and asks about breakfast."
+      },
+      "practiceFormat": "dialogue_practice",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "dialogue-asking-directions",
+      "title": "Dialogue: asking directions (180s)",
+      "enabled": true,
+      "tags": ["dialogue", "conversation", "english-text", "short", "audio-subset"],
+      "input": {
+        "text": "Create a dialogue where someone asks a passer-by for directions to the train station."
+      },
+      "practiceFormat": "dialogue_practice",
+      "targetDurationSec": 180,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "dialogue-discussing-film-friend",
+      "title": "Dialogue: discussing a film with a friend (420s)",
+      "enabled": true,
+      "tags": ["dialogue", "conversation", "english-text", "long"],
+      "input": {
+        "text": "Create a casual dialogue between two friends discussing a film they both watched and whether they liked it."
+      },
+      "practiceFormat": "dialogue_practice",
+      "targetDurationSec": 420,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["dialogue_practice"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "progressive-ta-koto-ga-aru",
+      "title": "Progressive: ～たことがある",
+      "enabled": true,
+      "tags": ["progressive", "grammar", "english-text"],
+      "input": {
+        "text": "Build progressive sentences that practise the ～たことがある structure for talking about past experiences."
+      },
+      "practiceFormat": "progressive_sentence_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "progressive-tari-tari",
+      "title": "Progressive: ～たり～たりする",
+      "enabled": true,
+      "tags": ["progressive", "grammar", "english-text"],
+      "input": {
+        "text": "Build progressive sentences that practise the ～たり～たりする structure for listing example activities."
+      },
+      "practiceFormat": "progressive_sentence_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "progressive-nagara",
+      "title": "Progressive: ～ながら (180s)",
+      "enabled": true,
+      "tags": ["progressive", "grammar", "english-text", "short", "audio-subset"],
+      "input": {
+        "text": "Build progressive sentences that practise the ～ながら structure for doing two actions at once."
+      },
+      "practiceFormat": "progressive_sentence_drill",
+      "targetDurationSec": 180,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "progressive-te-shimau",
+      "title": "Progressive: ～てしまう (420s)",
+      "enabled": true,
+      "tags": ["progressive", "grammar", "english-text", "long"],
+      "input": {
+        "text": "Build progressive sentences that practise the ～てしまう structure for completion and regret."
+      },
+      "practiceFormat": "progressive_sentence_drill",
+      "targetDurationSec": 420,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["progressive_sentence_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "vocabulary-cooking-kitchen",
+      "title": "Vocabulary: cooking and kitchen (multiline vocabulary)",
+      "enabled": true,
+      "tags": ["vocabulary", "japanese-text", "multiline"],
+      "input": {
+        "text": "次の料理と台所の単語を練習したいです。\n包丁\n鍋\nフライパン\nまな板\n冷蔵庫\n炒める\n煮る\n焼く"
+      },
+      "practiceFormat": "vocabulary_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "vocabulary-travel",
+      "title": "Vocabulary: travel",
+      "enabled": true,
+      "tags": ["vocabulary", "english-text"],
+      "input": {
+        "text": "Practise essential travel vocabulary such as airport, ticket, reservation, luggage, and platform."
+      },
+      "practiceFormat": "vocabulary_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "vocabulary-cinema",
+      "title": "Vocabulary: cinema (180s)",
+      "enabled": true,
+      "tags": ["vocabulary", "english-text", "short", "audio-subset"],
+      "input": {
+        "text": "Practise cinema vocabulary such as ticket, screen, seat, trailer, and director."
+      },
+      "practiceFormat": "vocabulary_drill",
+      "targetDurationSec": 180,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "vocabulary-weather",
+      "title": "Vocabulary: weather (420s)",
+      "enabled": true,
+      "tags": ["vocabulary", "english-text", "long"],
+      "input": {
+        "text": "Practise weather vocabulary such as sunny, cloudy, rain, snow, typhoon, and forecast."
+      },
+      "practiceFormat": "vocabulary_drill",
+      "targetDurationSec": 420,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["vocabulary_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "transformation-polite-to-plain",
+      "title": "Transformation: polite to plain",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "english-text"],
+      "input": {
+        "text": "Create a transformation drill where polite (ます/です) sentences are converted to the plain form."
+      },
+      "practiceFormat": "transformation_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["transformation_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "transformation-present-to-past",
+      "title": "Transformation: present to past",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "english-text"],
+      "input": {
+        "text": "Create a transformation drill where present-tense sentences are converted to the past tense."
+      },
+      "practiceFormat": "transformation_drill",
+      "targetDurationSec": 300,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["transformation_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "transformation-affirmative-to-negative",
+      "title": "Transformation: affirmative to negative (180s)",
+      "enabled": true,
+      "tags": ["transformation", "grammar", "english-text", "short", "audio-subset"],
+      "input": {
+        "text": "Create a transformation drill where affirmative sentences are converted to the negative form."
+      },
+      "practiceFormat": "transformation_drill",
+      "targetDurationSec": 180,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["transformation_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated", "topic_inspired"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    },
+    {
+      "id": "transformation-mixed-image",
+      "title": "Transformation: mixed exercise (text plus image, private assets, 420s)",
+      "enabled": false,
+      "tags": ["transformation", "grammar", "text-plus-image", "long"],
+      "input": {
+        "text": "Use the attached worksheet pages to build a mixed transformation drill.",
+        "imagePaths": [
+          "../private-assets/form-transformation.png",
+          "../private-assets/mixed-exercise.png"
+        ]
+      },
+      "practiceFormat": "transformation_drill",
+      "targetDurationSec": 420,
+      "repetitions": 1,
+      "expectations": {
+        "allowedSelectedPracticeFormats": ["transformation_drill"],
+        "requiredStrings": [],
+        "forbiddenStrings": [],
+        "allowedGroundingModes": ["source_bound", "source_plus_generated"],
+        "durationRatio": { "warningMin": 0.6, "warningMax": 1.4 }
+      }
+    }
+  ]
+}

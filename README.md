@@ -1,8 +1,16 @@
 # Japanese Shadowing Generator
 
-## Current status (Milestone 3 Phase 7)
+## Current status (Phase 6: quality evaluation)
 
-The project now supports:
+The generation pipeline is feature-complete; the current phase focuses on
+measuring real-world episode quality. See
+[evaluation/README.md](evaluation/README.md) for the isolated, opt-in evaluation
+harness that runs a curated corpus through the production
+`POST /api/generate-episode` pipeline and produces deterministic, AI-judge, and
+human-review reports. The evaluator changes no production behavior and never
+makes paid calls unless explicitly authorized.
+
+The project supports:
 
 - Local synchronized audio player.
 - Generated structured Japanese lessons.
@@ -13,6 +21,7 @@ The project now supports:
 - Synchronized generated transcript playback.
 - MP3/TXT download links in the frontend.
 - Frontend playback integration for generated lessons.
+- Automated episode quality evaluation (see `evaluation/`).
 
 Milestone 1 static regression mode is still available.
 

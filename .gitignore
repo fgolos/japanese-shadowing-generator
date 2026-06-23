@@ -11,3 +11,8 @@ manual-tests/results/
 runtime/
 test-output*.txt
 test_output.txt
+
+# Evaluation system: generated runs and private textbook screenshots are never committed.
+evaluation/runs/
+evaluation/private-assets/*
+!evaluation/private-assets/.gitkeep

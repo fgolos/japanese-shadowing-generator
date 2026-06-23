@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "phase6_evaluation_corpus_v1",
+  "title": "Phase 6 Evaluation Corpus",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "name", "learnerProfile", "cases"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "phase6_evaluation_corpus_v1"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "learnerProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["levelDescription", "knownLanguages", "goal"],
+      "properties": {
+        "levelDescription": { "type": "string", "minLength": 1 },
+        "knownLanguages": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "goal": { "type": "string", "minLength": 1 }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targetDurationSec": { "type": "integer", "enum": [180, 300, 420] },
+        "repetitions": { "type": "integer", "minimum": 1, "maximum": 5 }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/case" }
+    }
+  },
+  "definitions": {
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "input", "practiceFormat"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "title": { "type": "string", "minLength": 1 },
+        "enabled": { "type": "boolean" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "text": { "type": "string" },
+            "imagePaths": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "practiceFormat": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "dialogue_practice",
+            "progressive_sentence_drill",
+            "vocabulary_drill",
+            "transformation_drill"
+          ]
+        },
+        "targetDurationSec": { "type": "integer", "enum": [180, 300, 420] },
+        "repetitions": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "expectations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowedSelectedPracticeFormats": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dialogue_practice",
+                  "progressive_sentence_drill",
+                  "vocabulary_drill",
+                  "transformation_drill"
+                ]
+              }
+            },
+            "requiredStrings": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "forbiddenStrings": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "allowedGroundingModes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["source_bound", "source_plus_generated", "topic_inspired"]
+              }
+            },
+            "durationRatio": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "warningMin": { "type": "number", "exclusiveMinimum": 0 },
+                "warningMax": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,540 @@
+"use strict";
+
+const DETERMINISTIC_SCHEMA_VERSION = "episode_deterministic_evaluation_v1";
+
+const CANONICAL_PRACTICE_FORMATS = new Set([
+  "dialogue_practice",
+  "progressive_sentence_drill",
+  "vocabulary_drill",
+  "transformation_drill"
+]);
+
+const FORMAT_TO_CANONICAL_EPISODE_TYPE = Object.freeze({
+  transformation_drill: "transformation_drill",
+  progressive_sentence_drill: "progressive_grammar_drill",
+  dialogue_practice: "dialogue_practice",
+  vocabulary_drill: "vocabulary_drill"
+});
+
+const CANONICAL_GROUNDING_MODES = new Set([
+  "source_bound",
+  "source_plus_generated",
+  "topic_inspired"
+]);
+
+// Keys/patterns that must NEVER appear in the public response payload.
+const FORBIDDEN_RESPONSE_KEYS = ["episodePlan", "plannedGenerationInput", "normalizedRequest"];
+
+const STATUS = Object.freeze({ PASS: "pass", WARNING: "warning", FAIL: "fail", SKIP: "skip" });
+
+const SMALL_SCRIPT_CHAR_THRESHOLD = 200;
+const LOW_JAPANESE_CHAR_THRESHOLD = 120;
+const LOW_CONFIDENCE_WARNING_THRESHOLD = 0.65;
+const LOW_UNIQUE_LINE_RATIO_THRESHOLD = 0.25;
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// Count Japanese (hiragana, katakana, CJK unified ideographs, prolonged sound mark).
+function countJapaneseChars(text) {
+  if (typeof text !== "string" || !text) {
+    return 0;
+  }
+  const matches = text.match(/[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf\u30fc]/g);
+  return matches ? matches.length : 0;
+}
+
+function extractJapaneseLines(scriptText) {
+  if (typeof scriptText !== "string" || !scriptText) {
+    return [];
+  }
+  return scriptText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && countJapaneseChars(line) > 0);
+}
+
+// Walk an object tree and detect forbidden keys and image data URLs anywhere.
+function findResponseLeaks(value) {
+  const leaks = [];
+  const seen = new Set();
+
+  const walk = (node, pathLabel) => {
+    if (node === null || typeof node !== "object") {
+      if (typeof node === "string" && /data:image\//i.test(node)) {
+        leaks.push(`image data URL at ${pathLabel}`);
+      }
+      return;
+    }
+    if (seen.has(node)) {
+      return;
+    }
+    seen.add(node);
+
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${pathLabel}[${index}]`));
+      return;
+    }
+
+    for (const key of Object.keys(node)) {
+      if (FORBIDDEN_RESPONSE_KEYS.includes(key)) {
+        leaks.push(`forbidden key "${key}" at ${pathLabel}.${key}`);
+      }
+      // input.images / any "images" object that carries image payloads
+      if (key === "images" && Array.isArray(node[key]) && pathLabel.endsWith("input")) {
+        leaks.push(`input.images present at ${pathLabel}.images`);
+      }
+      if (/prompt/i.test(key) && typeof node[key] === "string" && node[key].length > 40) {
+        leaks.push(`possible provider prompt at ${pathLabel}.${key}`);
+      }
+      walk(node[key], `${pathLabel}.${key}`);
+    }
+  };
+
+  walk(value, "response");
+  return leaks;
+}
+
+function buildCheck(id, status, message, expected, actual) {
+  return { id, status, message, expected, actual };
+}
+
+// Safely run a check builder; any throw becomes a single failing check so the
+// evaluator never throws on malformed input.
+function safeCheck(id, fn) {
+  try {
+    return fn();
+  } catch (error) {
+    return buildCheck(id, STATUS.FAIL, `Check threw: ${error.message}`, null, null);
+  }
+}
+
+function evaluateEpisode(input) {
+  const cfg = input && typeof input === "object" ? input : {};
+  const response = (cfg.response && typeof cfg.response === "object") ? cfg.response : {};
+  const savedLibraryResponse = (cfg.savedLibraryResponse && typeof cfg.savedLibraryResponse === "object")
+    ? cfg.savedLibraryResponse
+    : null;
+  const expectations = (cfg.expectations && typeof cfg.expectations === "object") ? cfg.expectations : {};
+  const targetDurationSec = isFiniteNumber(cfg.targetDurationSec) ? cfg.targetDurationSec : null;
+  const audioByteLength = isFiniteNumber(cfg.audioByteLength) ? cfg.audioByteLength : 0;
+  const scriptText = typeof cfg.scriptText === "string" ? cfg.scriptText : "";
+  const elapsedGenerationMs = isFiniteNumber(cfg.elapsedGenerationMs) ? cfg.elapsedGenerationMs : null;
+
+  const checks = [];
+  const validationMeta = (response.validationMeta && typeof response.validationMeta === "object")
+    ? response.validationMeta
+    : {};
+  const generationResult = (response.generationResult && typeof response.generationResult === "object")
+    ? response.generationResult
+    : null;
+  const episode = (generationResult && generationResult.episode && typeof generationResult.episode === "object")
+    ? generationResult.episode
+    : null;
+  const sync = (response.sync && typeof response.sync === "object") ? response.sync : null;
+  const syncInstances = sync && Array.isArray(sync.instances) ? sync.instances : [];
+
+  const requestedFormat = validationMeta.requestedPracticeFormat || null;
+  const selectedFormat = validationMeta.selectedPracticeFormat || null;
+  const canonicalEpisodeType = episode ? episode.episode_type : null;
+  const groundingMode = validationMeta.groundingMode || null;
+  const plannerConfidence = validationMeta.plannerConfidence;
+
+  // ---- Hard checks ----
+  checks.push(safeCheck("server_status_ok", () => buildCheck(
+    "server_status_ok",
+    response.status === "ok" ? STATUS.PASS : STATUS.FAIL,
+    "Server status must be ok.",
+    "ok",
+    response.status
+  )));
+
+  checks.push(safeCheck("request_id_present", () => buildCheck(
+    "request_id_present",
+    response.requestId ? STATUS.PASS : STATUS.FAIL,
+    "requestId must be present.",
+    "non-empty",
+    response.requestId || null
+  )));
+
+  checks.push(safeCheck("lesson_id_present", () => buildCheck(
+    "lesson_id_present",
+    response.lessonId ? STATUS.PASS : STATUS.FAIL,
+    "lessonId must be present.",
+    "non-empty",
+    response.lessonId || null
+  )));
+
+  checks.push(safeCheck("generation_result_and_episode_present", () => buildCheck(
+    "generation_result_and_episode_present",
+    generationResult && episode ? STATUS.PASS : STATUS.FAIL,
+    "generationResult and episode must be present.",
+    "present",
+    { generationResult: Boolean(generationResult), episode: Boolean(episode) }
+  )));
+
+  checks.push(safeCheck("selected_format_canonical", () => buildCheck(
+    "selected_format_canonical",
+    CANONICAL_PRACTICE_FORMATS.has(selectedFormat) ? STATUS.PASS : STATUS.FAIL,
+    "Selected practice format must be canonical.",
+    Array.from(CANONICAL_PRACTICE_FORMATS),
+    selectedFormat
+  )));
+
+  checks.push(safeCheck("requested_equals_selected_when_explicit", () => {
+    if (!requestedFormat || requestedFormat === "auto") {
+      return buildCheck("requested_equals_selected_when_explicit", STATUS.SKIP, "Auto request: no equality required.", "auto", requestedFormat);
+    }
+    return buildCheck(
+      "requested_equals_selected_when_explicit",
+      requestedFormat === selectedFormat ? STATUS.PASS : STATUS.FAIL,
+      "Explicit requested format must equal selected format.",
+      requestedFormat,
+      selectedFormat
+    );
+  }));
+
+  checks.push(safeCheck("canonical_episode_type_matches", () => {
+    const expected = selectedFormat ? FORMAT_TO_CANONICAL_EPISODE_TYPE[selectedFormat] : null;
+    return buildCheck(
+      "canonical_episode_type_matches",
+      expected && canonicalEpisodeType === expected ? STATUS.PASS : STATUS.FAIL,
+      "Canonical episode type must match the selected format.",
+      expected,
+      canonicalEpisodeType
+    );
+  }));
+
+  checks.push(safeCheck("grounding_mode_canonical", () => buildCheck(
+    "grounding_mode_canonical",
+    CANONICAL_GROUNDING_MODES.has(groundingMode) ? STATUS.PASS : STATUS.FAIL,
+    "Grounding mode must be canonical.",
+    Array.from(CANONICAL_GROUNDING_MODES),
+    groundingMode
+  )));
+
+  checks.push(safeCheck("planner_confidence_in_range", () => buildCheck(
+    "planner_confidence_in_range",
+    isFiniteNumber(plannerConfidence) && plannerConfidence >= 0 && plannerConfidence <= 1 ? STATUS.PASS : STATUS.FAIL,
+    "Planner confidence must be finite and between 0 and 1.",
+    "0..1",
+    plannerConfidence
+  )));
+
+  checks.push(safeCheck("episode_has_sections", () => {
+    const sections = episode && Array.isArray(episode.sections) ? episode.sections : [];
+    return buildCheck(
+      "episode_has_sections",
+      sections.length > 0 ? STATUS.PASS : STATUS.FAIL,
+      "Episode must have non-empty sections.",
+      "> 0",
+      sections.length
+    );
+  }));
+
+  checks.push(safeCheck("script_non_empty", () => buildCheck(
+    "script_non_empty",
+    scriptText.trim().length > 0 ? STATUS.PASS : STATUS.FAIL,
+    "Script must be non-empty.",
+    "> 0",
+    scriptText.length
+  )));
+
+  checks.push(safeCheck("audio_artifact_non_zero", () => buildCheck(
+    "audio_artifact_non_zero",
+    audioByteLength > 0 ? STATUS.PASS : STATUS.FAIL,
+    "Audio artifact must exist with non-zero bytes.",
+    "> 0",
+    audioByteLength
+  )));
+
+  checks.push(safeCheck("script_artifact_non_zero", () => buildCheck(
+    "script_artifact_non_zero",
+    Buffer.byteLength(scriptText, "utf8") > 0 ? STATUS.PASS : STATUS.FAIL,
+    "Script artifact must exist with non-zero bytes.",
+    "> 0",
+    Buffer.byteLength(scriptText, "utf8")
+  )));
+
+  checks.push(safeCheck("sync_has_instances", () => buildCheck(
+    "sync_has_instances",
+    sync && syncInstances.length > 0 ? STATUS.PASS : STATUS.FAIL,
+    "Sync must exist and have instances.",
+    "> 0",
+    syncInstances.length
+  )));
+
+  checks.push(safeCheck("sync_values_finite_non_negative", () => {
+    let ok = syncInstances.length > 0;
+    for (const inst of syncInstances) {
+      if (![inst.startMs, inst.speechEndMs, inst.endMs].every((v) => isFiniteNumber(v) && v >= 0)) {
+        ok = false;
+        break;
+      }
+    }
+    return buildCheck(
+      "sync_values_finite_non_negative",
+      ok ? STATUS.PASS : STATUS.FAIL,
+      "Sync start/end values must be finite and non-negative.",
+      "finite >= 0",
+      ok
+    );
+  }));
+
+  checks.push(safeCheck("sync_instances_monotonic", () => {
+    let ok = true;
+    let prevStart = -Infinity;
+    for (const inst of syncInstances) {
+      if (!isFiniteNumber(inst.startMs) || inst.startMs < prevStart) {
+        ok = false;
+        break;
+      }
+      prevStart = inst.startMs;
+    }
+    return buildCheck(
+      "sync_instances_monotonic",
+      syncInstances.length > 0 && ok ? STATUS.PASS : STATUS.FAIL,
+      "Sync instance start times must be monotonic.",
+      "monotonic",
+      ok
+    );
+  }));
+
+  checks.push(safeCheck("sync_ordering_within_instances", () => {
+    let ok = syncInstances.length > 0;
+    for (const inst of syncInstances) {
+      if (!(isFiniteNumber(inst.startMs) && isFiniteNumber(inst.speechEndMs) && isFiniteNumber(inst.endMs)
+        && inst.endMs >= inst.speechEndMs && inst.speechEndMs >= inst.startMs)) {
+        ok = false;
+        break;
+      }
+    }
+    return buildCheck(
+      "sync_ordering_within_instances",
+      ok ? STATUS.PASS : STATUS.FAIL,
+      "Each instance must satisfy endMs >= speechEndMs >= startMs.",
+      "endMs >= speechEndMs >= startMs",
+      ok
+    );
+  }));
+
+  checks.push(safeCheck("library_save_succeeds", () => buildCheck(
+    "library_save_succeeds",
+    savedLibraryResponse && savedLibraryResponse.status === "ok" ? STATUS.PASS : STATUS.FAIL,
+    "Saved library response must succeed.",
+    "ok",
+    savedLibraryResponse ? savedLibraryResponse.status : null
+  )));
+
+  checks.push(safeCheck("library_playable", () => {
+    const base64 = savedLibraryResponse && savedLibraryResponse.audio && savedLibraryResponse.audio.base64;
+    return buildCheck(
+      "library_playable",
+      typeof base64 === "string" && base64.length > 0 ? STATUS.PASS : STATUS.FAIL,
+      "Saved library response must be playable.",
+      "audio.base64 present",
+      typeof base64 === "string" ? base64.length : null
+    );
+  }));
+
+  const serializedEducationalContent = `${scriptText}\n${episode ? JSON.stringify(episode) : ""}`;
+
+  checks.push(safeCheck("required_strings_present", () => {
+    const required = Array.isArray(expectations.requiredStrings) ? expectations.requiredStrings : [];
+    if (required.length === 0) {
+      return buildCheck("required_strings_present", STATUS.SKIP, "No required strings configured.", [], []);
+    }
+    const missing = required.filter((needle) => !serializedEducationalContent.includes(needle));
+    return buildCheck(
+      "required_strings_present",
+      missing.length === 0 ? STATUS.PASS : STATUS.FAIL,
+      "All required strings must appear in the educational content.",
+      required,
+      { missing }
+    );
+  }));
+
+  checks.push(safeCheck("forbidden_strings_absent", () => {
+    const forbidden = Array.isArray(expectations.forbiddenStrings) ? expectations.forbiddenStrings : [];
+    if (forbidden.length === 0) {
+      return buildCheck("forbidden_strings_absent", STATUS.SKIP, "No forbidden strings configured.", [], []);
+    }
+    const present = forbidden.filter((needle) => needle && serializedEducationalContent.includes(needle));
+    return buildCheck(
+      "forbidden_strings_absent",
+      present.length === 0 ? STATUS.PASS : STATUS.FAIL,
+      "No forbidden strings may appear in the educational content.",
+      forbidden,
+      { present }
+    );
+  }));
+
+  checks.push(safeCheck("response_privacy", () => {
+    const leaks = findResponseLeaks(response);
+    return buildCheck(
+      "response_privacy",
+      leaks.length === 0 ? STATUS.PASS : STATUS.FAIL,
+      "Response must not expose plans, normalized requests, prompts, or image data URLs.",
+      "no leaks",
+      leaks
+    );
+  }));
+
+  // ---- Metrics ----
+  const japaneseLines = extractJapaneseLines(scriptText);
+  const uniqueJapaneseLines = new Set(japaneseLines);
+  const uniqueLineRatio = japaneseLines.length > 0
+    ? uniqueJapaneseLines.size / japaneseLines.length
+    : null;
+  const actualDurationSec = sync && isFiniteNumber(sync.durationMs) ? sync.durationMs / 1000 : null;
+  const durationRatio = (actualDurationSec !== null && targetDurationSec)
+    ? actualDurationSec / targetDurationSec
+    : null;
+  const scriptCharacters = scriptText.length;
+  const japaneseCharCount = countJapaneseChars(scriptText);
+  const sectionCount = episode && Array.isArray(episode.sections) ? episode.sections.length : null;
+  const playbackInstanceCount = syncInstances.length;
+  const uniqueStepIds = new Set(syncInstances.map((inst) => inst && inst.sourceStepId).filter(Boolean));
+  const playbackStepCount = uniqueStepIds.size > 0 ? uniqueStepIds.size : null;
+
+  const metrics = {
+    elapsedGenerationSec: elapsedGenerationMs !== null ? elapsedGenerationMs / 1000 : null,
+    actualDurationSec,
+    targetDurationSec,
+    durationRatio,
+    audioBytes: audioByteLength,
+    scriptBytes: Buffer.byteLength(scriptText, "utf8"),
+    scriptCharacters,
+    japaneseCharacterCount: japaneseCharCount,
+    sectionCount,
+    playbackStepCount,
+    playbackInstanceCount,
+    uniqueSynthesisRequestCount: playbackStepCount,
+    japaneseSpokenLineCount: japaneseLines.length,
+    uniqueJapaneseSpokenLineCount: uniqueJapaneseLines.size,
+    uniqueLineRatio,
+    plannerConfidence: isFiniteNumber(plannerConfidence) ? plannerConfidence : null,
+    requestedFormat,
+    selectedFormat,
+    canonicalEpisodeType,
+    groundingMode
+  };
+
+  // ---- Warning checks ----
+  checks.push(safeCheck("duration_ratio_in_range", () => {
+    const ratioCfg = (expectations.durationRatio && typeof expectations.durationRatio === "object")
+      ? expectations.durationRatio
+      : { warningMin: 0.6, warningMax: 1.4 };
+    if (durationRatio === null) {
+      return buildCheck("duration_ratio_in_range", STATUS.SKIP, "Duration ratio unavailable.", ratioCfg, null);
+    }
+    const inRange = durationRatio >= ratioCfg.warningMin && durationRatio <= ratioCfg.warningMax;
+    return buildCheck(
+      "duration_ratio_in_range",
+      inRange ? STATUS.PASS : STATUS.WARNING,
+      "Target-duration ratio should be within the corpus warning range.",
+      ratioCfg,
+      durationRatio
+    );
+  }));
+
+  checks.push(safeCheck("planner_confidence_warning", () => {
+    if (!isFiniteNumber(plannerConfidence)) {
+      return buildCheck("planner_confidence_warning", STATUS.SKIP, "Planner confidence unavailable.", `>= ${LOW_CONFIDENCE_WARNING_THRESHOLD}`, null);
+    }
+    return buildCheck(
+      "planner_confidence_warning",
+      plannerConfidence >= LOW_CONFIDENCE_WARNING_THRESHOLD ? STATUS.PASS : STATUS.WARNING,
+      "Planner confidence below 0.65 is a quality warning.",
+      `>= ${LOW_CONFIDENCE_WARNING_THRESHOLD}`,
+      plannerConfidence
+    );
+  }));
+
+  checks.push(safeCheck("script_size_warning", () => buildCheck(
+    "script_size_warning",
+    scriptCharacters >= SMALL_SCRIPT_CHAR_THRESHOLD ? STATUS.PASS : STATUS.WARNING,
+    "Unusually small script is a quality warning.",
+    `>= ${SMALL_SCRIPT_CHAR_THRESHOLD} chars`,
+    scriptCharacters
+  )));
+
+  checks.push(safeCheck("japanese_char_warning", () => buildCheck(
+    "japanese_char_warning",
+    japaneseCharCount >= LOW_JAPANESE_CHAR_THRESHOLD ? STATUS.PASS : STATUS.WARNING,
+    "Unusually low Japanese character count is a quality warning.",
+    `>= ${LOW_JAPANESE_CHAR_THRESHOLD}`,
+    japaneseCharCount
+  )));
+
+  checks.push(safeCheck("unique_line_ratio_warning", () => {
+    // Account for intentional repetition in shadowing drills: only flag when the
+    // unique ratio is very low AND there are enough lines to be meaningful.
+    if (uniqueLineRatio === null || japaneseLines.length < 8) {
+      return buildCheck("unique_line_ratio_warning", STATUS.SKIP, "Not enough lines to assess uniqueness.", `>= ${LOW_UNIQUE_LINE_RATIO_THRESHOLD}`, uniqueLineRatio);
+    }
+    return buildCheck(
+      "unique_line_ratio_warning",
+      uniqueLineRatio >= LOW_UNIQUE_LINE_RATIO_THRESHOLD ? STATUS.PASS : STATUS.WARNING,
+      "Unusually low unique spoken-line ratio is a quality warning (intentional repetition tolerated).",
+      `>= ${LOW_UNIQUE_LINE_RATIO_THRESHOLD}`,
+      uniqueLineRatio
+    );
+  }));
+
+  checks.push(safeCheck("auto_selected_format_allowed", () => {
+    const allowed = Array.isArray(expectations.allowedSelectedPracticeFormats)
+      ? expectations.allowedSelectedPracticeFormats
+      : [];
+    if (requestedFormat !== "auto" || allowed.length === 0) {
+      return buildCheck("auto_selected_format_allowed", STATUS.SKIP, "Not an Auto request or no allow-list configured.", allowed, selectedFormat);
+    }
+    return buildCheck(
+      "auto_selected_format_allowed",
+      allowed.includes(selectedFormat) ? STATUS.PASS : STATUS.WARNING,
+      "Selected Auto format should be within the case's allowed formats.",
+      allowed,
+      selectedFormat
+    );
+  }));
+
+  checks.push(safeCheck("grounding_mode_expected", () => {
+    const allowed = Array.isArray(expectations.allowedGroundingModes) ? expectations.allowedGroundingModes : [];
+    if (allowed.length === 0) {
+      return buildCheck("grounding_mode_expected", STATUS.SKIP, "No grounding-mode expectation configured.", allowed, groundingMode);
+    }
+    return buildCheck(
+      "grounding_mode_expected",
+      allowed.includes(groundingMode) ? STATUS.PASS : STATUS.WARNING,
+      "Grounding mode should be within the case's expectations.",
+      allowed,
+      groundingMode
+    );
+  }));
+
+  const failureCount = checks.filter((c) => c.status === STATUS.FAIL).length;
+  const warningCount = checks.filter((c) => c.status === STATUS.WARNING).length;
+  const status = failureCount > 0 ? STATUS.FAIL : (warningCount > 0 ? STATUS.WARNING : STATUS.PASS);
+
+  return {
+    schemaVersion: DETERMINISTIC_SCHEMA_VERSION,
+    status,
+    checks,
+    metrics,
+    failureCount,
+    warningCount
+  };
+}
+
+module.exports = {
+  DETERMINISTIC_SCHEMA_VERSION,
+  STATUS,
+  CANONICAL_PRACTICE_FORMATS,
+  FORMAT_TO_CANONICAL_EPISODE_TYPE,
+  CANONICAL_GROUNDING_MODES,
+  evaluateEpisode,
+  countJapaneseChars,
+  extractJapaneseLines,
+  findResponseLeaks
+};
