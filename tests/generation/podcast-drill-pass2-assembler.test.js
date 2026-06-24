@@ -154,7 +154,7 @@ test("bilingual intro and outro explicitly include scenario in both languages", 
   assert.ok(outroJa.includes("週末の予定について話す会話"));
 });
 
-test("duration buckets reject insufficient and excessive line counts without expansion", () => {
+test("stable line-count limits reject insufficient/excessive counts independent of duration", () => {
   const lines = [
     { speaker: "A", englishMeaning: "1", japaneseText: "一" },
     { speaker: "B", englishMeaning: "2", japaneseText: "二" },
@@ -162,20 +162,26 @@ test("duration buckets reject insufficient and excessive line counts without exp
     { speaker: "B", englishMeaning: "4", japaneseText: "四" }
   ];
 
-  assert.throws(
-    () => buildPass2Episode(buildPass1({ lines }), 300),
-    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT"
-  );
+  // 4 lines is below the shared stable minimum at EVERY duration.
+  for (const targetDurationSec of [180, 300, 420]) {
+    assert.throws(
+      () => buildPass2Episode(buildPass1({ lines }), targetDurationSec),
+      (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT"
+    );
+  }
 
   const tooManyLines = Array.from({ length: 13 }).map((_, i) => ({
     speaker: i % 2 === 0 ? "A" : "B",
     englishMeaning: `line ${i + 1}`,
     japaneseText: `文${i + 1}です。`
   }));
-  assert.throws(
-    () => buildPass2Episode(buildPass1({ lines: tooManyLines }), 420),
-    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG"
-  );
+  // 13 lines is above the shared stable maximum at EVERY duration.
+  for (const targetDurationSec of [180, 300, 420]) {
+    assert.throws(
+      () => buildPass2Episode(buildPass1({ lines: tooManyLines }), targetDurationSec),
+      (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG"
+    );
+  }
 });
 
 test("guided pauses scale with short, medium, and long Japanese lines", () => {

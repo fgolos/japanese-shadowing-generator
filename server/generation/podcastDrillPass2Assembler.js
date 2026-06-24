@@ -1,17 +1,19 @@
 "use strict";
 
 const { validateEpisodeV1 } = require("./episodeV1Contract");
-const { buildDialoguePracticeEpisode } = require("./dialoguePracticeEpisodeBuilder");
+const {
+  buildDialoguePracticeEpisode,
+  DIALOGUE_PRACTICE_LINE_RANGE
+} = require("./dialoguePracticeEpisodeBuilder");
 
-function resolveAssemblerLimits(targetDurationSec) {
-  const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
-  if (sec <= 180) {
-    return { minDialogueLineCount: 6, maxDialogueLineCount: 8 };
-  }
-  if (sec <= 300) {
-    return { minDialogueLineCount: 8, maxDialogueLineCount: 10 };
-  }
-  return { minDialogueLineCount: 10, maxDialogueLineCount: 12 };
+// One shared, stable dialogue line range, independent of duration. targetDurationSec
+// controls how the dialogue is practised during playback budgeting, not how many
+// unique lines are accepted here.
+function resolveAssemblerLimits() {
+  return {
+    minDialogueLineCount: DIALOGUE_PRACTICE_LINE_RANGE.min,
+    maxDialogueLineCount: DIALOGUE_PRACTICE_LINE_RANGE.max
+  };
 }
 
 function normalizePass1Result(input) {
@@ -101,11 +103,11 @@ function normalizeRequiredLineArray(input, fieldName) {
 
 function buildPass2Episode(pass1Result, targetDurationSec) {
   const normalized = normalizePass1Result(pass1Result);
-  const limits = resolveAssemblerLimits(targetDurationSec);
+  const limits = resolveAssemblerLimits();
 
   if (normalized.lines.length < limits.minDialogueLineCount) {
     const error = new Error(
-      `dialogue line count ${normalized.lines.length} is too short for target duration; expected ${limits.minDialogueLineCount}-${limits.maxDialogueLineCount}`
+      `dialogue line count ${normalized.lines.length} is too short; expected ${limits.minDialogueLineCount}-${limits.maxDialogueLineCount}`
     );
     error.code = "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT";
     throw error;
@@ -113,7 +115,7 @@ function buildPass2Episode(pass1Result, targetDurationSec) {
 
   if (normalized.lines.length > limits.maxDialogueLineCount) {
     const error = new Error(
-      `dialogue line count ${normalized.lines.length} is too long for target duration; expected ${limits.minDialogueLineCount}-${limits.maxDialogueLineCount}`
+      `dialogue line count ${normalized.lines.length} is too long; expected ${limits.minDialogueLineCount}-${limits.maxDialogueLineCount}`
     );
     error.code = "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG";
     throw error;

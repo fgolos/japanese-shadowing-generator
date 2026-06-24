@@ -3,14 +3,15 @@
 // Stage 4: deterministic playback-duration budgeting.
 //
 // targetDurationSec must control HOW existing content is practised, not HOW MUCH
-// unique content is invented. This module provides ONE shared, deterministic
-// estimator and budgeter used by all episode types. It never invents, rewrites,
-// omits, truncates, or reorders unique content. It only scales playback by:
-//   1. adding whole additional practice passes over the existing items,
+// unique content is invented. This module budgets the flat PLAYBACK STEPS derived
+// from an already-built, already-validated canonical episode. It never mutates the
+// canonical episode and it never invents, rewrites, omits, truncates, or reorders
+// unique content. It only scales playback by:
+//   1. adding whole additional practice passes over the existing steps,
 //   2. bounded repeat/shadow cycles on practice steps, and
 //   3. bounded learner-response pause adjustments.
 //
-// Intro/outro sections and listen-only natural passes are never duplicated as
+// Intro/outro steps and listen-only natural passes are never duplicated as
 // filler, and no silence-only filler is ever added.
 
 const { SYNTHESIS_SPEED_BOUNDS } = require("./constants");
@@ -60,7 +61,9 @@ function countJapaneseCharacters(text) {
   return matches ? matches.length : 0;
 }
 
-function resolveSpeakableText(step) {
+// Speech estimation may use a normalized copy of the text without mutating the
+// stored playback-step text.
+function resolveSpeakableTextForEstimate(step) {
   if (step && typeof step.speechText === "string" && step.speechText.trim()) {
     return step.speechText.trim();
   }
@@ -78,7 +81,7 @@ function clampSynthesisSpeed(value) {
 // Estimate the spoken duration of a single utterance (one occurrence), excluding
 // any trailing pause and excluding repeatCount.
 function estimateStepSpeechMs(step) {
-  const text = resolveSpeakableText(step);
+  const text = resolveSpeakableTextForEstimate(step);
   if (!text) {
     return 0;
   }
@@ -102,27 +105,22 @@ function estimateStepTotalMs(step) {
   return (estimateStepSpeechMs(step) + pauseAfterMs) * repeatCount;
 }
 
-function estimateSectionDurationMs(section) {
-  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+// Deterministic estimate of a flat playback-step list's total duration in ms.
+function estimatePlaybackStepsDurationMs(steps) {
+  const list = Array.isArray(steps) ? steps : [];
   let total = 0;
-  for (const step of steps) {
+  for (const step of list) {
     total += estimateStepTotalMs(step);
   }
   return total;
 }
 
-// Deterministic estimate of the whole episode's playback duration in milliseconds.
-function estimateEpisodeDurationMs(episode) {
-  const sections = Array.isArray(episode && episode.sections) ? episode.sections : [];
-  let total = 0;
-  for (const section of sections) {
-    total += estimateSectionDurationMs(section);
-  }
-  return total;
+function isPracticeSectionType(sectionType) {
+  return PRACTICE_SECTION_TYPES.has(String(sectionType || "").trim());
 }
 
-function isPracticeSection(section) {
-  return Boolean(section) && PRACTICE_SECTION_TYPES.has(String(section.type || "").trim());
+function isPracticeStep(step) {
+  return Boolean(step) && isPracticeSectionType(step.sectionType);
 }
 
 function isLearnerResponseStep(step) {
@@ -138,54 +136,82 @@ function clampPauseMs(value) {
   return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
 }
 
-// Capture the canonical (single-pass) practice steps for a section so additional
-// passes can replay the exact same content with unique deterministic ids.
-function snapshotPracticeSteps(section) {
-  return (Array.isArray(section.steps) ? section.steps : []).map((step) => structuredClone(step));
+// Group a flat playback-step list into contiguous runs that share the same
+// sectionId, preserving order.
+function groupContiguousSections(steps) {
+  const groups = [];
+  let current = null;
+  for (const step of steps) {
+    if (!current || current.sectionId !== step.sectionId) {
+      current = { sectionId: step.sectionId, sectionType: step.sectionType, steps: [] };
+      groups.push(current);
+    }
+    current.steps.push(step);
+  }
+  return groups;
 }
 
-// Append additional whole practice passes by duplicating the canonical steps with
-// unique ids `${baseId}__p${passNumber}`. Pass 1 keeps the original ids.
-function applyPracticePasses(practiceSections, snapshots, passCount) {
-  for (let s = 0; s < practiceSections.length; s += 1) {
-    const section = practiceSections[s];
-    const baseSteps = snapshots[s];
-    const rebuilt = baseSteps.map((step) => structuredClone(step));
+// Lever 1: append whole additional practice passes. Each practice section's
+// canonical (first-pass) steps keep their original stepId; passes 2..N replay the
+// exact same steps with unique deterministic stepId `${baseStepId}__p${n}`. All
+// other fields (sectionId, sectionType, role, text, speechText, pronunciation_kana,
+// repeatCount, pauseAfterMs, synthesisSpeed, interaction, expectsLearnerResponse)
+// are preserved verbatim. Duplicates are inserted immediately after the run.
+function expandPracticePasses(steps, passCount) {
+  if (passCount <= 1) {
+    return steps.map((step) => ({ ...step }));
+  }
+
+  const groups = groupContiguousSections(steps);
+  const rebuilt = [];
+  for (const group of groups) {
+    rebuilt.push(...group.steps.map((step) => ({ ...step })));
+    if (!isPracticeSectionType(group.sectionType)) {
+      continue;
+    }
     for (let pass = 2; pass <= passCount; pass += 1) {
-      for (const baseStep of baseSteps) {
-        const cloned = structuredClone(baseStep);
-        cloned.id = `${baseStep.id}__p${pass}`;
-        rebuilt.push(cloned);
+      for (const baseStep of group.steps) {
+        rebuilt.push({ ...baseStep, stepId: `${baseStep.stepId}__p${pass}` });
       }
     }
-    section.steps = rebuilt;
   }
+  return rebuilt;
 }
 
-function collectPracticeSteps(practiceSections) {
-  const steps = [];
-  for (const section of practiceSections) {
-    for (const step of section.steps) {
-      steps.push(step);
+function estimatePracticeMs(steps) {
+  let total = 0;
+  for (const step of steps) {
+    if (isPracticeStep(step)) {
+      total += estimateStepTotalMs(step);
     }
   }
-  return steps;
+  return total;
+}
+
+function estimateFixedMs(steps) {
+  let total = 0;
+  for (const step of steps) {
+    if (!isPracticeStep(step)) {
+      total += estimateStepTotalMs(step);
+    }
+  }
+  return total;
 }
 
 // Lever 2: bounded repeat/shadow cycles. Increment repeatCount one step at a time
 // (in deterministic playback order) up to MAX_REPEAT_COUNT, only while it does not
 // push the estimate past the overshoot guard.
-function applyRepeatCycles(practiceSections, fixedMs, targetMs) {
-  const steps = collectPracticeSteps(practiceSections).filter(isRepeatableInteraction);
+function applyRepeatCycles(steps, fixedMs, targetMs) {
+  const repeatable = steps.filter((step) => isPracticeStep(step) && isRepeatableInteraction(step));
   let applied = false;
   let progressed = true;
   while (progressed) {
     progressed = false;
-    for (const step of steps) {
+    for (const step of repeatable) {
       if (step.repeatCount >= MAX_REPEAT_COUNT) {
         continue;
       }
-      const current = fixedMs + estimatePracticeMs(practiceSections);
+      const current = fixedMs + estimatePracticeMs(steps);
       if (current >= targetMs) {
         return applied;
       }
@@ -203,25 +229,20 @@ function applyRepeatCycles(practiceSections, fixedMs, targetMs) {
   return applied;
 }
 
-function estimatePracticeMs(practiceSections) {
-  let total = 0;
-  for (const section of practiceSections) {
-    total += estimateSectionDurationMs(section);
-  }
-  return total;
-}
-
 // Lever 3: bounded learner-response pause scaling to close (or reduce) the
 // remaining gap smoothly. Returns the factor actually applied (1 == no change).
-function applyPauseScaling(practiceSections, fixedMs, targetMs) {
-  const pauseSteps = collectPracticeSteps(practiceSections).filter(
-    (step) => isLearnerResponseStep(step) && Number.isFinite(step.pauseAfterMs) && step.pauseAfterMs > 0
+function applyPauseScaling(steps, fixedMs, targetMs) {
+  const pauseSteps = steps.filter(
+    (step) => isPracticeStep(step)
+      && isLearnerResponseStep(step)
+      && Number.isFinite(step.pauseAfterMs)
+      && step.pauseAfterMs > 0
   );
   if (pauseSteps.length === 0) {
     return 1;
   }
 
-  const practiceMs = estimatePracticeMs(practiceSections);
+  const practiceMs = estimatePracticeMs(steps);
   const currentTotal = fixedMs + practiceMs;
   const pauseTotal = pauseSteps.reduce((sum, step) => sum + step.pauseAfterMs, 0);
   if (pauseTotal <= 0) {
@@ -253,22 +274,31 @@ function toSeconds(ms) {
   return Math.round(ms) / 1000;
 }
 
+// Re-number playbackOrder sequentially so duplicated passes occupy the correct
+// deterministic positions.
+function resequence(steps) {
+  for (let i = 0; i < steps.length; i += 1) {
+    steps[i].playbackOrder = i;
+  }
+  return steps;
+}
+
 /**
- * Deterministically budget an episode's playback duration toward targetDurationSec
- * without changing its unique content.
+ * Deterministically budget a flat playback-step list toward targetDurationSec
+ * without changing its unique content. The canonical episode is never touched.
  *
- * @param {object} episode canonical episode_v1 object (already built + validated).
+ * @param {Array<object>} playbackSteps playback steps from buildPlaybackStepsFromEpisode.
  * @param {object} options { targetDurationSec }
- * @returns {{ episode: object, diagnostics: object }}
+ * @returns {{ playbackSteps: Array<object>, diagnostics: object }}
  */
-function budgetEpisodeDuration(episode, options) {
-  if (!episode || typeof episode !== "object" || !Array.isArray(episode.sections)) {
-    throw createError("episode must be an object with a sections array.");
+function budgetPlaybackSteps(playbackSteps, options) {
+  if (!Array.isArray(playbackSteps)) {
+    throw createError("playbackSteps must be an array.");
   }
 
   const targetMs = resolveTargetMs(options && options.targetDurationSec);
-  const budgeted = structuredClone(episode);
-  const estimatedBeforeMs = estimateEpisodeDurationMs(budgeted);
+  const cloned = playbackSteps.map((step) => ({ ...step }));
+  const estimatedBeforeMs = estimatePlaybackStepsDurationMs(cloned);
 
   const baseDiagnostics = {
     targetDurationSec: targetMs === null ? null : Math.round(targetMs / 1000),
@@ -280,22 +310,21 @@ function budgetEpisodeDuration(episode, options) {
     warnings: []
   };
 
-  // Without a usable target we leave the episode exactly as built.
+  // Without a usable target we leave the playback steps exactly as built.
   if (targetMs === null) {
     baseDiagnostics.warnings.push("BUDGET_TARGET_MISSING");
-    return { episode: budgeted, diagnostics: baseDiagnostics };
+    return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
   }
 
-  const practiceSections = budgeted.sections.filter(isPracticeSection);
-  if (practiceSections.length === 0) {
+  const hasPractice = cloned.some(isPracticeStep);
+  if (!hasPractice) {
     baseDiagnostics.ratio = estimatedBeforeMs / targetMs;
     baseDiagnostics.warnings.push("BUDGET_NO_PRACTICE_SECTION");
-    return { episode: budgeted, diagnostics: baseDiagnostics };
+    return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
   }
 
-  const snapshots = practiceSections.map(snapshotPracticeSteps);
-  const unitMs = estimatePracticeMs(practiceSections); // one canonical pass
-  const fixedMs = estimatedBeforeMs - unitMs; // intro/outro/listen-only, constant
+  const unitMs = estimatePracticeMs(cloned); // one canonical pass
+  const fixedMs = estimateFixedMs(cloned); // intro/outro/listen-only, constant
 
   const appliedStrategy = [];
 
@@ -317,30 +346,31 @@ function budgetEpisodeDuration(episode, options) {
       passCount += 1;
     }
   }
-  applyPracticePasses(practiceSections, snapshots, passCount);
+
+  let budgeted = expandPracticePasses(cloned, passCount);
   if (passCount > 1) {
     appliedStrategy.push(`practice_passes:${passCount}`);
   }
 
-  let estimatedAfterMs = fixedMs + estimatePracticeMs(practiceSections);
+  let estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
 
   // Lever 2: bounded repeat/shadow cycles to climb toward the target.
   if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO) {
-    const changed = applyRepeatCycles(practiceSections, fixedMs, targetMs);
+    const changed = applyRepeatCycles(budgeted, fixedMs, targetMs);
     if (changed) {
       appliedStrategy.push("repeat_cycles");
     }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(practiceSections);
+    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
   }
 
   // Lever 3: bounded learner-response pause scaling to close the remaining gap
   // (upward when under target, downward when over and reduction is possible).
   if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO || estimatedAfterMs > targetMs) {
-    const factor = applyPauseScaling(practiceSections, fixedMs, targetMs);
+    const factor = applyPauseScaling(budgeted, fixedMs, targetMs);
     if (factor !== 1) {
       appliedStrategy.push(factor > 1 ? "pause_expand" : "pause_compress");
     }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(practiceSections);
+    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
   }
 
   const warnings = [];
@@ -352,7 +382,7 @@ function budgetEpisodeDuration(episode, options) {
   const ratio = estimatedAfterMs / targetMs;
 
   return {
-    episode: budgeted,
+    playbackSteps: resequence(budgeted),
     diagnostics: {
       targetDurationSec: Math.round(targetMs / 1000),
       estimatedBeforeSec: toSeconds(estimatedBeforeMs),
@@ -366,15 +396,19 @@ function budgetEpisodeDuration(episode, options) {
 }
 
 module.exports = {
-  budgetEpisodeDuration,
-  estimateEpisodeDurationMs,
+  budgetPlaybackSteps,
+  estimatePlaybackStepsDurationMs,
   estimateStepSpeechMs,
   estimateStepTotalMs,
-  isPracticeSection,
+  isPracticeSectionType,
   PRACTICE_SECTION_TYPES,
   BUDGETER_ERROR_CODE,
   MAX_PRACTICE_PASSES,
   MAX_REPEAT_COUNT,
   MIN_PAUSE_MS,
-  MAX_PAUSE_MS
+  MAX_PAUSE_MS,
+  TARGET_LOWER_RATIO,
+  TARGET_UPPER_RATIO,
+  OVERSHOOT_GUARD_RATIO,
+  HARD_OVER_RATIO
 };

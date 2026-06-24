@@ -185,13 +185,21 @@ test("Pass 1 validator rejects dialogue that ends on unanswered question", () =>
   assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_UNANSWERED_FINAL_QUESTION");
 });
 
-test("Pass 1 generator mock mode returns structured lines", async () => {
+test("Pass 1 generator mock mode returns a stable core line count independent of duration", async () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
-  const result = await generator.generatePass1({ topic: "weekend", targetDurationSec: 300 });
 
-  assert.equal(result.ok, true);
-  assert.ok(Array.isArray(result.pass1Result.lines));
-  assert.ok(result.pass1Result.lines.length >= 8 && result.pass1Result.lines.length <= 10);
+  let firstCount = null;
+  for (const targetDurationSec of [180, 300, 420]) {
+    const result = await generator.generatePass1({ topic: "weekend", targetDurationSec });
+    assert.equal(result.ok, true);
+    assert.ok(Array.isArray(result.pass1Result.lines));
+    // Stable core count: duration controls practice, not how many unique lines exist.
+    assert.equal(result.pass1Result.lines.length, 8);
+    if (firstCount === null) {
+      firstCount = result.pass1Result.lines.length;
+    }
+    assert.equal(result.pass1Result.lines.length, firstCount);
+  }
 });
 
 test("Pass 1 generator performs bounded retries for invalid provider output", async () => {

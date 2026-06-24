@@ -1,5 +1,11 @@
 "use strict";
 
+// One shared, stable progressive core pair count, independent of duration. The
+// prompt builder, the generator validator, and the episode builder must all agree
+// on this number. targetDurationSec controls HOW the pairs are practised (passes,
+// repeats, pauses) during playback budgeting, never HOW MANY unique pairs exist.
+const PROGRESSIVE_CORE_PAIR_COUNT = 8;
+
 // Bounds on the reviewer-feedback correction section that is folded into a
 // regeneration prompt. These keep the prompt small and prevent raw, unrestricted
 // model/reviewer text from being echoed back into the next generation request.
@@ -74,11 +80,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     ]
     : [];
 
-  const requestedPairCount = targetDurationSec <= 180
-    ? 8
-    : targetDurationSec <= 300
-      ? 12
-      : 17;
+  const requestedPairCount = PROGRESSIVE_CORE_PAIR_COUNT;
   const simpleCount = Math.max(2, Math.floor(requestedPairCount / 3));
   const complexCount = Math.max(2, Math.floor(requestedPairCount / 3));
   const mediumStart = simpleCount + 1;
@@ -157,5 +159,6 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
 }
 
 module.exports = {
-  buildProgressiveGrammarDrillPass1Prompt
+  buildProgressiveGrammarDrillPass1Prompt,
+  PROGRESSIVE_CORE_PAIR_COUNT
 };

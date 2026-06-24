@@ -1,24 +1,22 @@
 "use strict";
 
+const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./dialoguePracticeEpisodeBuilder");
+
 /**
  * Pass 1 prompt builder for podcast drill core dialogue/scenario generation.
  * Focuses on generating coherent Japanese dialogue material with vocabulary/grammar anchors.
  * Kept separate from episode assembly prompts.
  */
 
-function resolveContentTargets(targetDurationSec) {
-  const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
-  if (sec <= 180) {
-    return { dialogueLines: "6-8" };
-  }
-  if (sec <= 300) {
-    return { dialogueLines: "8-10" };
-  }
-  return { dialogueLines: "10-12" };
+// One shared, stable dialogue line range, independent of duration. targetDurationSec
+// controls how the dialogue is practised during playback budgeting, not how many
+// unique lines are generated.
+function resolveContentTargets() {
+  return { dialogueLines: `${DIALOGUE_PRACTICE_LINE_RANGE.min}-${DIALOGUE_PRACTICE_LINE_RANGE.max}` };
 }
 
 function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, targetDurationSec) {
-  const ct = resolveContentTargets(targetDurationSec);
+  const ct = resolveContentTargets();
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;
   const boundaryLine = learnerBoundaryText ? String(learnerBoundaryText).trim() : null;

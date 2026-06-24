@@ -82,7 +82,10 @@ function expandEpisodePlaybackInstances(playbackSteps) {
       throw createError(`playbackSteps[${i}] has empty speakable text.`);
     }
 
-    const displayText = String(source.text || "").trim();
+    // Preserve the playback-step (and therefore canonical episode) text exactly.
+    // The speakable text is normalized separately for synthesis; the displayed
+    // text must keep any source whitespace unchanged.
+    const displayText = source.text == null ? "" : String(source.text);
 
     for (let occurrence = 1; occurrence <= source.repeatCount; occurrence += 1) {
       playbackInstances.push({

@@ -67,7 +67,10 @@ function buildEpisodeStep(input) {
   return {
     id: String(source.id || "").trim(),
     role: source.role || "speaker_male_ja",
-    text: String(source.text || "").trim(),
+    // Preserve source text exactly: leading/trailing/internal whitespace from the
+    // source content survives unchanged. IDs and structural labels may be trimmed,
+    // but the spoken/displayed text must not be normalized here.
+    text: typeof source.text === "string" ? source.text : (source.text == null ? "" : String(source.text)),
     speechText: typeof source.speechText === "undefined" ? null : source.speechText,
     pronunciation_kana: typeof source.pronunciation_kana === "undefined" ? null : source.pronunciation_kana,
     chunkType: source.chunkType || "sentence",

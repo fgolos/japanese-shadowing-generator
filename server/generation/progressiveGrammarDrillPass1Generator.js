@@ -1,6 +1,6 @@
 "use strict";
 
-const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGrammarDrillPass1PromptBuilder");
+const { buildProgressiveGrammarDrillPass1Prompt, PROGRESSIVE_CORE_PAIR_COUNT } = require("./progressiveGrammarDrillPass1PromptBuilder");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
@@ -15,10 +15,6 @@ const {
 // number and length of spans regardless of which grammar target is requested.
 const MAX_EVIDENCE_SPANS = 6;
 const MAX_EVIDENCE_SPAN_LENGTH = 40;
-
-// Stage 4: the stable validated core set of unique sentence pairs. Duration no
-// longer changes how many unique sentences are generated.
-const PROGRESSIVE_CORE_PAIR_COUNT = 8;
 
 // Independent linguistic reviewer for progressive sentence pairs. All grammar
 // correctness judgement lives here; the generator's deterministic validation

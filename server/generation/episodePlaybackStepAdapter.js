@@ -99,7 +99,11 @@ function buildPlaybackStepsFromEpisode(episode) {
         sectionType: String(section.type).trim(),
         playbackOrder,
         role: step.role,
-        text: String(step.text).trim(),
+        // Preserve canonical episode text exactly. The playback-step text must
+        // equal the canonical episode step text character-for-character (incl.
+        // any leading/trailing/internal whitespace). IDs and structural labels
+        // may still be trimmed.
+        text: String(step.text),
         speechText: typeof step.speechText === "undefined" ? null : step.speechText,
         pronunciation_kana: typeof step.pronunciation_kana === "undefined" ? null : step.pronunciation_kana,
         repeatCount: step.repeatCount,

@@ -3,6 +3,10 @@
 const { buildPodcastDrillPass1Prompt } = require("./podcastDrillPass1PromptBuilder");
 const { ERROR_CODES } = require("./constants");
 const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
+const {
+  DIALOGUE_PRACTICE_LINE_RANGE,
+  DIALOGUE_PRACTICE_CORE_LINE_COUNT
+} = require("./dialoguePracticeEpisodeBuilder");
 
 /**
  * Pass 1 core dialogue/scenario generator for podcast drill.
@@ -14,15 +18,11 @@ function createPodcastDrillPass1Generator(env, options) {
   const adapter = (options && options.adapter) || null;
   const mode = (env && env.GENERATION_MODE) || "mock";
 
-  function resolveExpectedLineRange(targetDurationSec) {
-    const sec = Number.isFinite(Number(targetDurationSec)) ? Number(targetDurationSec) : 300;
-    if (sec <= 180) {
-      return { min: 6, max: 8 };
-    }
-    if (sec <= 300) {
-      return { min: 8, max: 10 };
-    }
-    return { min: 10, max: 12 };
+  // One shared, stable dialogue line range, independent of duration. Duration
+  // controls how the dialogue is practised during playback budgeting, not how
+  // many unique lines are generated.
+  function resolveExpectedLineRange() {
+    return { min: DIALOGUE_PRACTICE_LINE_RANGE.min, max: DIALOGUE_PRACTICE_LINE_RANGE.max };
   }
 
   function normalizePodcastDrillPass1Input(input) {
@@ -70,7 +70,7 @@ function createPodcastDrillPass1Generator(env, options) {
 
   async function generatePass1(input) {
     const normalized = normalizePodcastDrillPass1Input(input);
-    const expectedLineRange = resolveExpectedLineRange(normalized.targetDurationSec);
+    const expectedLineRange = resolveExpectedLineRange();
     const prompt = buildPodcastDrillPass1Prompt(
       normalized.topic,
       normalized.grammarFocus,
@@ -81,7 +81,7 @@ function createPodcastDrillPass1Generator(env, options) {
 
     let rawOutput;
     if (mode === "mock" || !adapter) {
-      rawOutput = buildMockPass1Output(normalized.topic, expectedLineRange.max);
+      rawOutput = buildMockPass1Output(normalized.topic, DIALOGUE_PRACTICE_CORE_LINE_COUNT);
     } else {
       let lastValidation = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
