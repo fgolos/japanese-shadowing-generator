@@ -1,6 +1,6 @@
 "use strict";
 
-const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./dialoguePracticeEpisodeBuilder");
+const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./drillCoreProfiles");
 
 /**
  * Pass 1 prompt builder for podcast drill core dialogue/scenario generation.
@@ -8,14 +8,15 @@ const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./dialoguePracticeEpisodeBuild
  * Kept separate from episode assembly prompts.
  */
 
-// One shared, stable dialogue line range, independent of duration. targetDurationSec
-// controls how the dialogue is practised during playback budgeting, not how many
-// unique lines are generated.
+// One shared, stable dialogue line range, independent of duration. The dialogue
+// content prompt never references targetDurationSec: duration controls how the
+// dialogue is practised during playback budgeting, not how many unique lines are
+// generated.
 function resolveContentTargets() {
   return { dialogueLines: `${DIALOGUE_PRACTICE_LINE_RANGE.min}-${DIALOGUE_PRACTICE_LINE_RANGE.max}` };
 }
 
-function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, targetDurationSec) {
+function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts) {
   const ct = resolveContentTargets();
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;

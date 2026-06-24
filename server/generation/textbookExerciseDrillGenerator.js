@@ -319,12 +319,11 @@ function createTextbookExerciseDrillGenerator(env, options) {
     }
 
     let candidateItems = Array.isArray(analysis.items) ? analysis.items : [];
-    const requiredItemCount = resolveItemProfile(source.targetDurationSec).practice;
+    const requiredItemCount = resolveItemProfile().practice;
 
     if (mode !== "mock" && adapter && typeof adapter.generatePass1 === "function") {
       const prompt = buildTextbookExerciseDrillPrompt({
         analysis,
-        targetDurationSec: source.targetDurationSec,
         optionalInstruction: source.optionalInstruction,
         requiredItemCount
       });

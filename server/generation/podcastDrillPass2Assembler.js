@@ -1,10 +1,8 @@
 "use strict";
 
 const { validateEpisodeV1 } = require("./episodeV1Contract");
-const {
-  buildDialoguePracticeEpisode,
-  DIALOGUE_PRACTICE_LINE_RANGE
-} = require("./dialoguePracticeEpisodeBuilder");
+const { buildDialoguePracticeEpisode } = require("./dialoguePracticeEpisodeBuilder");
+const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./drillCoreProfiles");
 
 // One shared, stable dialogue line range, independent of duration. targetDurationSec
 // controls how the dialogue is practised during playback budgeting, not how many

@@ -2,6 +2,10 @@
 
 const { buildCanonicalEpisodeV1 } = require("./episodeV1Contract");
 const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
+const {
+  DIALOGUE_PRACTICE_LINE_RANGE,
+  DIALOGUE_PRACTICE_CORE_LINE_COUNT
+} = require("./drillCoreProfiles");
 
 const SECTION_ORDER = [
   "brief_intro",
@@ -10,14 +14,6 @@ const SECTION_ORDER = [
   "natural_dialogue_final",
   "brief_outro"
 ];
-
-// One shared, stable dialogue-practice line range, independent of duration. Pass 1
-// generation, the assembler limits, and the prompt builder all reference this same
-// range. targetDurationSec controls HOW the dialogue is practised (passes, repeats,
-// pauses) during playback budgeting, never HOW MANY unique lines are generated.
-const DIALOGUE_PRACTICE_LINE_RANGE = { min: 6, max: 12 };
-// The fixed core line count requested/emitted by default generation (e.g. mock).
-const DIALOGUE_PRACTICE_CORE_LINE_COUNT = 8;
 
 const MIN_GUIDED_PAUSE_MS = 900;
 const MAX_GUIDED_PAUSE_MS = 5600;

@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+const { TRANSFORMATION_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "transformation_drill";
 const SECTION_ORDER = [
@@ -15,12 +16,6 @@ const MIN_REPEAT_PAUSE_MS = 900;
 const MAX_REPEAT_PAUSE_MS = 5600;
 const MIN_SHADOW_PAUSE_MS = 800;
 const MAX_SHADOW_PAUSE_MS = 5200;
-
-// Stage 4: stable validated core size for the legacy creative (instruction-only)
-// transformation path. Source-bound worksheets always preserve every analyzed
-// item. Playback duration is scaled downstream by the deterministic budgeter,
-// never by inventing more unique transformation items.
-const TRANSFORMATION_CORE_ITEM_COUNT = 8;
 
 function normalizeSentence(value) {
   return String(value || "").replace(/\s+/g, " ").trim();

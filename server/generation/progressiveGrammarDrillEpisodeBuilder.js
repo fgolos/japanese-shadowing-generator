@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
@@ -8,14 +9,9 @@ const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
 
-// Stage 4: the unique core set is stable and independent of targetDurationSec.
-// Playback duration is scaled downstream by the deterministic budgeter, never by
-// inventing more unique sentences or stretching pauses up front.
-const PROGRESSIVE_CORE_SENTENCE_COUNT = 8;
-
 function resolveProgressiveDurationProfile() {
   return {
-    sentenceCount: PROGRESSIVE_CORE_SENTENCE_COUNT,
+    sentenceCount: PROGRESSIVE_CORE_PAIR_COUNT,
     pauseMultiplier: 1.0
   };
 }

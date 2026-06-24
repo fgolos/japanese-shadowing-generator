@@ -22,10 +22,7 @@ const {
   containsLatinLetters
 } = require("./japaneseTextPolicy");
 const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
-
-// Stage 4: stable validated core size for free-topic vocabulary generation. The
-// unique term count no longer varies with targetDurationSec.
-const VOCABULARY_CORE_ITEM_COUNT = 7;
+const { VOCABULARY_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -456,7 +453,6 @@ function createVocabularyDrillGenerator(env, options) {
         const prompt = buildVocabularyGenerationPrompt({
           source: contentSource,
           learnerLevel,
-          targetDurationSec,
           topic: effectiveTopic,
           requiredItemCount: contentSource === "manual_vocabulary_list" ? manualEntries.length : requiredItemCount,
           manualTerms: manualEntries

@@ -1,6 +1,7 @@
 "use strict";
 
-const { buildProgressiveGrammarDrillPass1Prompt, PROGRESSIVE_CORE_PAIR_COUNT } = require("./progressiveGrammarDrillPass1PromptBuilder");
+const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGrammarDrillPass1PromptBuilder");
+const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");

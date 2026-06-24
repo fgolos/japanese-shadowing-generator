@@ -1,10 +1,11 @@
 "use strict";
 
 // One shared, stable progressive core pair count, independent of duration. The
-// prompt builder, the generator validator, and the episode builder must all agree
-// on this number. targetDurationSec controls HOW the pairs are practised (passes,
-// repeats, pauses) during playback budgeting, never HOW MANY unique pairs exist.
-const PROGRESSIVE_CORE_PAIR_COUNT = 8;
+// prompt builder, the generator validator, and the episode builder all import
+// this number from drillCoreProfiles. targetDurationSec controls HOW the pairs
+// are practised (passes, repeats, pauses) during playback budgeting, never HOW
+// MANY unique pairs exist, and it never appears in the generated-content prompt.
+const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
 
 // Bounds on the reviewer-feedback correction section that is folded into a
 // regeneration prompt. These keep the prompt small and prevent raw, unrestricted
@@ -60,7 +61,6 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
   const topic = String(source.topic || "").trim();
   const grammarTarget = String(source.grammarTarget || "").trim();
   const learnerLevel = String(source.learnerLevel || "").trim();
-  const targetDurationSec = Number(source.targetDurationSec) || 300;
   const topicPreferences = Array.isArray(source.topicPreferences) ? source.topicPreferences : [];
   const sanitizedFeedback = sanitizeRejectionFeedback(source.rejectionFeedback);
 
@@ -95,7 +95,6 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     `- topic: ${topic || "(none)"}`,
     `- grammarTarget: ${grammarTarget}`,
     `- learnerLevel: ${learnerLevel}`,
-    `- targetDurationSec: ${targetDurationSec}`,
     topicPreferenceLine,
     ...correctionSection,
     "",
@@ -159,6 +158,5 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
 }
 
 module.exports = {
-  buildProgressiveGrammarDrillPass1Prompt,
-  PROGRESSIVE_CORE_PAIR_COUNT
+  buildProgressiveGrammarDrillPass1Prompt
 };

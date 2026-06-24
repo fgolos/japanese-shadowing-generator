@@ -6,7 +6,7 @@ const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeSt
 const {
   DIALOGUE_PRACTICE_LINE_RANGE,
   DIALOGUE_PRACTICE_CORE_LINE_COUNT
-} = require("./dialoguePracticeEpisodeBuilder");
+} = require("./drillCoreProfiles");
 
 /**
  * Pass 1 core dialogue/scenario generator for podcast drill.
@@ -75,8 +75,7 @@ function createPodcastDrillPass1Generator(env, options) {
       normalized.topic,
       normalized.grammarFocus,
       normalized.learnerBoundaryText,
-      normalized.bannedConcepts,
-      normalized.targetDurationSec
+      normalized.bannedConcepts
     );
 
     let rawOutput;

@@ -4,21 +4,20 @@
  * Vocabulary Drill Prompt Builder
  */
 
+const { VOCABULARY_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+
 function buildVocabularyGenerationPrompt(context) {
   const source = context && context.source;
   const topic = context && context.topic;
   const learnerLevel = (context && context.learnerLevel) || "intermediate";
-  const targetDurationSec = (context && context.targetDurationSec) || 300;
   const requiredItemCount = Number(context && context.requiredItemCount);
   const manualTerms = Array.isArray(context && context.manualTerms) ? context.manualTerms : [];
 
-  let itemCount = Number.isFinite(requiredItemCount) && requiredItemCount > 0
+  // Stage 4: the unique core count is stable and never derived from duration.
+  // Playback duration is scaled downstream by the deterministic budgeter.
+  const itemCount = Number.isFinite(requiredItemCount) && requiredItemCount > 0
     ? Math.floor(requiredItemCount)
-    : 7;
-  if (!Number.isFinite(requiredItemCount) || requiredItemCount <= 0) {
-    if (targetDurationSec <= 180) itemCount = 4;
-    if (targetDurationSec >= 420) itemCount = 10;
-  }
+    : VOCABULARY_CORE_ITEM_COUNT;
 
   let sourceInstructions = "";
   if (source === "manual_vocabulary_list") {
@@ -56,7 +55,7 @@ Generate vocabulary items that are DIRECTLY RELEVANT to this topic.
   return `Generate vocabulary drill items for Japanese language study.
 
 Learner level: ${learnerLevel}
-Target items: approximately ${itemCount} for a ${targetDurationSec}-second episode
+Target items: exactly ${itemCount}
 
 ${sourceInstructions}
 
