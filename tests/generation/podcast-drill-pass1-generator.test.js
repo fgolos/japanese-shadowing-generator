@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const { createPodcastDrillPass1Generator } = require("../../server/generation/podcastDrillPass1Generator");
 const { buildPodcastDrillPass1Prompt } = require("../../server/generation/podcastDrillPass1PromptBuilder");
+const { buildMockDialogueReviewAllValid } = require("../../server/generation/dialoguePracticeLinguisticReviewer");
 
 function validLines(count = 8) {
   const seed = [
@@ -228,7 +229,10 @@ test("Pass 1 generator performs bounded retries for invalid provider output", as
               warnings: []
             })
           };
-        }
+        },
+        reviewDialoguePractice: async ({ items }) => ({
+          rawOutput: JSON.stringify(buildMockDialogueReviewAllValid(items))
+        })
       }
     }
   );

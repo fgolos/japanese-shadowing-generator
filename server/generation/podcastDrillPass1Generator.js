@@ -3,6 +3,13 @@
 const { buildPodcastDrillPass1Prompt } = require("./podcastDrillPass1PromptBuilder");
 const { ERROR_CODES } = require("./constants");
 const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
+const { createReviewRunner } = require("./itemReviewPipeline");
+const {
+  DIALOGUE_REVIEW_CHECKS,
+  DIALOGUE_REVIEW_FORBIDDEN_FIELDS,
+  buildDialogueReviewPrompt,
+  buildMockDialogueReviewAllValid
+} = require("./dialoguePracticeLinguisticReviewer");
 const {
   DIALOGUE_PRACTICE_LINE_RANGE,
   DIALOGUE_PRACTICE_CORE_LINE_COUNT
@@ -17,6 +24,19 @@ const {
 function createPodcastDrillPass1Generator(env, options) {
   const adapter = (options && options.adapter) || null;
   const mode = (env && env.GENERATION_MODE) || "mock";
+
+  // Independent linguistic reviewer, run after structural validation. The
+  // shared runner fails closed in real mode when no reviewer is available, uses
+  // injected deterministic reviews in mock mode, and cannot rewrite content.
+  const dialogueReviewRunner = (options && options.dialogueReviewRunner) || createReviewRunner({
+    reviewerMethod: "reviewDialoguePractice",
+    promptBuilder: buildDialogueReviewPrompt,
+    requiredChecks: DIALOGUE_REVIEW_CHECKS,
+    maxReviewAttempts: 3,
+    unavailableErrorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEWER_UNAVAILABLE,
+    mockMaker: buildMockDialogueReviewAllValid,
+    forbiddenReviewFields: DIALOGUE_REVIEW_FORBIDDEN_FIELDS
+  });
 
   // One shared, stable dialogue line range, independent of duration. Duration
   // controls how the dialogue is practised during playback budgeting, not how
@@ -68,27 +88,54 @@ function createPodcastDrillPass1Generator(env, options) {
     });
   }
 
+  function buildReviewItems(lines) {
+    const list = Array.isArray(lines) ? lines : [];
+    return list.map((line, index) => ({
+      id: `dl-line-${index + 1}`,
+      speaker: line.speaker,
+      englishMeaning: line.englishMeaning,
+      japaneseText: line.japaneseText,
+      previousJapaneseText: index > 0 ? list[index - 1].japaneseText : null,
+      isFirstLine: index === 0,
+      isFinalLine: index === list.length - 1
+    }));
+  }
+
+  function sanitizeFeedback(text) {
+    return String(text || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+  }
+
   async function generatePass1(input) {
     const normalized = normalizePodcastDrillPass1Input(input);
     const expectedLineRange = resolveExpectedLineRange();
-    const prompt = buildPodcastDrillPass1Prompt(
-      normalized.topic,
-      normalized.grammarFocus,
-      normalized.learnerBoundaryText,
-      normalized.bannedConcepts
-    );
+    const reviewContextBase = {
+      grammarFocus: normalized.grammarFocus,
+      learnerBoundaryText: normalized.learnerBoundaryText,
+      bannedConcepts: normalized.bannedConcepts
+    };
+    const generationAttempts = mode === "mock" ? 1 : 3;
 
-    let rawOutput;
-    if (mode === "mock" || !adapter) {
-      rawOutput = buildMockPass1Output(normalized.topic, DIALOGUE_PRACTICE_CORE_LINE_COUNT);
-    } else {
-      let lastValidation = null;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+    let rejectionFeedback = [];
+    let lastFailure = {
+      errorCode: "PODCAST_DRILL_PASS1_INVALID_JSON",
+      diagnostics: ["PODCAST_DRILL_PASS1_INVALID_JSON"]
+    };
+
+    for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
+      const prompt = buildPodcastDrillPass1Prompt(
+        normalized.topic,
+        normalized.grammarFocus,
+        normalized.learnerBoundaryText,
+        normalized.bannedConcepts,
+        rejectionFeedback
+      );
+
+      let rawOutput;
+      if (mode === "mock" || !adapter) {
+        rawOutput = buildMockPass1Output(normalized.topic, DIALOGUE_PRACTICE_CORE_LINE_COUNT);
+      } else {
         try {
-          const result = await adapter.generatePass1({
-            prompt,
-            input: normalized
-          });
+          const result = await adapter.generatePass1({ prompt, input: normalized });
           rawOutput = result && result.rawOutput ? String(result.rawOutput) : null;
         } catch (error) {
           return {
@@ -97,81 +144,107 @@ function createPodcastDrillPass1Generator(env, options) {
             diagnostics: [String(error.message || "Provider error")]
           };
         }
+      }
 
-        if (!rawOutput) {
-          lastValidation = { valid: false, errorCode: "PODCAST_DRILL_PASS1_EMPTY_OUTPUT" };
-          continue;
+      if (!rawOutput) {
+        lastFailure = {
+          errorCode: "PODCAST_DRILL_PASS1_EMPTY_OUTPUT",
+          diagnostics: ["PODCAST_DRILL_PASS1_EMPTY_OUTPUT"]
+        };
+        if (mode === "mock") {
+          return { ok: false, ...lastFailure };
+        }
+        continue;
+      }
+
+      const validation = validatePass1Output(rawOutput, { requiredTopic: normalized.topic });
+      if (!validation.valid) {
+        lastFailure = { errorCode: validation.errorCode, diagnostics: [validation.errorCode] };
+        if (mode === "mock") {
+          return { ok: false, ...lastFailure };
+        }
+        continue;
+      }
+
+      const lineCount = validation.parsed.lines.length;
+      if (lineCount < expectedLineRange.min || lineCount > expectedLineRange.max) {
+        lastFailure = {
+          errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT",
+          diagnostics: ["PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT"]
+        };
+        if (mode === "mock") {
+          return { ok: false, ...lastFailure };
+        }
+        continue;
+      }
+
+      // Independent linguistic review after Pass 1 structural validation.
+      const reviewItems = buildReviewItems(validation.parsed.lines);
+      const reviewResult = await dialogueReviewRunner(
+        adapter,
+        reviewItems,
+        { ...reviewContextBase, rejectionFeedback },
+        mode
+      );
+
+      if (!reviewResult.ok) {
+        if (reviewResult.errorCode) {
+          // Reviewer unavailable, transport error, or malformed after retries:
+          // fail closed rather than accept unreviewed content.
+          return {
+            ok: false,
+            errorCode: reviewResult.errorCode,
+            diagnostics: Array.isArray(reviewResult.diagnostics) && reviewResult.diagnostics.length > 0
+              ? reviewResult.diagnostics
+              : [reviewResult.errorCode]
+          };
         }
 
-        const candidateValidation = validatePass1Output(rawOutput, { requiredTopic: normalized.topic });
-        if (candidateValidation.valid) {
-          const lineCount = candidateValidation.parsed.lines.length;
-          if (lineCount >= expectedLineRange.min && lineCount <= expectedLineRange.max) {
-            return {
-              ok: true,
-              pass1Result: {
-                topic: normalized.topic,
-                grammarFocus: normalized.grammarFocus,
-                learnerBoundary: {
-                  boundaryText: normalized.learnerBoundaryText,
-                  bannedConcepts: normalized.bannedConcepts
-                },
-                targetDurationSec: normalized.targetDurationSec,
-                ...candidateValidation.parsed
-              }
-            };
-          }
-          lastValidation = { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT" };
-        } else {
-          lastValidation = candidateValidation;
+        // Content rejection: regenerate with bounded sanitized feedback.
+        const rejected = (Array.isArray(reviewResult.reviews) ? reviewResult.reviews : [])
+          .filter((review) => review && review.valid === false)
+          .map((review) => sanitizeFeedback(`${review.id}:${review.reason || "rejected"}`));
+        rejectionFeedback = rejected;
+        lastFailure = {
+          errorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEW_REJECTED,
+          diagnostics: [
+            `attempt_${attempt}_review_rejected`,
+            ...(rejected.length > 0 ? [`rejected=${rejected.join("; ")}`] : [])
+          ]
+        };
+        if (mode === "mock" || attempt >= generationAttempts) {
+          return {
+            ok: false,
+            errorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEW_REJECTED,
+            diagnostics: [`review_rejected_after_${generationAttempts}_attempts`, ...lastFailure.diagnostics]
+          };
         }
+        continue;
       }
 
       return {
-        ok: false,
-        errorCode: (lastValidation && lastValidation.errorCode) || "PODCAST_DRILL_PASS1_INVALID_JSON",
-        diagnostics: [(lastValidation && lastValidation.errorCode) || "PODCAST_DRILL_PASS1_INVALID_JSON"]
-      };
-    }
-
-    if (!rawOutput) {
-      return {
-        ok: false,
-        errorCode: "PODCAST_DRILL_PASS1_EMPTY_OUTPUT",
-        diagnostics: ["No output from provider"]
-      };
-    }
-
-    const validation = validatePass1Output(rawOutput, { requiredTopic: normalized.topic });
-    if (!validation.valid) {
-      return {
-        ok: false,
-        errorCode: validation.errorCode,
-        diagnostics: [validation.errorCode]
-      };
-    }
-
-    const lineCount = validation.parsed.lines.length;
-    if (lineCount < expectedLineRange.min || lineCount > expectedLineRange.max) {
-      return {
-        ok: false,
-        errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT",
-        diagnostics: ["PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT"]
+        ok: true,
+        pass1Result: {
+          topic: normalized.topic,
+          grammarFocus: normalized.grammarFocus,
+          learnerBoundary: {
+            boundaryText: normalized.learnerBoundaryText,
+            bannedConcepts: normalized.bannedConcepts
+          },
+          targetDurationSec: normalized.targetDurationSec,
+          ...validation.parsed,
+          diagnostics: [
+            ...(Array.isArray(validation.parsed.diagnostics) ? validation.parsed.diagnostics : []),
+            ...(Array.isArray(reviewResult.diagnostics) ? reviewResult.diagnostics : [])
+          ]
+        }
       };
     }
 
     return {
-      ok: true,
-      pass1Result: {
-        topic: normalized.topic,
-        grammarFocus: normalized.grammarFocus,
-        learnerBoundary: {
-          boundaryText: normalized.learnerBoundaryText,
-          bannedConcepts: normalized.bannedConcepts
-        },
-        targetDurationSec: normalized.targetDurationSec,
-        ...validation.parsed
-      }
+      ok: false,
+      errorCode: lastFailure.errorCode,
+      diagnostics: lastFailure.diagnostics
     };
   }
 

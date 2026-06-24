@@ -1,51 +1,13 @@
 "use strict";
 
 const { stripMarkdownFence } = require("./providerAdapter");
+const { buildRubyAnnotationPlan } = require("./rubyMarkupValidator");
 
 const KANJI_RE = /[\u4E00-\u9FFF]/;
 const JAPANESE_SPEAKER_ROLES = new Set(["speaker_male_ja", "speaker_female_ja"]);
 
 function containsKanji(text) {
   return typeof text === "string" && KANJI_RE.test(text);
-}
-
-function isRubyOnlyMarkup(text) {
-  if (typeof text !== "string" || !text.trim()) {
-    return false;
-  }
-  const tagOnly = text.replace(/<\/?(ruby|rt|rp)>/g, "");
-  return !/[<>]/.test(tagOnly);
-}
-
-function stripRuby(text) {
-  if (typeof text !== "string") {
-    return "";
-  }
-  return text
-    .replace(/<rt>[\s\S]*?<\/rt>/g, "")
-    .replace(/<rp>[\s\S]*?<\/rp>/g, "")
-    .replace(/<\/?ruby>/g, "")
-    .trim();
-}
-
-function extractRubySpeakableText(text) {
-  if (typeof text !== "string" || !/<ruby>/i.test(text)) {
-    return "";
-  }
-
-  // Pass the original Japanese text (kanji + kana) to Azure TTS by stripping
-  // only the ruby markup while keeping the base layer intact.
-  //
-  // Why not extract pure kana readings?
-  // Kana-only strings lose word-boundary information. In extracted kana, a word
-  // like はやく placed after particle が produces the sequence がはやく, and Azure
-  // TTS — correctly applying Japanese particle rules — reads は as ワ, giving
-  // わやく instead of the correct はやく.
-  //
-  // With the original kanji+kana text (お子さんが早く…), Azure's Japanese
-  // language model knows 早く is a word and reads its は as は, while still
-  // reading a standalone particle は (明日は天気が…) correctly as ワ.
-  return stripRuby(text);
 }
 
 function buildRubyPrompt(items) {
@@ -125,32 +87,15 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
     return source;
   }
 
-  const byStepId = new Map();
-  for (const item of parsedItems) {
-    const stepId = String(item && item.stepId || "").trim();
-    const rubyText = String(item && item.rubyText || "").trim();
-    if (!stepId || !rubyText || !isRubyOnlyMarkup(rubyText)) {
-      continue;
-    }
-
-    const original = candidates.find((candidate) => candidate.stepId === stepId);
-    if (!original) {
-      continue;
-    }
-
-    if (stripRuby(rubyText) !== original.text) {
-      continue;
-    }
-
-    byStepId.set(stepId, {
-      rubyText,
-      speechText: extractRubySpeakableText(rubyText)
-    });
-  }
-
-  if (byStepId.size === 0) {
+  // Validate every candidate atomically. If any item is invalid, missing,
+  // duplicated, or unexpected, apply none and preserve the plain text. The
+  // plan's diagnostics never carry raw provider output.
+  const plan = buildRubyAnnotationPlan(candidates, parsedItems);
+  if (!plan.ok) {
     return source;
   }
+
+  const byStepId = plan.plan;
 
   const nextPlaybackSteps = playbackSteps.map((step) => {
     const stepId = String(step && step.stepId || "").trim();

@@ -16,12 +16,18 @@ function resolveContentTargets() {
   return { dialogueLines: `${DIALOGUE_PRACTICE_LINE_RANGE.min}-${DIALOGUE_PRACTICE_LINE_RANGE.max}` };
 }
 
-function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts) {
+function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, rejectionFeedback) {
   const ct = resolveContentTargets();
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;
   const boundaryLine = learnerBoundaryText ? String(learnerBoundaryText).trim() : null;
   const bannedList = Array.isArray(bannedConcepts) ? bannedConcepts.slice() : [];
+  // Reviewer rejection feedback is folded directly into the prompt so the
+  // provider sees the correction. Non-array values (e.g. a stray duration) are
+  // ignored, keeping the first-attempt prompt byte-identical.
+  const feedbackLines = Array.isArray(rejectionFeedback)
+    ? rejectionFeedback.map((f) => String(f || "").trim()).filter((f) => f)
+    : [];
 
   const prompt = [
     "You are generating Pass 1 dialogue material for a canonical Dialogue Practice lesson as STRICT JSON.",
@@ -90,7 +96,16 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     "- Do not include estimatedDurationSec or other legacy fields."
   ].join("\n");
 
-  return prompt;
+  if (feedbackLines.length === 0) {
+    return prompt;
+  }
+
+  return [
+    prompt,
+    "",
+    "A previous attempt was rejected by linguistic review. Fix these issues:",
+    ...feedbackLines.map((line) => `- ${line}`)
+  ].join("\n");
 }
 
 module.exports = {

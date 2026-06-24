@@ -316,6 +316,44 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewDialoguePractice(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item, index) => ({
+        id: item.id || `dl-line-${index + 1}`,
+        valid: true,
+        checks: {
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          coherentResponseToPrevious: true,
+          registerConsistent: true,
+          speakerConsistent: true,
+          learnerBoundaryRespected: true,
+          grammarFocusUsedNaturally: true,
+          noTeachingOrMetaLanguage: true,
+          notDuplicateOrNearDuplicate: true,
+          supportsNaturalConversationArc: true,
+          doesNotLeaveConversationUnresolved: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_DIALOGUE_PRACTICE_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["DIALOGUE_PRACTICE_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "dialogue_practice_linguistic_review"
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
@@ -323,6 +361,7 @@ function createProviderAdapter(env) {
     reviewTransformationDrill,
     reviewVocabularyDrill,
     reviewProgressiveGrammarDrill,
+    reviewDialoguePractice,
     stripMarkdownFence,
     mode
   };
