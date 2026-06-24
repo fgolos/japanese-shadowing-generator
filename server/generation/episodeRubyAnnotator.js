@@ -54,8 +54,11 @@ async function annotateEpisodeTextWithRuby(scaffoldingResult, options) {
   for (const step of playbackSteps) {
     const stepId = String(step && step.stepId || "").trim();
     const role = String(step && step.role || "").trim();
-    const text = String(step && step.text || "").trim();
-    if (!stepId || !JAPANESE_SPEAKER_ROLES.has(role) || !containsKanji(text)) {
+    // Preserve the candidate text character-for-character; trimming is used only
+    // to decide whether the text is empty, never to mutate what is sent to the
+    // provider or compared against accepted annotations.
+    const text = typeof (step && step.text) === "string" ? step.text : String(step && step.text || "");
+    if (!stepId || !JAPANESE_SPEAKER_ROLES.has(role) || !text.trim() || !containsKanji(text)) {
       continue;
     }
     candidates.push({

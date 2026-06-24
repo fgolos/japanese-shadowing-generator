@@ -178,3 +178,71 @@ test("ruby annotation sets original Japanese text as speechText, preserving へ 
   assert.equal(result.playbackSteps[0].speechText, "学校へ行きます。");
   assert.equal(result.synthesisPlan.synthesisRequests[0].text, "学校へ行きます。");
 });
+
+test("ruby annotation rejects provider markup that trims source whitespace (atomic)", async () => {
+  const original = "  昨夜、すしをたべた。  ";
+  const scaffolding = buildScaffolding(original);
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          // Provider dropped the leading/trailing whitespace in the base layer.
+          items: [{ stepId: "s1", rubyText: "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  // Atomic rejection: nothing is applied; the exact original text is preserved.
+  assert.equal(result.playbackSteps[0].text, original);
+  assert.equal(result.playbackSteps[0].speechText, null);
+  assert.equal(result.playbackInstances[0].text, original);
+  assert.equal(result.playbackInstances[0].speakableText, original);
+  assert.equal(result.episode.sections[0].steps[0].text, original);
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, original);
+});
+
+test("ruby annotation accepts markup preserving leading, trailing and internal whitespace", async () => {
+  const original = "  昨夜　、 すしを たべた。 ";
+  const scaffolding = buildScaffolding(original);
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          // Base layer keeps every original space exactly.
+          items: [{ stepId: "s1", rubyText: "  <ruby>昨夜<rt>ゆうべ</rt></ruby>　、 すしを たべた。 " }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  assert.equal(result.playbackSteps[0].text, "  <ruby>昨夜<rt>ゆうべ</rt></ruby>　、 すしを たべた。 ");
+  // Episode, steps, instances and speechText preserve the exact original base text.
+  assert.equal(result.playbackSteps[0].speechText, original);
+  assert.equal(result.playbackInstances[0].speakableText, original);
+  assert.equal(result.episode.sections[0].steps[0].speechText, original);
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, original);
+});
+
+test("ruby annotation sends the exact untrimmed source text to the provider", async () => {
+  const original = "  昨夜、すしをたべた。  ";
+  const scaffolding = buildScaffolding(original);
+  let receivedPrompt = null;
+  const adapter = {
+    async generateRubyAnnotations(request) {
+      receivedPrompt = request && request.prompt;
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "  <ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。  " }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  // The prompt embeds JSON of the candidates; the exact untrimmed text must be present.
+  assert.equal(typeof receivedPrompt, "string");
+  assert.ok(receivedPrompt.includes(JSON.stringify(original)));
+  // And the accepted annotation round-trips to the exact original base text.
+  assert.equal(result.playbackSteps[0].speechText, original);
+});
+
