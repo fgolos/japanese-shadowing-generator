@@ -472,7 +472,7 @@ test("mock generation yields valid evidence-bearing pairs for an arbitrary inven
   });
 
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.pass1Result.sentencePairs.length, 12);
+  assert.equal(result.pass1Result.sentencePairs.length, 8);
   for (const pair of result.pass1Result.sentencePairs) {
     assert.ok(Array.isArray(pair.targetEvidenceSpansJa) && pair.targetEvidenceSpansJa.length >= 1);
     for (const span of pair.targetEvidenceSpansJa) {
@@ -481,9 +481,11 @@ test("mock generation yields valid evidence-bearing pairs for an arbitrary inven
   }
 });
 
-test("mock generation produces the expected pair count at every duration for a real grammar string", async () => {
+test("mock generation produces the stable core pair count at every duration for a real grammar string", async () => {
+  // Stage 4: the unique core set is stable; targetDurationSec no longer changes
+  // how many unique sentence pairs are generated.
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
-  for (const [targetDurationSec, expectedPairCount] of [[180, 8], [300, 12], [420, 17]]) {
+  for (const targetDurationSec of [180, 300, 420]) {
     const result = await generator.generatePass1({
       topic: "週末",
       grammarTarget: "～たり～たりする",
@@ -491,7 +493,7 @@ test("mock generation produces the expected pair count at every duration for a r
       targetDurationSec
     });
     assert.equal(result.ok, true, `expected ok for duration ${targetDurationSec}: ${JSON.stringify(result)}`);
-    assert.equal(result.pass1Result.sentencePairs.length, expectedPairCount);
+    assert.equal(result.pass1Result.sentencePairs.length, 8);
   }
 });
 

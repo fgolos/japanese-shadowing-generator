@@ -120,7 +120,9 @@ test("pause calculation is deterministic and bounded", () => {
   assert.ok(longPause > shortPauseA);
 });
 
-test("duration buckets produce expected item counts for 3, 5, 7 minutes", () => {
+test("unique sentence count is a stable core independent of target duration", () => {
+  // Stage 4: targetDurationSec no longer changes how many unique sentences the
+  // builder renders. Playback duration is scaled downstream by the budgeter.
   const base = {
     topic: "勉強",
     grammarTarget: "〜たり〜たりする",
@@ -135,8 +137,8 @@ test("duration buckets produce expected item counts for 3, 5, 7 minutes", () => 
   const countItems = (episode) => Math.floor(episode.sections[1].steps.length / 3);
 
   assert.equal(countItems(episode3), 8);
-  assert.equal(countItems(episode5), 12);
-  assert.equal(countItems(episode7), 17);
+  assert.equal(countItems(episode5), 8);
+  assert.equal(countItems(episode7), 8);
 });
 
 test("duplicate provider pairs are removed", () => {

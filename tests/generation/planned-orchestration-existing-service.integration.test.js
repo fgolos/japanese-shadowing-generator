@@ -112,7 +112,7 @@ const PROGRESSIVE_TARI_PAIRS = [
 ];
 
 function buildProgressivePass1Adapter() {
-  const sentencePairs = PROGRESSIVE_TARI_PAIRS.map((pair, index) => ({
+  const sentencePairs = PROGRESSIVE_TARI_PAIRS.slice(0, 8).map((pair, index) => ({
     englishMeaning: pair.englishMeaning,
     japaneseSentence: pair.japaneseSentence,
     targetEvidenceSpansJa: ["たり"],

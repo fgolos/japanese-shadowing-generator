@@ -8,23 +8,15 @@ const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
 
-function resolveProgressiveDurationProfile(targetDurationSec) {
-  const sec = normalizeTargetDurationSec(targetDurationSec);
-  if (sec <= 180) {
-    return {
-      sentenceCount: 8,
-      pauseMultiplier: 1.1
-    };
-  }
-  if (sec <= 300) {
-    return {
-      sentenceCount: 12,
-      pauseMultiplier: 1.5
-    };
-  }
+// Stage 4: the unique core set is stable and independent of targetDurationSec.
+// Playback duration is scaled downstream by the deterministic budgeter, never by
+// inventing more unique sentences or stretching pauses up front.
+const PROGRESSIVE_CORE_SENTENCE_COUNT = 8;
+
+function resolveProgressiveDurationProfile() {
   return {
-    sentenceCount: 17,
-    pauseMultiplier: 2.4
+    sentenceCount: PROGRESSIVE_CORE_SENTENCE_COUNT,
+    pauseMultiplier: 1.0
   };
 }
 

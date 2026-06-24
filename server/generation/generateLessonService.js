@@ -154,7 +154,8 @@ function createGenerateLessonService(env, options) {
         await trackStage("composing_episode");
         const scaffoldingResultRaw = await episodeComposer(
           episodeScaffoldingInput,
-          resolveEpisodeSynthesisOptions(options)
+          resolveEpisodeSynthesisOptions(options),
+          { targetDurationSec: resolvedTargetDurationSec }
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
         await trackStage("episode_composed");
@@ -231,7 +232,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             drillResult.episode,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -353,7 +355,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             vocabularyResult.episode,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -469,7 +472,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             episodeInput,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -600,7 +604,8 @@ function createGenerateLessonService(env, options) {
       try {
         const scaffoldingResultRaw = await episodeComposer(
           pass2Result.episode,
-          resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+          resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+          { targetDurationSec: resolvedTargetDurationSec }
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
         await trackStage("episode_composed");

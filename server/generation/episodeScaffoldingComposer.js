@@ -7,6 +7,7 @@ const {
 const { buildPlaybackStepsFromEpisode } = require("./episodePlaybackStepAdapter");
 const { expandEpisodePlaybackInstances } = require("./episodePlaybackInstanceExpander");
 const { buildEpisodeSynthesisPlan } = require("./episodeSynthesisPlanner");
+const { budgetEpisodeDuration } = require("./episodeDurationBudgeter");
 
 const EPISODE_SCAFFOLDING_COMPOSITION_ERROR_CODE = "EPISODE_SCAFFOLDING_COMPOSITION_INVALID";
 
@@ -20,7 +21,7 @@ function createError(stage, message, causeCode) {
   return error;
 }
 
-function composeEpisodeScaffolding(input, options) {
+function composeEpisodeScaffolding(input, options, budgetOptions) {
   const episode = buildEpisodeV1(input);
 
   const contractValidation = validateEpisodeV1(episode);
@@ -32,9 +33,26 @@ function composeEpisodeScaffolding(input, options) {
     );
   }
 
+  // Stage 4: deterministic playback-duration budgeting. Applied AFTER the
+  // canonical episode is built and validated and BEFORE playback expansion and
+  // synthesis. It scales how existing content is practised; it never changes the
+  // unique content. When no target is supplied the episode is left untouched.
+  let durationBudget = null;
+  let budgetedEpisode = episode;
+  const targetDurationSec = budgetOptions && budgetOptions.targetDurationSec;
+  if (Number.isFinite(Number(targetDurationSec)) && Number(targetDurationSec) > 0) {
+    try {
+      const budgetResult = budgetEpisodeDuration(episode, { targetDurationSec });
+      budgetedEpisode = budgetResult.episode;
+      durationBudget = budgetResult.diagnostics;
+    } catch (error) {
+      throw createError("episode_duration_budget", error.message, error.code);
+    }
+  }
+
   let playbackStepResult;
   try {
-    playbackStepResult = buildPlaybackStepsFromEpisode(episode);
+    playbackStepResult = buildPlaybackStepsFromEpisode(budgetedEpisode);
   } catch (error) {
     throw createError("playback_step_adapter", error.message, error.code);
   }
@@ -54,7 +72,8 @@ function composeEpisodeScaffolding(input, options) {
   }
 
   return {
-    episode,
+    episode: budgetedEpisode,
+    durationBudget,
     playbackSteps: playbackStepResult.playbackSteps,
     repeatExpansionDeferred: playbackStepResult.repeatExpansionDeferred,
     playbackInstances,

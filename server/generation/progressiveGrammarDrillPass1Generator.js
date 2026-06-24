@@ -16,6 +16,10 @@ const {
 const MAX_EVIDENCE_SPANS = 6;
 const MAX_EVIDENCE_SPAN_LENGTH = 40;
 
+// Stage 4: the stable validated core set of unique sentence pairs. Duration no
+// longer changes how many unique sentences are generated.
+const PROGRESSIVE_CORE_PAIR_COUNT = 8;
+
 // Independent linguistic reviewer for progressive sentence pairs. All grammar
 // correctness judgement lives here; the generator's deterministic validation
 // only proves structural facts about the evidence spans (PART B/C).
@@ -30,14 +34,12 @@ const progressiveReviewRunner = createReviewRunner({
 });
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
-    function resolveExpectedPairCount(targetDurationSec) {
-      if (targetDurationSec <= 180) {
-        return 8;
-      }
-      if (targetDurationSec <= 300) {
-        return 12;
-      }
-      return 17;
+    // Stage 4: the unique core set is stable and independent of targetDurationSec.
+    // Playback duration is scaled downstream by the deterministic budgeter (extra
+    // practice passes, repeat/shadow cycles, pause adjustments), never by inventing
+    // more unique sentences.
+    function resolveExpectedPairCount() {
+      return PROGRESSIVE_CORE_PAIR_COUNT;
     }
 
   const adapter = (options && options.adapter) || null;
@@ -364,7 +366,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
   async function generatePass1(input) {
     const normalized = normalizeInput(input);
-    const expectedPairCount = resolveExpectedPairCount(normalized.targetDurationSec);
+    const expectedPairCount = resolveExpectedPairCount();
     const generationAttempts = mode === "mock" ? 1 : 3;
 
     let lastFailureDiagnostics = ["progressive_generation_failed"];

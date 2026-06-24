@@ -108,10 +108,11 @@ test("transformation drill builder emits canonical section order", () => {
   assert.deepEqual(episode.sections.map((section) => section.type), SECTION_ORDER);
 });
 
-test("transformation drill profile scales by target duration", () => {
+test("transformation drill core item count is stable across target durations", () => {
+  // Stage 4: the creative path's unique core set no longer scales with duration.
   assert.deepEqual(resolveItemProfile(180), { practice: 8 });
-  assert.deepEqual(resolveItemProfile(300), { practice: 12 });
-  assert.deepEqual(resolveItemProfile(420), { practice: 16 });
+  assert.deepEqual(resolveItemProfile(300), { practice: 8 });
+  assert.deepEqual(resolveItemProfile(420), { practice: 8 });
 });
 
 test("transformation drill uses four-step practice groups with clear/natural answer identity", () => {

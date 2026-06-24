@@ -16,19 +16,18 @@ const MAX_REPEAT_PAUSE_MS = 5600;
 const MIN_SHADOW_PAUSE_MS = 800;
 const MAX_SHADOW_PAUSE_MS = 5200;
 
+// Stage 4: stable validated core size for the legacy creative (instruction-only)
+// transformation path. Source-bound worksheets always preserve every analyzed
+// item. Playback duration is scaled downstream by the deterministic budgeter,
+// never by inventing more unique transformation items.
+const TRANSFORMATION_CORE_ITEM_COUNT = 8;
+
 function normalizeSentence(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function resolveItemProfile(targetDurationSec) {
-  const sec = Number(targetDurationSec);
-  if (Number.isFinite(sec) && sec <= 180) {
-    return { practice: 8 };
-  }
-  if (Number.isFinite(sec) && sec <= 300) {
-    return { practice: 12 };
-  }
-  return { practice: 16 };
+function resolveItemProfile() {
+  return { practice: TRANSFORMATION_CORE_ITEM_COUNT };
 }
 
 function toFriendlyFormName(value) {

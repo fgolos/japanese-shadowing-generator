@@ -23,6 +23,10 @@ const {
 } = require("./japaneseTextPolicy");
 const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
 
+// Stage 4: stable validated core size for free-topic vocabulary generation. The
+// unique term count no longer varies with targetDurationSec.
+const VOCABULARY_CORE_ITEM_COUNT = 7;
+
 function extractFirstJsonObject(text) {
   const source = String(text || "");
   const startIndex = source.indexOf("{");
@@ -91,14 +95,15 @@ function parseVocabularyGenerationJson(rawOutput) {
 }
 
 function resolveItemProfile(targetDurationSec) {
+  // Stage 4: the unique core set is stable and independent of targetDurationSec.
+  // Manual vocabulary lists always preserve every supplied term; for free-topic
+  // generation the core item count is fixed. Playback duration is scaled
+  // downstream by the deterministic budgeter, never by inventing more terms.
   const sec = Number(targetDurationSec);
-  if (Number.isFinite(sec) && sec <= 180) {
-    return { durationLabel: "3m", practice: 4 };
-  }
-  if (Number.isFinite(sec) && sec <= 300) {
-    return { durationLabel: "5m", practice: 7 };
-  }
-  return { durationLabel: "7m", practice: 10 };
+  const durationLabel = Number.isFinite(sec) && sec <= 180
+    ? "3m"
+    : (Number.isFinite(sec) && sec <= 300 ? "5m" : "7m");
+  return { durationLabel, practice: VOCABULARY_CORE_ITEM_COUNT };
 }
 
 function normalizeJapaneseTerm(value) {

@@ -58,7 +58,7 @@ const PROGRESSIVE_WISH_PREDICATES = [
 ];
 
 function buildProgressivePass1Adapter() {
-  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
+  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.slice(0, 8).map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
     targetEvidenceSpansJa: ["といい"],

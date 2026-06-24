@@ -73,6 +73,39 @@ test("generateLessonService succeeds for mocked real AI vocabulary episode with 
               collocationMeaningEn: "wear a T-shirt.",
               exampleJa: "夏は白いTシャツを着ます。",
               exampleEn: "I wear a white T-shirt in summer."
+            },
+            {
+              id: "item-5",
+              wordJa: "PC",
+              readingKana: "ぴーしー",
+              pronunciations: [{ surface: "PC", readingKana: "ぴーしー" }],
+              meaningEn: "personal computer",
+              collocationJa: "PCで作業する。",
+              collocationMeaningEn: "work on a PC.",
+              exampleJa: "家ではPCで作業します。",
+              exampleEn: "I work on a PC at home."
+            },
+            {
+              id: "item-6",
+              wordJa: "USB",
+              readingKana: "ゆーえすびー",
+              pronunciations: [{ surface: "USB", readingKana: "ゆーえすびー" }],
+              meaningEn: "USB",
+              collocationJa: "USBを使う。",
+              collocationMeaningEn: "use a USB.",
+              exampleJa: "通勤中にUSBを使います。",
+              exampleEn: "I use a USB during my commute."
+            },
+            {
+              id: "item-7",
+              wordJa: "URL",
+              readingKana: "ゆーあーるえる",
+              pronunciations: [{ surface: "URL", readingKana: "ゆーあーるえる" }],
+              meaningEn: "URL",
+              collocationJa: "URLを送る。",
+              collocationMeaningEn: "send a URL.",
+              exampleJa: "朝に仕事のURLを送ります。",
+              exampleEn: "I send a work URL in the morning."
             }
           ]
         })
