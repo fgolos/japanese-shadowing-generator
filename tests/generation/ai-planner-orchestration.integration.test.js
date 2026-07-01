@@ -34,7 +34,7 @@ function buildBrief(format) {
       return {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a"],
+        suppliedVocabularyItems: [{ value: "term-a", mode: "exact_term" }],
         topicOrSourceScope: "fruit",
         generationConstraints: ["use each term"]
       };

@@ -250,25 +250,35 @@ function createProviderAdapter(env) {
     const reviewSource = String(context.source || "free_topic").trim().toLowerCase();
 
     if (mode === "mock") {
-      const mockReview = items.map((item) => ({
-        id: item.id || `item-${items.indexOf(item) + 1}`,
-        valid: true,
-        checks: {
-          fullReadingCorrect: true,
-          latinPronunciationsCorrect: true,
-          pronunciationsConsistent: true,
-          meaningAccurate: true,
-          collocationNatural: true,
-          exampleUsesIntendedSense: true,
-          exampleMeaningAligned: true,
-          naturalJapanese: true,
-          learnerLevelAppropriate: true,
-          ...(reviewSource === "manual_vocabulary_list"
-            ? { requestedTermPreserved: true }
-            : { topicRelevant: true })
-        },
-        reason: null
-      }));
+      const itemModes = Array.isArray(context.itemModes) ? context.itemModes : [];
+      const mockReview = items.map((item, index) => {
+        let sourceSpecificChecks;
+        if (reviewSource === "manual_vocabulary_list") {
+          // Each manual-list item is judged with the check matching its mode.
+          sourceSpecificChecks = itemModes[index] === "requested_concept"
+            ? { requestedConceptAligned: true }
+            : { exactTermPreserved: true };
+        } else {
+          sourceSpecificChecks = { topicRelevant: true };
+        }
+        return {
+          id: item.id || `item-${index + 1}`,
+          valid: true,
+          checks: {
+            fullReadingCorrect: true,
+            latinPronunciationsCorrect: true,
+            pronunciationsConsistent: true,
+            meaningAccurate: true,
+            collocationNatural: true,
+            exampleUsesIntendedSense: true,
+            exampleMeaningAligned: true,
+            naturalJapanese: true,
+            learnerLevelAppropriate: true,
+            ...sourceSpecificChecks
+          },
+          reason: null
+        };
+      });
       return {
         rawOutput: JSON.stringify(mockReview),
         diagnostics: ["MOCK_VOCABULARY_DRILL_REVIEW"]

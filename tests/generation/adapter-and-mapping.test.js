@@ -165,19 +165,27 @@ test("mock vocabulary review emits topicRelevant for free_topic only", async () 
 
   const parsed = JSON.parse(result.rawOutput);
   assert.equal(parsed[0].checks.topicRelevant, true);
-  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "requestedTermPreserved"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "exactTermPreserved"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "requestedConceptAligned"), false);
 });
 
-test("mock vocabulary review emits requestedTermPreserved for manual list only", async () => {
+test("mock vocabulary review emits per-item mode checks for a manual list", async () => {
   const adapter = createProviderAdapter({ GENERATION_MODE: "mock" });
   const result = await adapter.reviewVocabularyDrill({
     prompt: "review",
-    items: [{ id: "item-1" }],
-    context: { source: "manual_vocabulary_list" }
+    items: [{ id: "item-1" }, { id: "item-2" }],
+    context: { source: "manual_vocabulary_list", itemModes: ["exact_term", "requested_concept"] }
   });
 
   const parsed = JSON.parse(result.rawOutput);
-  assert.equal(parsed[0].checks.requestedTermPreserved, true);
+  // Exact-term item carries exactTermPreserved (never requestedConceptAligned).
+  assert.equal(parsed[0].checks.exactTermPreserved, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "requestedConceptAligned"), false);
+  // Concept item carries requestedConceptAligned (never exactTermPreserved).
+  assert.equal(parsed[1].checks.requestedConceptAligned, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[1].checks, "exactTermPreserved"), false);
+  // The legacy uniform requestedTermPreserved check is gone entirely.
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "requestedTermPreserved"), false);
   assert.equal(Object.prototype.hasOwnProperty.call(parsed[0].checks, "topicRelevant"), false);
 });
 

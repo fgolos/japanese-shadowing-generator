@@ -79,7 +79,22 @@ function buildEpisodeStep(input) {
     synthesisSpeed: Number.isFinite(source.synthesisSpeed) ? source.synthesisSpeed : 1,
     interaction: source.interaction || "listen",
     expectsLearnerResponse: Boolean(source.expectsLearnerResponse),
-    pausePromptLabel: typeof source.pausePromptLabel === "undefined" ? null : source.pausePromptLabel
+    pausePromptLabel: typeof source.pausePromptLabel === "undefined" ? null : source.pausePromptLabel,
+    grammarEvidenceSpansJa: Array.isArray(source.grammarEvidenceSpansJa)
+      ? source.grammarEvidenceSpansJa.map((span) => String(span || "")).filter(Boolean)
+      : [],
+    // Structured transformation-practice provenance. These survive the contract
+    // whitelist so downstream validation can verify each cue/item against its
+    // authoritative source section without parsing step IDs.
+    ...(typeof source.sourceSectionId === "string" && source.sourceSectionId.trim()
+      ? { sourceSectionId: source.sourceSectionId.trim() }
+      : {}),
+    ...(typeof source.sourceSectionObjective === "string" && source.sourceSectionObjective.trim()
+      ? { sourceSectionObjective: source.sourceSectionObjective }
+      : {}),
+    ...(Number.isInteger(source.sourceIndex) && source.sourceIndex >= 1
+      ? { sourceIndex: source.sourceIndex }
+      : {})
   };
 }
 
@@ -574,32 +589,6 @@ function validateProgressiveBoundarySection(section, sectionIndex, expectedType,
   }
 }
 
-function normalizeGrammarNeedles(grammarFocus) {
-  const raw = String(grammarFocus || "").trim().replace(/\s+/g, "");
-  const needles = (raw.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF々ヶー〜～]+/g) || [])
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
-  const set = new Set(needles);
-  if (raw.includes("たり")) {
-    set.add("たり");
-  }
-  if (raw.includes("といい")) {
-    set.add("といい");
-  }
-  if (raw.includes("たい")) {
-    set.add("たい");
-  }
-  return Array.from(set);
-}
-
-function sentenceUsesGrammarNeedle(text, needles) {
-  const sentence = String(text || "").replace(/\s+/g, "");
-  if (!sentence || !Array.isArray(needles) || needles.length === 0) {
-    return true;
-  }
-  return needles.some((needle) => needle && sentence.includes(needle));
-}
-
 function validateProgressiveSentences(section, episode, diagnostics) {
   const steps = Array.isArray(section && section.steps) ? section.steps : [];
   if (steps.length === 0 || steps.length % 3 !== 0) {
@@ -607,9 +596,6 @@ function validateProgressiveSentences(section, episode, diagnostics) {
     return;
   }
 
-  const grammarNeedles = normalizeGrammarNeedles(
-    episode && episode.learnerBoundary && episode.learnerBoundary.grammarFocus
-  );
   const seenPairKeys = new Set();
 
   for (let index = 0; index < steps.length; index += 3) {
@@ -695,8 +681,33 @@ function validateProgressiveSentences(section, episode, diagnostics) {
     if (Number(jaNaturalStep.synthesisSpeed) < PROGRESSIVE_NATURAL_SPEED_MIN) {
       diagnostics.push(`/sections/1/steps/${index + 2}/synthesisSpeed must be natural speed`);
     }
-    if (!sentenceUsesGrammarNeedle(clearText, grammarNeedles)) {
-      diagnostics.push(`/sections/1/steps/${index + 1}/text must include requested grammar target`);
+    // Grammar presence is validated strictly against the reviewer-approved
+    // evidence spans carried on the step. Every accepted pair must carry at
+    // least one non-empty reviewed span; the clear and natural steps must carry
+    // identical spans; and every span must be an exact substring of the
+    // sentence. There is no fallback to the raw planner grammar target.
+    const clearSpans = Array.isArray(jaClearStep.grammarEvidenceSpansJa)
+      ? jaClearStep.grammarEvidenceSpansJa.map((span) => String(span || "").trim()).filter(Boolean)
+      : [];
+    const naturalSpans = Array.isArray(jaNaturalStep.grammarEvidenceSpansJa)
+      ? jaNaturalStep.grammarEvidenceSpansJa.map((span) => String(span || "").trim()).filter(Boolean)
+      : [];
+    if (clearSpans.length === 0) {
+      diagnostics.push(`/sections/1/steps/${index + 1}/grammarEvidenceSpansJa must contain at least one reviewed grammar evidence span`);
+    }
+    if (
+      naturalSpans.length !== clearSpans.length
+      || naturalSpans.some((span, spanIndex) => span !== clearSpans[spanIndex])
+    ) {
+      diagnostics.push(`/sections/1/steps/${index + 2}/grammarEvidenceSpansJa must match the clear step's approved spans exactly`);
+    }
+    for (const span of clearSpans) {
+      if (!clearText.includes(span)) {
+        diagnostics.push(`/sections/1/steps/${index + 1}/text must contain the approved grammar evidence span`);
+      }
+      if (!naturalText.includes(span)) {
+        diagnostics.push(`/sections/1/steps/${index + 2}/text must contain the approved grammar evidence span`);
+      }
     }
 
     const pairKey = `${String(enStep.text || "").trim()}::${clearText}`;
@@ -734,27 +745,194 @@ function validateTransformationBoundarySection(section, sectionIndex, diagnostic
 }
 
 function validateTransformationPracticePattern(section, sectionIndex, diagnostics) {
-  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  const allSteps = Array.isArray(section && section.steps) ? section.steps : [];
+  const isCueStep = (step) => String(step && step.id || "").startsWith("tp-section-");
 
-  if (!steps.length) {
+  // Walk the practice steps in their actual emitted order. Deterministic
+  // multi-section cue steps (id "tp-section-N") announce each contiguous source
+  // section; they are NOT stripped out and ignored. Instead their placement is
+  // validated against the surrounding transformation items: a cue must sit at an
+  // item boundary (immediately before a 4-step item), never inside one, its id
+  // must be unique, and its ordinal must strictly increase so the audible A/B/C
+  // grouping matches the source-section order. A non-contiguous repeated section
+  // would reuse or lower an ordinal and therefore fail closed here.
+  const seenCueIds = new Set();
+  let lastCueOrdinal = 0;
+  const practiceGroups = [];
+
+  let ptr = 0;
+  while (ptr < allSteps.length) {
+    const step = allSteps[ptr] || {};
+    if (isCueStep(step)) {
+      if (step.role !== "narrator_en" || containsJapaneseCharacters(step.text) || !containsLatinLetters(step.text)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} section cue must be English-only narrator`);
+      }
+      if (step.interaction !== "listen" || step.expectsLearnerResponse !== false || Number(step.pauseAfterMs) !== 0) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} section cue must be listen-only with zero pause`);
+      }
+      const cueId = String(step.id || "");
+      if (seenCueIds.has(cueId)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} section cue id must be unique`);
+      }
+      seenCueIds.add(cueId);
+      const ordinalMatch = cueId.match(/^tp-section-(\d+)$/);
+      const ordinal = ordinalMatch ? Number(ordinalMatch[1]) : NaN;
+      if (!Number.isInteger(ordinal) || ordinal <= lastCueOrdinal) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} section cue ordinal must increase in source-section order`);
+      } else {
+        lastCueOrdinal = ordinal;
+      }
+      const next = allSteps[ptr + 1];
+      if (!next || isCueStep(next)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} section cue must directly precede a transformation item`);
+      }
+      ptr += 1;
+      continue;
+    }
+
+    // A non-cue step must be the head of a complete 4-step transformation item
+    // with no cue interleaved inside it.
+    if (ptr + 3 >= allSteps.length
+      || isCueStep(allSteps[ptr + 1]) || isCueStep(allSteps[ptr + 2]) || isCueStep(allSteps[ptr + 3])) {
+      diagnostics.push(`/sections/${sectionIndex}/steps/${ptr} must begin a complete 4-step transformation item`);
+      ptr += 1;
+      while (ptr < allSteps.length && !isCueStep(allSteps[ptr])) {
+        ptr += 1;
+      }
+      continue;
+    }
+    practiceGroups.push(ptr);
+    ptr += 4;
+  }
+
+  if (!practiceGroups.length) {
     diagnostics.push(`/sections/${sectionIndex}/steps must contain at least one practice item`);
     return;
   }
 
-  if (steps.length % 4 !== 0) {
-    diagnostics.push(`/sections/${sectionIndex}/steps must contain exactly 4 steps per transformation item`);
-    return;
+  // When section cues are present every source section must be announced,
+  // including the first: the very first practice step must therefore be a cue.
+  if (seenCueIds.size > 0 && !isCueStep(allSteps[0])) {
+    diagnostics.push(`/sections/${sectionIndex}/steps a section cue must precede the first transformation item`);
   }
 
+  // Structured provenance validation. Source-section provenance is carried on
+  // first-class step fields (sourceSectionId / sourceSectionObjective /
+  // sourceIndex), NOT recovered by parsing the "tp-section-N" cue id or item id.
+  //
+  // The check is triggered when the episode is sectioned at all — i.e. it carries
+  // any section cue OR any step bearing provenance. This means provenance cannot
+  // be bypassed by stripping the fields from the steps: the cues still mark the
+  // episode as sectioned, so stripping the fields fails closed instead of
+  // silently skipping the check.
+  const hasStructuredProvenance = allSteps.some((step) => isCueStep(step))
+    || allSteps.some((step) => step && typeof step.sourceSectionId === "string" && step.sourceSectionId);
+  if (hasStructuredProvenance) {
+    const headIndices = new Set(practiceGroups);
+    const seenSectionRuns = new Set();
+    let currentCue = null;
+    let lastSourceIndex = 0;
+
+    const provenanceComplete = (step) => step
+      && typeof step.sourceSectionId === "string" && step.sourceSectionId
+      && typeof step.sourceSectionObjective === "string" && step.sourceSectionObjective
+      && Number.isInteger(step.sourceIndex) && step.sourceIndex >= 1;
+
+    for (let i = 0; i < allSteps.length; i += 1) {
+      const step = allSteps[i] || {};
+      if (isCueStep(step)) {
+        if (!provenanceComplete(step)) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i} section cue must carry complete provenance (sourceSectionId, sourceSectionObjective, sourceIndex>=1)`);
+        }
+        const cueSectionId = typeof step.sourceSectionId === "string" ? step.sourceSectionId : "";
+        if (cueSectionId && seenSectionRuns.has(cueSectionId)) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i} source section ${cueSectionId} must not recur in a separate cue group`);
+        }
+        if (cueSectionId) {
+          seenSectionRuns.add(cueSectionId);
+        }
+        currentCue = {
+          index: i,
+          sectionId: cueSectionId,
+          objective: typeof step.sourceSectionObjective === "string" ? step.sourceSectionObjective : "",
+          sourceIndex: Number.isInteger(step.sourceIndex) ? step.sourceIndex : null,
+          firstItemSourceIndex: null
+        };
+        continue;
+      }
+      if (!headIndices.has(i)) {
+        continue;
+      }
+
+      // Validate all four steps of the item, not just the head: every step must
+      // carry complete provenance and the four must be byte-identical.
+      const itemSteps = [allSteps[i], allSteps[i + 1], allSteps[i + 2], allSteps[i + 3]];
+      let allComplete = true;
+      for (let offset = 0; offset < itemSteps.length; offset += 1) {
+        if (!provenanceComplete(itemSteps[offset])) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i + offset} transformation item step must carry complete provenance (sourceSectionId, sourceSectionObjective, sourceIndex>=1)`);
+          allComplete = false;
+        }
+      }
+
+      const head = itemSteps[0] || {};
+      const headSectionId = typeof head.sourceSectionId === "string" ? head.sourceSectionId : "";
+      const headObjective = typeof head.sourceSectionObjective === "string" ? head.sourceSectionObjective : "";
+      const headSourceIndex = Number.isInteger(head.sourceIndex) ? head.sourceIndex : null;
+
+      // The four steps must share identical provenance.
+      for (let offset = 1; offset < itemSteps.length; offset += 1) {
+        const s = itemSteps[offset] || {};
+        if (String(s.sourceSectionId || "") !== headSectionId
+          || String(s.sourceSectionObjective || "") !== headObjective
+          || (Number.isInteger(s.sourceIndex) ? s.sourceIndex : null) !== headSourceIndex) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i + offset} item provenance must be identical across all four steps`);
+        }
+      }
+
+      // Item must agree with its preceding cue on section id and objective.
+      if (currentCue) {
+        if (headSectionId && currentCue.sectionId && headSectionId !== currentCue.sectionId) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i} item sourceSectionId must match its preceding section cue`);
+        }
+        if (headObjective !== currentCue.objective) {
+          diagnostics.push(`/sections/${sectionIndex}/steps/${i} item sourceSectionObjective must equal the preceding cue objective exactly`);
+        }
+        if (currentCue.firstItemSourceIndex === null) {
+          currentCue.firstItemSourceIndex = headSourceIndex;
+          // The cue's sourceIndex must equal the first item's sourceIndex.
+          if (currentCue.sourceIndex !== headSourceIndex) {
+            diagnostics.push(`/sections/${sectionIndex}/steps/${currentCue.index} section cue sourceIndex must equal its first item's sourceIndex`);
+          }
+        }
+      } else {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${i} transformation item must be preceded by a section cue`);
+      }
+
+      // Global sourceIndex order: strictly increasing across all items, never
+      // resetting when the section changes.
+      if (headSourceIndex === null) {
+        // already reported as incomplete provenance above
+      } else if (headSourceIndex <= lastSourceIndex) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${i} sourceIndex must increase globally in source order`);
+      } else {
+        lastSourceIndex = headSourceIndex;
+      }
+
+      if (!allComplete) {
+        // continue scanning; diagnostics already recorded
+      }
+    }
+  }
 
   const seenPairs = new Set();
   const seenAnswers = new Set();
 
-  for (let index = 0; index < steps.length; index += 4) {
-    const meaning = steps[index] || {};
-    const source = steps[index + 1] || {};
-    const clear = steps[index + 2] || {};
-    const natural = steps[index + 3] || {};
+  for (const index of practiceGroups) {
+    const meaning = allSteps[index] || {};
+    const source = allSteps[index + 1] || {};
+    const clear = allSteps[index + 2] || {};
+    const natural = allSteps[index + 3] || {};
 
     if (meaning.role !== "narrator_en" || containsJapaneseCharacters(meaning.text) || !containsLatinLetters(meaning.text)) {
       diagnostics.push(`/sections/${sectionIndex}/steps/${index} must be English-only narrator meaning`);

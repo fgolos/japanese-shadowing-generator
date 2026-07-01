@@ -759,3 +759,190 @@ test("transformation drill rejects unsupported analyzer exercise kind", async ()
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "TEXTBOOK_EXERCISE_UNSUPPORTED");
 });
+
+function buildMultiSectionAnalysis() {
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.95,
+    objective: {
+      description: "Convert polite to plain.",
+      fromForm: "polite",
+      toForm: "plain",
+      mustPreserve: ["tense", "polarity", "meaning"]
+    },
+    sections: [
+      {
+        id: "section-1",
+        objective: {
+          description: "Convert polite to plain.",
+          fromForm: "polite",
+          toForm: "plain"
+        }
+      },
+      {
+        id: "section-2",
+        objective: {
+          description: "Convert affirmative to negative.",
+          fromForm: "affirmative",
+          toForm: "negative"
+        }
+      }
+    ],
+    items: [
+      { id: "item-1", englishMeaning: "I eat.", sourcePromptJa: "食べます。", answerJa: "食べる。", sectionId: "section-1", sourceIndex: 1 },
+      { id: "item-2", englishMeaning: "She reads.", sourcePromptJa: "読みます。", answerJa: "読む。", sectionId: "section-1", sourceIndex: 2 },
+      { id: "item-3", englishMeaning: "I drink coffee.", sourcePromptJa: "コーヒーを飲みます。", answerJa: "コーヒーを飲まない。", sectionId: "section-2", sourceIndex: 3 },
+      { id: "item-4", englishMeaning: "He goes.", sourcePromptJa: "行きます。", answerJa: "行かない。", sectionId: "section-2", sourceIndex: 4 }
+    ],
+    ambiguities: [],
+    diagnostics: []
+  };
+}
+
+test("transformation drill builder populates structured provenance on cues and item steps", () => {
+  const analysis = buildMultiSectionAnalysis();
+  const episode = buildTextbookExerciseDrillEpisode({
+    analysis,
+    topic: "Textbook exercise",
+    targetDurationSec: 300,
+    items: analysis.items
+  });
+
+  // The contract must accept the builder's own structured provenance.
+  assert.equal(validateEpisodeV1(episode).valid, true);
+
+  const practice = episode.sections[1];
+  const cues = practice.steps.filter((step) => String(step.id).startsWith("tp-section-"));
+  assert.equal(cues.length, 2);
+  for (const cue of cues) {
+    assert.equal(typeof cue.sourceSectionId, "string");
+    assert.ok(cue.sourceSectionId.length > 0);
+    assert.equal(typeof cue.sourceSectionObjective, "string");
+    assert.ok(Number.isInteger(cue.sourceIndex));
+  }
+
+  const itemHeads = practice.steps.filter((step) => /^tp-item-\d+-en$/.test(String(step.id)));
+  for (const head of itemHeads) {
+    assert.ok(head.sourceSectionId === "section-1" || head.sourceSectionId === "section-2");
+    assert.ok(Number.isInteger(head.sourceIndex));
+  }
+
+  // Every item under the first cue belongs to section-1, every item under the
+  // second cue belongs to section-2 — provenance is not parsed from the cue id.
+  const firstCueId = cues[0].sourceSectionId;
+  const secondCueId = cues[1].sourceSectionId;
+  assert.notEqual(firstCueId, secondCueId);
+});
+
+test("transformation drill builder resolves each section objective from analysis.sections", () => {
+  const analysis = buildMultiSectionAnalysis();
+  const episode = buildTextbookExerciseDrillEpisode({
+    analysis,
+    topic: "Textbook exercise",
+    targetDurationSec: 300,
+    items: analysis.items
+  });
+
+  const practice = episode.sections[1];
+  const section1Items = practice.steps.filter((step) => step.sourceSectionId === "section-1");
+  const section2Items = practice.steps.filter((step) => step.sourceSectionId === "section-2");
+
+  assert.ok(section1Items.every((step) => step.sourceSectionObjective === "Convert polite to plain."));
+  assert.ok(section2Items.every((step) => step.sourceSectionObjective === "Convert affirmative to negative."));
+});
+
+// ---------------------------------------------------------------------------
+// Part 3: same-form transformation labels (fromForm === toForm)
+// ---------------------------------------------------------------------------
+
+function boundaryTexts(episode, sectionType) {
+  const section = episode.sections.find((s) => s.type === sectionType);
+  const steps = section && Array.isArray(section.steps) ? section.steps : [];
+  const english = steps.filter((step) => step.role === "narrator_en").map((step) => step.text).join(" ");
+  const japanese = steps
+    .filter((step) => step.role === "speaker_female_ja" || step.role === "speaker_male_ja")
+    .map((step) => step.text)
+    .join(" ");
+  return { english, japanese };
+}
+
+function buildSameFormAnalysis(description) {
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.96,
+    objective: {
+      description,
+      fromForm: "polite",
+      toForm: "polite",
+      mustPreserve: ["politeness"]
+    },
+    items: [
+      { id: "item-1", englishMeaning: "I eat sushi.", sourcePromptJa: "寿司を食べます。", answerJa: "寿司を食べません。" },
+      { id: "item-2", englishMeaning: "She reads.", sourcePromptJa: "本を読みます。", answerJa: "本を読みません。" }
+    ],
+    ambiguities: [],
+    diagnostics: []
+  };
+}
+
+test("same-form polite affirmative to polite negative surfaces the full objective everywhere", () => {
+  const description = "Convert affirmative to negative while staying polite.";
+  const episode = buildTextbookExerciseDrillEpisode({
+    analysis: buildSameFormAnalysis(description),
+    topic: "Worksheet",
+    targetDurationSec: 300,
+    items: buildSameFormAnalysis(description).items
+  });
+
+  const intro = boundaryTexts(episode, SECTION_ORDER[0]);
+  const outro = boundaryTexts(episode, SECTION_ORDER[2]);
+
+  // Title, topic, English intro and English outro all reflect the objective.
+  assert.ok(episode.title.includes(description), episode.title);
+  assert.ok(episode.topic.includes(description), episode.topic);
+  assert.ok(intro.english.includes(description), intro.english);
+  assert.ok(outro.english.includes(description), outro.english);
+
+  // None of them makes the false "polite to polite" X-to-X claim.
+  for (const text of [episode.title, episode.topic, intro.english, outro.english]) {
+    assert.ok(!/polite to polite/i.test(text), text);
+  }
+  // The English outro must NOT fall back to the generic pattern phrasing.
+  assert.ok(!/this transformation pattern/i.test(outro.english), outro.english);
+
+  // Japanese boundary text stays grammatical and neutral (no X-to-X claim).
+  assert.ok(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(intro.japanese));
+  assert.ok(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(outro.japanese));
+  assert.ok(!/丁寧形を丁寧形/.test(intro.japanese), intro.japanese);
+  assert.ok(!/丁寧形を丁寧形/.test(outro.japanese), outro.japanese);
+});
+
+test("same-form polite present to polite past surfaces the full objective everywhere", () => {
+  const description = "Convert present to past while staying polite.";
+  const episode = buildTextbookExerciseDrillEpisode({
+    analysis: buildSameFormAnalysis(description),
+    topic: "Worksheet",
+    targetDurationSec: 300,
+    items: buildSameFormAnalysis(description).items
+  });
+
+  const intro = boundaryTexts(episode, SECTION_ORDER[0]);
+  const outro = boundaryTexts(episode, SECTION_ORDER[2]);
+
+  assert.ok(episode.title.includes(description), episode.title);
+  assert.ok(episode.topic.includes(description), episode.topic);
+  assert.ok(intro.english.includes(description), intro.english);
+  assert.ok(outro.english.includes(description), outro.english);
+
+  for (const text of [episode.title, episode.topic, intro.english, outro.english]) {
+    assert.ok(!/polite to polite/i.test(text), text);
+  }
+  assert.ok(!/this transformation pattern/i.test(outro.english), outro.english);
+
+  assert.ok(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(intro.japanese));
+  assert.ok(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(outro.japanese));
+  assert.ok(!/丁寧形を丁寧形/.test(intro.japanese), intro.japanese);
+  assert.ok(!/丁寧形を丁寧形/.test(outro.japanese), outro.japanese);
+});

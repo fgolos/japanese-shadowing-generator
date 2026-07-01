@@ -344,7 +344,7 @@ test("missing pronunciation coverage fails instead of guessing", async () => {
 
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
-  assert.ok((result.diagnostics || []).some((d) => String(d).includes("missing pronunciation")));
+  assert.ok((result.diagnostics || []).some((d) => String(d).includes("vocabulary_pronunciation_missing")));
 });
 
 test("missing repeated SNS coverage fails rather than being repaired", async () => {
@@ -394,5 +394,5 @@ test("missing repeated SNS coverage fails rather than being repaired", async () 
   // without repair capability. Provider must regenerate items with complete coverage.
   assert.equal(result.ok, false, "Missing SNS pronunciation should fail generation");
   assert.equal(result.errorCode, "VOCABULARY_DRILL_GENERATION_INVALID");
-  assert.ok((result.diagnostics || []).some((d) => String(d).includes("missing pronunciation")));
+  assert.ok((result.diagnostics || []).some((d) => String(d).includes("vocabulary_pronunciation_missing")));
 });

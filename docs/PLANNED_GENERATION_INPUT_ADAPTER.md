@@ -68,15 +68,15 @@ This table is the single source of truth, exported as
 ### Vocabulary drill
 - `topic` ← `generationBrief.topicOrSourceScope`
 - `learnerLevel` ← normalized `settings.learnerLevel`
-- term pool ← non-empty string terms from `generationBrief.suppliedTerms` and
-  `generatedSupportingMaterial.vocabulary`, trimmed and exact-deduplicated
-  (first-seen order preserved). Each supplied candidate string is itself **split
-  on CRLF/LF before trimming**, mirroring the finalized parser
-  (`parseManualVocabularyList`). Without this, a single supplied string holding
-  many newline-separated terms would count as one term in the adapter yet expand
-  into many entries in the generator, bypassing the capacity check.
-- if any terms remain → `contentSource = "manual_vocabulary_list"`,
-  `vocabularyTerms` = newline-joined terms
+- vocabulary items ← the ordered `generationBrief.suppliedVocabularyItems`
+  array, each entry `{ value, mode }` where `mode` is `"exact_term"` or
+  `"requested_concept"`. Item count and order are authoritative and the original
+  interleaving of the two modes is preserved exactly. Values are trimmed; a
+  duplicate value fails closed deterministically (no silent discard). The
+  application performs **no language detection** on the values.
+- if any items remain → `contentSource = "manual_vocabulary_list"`,
+  `vocabularyTerms` = newline-joined values, `vocabularyItemModes` = the parallel
+  array of per-item modes (aligned 1:1 with `vocabularyTerms`)
 - otherwise → `contentSource = "free_topic"`, `vocabularyTerms = ""`
 - `generationBrief.vocabularySelectionObjective` and
   `generationBrief.generationConstraints` are reported as **unapplied** because

@@ -232,7 +232,9 @@ not yet adapted into existing generator inputs.
 
 4. `vocabulary_drill` (`kind: "vocabulary_drill"`)
    - `vocabularySelectionObjective`
-   - `suppliedTerms`
+   - `suppliedVocabularyItems` — an ordered array of `{ value, mode }` entries
+     where `mode` is `"exact_term"` or `"requested_concept"`. The item count and
+     order are authoritative and the interleaving of the two modes is preserved.
    - `topicOrSourceScope`
    - `generationConstraints`
 

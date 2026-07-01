@@ -148,7 +148,15 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         // into the universal request.
         contentSource: generatorInput.contentSource,
         vocabularyTerms: generatorInput.vocabularyTerms
-      });
+      }, Object.prototype.hasOwnProperty.call(generatorInput, "vocabularyItemModes")
+        // vocabularyItemModes carries the authoritative per-item exact_term /
+        // requested_concept metadata. It MUST be forwarded to the vocabulary
+        // generator (in original order) so requested_concept items are never
+        // lost on the real execution path. It is forwarded only when present so
+        // the free_topic shape (no modes) stays unchanged. The whole service
+        // input is deep-cloned by the caller, which isolates this array too.
+        ? { vocabularyItemModes: generatorInput.vocabularyItemModes }
+        : {});
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,

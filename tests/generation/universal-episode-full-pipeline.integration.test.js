@@ -119,7 +119,7 @@ function buildBrief(format) {
       return {
         kind: format,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a"],
+        suppliedVocabularyItems: [{ value: "term-a", mode: "exact_term" }],
         topicOrSourceScope: "fruit",
         generationConstraints: ["use each term"]
       };

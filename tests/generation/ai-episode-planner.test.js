@@ -32,7 +32,7 @@ function buildBrief(format) {
       return {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a"],
+        suppliedVocabularyItems: [{ value: "term-a", mode: "exact_term" }],
         topicOrSourceScope: "fruit",
         generationConstraints: ["use each term"]
       };
@@ -203,7 +203,7 @@ test("a plan that selects an unknown format fails", async () => {
 
 test("a malformed generation brief fails", async () => {
   const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
-  plan.generationBrief = { kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, suppliedTerms: [""], generationConstraints: ["x"] };
+  plan.generationBrief = { kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, suppliedVocabularyItems: [{ value: "", mode: "exact_term" }], generationConstraints: ["x"] };
   const provider = succeedWith(plan);
   const planner = createAiEpisodePlanner({}, { provider });
   const result = await planner.planEpisode(buildRequest());

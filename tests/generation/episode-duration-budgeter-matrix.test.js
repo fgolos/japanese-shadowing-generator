@@ -88,6 +88,7 @@ const VOCABULARY_ITEMS = [
 const PROGRESSIVE_SENTENCE_PAIRS = Array.from({ length: 8 }).map((_, i) => ({
   englishMeaning: `On weekends I do various things (${i + 1}).`,
   japaneseSentence: `毎日勉強したり、復習したり、記録したりします${"あ".repeat(i)}。`,
+  targetEvidenceSpansJa: ["たり"],
   estimatedJapaneseSpeechDurationMs: 2300 + (i * 80)
 }));
 

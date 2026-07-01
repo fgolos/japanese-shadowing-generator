@@ -6,8 +6,16 @@ const assert = require("node:assert/strict");
 const { createTextbookExerciseAnalyzer } = require("../../server/generation/textbookExerciseAnalyzer");
 const { createTextbookExerciseDrillGenerator } = require("../../server/generation/textbookExerciseDrillGenerator");
 const {
-  assertEpisodeSourceTextPreserved
+  assertEpisodeSourceTextPreserved,
+  validateSourceBoundSections,
+  validateSourceBoundDrillItems
 } = require("../../server/generation/transformationDrillStructuredValidator");
+const {
+  buildTextbookExerciseDrillEpisode
+} = require("../../server/generation/textbookExerciseDrillEpisodeBuilder");
+const {
+  sanitizePlannedFailureDiagnostics
+} = require("../../server/generation/plannedFailureDiagnostics");
 const {
   buildMockReviewAllValid
 } = require("../../server/generation/transformationDrillLinguisticReviewer");
@@ -81,6 +89,17 @@ function stampSection(items, sectionId, imageId) {
     sectionId,
     sourceIndex: index + 1,
     provenance: { imageId: imageId || "image-1", sectionId, sourceIndex: index + 1 }
+  }));
+}
+
+// The analyzer assigns a single GLOBAL 1-based sourceIndex across the whole item
+// array (never resetting per section). Fixtures that concatenate several
+// stampSection groups must re-stamp the indexes globally to match.
+function withGlobalSourceIndex(items) {
+  return items.map((it, index) => ({
+    ...it,
+    sourceIndex: index + 1,
+    provenance: { ...it.provenance, sourceIndex: index + 1 }
   }));
 }
 
@@ -320,7 +339,7 @@ function buildMixedAnalysis() {
       { id: "section-2", objective: objective("affirmative", "negative") },
       { id: "section-3", objective: objective("present", "past") }
     ],
-    items: [...polite, ...polarity, ...tense],
+    items: withGlobalSourceIndex([...polite, ...polarity, ...tense]),
     ambiguities: [],
     diagnostics: []
   };
@@ -495,6 +514,144 @@ test("assertEpisodeSourceTextPreserved detects rendered text drift", () => {
 // Requirement 7: unresolved section objective fails closed in generation
 // ===========================================================================
 
+// ===========================================================================
+// Requirement 8: declared analysis.sections order is authoritative
+//
+// The contiguous item section runs must occur in exactly the order the sections
+// are declared in analysis.sections (same count, same ids, same positions).
+// ===========================================================================
+
+// Build an analysis whose declared section order and per-item section runs are
+// independently controllable. itemRunSectionIds lists one section id per item in
+// item order; sourceIndex is stamped globally 1..N (never reset per section), as
+// the real analyzer emits.
+function buildOrderedSectionAnalysis(declaredSectionIds, itemRunSectionIds) {
+  const sections = declaredSectionIds.map((id) => ({ id, objective: objective("polite", "plain") }));
+  const items = itemRunSectionIds.map((sectionId, index) => ({
+    id: `item-${index + 1}`,
+    englishMeaning: `meaning ${index + 1}`,
+    sourcePromptJa: "食べます。",
+    answerJa: "食べる。",
+    sectionId,
+    sourceIndex: index + 1,
+    provenance: { imageId: "image-1", sectionId, sourceIndex: index + 1 }
+  }));
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.95,
+    objective: objective("various", "various"),
+    sections,
+    items,
+    ambiguities: [],
+    diagnostics: []
+  };
+}
+
+test("declared A/B/C with item runs A/B/C passes", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2", "section-3"],
+    ["section-1", "section-1", "section-2", "section-2", "section-3", "section-3"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics || []));
+});
+
+test("declared A/B/C with item runs B/A/C fails (order mismatch)", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2", "section-3"],
+    ["section-2", "section-2", "section-1", "section-1", "section-3", "section-3"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+  assert.ok((result.diagnostics || []).some((d) => /source_section_run_order_mismatch/.test(String(d))));
+  // The diagnostic uses declared numeric positions, never raw section ids.
+  assert.ok((result.diagnostics || []).every((d) => !/section-\d/.test(String(d))));
+});
+
+test("declared A/B/C with item runs A/C/B fails (order mismatch)", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2", "section-3"],
+    ["section-1", "section-1", "section-3", "section-3", "section-2", "section-2"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+  assert.ok((result.diagnostics || []).some((d) => /source_section_run_order_mismatch/.test(String(d))));
+});
+
+test("declared A/B/C with item runs A/B (C has no items) still fails closed", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2", "section-3"],
+    ["section-1", "section-1", "section-2", "section-2"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+});
+
+test("declared A/B/C/A item runs (non-contiguous repetition) still fail closed", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2", "section-3"],
+    ["section-1", "section-2", "section-3", "section-1"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+  assert.ok((result.diagnostics || []).some((d) => /source_section_non_contiguous_at_position/.test(String(d))));
+});
+
+test("single-section declaration with one contiguous run still passes", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1"],
+    ["section-1", "section-1", "section-1"]
+  );
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics || []));
+});
+
+test("validateSourceBoundSections does not reorder items or section text and keeps global 1..N", () => {
+  const analysis = buildOrderedSectionAnalysis(
+    ["section-1", "section-2"],
+    ["section-1", "section-1", "section-2", "section-2"]
+  );
+  const before = JSON.parse(JSON.stringify(analysis.items));
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, true);
+  // Items, sourcePromptJa, answerJa, and ordering are untouched by validation.
+  assert.deepEqual(analysis.items, before);
+  // Global sourceIndex remains exactly 1..N in item order.
+  analysis.items.forEach((it, index) => {
+    assert.equal(it.sourceIndex, index + 1);
+    assert.equal(it.provenance.sourceIndex, index + 1);
+  });
+});
+
+test("emitted cue order for a valid A/B/C worksheet matches declared section order", async () => {
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis: buildMixedAnalysis(),
+    topic: "Worksheet",
+    targetDurationSec: 300,
+    sourceBound: true
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics || []));
+  const practice = result.episode.sections.find((s) => s.type === "transformation_practice");
+  const cueSectionIds = practice.steps
+    .filter((step) => /^tp-section-\d+$/.test(String(step.id)))
+    .map((step) => step.sourceSectionId);
+  // Cues appear exactly in the declared analysis.sections order.
+  assert.deepEqual(cueSectionIds, ["section-1", "section-2", "section-3"]);
+});
+
 test("unresolved section objective fails closed in source-bound generation (no global fallback)", async () => {
   // The stamped item references section-99, which has no objective in sections.
   // Source-bound generation must fail closed rather than fall back to the global
@@ -541,7 +698,7 @@ test("unresolved section objective fails closed in source-bound generation (no g
 
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
-  assert.ok(result.diagnostics.some((d) => /objective/.test(d)));
+  assert.ok(result.diagnostics.some((d) => /objective|unknown_section/.test(d)));
 });
 
 // ===========================================================================
@@ -565,3 +722,163 @@ test("instruction-only mode synthesizes a valid single section and provenance", 
   });
 });
 
+// ---------------------------------------------------------------------------
+// Correction 4: raw section/item/image/objective identifiers must never reach
+// public failure diagnostics. Each path is forced with sentinel values and the
+// COMPLETE serialized failure surface is inspected for any sentinel.
+// ---------------------------------------------------------------------------
+
+const SECRET_SECTION_ID_111 = "SECRET_SECTION_ID_111";
+const SECRET_ITEM_ID_112 = "SECRET_ITEM_ID_112";
+const SECRET_IMAGE_ID_113 = "SECRET_IMAGE_ID_113";
+const SECRET_OBJECTIVE_114 = "SECRET_OBJECTIVE_114";
+
+const ALL_SENTINELS = [SECRET_SECTION_ID_111, SECRET_ITEM_ID_112, SECRET_IMAGE_ID_113, SECRET_OBJECTIVE_114];
+
+function assertNoSentinel(value, label) {
+  const serialized = JSON.stringify(value);
+  for (const sentinel of ALL_SENTINELS) {
+    assert.equal(
+      serialized.includes(sentinel),
+      false,
+      `${label} leaked sentinel ${sentinel}: ${serialized}`
+    );
+  }
+}
+
+function sentinelObjective() {
+  return {
+    description: `${SECRET_OBJECTIVE_114} convert polite to plain.`,
+    fromForm: "polite",
+    toForm: "plain",
+    mustPreserve: ["meaning"]
+  };
+}
+
+function sentinelItem(overrides) {
+  const base = {
+    id: SECRET_ITEM_ID_112,
+    englishMeaning: "I eat sushi.",
+    sourcePromptJa: "私は寿司を食べます。",
+    answerJa: "私は寿司を食べる。",
+    sectionId: SECRET_SECTION_ID_111,
+    sourceIndex: 1,
+    provenance: { imageId: SECRET_IMAGE_ID_113, sectionId: SECRET_SECTION_ID_111, sourceIndex: 1 }
+  };
+  return { ...base, ...(overrides || {}) };
+}
+
+test("Correction 4: duplicate-section validator result carries no raw sentinel", () => {
+  const analysis = {
+    sections: [
+      { id: SECRET_SECTION_ID_111, objective: sentinelObjective() },
+      { id: SECRET_SECTION_ID_111, objective: sentinelObjective() }
+    ],
+    items: [sentinelItem()]
+  };
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some((d) => /source_section_duplicate_at_position=2/.test(d)));
+  assertNoSentinel(result, "duplicate-section validator result");
+});
+
+test("Correction 4: unknown-section validator result carries no raw sentinel", () => {
+  const analysis = {
+    sections: [{ id: "section-1", objective: sentinelObjective() }],
+    items: [sentinelItem()] // provenance.sectionId is the undeclared sentinel id
+  };
+  const result = validateSourceBoundSections(analysis);
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some((d) => /source_item_unknown_section_at_position=1/.test(d)));
+  assertNoSentinel(result, "unknown-section validator result");
+});
+
+test("Correction 4: conflicting-provenance validator result carries no raw sentinel", () => {
+  const item = sentinelItem({
+    sectionId: SECRET_SECTION_ID_111,
+    provenance: { imageId: SECRET_IMAGE_ID_113, sectionId: `${SECRET_SECTION_ID_111}-other`, sourceIndex: 1 }
+  });
+  const result = validateSourceBoundDrillItems([item]);
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some((d) => /source_item_provenance_mismatch_at_position=1/.test(d)));
+  assertNoSentinel(result, "conflicting-provenance validator result");
+});
+
+test("Correction 4: builder non-contiguous failure carries no raw sentinel", () => {
+  // A, B, A non-contiguous source-bound layout forces the builder to throw.
+  const sectionA = `${SECRET_SECTION_ID_111}-A`;
+  const sectionB = `${SECRET_SECTION_ID_111}-B`;
+  const items = [
+    { id: `${SECRET_ITEM_ID_112}-1`, sourcePromptJa: "あ。", answerJa: "い。", sectionId: sectionA, sourceIndex: 1 },
+    { id: `${SECRET_ITEM_ID_112}-2`, sourcePromptJa: "う。", answerJa: "え。", sectionId: sectionB, sourceIndex: 2 },
+    { id: `${SECRET_ITEM_ID_112}-3`, sourcePromptJa: "お。", answerJa: "か。", sectionId: sectionA, sourceIndex: 3 }
+  ];
+  const analysis = {
+    sections: [
+      { id: sectionA, objective: sentinelObjective() },
+      { id: sectionB, objective: sentinelObjective() }
+    ],
+    objective: sentinelObjective(),
+    items
+  };
+
+  let thrown = null;
+  try {
+    buildTextbookExerciseDrillEpisode({ analysis, items, sourceBound: true, topic: "Worksheet" });
+  } catch (error) {
+    thrown = error;
+  }
+  assert.ok(thrown, "builder must throw on non-contiguous source sections");
+  assert.equal(thrown.code, "TRANSFORMATION_SECTION_NON_CONTIGUOUS");
+  // The serialized error surface (message + own enumerable props) is sentinel-free.
+  assertNoSentinel({ message: thrown.message, code: thrown.code, atPosition: thrown.atPosition }, "builder failure error");
+});
+
+test("Correction 4: generator failure and evaluation-safe record carry no raw sentinel", async () => {
+  const analysis = {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.95,
+    objective: sentinelObjective(),
+    sections: [{ id: "section-1", objective: sentinelObjective() }],
+    // The single item references an undeclared sentinel section -> fails closed.
+    items: [sentinelItem()],
+    ambiguities: [],
+    diagnostics: []
+  };
+
+  let reviewCalls = 0;
+  const generator = createTextbookExerciseDrillGenerator(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        reviewTransformationDrill: async (input) => {
+          reviewCalls += 1;
+          return { rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || [])) };
+        }
+      }
+    }
+  );
+
+  const result = await generator.generate({
+    analysis,
+    topic: "Worksheet",
+    targetDurationSec: 180,
+    sourceBound: true
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(reviewCalls, 0);
+  // Complete generator failure result is sentinel-free.
+  assertNoSentinel(result, "generator failure result");
+
+  // Evaluation-safe / orchestration-safe stored failure record: the generator's
+  // safe diagnostics survive the allowlist sanitizer and remain sentinel-free.
+  const safeRecord = sanitizePlannedFailureDiagnostics({
+    component: "generation",
+    stage: "episode_textbook_exercise_drill_real",
+    errorCodes: result.errorCode ? [result.errorCode] : [],
+    validationCodes: Array.isArray(result.diagnostics) ? result.diagnostics : []
+  });
+  assertNoSentinel(safeRecord, "evaluation-safe failure record");
+});

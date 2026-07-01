@@ -59,19 +59,18 @@ function normalizeTargetDurationSec(value) {
   return Math.round(numeric);
 }
 
-function buildJapaneseGrammarCue(grammarTarget, fallbackSentence) {
-  const source = String(grammarTarget || "").trim();
-  const normalized = (source.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF々ヶー〜～]+/g) || []).join(" ").trim();
-  if (normalized) {
-    return normalized;
-  }
-
-  const fallback = String(fallbackSentence || "").trim();
-  if (fallback) {
-    return fallback;
-  }
-
-  return "この形";
+function buildJapaneseGrammarCue(grammarTarget, fallbackSentence, sentencePairs) {
+  // The Japanese intro/outro cue is ALWAYS the deterministic neutral form
+  // "この文型". It is never derived from the reviewed evidence spans, the raw
+  // planner objective, the grammarTarget prose, or any sentence fragment.
+  //
+  // Evidence spans remain authoritative for VALIDATION and provenance only.
+  // They cannot be safely spliced into Japanese prose before "を使って": a span
+  // is frequently an inflected realization (for example "読んでしまった"), and
+  // "読んでしまったを使って" is ungrammatical. Until a future contract supplies a
+  // separately reviewed, display-safe grammar label, no span or fragment is ever
+  // placed into the spoken cue; a label is never heuristically derived here.
+  return "この文型";
 }
 
 function normalizeProgressiveGrammarDrillInput(input) {
@@ -188,7 +187,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
   const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
   const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
-  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence);
+  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence, selected);
   const grammarDescriptionEn = describeGrammarTargetInEnglish(normalized.grammarTarget);
 
   const sentenceSteps = [];
@@ -228,7 +227,8 @@ function buildProgressiveGrammarDrillEpisode(input) {
       synthesisSpeed: 0.9,
       interaction: "repeat",
       expectsLearnerResponse: true,
-      pausePromptLabel: "repeat"
+      pausePromptLabel: "repeat",
+      grammarEvidenceSpansJa: Array.isArray(entry.targetEvidenceSpansJa) ? entry.targetEvidenceSpansJa : []
     });
 
     sentenceSteps.push({
@@ -243,7 +243,8 @@ function buildProgressiveGrammarDrillEpisode(input) {
       synthesisSpeed: 1,
       interaction: "shadow",
       expectsLearnerResponse: true,
-      pausePromptLabel: "shadow"
+      pausePromptLabel: "shadow",
+      grammarEvidenceSpansJa: Array.isArray(entry.targetEvidenceSpansJa) ? entry.targetEvidenceSpansJa : []
     });
   }
 
@@ -313,9 +314,13 @@ function normalizeSentencePairs(value) {
       continue;
     }
     const estimated = Number(item.estimatedJapaneseSpeechDurationMs);
+    const spans = Array.isArray(item.targetEvidenceSpansJa)
+      ? item.targetEvidenceSpansJa.map((span) => String(span || "").trim()).filter(Boolean)
+      : [];
     pairs.push({
       meaning,
       sentence,
+      targetEvidenceSpansJa: spans,
       estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
     });
   }

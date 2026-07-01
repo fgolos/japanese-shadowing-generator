@@ -104,7 +104,7 @@ test("lowercase English wordJa is valid only with complete pronunciation coverag
     })
   ]);
   assert.equal(invalidResult.valid, false);
-  assert.ok((invalidResult.diagnostics || []).some((entry) => String(entry).includes("missing pronunciation")));
+  assert.ok((invalidResult.diagnostics || []).some((entry) => String(entry).includes("vocabulary_pronunciation_missing")));
 });
 
 test("NFKC-equivalent token surfaces bind to one pronunciation plan", () => {

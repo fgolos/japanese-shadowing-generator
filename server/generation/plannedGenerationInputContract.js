@@ -23,7 +23,7 @@ const {
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
-const { GROUNDING_MODES, MATERIAL_KEYS } = require("./episodePlanContract");
+const { GROUNDING_MODES, MATERIAL_KEYS, VOCABULARY_ITEM_MODES } = require("./episodePlanContract");
 const {
   TARGET_DURATION_BANDS,
   LEARNER_LEVELS,
@@ -55,6 +55,10 @@ const VOCABULARY_CONTENT_SOURCES = Object.freeze({
 
 const GROUNDING_MODE_SET = new Set(Object.values(GROUNDING_MODES));
 const LEARNER_LEVEL_SET = new Set(LEARNER_LEVELS);
+// The only two accepted per-item vocabulary modes. exact_term preserves the
+// supplied Japanese lexical form; requested_concept is realized by the generator
+// as one Japanese item whose meaning the reviewer validates.
+const VOCABULARY_ITEM_MODE_SET = new Set(Object.values(VOCABULARY_ITEM_MODES));
 const ALLOWED_TARGET_DURATIONS_SEC = Object.freeze(
   Object.keys(TARGET_DURATION_BANDS).map((value) => Number(value))
 );
@@ -108,7 +112,8 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "learnerLevel",
     "contentSource",
-    "vocabularyTerms"
+    "vocabularyTerms",
+    "vocabularyItemModes"
   ]),
   [PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL]: new Set([
     "kind",
@@ -245,13 +250,41 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (typeof generatorInput.vocabularyTerms !== "string") {
         return fieldInvalid;
       }
+      const hasModes = Object.prototype.hasOwnProperty.call(generatorInput, "vocabularyItemModes");
+      const modes = generatorInput.vocabularyItemModes;
       if (contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
         if (generatorInput.vocabularyTerms.trim().length === 0) {
           return fieldInvalid;
         }
-      } else if (generatorInput.vocabularyTerms.length !== 0) {
-        // free_topic must carry an empty vocabularyTerms string.
-        return fieldInvalid;
+        // vocabularyItemModes is REQUIRED for a manual vocabulary list. It must be
+        // an array of explicit per-item modes aligned 1:1 with the non-empty
+        // supplied term lines (the same count parseManualVocabularyList yields),
+        // and every entry must be exactly "exact_term" or "requested_concept".
+        // A missing, short, long, or unknown-valued modes array fails closed so
+        // requested_concept metadata can never be lost or silently defaulted.
+        if (!hasModes || !Array.isArray(modes)) {
+          return fieldInvalid;
+        }
+        const lineCount = parseManualVocabularyList(generatorInput.vocabularyTerms).length;
+        if (modes.length !== lineCount) {
+          return fieldInvalid;
+        }
+        if (!modes.every((mode) => VOCABULARY_ITEM_MODE_SET.has(mode))) {
+          return fieldInvalid;
+        }
+      } else {
+        // free_topic must carry an empty vocabularyTerms string and must not
+        // carry any per-item mode metadata. The only accepted representation is
+        // an absent field or an explicitly empty array; any non-empty modes
+        // array is rejected.
+        if (generatorInput.vocabularyTerms.length !== 0) {
+          return fieldInvalid;
+        }
+        if (hasModes) {
+          if (!Array.isArray(modes) || modes.length !== 0) {
+            return fieldInvalid;
+          }
+        }
       }
       return { ok: true };
     }

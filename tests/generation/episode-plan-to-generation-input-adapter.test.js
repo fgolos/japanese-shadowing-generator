@@ -16,6 +16,8 @@ const {
   GROUNDING_MODES
 } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
+const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
+const { createVocabularyDrillGenerator } = require("../../server/generation/vocabularyDrillGenerator");
 
 const IMAGE_A = { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" };
 const IMAGE_B = { mimeType: "image/png", dataUrl: "data:image/png;base64,BBBB" };
@@ -49,10 +51,14 @@ function buildBrief(format, overrides) {
       brief = {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "review supplied terms",
-        // Distinct supplied terms. The corrected manual-mode contract rejects
-        // duplicate supplied terms rather than silently deduplicating them, so
-        // the shared default fixture must be duplicate-free.
-        suppliedTerms: ["term-a", "  term-b  ", "term-c"],
+        // Single ordered per-item request. Distinct supplied terms — the manual
+        // mode rejects duplicate supplied items rather than silently dropping
+        // them, so the shared default fixture is duplicate-free.
+        suppliedVocabularyItems: [
+          { value: "term-a", mode: "exact_term" },
+          { value: "term-b", mode: "exact_term" },
+          { value: "term-c", mode: "exact_term" }
+        ],
         topicOrSourceScope: "fruit vocabulary",
         generationConstraints: ["use each term once"]
       };
@@ -173,15 +179,15 @@ test("vocabulary manual mode uses only supplied terms and ignores generated voca
   assert.equal(result.ok, true, JSON.stringify(result));
   const gi = result.plannedGenerationInput.generatorInput;
   assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
-  // Supplied terms only (["term-a", "  term-b  ", "term-c"] trimmed, order
-  // preserved, none silently removed), with NO generated vocabulary leaking in.
+  // Supplied items only (order preserved, none silently removed), with NO
+  // generated vocabulary leaking in.
   assert.equal(gi.vocabularyTerms, "term-a\nterm-b\nterm-c");
   assert.equal(gi.topic, "fruit vocabulary");
 });
 
 test("vocabulary with an empty term pool falls back to free_topic", () => {
   const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] })
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] })
   });
   const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -353,12 +359,12 @@ test("vocabulary reports selection objective as unapplied", () => {
 // --- vocabulary manual term mode (supplied terms are authoritative) ---
 
 function buildVocabularyPlanWithSuppliedTerms(termCount) {
-  const terms = [];
+  const items = [];
   for (let i = 0; i < termCount; i += 1) {
-    terms.push(`term-${i}`);
+    items.push({ value: `term-${i}`, mode: "exact_term" });
   }
   return buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: terms })
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: items })
   });
 }
 
@@ -390,13 +396,13 @@ for (const { durationSec, termCount } of MANUAL_SUCCESS_CASES) {
   });
 }
 
-test("vocabulary manual mode preserves a multiline supplied string as many ordered entries", () => {
-  // OLD CONTRACT (now corrected): a single supplied string holding eight
-  // newline-separated entries was counted as eight terms and rejected against the
-  // 300s capacity of seven. The supplied list is now authoritative and preserved.
+test("vocabulary manual mode preserves a long ordered item list exactly", () => {
+  // The single ordered list is authoritative. Eight explicit items are preserved
+  // in order; the old 4/7/10 capacity table no longer rejects supplied lists.
+  const items = ["a", "b", "c", "d", "e", "f", "g", "h"].map((value) => ({ value, mode: "exact_term" }));
   const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
     generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-      suppliedTerms: ["a\nb\nc\nd\ne\nf\ng\nh"]
+      suppliedVocabularyItems: items
     })
   });
   const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 300 }), plan);
@@ -418,29 +424,88 @@ test("vocabulary manual mode rejects only an absurdly large supplied list", () =
 
 // --- manual duplicates must NOT be silently removed (Part A) ---
 
-function buildVocabularyPlanWithExactSuppliedTerms(suppliedTerms) {
+function buildVocabularyPlanWithExactSuppliedTerms(suppliedValues) {
+  const items = suppliedValues.map((value) => ({ value, mode: "exact_term" }));
   return buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms })
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: items })
   });
 }
 
 test("vocabulary manual mode rejects a duplicate supplied term instead of silently removing it", () => {
-  // OLD CONTRACT (now corrected): the adapter exact-deduplicated supplied terms,
-  // silently dropping the user's duplicate. A duplicate is now a clear failure.
+  // A duplicate supplied item is a clear failure, never a silent drop.
   const plan = buildVocabularyPlanWithExactSuppliedTerms(["猫", "犬", "猫"]);
   const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
   assert.equal(result.ok, false);
   assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
-  assert.ok(result.diagnostics.duplicateTerms.includes("猫"));
+  // Only safe structural metadata is exposed — never the raw/normalized value.
+  assert.equal(result.diagnostics.duplicateCount, 1);
+  assert.deepEqual(result.diagnostics.duplicatePositions, [3]);
+  assert.deepEqual(result.diagnostics.duplicateModes, ["exact_term"]);
   assert.equal(result.diagnostics.suppliedCount, 3);
+  assert.ok(!JSON.stringify(result).includes("猫"));
 });
 
-test("vocabulary manual mode rejects a duplicate inside a single multiline supplied string", () => {
-  const plan = buildVocabularyPlanWithExactSuppliedTerms(["猫\n犬\n猫"]);
+test("vocabulary manual mode rejects a duplicate concept item too", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedVocabularyItems: [
+        { value: "sunny", mode: "requested_concept" },
+        { value: "rainy", mode: "requested_concept" },
+        { value: "sunny", mode: "requested_concept" }
+      ]
+    })
+  });
   const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
   assert.equal(result.ok, false);
   assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
-  assert.ok(result.diagnostics.duplicateTerms.includes("猫"));
+});
+
+// --- Correction 2: adapter duplicate failures must never echo the raw value ---
+//
+// The complete returned object (every nested diagnostic and message) is
+// serialized and inspected for sentinel values supplied as duplicate items.
+// Neither the raw sentinel nor its comparison-normalized (uppercased) form may
+// appear anywhere in the failure payload.
+
+test("Correction 2: duplicate exact terms never leak the raw or normalized value", () => {
+  const sentinel = "SECRET_ADAPTER_EXACT_101";
+  const plan = buildVocabularyPlanWithExactSuppliedTerms([sentinel, "犬", sentinel]);
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
+  // Safe structural metadata only.
+  assert.equal(result.diagnostics.duplicateCount, 1);
+  assert.deepEqual(result.diagnostics.duplicatePositions, [3]);
+  assert.deepEqual(result.diagnostics.duplicateModes, ["exact_term"]);
+  assert.equal(result.diagnostics.suppliedCount, 3);
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes(sentinel), false);
+  assert.equal(serialized.includes(sentinel.toUpperCase()), false);
+  assert.equal(serialized.includes(sentinel.toLowerCase()), false);
+});
+
+test("Correction 2: duplicate concepts never leak the raw or normalized value", () => {
+  const sentinel = "SECRET_ADAPTER_CONCEPT_102";
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedVocabularyItems: [
+        { value: sentinel, mode: "requested_concept" },
+        { value: "rainy", mode: "requested_concept" },
+        { value: sentinel, mode: "requested_concept" }
+      ]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCodes[0], ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS);
+  assert.equal(result.diagnostics.duplicateCount, 1);
+  assert.deepEqual(result.diagnostics.duplicatePositions, [3]);
+  assert.deepEqual(result.diagnostics.duplicateModes, ["requested_concept"]);
+  assert.equal(result.diagnostics.suppliedCount, 3);
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes(sentinel), false);
+  assert.equal(serialized.includes(sentinel.toUpperCase()), false);
+  assert.equal(serialized.includes(sentinel.toLowerCase()), false);
 });
 
 test("vocabulary manual mode preserves distinct supplied terms exactly in supplied order", () => {
@@ -453,11 +518,31 @@ test("vocabulary manual mode preserves distinct supplied terms exactly in suppli
   assert.deepEqual(gi.vocabularyTerms.split("\n"), ["猫", "犬", "鳥"]);
 });
 
+test("vocabulary manual mode preserves interleaved exact/concept order and per-item modes", () => {
+  // The decisive property of the single ordered contract: a mixed list of
+  // [exact, concept, exact] keeps its original interleaving and each item keeps
+  // its own mode, parallel 1:1 with the emitted term lines.
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedVocabularyItems: [
+        { value: "猫", mode: "exact_term" },
+        { value: "happiness", mode: "requested_concept" },
+        { value: "犬", mode: "exact_term" }
+      ]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.deepEqual(gi.vocabularyTerms.split("\n"), ["猫", "happiness", "犬"]);
+  assert.deepEqual(gi.vocabularyItemModes, ["exact_term", "requested_concept", "exact_term"]);
+});
+
 // --- auto vocabulary mode (no supplied terms; generated pool may be used) ---
 
 test("auto vocabulary mode uses generated supporting vocabulary", () => {
   const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] }),
     generatedSupportingMaterial: Object.assign(emptyMaterial(), {
       vocabulary: ["gen-a", "gen-b", "gen-c"]
     })
@@ -480,7 +565,7 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
       vocabulary.push(`gen-${i}`);
     }
     const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] }),
       generatedSupportingMaterial: Object.assign(emptyMaterial(), { vocabulary })
     });
     const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: durationSec }), plan);
@@ -497,7 +582,7 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
       vocabulary.push(`gen-${i}`);
     }
     const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
-      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedTerms: [] }),
+      generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] }),
       generatedSupportingMaterial: Object.assign(emptyMaterial(), { vocabulary })
     });
     const result = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: durationSec }), plan);
@@ -511,3 +596,92 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
   });
 }
 
+// --- Part 1 integration: modes flow through the full real execution path ---
+
+// A generation service wrapping the REAL vocabulary drill generator (mock mode).
+// It records the exact vocabularyItemModes it receives and CONSUMES them: the
+// real generator reads the modes and would fail closed on any misalignment, so a
+// successful result proves the modes were forwarded intact and used.
+function recordingVocabularyService() {
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const received = [];
+  return {
+    received,
+    async generateLesson(input) {
+      received.push({
+        vocabularyItemModes: Array.isArray(input.vocabularyItemModes)
+          ? input.vocabularyItemModes.slice()
+          : input.vocabularyItemModes,
+        vocabularyTerms: input.vocabularyTerms,
+        contentSource: input.contentSource
+      });
+      const result = await generator.generate(input);
+      return result.ok
+        ? { status: "ok", generationResult: result }
+        : { status: "error", errorCodes: [result.errorCode], retryable: false };
+    }
+  };
+}
+
+test("planner -> adapter -> validation -> executor -> generator preserves mixed modes in order", async () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedVocabularyItems: [
+        { value: "改札", mode: "exact_term" },
+        { value: "座席", mode: "requested_concept" },
+        { value: "切符", mode: "exact_term" }
+      ]
+    })
+  });
+  const adapted = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 180 }), plan);
+  assert.equal(adapted.ok, true, JSON.stringify(adapted));
+
+  const service = recordingVocabularyService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(adapted.plannedGenerationInput);
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.received.length, 1);
+  // The mixed interleaving and order survive the entire path.
+  assert.deepEqual(
+    service.received[0].vocabularyItemModes,
+    ["exact_term", "requested_concept", "exact_term"]
+  );
+  assert.deepEqual(service.received[0].vocabularyTerms.split("\n"), ["改札", "座席", "切符"]);
+});
+
+test("a ticket/screen/seat concept reaches the generator as requested_concept, not exact_term", async () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+      suppliedVocabularyItems: [
+        { value: "ticket", mode: "requested_concept" },
+        { value: "screen", mode: "requested_concept" },
+        { value: "seat", mode: "requested_concept" }
+      ]
+    })
+  });
+  const adapted = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 180 }), plan);
+  assert.equal(adapted.ok, true, JSON.stringify(adapted));
+
+  const service = recordingVocabularyService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(adapted.plannedGenerationInput);
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  // Every supplied concept arrives at the generator tagged requested_concept.
+  assert.deepEqual(
+    service.received[0].vocabularyItemModes,
+    ["requested_concept", "requested_concept", "requested_concept"]
+  );
+  // The generator actually consumed the modes: its diagnostics report three
+  // realized concepts (only produced on the requested_concept path).
+  const diagnostics = result.generationResult.generationResult.diagnostics || [];
+  assert.ok(diagnostics.includes("requested_concept_count=3"), JSON.stringify(diagnostics));
+  // No raw supplied concept leaks anywhere into the orchestration result
+  // (diagnostics, metadata, or episode). The generator realizes concepts as
+  // Japanese, so the English request words must never appear.
+  const serialized = JSON.stringify(result);
+  for (const raw of ["ticket", "screen", "seat"]) {
+    assert.equal(serialized.includes(raw), false, `raw concept leaked: ${raw}`);
+  }
+});

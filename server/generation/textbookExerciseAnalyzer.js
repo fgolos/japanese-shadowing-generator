@@ -497,10 +497,10 @@ function createTextbookExerciseAnalyzer(env, options) {
         try {
           candidateAnalysis = parseProviderAnalysisJson(providerResult && providerResult.rawOutput);
         } catch (_error) {
-          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          const raw = String(providerResult && providerResult.rawOutput || "");
           lastInvalidDiagnostics = [
             `attempt ${attempt}: Provider returned non-JSON analysis`,
-            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+            `provider_output_length=${raw.length}`
           ];
           continue;
         }

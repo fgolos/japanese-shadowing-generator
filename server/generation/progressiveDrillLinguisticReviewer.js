@@ -59,7 +59,7 @@ For each item, respond with a JSON array with one object per item. Each must hav
 - "valid": true only if every check below is true, false otherwise
 - "checks": object with boolean properties:
   - "requestedGrammarUsedCorrectly": true if the japaneseSentence genuinely uses the requested grammar target (not merely contains the display string as a substring)
-  - "evidenceSpansAccurate": true if the evidence spans are the exact text that realizes the grammar target in the sentence
+  - "evidenceSpansAccurate": true if each evidence span is a verbatim substring of the japaneseSentence that realizes the grammar target. Accept the natural morphophonemic/allomorphic realization (e.g. for ～てしまう accept ～でしまった after a voiced stem); do NOT require an extra lexical-stem character beyond the grammar attachment, and do NOT reject a span merely because the surface kana differs from the display form
   - "requestedVariantOrNuancePreserved": true if the specific requested variant/nuance (politeness, ending, particle) is preserved rather than substituted with a different one
   - "naturalJapanese": true if the Japanese is natural and learner-appropriate
   - "englishMeaningAligned": true if the englishMeaning accurately translates the japaneseSentence

@@ -48,7 +48,7 @@ test("missing pronunciation coverage for Latin segment is rejected", () => {
     })
   ]);
   assert.equal(result.valid, false);
-  assert.ok((result.diagnostics || [])[0].includes("missing pronunciation"));
+  assert.ok((result.diagnostics || [])[0].includes("vocabulary_pronunciation_missing"));
 });
 
 test("extra pronunciation surfaces absent from text are rejected", () => {
@@ -60,7 +60,7 @@ test("extra pronunciation surfaces absent from text are rejected", () => {
     })
   ]);
   assert.equal(result.valid, false);
-  assert.ok((result.diagnostics || [])[0].includes("absent from item text"));
+  assert.ok((result.diagnostics || [])[0].includes("vocabulary_pronunciation_surface_absent"));
 });
 
 test("readingKana validation is strict", () => {
@@ -88,7 +88,7 @@ test("duplicate examples are rejected", () => {
   ]);
 
   assert.equal(result.valid, false);
-  assert.ok((result.diagnostics || [])[0].includes("duplicate exampleJa"));
+  assert.ok((result.diagnostics || [])[0].includes("vocabulary_example_duplicate"));
 });
 
 test("Japanese meta-language and multi-sentence examples are rejected", () => {
@@ -101,5 +101,5 @@ test("Japanese meta-language and multi-sentence examples are rejected", () => {
     buildBaseItem({ exampleJa: "週末は休みます。散歩もします。" })
   ]);
   assert.equal(multiResult.valid, false);
-  assert.ok((multiResult.diagnostics || [])[0].includes("single sentence"));
+  assert.ok((multiResult.diagnostics || [])[0].includes("vocabulary_example_not_single_sentence"));
 });

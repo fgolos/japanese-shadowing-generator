@@ -327,7 +327,14 @@ function createGenerateLessonService(env, options) {
           vocabularyTerms: normalizeOptionalText(generationInput.vocabularyTerms)
             || normalizeOptionalText(generationInput.manualVocabularyList)
             || normalizeOptionalText(generationInput.content)
-            || ""
+            || "",
+          // Forward the per-item modes whenever the planned input carried them so
+          // requested_concept items keep their concept semantics through the real
+          // execution path. Order is preserved; missing entries are never silently
+          // defaulted to exact_term by this layer.
+          ...(Object.prototype.hasOwnProperty.call(generationInput, "vocabularyItemModes")
+            ? { vocabularyItemModes: generationInput.vocabularyItemModes }
+            : {})
         });
 
         if (!vocabularyResult.ok) {

@@ -69,13 +69,15 @@ function buildValidProgressiveEpisode(overrides) {
             interaction: "repeat",
             expectsLearnerResponse: true,
             pauseAfterMs: 3200,
-            synthesisSpeed: 0.9
+            synthesisSpeed: 0.9,
+            grammarEvidenceSpansJa: ["たり"]
           }),
           buildStep("ps-step-1-ja-natural", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。", {
             interaction: "shadow",
             expectsLearnerResponse: true,
             pauseAfterMs: 2800,
-            synthesisSpeed: 1
+            synthesisSpeed: 1,
+            grammarEvidenceSpansJa: ["たり"]
           })
         ]
       },
@@ -298,6 +300,435 @@ test("transformation drill intro/outro boundary steps must be listen-only with z
   assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/steps/0 must be listen-only with zero pause and no learner response")));
 });
 
+function buildTransformationItemSteps(prefix, meaningEn, sourceJa, answerJa) {
+  return [
+    buildStep(`${prefix}-en`, "narrator_en", meaningEn),
+    buildStep(`${prefix}-source`, "speaker_male_ja", sourceJa, {
+      interaction: "answer", pauseAfterMs: 1200, expectsLearnerResponse: true, synthesisSpeed: 0.98
+    }),
+    buildStep(`${prefix}-clear`, "speaker_male_ja", answerJa, {
+      interaction: "repeat", pauseAfterMs: 1200, expectsLearnerResponse: true, synthesisSpeed: 0.9
+    }),
+    buildStep(`${prefix}-natural`, "speaker_male_ja", answerJa, {
+      interaction: "shadow", pauseAfterMs: 1200, expectsLearnerResponse: true, synthesisSpeed: 1
+    })
+  ];
+}
+
+function buildMultiSectionTextbookEpisode() {
+  const cue1 = buildStep("tp-section-1", "narrator_en", "Section 1.", {
+    sourceSectionId: "section-1", sourceSectionObjective: "polite to plain", sourceIndex: 1
+  });
+  const cue2 = buildStep("tp-section-2", "narrator_en", "Section 2.", {
+    sourceSectionId: "section-2", sourceSectionObjective: "affirmative to negative", sourceIndex: 2
+  });
+  return buildEpisodeV1({
+    format: "podcast_drill",
+    episode_type: "transformation_drill",
+    title: "Textbook drill",
+    topic: "textbook",
+    learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "form transformation" },
+    speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_intro",
+        steps: [
+          buildStep("s1-1", "narrator_en", "Today we practise several transformations."),
+          buildStep("s1-2", "speaker_female_ja", "いろいろな変換を練習します。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "transformation_practice",
+        steps: [
+          cue1,
+          ...withProvenance(buildTransformationItemSteps("tp-item-1", "I eat.", "食べます。", "食べる。"), "section-1", "polite to plain", 1),
+          cue2,
+          ...withProvenance(buildTransformationItemSteps("tp-item-2", "She reads.", "読みます。", "読む。"), "section-2", "affirmative to negative", 2)
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "brief_outro",
+        steps: [
+          buildStep("s3-1", "narrator_en", "Great work. Keep practising."),
+          buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。この調子で続けましょう。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      }
+    ],
+    generationWarnings: []
+  });
+}
+
+test("transformation drill accepts deterministic multi-section cues at item boundaries", () => {
+  const episode = buildMultiSectionTextbookEpisode();
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, true, result.diagnostics.join(" | "));
+});
+
+test("transformation drill rejects a duplicate section cue id", () => {
+  const episode = buildMultiSectionTextbookEpisode();
+  // Force the second cue to reuse the first cue id.
+  const practice = episode.sections[1];
+  const secondCueIndex = practice.steps.findIndex((step) => step.id === "tp-section-2");
+  practice.steps[secondCueIndex].id = "tp-section-1";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /section cue id must be unique|ordinal must increase/.test(line)));
+});
+
+test("transformation drill rejects a section cue placed inside a transformation item", () => {
+  const episode = buildMultiSectionTextbookEpisode();
+  const practice = episode.sections[1];
+  // Insert a stray cue between the source and clear steps of item 1.
+  const clearIndex = practice.steps.findIndex((step) => step.id === "tp-item-1-clear");
+  practice.steps.splice(clearIndex, 0, buildStep("tp-section-9", "narrator_en", "Section 9."));
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /4-step transformation item|section cue must directly precede/.test(line)));
+});
+
+test("transformation drill rejects cues that do not precede the first item", () => {
+  const episode = buildMultiSectionTextbookEpisode();
+  const practice = episode.sections[1];
+  // Drop the leading cue so the section opens with an item while cues exist.
+  const firstCueIndex = practice.steps.findIndex((step) => step.id === "tp-section-1");
+  practice.steps.splice(firstCueIndex, 1);
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /a section cue must precede the first transformation item|ordinal must increase/.test(line)));
+});
+
+function withProvenance(steps, sectionId, objective, sourceIndex) {
+  // Every step of a single item shares one identical sourceIndex (the item's
+  // global 1-based position); the four steps must be byte-identical in provenance.
+  return steps.map((step) => Object.assign({}, step, {
+    sourceSectionId: sectionId,
+    sourceSectionObjective: objective,
+    sourceIndex
+  }));
+}
+
+function buildProvenancedMultiSectionEpisode() {
+  const cue1 = buildStep("tp-section-1", "narrator_en", "Section 1.", {
+    sourceSectionId: "section-1", sourceSectionObjective: "polite to plain", sourceIndex: 1
+  });
+  const cue2 = buildStep("tp-section-2", "narrator_en", "Section 2.", {
+    sourceSectionId: "section-2", sourceSectionObjective: "affirmative to negative", sourceIndex: 2
+  });
+  return buildEpisodeV1({
+    format: "podcast_drill",
+    episode_type: "transformation_drill",
+    title: "Textbook drill",
+    topic: "textbook",
+    learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "form transformation" },
+    speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_intro",
+        steps: [
+          buildStep("s1-1", "narrator_en", "Today we practise several transformations."),
+          buildStep("s1-2", "speaker_female_ja", "いろいろな変換を練習します。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "transformation_practice",
+        steps: [
+          cue1,
+          ...withProvenance(buildTransformationItemSteps("tp-item-1", "I eat.", "食べます。", "食べる。"), "section-1", "polite to plain", 1),
+          cue2,
+          ...withProvenance(buildTransformationItemSteps("tp-item-2", "She reads.", "読みます。", "読む。"), "section-2", "affirmative to negative", 2)
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "brief_outro",
+        steps: [
+          buildStep("s3-1", "narrator_en", "Great work. Keep practising."),
+          buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。この調子で続けましょう。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      }
+    ],
+    generationWarnings: []
+  });
+}
+
+test("transformation drill accepts structured source-section provenance on cues and items", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, true, result.diagnostics.join(" | "));
+});
+
+test("transformation drill rejects a section cue missing sourceSectionId provenance", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const cueIndex = practice.steps.findIndex((step) => step.id === "tp-section-2");
+  delete practice.steps[cueIndex].sourceSectionId;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /section cue must carry complete provenance/.test(line)));
+});
+
+test("transformation drill rejects an item whose sourceSectionId disagrees with its preceding cue", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const itemHeadIndex = practice.steps.findIndex((step) => step.id === "tp-item-2-en");
+  // The item under cue 2 (section-2) is mislabelled as section-1.
+  practice.steps[itemHeadIndex].sourceSectionId = "section-1";
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /item sourceSectionId must match its preceding section cue/.test(line)));
+});
+
+test("transformation drill rejects an item missing sourceSectionId provenance", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const itemHeadIndex = practice.steps.findIndex((step) => step.id === "tp-item-1-en");
+  delete practice.steps[itemHeadIndex].sourceSectionId;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /transformation item step must carry complete provenance/.test(line)));
+});
+
+test("transformation drill rejects an item missing an integer sourceIndex", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const itemHeadIndex = practice.steps.findIndex((step) => step.id === "tp-item-1-en");
+  delete practice.steps[itemHeadIndex].sourceIndex;
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /transformation item step must carry complete provenance/.test(line)));
+});
+
+test("transformation drill rejects out-of-order sourceIndex within a section run", () => {
+  const cue1 = buildStep("tp-section-1", "narrator_en", "Section 1.", {
+    sourceSectionId: "section-1", sourceSectionObjective: "polite to plain", sourceIndex: 5
+  });
+  const episode = buildEpisodeV1({
+    format: "podcast_drill",
+    episode_type: "transformation_drill",
+    title: "Textbook drill",
+    topic: "textbook",
+    learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "form transformation" },
+    speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_intro",
+        steps: [
+          buildStep("s1-1", "narrator_en", "Today we practise transformations."),
+          buildStep("s1-2", "speaker_female_ja", "変換を練習します。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "transformation_practice",
+        steps: [
+          cue1,
+          // Second item carries a lower sourceIndex than the first within the run.
+          ...withProvenance(buildTransformationItemSteps("tp-item-1", "I eat.", "食べます。", "食べる。"), "section-1", "polite to plain", 5),
+          ...withProvenance(buildTransformationItemSteps("tp-item-2", "She reads.", "読みます。", "読む。"), "section-1", "polite to plain", 2)
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "brief_outro",
+        steps: [
+          buildStep("s3-1", "narrator_en", "Great work. Keep practising."),
+          buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      }
+    ],
+    generationWarnings: []
+  });
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /sourceIndex must increase globally in source order/.test(line)));
+});
+
+test("transformation drill rejects a source section that recurs in a separate cue group", () => {
+  const cue1 = buildStep("tp-section-1", "narrator_en", "Section 1.", {
+    sourceSectionId: "section-1", sourceSectionObjective: "polite to plain", sourceIndex: 1
+  });
+  const cue2 = buildStep("tp-section-2", "narrator_en", "Section 2.", {
+    sourceSectionId: "section-2", sourceSectionObjective: "affirmative to negative", sourceIndex: 2
+  });
+  const cue3 = buildStep("tp-section-3", "narrator_en", "Section 3.", {
+    sourceSectionId: "section-1", sourceSectionObjective: "polite to plain", sourceIndex: 3
+  });
+  const episode = buildEpisodeV1({
+    format: "podcast_drill",
+    episode_type: "transformation_drill",
+    title: "Textbook drill",
+    topic: "textbook",
+    learnerBoundary: { boundaryText: null, bannedConcepts: [], grammarFocus: "form transformation" },
+    speakerMap: { narrator_en: null, speaker_male_ja: null, speaker_female_ja: null },
+    sections: [
+      {
+        id: "sec-1",
+        type: "brief_intro",
+        steps: [
+          buildStep("s1-1", "narrator_en", "Today we practise transformations."),
+          buildStep("s1-2", "speaker_female_ja", "変換を練習します。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      },
+      {
+        id: "sec-2",
+        type: "transformation_practice",
+        steps: [
+          cue1,
+          ...withProvenance(buildTransformationItemSteps("tp-item-1", "I eat.", "食べます。", "食べる。"), "section-1", "polite to plain", 1),
+          cue2,
+          ...withProvenance(buildTransformationItemSteps("tp-item-2", "She reads.", "読みます。", "読む。"), "section-2", "affirmative to negative", 2),
+          cue3,
+          ...withProvenance(buildTransformationItemSteps("tp-item-3", "I drink.", "飲みます。", "飲む。"), "section-1", "polite to plain", 3)
+        ]
+      },
+      {
+        id: "sec-3",
+        type: "brief_outro",
+        steps: [
+          buildStep("s3-1", "narrator_en", "Great work. Keep practising."),
+          buildStep("s3-2", "speaker_male_ja", "おつかれさまでした。", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          })
+        ]
+      }
+    ],
+    generationWarnings: []
+  });
+
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /source section section-1 must not recur in a separate cue group/.test(line)));
+});
+
+test("transformation drill accepts identical provenance across all four item steps", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, true, result.diagnostics.join(" | "));
+  // Every step of an item shares one identical provenance triple.
+  const practice = episode.sections[1];
+  const itemSteps = practice.steps.filter((step) => /^tp-item-1-/.test(String(step.id)));
+  assert.equal(itemSteps.length, 4);
+  const first = itemSteps[0];
+  for (const step of itemSteps) {
+    assert.equal(step.sourceSectionId, first.sourceSectionId);
+    assert.equal(step.sourceSectionObjective, first.sourceSectionObjective);
+    assert.equal(step.sourceIndex, first.sourceIndex);
+  }
+});
+
+test("transformation drill rejects removing provenance from a non-head item step", () => {
+  for (const suffix of ["source", "clear", "natural"]) {
+    const episode = buildProvenancedMultiSectionEpisode();
+    const practice = episode.sections[1];
+    const idx = practice.steps.findIndex((step) => step.id === `tp-item-1-${suffix}`);
+    delete practice.steps[idx].sourceSectionId;
+    const result = validateEpisodeV1(episode);
+    assert.equal(result.valid, false, `step ${suffix} should fail`);
+    assert.ok(result.diagnostics.some((line) => /transformation item step must carry complete provenance/.test(line)));
+  }
+});
+
+test("transformation drill rejects changing the objective on any one item step", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const idx = practice.steps.findIndex((step) => step.id === "tp-item-1-clear");
+  practice.steps[idx].sourceSectionObjective = "something else entirely";
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /item provenance must be identical across all four steps/.test(line)));
+});
+
+test("transformation drill rejects changing the sourceIndex on any one item step", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const idx = practice.steps.findIndex((step) => step.id === "tp-item-1-natural");
+  practice.steps[idx].sourceIndex = 99;
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /item provenance must be identical across all four steps/.test(line)));
+});
+
+test("transformation drill rejects a cue sourceIndex that differs from its first item", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  const cueIndex = practice.steps.findIndex((step) => step.id === "tp-section-1");
+  practice.steps[cueIndex].sourceIndex = 7;
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /section cue sourceIndex must equal its first item/.test(line)));
+});
+
+test("transformation drill rejects globally reordered indexes across section boundaries", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  // Section-2's item (and its cue) carry a lower global index than section-1's.
+  for (const step of practice.steps) {
+    if (step.sourceSectionId === "section-2") {
+      step.sourceIndex = 1;
+    }
+  }
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /sourceIndex must increase globally in source order/.test(line)));
+});
+
+test("transformation drill rejects sourceIndex 0 at the schema layer", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  for (const step of practice.steps) {
+    if (step.sourceSectionId === "section-1") {
+      step.sourceIndex = 0;
+    }
+  }
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  // The schema enforces sourceIndex >= 1 directly.
+  assert.ok(result.diagnostics.some((line) => /sourceIndex/.test(line)));
+});
+
+test("transformation drill cannot be bypassed by stripping every provenance field", () => {
+  const episode = buildProvenancedMultiSectionEpisode();
+  const practice = episode.sections[1];
+  // Strip every provenance field from every step but keep the cue steps: the
+  // cues still mark the episode as sectioned, so the check must fail closed.
+  for (const step of practice.steps) {
+    delete step.sourceSectionId;
+    delete step.sourceSectionObjective;
+    delete step.sourceIndex;
+  }
+  const result = validateEpisodeV1(episode);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => /section cue must carry complete provenance/.test(line)));
+});
+
 test("schema accepts dialogue_practice with finalized five sections", () => {
   const episode = buildValidDialoguePracticeEpisode();
   const result = validateEpisodeV1(episode);
@@ -383,7 +814,7 @@ test("progressive practice requires grammar target in every Japanese sentence", 
 
   const result = validateEpisodeV1(episode);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("must include requested grammar target")));
+  assert.ok(result.diagnostics.some((line) => line.includes("must contain the approved grammar evidence span")));
 });
 
 test("progressive practice rejects duplicate English-Japanese sentence pairs", () => {

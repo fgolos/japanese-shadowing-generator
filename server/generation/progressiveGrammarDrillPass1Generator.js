@@ -437,14 +437,21 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
         }
 
         // Otherwise the reviewer rejected content: regenerate with concise
-        // structured feedback up to the bounded attempt count.
+        // structured feedback up to the bounded attempt count. The raw reviewer
+        // reasons are retained ONLY in private regeneration feedback; public
+        // diagnostics expose stable codes, internal item IDs, and a count.
         const rejected = (Array.isArray(reviewResult.reviews) ? reviewResult.reviews : [])
           .filter((review) => review && review.valid === false)
           .map((review) => `${review.id}:${review.reason || "rejected"}`);
         rejectionFeedback = rejected;
+        const rejectedIds = (Array.isArray(reviewResult.reviews) ? reviewResult.reviews : [])
+          .filter((review) => review && review.valid === false)
+          .map((review) => review && review.id)
+          .filter((id) => typeof id === "string" && id.length > 0);
         lastFailureDiagnostics = [
           `attempt_${attempt}_review_rejected`,
-          ...(rejected.length > 0 ? [`rejected_items=${rejected.join("; ")}`] : []),
+          `rejected_count=${rejectedIds.length}`,
+          ...rejectedIds.map((id) => `review_rejected item_id=${id}`),
           ...(Array.isArray(reviewResult.diagnostics) ? reviewResult.diagnostics : [])
         ];
         if (attempt >= generationAttempts) {

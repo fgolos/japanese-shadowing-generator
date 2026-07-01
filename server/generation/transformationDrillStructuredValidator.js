@@ -268,6 +268,130 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
 }
 
 /**
+ * Authoritative source-section contract for source-bound mode. The analyzer's
+ * `analysis.sections` is the single source of truth for section identity and
+ * objectives; the analyzed items are bound to it by `provenance.sectionId` and a
+ * global 1-based `provenance.sourceIndex`. This must be validated BEFORE building
+ * the episode so the pipeline fails closed on any structural defect rather than
+ * inventing fallbacks or silently dropping/reordering content.
+ *
+ * Rules enforced:
+ *  - analysis.sections is a non-empty array;
+ *  - every section id is a non-empty string and ids are unique;
+ *  - every section carries a non-empty objective description;
+ *  - every item carries a non-empty sectionId matching exactly one declared section;
+ *  - every declared section contains at least one item;
+ *  - sourceIndex is an integer and the values are exactly 1..N in item order
+ *    (global, contiguous, no invented fallback);
+ *  - sections appear as contiguous runs (A,B,A fails closed).
+ */
+function validateSourceBoundSections(analysis) {
+  const source = analysis && typeof analysis === "object" ? analysis : {};
+  const sections = source.sections;
+  if (!Array.isArray(sections) || sections.length === 0) {
+    return { ok: false, diagnostics: ["source_sections_missing"] };
+  }
+
+  // Public diagnostics expose ONLY stable codes and numeric positions/counts.
+  // Section ids and item ids originate in model-produced analysis and are
+  // arbitrary strings, so they are never echoed into a returned diagnostic.
+  const declaredIds = new Set();
+  for (let i = 0; i < sections.length; i += 1) {
+    const section = sections[i] && typeof sections[i] === "object" ? sections[i] : {};
+    const id = typeof section.id === "string" ? section.id : "";
+    if (!id.trim()) {
+      return { ok: false, diagnostics: [`source_section_missing_id_at_position=${i + 1}`] };
+    }
+    if (declaredIds.has(id)) {
+      return { ok: false, diagnostics: [`source_section_duplicate_at_position=${i + 1}`] };
+    }
+    declaredIds.add(id);
+    const objective = section.objective && typeof section.objective === "object" ? section.objective : null;
+    const description = objective ? String(objective.description || "") : "";
+    if (!description.trim()) {
+      return { ok: false, diagnostics: [`source_section_missing_objective_at_position=${i + 1}`] };
+    }
+  }
+
+  const items = Array.isArray(source.items) ? source.items : [];
+  if (items.length === 0) {
+    return { ok: false, diagnostics: ["source_items_missing"] };
+  }
+
+  const itemsPerSection = new Map();
+  const completedSections = new Set();
+  // The order (by declared section id) in which contiguous item section runs
+  // appear, derived directly from analysis.items provenance order. This is
+  // compared against the authoritative analysis.sections declared order below.
+  const runOrder = [];
+  let expectedSourceIndex = 1;
+  let runSectionId = null;
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index] && typeof items[index] === "object" ? items[index] : {};
+    const provenance = item.provenance && typeof item.provenance === "object" ? item.provenance : {};
+    const sectionId = typeof provenance.sectionId === "string" ? provenance.sectionId : "";
+
+    if (!sectionId.trim()) {
+      return { ok: false, diagnostics: [`source_item_missing_section_at_position=${index + 1}`] };
+    }
+    if (!declaredIds.has(sectionId)) {
+      return { ok: false, diagnostics: [`source_item_unknown_section_at_position=${index + 1}`] };
+    }
+    itemsPerSection.set(sectionId, (itemsPerSection.get(sectionId) || 0) + 1);
+
+    if (!Number.isInteger(provenance.sourceIndex)) {
+      return { ok: false, diagnostics: [`source_item_missing_source_index_at_position=${index + 1}`] };
+    }
+    if (provenance.sourceIndex !== expectedSourceIndex) {
+      return {
+        ok: false,
+        diagnostics: [`source_index_mismatch_at_position=${index + 1} expected=${expectedSourceIndex} actual=${provenance.sourceIndex}`]
+      };
+    }
+    expectedSourceIndex += 1;
+
+    if (sectionId !== runSectionId) {
+      if (completedSections.has(sectionId)) {
+        return {
+          ok: false,
+          diagnostics: [`source_section_non_contiguous_at_position=${index + 1}`]
+        };
+      }
+      if (runSectionId !== null) {
+        completedSections.add(runSectionId);
+      }
+      runSectionId = sectionId;
+      runOrder.push(sectionId);
+    }
+  }
+
+  const declaredOrder = [...declaredIds];
+  for (let position = 0; position < declaredOrder.length; position += 1) {
+    if (!itemsPerSection.has(declaredOrder[position])) {
+      return { ok: false, diagnostics: [`source_section_empty_at_position=${position + 1}`] };
+    }
+  }
+
+  // The declared analysis.sections order is authoritative: the contiguous item
+  // section runs must occur in exactly that order (same count, same positions).
+  // Diagnostics report declared numeric positions only, never raw section ids.
+  if (runOrder.length !== declaredOrder.length) {
+    return {
+      ok: false,
+      diagnostics: [`source_section_run_count_mismatch expected=${declaredOrder.length} actual=${runOrder.length}`]
+    };
+  }
+  for (let runIndex = 0; runIndex < declaredOrder.length; runIndex += 1) {
+    if (runOrder[runIndex] !== declaredOrder[runIndex]) {
+      return { ok: false, diagnostics: [`source_section_run_order_mismatch_at_position=${runIndex + 1}`] };
+    }
+  }
+
+  return { ok: true, diagnostics: [`source_sections=${declaredIds.size}`] };
+}
+
+/**
  * Source-bound validation. In source-bound mode the analyzed items ARE the
  * exercise: they are taken verbatim from the uploaded worksheet. This validator
  * therefore preserves every item exactly (no normalization of the Japanese text,
@@ -277,7 +401,7 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
 function validateSourceBoundDrillItems(analyzedItems) {
   const items = Array.isArray(analyzedItems) ? analyzedItems : [];
   if (items.length === 0) {
-    return { ok: false, diagnostics: ["source-bound analysis contained no items"] };
+    return { ok: false, diagnostics: ["source_items_missing"] };
   }
 
   const selected = [];
@@ -293,43 +417,84 @@ function validateSourceBoundDrillItems(analyzedItems) {
     const answerJa = String(item.answerJa || "");
 
     if (!id) {
-      return { ok: false, diagnostics: [`source item[${index}] is missing a stable id`] };
+      return { ok: false, diagnostics: [`source_item_missing_id_at_position=${index + 1}`] };
     }
     if (!englishMeaning.trim() || !sourcePromptJa.trim() || !answerJa.trim()) {
-      return {
-        ok: false,
-        diagnostics: [`source item ${id} is missing englishMeaning, sourcePromptJa, or answerJa`]
-      };
+      return { ok: false, diagnostics: [`source_item_missing_text_at_position=${index + 1}`] };
     }
     if (seenIds.has(id)) {
-      return { ok: false, diagnostics: [`source item id is duplicated: ${id}`] };
+      return { ok: false, diagnostics: [`source_item_duplicate_id_at_position=${index + 1}`] };
     }
     seenIds.add(id);
 
     const provenance = item.provenance && typeof item.provenance === "object" ? item.provenance : null;
-    if (!provenance || !provenance.imageId || !provenance.sectionId || !Number.isInteger(provenance.sourceIndex)) {
-      return { ok: false, diagnostics: [`source item ${id} is missing complete provenance`] };
+    if (
+      !provenance
+      || typeof provenance.imageId !== "string" || !provenance.imageId.trim()
+      || typeof provenance.sectionId !== "string" || !provenance.sectionId.trim()
+      || !Number.isInteger(provenance.sourceIndex)
+    ) {
+      return { ok: false, diagnostics: [`source_item_incomplete_provenance_at_position=${index + 1}`] };
     }
-    const provenanceKey = `${provenance.imageId}::${provenance.sectionId}::${provenance.sourceIndex}`;
-    if (seenProvenance.has(provenanceKey)) {
-      return { ok: false, diagnostics: [`source item ${id} has duplicate provenance ${provenanceKey}`] };
-    }
-    seenProvenance.add(provenanceKey);
 
-    // Preserve the source text EXACTLY. Do not normalize, trim, or rewrite.
+    // Top-level provenance is independently REQUIRED and must agree EXACTLY with
+    // nested provenance. Neither representation is synthesized from, nor used to
+    // overwrite, the other; a missing or conflicting value fails closed BEFORE any
+    // review or episode building. No trimming/sorting/repair is applied.
+    if (typeof item.sectionId !== "string" || !item.sectionId.trim()) {
+      return { ok: false, diagnostics: [`source_item_missing_top_level_section_at_position=${index + 1}`] };
+    }
+    if (!Number.isInteger(item.sourceIndex)) {
+      return { ok: false, diagnostics: [`source_item_missing_top_level_source_index_at_position=${index + 1}`] };
+    }
+    if (item.sectionId !== provenance.sectionId || item.sourceIndex !== provenance.sourceIndex) {
+      return { ok: false, diagnostics: [`source_item_provenance_mismatch_at_position=${index + 1}`] };
+    }
+
+    const provenanceSignature = `${provenance.imageId}::${provenance.sectionId}::${provenance.sourceIndex}`;
+    if (seenProvenance.has(provenanceSignature)) {
+      return { ok: false, diagnostics: [`source_item_duplicate_provenance_at_position=${index + 1}`] };
+    }
+    seenProvenance.add(provenanceSignature);
+
+    // Preserve the source text and BOTH matching provenance representations
+    // EXACTLY. Do not normalize, trim, rewrite, or synthesize one from the other.
     selected.push({
       id,
       englishMeaning,
       sourcePromptJa,
       answerJa,
-      sectionId: provenance.sectionId,
-      sourceIndex: provenance.sourceIndex,
+      sectionId: item.sectionId,
+      sourceIndex: item.sourceIndex,
       provenance: {
         imageId: provenance.imageId,
         sectionId: provenance.sectionId,
         sourceIndex: provenance.sourceIndex
       }
     });
+  }
+
+  // Source sections must appear as contiguous runs. A section that recurs after
+  // a different one (e.g. A, B, A) is a malformed/ambiguous source layout that
+  // cannot be rendered as ordered audible section groups, so fail closed instead
+  // of silently interleaving it.
+  const completedSections = new Set();
+  let runSectionId = null;
+  for (let position = 0; position < selected.length; position += 1) {
+    const sectionId = selected[position].sectionId;
+    if (sectionId === runSectionId) {
+      continue;
+    }
+    if (completedSections.has(sectionId)) {
+      return {
+        ok: false,
+        diagnostics: [`source_section_non_contiguous_at_position=${position + 1}`]
+      };
+    }
+    if (runSectionId !== null) {
+      completedSections.add(runSectionId);
+    }
+    runSectionId = sectionId;
   }
 
   return { ok: true, items: selected, diagnostics };
@@ -349,7 +514,7 @@ function assertSourceBoundIntegrity(finalItems, analyzedItems) {
   if (finals.length !== sources.length) {
     return {
       ok: false,
-      diagnostics: [`source-bound item count changed: source=${sources.length}, final=${finals.length}`]
+      diagnostics: [`source_bound_item_count_changed expected=${sources.length} actual=${finals.length}`]
     };
   }
 
@@ -360,13 +525,13 @@ function assertSourceBoundIntegrity(finalItems, analyzedItems) {
     const finalId = String(final.id || "");
 
     if (sourceId !== finalId) {
-      return { ok: false, diagnostics: [`source-bound order/id mismatch at index ${index}: ${sourceId} != ${finalId}`] };
+      return { ok: false, diagnostics: [`source_bound_order_mismatch_at_position=${index + 1}`] };
     }
     if (String(source.sourcePromptJa || "") !== String(final.sourcePromptJa || "")) {
-      return { ok: false, diagnostics: [`source-bound sourcePromptJa altered for item ${sourceId}`] };
+      return { ok: false, diagnostics: [`source_bound_source_text_altered_at_position=${index + 1}`] };
     }
     if (String(source.answerJa || "") !== String(final.answerJa || "")) {
-      return { ok: false, diagnostics: [`source-bound answerJa altered for item ${sourceId}`] };
+      return { ok: false, diagnostics: [`source_bound_answer_text_altered_at_position=${index + 1}`] };
     }
   }
 
@@ -385,7 +550,7 @@ function assertEpisodeSourceTextPreserved(episode, analyzedItems) {
   const practiceSection = sections.find((section) => section && section.type === "transformation_practice");
 
   if (!practiceSection || !Array.isArray(practiceSection.steps)) {
-    return { ok: false, diagnostics: ["episode is missing a transformation_practice section"] };
+    return { ok: false, diagnostics: ["episode_missing_transformation_practice_section"] };
   }
 
   const stepById = new Map();
@@ -403,13 +568,13 @@ function assertEpisodeSourceTextPreserved(episode, analyzedItems) {
     const naturalStep = stepById.get(`${base}-answer-natural`);
 
     if (!sourceStep || String(sourceStep.text || "") !== String(item.sourcePromptJa || "")) {
-      return { ok: false, diagnostics: [`episode sourcePromptJa drift at item ${index + 1} (${item.id || base})`] };
+      return { ok: false, diagnostics: [`episode_source_text_drift_at_position=${index + 1}`] };
     }
     if (!clearStep || String(clearStep.text || "") !== String(item.answerJa || "")) {
-      return { ok: false, diagnostics: [`episode answerJa (clear) drift at item ${index + 1} (${item.id || base})`] };
+      return { ok: false, diagnostics: [`episode_answer_clear_drift_at_position=${index + 1}`] };
     }
     if (!naturalStep || String(naturalStep.text || "") !== String(item.answerJa || "")) {
-      return { ok: false, diagnostics: [`episode answerJa (natural) drift at item ${index + 1} (${item.id || base})`] };
+      return { ok: false, diagnostics: [`episode_answer_natural_drift_at_position=${index + 1}`] };
     }
   }
 
@@ -419,6 +584,7 @@ function assertEpisodeSourceTextPreserved(episode, analyzedItems) {
 module.exports = {
   validateTransformationDrillOutputShape,
   validateTransformationDrillItems,
+  validateSourceBoundSections,
   validateSourceBoundDrillItems,
   assertSourceBoundIntegrity,
   assertEpisodeSourceTextPreserved

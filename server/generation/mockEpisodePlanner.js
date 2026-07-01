@@ -64,7 +64,7 @@ function buildNeutralGenerationBrief(formatId) {
       return {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "Mock vocabulary selection objective.",
-        suppliedTerms: [],
+        suppliedVocabularyItems: [],
         topicOrSourceScope: "Mock topic or source scope.",
         generationConstraints
       };

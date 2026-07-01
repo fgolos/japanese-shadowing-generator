@@ -8,6 +8,7 @@ const {
 const {
   validateTransformationDrillOutputShape,
   validateTransformationDrillItems,
+  validateSourceBoundSections,
   validateSourceBoundDrillItems,
   assertSourceBoundIntegrity,
   assertEpisodeSourceTextPreserved
@@ -181,6 +182,20 @@ function createTextbookExerciseDrillGenerator(env, options) {
   const mode = String((env && env.GENERATION_MODE) || "mock").trim().toLowerCase();
 
   async function generateSourceBound({ analysis, adapter, mode: runMode, source }) {
+    // 0. Authoritative source-section contract. analysis.sections is the single
+    //    source of truth for section identity + objectives; items bind to it via
+    //    provenance.sectionId and a global 1-based sourceIndex. Validate this
+    //    BEFORE building so structural defects fail closed instead of inventing
+    //    fallbacks or silently dropping/reordering content.
+    const sectionContract = validateSourceBoundSections(analysis);
+    if (!sectionContract.ok) {
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: sectionContract.diagnostics
+      };
+    }
+
     // 1. Take the analyzed source items exactly as extracted. Preserve every item,
     //    its id, its order, and its exact Japanese text. Fail closed if the
     //    analysis is structurally incomplete.
@@ -210,16 +225,28 @@ function createTextbookExerciseDrillGenerator(env, options) {
       reviewGroups.get(sectionId).push(item);
     }
 
+    const sectionPositions = new Map();
+    (Array.isArray(analysis.sections) ? analysis.sections : []).forEach((section, i) => {
+      if (section && typeof section.id === "string") {
+        sectionPositions.set(section.id, i + 1);
+      }
+    });
+    const itemPositions = new Map();
+    vetted.items.forEach((vettedItem, i) => itemPositions.set(vettedItem.id, i + 1));
+    const sectionPositionOf = (sectionId) => sectionPositions.get(sectionId) || 0;
+    const itemPositionOf = (itemId) => itemPositions.get(itemId) || 0;
+
     const reviewDiagnostics = [];
     for (const [sectionId, groupItems] of reviewGroups) {
       const sectionObjective = resolveSectionObjective(analysis, sectionId);
       // Fail closed: source-bound generation must never substitute a global
-      // objective when a section objective cannot be resolved.
+      // objective when a section objective cannot be resolved. Public diagnostics
+      // expose only a stable code and the declared numeric section position.
       if (!sectionObjective) {
         return {
           ok: false,
           errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
-          diagnostics: [`section ${sectionId} has no resolvable objective`]
+          diagnostics: [`source_section_objective_unresolved_at_position=${sectionPositionOf(sectionId)}`]
         };
       }
       const reviewResult = await runLinguisticReview(adapter, groupItems, sectionObjective, runMode);
@@ -229,9 +256,8 @@ function createTextbookExerciseDrillGenerator(env, options) {
             ok: false,
             errorCode: reviewResult.errorCode,
             diagnostics: [
-              `section ${sectionId}`,
-              ...(reviewResult.diagnostics || []),
-              reviewResult.details || "review failed"
+              `source_section_review_error_at_position=${sectionPositionOf(sectionId)}`,
+              ...(reviewResult.diagnostics || [])
             ]
           };
         }
@@ -239,16 +265,17 @@ function createTextbookExerciseDrillGenerator(env, options) {
           ok: false,
           errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
           diagnostics: [
-            `section ${sectionId}: ${reviewResult.reason || "linguistic review rejected source items"}`,
+            `source_section_review_rejected_at_position=${sectionPositionOf(sectionId)}`,
             ...(Array.isArray(reviewResult.reviews)
-              ? reviewResult.reviews.filter((r) => !r.valid).map((r) => `  ${r.id}: ${r.reason || "rejected"}`)
+              ? reviewResult.reviews
+                .filter((r) => r && !r.valid)
+                .map((r) => `source_item_review_rejected_at_position=${itemPositionOf(r && r.id)}`)
               : []),
-            reviewResult.details ? `details: ${reviewResult.details}` : "",
             ...(reviewResult.diagnostics || [])
           ]
         };
       }
-      reviewDiagnostics.push(`section ${sectionId}: reviewed ${groupItems.length} items`);
+      reviewDiagnostics.push(`source_section_reviewed_at_position=${sectionPositionOf(sectionId)} items=${groupItems.length}`);
     }
 
     // 3. Defense-in-depth: prove the vetted items are byte-for-byte the analyzed
@@ -262,16 +289,31 @@ function createTextbookExerciseDrillGenerator(env, options) {
       };
     }
 
-    const episode = buildTextbookExerciseDrillEpisode({
-      analysis,
-      items: vetted.items,
-      topic: source.topic,
-      targetDurationSec: source.targetDurationSec,
-      optionalInstruction: source.optionalInstruction,
-      preferUserTopic: Boolean(source.preferUserTopic),
-      sourceBound: true
-    });
-
+    let episode;
+    try {
+      episode = buildTextbookExerciseDrillEpisode({
+        analysis,
+        items: vetted.items,
+        topic: source.topic,
+        targetDurationSec: source.targetDurationSec,
+        optionalInstruction: source.optionalInstruction,
+        preferUserTopic: Boolean(source.preferUserTopic),
+        sourceBound: true
+      });
+    } catch (error) {
+      // Defense-in-depth: the builder fails closed on structurally unrepresentable
+      // source layouts (e.g. non-contiguous repeated sections). Map the internal
+      // error to a stable code via its `code` property; the original error.message
+      // is never serialized or returned publicly.
+      const buildCode = error && error.code === "TRANSFORMATION_SECTION_NON_CONTIGUOUS"
+        ? `source_section_non_contiguous_at_position=${Number.isInteger(error && error.atPosition) ? error.atPosition : 0}`
+        : "transformation_episode_build_failed";
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.TEXTBOOK_SOURCE_BINDING_VIOLATION,
+        diagnostics: [buildCode]
+      };
+    }
     // 4. Post-build integrity: the rendered episode practice-step text must
     //    EXACTLY equal the analyzed source/answer text (no trimming, whitespace
     //    collapse, or other normalization). Fail closed on any drift.
@@ -356,11 +398,11 @@ function createTextbookExerciseDrillGenerator(env, options) {
         try {
           parsed = parseProviderDrillJson(providerResult && providerResult.rawOutput);
         } catch (parseError) {
-          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          const raw = String(providerResult && providerResult.rawOutput || "");
           lastFailureDiagnostics = [
-            `attempt ${attempt}: ${String((parseError && parseError.message) || "provider drill output parse invalid")}`,
+            `attempt ${attempt}: provider_drill_parse_error`,
             "provider drill output parse invalid",
-            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+            `provider_output_length=${raw.length}`
           ];
           continue;
         }
@@ -368,12 +410,12 @@ function createTextbookExerciseDrillGenerator(env, options) {
         try {
           const shape = validateTransformationDrillOutputShape(parsed);
           if (!shape.valid) {
-            const raw = String(providerResult && providerResult.rawOutput || "").trim();
+            const raw = String(providerResult && providerResult.rawOutput || "");
             const primaryReason = String(shape.reason || "provider drill output shape invalid").trim();
             lastFailureDiagnostics = [
               `attempt ${attempt}: ${primaryReason}`,
               "provider drill output shape invalid",
-              raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+              `provider_output_length=${raw.length}`
             ];
             continue;
           }
@@ -423,14 +465,14 @@ function createTextbookExerciseDrillGenerator(env, options) {
           lastFailureDiagnostics = vettedProvider.diagnostics;
           break;
         } catch (error) {
-          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          const raw = String(providerResult && providerResult.rawOutput || "");
           return {
             ok: false,
             errorCode: ERROR_CODES.TEXTBOOK_DRILL_GENERATION_INVALID,
             diagnostics: [
-              String((error && error.message) || "unknown provider error"),
+              "provider_drill_validation_error",
               "provider drill output validation failed",
-              raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+              `provider_output_length=${raw.length}`
             ]
           };
         }
