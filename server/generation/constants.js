@@ -91,7 +91,48 @@ const ERROR_CODES = {
   VOCABULARY_DRILL_REVIEWER_UNAVAILABLE: "VOCABULARY_DRILL_REVIEWER_UNAVAILABLE",
   PROGRESSIVE_GRAMMAR_DRILL_REVIEWER_UNAVAILABLE: "PROGRESSIVE_GRAMMAR_DRILL_REVIEWER_UNAVAILABLE",
   PODCAST_DRILL_PASS1_REVIEWER_UNAVAILABLE: "PODCAST_DRILL_PASS1_REVIEWER_UNAVAILABLE",
-  PODCAST_DRILL_PASS1_REVIEW_REJECTED: "PODCAST_DRILL_PASS1_REVIEW_REJECTED"
+  PODCAST_DRILL_PASS1_REVIEW_REJECTED: "PODCAST_DRILL_PASS1_REVIEW_REJECTED",
+  // A structurally malformed per-line review response (missing/extra/non-boolean
+  // checks, forbidden fields, id-binding errors) that survived bounded retries.
+  // Kept SEPARATE from a content rejection: a malformed reviewer STOPS the run
+  // (fail closed) rather than triggering dialogue regeneration.
+  PODCAST_DRILL_PASS1_REVIEW_INVALID: "PODCAST_DRILL_PASS1_REVIEW_INVALID",
+  // Grounding enforcement (Stage B1). Surfaced when the planner-selected,
+  // contract-validated grounding mode is incompatible with the requested format
+  // or its supplied source items. These fail closed BEFORE any provider call.
+  GROUNDING_MODE_MISSING: "GROUNDING_MODE_MISSING",
+  GROUNDING_MODE_INVALID: "GROUNDING_MODE_INVALID",
+  GROUNDING_CAPABILITY_UNKNOWN_FORMAT: "GROUNDING_CAPABILITY_UNKNOWN_FORMAT",
+  GROUNDING_MODE_UNSUPPORTED_FOR_FORMAT: "GROUNDING_MODE_UNSUPPORTED_FOR_FORMAT",
+  GROUNDING_SOURCE_BOUND_GENERATED_NOT_EMPTY: "GROUNDING_SOURCE_BOUND_GENERATED_NOT_EMPTY",
+  GROUNDING_SOURCE_BOUND_MISSING_SOURCE_ITEMS: "GROUNDING_SOURCE_BOUND_MISSING_SOURCE_ITEMS",
+  // Conversation-level dialogue review (Stage B1 workstream C). Surfaced when the
+  // whole-conversation review fails closed after bounded regeneration.
+  DIALOGUE_CONVERSATION_REVIEW_REJECTED: "DIALOGUE_CONVERSATION_REVIEW_REJECTED",
+  DIALOGUE_CONVERSATION_REVIEWER_UNAVAILABLE: "DIALOGUE_CONVERSATION_REVIEWER_UNAVAILABLE",
+  // A structurally malformed whole-conversation review response that survived
+  // bounded retries. Distinct from a content rejection: a malformed reviewer
+  // STOPS the run (fail closed), it never triggers dialogue regeneration.
+  DIALOGUE_CONVERSATION_REVIEW_INVALID: "DIALOGUE_CONVERSATION_REVIEW_INVALID",
+  // Semantic ruby review (Stage B1 workstream B). Ruby is an optional
+  // enhancement: on any failure NO ruby is applied and the plain text is kept.
+  RUBY_SEMANTIC_REVIEWER_UNAVAILABLE: "RUBY_SEMANTIC_REVIEWER_UNAVAILABLE",
+  RUBY_SEMANTIC_REVIEW_REJECTED: "RUBY_SEMANTIC_REVIEW_REJECTED",
+  // A structurally malformed reviewer response (missing/extra/non-boolean
+  // checks, forbidden fields, id-binding errors) that could not be interpreted
+  // as a content verdict. Kept SEPARATE from a genuine content rejection so the
+  // failure telemetry never conflates "reviewer misbehaved" with "ruby wrong".
+  RUBY_SEMANTIC_REVIEW_INVALID: "RUBY_SEMANTIC_REVIEW_INVALID",
+  // Annotation-provider (generateRubyAnnotations) failures, kept distinct from
+  // the semantic review outcomes so telemetry can tell WHERE ruby fell back.
+  RUBY_ANNOTATION_PROVIDER_UNAVAILABLE: "RUBY_ANNOTATION_PROVIDER_UNAVAILABLE",
+  RUBY_ANNOTATION_PROVIDER_TRANSPORT_ERROR: "RUBY_ANNOTATION_PROVIDER_TRANSPORT_ERROR",
+  RUBY_ANNOTATION_PROVIDER_PARSE_ERROR: "RUBY_ANNOTATION_PROVIDER_PARSE_ERROR",
+  // The annotator itself threw an unexpected error (a bug or an unhandled
+  // internal fault, NOT a provider transport failure). The lesson still succeeds
+  // with plain text; this stable code lets telemetry see that ruby was skipped
+  // due to an internal fault without ever leaking exception prose.
+  RUBY_ANNOTATION_INTERNAL_ERROR: "RUBY_ANNOTATION_INTERNAL_ERROR"
 };
 
 const WARNING_CODES = {

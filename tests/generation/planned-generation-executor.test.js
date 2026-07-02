@@ -12,7 +12,7 @@ const {
   VOCABULARY_CONTENT_SOURCES
 } = require("../../server/generation/plannedGenerationInputContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
-const { GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { GROUNDING_MODES, VOCABULARY_ITEM_ORIGINS } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 
 const IMAGE_A = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
@@ -54,7 +54,8 @@ function buildGeneratorInput(format, overrides) {
         learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
         contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
         vocabularyTerms: "りんご\nバナナ",
-        vocabularyItemModes: ["exact_term", "exact_term"]
+        vocabularyItemModes: ["exact_term", "exact_term"],
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
       };
       break;
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
@@ -147,6 +148,7 @@ test("buildGenerationServiceInput translates dialogue exactly", () => {
     canonicalEpisodeType: "dialogue_practice",
     targetDurationSec: 300,
     settings: planned.settings,
+    grounding: planned.grounding,
     topic: "ordering coffee",
     grammarFocus: "polite requests",
     learnerBoundaryText: "Make a polite request.",

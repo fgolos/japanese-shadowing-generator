@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
-const { annotateEpisodeTextWithRuby } = require("./episodeRubyAnnotator");
+const { annotateEpisodeTextWithRuby, attachRubyAnnotationSummary } = require("./episodeRubyAnnotator");
 const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { buildProgressiveGrammarDrillEpisode } = require("./progressiveGrammarDrillEpisodeBuilder");
 const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGrammarDrillPass1Generator");
@@ -15,6 +15,8 @@ const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
 const { ERROR_CODES } = require("./constants");
+const { enforceGrounding } = require("./groundingPolicy");
+const { VOCABULARY_ITEM_ORIGINS } = require("./episodePlanContract");
 const {
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings
@@ -59,17 +61,42 @@ function createGenerateLessonService(env, options) {
     if (!scaffoldingResult || !rubyAnnotator || typeof rubyAnnotator !== "function") {
       return scaffoldingResult;
     }
-    if (!adapter || typeof adapter.generateRubyAnnotations !== "function" || adapter.mode === "mock") {
-      return scaffoldingResult;
+    // Mock generation never contacts a ruby provider. Record an explicit,
+    // deterministic skipped_mock status instead of silently returning so
+    // downstream diagnostics always carry a stable ruby summary.
+    const rubyMode = String((adapter && adapter.mode) || env.GENERATION_MODE || "").trim().toLowerCase();
+    if (rubyMode === "mock") {
+      return attachRubyAnnotationSummary(scaffoldingResult, {
+        candidateCount: 0,
+        structurallyValidCount: 0,
+        semanticallyApprovedCount: 0,
+        appliedCount: 0,
+        status: "skipped_mock",
+        errorCode: null
+      });
     }
 
+    // Real mode ALWAYS runs the annotator — even when the adapter has no
+    // generateRubyAnnotations method — so the annotator's provider-unavailable
+    // path is reachable and reports an accurate candidate count.
     try {
       return await rubyAnnotator(scaffoldingResult, {
         adapter,
+        mode: rubyMode,
         requestedTopic: String((generationInput && generationInput.requestedTopic) || "").trim()
       });
     } catch (_error) {
-      return scaffoldingResult;
+      // An annotator that throws must never fail the lesson or leak exception
+      // prose. Preserve the plain-text scaffolding and record a stable internal
+      // error status with zero applied ruby.
+      return attachRubyAnnotationSummary(scaffoldingResult, {
+        candidateCount: 0,
+        structurallyValidCount: 0,
+        semanticallyApprovedCount: 0,
+        appliedCount: 0,
+        status: "annotation_internal_error",
+        errorCode: ERROR_CODES.RUBY_ANNOTATION_INTERNAL_ERROR
+      });
     }
   }
 
@@ -166,6 +193,26 @@ function createGenerateLessonService(env, options) {
     }
 
     if (episodeMode === "podcast_drill_real") {
+      // Grounding is an enforced execution contract. When the planner supplied a
+      // grounding block, verify the mode is compatible with the format and its
+      // supplied source items BEFORE any provider call. Fail closed on any
+      // incompatibility with a stable, content-free code.
+      const groundingGate = resolveGroundingGate(generationInput);
+      if (!groundingGate.ok) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          groundingGate.errorCode,
+          "grounding_enforcement",
+          groundingGate.diagnostics || []
+        );
+      }
+      if (groundingGate.applied) {
+        baseMeta.grounding = {
+          mode: groundingGate.effectiveMode,
+          provenanceCounts: groundingGate.provenanceCounts,
+          diagnostics: groundingGate.diagnostics
+        };
+      }
       if (
         generationInput.canonicalEpisodeType === "transformation_drill"
         || generationInput.canonicalEpisodeType === "textbook_exercise_drill"
@@ -566,6 +613,7 @@ function createGenerateLessonService(env, options) {
       const pass1Result = await podcastDrillPass1Generator.generatePass1({
         topic: requestedTopic,
         grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
+        communicativeObjective: normalizeOptionalText(generationInput.communicativeObjective),
         learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
         bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
         targetDurationSec: resolvedTargetDurationSec
@@ -838,7 +886,8 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
         kind: EPISODE_PODCAST_DRILL_REAL_KIND,
@@ -852,7 +901,9 @@ function createGenerateLessonService(env, options) {
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
-          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          ...buildGroundingDiagnosticsField(baseMeta),
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
       },
       userMessage: "Podcast drill transcript generated successfully."
@@ -886,7 +937,8 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
         kind: EPISODE_PODCAST_DRILL_REAL_KIND,
@@ -900,7 +952,9 @@ function createGenerateLessonService(env, options) {
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
-          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          ...buildGroundingDiagnosticsField(baseMeta),
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
       },
       audio: artifactRecord ? {
@@ -1018,8 +1072,88 @@ function resolveTargetDurationSec(input) {
   return undefined;
 }
 
+// Derive the per-format execution signals the grounding gate needs to decide
+// whether authoritative supplied source items exist. These are counts, booleans,
+// and the explicit vocabulary origin only; no supplied content is read out.
+function computeGroundingSignals(generationInput) {
+  const source = generationInput && typeof generationInput === "object" ? generationInput : {};
+  const hasSourceImage = Boolean(source.image)
+    || (Array.isArray(source.images) && source.images.length >= 1);
+  // Vocabulary provenance is authoritative and explicit. Only supplied_source
+  // items are authoritative supplied source items; generated_supporting and
+  // free_topic contribute ZERO supplied source items. The count is never taken
+  // from observedMaterial (which mirrors generated items) nor inferred from mode
+  // or term presence — it is derived solely for the supplied_source origin.
+  const vocabularyItemOrigin = typeof source.vocabularyItemOrigin === "string"
+    ? source.vocabularyItemOrigin
+    : null;
+  const vocabularyItemCount = Array.isArray(source.vocabularyItemModes)
+    ? source.vocabularyItemModes.length
+    : 0;
+  const suppliedVocabularyItemCount = vocabularyItemOrigin === VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+    ? vocabularyItemCount
+    : 0;
+  return {
+    hasSourceImage,
+    vocabularyItemOrigin,
+    // The aligned count of vocabulary items the generator actually consumes
+    // (manual-list count for supplied_source, generated-supporting vocabulary
+    // count for generated_supporting, zero for free_topic). The grounding gate
+    // derives BOTH vocabulary provenance counts from this signal and the origin,
+    // never from generic generated-material arrays.
+    vocabularyItemCount,
+    suppliedVocabularyItemCount
+  };
+}
+
+// Fail-closed grounding enforcement gate for the real generation path. Legacy
+// and explicit flows that do not carry a grounding block stay compatible: no
+// grounding constraint is enforced and { applied: false } is returned.
+function resolveGroundingGate(generationInput) {
+  const grounding = generationInput && generationInput.grounding;
+  if (!grounding
+    || typeof grounding !== "object"
+    || typeof grounding.mode !== "string"
+    || !grounding.mode.trim()) {
+    return { applied: false, ok: true };
+  }
+  const result = enforceGrounding({
+    canonicalEpisodeType: generationInput.canonicalEpisodeType,
+    grounding,
+    signals: computeGroundingSignals(generationInput)
+  });
+  return Object.assign({ applied: true }, result);
+}
+
 function isRetryableEpisodeRealError(code) {
   return code === ERROR_CODES.PROVIDER_ERROR || code === ERROR_CODES.TIMEOUT;
+}
+
+// Expose the effective grounding mode and safe provenance counts in structured
+// diagnostics. Returns {} when the request carried no grounding block so legacy
+// payloads are byte-identical. Never echoes supplied source text or image data.
+function buildGroundingDiagnosticsField(baseMeta) {
+  const grounding = baseMeta && baseMeta.grounding;
+  if (!grounding || typeof grounding !== "object") {
+    return {};
+  }
+  return {
+    grounding: {
+      mode: grounding.mode,
+      provenanceCounts: grounding.provenanceCounts || null
+    }
+  };
+}
+
+// Surface the ruby annotation status counts when the annotator ran. Returns {}
+// when no ruby annotation summary is present so payloads stay unchanged for
+// formats/modes that skip ruby. Never echoes readings or original text.
+function buildRubyAnnotationDiagnosticsField(scaffoldingResult) {
+  const summary = scaffoldingResult && scaffoldingResult.rubyAnnotation;
+  if (!summary || typeof summary !== "object") {
+    return {};
+  }
+  return { rubyAnnotation: summary };
 }
 
 function resolveEpisodeSynthesisOptions(options) {

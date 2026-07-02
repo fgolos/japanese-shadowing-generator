@@ -258,6 +258,68 @@ function validateRubyMarkup(rubyText, originalText) {
   return { valid: true, baseText: base, speechText: base };
 }
 
+/**
+ * Extract the ruby elements of a validated markup string as structured,
+ * positioned ranges over the reconstructed base (plain) text.
+ *
+ * Unlike a regex scrape of `<ruby>…<rt>…</rt></ruby>`, this reuses the same
+ * tokenizer + state machine as validation, so it only ever returns ranges for
+ * markup that is structurally sound. Each element carries the code-unit range
+ * it occupies in the base text: `baseText.slice(startIndex, endIndex) === base`.
+ * Indices are zero-based, end-exclusive, ordered, and non-overlapping; repeated
+ * identical bases receive distinct positions because the range is derived from
+ * the running base length rather than a substring search.
+ *
+ * Returns { ok: true, elements: [{ base, reading, startIndex, endIndex }], baseText }
+ * or { ok: false, errorCode }.
+ */
+function extractRubyElements(rubyText) {
+  if (typeof rubyText !== "string" || rubyText.length === 0) {
+    return { ok: false, errorCode: "RUBY_EMPTY" };
+  }
+
+  const tokenized = tokenizeRubyMarkup(rubyText);
+  if (!tokenized.ok) {
+    return { ok: false, errorCode: tokenized.errorCode };
+  }
+
+  const tokens = tokenized.tokens;
+  const elements = [];
+  let base = "";
+
+  for (let i = 0; i < tokens.length;) {
+    const token = tokens[i];
+    if (token.type === "text") {
+      base += token.value;
+      i += 1;
+      continue;
+    }
+    if (token.type === "open" && token.name === "ruby") {
+      const element = parseRubyElement(tokens, i);
+      if (!element.ok) {
+        return { ok: false, errorCode: element.errorCode };
+      }
+      const startIndex = base.length;
+      base += element.base;
+      elements.push({
+        base: element.base,
+        reading: element.reading,
+        startIndex,
+        endIndex: base.length
+      });
+      i = element.nextIndex;
+      continue;
+    }
+    return { ok: false, errorCode: "RUBY_UNEXPECTED_TAG" };
+  }
+
+  if (elements.length === 0) {
+    return { ok: false, errorCode: "RUBY_NO_RUBY_ELEMENT" };
+  }
+
+  return { ok: true, elements, baseText: base };
+}
+
 function fail(errorCode, diagnostic) {
   return { ok: false, errorCode, diagnostics: [diagnostic] };
 }
@@ -331,5 +393,6 @@ module.exports = {
   validateRubyMarkup,
   buildRubyAnnotationPlan,
   tokenizeRubyMarkup,
+  extractRubyElements,
   isKanaSafe
 };

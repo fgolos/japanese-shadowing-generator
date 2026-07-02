@@ -26,6 +26,8 @@ const {
   GROUNDING_MODES,
   GENERATION_BRIEF_CONTRACTS
 } = require("./episodePlanContract");
+const { getSupportedGroundingModes } = require("./groundingPolicy");
+const { FORMAT_TO_CANONICAL_EPISODE_TYPE } = require("./plannedGenerationInputContract");
 
 const EPISODE_PLANNER_PROMPT_VERSION = "episode_planner_prompt_v1";
 
@@ -114,6 +116,20 @@ function renderSelectableFormatsSection(descriptors) {
   return blocks.join("\n\n");
 }
 
+// Render the authoritative per-format supported-grounding matrix. The supported
+// modes are read ONLY from groundingPolicy via FORMAT_TO_CANONICAL_EPISODE_TYPE
+// so this prompt never maintains a second grounding registry.
+function renderGroundingCapabilityMatrix(descriptors) {
+  return descriptors
+    .map((descriptor) => {
+      const canonicalType = FORMAT_TO_CANONICAL_EPISODE_TYPE[descriptor.id];
+      const modes = canonicalType ? getSupportedGroundingModes(canonicalType) : [];
+      const modeList = modes.length > 0 ? modes.join(", ") : "(none)";
+      return `- ${descriptor.id}: ${modeList}`;
+    })
+    .join("\n");
+}
+
 function renderBriefSchemasSection(descriptors) {
   return descriptors
     .filter((descriptor) => Boolean(descriptor.briefSchema))
@@ -124,7 +140,8 @@ function renderBriefSchemasSection(descriptors) {
 function buildSystemPrompt(descriptors) {
   const selectableFormats = renderSelectableFormatsSection(descriptors);
   const briefSchemas = renderBriefSchemasSection(descriptors);
-  const groundingModes = `${GROUNDING_MODES.SOURCE_BOUND} | ${GROUNDING_MODES.SOURCE_PLUS_GENERATED} | ${GROUNDING_MODES.TOPIC_INSPIRED}`;
+  const groundingModes = `${GROUNDING_MODES.SOURCE_BOUND} | ${GROUNDING_MODES.TOPIC_INSPIRED}`;
+  const groundingMatrix = renderGroundingCapabilityMatrix(descriptors);
   const includesVocabulary = descriptors.some((descriptor) => descriptor.id === "vocabulary_drill");
   const vocabularySemanticsSection = includesVocabulary
     ? [
@@ -186,19 +203,25 @@ function buildSystemPrompt(descriptors) {
     "",
     "GROUNDING RULES",
     "",
+    "You must set groundingMode to a mode that is SUPPORTED for the format you",
+    "select. Selecting an unsupported mode for a format is a hard error and the",
+    "episode will be rejected before any content is generated. Only these two",
+    "grounding modes are currently executable/selectable, and each format supports",
+    "a specific subset:",
+    "",
     "source_bound:",
     "- use only when the source contains enough exact material for the selected",
     "  activity and the exercise should remain strictly limited to it;",
     "- every generatedSupportingMaterial array must be empty.",
     "",
-    "source_plus_generated:",
-    "- use when the source clearly supplies a learning target, examples, terms, or",
-    "  exercise, but additional supporting material is needed for a complete",
-    "  episode.",
-    "",
     "topic_inspired:",
     "- use when the source mainly provides a broad topic, intention, or scenario",
-    "  and most learning material must be generated.",
+    "  and most learning material must be generated;",
+    "- this mode is supported by every selectable format.",
+    "",
+    "SUPPORTED GROUNDING MODES BY FORMAT (authoritative)",
+    "",
+    groundingMatrix,
     "",
     "MATERIAL PROVENANCE",
     "",

@@ -9,7 +9,7 @@ const {
   validatePlannedGenerationInput
 } = require("../../server/generation/plannedGenerationInputContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
-const { GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { GROUNDING_MODES, VOCABULARY_ITEM_ORIGINS } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 
 function normalizedSettings() {
@@ -45,7 +45,8 @@ function buildGeneratorInput(format) {
         learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
         contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
         vocabularyTerms: "term-a\nterm-b",
-        vocabularyItemModes: ["exact_term", "exact_term"]
+        vocabularyItemModes: ["exact_term", "exact_term"],
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
       };
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
     default:
@@ -225,6 +226,7 @@ test("vocabulary manual list requires non-empty terms", () => {
 test("vocabulary free_topic requires empty terms", () => {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
   generatorInput.vocabularyTerms = "leftover";
   const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
   const result = validatePlannedGenerationInput(input);
@@ -235,6 +237,7 @@ test("vocabulary free_topic requires empty terms", () => {
 test("vocabulary free_topic with empty terms is accepted", () => {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
   generatorInput.vocabularyTerms = "";
   // free_topic carries no per-item mode metadata.
   delete generatorInput.vocabularyItemModes;
@@ -287,12 +290,52 @@ test("vocabulary manual list with short, long, or unknown modes is rejected", ()
 test("vocabulary free_topic with non-empty vocabularyItemModes is rejected", () => {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
   generatorInput.vocabularyTerms = "";
   generatorInput.vocabularyItemModes = ["exact_term"];
   const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
   const result = validatePlannedGenerationInput(input);
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+// Vocabulary provenance origin: a missing or unknown origin fails the planned
+// input contract (test 8). The origin is required and explicit; it is never
+// inferred from term presence or modes.
+test("vocabulary generatorInput with a missing vocabularyItemOrigin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  delete generatorInput.vocabularyItemOrigin;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary generatorInput with an unknown vocabularyItemOrigin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.vocabularyItemOrigin = "mystery_origin";
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary manual list with free_topic origin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  // Manual list content cannot declare a free_topic origin.
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary manual list accepts generated_supporting origin", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, true, JSON.stringify(result));
 });
 
 test("transformation images must remain an array of normalized images", () => {

@@ -104,7 +104,7 @@ function extractServiceFailureDiagnostics(serviceResult, validatedInput, safeErr
 
 // Build the shared, format-agnostic portion of the generation-service input.
 function buildCommonGenerationServiceInput(plannedGenerationInput) {
-  return {
+  const common = {
     formatVersion: COMMON_FORMAT_VERSION,
     episodeType: COMMON_EPISODE_TYPE,
     episodeGenerationMode: COMMON_EPISODE_GENERATION_MODE,
@@ -112,6 +112,15 @@ function buildCommonGenerationServiceInput(plannedGenerationInput) {
     targetDurationSec: plannedGenerationInput.targetDurationSec,
     settings: plannedGenerationInput.settings
   };
+  // Forward the planner-selected, contract-validated grounding block UNCHANGED.
+  // The finalized generation service enforces grounding as an execution
+  // contract; dropping it here would let the service silently run without the
+  // planner's authoritative mode. The whole service input is deep-cloned by the
+  // caller, so the forwarded grounding is isolated from the planned input.
+  if (plannedGenerationInput.grounding && typeof plannedGenerationInput.grounding === "object") {
+    common.grounding = plannedGenerationInput.grounding;
+  }
+  return common;
 }
 
 // Deterministically translate a planned_generation_input_v1 object into the
@@ -131,7 +140,9 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         grammarFocus: generatorInput.grammarFocus,
         learnerBoundaryText: generatorInput.learnerBoundaryText,
         bannedConcepts: generatorInput.bannedConcepts
-      });
+      }, generatorInput.communicativeObjective !== undefined && generatorInput.communicativeObjective !== null
+        ? { communicativeObjective: generatorInput.communicativeObjective }
+        : {});
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,
@@ -147,7 +158,12 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         // existing vocabulary generator path. It must never be reflected back
         // into the universal request.
         contentSource: generatorInput.contentSource,
-        vocabularyTerms: generatorInput.vocabularyTerms
+        vocabularyTerms: generatorInput.vocabularyTerms,
+        // vocabularyItemOrigin is the authoritative item provenance. The contract
+        // guarantees it is always present and valid, so it is forwarded
+        // unconditionally and unchanged. Grounding derives truthful supplied /
+        // generated counts from this origin, never from term or mode presence.
+        vocabularyItemOrigin: generatorInput.vocabularyItemOrigin
       }, Object.prototype.hasOwnProperty.call(generatorInput, "vocabularyItemModes")
         // vocabularyItemModes carries the authoritative per-item exact_term /
         // requested_concept metadata. It MUST be forwarded to the vocabulary

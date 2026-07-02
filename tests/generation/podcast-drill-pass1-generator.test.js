@@ -232,6 +232,22 @@ test("Pass 1 generator performs bounded retries for invalid provider output", as
         },
         reviewDialoguePractice: async ({ items }) => ({
           rawOutput: JSON.stringify(buildMockDialogueReviewAllValid(items))
+        }),
+        reviewDialogueConversation: async () => ({
+          rawOutput: JSON.stringify({
+            valid: true,
+            checks: {
+              openingNatural: true,
+              turnSequenceCoherent: true,
+              noUnexplainedTopicJump: true,
+              speakerRolesConsistent: true,
+              registerConsistentAcrossDialogue: true,
+              communicativeObjectiveAchieved: true,
+              endingResolved: true,
+              overallNaturalConversation: true
+            },
+            reasonCode: null
+          })
         })
       }
     }

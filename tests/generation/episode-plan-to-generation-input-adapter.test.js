@@ -13,7 +13,8 @@ const {
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
 const {
   EPISODE_PLAN_SCHEMA_VERSION,
-  GROUNDING_MODES
+  GROUNDING_MODES,
+  VOCABULARY_ITEM_ORIGINS
 } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
@@ -684,4 +685,83 @@ test("a ticket/screen/seat concept reaches the generator as requested_concept, n
   for (const raw of ["ticket", "screen", "seat"]) {
     assert.equal(serialized.includes(raw), false, `raw concept leaked: ${raw}`);
   }
+});
+
+// --- Vocabulary provenance origin: authored explicitly from plan structure ---
+
+test("adapter emits supplied_source origin for planner-supplied vocabulary items", () => {
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.plannedGenerationInput.generatorInput.vocabularyItemOrigin, VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE);
+});
+
+test("adapter emits generated_supporting origin for auto generated vocabulary", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] }),
+    generatedSupportingMaterial: Object.assign(emptyMaterial(), {
+      vocabulary: ["用語A", "用語B"]
+    })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST);
+  assert.equal(gi.vocabularyItemOrigin, VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING);
+});
+
+test("adapter emits free_topic origin for a genuine empty pool", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { suppliedVocabularyItems: [] })
+  });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const gi = result.plannedGenerationInput.generatorInput;
+  assert.equal(gi.contentSource, VOCABULARY_CONTENT_SOURCES.FREE_TOPIC);
+  assert.equal(gi.vocabularyItemOrigin, VOCABULARY_ITEM_ORIGINS.FREE_TOPIC);
+});
+
+// Test 9: origin is preserved unchanged through adapter -> executor -> service.
+test("origin is preserved unchanged from adapter through the executor to the service", async () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  const adapted = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 180 }), plan);
+  assert.equal(adapted.ok, true, JSON.stringify(adapted));
+  assert.equal(
+    adapted.plannedGenerationInput.generatorInput.vocabularyItemOrigin,
+    VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+  );
+
+  const received = [];
+  const service = {
+    async generateLesson(input) {
+      received.push(input.vocabularyItemOrigin);
+      return { status: "ok", generationResult: { kind: "episode_v1_podcast_drill_real" } };
+    }
+  };
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(adapted.plannedGenerationInput);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(received, [VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE]);
+});
+
+// Test 10: a service that mutates the origin it receives cannot alter the
+// caller's planned input (deep-clone isolation).
+test("a mutating service cannot alter the planned vocabularyItemOrigin", async () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  const adapted = adaptEpisodePlanToGenerationInput(buildRequest({ targetDurationSec: 180 }), plan);
+  assert.equal(adapted.ok, true, JSON.stringify(adapted));
+  const planned = adapted.plannedGenerationInput;
+  const snapshot = JSON.parse(JSON.stringify(planned));
+
+  const service = {
+    async generateLesson(input) {
+      input.vocabularyItemOrigin = "MUTATED";
+      return { status: "ok", generationResult: { kind: "episode_v1_podcast_drill_real" } };
+    }
+  };
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  // The caller's planned input origin is byte-for-byte unchanged.
+  assert.deepEqual(planned, snapshot);
+  assert.equal(planned.generatorInput.vocabularyItemOrigin, VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE);
 });

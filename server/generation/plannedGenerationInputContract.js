@@ -23,7 +23,7 @@ const {
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
-const { GROUNDING_MODES, MATERIAL_KEYS, VOCABULARY_ITEM_MODES } = require("./episodePlanContract");
+const { GROUNDING_MODES, MATERIAL_KEYS, VOCABULARY_ITEM_MODES, VOCABULARY_ITEM_ORIGINS, VOCABULARY_ITEM_ORIGIN_SET } = require("./episodePlanContract");
 const {
   TARGET_DURATION_BANDS,
   LEARNER_LEVELS,
@@ -97,6 +97,7 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "kind",
     "topic",
     "grammarFocus",
+    "communicativeObjective",
     "learnerBoundaryText",
     "bannedConcepts"
   ]),
@@ -113,7 +114,8 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "learnerLevel",
     "contentSource",
     "vocabularyTerms",
-    "vocabularyItemModes"
+    "vocabularyItemModes",
+    "vocabularyItemOrigin"
   ]),
   [PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL]: new Set([
     "kind",
@@ -210,6 +212,13 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (!isNonEmptyString(generatorInput.grammarFocus)) {
         return fieldInvalid;
       }
+      if (
+        generatorInput.communicativeObjective !== undefined &&
+        generatorInput.communicativeObjective !== null &&
+        !isNonEmptyString(generatorInput.communicativeObjective)
+      ) {
+        return fieldInvalid;
+      }
       if (!isNonEmptyString(generatorInput.learnerBoundaryText)) {
         return fieldInvalid;
       }
@@ -245,6 +254,27 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
         contentSource !== VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
         && contentSource !== VOCABULARY_CONTENT_SOURCES.FREE_TOPIC
       ) {
+        return fieldInvalid;
+      }
+      // vocabularyItemOrigin is REQUIRED and explicit. It records the item
+      // provenance the drill will actually use (supplied_source /
+      // generated_supporting / free_topic). A missing or unknown origin fails
+      // closed here; origin is never inferred from term presence or modes.
+      const origin = generatorInput.vocabularyItemOrigin;
+      if (!VOCABULARY_ITEM_ORIGIN_SET.has(origin)) {
+        return fieldInvalid;
+      }
+      if (contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+        // A manual list is either planner-supplied source items or generated
+        // supporting vocabulary; free_topic origin cannot carry a manual list.
+        if (
+          origin !== VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+          && origin !== VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING
+        ) {
+          return fieldInvalid;
+        }
+      } else if (origin !== VOCABULARY_ITEM_ORIGINS.FREE_TOPIC) {
+        // free_topic content must declare free_topic origin.
         return fieldInvalid;
       }
       if (typeof generatorInput.vocabularyTerms !== "string") {

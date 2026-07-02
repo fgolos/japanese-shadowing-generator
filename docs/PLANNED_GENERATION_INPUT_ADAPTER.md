@@ -176,8 +176,18 @@ never silently lost.
 
 `grounding` carries the plan's provenance forward unchanged (deep-copied):
 `mode` ← `episodePlan.groundingMode`, plus the `observedMaterial` and
-`generatedSupportingMaterial` containers. No generator currently consumes the
-grounding mode; it is preserved for Phase 2B.
+`generatedSupportingMaterial` containers.
+
+The planned generation executor forwards this `grounding` block unchanged into
+the common generation service input, where it is **enforced** as an execution
+contract by `server/generation/groundingPolicy.js`. The policy module holds a
+per-format capability matrix (supported modes, whether supplied source items are
+mandatory, whether generated content is permitted, exact-preservation
+requirements). At the service gate, `enforceGrounding` fails closed before
+generation when the mode is missing/invalid/unsupported for the format, when
+`source_bound` carries non-empty generated material, or when `source_bound`
+lacks authoritative supplied source items. Safe scalar provenance counts
+(`grounding_mode`, supplied/generated item counts) are surfaced in diagnostics.
 
 ## Settings
 

@@ -21,7 +21,11 @@ const {
   PRACTICE_FORMAT_IDS
 } = require("./episodePracticeFormatRegistry");
 const { normalizeEpisodeInputRequest } = require("./episodeInputContract");
-const { validateEpisodePlan, VOCABULARY_ITEM_MODES } = require("./episodePlanContract");
+const {
+  validateEpisodePlan,
+  VOCABULARY_ITEM_MODES,
+  VOCABULARY_ITEM_ORIGINS
+} = require("./episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 const {
   PLANNED_GENERATION_INPUT_SCHEMA_VERSION,
@@ -116,6 +120,7 @@ function buildDialogueGeneratorInput(plan, diagnostics) {
     kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     topic: brief.scenario,
     grammarFocus: brief.targetLanguageOrMaterial,
+    communicativeObjective: brief.communicativeObjective,
     learnerBoundaryText,
     bannedConcepts: []
   };
@@ -237,7 +242,10 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
         learnerLevel: settings.learnerLevel,
         contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
         vocabularyTerms: items.map((item) => item.value).join("\n"),
-        vocabularyItemModes: items.map((item) => item.mode)
+        vocabularyItemModes: items.map((item) => item.mode),
+        // Provenance is authored explicitly from plan structure: these items came
+        // from planner-supplied generationBrief.suppliedVocabularyItems.
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
       }
     };
   }
@@ -282,7 +290,13 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
         contentSource: hasTerms
           ? VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
           : VOCABULARY_CONTENT_SOURCES.FREE_TOPIC,
-        vocabularyTerms: hasTerms ? terms.join("\n") : ""
+        vocabularyTerms: hasTerms ? terms.join("\n") : "",
+        // Provenance is authored explicitly from plan structure: generated
+        // supporting vocabulary maps to generated_supporting; a genuine empty
+        // pool maps to free_topic. Origin is never inferred from term presence.
+        vocabularyItemOrigin: hasTerms
+          ? VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING
+          : VOCABULARY_ITEM_ORIGINS.FREE_TOPIC
       },
       // Planner-generated supporting vocabulary is a list of concrete Japanese
       // forms, so each term is an exact_term. The manual-list shape requires a

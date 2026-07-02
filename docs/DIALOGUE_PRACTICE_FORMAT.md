@@ -153,3 +153,75 @@ Deterministic builders/assemblers expand each line into:
 - natural_dialogue_final line
 
 Stable step IDs must remain deterministic so playback instance IDs keep stable mapping for transcript sync and seek behavior.
+
+## Linguistic review (two independent gates)
+
+After deterministic structural validation, generated dialogue passes through two
+independent, provider-backed review gates. Both must approve. Neither gate can
+rewrite dialogue content; each returns only booleans plus a stable, machine-
+readable code. Reviewer free text is never threaded into regeneration prompts,
+diagnostics, or persistence.
+
+### Gate 1 — per-line review
+
+`server/generation/dialoguePracticeLinguisticReviewer.js`, run through the shared
+item-review runner. Judges each line against its immediate context (natural
+Japanese, English alignment, coherence with the previous line, register/speaker
+consistency, learner boundary, no meta-language, no duplication, arc support,
+no unresolved final question).
+
+Each reviewed line is validated as a **closed check set** (`perItemStrictChecks`):
+the response must carry exactly the declared checks — a missing, extra, or
+non-boolean check fails the response as malformed rather than being tolerated.
+The reviewer still returns a free-text `reason` when a line is invalid (required
+by the runner), but the generator ignores that prose and builds regeneration
+feedback purely from the numeric line position and the failing check names
+(e.g. `line 3: naturalJapanese, registerConsistent`).
+
+Failure policy:
+
+- reviewer unavailable / transport error → fail closed
+  (`PODCAST_DRILL_PASS1_REVIEWER_UNAVAILABLE`);
+- malformed after bounded retries → fail closed
+  (`PODCAST_DRILL_PASS1_REVIEW_INVALID`), no regeneration on an uninterpretable
+  response;
+- content rejection → bounded regeneration with prose-free feedback, then
+  `PODCAST_DRILL_PASS1_REVIEW_REJECTED` if unresolved.
+
+### Gate 2 — whole-conversation review
+
+`server/generation/dialoguePracticeConversationReviewer.js`, run **only after
+every line passes Gate 1**, on a separate validation path (one verdict object,
+not a line item). It judges the dialogue end to end with a closed set of checks:
+
+- `openingNatural`
+- `turnSequenceCoherent`
+- `noUnexplainedTopicJump`
+- `speakerRolesConsistent`
+- `registerConsistentAcrossDialogue`
+- `communicativeObjectiveAchieved`
+- `endingResolved`
+- `overallNaturalConversation`
+
+Line approval is insufficient when the conversation verdict is invalid, and a
+coherent arc cannot rescue a rejected line. The verdict is a single object with
+the closed check set above plus a `reasonCode`: `null` when valid, otherwise
+EXACTLY ONE code from a fixed allowlist (`OPENING_UNNATURAL`,
+`TURN_SEQUENCE_INCOHERENT`, `UNEXPLAINED_TOPIC_JUMP`,
+`SPEAKER_ROLES_INCONSISTENT`, `REGISTER_INCONSISTENT`,
+`COMMUNICATIVE_OBJECTIVE_NOT_ACHIEVED`, `ENDING_UNRESOLVED`,
+`UNNATURAL_CONVERSATION`). The reviewer never emits prose; only the stable code
+is echoed back on regeneration.
+
+Failure policy:
+
+- reviewer unavailable / transport error → fail closed
+  (`DIALOGUE_CONVERSATION_REVIEWER_UNAVAILABLE`);
+- malformed after bounded retries (unparseable, wrong check set, or a
+  non-allowlisted `reasonCode`) → fail closed
+  (`DIALOGUE_CONVERSATION_REVIEW_INVALID`), no regeneration;
+- content rejection → bounded regeneration echoing only the stable
+  `reasonCode`, then `DIALOGUE_CONVERSATION_REVIEW_REJECTED` if unresolved.
+
+Both gates are grammar- and topic-agnostic: no keyword routing, dictionaries, or
+hardcoded answers in production. Mock mode uses deterministic offline verdicts.

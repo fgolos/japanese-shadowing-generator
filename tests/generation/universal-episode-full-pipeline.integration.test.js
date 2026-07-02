@@ -136,6 +136,13 @@ function buildBrief(format) {
 }
 
 function buildPlan(requestedPracticeFormat, selectedPracticeFormat) {
+  // A vocabulary drill that supplies authoritative terms is source_bound; every
+  // other fixture format is topic_inspired. The origin/mode grounding matrix now
+  // rejects supplied_source vocabulary under topic_inspired, so the plan's
+  // grounding mode must agree with the brief it carries.
+  const groundingMode = selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
+    ? GROUNDING_MODES.SOURCE_BOUND
+    : GROUNDING_MODES.TOPIC_INSPIRED;
   return {
     schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
     requestedPracticeFormat,
@@ -143,7 +150,7 @@ function buildPlan(requestedPracticeFormat, selectedPracticeFormat) {
     selectionReason: "Selected because it fits the interpreted goal.",
     confidence: 0.8,
     interpretedGoal: "Practise the interpreted goal.",
-    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    groundingMode,
     observedMaterial: emptyMaterial(),
     generatedSupportingMaterial: emptyMaterial(),
     generationBrief: buildBrief(selectedPracticeFormat)

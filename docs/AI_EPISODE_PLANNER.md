@@ -76,6 +76,16 @@ from `GENERATION_BRIEF_CONTRACTS`, not a duplicated registry). The model must:
 
 All of these are enforced locally by `validateEpisodePlan`.
 
+Not every format supports every mode. The plan contract accepts all three modes
+structurally, but the **execution** grounding gate (`groundingPolicy.js`) enforces
+a per-format capability matrix and rejects an unsupported combination. The
+truthful matrix is: `transformation_drill` and `textbook_exercise_drill` support
+`source_bound` (image only) and `topic_inspired`; `vocabulary_drill` supports
+`source_bound` (manual term list) and `topic_inspired`; `progressive_sentence_drill`
+and `dialogue_practice` support `topic_inspired` only. No format currently supports
+`source_plus_generated` at execution. The planner prompt renders this matrix so the
+model does not propose an unsupported mode.
+
 ## Multimodal transport and provider support
 
 The provider adapter reuses the existing provider plumbing

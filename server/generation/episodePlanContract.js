@@ -41,6 +41,21 @@ const VOCABULARY_ITEM_MODES = Object.freeze({
 
 const VOCABULARY_ITEM_MODE_SET = new Set(Object.values(VOCABULARY_ITEM_MODES));
 
+// Explicit provenance origin for the vocabulary a drill will actually use. The
+// origin is authored deterministically by the adapter from planner-supplied
+// structure; the application NEVER infers it from item modes, from whether the
+// term list happens to be non-empty, or by inspecting item language/content.
+// - supplied_source:      planner-supplied generationBrief.suppliedVocabularyItems.
+// - generated_supporting: plan generatedSupportingMaterial.vocabulary.
+// - free_topic:           genuine free-topic generation with no seed items.
+const VOCABULARY_ITEM_ORIGINS = Object.freeze({
+  SUPPLIED_SOURCE: "supplied_source",
+  GENERATED_SUPPORTING: "generated_supporting",
+  FREE_TOPIC: "free_topic"
+});
+
+const VOCABULARY_ITEM_ORIGIN_SET = new Set(Object.values(VOCABULARY_ITEM_ORIGINS));
+
 // The complete set of allowed top-level keys in an episode_plan_v1 object. The
 // plan schema is strict: any other top-level property is rejected.
 const ALLOWED_PLAN_KEYS = new Set([
@@ -444,6 +459,8 @@ module.exports = {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
   VOCABULARY_ITEM_MODES,
+  VOCABULARY_ITEM_ORIGINS,
+  VOCABULARY_ITEM_ORIGIN_SET,
   MATERIAL_KEYS,
   OBSERVED_MATERIAL_KEYS,
   GENERATION_BRIEF_CONTRACTS,

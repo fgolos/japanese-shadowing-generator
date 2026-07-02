@@ -111,7 +111,23 @@ test("rejected review regenerates with bounded sanitized feedback then succeeds"
             return { rawOutput: JSON.stringify(reviews) };
           }
           return { rawOutput: JSON.stringify(buildMockDialogueReviewAllValid(items)) };
-        }
+        },
+        reviewDialogueConversation: async () => ({
+          rawOutput: JSON.stringify({
+            valid: true,
+            checks: {
+              openingNatural: true,
+              turnSequenceCoherent: true,
+              noUnexplainedTopicJump: true,
+              speakerRolesConsistent: true,
+              registerConsistentAcrossDialogue: true,
+              communicativeObjectiveAchieved: true,
+              endingResolved: true,
+              overallNaturalConversation: true
+            },
+            reasonCode: null
+          })
+        })
       }
     }
   );
@@ -119,9 +135,14 @@ test("rejected review regenerates with bounded sanitized feedback then succeeds"
   const result = await generator.generatePass1({ topic: "weekend plans" });
   assert.equal(result.ok, true);
   assert.equal(genAttempts, 2);
-  // The regeneration prompt carries the sanitized rejection feedback.
+  // The regeneration prompt carries the prose-free rejection feedback: a numeric
+  // line position plus failing check names, never the reviewer's free text.
   assert.ok(promptsSeen[1].includes("rejected by linguistic review"));
-  assert.ok(promptsSeen[1].includes("dl-line-1"));
+  assert.ok(promptsSeen[1].includes("line 1"));
+  assert.ok(promptsSeen[1].includes("naturalJapanese"));
+  assert.equal(promptsSeen[1].includes("dl-line-1"), false);
+  // The reviewer's free-text reason must never reach the regeneration prompt.
+  assert.equal(promptsSeen[1].includes("first line is not natural"), false);
 });
 
 test("review rejection that never resolves fails closed after bounded attempts", async () => {
