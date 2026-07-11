@@ -15,6 +15,14 @@
 // filler, and no silence-only filler is ever added.
 
 const { SYNTHESIS_SPEED_BOUNDS } = require("./constants");
+const { getTargetDurationBand } = require("./generationSettings");
+
+// Versioned contract identifiers for the duration-budget diagnostics. The
+// deterministic character-rate estimator is an explicit, named contract so both
+// estimated (pre-synthesis) and measured (post-synthesis) budgeting can be
+// reasoned about and evolved independently of the surrounding pipeline.
+const DURATION_BUDGET_SCHEMA_VERSION = "duration_budget_v1";
+const DETERMINISTIC_ESTIMATOR_VERSION = "char_rate_v1";
 
 // Section types that contain learner practice and may therefore be repeated as
 // additional whole passes. Everything else (brief_intro, brief_outro, the
@@ -78,8 +86,10 @@ function clampSynthesisSpeed(value) {
   return Math.max(SYNTHESIS_SPEED_BOUNDS.MIN, Math.min(SYNTHESIS_SPEED_BOUNDS.MAX, numeric));
 }
 
-// Estimate the spoken duration of a single utterance (one occurrence), excluding
-// any trailing pause and excluding repeatCount.
+// The default deterministic speech estimator (one occurrence, excluding trailing
+// pause and repeatCount). This is the "char_rate_v1" estimator contract. It is
+// used for pre-synthesis budgeting and as a safe fallback for any step whose
+// measured duration is unavailable during post-synthesis recalibration.
 function estimateStepSpeechMs(step) {
   const text = resolveSpeakableTextForEstimate(step);
   if (!text) {
@@ -93,24 +103,46 @@ function estimateStepSpeechMs(step) {
   return raw / clampSynthesisSpeed(step && step.synthesisSpeed);
 }
 
+// Resolve the speech-duration estimator for a budgeting run. When an injectable
+// resolver is supplied (e.g. measured synthesis durations) it is used, but any
+// non-finite or negative result falls back to the deterministic estimator so the
+// shared policy engine always operates on finite, non-negative milliseconds.
+function resolveSpeechEstimator(estimateSpeechMs) {
+  if (typeof estimateSpeechMs !== "function") {
+    return estimateStepSpeechMs;
+  }
+  return (step) => {
+    const value = Number(estimateSpeechMs(step));
+    return Number.isFinite(value) && value >= 0 ? value : estimateStepSpeechMs(step);
+  };
+}
+
+// Recover the canonical (pass-1) playback step id from any duplicated additional
+// pass id (`<baseId>__pN`). Additional whole practice passes replay existing
+// steps under a deterministic suffixed id; measured recalibration uses this to
+// map a duplicated step back to its single synthesis identity.
+function resolveBudgetSourceStepId(stepId) {
+  return String(stepId || "").replace(/__p\d+$/, "");
+}
+
 // Estimate the total playback duration contributed by a single step including
 // its trailing pause and all repeat occurrences.
-function estimateStepTotalMs(step) {
+function estimateStepTotalMs(step, estimateSpeech = estimateStepSpeechMs) {
   const repeatCount = Number.isInteger(step && step.repeatCount) && step.repeatCount >= 1
     ? step.repeatCount
     : 1;
   const pauseAfterMs = Number.isFinite(step && step.pauseAfterMs) && step.pauseAfterMs > 0
     ? step.pauseAfterMs
     : 0;
-  return (estimateStepSpeechMs(step) + pauseAfterMs) * repeatCount;
+  return (estimateSpeech(step) + pauseAfterMs) * repeatCount;
 }
 
 // Deterministic estimate of a flat playback-step list's total duration in ms.
-function estimatePlaybackStepsDurationMs(steps) {
+function estimatePlaybackStepsDurationMs(steps, estimateSpeech = estimateStepSpeechMs) {
   const list = Array.isArray(steps) ? steps : [];
   let total = 0;
   for (const step of list) {
-    total += estimateStepTotalMs(step);
+    total += estimateStepTotalMs(step, estimateSpeech);
   }
   return total;
 }
@@ -178,21 +210,21 @@ function expandPracticePasses(steps, passCount) {
   return rebuilt;
 }
 
-function estimatePracticeMs(steps) {
+function estimatePracticeMs(steps, estimateSpeech = estimateStepSpeechMs) {
   let total = 0;
   for (const step of steps) {
     if (isPracticeStep(step)) {
-      total += estimateStepTotalMs(step);
+      total += estimateStepTotalMs(step, estimateSpeech);
     }
   }
   return total;
 }
 
-function estimateFixedMs(steps) {
+function estimateFixedMs(steps, estimateSpeech = estimateStepSpeechMs) {
   let total = 0;
   for (const step of steps) {
     if (!isPracticeStep(step)) {
-      total += estimateStepTotalMs(step);
+      total += estimateStepTotalMs(step, estimateSpeech);
     }
   }
   return total;
@@ -201,7 +233,7 @@ function estimateFixedMs(steps) {
 // Lever 2: bounded repeat/shadow cycles. Increment repeatCount one step at a time
 // (in deterministic playback order) up to MAX_REPEAT_COUNT, only while it does not
 // push the estimate past the overshoot guard.
-function applyRepeatCycles(steps, fixedMs, targetMs) {
+function applyRepeatCycles(steps, fixedMs, targetMs, estimateSpeech = estimateStepSpeechMs) {
   const repeatable = steps.filter((step) => isPracticeStep(step) && isRepeatableInteraction(step));
   let applied = false;
   let progressed = true;
@@ -211,11 +243,11 @@ function applyRepeatCycles(steps, fixedMs, targetMs) {
       if (step.repeatCount >= MAX_REPEAT_COUNT) {
         continue;
       }
-      const current = fixedMs + estimatePracticeMs(steps);
+      const current = fixedMs + estimatePracticeMs(steps, estimateSpeech);
       if (current >= targetMs) {
         return applied;
       }
-      const perOccurrence = estimateStepSpeechMs(step)
+      const perOccurrence = estimateSpeech(step)
         + (Number.isFinite(step.pauseAfterMs) && step.pauseAfterMs > 0 ? step.pauseAfterMs : 0);
       const projected = current + perOccurrence;
       if (projected > targetMs * OVERSHOOT_GUARD_RATIO) {
@@ -231,7 +263,7 @@ function applyRepeatCycles(steps, fixedMs, targetMs) {
 
 // Lever 3: bounded learner-response pause scaling to close (or reduce) the
 // remaining gap smoothly. Returns the factor actually applied (1 == no change).
-function applyPauseScaling(steps, fixedMs, targetMs) {
+function applyPauseScaling(steps, fixedMs, targetMs, estimateSpeech = estimateStepSpeechMs) {
   const pauseSteps = steps.filter(
     (step) => isPracticeStep(step)
       && isLearnerResponseStep(step)
@@ -242,7 +274,7 @@ function applyPauseScaling(steps, fixedMs, targetMs) {
     return 1;
   }
 
-  const practiceMs = estimatePracticeMs(steps);
+  const practiceMs = estimatePracticeMs(steps, estimateSpeech);
   const currentTotal = fixedMs + practiceMs;
   const pauseTotal = pauseSteps.reduce((sum, step) => sum + step.pauseAfterMs, 0);
   if (pauseTotal <= 0) {
@@ -287,8 +319,13 @@ function resequence(steps) {
  * Deterministically budget a flat playback-step list toward targetDurationSec
  * without changing its unique content. The canonical episode is never touched.
  *
+ * The same shared policy engine drives both pre-synthesis (estimated) and
+ * post-synthesis (measured) budgeting. The only difference is the injected
+ * speech-duration estimator; the levers (whole practice passes, bounded
+ * repeat/shadow cycles, bounded learner-response pauses) are identical.
+ *
  * @param {Array<object>} playbackSteps playback steps from buildPlaybackStepsFromEpisode.
- * @param {object} options { targetDurationSec }
+ * @param {object} options { targetDurationSec, estimateSpeechMs?, basis? }
  * @returns {{ playbackSteps: Array<object>, diagnostics: object }}
  */
 function budgetPlaybackSteps(playbackSteps, options) {
@@ -296,12 +333,25 @@ function budgetPlaybackSteps(playbackSteps, options) {
     throw createError("playbackSteps must be an array.");
   }
 
-  const targetMs = resolveTargetMs(options && options.targetDurationSec);
+  const opts = options && typeof options === "object" ? options : {};
+  const estimateSpeech = resolveSpeechEstimator(opts.estimateSpeechMs);
+  const basis = opts.basis === "measured_synthesis" ? "measured_synthesis" : "estimated";
+  const targetMs = resolveTargetMs(opts.targetDurationSec);
   const cloned = playbackSteps.map((step) => ({ ...step }));
-  const estimatedBeforeMs = estimatePlaybackStepsDurationMs(cloned);
+  const estimatedBeforeMs = estimatePlaybackStepsDurationMs(cloned, estimateSpeech);
+
+  // Duration band for the resolved target (diagnostics only; the existing
+  // point-target budgeting behavior is unchanged).
+  const band = targetMs === null ? null : getTargetDurationBand(Math.round(targetMs / 1000));
 
   const baseDiagnostics = {
+    schemaVersion: DURATION_BUDGET_SCHEMA_VERSION,
+    basis,
+    status: "skipped",
+    estimatorVersion: DETERMINISTIC_ESTIMATOR_VERSION,
     targetDurationSec: targetMs === null ? null : Math.round(targetMs / 1000),
+    targetMinSec: band ? band.minSec : null,
+    targetMaxSec: band ? band.maxSec : null,
     estimatedBeforeSec: toSeconds(estimatedBeforeMs),
     estimatedAfterSec: toSeconds(estimatedBeforeMs),
     appliedStrategy: [],
@@ -312,19 +362,21 @@ function budgetPlaybackSteps(playbackSteps, options) {
 
   // Without a usable target we leave the playback steps exactly as built.
   if (targetMs === null) {
+    baseDiagnostics.status = "skipped";
     baseDiagnostics.warnings.push("BUDGET_TARGET_MISSING");
     return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
   }
 
   const hasPractice = cloned.some(isPracticeStep);
   if (!hasPractice) {
+    baseDiagnostics.status = "unchanged";
     baseDiagnostics.ratio = estimatedBeforeMs / targetMs;
     baseDiagnostics.warnings.push("BUDGET_NO_PRACTICE_SECTION");
     return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
   }
 
-  const unitMs = estimatePracticeMs(cloned); // one canonical pass
-  const fixedMs = estimateFixedMs(cloned); // intro/outro/listen-only, constant
+  const unitMs = estimatePracticeMs(cloned, estimateSpeech); // one canonical pass
+  const fixedMs = estimateFixedMs(cloned, estimateSpeech); // intro/outro/listen-only, constant
 
   const appliedStrategy = [];
 
@@ -352,25 +404,25 @@ function budgetPlaybackSteps(playbackSteps, options) {
     appliedStrategy.push(`practice_passes:${passCount}`);
   }
 
-  let estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
+  let estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
 
   // Lever 2: bounded repeat/shadow cycles to climb toward the target.
   if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO) {
-    const changed = applyRepeatCycles(budgeted, fixedMs, targetMs);
+    const changed = applyRepeatCycles(budgeted, fixedMs, targetMs, estimateSpeech);
     if (changed) {
       appliedStrategy.push("repeat_cycles");
     }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
+    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
   }
 
   // Lever 3: bounded learner-response pause scaling to close the remaining gap
   // (upward when under target, downward when over and reduction is possible).
   if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO || estimatedAfterMs > targetMs) {
-    const factor = applyPauseScaling(budgeted, fixedMs, targetMs);
+    const factor = applyPauseScaling(budgeted, fixedMs, targetMs, estimateSpeech);
     if (factor !== 1) {
       appliedStrategy.push(factor > 1 ? "pause_expand" : "pause_compress");
     }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted);
+    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
   }
 
   const warnings = [];
@@ -381,10 +433,25 @@ function budgetPlaybackSteps(playbackSteps, options) {
 
   const ratio = estimatedAfterMs / targetMs;
 
+  let status;
+  if (warnings.includes("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET")) {
+    status = "limited";
+  } else if (appliedStrategy.length > 0) {
+    status = "applied";
+  } else {
+    status = "unchanged";
+  }
+
   return {
     playbackSteps: resequence(budgeted),
     diagnostics: {
+      schemaVersion: DURATION_BUDGET_SCHEMA_VERSION,
+      basis,
+      status,
+      estimatorVersion: DETERMINISTIC_ESTIMATOR_VERSION,
       targetDurationSec: Math.round(targetMs / 1000),
+      targetMinSec: band ? band.minSec : null,
+      targetMaxSec: band ? band.maxSec : null,
       estimatedBeforeSec: toSeconds(estimatedBeforeMs),
       estimatedAfterSec: toSeconds(estimatedAfterMs),
       appliedStrategy,
@@ -400,9 +467,13 @@ module.exports = {
   estimatePlaybackStepsDurationMs,
   estimateStepSpeechMs,
   estimateStepTotalMs,
+  resolveSpeechEstimator,
+  resolveBudgetSourceStepId,
   isPracticeSectionType,
   PRACTICE_SECTION_TYPES,
   BUDGETER_ERROR_CODE,
+  DURATION_BUDGET_SCHEMA_VERSION,
+  DETERMINISTIC_ESTIMATOR_VERSION,
   MAX_PRACTICE_PASSES,
   MAX_REPEAT_COUNT,
   MIN_PAUSE_MS,

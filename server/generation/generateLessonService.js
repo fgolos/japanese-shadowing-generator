@@ -14,6 +14,7 @@ const { createVocabularyDrillGenerator } = require("./vocabularyDrillGenerator")
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
+const { buildDurationReview } = require("./durationReview");
 const { ERROR_CODES } = require("./constants");
 const { enforceGrounding } = require("./groundingPolicy");
 const { VOCABULARY_ITEM_ORIGINS } = require("./episodePlanContract");
@@ -28,6 +29,7 @@ const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_COMPOSITION_STAGES = [
   "episode_contract",
   "playback_step_adapter",
+  "episode_duration_budget",
   "playback_instance_expander",
   "episode_synthesis_planner"
 ];
@@ -114,7 +116,7 @@ function createGenerateLessonService(env, options) {
       ? Math.round(requestedDelayMs)
       : 0;
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const track = (stage) => {
+    const pushEntry = (stage) => {
       const entry = { stage, elapsedMs: Date.now() - startMs };
       generationLog.push(entry);
       if (onProgress) {
@@ -123,6 +125,19 @@ function createGenerateLessonService(env, options) {
         } catch (_error) {
           // Keep generation resilient even if progress consumer fails.
         }
+      }
+    };
+    const track = (stage) => {
+      pushEntry(stage);
+      // Deterministically surface the duration-budget lifecycle in the progress
+      // log. The pre-synthesis (estimated) budget is finalised as part of episode
+      // composition; the post-synthesis (measured) recalibration is finalised as
+      // part of audio generation. Transcript-only paths never emit audio_generated
+      // and therefore never emit duration_calibrated.
+      if (stage === "episode_composed") {
+        pushEntry("duration_budgeted");
+      } else if (stage === "audio_generated") {
+        pushEntry("duration_calibrated");
       }
     };
     const trackStage = async (stage) => {
@@ -788,6 +803,9 @@ function createGenerateLessonService(env, options) {
       ? scaffoldingResult.synthesisPlan.synthesisRequests
       : [];
 
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+
     return {
       status: "ok",
       requestId: baseMeta.requestId,
@@ -799,7 +817,8 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: []
+        warningCodes: [],
+        durationReview: { ...durationReview }
       },
       generationResult: {
         kind: EPISODE_SCAFFOLDING_KIND,
@@ -812,7 +831,9 @@ function createGenerateLessonService(env, options) {
           playbackStepCount: playbackSteps.length,
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
-          compositionStages: EPISODE_COMPOSITION_STAGES.slice()
+          compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
+          durationBudget,
+          durationReview: { ...durationReview }
         }
       },
       userMessage: "Episode scaffolding composed successfully."
@@ -874,6 +895,9 @@ function createGenerateLessonService(env, options) {
       ? scaffoldingResult.episode.generationWarnings
       : [];
 
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+
     return {
       status: "ok",
       requestId: baseMeta.requestId,
@@ -887,6 +911,7 @@ function createGenerateLessonService(env, options) {
         repairApplied: false,
         errorCodes: [],
         warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        durationReview: { ...durationReview },
         ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
@@ -902,6 +927,8 @@ function createGenerateLessonService(env, options) {
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
           pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          durationBudget,
+          durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
           ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
@@ -912,18 +939,45 @@ function createGenerateLessonService(env, options) {
 
   function buildEpisodePodcastDrillRealSuccessPayloadWithAudio(scaffoldingResult, audioPackage, artifactRecord, baseMeta, details) {
     const payloadDetails = details || {};
-    const playbackSteps = Array.isArray(scaffoldingResult.playbackSteps)
-      ? scaffoldingResult.playbackSteps
-      : [];
-    const playbackInstances = Array.isArray(scaffoldingResult.playbackInstances)
-      ? scaffoldingResult.playbackInstances
-      : [];
-    const synthesisRequests = Array.isArray(scaffoldingResult.synthesisPlan && scaffoldingResult.synthesisPlan.synthesisRequests)
-      ? scaffoldingResult.synthesisPlan.synthesisRequests
+    // Prefer the measured (post-synthesis) final plan produced by the audio
+    // package. Fall back to the estimated scaffolding plan if calibration did not
+    // run. No second synthesis call is ever made for the measured plan.
+    const playbackSteps = Array.isArray(audioPackage.finalPlaybackSteps)
+      ? audioPackage.finalPlaybackSteps
+      : (Array.isArray(scaffoldingResult.playbackSteps) ? scaffoldingResult.playbackSteps : []);
+    const playbackInstances = Array.isArray(audioPackage.playbackInstances)
+      ? audioPackage.playbackInstances
+      : (Array.isArray(scaffoldingResult.playbackInstances) ? scaffoldingResult.playbackInstances : []);
+    const finalSynthesisPlan = (audioPackage.finalSynthesisPlan && typeof audioPackage.finalSynthesisPlan === "object")
+      ? audioPackage.finalSynthesisPlan
+      : scaffoldingResult.synthesisPlan;
+    const synthesisRequests = Array.isArray(finalSynthesisPlan && finalSynthesisPlan.synthesisRequests)
+      ? finalSynthesisPlan.synthesisRequests
       : [];
     const episodeWarnings = Array.isArray(scaffoldingResult.episode && scaffoldingResult.episode.generationWarnings)
       ? scaffoldingResult.episode.generationWarnings
       : [];
+
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const measuredDurationBudget = audioPackage.measuredDurationBudget || null;
+    const calibrationApplied = Boolean(measuredDurationBudget && measuredDurationBudget.replanApplied);
+    const calibrationStatus = measuredDurationBudget && typeof measuredDurationBudget.status === "string"
+      ? measuredDurationBudget.status
+      : "unavailable";
+    const durationReview = buildDurationReview({
+      settings: baseMeta.normalizedSettings,
+      estimatedDurationSec: durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
+        ? durationBudget.estimatedAfterSec
+        : null,
+      actualAudioDurationSec: Number.isFinite(audioPackage.audio && audioPackage.audio.durationMs)
+        ? audioPackage.audio.durationMs / 1000
+        : null,
+      syncDurationSec: Number.isFinite(audioPackage.sync && audioPackage.sync.durationMs)
+        ? audioPackage.sync.durationMs / 1000
+        : null,
+      calibrationApplied,
+      calibrationStatus
+    });
 
     return {
       status: "ok",
@@ -938,6 +992,7 @@ function createGenerateLessonService(env, options) {
         repairApplied: false,
         errorCodes: [],
         warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        durationReview: { ...durationReview },
         ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
@@ -946,13 +1001,16 @@ function createGenerateLessonService(env, options) {
         episode: scaffoldingResult.episode,
         playbackSteps,
         playbackInstances,
-        synthesisPlan: scaffoldingResult.synthesisPlan,
+        synthesisPlan: finalSynthesisPlan,
         diagnostics: {
           playbackStepCount: playbackSteps.length,
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
           pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          durationBudget,
+          measuredDurationBudget,
+          durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
           ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
@@ -979,7 +1037,10 @@ function createGenerateLessonService(env, options) {
         uniqueSynthesisRequestCount: audioPackage.diagnostics.uniqueSynthesisRequestCount,
         mp3DurationMs: audioPackage.audio.durationMs,
         syncDurationMs: audioPackage.sync.durationMs,
-        durationDeltaMs: audioPackage.diagnostics.durationDeltaMs
+        durationDeltaMs: audioPackage.diagnostics.durationDeltaMs,
+        durationBudget,
+        measuredDurationBudget,
+        durationReview: { ...durationReview }
       },
       userMessage: "Podcast drill with audio generated successfully."
     };
@@ -1070,6 +1131,22 @@ function resolveTargetDurationSec(input) {
   }
 
   return undefined;
+}
+
+// Build a transcript-only duration review from the pre-synthesis (estimated)
+// budget. No audio exists yet, so actual/sync are null and calibration has not run.
+function buildTranscriptDurationReview(durationBudget, baseMeta) {
+  const estimatedDurationSec = durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
+    ? durationBudget.estimatedAfterSec
+    : null;
+  return buildDurationReview({
+    settings: baseMeta && baseMeta.normalizedSettings,
+    estimatedDurationSec,
+    actualAudioDurationSec: null,
+    syncDurationSec: null,
+    calibrationApplied: false,
+    calibrationStatus: "not_run"
+  });
 }
 
 // Derive the per-format execution signals the grounding gate needs to decide

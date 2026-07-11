@@ -12,6 +12,7 @@ const { buildEpisodeTimingMap } = require("./episodeTimingMapBuilder");
 const { exportEpisodeScript } = require("./episodeScriptExporter");
 const { validateLessonAudioPackage } = require("./packageValidator");
 const { MP3_OUTPUT } = require("./mp3Config");
+const { calibrateEpisodeDurationFromSynthesis, CALIBRATION_ERROR_CODE } = require("./measuredDurationCalibration");
 
 function createError(code, message) {
   const error = new Error(message);
@@ -178,10 +179,72 @@ async function generatePodcastDrillAudioPackage(input, options) {
     synthesizedByKey[result.synthesisKey] = result;
   }
 
+  // 2b. Measured post-synthesis duration recalibration.
+  // Using ONLY the audio already synthesized above (no second provider call), re-run
+  // the shared budgeting policy with measured speech durations. When it cannot run
+  // (no pre-budget source or no resolvable target) the initial estimated plan is kept
+  // and the measured budget is reported as "unavailable".
+  let effectivePlaybackInstances = playbackInstances;
+  let effectiveInstanceToSynthesis = synthesisPlan.instanceToSynthesis || [];
+  // When measured recalibration does not run, the plan actually used for
+  // playbackInstances, synthesis, assembly, and sync is the initial (estimated)
+  // budgeted plan the instances were expanded from — NOT the pre-budget source
+  // plan. finalPlaybackSteps must always describe the plan that was really used.
+  let finalPlaybackSteps = Array.isArray(input.playbackSteps)
+    ? input.playbackSteps
+    : null;
+  let finalSynthesisPlan = synthesisPlan;
+  let measuredDurationBudget = {
+    schemaVersion: "duration_budget_v1",
+    basis: "measured_synthesis",
+    status: "unavailable",
+    warnings: []
+  };
+
+  const calibrationTargetDurationSec = input.durationBudget
+    && typeof input.durationBudget === "object"
+    && Number.isFinite(Number(input.durationBudget.targetDurationSec))
+    ? Number(input.durationBudget.targetDurationSec)
+    : null;
+
+  if (
+    Array.isArray(input.durationBudgetSourcePlaybackSteps)
+    && input.durationBudgetSourcePlaybackSteps.length > 0
+    && Number.isFinite(calibrationTargetDurationSec)
+    && calibrationTargetDurationSec > 0
+  ) {
+    try {
+      const calibration = calibrateEpisodeDurationFromSynthesis({
+        sourcePlaybackSteps: input.durationBudgetSourcePlaybackSteps,
+        initialPlaybackSteps: input.playbackSteps || [],
+        initialPlaybackInstances: playbackInstances,
+        initialSynthesisPlan: synthesisPlan,
+        synthesizedByKey,
+        targetDurationSec: calibrationTargetDurationSec
+      });
+      effectivePlaybackInstances = calibration.playbackInstances;
+      effectiveInstanceToSynthesis = calibration.synthesisPlan.instanceToSynthesis;
+      finalPlaybackSteps = calibration.playbackSteps;
+      finalSynthesisPlan = calibration.synthesisPlan;
+      measuredDurationBudget = calibration.measuredDurationBudget;
+    } catch (_calibrationError) {
+      // Fail CLOSED. A calibration invariant failure (or any unexpected error)
+      // must never be silently downgraded to "unavailable" — doing so would let
+      // audio ship against an inconsistent plan. Re-throw a stable, safe error
+      // with the canonical code and a fixed message. Never leak the original
+      // message, stack, synthesis keys, step ids, speech text, provider output,
+      // or voice names.
+      throw createError(
+        CALIBRATION_ERROR_CODE,
+        "Measured duration calibration failed a required invariant."
+      );
+    }
+  }
+
   // 3. Assemble lossless WAV.
   const assembled = assembleLosslessEpisodeWav({
-    playbackInstances,
-    instanceToSynthesis: synthesisPlan.instanceToSynthesis || [],
+    playbackInstances: effectivePlaybackInstances,
+    instanceToSynthesis: effectiveInstanceToSynthesis,
     synthesizedByKey
   });
 
@@ -197,7 +260,7 @@ async function generatePodcastDrillAudioPackage(input, options) {
   // 5. Build timing map (compatible with episodes).
   const sync = buildEpisodeTimingMap(
     episode,
-    playbackInstances,
+    effectivePlaybackInstances,
     assembled.timingRecords,
     assembled.totalDurationMs
   );
@@ -216,10 +279,13 @@ async function generatePodcastDrillAudioPackage(input, options) {
   // 8. Assemble the package.
   const pkg = {
     episode,
-    playbackInstances,
+    playbackInstances: effectivePlaybackInstances,
+    finalPlaybackSteps,
+    finalSynthesisPlan,
+    measuredDurationBudget,
     synthesisPlan: {
       requestCount: synthesisPlan.synthesisRequests.length,
-      instanceCount: (synthesisPlan.instanceToSynthesis || []).length
+      instanceCount: effectiveInstanceToSynthesis.length
     },
     audio: {
       mp3Buffer: encoded.mp3Buffer,
@@ -236,7 +302,7 @@ async function generatePodcastDrillAudioPackage(input, options) {
     sync,
     script,
     diagnostics: {
-      playbackInstanceCount: playbackInstances.length,
+      playbackInstanceCount: effectivePlaybackInstances.length,
       uniqueSynthesisRequestCount: synthesisPlan.synthesisRequests.length,
       assembledWavDurationMs: assembled.totalDurationMs,
       mp3ProbedDurationMs: encoded.probe.durationMs,

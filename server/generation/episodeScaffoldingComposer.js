@@ -42,6 +42,13 @@ function composeEpisodeScaffolding(input, options, budgetOptions) {
     throw createError("playback_step_adapter", error.message, error.code);
   }
 
+  // Capture a deep copy of the playback steps EXACTLY as derived from the
+  // canonical episode, before any budgeting mutates them. This pre-budget source
+  // is later used by post-synthesis measured recalibration so it can re-run the
+  // shared budgeting policy from the same starting point using measured speech
+  // durations, without a second synthesis provider call.
+  const durationBudgetSourcePlaybackSteps = playbackStepResult.playbackSteps.map((step) => ({ ...step }));
+
   // Stage 4: deterministic playback-duration budgeting. Applied AFTER the
   // canonical episode is built and validated and AFTER playback steps are derived,
   // but BEFORE instance expansion and synthesis. It budgets the PLAYBACK STEPS
@@ -78,6 +85,7 @@ function composeEpisodeScaffolding(input, options, budgetOptions) {
     episode,
     durationBudget,
     playbackSteps: budgetedPlaybackSteps,
+    durationBudgetSourcePlaybackSteps,
     repeatExpansionDeferred: playbackStepResult.repeatExpansionDeferred,
     playbackInstances,
     synthesisPlan

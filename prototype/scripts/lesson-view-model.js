@@ -775,7 +775,16 @@
         actualAudioDurationSec: resolvedActualAudioDurationSec,
         syncDurationSec: resolvedSyncDurationSec,
         actualDeltaSec: resolvedActualDeltaSec,
-        actualBand: resolvedActualBand
+        actualBand: resolvedActualBand,
+        estimatedDeltaSec: normalizeFiniteNumber(durationReview.estimatedDeltaSec),
+        estimatedBand: normalizeNonEmptyString(durationReview.estimatedBand),
+        estimateToActualDeltaSec: normalizeFiniteNumber(durationReview.estimateToActualDeltaSec),
+        estimateToActualRatio: normalizeFiniteNumber(durationReview.estimateToActualRatio),
+        syncToAudioDeltaSec: normalizeFiniteNumber(durationReview.syncToAudioDeltaSec),
+        calibrationApplied: typeof durationReview.calibrationApplied === "boolean"
+          ? durationReview.calibrationApplied
+          : false,
+        calibrationStatus: normalizeNonEmptyString(durationReview.calibrationStatus) || "not_run"
       },
       playbackInstanceCount: normalizeFiniteNumber(diagnostics.playbackInstanceCount),
       uniqueSynthesisRequestCount: normalizeFiniteNumber(diagnostics.uniqueSynthesisRequestCount),

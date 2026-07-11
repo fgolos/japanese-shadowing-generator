@@ -792,3 +792,75 @@ test("buildDeveloperReviewModel falls back to generationResult.episode for canon
   assert.equal(reviewModel.format, "podcast_drill", "Canonical: format from generationResult.episode fallback");
   assert.equal(reviewModel.episode_type, "shadowing_marathon", "Canonical: episode_type from generationResult.episode fallback");
 });
+
+test("buildDeveloperReviewModel surfaces measured calibration and estimate-to-actual fields", () => {
+  const review = buildDeveloperReviewModel({
+    requestId: "req-calib-1",
+    validationMeta: {
+      requestedTopic: "週末",
+      settings: { targetDurationSec: 300 },
+      durationReview: {
+        targetDurationSec: 300,
+        targetMinSec: 270,
+        targetMaxSec: 330,
+        estimatedDurationSec: 284,
+        actualAudioDurationSec: 305,
+        syncDurationSec: 304,
+        actualDeltaSec: 5,
+        actualBand: "valid",
+        estimatedDeltaSec: -16,
+        estimatedBand: "valid",
+        estimateToActualDeltaSec: 21,
+        estimateToActualRatio: 1.0739,
+        syncToAudioDeltaSec: -1,
+        calibrationApplied: true,
+        calibrationStatus: "applied"
+      }
+    },
+    diagnostics: { speechMode: "mock", provider: "mock" },
+    audio: { durationMs: 305000 },
+    sync: { durationMs: 304000 }
+  });
+
+  assert.equal(review.durationReview.estimatedDeltaSec, -16);
+  assert.equal(review.durationReview.estimatedBand, "valid");
+  assert.equal(review.durationReview.estimateToActualDeltaSec, 21);
+  assert.equal(review.durationReview.estimateToActualRatio, 1.0739);
+  assert.equal(review.durationReview.syncToAudioDeltaSec, -1);
+  assert.equal(review.durationReview.calibrationApplied, true);
+  assert.equal(review.durationReview.calibrationStatus, "applied");
+});
+
+test("buildDeveloperReviewModel defaults calibration fields safely for older responses", () => {
+  // An episode saved before Stage B2 has a durationReview without calibration
+  // fields. Normalization must not crash and must fill safe defaults.
+  const review = buildDeveloperReviewModel({
+    requestId: "req-legacy-1",
+    validationMeta: {
+      requestedTopic: "週末",
+      settings: { targetDurationSec: 300 },
+      durationReview: {
+        targetDurationSec: 300,
+        targetMinSec: 270,
+        targetMaxSec: 330,
+        estimatedDurationSec: 284,
+        actualAudioDurationSec: 305,
+        syncDurationSec: 304,
+        actualDeltaSec: 5,
+        actualBand: "valid"
+      }
+    },
+    diagnostics: {},
+    audio: {},
+    sync: {}
+  });
+
+  assert.equal(review.durationReview.actualBand, "valid");
+  assert.equal(review.durationReview.calibrationApplied, false, "calibration defaults to false");
+  assert.equal(review.durationReview.calibrationStatus, "not_run", "calibration status defaults to not_run");
+  assert.equal(review.durationReview.estimatedBand, null);
+  assert.equal(review.durationReview.estimateToActualDeltaSec, null);
+  assert.equal(review.durationReview.estimateToActualRatio, null);
+  assert.equal(review.durationReview.syncToAudioDeltaSec, null);
+  assert.equal(review.durationReview.estimatedDeltaSec, null);
+});
