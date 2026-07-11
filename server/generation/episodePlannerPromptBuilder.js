@@ -26,6 +26,8 @@ const {
   GROUNDING_MODES,
   GENERATION_BRIEF_CONTRACTS
 } = require("./episodePlanContract");
+const { getSupportedGroundingModes } = require("./groundingPolicy");
+const { FORMAT_TO_CANONICAL_EPISODE_TYPE } = require("./plannedGenerationInputContract");
 
 const EPISODE_PLANNER_PROMPT_VERSION = "episode_planner_prompt_v1";
 
@@ -70,6 +72,18 @@ function renderBriefSchema(formatId) {
   for (const field of contract.requiredArrayFields) {
     lines.push(`  "${field}": ["non-empty strings"],`);
   }
+  // Ordered item-array fields render as an explicit array of structured objects so
+  // the model returns the exact { value, mode } shape (never a bare string list).
+  const itemArrayFields = contract.itemArrayFields && typeof contract.itemArrayFields === "object"
+    ? contract.itemArrayFields
+    : {};
+  for (const [field, spec] of Object.entries(itemArrayFields)) {
+    const hint = (spec && spec.itemSchemaHint) || {};
+    const inner = Object.entries(hint)
+      .map(([key, value]) => `"${key}": "${value}"`)
+      .join(", ");
+    lines.push(`  "${field}": [{ ${inner} }],`);
+  }
   lines.push('  "generationConstraints": ["non-empty strings"]');
   lines.push("}");
   return lines.join("\n");
@@ -102,6 +116,20 @@ function renderSelectableFormatsSection(descriptors) {
   return blocks.join("\n\n");
 }
 
+// Render the authoritative per-format supported-grounding matrix. The supported
+// modes are read ONLY from groundingPolicy via FORMAT_TO_CANONICAL_EPISODE_TYPE
+// so this prompt never maintains a second grounding registry.
+function renderGroundingCapabilityMatrix(descriptors) {
+  return descriptors
+    .map((descriptor) => {
+      const canonicalType = FORMAT_TO_CANONICAL_EPISODE_TYPE[descriptor.id];
+      const modes = canonicalType ? getSupportedGroundingModes(canonicalType) : [];
+      const modeList = modes.length > 0 ? modes.join(", ") : "(none)";
+      return `- ${descriptor.id}: ${modeList}`;
+    })
+    .join("\n");
+}
+
 function renderBriefSchemasSection(descriptors) {
   return descriptors
     .filter((descriptor) => Boolean(descriptor.briefSchema))
@@ -112,7 +140,28 @@ function renderBriefSchemasSection(descriptors) {
 function buildSystemPrompt(descriptors) {
   const selectableFormats = renderSelectableFormatsSection(descriptors);
   const briefSchemas = renderBriefSchemasSection(descriptors);
-  const groundingModes = `${GROUNDING_MODES.SOURCE_BOUND} | ${GROUNDING_MODES.SOURCE_PLUS_GENERATED} | ${GROUNDING_MODES.TOPIC_INSPIRED}`;
+  const groundingModes = `${GROUNDING_MODES.SOURCE_BOUND} | ${GROUNDING_MODES.TOPIC_INSPIRED}`;
+  const groundingMatrix = renderGroundingCapabilityMatrix(descriptors);
+  const includesVocabulary = descriptors.some((descriptor) => descriptor.id === "vocabulary_drill");
+  const vocabularySemanticsSection = includesVocabulary
+    ? [
+      "",
+      "VOCABULARY suppliedVocabularyItems SEMANTICS (when selectedPracticeFormat is vocabulary_drill)",
+      "",
+      "suppliedVocabularyItems is a single ordered list. Each element is an object",
+      '{ "value": ..., "mode": "exact_term" | "requested_concept" }.',
+      "- exact_term: value is a Japanese lexical form the learner supplied. Preserve",
+      "  it byte-identically. Do NOT translate, romanize, gloss, or reinterpret it.",
+      "- requested_concept: value is a concept (often in another language). Request",
+      "  exactly one Japanese lexical item that means that concept; the Japanese word",
+      "  need not equal the value.",
+      "- Preserve the learner's original item order exactly. Keep exact terms and",
+      "  concepts interleaved as supplied; never group all exact_term items before",
+      "  all requested_concept items (or vice versa).",
+      "- Emit one element per supplied item, in order. Do not add, drop, merge, or",
+      "  reorder items. An empty list means no items were supplied."
+    ]
+    : [];
 
   return [
     "ROLE",
@@ -154,19 +203,25 @@ function buildSystemPrompt(descriptors) {
     "",
     "GROUNDING RULES",
     "",
+    "You must set groundingMode to a mode that is SUPPORTED for the format you",
+    "select. Selecting an unsupported mode for a format is a hard error and the",
+    "episode will be rejected before any content is generated. Only these two",
+    "grounding modes are currently executable/selectable, and each format supports",
+    "a specific subset:",
+    "",
     "source_bound:",
     "- use only when the source contains enough exact material for the selected",
     "  activity and the exercise should remain strictly limited to it;",
     "- every generatedSupportingMaterial array must be empty.",
     "",
-    "source_plus_generated:",
-    "- use when the source clearly supplies a learning target, examples, terms, or",
-    "  exercise, but additional supporting material is needed for a complete",
-    "  episode.",
-    "",
     "topic_inspired:",
     "- use when the source mainly provides a broad topic, intention, or scenario",
-    "  and most learning material must be generated.",
+    "  and most learning material must be generated;",
+    "- this mode is supported by every selectable format.",
+    "",
+    "SUPPORTED GROUNDING MODES BY FORMAT (authoritative)",
+    "",
+    groundingMatrix,
     "",
     "MATERIAL PROVENANCE",
     "",
@@ -216,6 +271,7 @@ function buildSystemPrompt(descriptors) {
     briefSchemas,
     "",
     "No unknown generationBrief fields are allowed.",
+    ...vocabularySemanticsSection,
     "",
     "QUALITY RULES",
     "",

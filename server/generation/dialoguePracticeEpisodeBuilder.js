@@ -2,6 +2,10 @@
 
 const { buildCanonicalEpisodeV1 } = require("./episodeV1Contract");
 const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeStructuredValidator");
+const {
+  DIALOGUE_PRACTICE_LINE_RANGE,
+  DIALOGUE_PRACTICE_CORE_LINE_COUNT
+} = require("./drillCoreProfiles");
 
 const SECTION_ORDER = [
   "brief_intro",
@@ -300,6 +304,8 @@ function buildDialoguePracticeEpisode(input) {
 
 module.exports = {
   SECTION_ORDER,
+  DIALOGUE_PRACTICE_LINE_RANGE,
+  DIALOGUE_PRACTICE_CORE_LINE_COUNT,
   buildDialoguePracticeEpisode,
   calculateGuidedPauseMs,
   normalizeDialoguePracticeEpisodeInput

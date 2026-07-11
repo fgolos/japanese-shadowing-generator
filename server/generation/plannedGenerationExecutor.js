@@ -22,6 +22,7 @@
 const { PRACTICE_FORMAT_IDS } = require("./episodePracticeFormatRegistry");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
 const { sanitizeErrorCodes, sanitizeRequestId } = require("./plannedOrchestrationErrorSanitizer");
+const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
 
 // Single generic failure message. The executor never surfaces a provider or
 // service userMessage, which could echo raw input or provider output.
@@ -62,9 +63,48 @@ function failure(stage, errorCodes, userMessage, extra) {
   );
 }
 
+// Extract the SAFE diagnostics the finalized generation service ALREADY emits on
+// failure and reduce them to the allowlisted shape. The service failure payload
+// carries the real failing stage, stable error/warning codes, sanitized
+// validation detail strings, and (when present) attempt count and provider
+// metadata inside validationMeta; this helper threads exactly those through and
+// never the service userMessage, raw provider output, prompts, or nested plans.
+// The result is already allowlist-sanitized, so the executor honors its hard
+// rule of never returning raw service metadata.
+function extractServiceFailureDiagnostics(serviceResult, validatedInput, safeErrorCodes) {
+  const result = (serviceResult && typeof serviceResult === "object") ? serviceResult : {};
+  const validationMeta = (result.validationMeta && typeof result.validationMeta === "object")
+    ? result.validationMeta
+    : {};
+  const podcastDrillRealError = (validationMeta.podcastDrillRealError && typeof validationMeta.podcastDrillRealError === "object")
+    ? validationMeta.podcastDrillRealError
+    : {};
+  // Attempt count / provider metadata may live on the service result or inside
+  // validationMeta depending on the generator; read both, where available.
+  const attemptCount = typeof result.attemptCount === "number"
+    ? result.attemptCount
+    : validationMeta.attemptCount;
+  const provider = (result.provider && typeof result.provider === "object")
+    ? result.provider
+    : validationMeta.provider;
+
+  return sanitizePlannedFailureDiagnostics({
+    stage: podcastDrillRealError.stage || validationMeta.generationPath,
+    generatorId: validatedInput.generatorInput && validatedInput.generatorInput.kind,
+    selectedPracticeFormat: validatedInput.selectedPracticeFormat,
+    canonicalEpisodeType: validatedInput.canonicalEpisodeType,
+    attemptCount,
+    errorCodes: safeErrorCodes,
+    validationCodes: validationMeta.warningCodes,
+    validationErrors: validationMeta.diagnostics,
+    retryable: Boolean(result.retryable),
+    provider
+  });
+}
+
 // Build the shared, format-agnostic portion of the generation-service input.
 function buildCommonGenerationServiceInput(plannedGenerationInput) {
-  return {
+  const common = {
     formatVersion: COMMON_FORMAT_VERSION,
     episodeType: COMMON_EPISODE_TYPE,
     episodeGenerationMode: COMMON_EPISODE_GENERATION_MODE,
@@ -72,6 +112,15 @@ function buildCommonGenerationServiceInput(plannedGenerationInput) {
     targetDurationSec: plannedGenerationInput.targetDurationSec,
     settings: plannedGenerationInput.settings
   };
+  // Forward the planner-selected, contract-validated grounding block UNCHANGED.
+  // The finalized generation service enforces grounding as an execution
+  // contract; dropping it here would let the service silently run without the
+  // planner's authoritative mode. The whole service input is deep-cloned by the
+  // caller, so the forwarded grounding is isolated from the planned input.
+  if (plannedGenerationInput.grounding && typeof plannedGenerationInput.grounding === "object") {
+    common.grounding = plannedGenerationInput.grounding;
+  }
+  return common;
 }
 
 // Deterministically translate a planned_generation_input_v1 object into the
@@ -91,7 +140,9 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         grammarFocus: generatorInput.grammarFocus,
         learnerBoundaryText: generatorInput.learnerBoundaryText,
         bannedConcepts: generatorInput.bannedConcepts
-      });
+      }, generatorInput.communicativeObjective !== undefined && generatorInput.communicativeObjective !== null
+        ? { communicativeObjective: generatorInput.communicativeObjective }
+        : {});
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,
@@ -107,8 +158,21 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         // existing vocabulary generator path. It must never be reflected back
         // into the universal request.
         contentSource: generatorInput.contentSource,
-        vocabularyTerms: generatorInput.vocabularyTerms
-      });
+        vocabularyTerms: generatorInput.vocabularyTerms,
+        // vocabularyItemOrigin is the authoritative item provenance. The contract
+        // guarantees it is always present and valid, so it is forwarded
+        // unconditionally and unchanged. Grounding derives truthful supplied /
+        // generated counts from this origin, never from term or mode presence.
+        vocabularyItemOrigin: generatorInput.vocabularyItemOrigin
+      }, Object.prototype.hasOwnProperty.call(generatorInput, "vocabularyItemModes")
+        // vocabularyItemModes carries the authoritative per-item exact_term /
+        // requested_concept metadata. It MUST be forwarded to the vocabulary
+        // generator (in original order) so requested_concept items are never
+        // lost on the real execution path. It is forwarded only when present so
+        // the free_topic shape (no modes) stays unchanged. The whole service
+        // input is deep-cloned by the caller, which isolates this array too.
+        ? { vocabularyItemModes: generatorInput.vocabularyItemModes }
+        : {});
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,
@@ -189,18 +253,25 @@ function createPlannedGenerationExecutor(options) {
     //    provider output.
     if (!serviceResult || serviceResult.status !== "ok") {
       const safeErrorCodes = sanitizeErrorCodes(serviceResult && serviceResult.errorCodes);
+      // Thread the safe diagnostics the service already produced (failing stage,
+      // stable codes, sanitized validation details, attempt count, provider
+      // metadata). Already allowlist-sanitized; omitted when nothing is safe.
+      const diagnostics = extractServiceFailureDiagnostics(serviceResult, validatedInput, safeErrorCodes);
       return failure(
         "generation",
         [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_GENERATION_FAILED].concat(safeErrorCodes),
         GENERIC_GENERATION_FAILURE_MESSAGE,
-        {
-          generationResult: {
-            status: "error",
-            requestId: sanitizeRequestId(serviceResult && serviceResult.requestId),
-            retryable: Boolean(serviceResult && serviceResult.retryable),
-            errorCodes: safeErrorCodes
-          }
-        }
+        Object.assign(
+          {
+            generationResult: {
+              status: "error",
+              requestId: sanitizeRequestId(serviceResult && serviceResult.requestId),
+              retryable: Boolean(serviceResult && serviceResult.retryable),
+              errorCodes: safeErrorCodes
+            }
+          },
+          diagnostics ? { diagnostics } : {}
+        )
       );
     }
 

@@ -31,7 +31,7 @@ function buildBrief(format) {
       return {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a"],
+        suppliedVocabularyItems: [{ value: "term-a", mode: "exact_term" }],
         topicOrSourceScope: "fruit",
         generationConstraints: ["use each term"]
       };
@@ -417,25 +417,63 @@ test("generatedSupportingMaterial with a number is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATED_MATERIAL_INVALID]);
 });
 
-test("vocabulary brief suppliedTerms with a blank entry is rejected", () => {
+test("vocabulary brief suppliedVocabularyItems with a blank value is rejected", () => {
   const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
-  plan.generationBrief.suppliedTerms = ["ok", "  "];
+  plan.generationBrief.suppliedVocabularyItems = [
+    { value: "ok", mode: "exact_term" },
+    { value: "  ", mode: "exact_term" }
+  ];
   const result = validateEpisodePlan(plan);
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
 });
 
-test("vocabulary brief suppliedTerms with a non-string entry is rejected", () => {
+test("vocabulary brief suppliedVocabularyItems with a multiline value is rejected", () => {
   const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
-  plan.generationBrief.suppliedTerms = ["ok", { term: "bad" }];
+  plan.generationBrief.suppliedVocabularyItems = [{ value: "line-a\nline-b", mode: "exact_term" }];
   const result = validateEpisodePlan(plan);
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
 });
 
-test("vocabulary brief with an empty suppliedTerms array remains valid", () => {
+test("vocabulary brief suppliedVocabularyItems with an unknown mode is rejected", () => {
   const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
-  plan.generationBrief.suppliedTerms = [];
+  plan.generationBrief.suppliedVocabularyItems = [{ value: "ok", mode: "freeform" }];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("vocabulary brief suppliedVocabularyItems with a missing mode is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedVocabularyItems = [{ value: "ok" }];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("vocabulary brief suppliedVocabularyItems with an extra key is rejected", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedVocabularyItems = [{ value: "ok", mode: "exact_term", extra: 1 }];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+test("vocabulary brief suppliedVocabularyItems preserves interleaved exact/concept modes as valid", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedVocabularyItems = [
+    { value: "猫", mode: "exact_term" },
+    { value: "happiness", mode: "requested_concept" },
+    { value: "犬", mode: "exact_term" }
+  ];
+  const result = validateEpisodePlan(plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("vocabulary brief with an empty suppliedVocabularyItems array remains valid", () => {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  plan.generationBrief.suppliedVocabularyItems = [];
   const result = validateEpisodePlan(plan);
   assert.equal(result.ok, true, JSON.stringify(result));
 });

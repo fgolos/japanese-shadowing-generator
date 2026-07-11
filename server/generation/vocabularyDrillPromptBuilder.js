@@ -4,40 +4,42 @@
  * Vocabulary Drill Prompt Builder
  */
 
+const { VOCABULARY_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+
 function buildVocabularyGenerationPrompt(context) {
   const source = context && context.source;
   const topic = context && context.topic;
   const learnerLevel = (context && context.learnerLevel) || "intermediate";
-  const targetDurationSec = (context && context.targetDurationSec) || 300;
   const requiredItemCount = Number(context && context.requiredItemCount);
   const manualTerms = Array.isArray(context && context.manualTerms) ? context.manualTerms : [];
 
-  let itemCount = Number.isFinite(requiredItemCount) && requiredItemCount > 0
+  // Stage 4: the unique core count is stable and never derived from duration.
+  // Playback duration is scaled downstream by the deterministic budgeter.
+  const itemCount = Number.isFinite(requiredItemCount) && requiredItemCount > 0
     ? Math.floor(requiredItemCount)
-    : 7;
-  if (!Number.isFinite(requiredItemCount) || requiredItemCount <= 0) {
-    if (targetDurationSec <= 180) itemCount = 4;
-    if (targetDurationSec >= 420) itemCount = 10;
-  }
+    : VOCABULARY_CORE_ITEM_COUNT;
 
   let sourceInstructions = "";
   if (source === "manual_vocabulary_list") {
     const manualTermLines = manualTerms.map((entry, index) => {
       const term = String(entry && entry.requestedTermJa || "").trim();
       const meaning = String(entry && entry.providedMeaningEn || "").trim();
+      if (entry && entry.mode === "requested_concept") {
+        return `${index + 1}. concept: ${term}`;
+      }
       return meaning
         ? `${index + 1}. ${term} = ${meaning}`
         : `${index + 1}. ${term}`;
     }).join("\n");
 
     sourceInstructions = `
-The user has provided a manual list of Japanese terms to study.
-- Preserve each requested term exactly as provided
-- Enrich each term with reading, meaning, collocation, and example
-- If a user-provided English meaning is given, use it unless it is clearly inaccurate
-- Do not add extra terms; generate exactly one item per requested term
+The user has provided a list of vocabulary items. Some are exact Japanese terms and some are concepts in another language.
+- For an exact Japanese term, preserve it exactly as provided
+- For a "concept:" entry, produce exactly one natural Japanese vocabulary item that means that concept (the Japanese word may differ from the concept text)
+- Enrich each item with reading, meaning, collocation, and example
+- Produce exactly one item per requested entry, in the same order; do not add extra items
 
-Manual terms:
+Items:
 ${manualTermLines}`;
   } else {
     const topicPhrase = topic ? `the topic of "${topic}"` : "general learner needs";
@@ -56,7 +58,7 @@ Generate vocabulary items that are DIRECTLY RELEVANT to this topic.
   return `Generate vocabulary drill items for Japanese language study.
 
 Learner level: ${learnerLevel}
-Target items: approximately ${itemCount} for a ${targetDurationSec}-second episode
+Target items: exactly ${itemCount}
 
 ${sourceInstructions}
 

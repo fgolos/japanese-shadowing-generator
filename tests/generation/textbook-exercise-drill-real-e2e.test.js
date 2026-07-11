@@ -12,17 +12,7 @@ function buildImage(dataUrl, mimeType) {
 }
 
 function buildMockAnalysis() {
-  return {
-    schemaVersion: "textbook_exercise_analysis_v1",
-    exerciseKind: "form_transformation",
-    confidence: 0.92,
-    objective: {
-      description: "Convert polite to plain",
-      fromForm: "polite",
-      toForm: "plain",
-      mustPreserve: ["tense", "polarity"]
-    },
-    items: [
+  const items = [
       {
         id: "item-1",
         englishMeaning: "I eat sushi every Friday.",
@@ -71,7 +61,23 @@ function buildMockAnalysis() {
         sourcePromptJa: "あの店は近くありませんでした。",
         answerJa: "あの店は近くなかった。"
       }
-    ],
+  ];
+  const objective = {
+    description: "Convert polite to plain",
+    fromForm: "polite",
+    toForm: "plain",
+    mustPreserve: ["tense", "polarity"]
+  };
+  return {
+    schemaVersion: "textbook_exercise_analysis_v1",
+    exerciseKind: "form_transformation",
+    confidence: 0.92,
+    objective,
+    sections: [{ id: "section-1", objective }],
+    items: items.map((item, index) => Object.assign({}, item, {
+      sectionId: "section-1",
+      sourceIndex: index + 1
+    })),
     ambiguities: [],
     diagnostics: []
   };
@@ -369,7 +375,11 @@ test("textbook drill real mode fails when analysis returns low confidence", asyn
   assert.ok(res.errorCodes && res.errorCodes.some((e) => e === "TEXTBOOK_ANALYSIS_LOW_CONFIDENCE"));
 });
 
-test("textbook drill real mode fails when pass1 generation fails", async () => {
+test("textbook drill real mode fails closed when source-bound reviewer is unavailable", async () => {
+  // Source-bound image worksheets never call the creative pass1 generator. The
+  // analyzed items are used verbatim, but the linguistic reviewer must still be
+  // available to validate them. With no reviewer in real mode the generator must
+  // fail closed rather than emit unreviewed source content.
   const service = createGenerateLessonService(
     {
       GENERATION_MODE: "real",
@@ -383,10 +393,8 @@ test("textbook drill real mode fails when pass1 generation fails", async () => {
         mode: "real",
         generateTextbookExerciseAnalysis: async () => ({
           rawOutput: JSON.stringify(buildMockAnalysis())
-        }),
-        generatePass1: async () => {
-          throw new Error("LLM timeout");
-        }
+        })
+        // No reviewTransformationDrill method -> reviewer unavailable.
       }
     }
   );
@@ -401,13 +409,8 @@ test("textbook drill real mode fails when pass1 generation fails", async () => {
   });
 
   assert.equal(res.status, "error");
-  assert.ok(res.errorCodes && res.errorCodes.some((e) => e === "TEXTBOOK_DRILL_GENERATION_INVALID"));
-  assert.ok(String(res.userMessage || "").includes("Textbook drill script generation failed"));
-  assert.ok(
-    res.validationMeta
-    && Array.isArray(res.validationMeta.diagnostics)
-    && res.validationMeta.diagnostics.some((line) => String(line).includes("provider drill generation failed"))
-  );
+  assert.ok(res.errorCodes && res.errorCodes.some((e) => e === "TRANSFORMATION_REVIEWER_UNAVAILABLE"));
+
 });
 
 test("textbook drill real mode tracks generation stages", async () => {

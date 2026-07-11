@@ -131,15 +131,30 @@ test("textbook analyzer accepts high confidence real analysis", async () => {
               toForm: "plain",
               mustPreserve: ["tense", "polarity"]
             },
+            sections: [
+              {
+                id: "section-1",
+                objective: {
+                  description: "convert polite to plain",
+                  fromForm: "polite",
+                  toForm: "plain",
+                  mustPreserve: ["tense", "polarity"]
+                }
+              }
+            ],
             items: [
               {
                 id: "item-1",
+                sectionId: "section-1",
+                sourceIndex: 1,
                 englishMeaning: "I eat sushi every Friday.",
                 sourcePromptJa: "毎週金曜日は寿司を食べます。",
                 answerJa: "毎週金曜日は寿司を食べる。"
               },
               {
                 id: "item-2",
+                sectionId: "section-1",
+                sourceIndex: 2,
                 englishMeaning: "She does not study here.",
                 sourcePromptJa: "彼女はここで勉強しません。",
                 answerJa: "彼女はここで勉強しない。"
@@ -240,9 +255,28 @@ test("textbook analyzer parses JSON when provider wraps it in prose", async () =
                 toForm: "plain",
                 mustPreserve: ["tense", "polarity"]
               },
+              objective: {
+                description: "convert polite to plain",
+                fromForm: "polite",
+                toForm: "plain",
+                mustPreserve: ["tense", "polarity"]
+              },
+              sections: [
+                {
+                  id: "section-1",
+                  objective: {
+                    description: "convert polite to plain",
+                    fromForm: "polite",
+                    toForm: "plain",
+                    mustPreserve: ["tense", "polarity"]
+                  }
+                }
+              ],
               items: [
                 {
                   id: "item-1",
+                  sectionId: "section-1",
+                  sourceIndex: 1,
                   englishMeaning: "I eat.",
                   sourcePromptJa: "食べます。",
                   answerJa: "食べる。"
@@ -300,9 +334,28 @@ test("textbook analyzer retries after schema-invalid response then succeeds", as
                 toForm: "plain",
                 mustPreserve: ["tense", "polarity"]
               },
+              objective: {
+                description: "convert polite to plain",
+                fromForm: "polite",
+                toForm: "plain",
+                mustPreserve: ["tense", "polarity"]
+              },
+              sections: [
+                {
+                  id: "section-1",
+                  objective: {
+                    description: "convert polite to plain",
+                    fromForm: "polite",
+                    toForm: "plain",
+                    mustPreserve: ["tense", "polarity"]
+                  }
+                }
+              ],
               items: [
                 {
                   id: "item-1",
+                  sectionId: "section-1",
+                  sourceIndex: 1,
                   englishMeaning: "I eat.",
                   sourcePromptJa: "食べます。",
                   answerJa: "食べる。"

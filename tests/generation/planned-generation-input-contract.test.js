@@ -9,7 +9,7 @@ const {
   validatePlannedGenerationInput
 } = require("../../server/generation/plannedGenerationInputContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
-const { GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { GROUNDING_MODES, VOCABULARY_ITEM_ORIGINS } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 
 function normalizedSettings() {
@@ -44,7 +44,9 @@ function buildGeneratorInput(format) {
         topic: "fruit",
         learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
         contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
-        vocabularyTerms: "term-a\nterm-b"
+        vocabularyTerms: "term-a\nterm-b",
+        vocabularyItemModes: ["exact_term", "exact_term"],
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
       };
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
     default:
@@ -224,6 +226,7 @@ test("vocabulary manual list requires non-empty terms", () => {
 test("vocabulary free_topic requires empty terms", () => {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
   generatorInput.vocabularyTerms = "leftover";
   const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
   const result = validatePlannedGenerationInput(input);
@@ -234,7 +237,102 @@ test("vocabulary free_topic requires empty terms", () => {
 test("vocabulary free_topic with empty terms is accepted", () => {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
   generatorInput.vocabularyTerms = "";
+  // free_topic carries no per-item mode metadata.
+  delete generatorInput.vocabularyItemModes;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+// Part 1, test 3: a manual list with no vocabularyItemModes is rejected. The
+// modes array is required for a manual list and may never be absent.
+test("vocabulary manual list without vocabularyItemModes is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  delete generatorInput.vocabularyItemModes;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+// Part 1, test 4: a manual list whose modes are short, long, or carry an unknown
+// value is rejected (each fails closed).
+test("vocabulary manual list with short, long, or unknown modes is rejected", () => {
+  const shortModes = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  shortModes.vocabularyItemModes = ["exact_term"]; // 1 mode for 2 terms
+  const shortResult = validatePlannedGenerationInput(
+    buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput: shortModes })
+  );
+  assert.equal(shortResult.ok, false);
+  assert.deepEqual(shortResult.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+
+  const longModes = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  longModes.vocabularyItemModes = ["exact_term", "exact_term", "exact_term"]; // 3 for 2 terms
+  const longResult = validatePlannedGenerationInput(
+    buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput: longModes })
+  );
+  assert.equal(longResult.ok, false);
+  assert.deepEqual(longResult.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+
+  const unknownModes = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  unknownModes.vocabularyItemModes = ["exact_term", "not_a_mode"];
+  const unknownResult = validatePlannedGenerationInput(
+    buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput: unknownModes })
+  );
+  assert.equal(unknownResult.ok, false);
+  assert.deepEqual(unknownResult.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+// Part 1, test 5: a free_topic input that carries a non-empty modes array is
+// rejected; free_topic must never carry per-item mode metadata.
+test("vocabulary free_topic with non-empty vocabularyItemModes is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.FREE_TOPIC;
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
+  generatorInput.vocabularyTerms = "";
+  generatorInput.vocabularyItemModes = ["exact_term"];
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+// Vocabulary provenance origin: a missing or unknown origin fails the planned
+// input contract (test 8). The origin is required and explicit; it is never
+// inferred from term presence or modes.
+test("vocabulary generatorInput with a missing vocabularyItemOrigin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  delete generatorInput.vocabularyItemOrigin;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary generatorInput with an unknown vocabularyItemOrigin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.vocabularyItemOrigin = "mystery_origin";
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary manual list with free_topic origin is rejected", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  // Manual list content cannot declare a free_topic origin.
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.FREE_TOPIC;
+  const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
+  const result = validatePlannedGenerationInput(input);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_GENERATOR_INPUT_FIELD_INVALID]);
+});
+
+test("vocabulary manual list accepts generated_supporting origin", () => {
+  const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
+  generatorInput.vocabularyItemOrigin = VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING;
   const input = buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, { generatorInput });
   const result = validatePlannedGenerationInput(input);
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -507,6 +605,10 @@ function vocabularyWithManualList(vocabularyTerms, durationSec) {
   const generatorInput = buildGeneratorInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   generatorInput.contentSource = VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST;
   generatorInput.vocabularyTerms = vocabularyTerms;
+  // Align an exact_term mode per non-empty supplied line so the required, 1:1
+  // modes contract is satisfied for these capacity-focused cases.
+  const lineCount = vocabularyTerms.split("\n").filter((line) => line.trim().length > 0).length;
+  generatorInput.vocabularyItemModes = Array.from({ length: lineCount }, () => "exact_term");
   const settings = Object.assign(normalizedSettings(), { targetDurationSec: durationSec });
   return buildValidPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
     targetDurationSec: durationSec,
@@ -528,30 +630,36 @@ const VOCAB_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
 for (const [duration, capacity] of Object.entries(VOCAB_CAPACITY_BY_DURATION)) {
   const durationSec = Number(duration);
 
-  test(`standalone vocabulary at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
+  test(`standalone vocabulary at the old capacity (${capacity}) for ${durationSec}s is accepted`, () => {
     const result = validatePlannedGenerationInput(
       vocabularyWithManualList(manualListWithEntries(capacity), durationSec)
     );
     assert.equal(result.ok, true, JSON.stringify(result));
   });
 
-  test(`standalone vocabulary at capacity + 1 (${capacity + 1}) for ${durationSec}s is rejected`, () => {
+  test(`standalone vocabulary above the old capacity (${capacity + 1}) for ${durationSec}s is now accepted`, () => {
+    // OLD CONTRACT (now corrected): a manual list exceeding the per-duration
+    // capacity table was rejected here. A manual list is authoritative, so it is
+    // accepted regardless of that table; only an absurd size is rejected below.
     const result = validatePlannedGenerationInput(
       vocabularyWithManualList(manualListWithEntries(capacity + 1), durationSec)
     );
-    assert.equal(result.ok, false);
-    assert.deepEqual(
-      result.errorCodes,
-      [PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED]
-    );
+    assert.equal(result.ok, true, JSON.stringify(result));
   });
 }
 
-test("standalone vocabulary counts a single multiline string as many entries", () => {
-  // One supplied string holding eight newline-separated entries must exceed the
-  // 300-second capacity of seven, matching the finalized parser's behavior.
+test("standalone vocabulary accepts a single multiline string of many entries", () => {
+  // OLD CONTRACT (now corrected): eight newline-separated entries in one string
+  // exceeded the 300-second capacity of seven and were rejected. The parser still
+  // counts them as eight entries, but the authoritative manual list is accepted.
   const eightInOneString = ["a", "b", "c", "d", "e", "f", "g", "h"].join("\n");
   const result = validatePlannedGenerationInput(vocabularyWithManualList(eightInOneString, 300));
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("standalone vocabulary rejects a manual list beyond the absolute safety cap", () => {
+  const fiftyOne = manualListWithEntries(51);
+  const result = validatePlannedGenerationInput(vocabularyWithManualList(fiftyOne, 300));
   assert.equal(result.ok, false);
   assert.deepEqual(
     result.errorCodes,

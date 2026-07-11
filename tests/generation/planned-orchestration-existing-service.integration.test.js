@@ -112,15 +112,31 @@ const PROGRESSIVE_TARI_PAIRS = [
 ];
 
 function buildProgressivePass1Adapter() {
-  const sentencePairs = PROGRESSIVE_TARI_PAIRS.map((pair, index) => ({
+  const sentencePairs = PROGRESSIVE_TARI_PAIRS.slice(0, 8).map((pair, index) => ({
     englishMeaning: pair.englishMeaning,
     japaneseSentence: pair.japaneseSentence,
+    targetEvidenceSpansJa: ["たり"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
   return {
     mode: "real",
     generatePass1: async () => ({
       rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 }

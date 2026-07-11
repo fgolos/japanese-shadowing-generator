@@ -68,15 +68,15 @@ This table is the single source of truth, exported as
 ### Vocabulary drill
 - `topic` ← `generationBrief.topicOrSourceScope`
 - `learnerLevel` ← normalized `settings.learnerLevel`
-- term pool ← non-empty string terms from `generationBrief.suppliedTerms` and
-  `generatedSupportingMaterial.vocabulary`, trimmed and exact-deduplicated
-  (first-seen order preserved). Each supplied candidate string is itself **split
-  on CRLF/LF before trimming**, mirroring the finalized parser
-  (`parseManualVocabularyList`). Without this, a single supplied string holding
-  many newline-separated terms would count as one term in the adapter yet expand
-  into many entries in the generator, bypassing the capacity check.
-- if any terms remain → `contentSource = "manual_vocabulary_list"`,
-  `vocabularyTerms` = newline-joined terms
+- vocabulary items ← the ordered `generationBrief.suppliedVocabularyItems`
+  array, each entry `{ value, mode }` where `mode` is `"exact_term"` or
+  `"requested_concept"`. Item count and order are authoritative and the original
+  interleaving of the two modes is preserved exactly. Values are trimmed; a
+  duplicate value fails closed deterministically (no silent discard). The
+  application performs **no language detection** on the values.
+- if any items remain → `contentSource = "manual_vocabulary_list"`,
+  `vocabularyTerms` = newline-joined values, `vocabularyItemModes` = the parallel
+  array of per-item modes (aligned 1:1 with `vocabularyTerms`)
 - otherwise → `contentSource = "free_topic"`, `vocabularyTerms = ""`
 - `generationBrief.vocabularySelectionObjective` and
   `generationBrief.generationConstraints` are reported as **unapplied** because
@@ -176,8 +176,18 @@ never silently lost.
 
 `grounding` carries the plan's provenance forward unchanged (deep-copied):
 `mode` ← `episodePlan.groundingMode`, plus the `observedMaterial` and
-`generatedSupportingMaterial` containers. No generator currently consumes the
-grounding mode; it is preserved for Phase 2B.
+`generatedSupportingMaterial` containers.
+
+The planned generation executor forwards this `grounding` block unchanged into
+the common generation service input, where it is **enforced** as an execution
+contract by `server/generation/groundingPolicy.js`. The policy module holds a
+per-format capability matrix (supported modes, whether supplied source items are
+mandatory, whether generated content is permitted, exact-preservation
+requirements). At the service gate, `enforceGrounding` fails closed before
+generation when the mode is missing/invalid/unsupported for the format, when
+`source_bound` carries non-empty generated material, or when `source_bound`
+lacks authoritative supplied source items. Safe scalar provenance counts
+(`grounding_mode`, supplied/generated item counts) are surfaced in diagnostics.
 
 ## Settings
 

@@ -86,6 +86,7 @@ test("playback instances preserve progressive item transcript order", () => {
       {
         englishMeaning: "On weekends, I watch movies and read books.",
         japaneseSentence: "週末は映画を見たり、本を読んだりします。",
+        targetEvidenceSpansJa: ["たり"],
         estimatedJapaneseSpeechDurationMs: 2600
       }
     ]
@@ -120,7 +121,9 @@ test("pause calculation is deterministic and bounded", () => {
   assert.ok(longPause > shortPauseA);
 });
 
-test("duration buckets produce expected item counts for 3, 5, 7 minutes", () => {
+test("unique sentence count is a stable core independent of target duration", () => {
+  // Stage 4: targetDurationSec no longer changes how many unique sentences the
+  // builder renders. Playback duration is scaled downstream by the budgeter.
   const base = {
     topic: "勉強",
     grammarTarget: "〜たり〜たりする",
@@ -135,8 +138,8 @@ test("duration buckets produce expected item counts for 3, 5, 7 minutes", () => 
   const countItems = (episode) => Math.floor(episode.sections[1].steps.length / 3);
 
   assert.equal(countItems(episode3), 8);
-  assert.equal(countItems(episode5), 12);
-  assert.equal(countItems(episode7), 17);
+  assert.equal(countItems(episode5), 8);
+  assert.equal(countItems(episode7), 8);
 });
 
 test("duplicate provider pairs are removed", () => {
@@ -161,13 +164,24 @@ test("duplicate provider pairs are removed", () => {
   assert.equal(episode.sections[1].steps.length, 3);
 });
 
-test("mixed-language grammarTarget is sanitized for Japanese intro line", () => {
-  assert.equal(buildJapaneseGrammarCue("V ～た form", "食べた。"), "～た");
+test("mixed-language grammarTarget never leaks into the Japanese intro line", () => {
+  // The cue is derived only from reviewed evidence spans. With no reviewed span
+  // available, it falls back to a neutral safe cue and never extracts any
+  // fragment from the (possibly mixed-language) grammar target.
+  assert.equal(buildJapaneseGrammarCue("V 〜た form", "食べた。"), "この文型");
 
   const episode = buildProgressiveGrammarDrillEpisode({
-    topic: "V ～た form",
-    grammarTarget: "V ～た form",
-    learnerLevel: "genki_16"
+    topic: "V 〜た form",
+    grammarTarget: "V 〜た form",
+    learnerLevel: "genki_16",
+    sentencePairs: [
+      {
+        englishMeaning: "I ate breakfast this morning.",
+        japaneseSentence: "今朝ごはんを食べた。",
+        targetEvidenceSpansJa: ["た"],
+        estimatedJapaneseSpeechDurationMs: 2000
+      }
+    ]
   });
 
   const introJa = episode.sections[0].steps[1].text;

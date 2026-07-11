@@ -1074,3 +1074,135 @@ test("library store: progressive drill save/reload preserves speaker and pause d
   assert.equal(sentenceNaturalStep.interaction, "shadow");
   assert.equal(sentenceNaturalStep.text, sentenceStep.text);
 });
+
+test("library store: saved episode preserves duration budget, measured budget and duration review", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodeRealPackage({
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "mock",
+      provider: "mock",
+      playbackInstanceCount: 1,
+      uniqueSynthesisRequestCount: 1,
+      mp3DurationMs: 1200,
+      syncDurationMs: 1200,
+      durationDeltaMs: 0,
+      durationBudget: {
+        schemaVersion: "duration_budget_v1",
+        basis: "estimated",
+        status: "applied",
+        targetDurationSec: 300,
+        estimatedAfterSec: 292
+      },
+      measuredDurationBudget: {
+        schemaVersion: "duration_budget_v1",
+        basis: "measured_synthesis",
+        status: "applied",
+        targetDurationSec: 300,
+        projectedAfterSec: 301,
+        replanApplied: true,
+        missingMeasurementCount: 0
+      },
+      durationReview: {
+        targetDurationSec: 300,
+        estimatedDurationSec: 292,
+        actualAudioDurationSec: 301,
+        actualBand: "valid",
+        calibrationApplied: true,
+        calibrationStatus: "applied"
+      }
+    },
+    validationMeta: {
+      requestedTopic: "travel",
+      calculatedEstimatedDurationSec: 300,
+      durationReview: {
+        targetDurationSec: 300,
+        targetMinSec: 270,
+        targetMaxSec: 330,
+        estimatedDurationSec: 292,
+        actualAudioDurationSec: 301,
+        actualBand: "valid",
+        estimateToActualDeltaSec: 9,
+        calibrationApplied: true,
+        calibrationStatus: "applied"
+      },
+      errorCodes: [],
+      warningCodes: []
+    }
+  });
+
+  const saved = await store.saveLessonPackage(pkg);
+  const read = await store.readLesson(saved.lessonId);
+
+  // Estimated and measured budgets survive the diagnostics whitelist.
+  assert.ok(read.diagnostics.durationBudget, "durationBudget preserved");
+  assert.equal(read.diagnostics.durationBudget.basis, "estimated");
+  assert.ok(read.diagnostics.measuredDurationBudget, "measuredDurationBudget preserved");
+  assert.equal(read.diagnostics.measuredDurationBudget.basis, "measured_synthesis");
+  assert.equal(read.diagnostics.measuredDurationBudget.replanApplied, true);
+  assert.ok(read.diagnostics.durationReview, "durationReview preserved in diagnostics");
+  assert.equal(read.diagnostics.durationReview.calibrationStatus, "applied");
+
+  // The duration review used by the UI survives in validation meta.
+  assert.equal(read.validationMeta.durationReview.calibrationApplied, true);
+  assert.equal(read.validationMeta.durationReview.calibrationStatus, "applied");
+  assert.equal(read.validationMeta.durationReview.estimateToActualDeltaSec, 9);
+});
+
+test("library store: older saved episodes without duration diagnostics normalize safely", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  // A pre-Stage-B2 package: diagnostics and validationMeta carry no duration
+  // budget / measured budget / calibration fields.
+  const pkg = buildEpisodeRealPackage();
+
+  const saved = await store.saveLessonPackage(pkg);
+  const read = await store.readLesson(saved.lessonId);
+
+  // Loads without error and simply lacks the new fields.
+  assert.equal(read.diagnostics.durationBudget, undefined);
+  assert.equal(read.diagnostics.measuredDurationBudget, undefined);
+  assert.equal(read.diagnostics.durationReview, undefined);
+  assert.equal(read.validationMeta.durationReview.calibrationApplied, undefined);
+  assert.equal(read.validationMeta.durationReview.actualBand, "valid");
+});
+
+test("library store: duration diagnostics carry no secrets when whitelisted", async () => {
+  const tempDir = makeTempDir("lib-store-");
+  const store = createLibraryStore({ libraryRoot: tempDir });
+
+  const pkg = buildEpisodeRealPackage({
+    diagnostics: {
+      generationMode: "real",
+      speechMode: "azure",
+      provider: "azure_speech_rest",
+      playbackInstanceCount: 1,
+      uniqueSynthesisRequestCount: 1,
+      mp3DurationMs: 1200,
+      syncDurationMs: 1200,
+      durationDeltaMs: 0,
+      durationBudget: { schemaVersion: "duration_budget_v1", basis: "estimated", status: "applied" },
+      measuredDurationBudget: { schemaVersion: "duration_budget_v1", basis: "measured_synthesis", status: "applied" },
+      durationReview: { calibrationStatus: "applied", calibrationApplied: true },
+      // Secrets must still be filtered even alongside whitelisted duration fields.
+      azureSubscriptionKey: "super-secret-key",
+      apiKey: "another-secret",
+      endpoint: "https://hidden.openai.com/v1",
+      token: "bearer-secret"
+    }
+  });
+
+  const saved = await store.saveLessonPackage(pkg);
+  const read = await store.readLesson(saved.lessonId);
+
+  assert.ok(read.diagnostics.durationBudget, "whitelisted duration budget preserved");
+  assert.ok(read.diagnostics.measuredDurationBudget, "whitelisted measured budget preserved");
+  assert.ok(read.diagnostics.durationReview, "whitelisted duration review preserved");
+  assert.equal(read.diagnostics.azureSubscriptionKey, undefined, "subscription key filtered");
+  assert.equal(read.diagnostics.apiKey, undefined, "api key filtered");
+  assert.equal(read.diagnostics.endpoint, undefined, "endpoint filtered");
+  assert.equal(read.diagnostics.token, undefined, "token filtered");
+});

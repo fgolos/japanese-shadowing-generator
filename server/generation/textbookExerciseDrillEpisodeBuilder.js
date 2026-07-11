@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+const { TRANSFORMATION_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "transformation_drill";
 const SECTION_ORDER = [
@@ -20,15 +21,8 @@ function normalizeSentence(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function resolveItemProfile(targetDurationSec) {
-  const sec = Number(targetDurationSec);
-  if (Number.isFinite(sec) && sec <= 180) {
-    return { practice: 8 };
-  }
-  if (Number.isFinite(sec) && sec <= 300) {
-    return { practice: 12 };
-  }
-  return { practice: 16 };
+function resolveItemProfile() {
+  return { practice: TRANSFORMATION_CORE_ITEM_COUNT };
 }
 
 function toFriendlyFormName(value) {
@@ -87,15 +81,58 @@ function resolvePracticeTopicLabels(analysis) {
   };
 }
 
+/**
+ * Collect the distinct transformation directions present in the analysis. A
+ * mixed worksheet (e.g. polite->plain in one section and present->past in
+ * another) yields more than one distinct direction, in which case episode-level
+ * labels must not claim a single global transformation.
+ */
+function resolveDistinctObjectives(analysis) {
+  const sections = Array.isArray(analysis && analysis.sections) && analysis.sections.length > 0
+    ? analysis.sections
+    : (analysis && analysis.objective ? [{ objective: analysis.objective }] : []);
+
+  const distinct = new Map();
+  for (const section of sections) {
+    const objective = section && section.objective && typeof section.objective === "object"
+      ? section.objective
+      : {};
+    const fromForm = String(objective.fromForm || "").trim().toLowerCase();
+    const toForm = String(objective.toForm || "").trim().toLowerCase();
+    const key = `${fromForm}->${toForm}`;
+    if (!distinct.has(key)) {
+      distinct.set(key, objective);
+    }
+  }
+  return Array.from(distinct.values());
+}
+
+function isMixedWorksheet(analysis) {
+  return resolveDistinctObjectives(analysis).length > 1;
+}
+
 function buildPracticeTopicLabel(analysis, fallbackTopic) {
+  if (isMixedWorksheet(analysis)) {
+    return "Transformation Drill: Mixed transformations (混合変換)";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
-  if (labels.fromFormEn && labels.toFormEn && labels.fromFormJa && labels.toFormJa) {
+  // Only collapse to a "X to Y" label when the two forms genuinely differ. If
+  // fromForm equals toForm (e.g. polite stays polite while polarity or tense
+  // changes), describing it as "polite to polite" is wrong, so fall back to the
+  // full objective description instead.
+  const formsDiffer = labels.fromFormEn && labels.toFormEn && labels.fromFormEn !== labels.toFormEn;
+  if (formsDiffer && labels.fromFormJa && labels.toFormJa && labels.fromFormJa !== labels.toFormJa) {
     return `Transformation Drill: ${labels.fromFormEn} to ${labels.toFormEn} (${labels.fromFormJa} -> ${labels.toFormJa})`;
   }
 
   const objectiveDescription = String(analysis && analysis.objective && analysis.objective.description || "").trim();
   if (objectiveDescription) {
     return `Transformation Drill: ${objectiveDescription}`;
+  }
+
+  if (formsDiffer) {
+    return `Transformation Drill: ${labels.fromFormEn} to ${labels.toFormEn}`;
   }
 
   const topic = String(fallbackTopic || "").trim();
@@ -138,17 +175,29 @@ function calculatePauseMs(sentence, mode) {
 }
 
 function buildIntroTextEnglish(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "Today you will practise several different sentence transformations from your worksheet. Hear each source sentence, answer during the pause, then repeat and shadow the correct answer.";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
-  if (labels.fromFormEn && labels.toFormEn) {
+  const description = String(analysis && analysis.objective && analysis.objective.description || "").trim();
+  if (labels.fromFormEn && labels.toFormEn && labels.fromFormEn !== labels.toFormEn) {
     return `Today you will transform ${labels.fromFormEn} forms into ${labels.toFormEn} forms. Hear the source sentence, answer during the pause, then repeat and shadow the correct answer.`;
+  }
+  if (description) {
+    return `Today you will practise this transformation: ${description}. Hear the source sentence, answer during the pause, then repeat and shadow the correct answer.`;
   }
 
   return "Today you will transform one sentence form into another. Hear the source sentence, answer during the pause, then repeat and shadow the correct answer.";
 }
 
 function buildIntroTextJapanese(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "いろいろな文の変換を練習します。元の文を聞いたら、ポーズ中に答えて、そのあと正しい文をリピートしてシャドーイングしましょう。";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
-  if (labels.fromFormJa && labels.toFormJa) {
+  if (labels.fromFormJa && labels.toFormJa && labels.fromFormJa !== labels.toFormJa) {
     return `${labels.fromFormJa}を${labels.toFormJa}に変える練習です。元の文を聞いたら、ポーズ中に答えて、そのあと正しい文をリピートしてシャドーイングしましょう。`;
   }
 
@@ -156,36 +205,164 @@ function buildIntroTextJapanese(analysis) {
 }
 
 function buildOutroTextEnglish(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "Great work. You practised several sentence transformations from your worksheet. Keep going.";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
-  if (labels.fromFormEn && labels.toFormEn) {
+  if (labels.fromFormEn && labels.toFormEn && labels.fromFormEn !== labels.toFormEn) {
     return `Great work. You practised transforming ${labels.fromFormEn} forms into ${labels.toFormEn} forms. Keep going.`;
+  }
+
+  // Same-form transformation (e.g. polite stays polite while polarity/tense
+  // changes): the objective description is authoritative. Never fall back to the
+  // generic "this transformation pattern" when a real description exists.
+  const description = String(analysis && analysis.objective && analysis.objective.description || "").trim();
+  if (description) {
+    return `Great work. You practised this transformation: ${description}. Keep going.`;
   }
 
   return "Great work. You practised this transformation pattern. Keep going.";
 }
 
 function buildOutroTextJapanese(analysis) {
+  if (isMixedWorksheet(analysis)) {
+    return "おつかれさまでした。いろいろな文の変換を練習しました。この調子で続けましょう。";
+  }
+
   const labels = resolvePracticeTopicLabels(analysis);
-  if (labels.fromFormJa && labels.toFormJa) {
+  if (labels.fromFormJa && labels.toFormJa && labels.fromFormJa !== labels.toFormJa) {
     return `おつかれさまでした。${labels.fromFormJa}から${labels.toFormJa}への変換を練習しました。この調子で続けましょう。`;
   }
 
   return "おつかれさまでした。文の変換を練習しました。この調子で続けましょう。";
 }
 
-function buildTransformationPracticeSteps(items) {
+function buildTransformationPracticeSteps(items, options) {
   const source = Array.isArray(items) ? items : [];
+  const opts = options && typeof options === "object" ? options : {};
+  const sourceBound = Boolean(opts.sourceBound);
+  const analysis = opts.analysis && typeof opts.analysis === "object" ? opts.analysis : {};
   const steps = [];
+
+  // Resolve the structured objective text for a source section, looked up by the
+  // item's sectionId against analysis.sections. Provenance is carried on the step
+  // as first-class fields (sourceSectionId/sourceSectionObjective/sourceIndex) so
+  // downstream validation never has to parse "tp-section-N" ids to recover it.
+  const resolveSectionObjectiveText = (sectionId) => {
+    const sections = Array.isArray(analysis.sections) ? analysis.sections : [];
+    const match = sections.find((section) => section && String(section.id) === String(sectionId));
+    const objective = match && match.objective && typeof match.objective === "object"
+      ? match.objective
+      : (!sections.length && analysis.objective && typeof analysis.objective === "object" ? analysis.objective : null);
+    if (!objective) {
+      return "";
+    }
+    // Preserve the source objective description byte-identically (no trimming /
+    // whitespace collapse): downstream provenance must round-trip the exact text.
+    const description = String(objective.description || "");
+    if (description.trim()) {
+      return description;
+    }
+    const fromForm = toFriendlyFormName(objective.fromForm);
+    const toForm = toFriendlyFormName(objective.toForm);
+    if (fromForm && toForm) {
+      return fromForm === toForm ? fromForm : `${fromForm} to ${toForm}`;
+    }
+    return "";
+  };
+  const buildProvenance = (sectionId, item, index) => {
+    const trimmedSectionId = String(sectionId || "").trim();
+    if (!trimmedSectionId) {
+      return {};
+    }
+    const objectiveText = resolveSectionObjectiveText(trimmedSectionId);
+    // Never invent a fallback index: the authoritative 1-based sourceIndex comes
+    // from the analyzed source item. If it is absent the provenance is left
+    // incomplete so downstream validation fails closed rather than fabricating it.
+    const sourceIndex = Number.isInteger(item && item.sourceIndex) ? item.sourceIndex : null;
+    return {
+      sourceSectionId: trimmedSectionId,
+      ...(objectiveText ? { sourceSectionObjective: objectiveText } : {}),
+      ...(sourceIndex !== null ? { sourceIndex } : {})
+    };
+  };
+
+  // Multi-section worksheets must preserve visible section order. When more than
+  // one source section is present we insert a deterministic English cue step
+  // before each contiguous section group so the A/B/C grouping is audible.
+  // Source items are never reordered, merged, dropped, or rewritten. A section
+  // that recurs non-contiguously (e.g. A, B, A) is a malformed/ambiguous source
+  // layout that cannot be represented as ordered audible groups, so we fail
+  // closed rather than silently emit it.
+  const distinctSectionIds = [];
+  for (const item of source) {
+    const sectionId = String((item && item.sectionId) || "").trim();
+    if (sectionId && !distinctSectionIds.includes(sectionId)) {
+      distinctSectionIds.push(sectionId);
+    }
+  }
+  const isMultiSection = distinctSectionIds.length > 1;
+  // Source-bound worksheets announce every section, including a single section,
+  // so each section group is audibly delimited and carries authoritative
+  // provenance. Creative (non source-bound) single-section drills stay cue-free.
+  const emitCues = sourceBound || isMultiSection;
+  const completedSectionIds = new Set();
+  let cueOrdinal = 0;
+  let lastSectionId = null;
 
   for (let index = 0; index < source.length; index += 1) {
     const item = source[index] || {};
+    const sectionId = String(item.sectionId || "").trim();
+    const provenance = buildProvenance(sectionId, item, index);
+    if (emitCues && sectionId && sectionId !== lastSectionId) {
+      if (completedSectionIds.has(sectionId)) {
+        // Internal control-flow error only: it is caught by the generator and
+        // mapped to a stable code. The message carries no raw section id (an
+        // arbitrary model-produced string); the failing item position travels on
+        // a dedicated property so nothing unsafe can be serialized downstream.
+        const error = new Error("transformation source section recurs non-contiguously");
+        error.code = "TRANSFORMATION_SECTION_NON_CONTIGUOUS";
+        error.atPosition = index + 1;
+        throw error;
+      }
+      if (lastSectionId) {
+        completedSectionIds.add(lastSectionId);
+      }
+      // Cue ids use a strictly running ordinal so they remain unique even if a
+      // malformed source were to repeat a section; the source-section order is
+      // preserved one cue per contiguous group.
+      cueOrdinal += 1;
+      steps.push({
+        id: `tp-section-${cueOrdinal}`,
+        role: "narrator_en",
+        text: `Section ${cueOrdinal}.`,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 0.96,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null,
+        ...provenance
+      });
+      lastSectionId = sectionId;
+    }
     const role = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
     const meaning = normalizeSentence(item.englishMeaning);
-    const sourcePrompt = normalizeSentence(item.sourcePromptJa);
-    const answer = normalizeSentence(item.answerJa);
-    const thinkPauseMs = calculatePauseMs(sourcePrompt, "think");
-    const repeatPauseMs = calculatePauseMs(answer, "repeat");
-    const shadowPauseMs = calculatePauseMs(answer, "shadow");
+    const sourcePromptRaw = String(item.sourcePromptJa || "");
+    const answerRaw = String(item.answerJa || "");
+    // In source-bound mode the worksheet text is authoritative: render it exactly,
+    // never trimming or collapsing whitespace. Timing still derives from the
+    // normalized text (calculatePauseMs normalizes internally) so pause behavior
+    // is unchanged.
+    const sourcePrompt = sourceBound ? sourcePromptRaw : normalizeSentence(sourcePromptRaw);
+    const answer = sourceBound ? answerRaw : normalizeSentence(answerRaw);
+    const thinkPauseMs = calculatePauseMs(sourcePromptRaw, "think");
+    const repeatPauseMs = calculatePauseMs(answerRaw, "repeat");
+    const shadowPauseMs = calculatePauseMs(answerRaw, "shadow");
     const idBase = `tp-item-${index + 1}`;
 
     steps.push({
@@ -200,7 +377,8 @@ function buildTransformationPracticeSteps(items) {
       synthesisSpeed: 0.96,
       interaction: "listen",
       expectsLearnerResponse: false,
-      pausePromptLabel: null
+      pausePromptLabel: null,
+      ...provenance
     });
 
     steps.push({
@@ -215,7 +393,8 @@ function buildTransformationPracticeSteps(items) {
       synthesisSpeed: 0.98,
       interaction: "answer",
       expectsLearnerResponse: true,
-      pausePromptLabel: "think"
+      pausePromptLabel: "think",
+      ...provenance
     });
 
     steps.push({
@@ -230,7 +409,8 @@ function buildTransformationPracticeSteps(items) {
       synthesisSpeed: 0.9,
       interaction: "repeat",
       expectsLearnerResponse: true,
-      pausePromptLabel: "repeat"
+      pausePromptLabel: "repeat",
+      ...provenance
     });
 
     steps.push({
@@ -245,7 +425,8 @@ function buildTransformationPracticeSteps(items) {
       synthesisSpeed: 1,
       interaction: "shadow",
       expectsLearnerResponse: true,
-      pausePromptLabel: "shadow"
+      pausePromptLabel: "shadow",
+      ...provenance
     });
   }
 
@@ -294,7 +475,7 @@ function buildTextbookExerciseDrillEpisode(input) {
       {
         id: "sec-2",
         type: SECTION_ORDER[1],
-        steps: buildTransformationPracticeSteps(practiceItems)
+        steps: buildTransformationPracticeSteps(practiceItems, { sourceBound: Boolean(source.sourceBound), analysis })
       },
       buildBilingualBoundarySection({
         sectionId: "sec-3",

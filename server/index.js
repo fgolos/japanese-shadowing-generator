@@ -17,6 +17,7 @@ const {
   resolveEpisodePlannerMode,
   createConfiguredPlannedEpisodeRuntime
 } = require("./generation/plannedEpisodeRuntime");
+const { sanitizePlannedFailureDiagnostics } = require("./generation/plannedFailureDiagnostics");
 
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
@@ -853,7 +854,13 @@ function mapUniversalOrchestrationFailure(orchestratorResult) {
       retryable,
       errorCodes,
       userMessage,
-      orchestrationStage: stage
+      orchestrationStage: stage,
+      // Re-sanitize at the HTTP boundary (defense in depth): only allowlisted
+      // scalar triage fields survive, never provider bodies, prompts, or raw
+      // output. Omitted entirely when nothing safe is present.
+      ...(sanitizePlannedFailureDiagnostics(result.diagnostics)
+        ? { diagnostics: sanitizePlannedFailureDiagnostics(result.diagnostics) }
+        : {})
     }
   };
 }

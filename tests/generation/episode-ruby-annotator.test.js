@@ -82,7 +82,7 @@ test("ruby annotation updates display text and sets original Japanese as synthes
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   assert.equal(result.playbackSteps[0].text, "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。");
   assert.equal(result.playbackSteps[0].speechText, "昨夜、すしをたべた。");
   assert.equal(result.playbackInstances[0].text, "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。");
@@ -103,7 +103,7 @@ test("ruby annotation sets original Japanese text as speechText, preserving を 
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   assert.equal(result.playbackSteps[0].speechText, "映画を見ます。");
   assert.equal(result.playbackInstances[0].speakableText, "映画を見ます。");
   assert.equal(result.synthesisPlan.synthesisRequests[0].text, "映画を見ます。");
@@ -120,7 +120,7 @@ test("ruby annotation sets original Japanese text as speechText, preserving は 
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   assert.equal(result.playbackSteps[0].speechText, "明日は天気がいいといいですね。");
   assert.equal(result.playbackInstances[0].speakableText, "明日は天気がいいといいですね。");
   assert.equal(result.episode.sections[0].steps[0].speechText, "明日は天気がいいといいですね。");
@@ -138,7 +138,7 @@ test("ruby annotation passes original Japanese text so Azure TTS reads 早く as
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   // speechText = original Japanese; Azure reads 早く as a word (はやく) and は as particle (ワ).
   assert.equal(result.playbackSteps[0].speechText, "明日の朝は早く起きられるといいんですが。");
   assert.equal(result.synthesisPlan.synthesisRequests[0].text, "明日の朝は早く起きられるといいんですが。");
@@ -155,7 +155,7 @@ test("ruby annotation passes original Japanese text so Azure TTS reads 早く as
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   // In kana-only context がはやく, Azure would misread は as particle ワ → わやく.
   // With original kanji text, Azure knows 早く is a word and reads correctly.
   assert.equal(result.playbackSteps[0].speechText, "お子さんが早く元気になるといいですね。");
@@ -173,8 +173,76 @@ test("ruby annotation sets original Japanese text as speechText, preserving へ 
       };
     }
   };
-  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter });
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
   // Original Japanese text passed to Azure; は、へ、を handled correctly by Azure's language model.
   assert.equal(result.playbackSteps[0].speechText, "学校へ行きます。");
   assert.equal(result.synthesisPlan.synthesisRequests[0].text, "学校へ行きます。");
 });
+
+test("ruby annotation rejects provider markup that trims source whitespace (atomic)", async () => {
+  const original = "  昨夜、すしをたべた。  ";
+  const scaffolding = buildScaffolding(original);
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          // Provider dropped the leading/trailing whitespace in the base layer.
+          items: [{ stepId: "s1", rubyText: "<ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。" }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
+  // Atomic rejection: nothing is applied; the exact original text is preserved.
+  assert.equal(result.playbackSteps[0].text, original);
+  assert.equal(result.playbackSteps[0].speechText, null);
+  assert.equal(result.playbackInstances[0].text, original);
+  assert.equal(result.playbackInstances[0].speakableText, original);
+  assert.equal(result.episode.sections[0].steps[0].text, original);
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, original);
+});
+
+test("ruby annotation accepts markup preserving leading, trailing and internal whitespace", async () => {
+  const original = "  昨夜　、 すしを たべた。 ";
+  const scaffolding = buildScaffolding(original);
+  const adapter = {
+    async generateRubyAnnotations() {
+      return {
+        rawOutput: JSON.stringify({
+          // Base layer keeps every original space exactly.
+          items: [{ stepId: "s1", rubyText: "  <ruby>昨夜<rt>ゆうべ</rt></ruby>　、 すしを たべた。 " }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
+  assert.equal(result.playbackSteps[0].text, "  <ruby>昨夜<rt>ゆうべ</rt></ruby>　、 すしを たべた。 ");
+  // Episode, steps, instances and speechText preserve the exact original base text.
+  assert.equal(result.playbackSteps[0].speechText, original);
+  assert.equal(result.playbackInstances[0].speakableText, original);
+  assert.equal(result.episode.sections[0].steps[0].speechText, original);
+  assert.equal(result.synthesisPlan.synthesisRequests[0].text, original);
+});
+
+test("ruby annotation sends the exact untrimmed source text to the provider", async () => {
+  const original = "  昨夜、すしをたべた。  ";
+  const scaffolding = buildScaffolding(original);
+  let receivedPrompt = null;
+  const adapter = {
+    async generateRubyAnnotations(request) {
+      receivedPrompt = request && request.prompt;
+      return {
+        rawOutput: JSON.stringify({
+          items: [{ stepId: "s1", rubyText: "  <ruby>昨夜<rt>ゆうべ</rt></ruby>、すしをたべた。  " }]
+        })
+      };
+    }
+  };
+  const result = await annotateEpisodeTextWithRuby(scaffolding, { adapter, mode: "mock" });
+  // The prompt embeds JSON of the candidates; the exact untrimmed text must be present.
+  assert.equal(typeof receivedPrompt, "string");
+  assert.ok(receivedPrompt.includes(JSON.stringify(original)));
+  // And the accepted annotation round-trips to the exact original base text.
+  assert.equal(result.playbackSteps[0].speechText, original);
+});
+

@@ -46,7 +46,7 @@ test("podcast-drill real transcript-only generation works when no audio generato
   assert(!res.script, "Script should not be present when no generator provided");
 });
 
-test("service progressive real flow enforces exact duration-bucket pair count from adapter output", async () => {
+test("service progressive real flow accepts the stable core pair count and budgets playback", async () => {
   const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
     defaults: {
       locale: "ja-JP",
@@ -87,9 +87,10 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
     "連絡が早く来る"
   ];
 
-  const sentencePairs = wishPredicates.map((predicate, index) => ({
+  const sentencePairs = wishPredicates.slice(0, 8).map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
 
@@ -101,6 +102,21 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
         diagnostics: ["provider_ok"],
         warnings: []
       })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 
@@ -131,7 +147,14 @@ test("service progressive real flow enforces exact duration-bucket pair count fr
   const jaSteps = res.generationResult.episode.sections[1].steps
     .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja");
 
-  assert.equal(jaSteps.length, 34, "Progressive section should contain two Japanese passes for each of 17 items");
+  // Stage 4: the unique core set is exactly 8 pairs regardless of duration. The
+  // deterministic budgeter scales playback by replaying the whole practice set in
+  // additional passes, so the Japanese step count is a positive multiple of the
+  // 16 base Japanese steps (8 items x 2 passes each).
+  const distinctJaSentences = new Set(jaSteps.map((step) => step.text));
+  assert.equal(distinctJaSentences.size, 8, "Exactly 8 unique Japanese sentences are practised");
+  assert.ok(jaSteps.length >= 16, "At least one full practice pass is rendered");
+  assert.equal(jaSteps.length % 16, 0, "Japanese steps are whole practice passes of the 8-item core");
 });
 
 test("service progressive real flow fails when provider returns 16 pairs for 7-minute target", async () => {
@@ -177,6 +200,7 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
   const sentencePairs = wishPredicates.map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
 
@@ -188,6 +212,21 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
         diagnostics: ["provider_ok"],
         warnings: []
       })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 

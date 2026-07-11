@@ -110,6 +110,49 @@ function validateReviewResponse(response, expectedItems, requiredChecks, options
     : [];
   const allowedTopLevelFields = new Set(["id", "valid", "checks", "reason"]);
 
+  // Optional per-item required checks. Some generators require different checks
+  // for different items (for example vocabulary exact_term vs requested_concept).
+  // The function maps each expected item to extra required check names; these are
+  // unioned with the global requiredChecks for that specific item id only.
+  const perItemRequiredChecks = typeof opts.perItemRequiredChecks === "function"
+    ? opts.perItemRequiredChecks
+    : null;
+  const extraChecksById = new Map();
+  if (perItemRequiredChecks && Array.isArray(expectedItems)) {
+    expectedItems.forEach((expectedItem, index) => {
+      const itemId = String((expectedItem && expectedItem.id) || "").trim();
+      if (!itemId) {
+        return;
+      }
+      const extra = perItemRequiredChecks(expectedItem, index);
+      extraChecksById.set(itemId, Array.isArray(extra) ? extra : []);
+    });
+  }
+
+  // Optional STRICT per-item check sets. When a reviewer opts in, it supplies the
+  // EXACT set of allowed check names for a specific item id. Strict items are
+  // validated as a closed set: every named check must exist and be boolean, and
+  // no check key outside the declared set may appear. This is stricter than the
+  // unioned perItemRequiredChecks above, which tolerates additional check keys.
+  // Reviewers that do not opt in are unaffected.
+  const perItemStrictChecks = typeof opts.perItemStrictChecks === "function"
+    ? opts.perItemStrictChecks
+    : null;
+  const strictChecksById = new Map();
+  if (perItemStrictChecks && Array.isArray(expectedItems)) {
+    expectedItems.forEach((expectedItem, index) => {
+      const itemId = String((expectedItem && expectedItem.id) || "").trim();
+      if (!itemId) {
+        return;
+      }
+      const declared = perItemStrictChecks(expectedItem, index);
+      if (declared === null || typeof declared === "undefined") {
+        return;
+      }
+      strictChecksById.set(itemId, declared);
+    });
+  }
+
   if (!Array.isArray(response)) {
     return {
       valid: false,
@@ -213,8 +256,66 @@ function validateReviewResponse(response, expectedItems, requiredChecks, options
 
     const checks = item.checks;
 
+    // Effective required checks for this item: the global set plus any per-item
+    // checks bound to this id (mode-specific checks). Using a per-item set keeps
+    // the valid/checks consistency rules correct even when a mode-specific check
+    // is the only failing check.
+    const itemRequiredChecks = extraChecksById.has(itemId)
+      ? [...requiredChecks, ...extraChecksById.get(itemId)]
+      : requiredChecks;
+
+    // Strict closed-set enforcement (opt-in per item). When a strict set is
+    // declared for this item, it is the authoritative, exact set of allowed
+    // checks: a malformed definition, a missing/non-boolean named check, or any
+    // unexpected check key all fail closed.
+    let effectiveRequiredChecks = itemRequiredChecks;
+    if (strictChecksById.has(itemId)) {
+      const declared = strictChecksById.get(itemId);
+      if (!Array.isArray(declared) || declared.length === 0) {
+        return {
+          valid: false,
+          reason: `review[${idx}] (${itemId}) strict check definition must be a non-empty array`
+        };
+      }
+      const strictSet = new Set();
+      for (const name of declared) {
+        if (typeof name !== "string" || name.trim() === "") {
+          return {
+            valid: false,
+            reason: `review[${idx}] (${itemId}) strict check definition contains a malformed check name`
+          };
+        }
+        if (strictSet.has(name)) {
+          return {
+            valid: false,
+            reason: `review[${idx}] (${itemId}) strict check definition contains duplicate check: ${name}`
+          };
+        }
+        strictSet.add(name);
+      }
+      // Every declared check must exist and be boolean.
+      for (const checkName of strictSet) {
+        if (typeof checks[checkName] !== "boolean") {
+          return {
+            valid: false,
+            reason: `review[${idx}] (${itemId}) checks.${checkName} must be boolean`
+          };
+        }
+      }
+      // No check key outside the declared set may appear.
+      for (const presentKey of Object.keys(checks)) {
+        if (!strictSet.has(presentKey)) {
+          return {
+            valid: false,
+            reason: `review[${idx}] (${itemId}) contains unexpected check key: ${presentKey}`
+          };
+        }
+      }
+      effectiveRequiredChecks = Array.from(strictSet);
+    }
+
     // Validate all required checks are boolean
-    for (const checkName of requiredChecks) {
+    for (const checkName of effectiveRequiredChecks) {
       if (typeof checks[checkName] !== "boolean") {
         return {
           valid: false,
@@ -224,8 +325,8 @@ function validateReviewResponse(response, expectedItems, requiredChecks, options
     }
 
     // Validate consistency: if valid is true, all checks must be true
-    const allChecksTrue = requiredChecks.every((c) => checks[c] === true);
-    const anyCheckFalse = requiredChecks.some((c) => checks[c] === false);
+    const allChecksTrue = effectiveRequiredChecks.every((c) => checks[c] === true);
+    const anyCheckFalse = effectiveRequiredChecks.some((c) => checks[c] === false);
 
     if (isValid && anyCheckFalse) {
       return {
@@ -325,6 +426,8 @@ function createReviewRunner(config) {
     mockMaker,
     responseValidator,
     forbiddenReviewFields,
+    perItemRequiredChecks: configPerItemRequiredChecks,
+    perItemStrictChecks: configPerItemStrictChecks,
     checkImmutability
   } = config || {};
 
@@ -342,6 +445,17 @@ function createReviewRunner(config) {
   return async function runReview(adapter, items, context, mode) {
     const requiredChecks = resolveRequiredChecks(context);
 
+    // Bind any configured per-item required checks to this review's context so the
+    // validator can require mode-specific checks on the correct items only.
+    const perItemRequiredChecks = typeof configPerItemRequiredChecks === "function"
+      ? (item, index) => configPerItemRequiredChecks(item, index, context)
+      : undefined;
+    // Bind any configured strict closed check sets to this review's context.
+    const perItemStrictChecks = typeof configPerItemStrictChecks === "function"
+      ? (item, index) => configPerItemStrictChecks(item, index, context)
+      : undefined;
+    const reviewValidationOptions = { forbiddenReviewFields, perItemRequiredChecks, perItemStrictChecks };
+
     // Mock mode: use deterministic fixtures
     if (mode === "mock") {
       if (!mockMaker || typeof mockMaker !== "function") {
@@ -354,9 +468,7 @@ function createReviewRunner(config) {
 
       let parsed = mockMaker(items, context);
 
-      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, {
-        forbiddenReviewFields
-      });
+      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, reviewValidationOptions);
       if (!rawValidated.valid) {
         return {
           ok: false,
@@ -379,9 +491,7 @@ function createReviewRunner(config) {
         parsed = customValidation.parsedResponse || parsed;
       }
 
-      const validated = validateReviewResponse(parsed, items, requiredChecks, {
-        forbiddenReviewFields
-      });
+      const validated = validateReviewResponse(parsed, items, requiredChecks, reviewValidationOptions);
       if (!validated.valid) {
         return {
           ok: false,
@@ -470,9 +580,7 @@ function createReviewRunner(config) {
       }
 
       // Raw response validation must happen before normalization.
-      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, {
-        forbiddenReviewFields
-      });
+      const rawValidated = validateReviewResponse(parsed, items, requiredChecks, reviewValidationOptions);
       if (!rawValidated.valid) {
         lastReviewError = {
           step: "validate_raw",
@@ -513,9 +621,7 @@ function createReviewRunner(config) {
       }
 
       // Validate normalized output as well.
-      const validated = validateReviewResponse(parsed, items, requiredChecks, {
-        forbiddenReviewFields
-      });
+      const validated = validateReviewResponse(parsed, items, requiredChecks, reviewValidationOptions);
       if (!validated.valid) {
         lastReviewError = {
           step: "validate",

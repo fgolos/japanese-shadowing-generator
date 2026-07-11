@@ -27,7 +27,11 @@ const {
 } = require("./episodePlanContract");
 
 const DEFAULT_AUTO_FORMAT = PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL;
-const DEFAULT_GROUNDING_MODE = GROUNDING_MODES.SOURCE_PLUS_GENERATED;
+// topic_inspired is the only mode every enabled format supports (see
+// groundingPolicy). The default auto format (progressive_sentence_drill) supports
+// ONLY topic_inspired, so the mock planner's default must be topic_inspired to
+// produce a plan that passes the grounding gate.
+const DEFAULT_GROUNDING_MODE = GROUNDING_MODES.TOPIC_INSPIRED;
 const DEFAULT_CONFIDENCE = 0.5;
 
 const MOCK_PLAN_ERROR_CODES = Object.freeze({
@@ -64,7 +68,7 @@ function buildNeutralGenerationBrief(formatId) {
       return {
         kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
         vocabularySelectionObjective: "Mock vocabulary selection objective.",
-        suppliedTerms: [],
+        suppliedVocabularyItems: [],
         topicOrSourceScope: "Mock topic or source scope.",
         generationConstraints
       };

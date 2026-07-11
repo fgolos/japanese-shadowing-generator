@@ -48,6 +48,26 @@ function buildDurationReview(input) {
     ? actualAudioDurationSec - targetDurationSec
     : null;
 
+  const estimatedDeltaSec = Number.isFinite(estimatedDurationSec)
+    ? estimatedDurationSec - targetDurationSec
+    : null;
+  const estimateToActualDeltaSec = Number.isFinite(actualAudioDurationSec) && Number.isFinite(estimatedDurationSec)
+    ? actualAudioDurationSec - estimatedDurationSec
+    : null;
+  const estimateToActualRatio = Number.isFinite(actualAudioDurationSec)
+    && Number.isFinite(estimatedDurationSec)
+    && estimatedDurationSec > 0
+    ? Number((actualAudioDurationSec / estimatedDurationSec).toFixed(4))
+    : null;
+  const syncToAudioDeltaSec = Number.isFinite(syncDurationSec) && Number.isFinite(actualAudioDurationSec)
+    ? syncDurationSec - actualAudioDurationSec
+    : null;
+
+  const calibrationApplied = Boolean(input && input.calibrationApplied);
+  const calibrationStatus = input && typeof input.calibrationStatus === "string" && input.calibrationStatus
+    ? input.calibrationStatus
+    : "not_run";
+
   return {
     targetDurationSec,
     targetMinSec: targetBand.minSec,
@@ -56,7 +76,14 @@ function buildDurationReview(input) {
     actualAudioDurationSec,
     syncDurationSec,
     actualDeltaSec,
-    actualBand: classifyActualBand(actualAudioDurationSec, targetBand)
+    actualBand: classifyActualBand(actualAudioDurationSec, targetBand),
+    estimatedDeltaSec,
+    estimatedBand: classifyActualBand(estimatedDurationSec, targetBand),
+    estimateToActualDeltaSec,
+    estimateToActualRatio,
+    syncToAudioDeltaSec,
+    calibrationApplied,
+    calibrationStatus
   };
 }
 

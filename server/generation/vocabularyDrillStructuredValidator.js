@@ -81,10 +81,15 @@ function isSingleSentenceText(text) {
 }
 
 function validateVocabularyItem(item, index) {
+  // 1-based item position for diagnostics. No raw item content (id, wordJa,
+  // surfaces, readings, examples, meanings) is ever interpolated into a
+  // diagnostic; only stable codes, allowlisted field names, and numeric
+  // positions are surfaced.
+  const itemPos = index + 1;
   if (!item || typeof item !== "object") {
     return {
       valid: false,
-      reason: `items[${index}] must be an object`
+      reason: `vocabulary_item_not_object item=${itemPos}`
     };
   }
 
@@ -95,7 +100,7 @@ function validateVocabularyItem(item, index) {
     if (!value) {
       return {
         valid: false,
-        reason: `items[${index}] missing or empty required field: ${field}`
+        reason: `vocabulary_item_missing_field item=${itemPos} field=${field}`
       };
     }
   }
@@ -105,7 +110,7 @@ function validateVocabularyItem(item, index) {
   if (!isAllowedVocabularyWordJa(wordJa)) {
     return {
       valid: false,
-      reason: `items[${index}] wordJa must be Japanese text or a supported Latin-script Japanese term`
+      reason: `vocabulary_word_invalid item=${itemPos}`
     };
   }
 
@@ -113,7 +118,7 @@ function validateVocabularyItem(item, index) {
   if (!isValidReadingKana(item.readingKana)) {
     return {
       valid: false,
-      reason: `items[${index}] readingKana must contain kana only, no kanji`
+      reason: `vocabulary_reading_invalid item=${itemPos}`
     };
   }
 
@@ -124,11 +129,12 @@ function validateVocabularyItem(item, index) {
   const surfaceReadingMap = new Map();
 
   for (let pIdx = 0; pIdx < pronunciations.length; pIdx += 1) {
+    const pronPos = pIdx + 1;
     const plan = pronunciations[pIdx];
     if (!plan || typeof plan !== "object") {
       return {
         valid: false,
-        reason: `items[${index}] pronunciations[${pIdx}] must be an object`
+        reason: `vocabulary_pronunciation_not_object item=${itemPos} pronunciation=${pronPos}`
       };
     }
 
@@ -137,19 +143,19 @@ function validateVocabularyItem(item, index) {
     if (!surface || !reading) {
       return {
         valid: false,
-        reason: `items[${index}] pronunciations[${pIdx}] must include non-empty surface and readingKana`
+        reason: `vocabulary_pronunciation_missing_field item=${itemPos} pronunciation=${pronPos}`
       };
     }
     if (!containsLatinLetters(surface)) {
       return {
         valid: false,
-        reason: `items[${index}] pronunciations[${pIdx}] surface must contain Latin letters`
+        reason: `vocabulary_pronunciation_surface_not_latin item=${itemPos} pronunciation=${pronPos}`
       };
     }
     if (!isValidReadingKana(reading)) {
       return {
         valid: false,
-        reason: `items[${index}] pronunciations[${pIdx}] readingKana must contain kana only`
+        reason: `vocabulary_pronunciation_reading_invalid item=${itemPos} pronunciation=${pronPos}`
       };
     }
 
@@ -157,7 +163,7 @@ function validateVocabularyItem(item, index) {
     if (!key) {
       return {
         valid: false,
-        reason: `items[${index}] pronunciations[${pIdx}] surface normalization failed`
+        reason: `vocabulary_pronunciation_surface_unnormalizable item=${itemPos} pronunciation=${pronPos}`
       };
     }
 
@@ -167,7 +173,7 @@ function validateVocabularyItem(item, index) {
       if (existingReading !== reading) {
         return {
           valid: false,
-          reason: `items[${index}] conflicting readings for surface "${surface}": "${existingReading}" vs "${reading}"`
+          reason: `vocabulary_pronunciation_conflict item=${itemPos} pronunciation=${pronPos}`
         };
       }
     } else {
@@ -177,7 +183,7 @@ function validateVocabularyItem(item, index) {
     if (seenPronunciationSurfaces.has(key)) {
       return {
         valid: false,
-        reason: `items[${index}] duplicate pronunciation surface: ${surface}`
+        reason: `vocabulary_pronunciation_duplicate item=${itemPos} pronunciation=${pronPos}`
       };
     }
     seenPronunciationSurfaces.add(key);
@@ -185,16 +191,17 @@ function validateVocabularyItem(item, index) {
     if (!extractedMap.has(key)) {
       return {
         valid: false,
-        reason: `items[${index}] pronunciation surface absent from item text: ${surface}`
+        reason: `vocabulary_pronunciation_surface_absent item=${itemPos} pronunciation=${pronPos}`
       };
     }
   }
 
-  for (const segment of extractedSegments) {
+  for (let segIdx = 0; segIdx < extractedSegments.length; segIdx += 1) {
+    const segment = extractedSegments[segIdx];
     if (!seenPronunciationSurfaces.has(segment.key)) {
       return {
         valid: false,
-        reason: `items[${index}] missing pronunciation for Latin segment: ${segment.surface}`
+        reason: `vocabulary_pronunciation_missing item=${itemPos} segment=${segIdx + 1}`
       };
     }
   }
@@ -203,7 +210,7 @@ function validateVocabularyItem(item, index) {
   if (!isEnglishOnlyText(item.meaningEn)) {
     return {
       valid: false,
-      reason: `items[${index}] meaningEn must be English only`
+      reason: `vocabulary_meaning_not_english item=${itemPos}`
     };
   }
 
@@ -211,19 +218,19 @@ function validateVocabularyItem(item, index) {
   if (!containsJapaneseCharacters(item.collocationJa)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationJa must contain Japanese characters`
+      reason: `vocabulary_collocation_not_japanese item=${itemPos}`
     };
   }
   if (!isValidJapaneseSentence(item.collocationJa)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
+      reason: `vocabulary_collocation_not_single_sentence item=${itemPos}`
     };
   }
   if (detectJapaneseMetaLanguage(item.collocationJa)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationJa contains teaching/meta language`
+      reason: `vocabulary_collocation_meta_language item=${itemPos}`
     };
   }
 
@@ -231,7 +238,7 @@ function validateVocabularyItem(item, index) {
   if (!isEnglishOnlyText(item.collocationMeaningEn)) {
     return {
       valid: false,
-      reason: `items[${index}] collocationMeaningEn must be English only`
+      reason: `vocabulary_collocation_meaning_not_english item=${itemPos}`
     };
   }
 
@@ -239,25 +246,25 @@ function validateVocabularyItem(item, index) {
   if (!containsJapaneseCharacters(item.exampleJa)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa must contain Japanese characters`
+      reason: `vocabulary_example_not_japanese item=${itemPos}`
     };
   }
   if (!isValidJapaneseSentence(item.exampleJa)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa must be a single sentence with proper Japanese terminal punctuation (。！？)`
+      reason: `vocabulary_example_not_single_sentence item=${itemPos}`
     };
   }
   if (detectJapaneseMetaLanguage(item.exampleJa)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa contains teaching/meta language`
+      reason: `vocabulary_example_meta_language item=${itemPos}`
     };
   }
   if (String(item.exampleJa || "").length <= String(item.collocationJa || "").length) {
     return {
       valid: false,
-      reason: `items[${index}] exampleJa must be longer than collocationJa`
+      reason: `vocabulary_example_not_longer item=${itemPos}`
     };
   }
 
@@ -265,13 +272,13 @@ function validateVocabularyItem(item, index) {
   if (!isEnglishOnlyText(item.exampleEn)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleEn must be English only`
+      reason: `vocabulary_example_meaning_not_english item=${itemPos}`
     };
   }
   if (!isSingleSentenceText(item.exampleEn)) {
     return {
       valid: false,
-      reason: `items[${index}] exampleEn must be a single sentence`
+      reason: `vocabulary_example_meaning_not_single_sentence item=${itemPos}`
     };
   }
 
@@ -282,14 +289,14 @@ function validateVocabularyDrillItems(items) {
   if (!Array.isArray(items)) {
     return {
       valid: false,
-      diagnostics: ["items must be an array"]
+      diagnostics: ["vocabulary_items_not_array"]
     };
   }
 
   if (items.length === 0) {
     return {
       valid: false,
-      diagnostics: ["items must not be empty"]
+      diagnostics: ["vocabulary_items_empty"]
     };
   }
 
@@ -307,21 +314,21 @@ function validateVocabularyDrillItems(items) {
 
     const itemId = String(items[idx].id || "").trim();
     if (seenIds.has(itemId)) {
-      diagnostics.push(`duplicate item id: ${itemId}`);
+      diagnostics.push(`vocabulary_item_duplicate_id item=${idx + 1}`);
       return { valid: false, diagnostics };
     }
     seenIds.add(itemId);
 
     const normalizedWord = normalizeVocabularyTermForComparison(items[idx].wordJa);
     if (seenWords.has(normalizedWord)) {
-      diagnostics.push(`duplicate normalized wordJa: ${normalizedWord}`);
+      diagnostics.push(`vocabulary_word_duplicate item=${idx + 1}`);
       return { valid: false, diagnostics };
     }
     seenWords.add(normalizedWord);
 
     const normalizedExampleJa = String(items[idx].exampleJa || "").trim().replace(/\s+/g, "");
     if (seenExamplesJa.has(normalizedExampleJa)) {
-      diagnostics.push(`duplicate exampleJa: ${String(items[idx].exampleJa || "").trim()}`);
+      diagnostics.push(`vocabulary_example_duplicate item=${idx + 1}`);
       return { valid: false, diagnostics };
     }
     seenExamplesJa.add(normalizedExampleJa);

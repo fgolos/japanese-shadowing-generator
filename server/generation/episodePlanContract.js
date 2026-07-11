@@ -29,6 +29,33 @@ const GROUNDING_MODES = Object.freeze({
 
 const GROUNDING_MODE_SET = new Set(Object.values(GROUNDING_MODES));
 
+// Ordered per-item vocabulary request modes. The planner classifies every
+// supplied vocabulary item explicitly; the application never infers language or
+// intent. exact_term means the supplied Japanese lexical form is preserved
+// byte-identically; requested_concept means the generator produces one Japanese
+// lexical item realizing the supplied (possibly non-Japanese) concept.
+const VOCABULARY_ITEM_MODES = Object.freeze({
+  EXACT_TERM: "exact_term",
+  REQUESTED_CONCEPT: "requested_concept"
+});
+
+const VOCABULARY_ITEM_MODE_SET = new Set(Object.values(VOCABULARY_ITEM_MODES));
+
+// Explicit provenance origin for the vocabulary a drill will actually use. The
+// origin is authored deterministically by the adapter from planner-supplied
+// structure; the application NEVER infers it from item modes, from whether the
+// term list happens to be non-empty, or by inspecting item language/content.
+// - supplied_source:      planner-supplied generationBrief.suppliedVocabularyItems.
+// - generated_supporting: plan generatedSupportingMaterial.vocabulary.
+// - free_topic:           genuine free-topic generation with no seed items.
+const VOCABULARY_ITEM_ORIGINS = Object.freeze({
+  SUPPLIED_SOURCE: "supplied_source",
+  GENERATED_SUPPORTING: "generated_supporting",
+  FREE_TOPIC: "free_topic"
+});
+
+const VOCABULARY_ITEM_ORIGIN_SET = new Set(Object.values(VOCABULARY_ITEM_ORIGINS));
+
 // The complete set of allowed top-level keys in an episode_plan_v1 object. The
 // plan schema is strict: any other top-level property is rejected.
 const ALLOWED_PLAN_KEYS = new Set([
@@ -94,7 +121,21 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
       "vocabularySelectionObjective",
       "topicOrSourceScope"
     ]),
-    requiredArrayFields: Object.freeze(["suppliedTerms"])
+    requiredArrayFields: Object.freeze([]),
+    // Single ordered, per-item vocabulary request. Each entry is
+    // { value, mode } where mode is exact_term or requested_concept. Item count,
+    // item order, and the interleaving of exact terms and concepts are all
+    // authoritative — the planner must not group all terms before all concepts.
+    // An empty array means no supplied items (auto / free-topic selection).
+    itemArrayFields: Object.freeze({
+      suppliedVocabularyItems: Object.freeze({
+        itemSchemaHint: Object.freeze({
+          value: "non-empty Japanese term or non-Japanese concept",
+          mode: "exact_term | requested_concept"
+        }),
+        validateItem: validateSuppliedVocabularyItem
+      })
+    })
   })
 });
 
@@ -131,6 +172,24 @@ function isArrayOfNonEmptyStrings(value) {
   return Array.isArray(value) && value.every((item) => isNonEmptyString(item));
 }
 
+// Structurally validate a single ordered vocabulary request item. Each item must
+// be exactly { value, mode }, where value is a non-empty single-line string and
+// mode is a recognized vocabulary item mode. The single-line rule keeps the
+// downstream newline-delimited generator input aligned 1:1 with the mode list.
+function validateSuppliedVocabularyItem(item) {
+  if (!isPlainObject(item)) {
+    return false;
+  }
+  const keys = Object.keys(item);
+  if (keys.length !== 2 || !keys.includes("value") || !keys.includes("mode")) {
+    return false;
+  }
+  if (!isNonEmptyString(item.value) || /[\r\n]/.test(item.value)) {
+    return false;
+  }
+  return VOCABULARY_ITEM_MODE_SET.has(item.mode);
+}
+
 function validateMaterialContainer(container) {
   if (!isPlainObject(container)) {
     return false;
@@ -163,11 +222,18 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_INVALID };
   }
 
+  const optionalArrayFields = Array.isArray(contract.optionalArrayFields)
+    ? contract.optionalArrayFields
+    : [];
+  const itemArrayFields = isPlainObject(contract.itemArrayFields) ? contract.itemArrayFields : {};
+  const itemArrayFieldNames = Object.keys(itemArrayFields);
   const allowedKeys = new Set([
     "kind",
     "generationConstraints",
     ...contract.requiredStringFields,
-    ...contract.requiredArrayFields
+    ...contract.requiredArrayFields,
+    ...optionalArrayFields,
+    ...itemArrayFieldNames
   ]);
   for (const key of Object.keys(brief)) {
     if (!allowedKeys.has(key)) {
@@ -181,11 +247,33 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     }
   }
 
-  // Required brief arrays (for example vocabulary suppliedTerms) must contain
-  // only non-empty strings. Empty arrays remain valid. Provider output is
-  // untrusted, so malformed entries are rejected structurally.
+  // Required brief arrays must contain only non-empty strings. Empty arrays
+  // remain valid. Provider output is untrusted, so malformed entries are
+  // rejected structurally.
   for (const field of contract.requiredArrayFields) {
     if (!isArrayOfNonEmptyStrings(brief[field])) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  // Optional brief arrays remain valid when absent, but when present must contain
+  // only non-empty strings.
+  for (const field of optionalArrayFields) {
+    if (Object.prototype.hasOwnProperty.call(brief, field) && !isArrayOfNonEmptyStrings(brief[field])) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  // Ordered item-array fields (vocabulary suppliedVocabularyItems) must be present
+  // and an array; every element must satisfy the field's item validator. An empty
+  // array is valid (no supplied items). Order is preserved and never reordered.
+  for (const field of itemArrayFieldNames) {
+    const value = brief[field];
+    if (!Array.isArray(value)) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+    const validateItem = itemArrayFields[field] && itemArrayFields[field].validateItem;
+    if (typeof validateItem === "function" && !value.every((element) => validateItem(element))) {
       return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
     }
   }
@@ -370,6 +458,9 @@ function validateEpisodePlan(plan) {
 module.exports = {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
+  VOCABULARY_ITEM_MODES,
+  VOCABULARY_ITEM_ORIGINS,
+  VOCABULARY_ITEM_ORIGIN_SET,
   MATERIAL_KEYS,
   OBSERVED_MATERIAL_KEYS,
   GENERATION_BRIEF_CONTRACTS,

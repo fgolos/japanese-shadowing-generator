@@ -1,19 +1,18 @@
 "use strict";
 
+const { TRANSFORMATION_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+
 function buildTextbookExerciseDrillPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const analysis = source.analysis && typeof source.analysis === "object" ? source.analysis : {};
-  const durationSec = Number(source.targetDurationSec);
-  const duration = Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec) : 300;
   const requiredItemCount = Number.isFinite(Number(source.requiredItemCount))
     ? Math.max(1, Math.round(Number(source.requiredItemCount)))
-    : 12;
+    : TRANSFORMATION_CORE_ITEM_COUNT;
   const note = typeof source.optionalInstruction === "string" ? source.optionalInstruction.trim() : "";
 
   return [
     "Generate a structured Japanese transformation drill from analysis JSON.",
     "Return ONE strict JSON object only (no markdown, no prose).",
-    `Target duration seconds: ${duration}`,
     `Required item count: ${requiredItemCount}`,
     `Exercise objective: ${String(analysis.objective && analysis.objective.description || "")}`,
     `From form: ${String(analysis.objective && analysis.objective.fromForm || "")}`,

@@ -70,7 +70,7 @@ test("Japanese terminal punctuation validation", async (t) => {
     });
     const result = validateVocabularyDrillItems([item]);
     assert.strictEqual(result.valid, false, "Missing terminal punctuation should fail");
-    assert.match(result.diagnostics[0], /Japanese terminal punctuation/);
+    assert.match(result.diagnostics[0], /vocabulary_(collocation|example)_not_single_sentence/);
   });
 
   await t.test("collocationJa with missing terminal punctuation must fail", () => {
@@ -81,7 +81,7 @@ test("Japanese terminal punctuation validation", async (t) => {
     });
     const result = validateVocabularyDrillItems([item]);
     assert.strictEqual(result.valid, false, "collocationJa without terminal punctuation should fail");
-    assert.match(result.diagnostics[0], /Japanese terminal punctuation/);
+    assert.match(result.diagnostics[0], /vocabulary_collocation_not_single_sentence/);
   });
 
   await t.test("exampleJa with missing terminal punctuation must fail", () => {
@@ -92,7 +92,7 @@ test("Japanese terminal punctuation validation", async (t) => {
     });
     const result = validateVocabularyDrillItems([item]);
     assert.strictEqual(result.valid, false, "exampleJa without terminal punctuation should fail");
-    assert.match(result.diagnostics[0], /Japanese terminal punctuation/);
+    assert.match(result.diagnostics[0], /vocabulary_example_not_single_sentence/);
   });
 
   await t.test("Alternative Japanese terminal punctuation ！ must pass", () => {
@@ -227,7 +227,7 @@ test("Repeated token pronunciation coverage", async (t) => {
     const result = validateVocabularyDrillItems([item0, item1]);
     // Should fail because item1 has SNS but no pronunciation for it
     assert.strictEqual(result.valid, false, "item1 with unresolved SNS should fail");
-    assert.match(result.diagnostics[0], /missing pronunciation for Latin segment.*SNS/);
+    assert.match(result.diagnostics[0], /vocabulary_pronunciation_missing/);
   });
 });
 
@@ -243,7 +243,7 @@ test("Conflicting pronunciation plans", async (t) => {
     });
     const result = validateVocabularyDrillItems([item]);
     assert.strictEqual(result.valid, false, "Conflicting readings should fail");
-    assert.match(result.diagnostics[0], /conflicting readings/i);
+    assert.match(result.diagnostics[0], /vocabulary_pronunciation_conflict/);
   });
 
   await t.test("Full-width and ASCII variants with same reading should pass", () => {

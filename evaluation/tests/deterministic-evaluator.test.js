@@ -184,6 +184,57 @@ test("a failed generation produces a deterministic fail, never missing", () => {
   // Error codes and stage are preserved in metrics for the dashboard/report.
   assert.deepEqual(result.metrics.errorCodes, ["PROVIDER_ERROR"]);
   assert.equal(result.metrics.orchestrationStage, "generation");
+  // No diagnostics supplied -> failureDiagnostics defaults to null.
+  assert.equal(result.metrics.failureDiagnostics, null);
+});
+
+test("failed generation diagnostics are sanitized into metrics", () => {
+  const result = evaluateEpisode({
+    response: {
+      status: "error",
+      errorCodes: ["PLANNED_ORCHESTRATION_EXECUTION_FAILED", "EXEC_X"],
+      orchestrationStage: "execution",
+      diagnostics: {
+        component: "generation",
+        stage: "episode_podcast_drill_real",
+        generatorId: "dialogue_practice",
+        selectedPracticeFormat: "dialogue_practice",
+        canonicalEpisodeType: "dialogue_practice",
+        attemptCount: 3,
+        errorCodes: ["EXEC_X"],
+        validationCodes: ["DURATION_BAND_LOW"],
+        validationErrors: ["Drill line 3 exceeded the maximum length."],
+        retryable: true,
+        provider: { apiSurface: "chat_completions", httpStatus: 503, finishReason: "length" },
+        // Sensitive material that must never reach the metrics.
+        systemPrompt: "you are a helpful assistant",
+        thumbnail: "data:image/png;base64,SECRET"
+      }
+    },
+    orchestrationStage: "execution",
+    scriptText: ""
+  });
+  assert.equal(result.status, STATUS.FAIL);
+  assert.deepEqual(result.metrics.failureDiagnostics, {
+    component: "generation",
+    stage: "episode_podcast_drill_real",
+    generatorId: "dialogue_practice",
+    selectedPracticeFormat: "dialogue_practice",
+    canonicalEpisodeType: "dialogue_practice",
+    attemptCount: 3,
+    errorCodes: ["EXEC_X"],
+    validationCodes: ["DURATION_BAND_LOW"],
+    validationErrors: ["Drill line 3 exceeded the maximum length."],
+    retryable: true,
+    provider: { apiSurface: "chat_completions", httpStatus: 503, finishReason: "length" }
+  });
+  assert.ok(!JSON.stringify(result.metrics).includes("SECRET"));
+  assert.ok(!JSON.stringify(result.metrics).includes("helpful assistant"));
+});
+
+test("a successful generation carries failureDiagnostics: null", () => {
+  const result = evaluateEpisode(buildPassingInput());
+  assert.equal(result.metrics.failureDiagnostics, null);
 });
 
 test("a failed generation that also leaks internals fails privacy too", () => {

@@ -19,8 +19,37 @@ test("duration review classifies valid actual duration", () => {
     actualAudioDurationSec: 305,
     syncDurationSec: 304,
     actualDeltaSec: 5,
-    actualBand: "valid"
+    actualBand: "valid",
+    estimatedDeltaSec: -8,
+    estimatedBand: "valid",
+    estimateToActualDeltaSec: 13,
+    estimateToActualRatio: 1.0445,
+    syncToAudioDeltaSec: -1,
+    calibrationApplied: false,
+    calibrationStatus: "not_run"
   });
+});
+
+test("durationReview reports estimator error and sync-to-audio delta", () => {
+  // A large positive estimate-to-actual delta signals the pre-synthesis estimator
+  // materially under-predicted the real audio duration; sync-to-audio delta shows
+  // the timing map length relative to the encoded audio. Calibration status and
+  // flag are surfaced verbatim.
+  const review = buildDurationReview({
+    settings: { targetDurationSec: 300 },
+    estimatedDurationSec: 240,
+    actualAudioDurationSec: 312,
+    syncDurationSec: 309,
+    calibrationApplied: true,
+    calibrationStatus: "applied"
+  });
+
+  assert.equal(review.estimatedDeltaSec, -60);
+  assert.equal(review.estimateToActualDeltaSec, 72);
+  assert.equal(review.estimateToActualRatio, 1.3);
+  assert.equal(review.syncToAudioDeltaSec, -3);
+  assert.equal(review.calibrationApplied, true);
+  assert.equal(review.calibrationStatus, "applied");
 });
 
 test("duration review classifies short and long actual durations", () => {

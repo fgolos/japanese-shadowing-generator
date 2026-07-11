@@ -12,25 +12,78 @@ function buildVocabularyReviewPrompt(context, items) {
   const learnerLevel = (context && context.learnerLevel) || "intermediate";
   const source = (context && context.source) || "free_topic";
   const topic = (context && context.topic) || "general";
+  const isManual = String(source).trim().toLowerCase() === "manual_vocabulary_list";
+  const requestedItems = Array.isArray(context && context.requestedItems) ? context.requestedItems : [];
 
   const itemsList = Array.isArray(items)
-    ? items.map((item, idx) =>
-      `${idx + 1}. ID: ${item.id || `item-${idx + 1}`}\n`
-      + `   Word: ${item.wordJa}\n`
-      + `   Full reading: ${item.readingKana}\n`
-      + `   Pronunciations: ${JSON.stringify(Array.isArray(item.pronunciations) ? item.pronunciations : [])}\n`
-      + `   Meaning: ${item.meaningEn}\n`
-      + `   Collocation: ${item.collocationJa} (${item.collocationMeaningEn})\n`
-      + `   Example: ${item.exampleJa} (${item.exampleEn})`
-    ).join("\n")
+    ? items.map((item, idx) => {
+      const requested = requestedItems[idx] || {};
+      const requestLine = isManual
+        ? `\n   Requested value: ${requested.requestedValue == null ? "" : requested.requestedValue}`
+          + `\n   Request mode: ${requested.mode || "exact_term"}`
+        : "";
+      return `${idx + 1}. ID: ${item.id || `item-${idx + 1}`}${requestLine}\n`
+        + `   Word: ${item.wordJa}\n`
+        + `   Full reading: ${item.readingKana}\n`
+        + `   Pronunciations: ${JSON.stringify(Array.isArray(item.pronunciations) ? item.pronunciations : [])}\n`
+        + `   Meaning: ${item.meaningEn}\n`
+        + `   Collocation: ${item.collocationJa} (${item.collocationMeaningEn})\n`
+        + `   Example: ${item.exampleJa} (${item.exampleEn})`;
+    }).join("\n")
     : "";
 
-  const sourceSpecificChecks = source === "manual_vocabulary_list"
-    ? "\n  - \"requestedTermPreserved\": true if the item preserves the requested term exactly"
+  // Manual-list items carry an explicit per-item request mode. Each item must be
+  // judged with exactly the check matching its mode — exact_term items with
+  // exactTermPreserved, requested_concept items with requestedConceptAligned. The
+  // other mode's check must NOT be emitted for that item.
+  const sourceSpecificChecks = isManual
+    ? "\n  For an item whose Request mode is \"exact_term\":"
+      + "\n  - \"exactTermPreserved\": true only if wordJa reproduces the Requested value's Japanese lexical form byte-for-byte"
+      + "\n  For an item whose Request mode is \"requested_concept\":"
+      + "\n  - \"requestedConceptAligned\": true only if wordJa is a single natural Japanese word whose meaning matches the Requested value concept"
     : "\n  - \"topicRelevant\": true only if the item is semantically related to the requested topic";
-  const sourceSpecificExampleCheck = source === "manual_vocabulary_list"
-    ? "      \"requestedTermPreserved\": true"
-    : "      \"topicRelevant\": true";
+
+  // The example response is built from real objects and serialized with
+  // JSON.stringify so it is ALWAYS strict, parseable JSON with no inline
+  // comments. For a manual list, two separate valid examples are shown: one
+  // exact_term item carrying exactTermPreserved and one requested_concept item
+  // carrying requestedConceptAligned. The other mode's check never appears on an
+  // item.
+  const commonExampleChecks = {
+    fullReadingCorrect: true,
+    latinPronunciationsCorrect: true,
+    pronunciationsConsistent: true,
+    meaningAccurate: true,
+    collocationNatural: true,
+    exampleUsesIntendedSense: true,
+    exampleMeaningAligned: true,
+    naturalJapanese: true,
+    learnerLevelAppropriate: true
+  };
+  const exampleResponse = isManual
+    ? [
+      {
+        id: "item-1",
+        valid: true,
+        checks: Object.assign({}, commonExampleChecks, { exactTermPreserved: true }),
+        reason: null
+      },
+      {
+        id: "item-2",
+        valid: true,
+        checks: Object.assign({}, commonExampleChecks, { requestedConceptAligned: true }),
+        reason: null
+      }
+    ]
+    : [
+      {
+        id: "item-1",
+        valid: true,
+        checks: Object.assign({}, commonExampleChecks, { topicRelevant: true }),
+        reason: null
+      }
+    ];
+  const exampleJson = JSON.stringify(exampleResponse, null, 2);
 
   return `Review vocabulary items for linguistic correctness.
 
@@ -57,38 +110,30 @@ For each item, respond with a JSON array with one object per item. Each must hav
 - "reason": string or null; if null, item is valid; if string, explanation of why invalid
 
 Example response format (strict JSON only, no prose):
-[
-  {
-    "id": "item-1",
-    "valid": true,
-    "checks": {
-      "fullReadingCorrect": true,
-      "latinPronunciationsCorrect": true,
-      "pronunciationsConsistent": true,
-      "meaningAccurate": true,
-      "collocationNatural": true,
-      "exampleUsesIntendedSense": true,
-      "exampleMeaningAligned": true,
-      "naturalJapanese": true,
-      "learnerLevelAppropriate": true,
-${sourceSpecificExampleCheck}
-    },
-    "reason": null
-  }
-]
+${exampleJson}
 
 Return ONLY valid JSON. Do not include markdown fences or prose.`;
 }
 
+// Build the mode-specific check object for a manual-list item, or the topical
+// check object for a free-topic item. The irrelevant mode-specific check is
+// never included.
+function buildSourceSpecificChecks(source, mode, value) {
+  if (String(source).trim().toLowerCase() !== "manual_vocabulary_list") {
+    return { topicRelevant: value };
+  }
+  return mode === "requested_concept"
+    ? { requestedConceptAligned: value }
+    : { exactTermPreserved: value };
+}
+
 function buildMockReviewAllValid(items, context) {
   const source = String((context && context.source) || "free_topic").trim().toLowerCase();
-  const sourceSpecificChecks = source === "manual_vocabulary_list"
-    ? { requestedTermPreserved: true }
-    : { topicRelevant: true };
+  const itemModes = Array.isArray(context && context.itemModes) ? context.itemModes : [];
 
   return Array.isArray(items)
-    ? items.map((item) => ({
-        id: item.id || `item-${items.indexOf(item) + 1}`,
+    ? items.map((item, idx) => ({
+        id: item.id || `item-${idx + 1}`,
         valid: true,
         checks: {
           fullReadingCorrect: true,
@@ -100,7 +145,7 @@ function buildMockReviewAllValid(items, context) {
           exampleMeaningAligned: true,
           naturalJapanese: true,
           learnerLevelAppropriate: true,
-          ...sourceSpecificChecks
+          ...buildSourceSpecificChecks(source, itemModes[idx], true)
         },
         reason: null
       }))
@@ -109,9 +154,7 @@ function buildMockReviewAllValid(items, context) {
 
 function buildMockReviewOneInvalid(items, context) {
   const source = String((context && context.source) || "free_topic").trim().toLowerCase();
-  const sourceSpecificChecks = source === "manual_vocabulary_list"
-    ? { requestedTermPreserved: true }
-    : { topicRelevant: true };
+  const itemModes = Array.isArray(context && context.itemModes) ? context.itemModes : [];
 
   if (!Array.isArray(items) || items.length === 0) {
     return [];
@@ -132,8 +175,7 @@ function buildMockReviewOneInvalid(items, context) {
         exampleMeaningAligned: !isFirstItem,
         naturalJapanese: true,
         learnerLevelAppropriate: true,
-        ...sourceSpecificChecks,
-        ...(source === "free_topic" ? { topicRelevant: !isFirstItem } : {})
+        ...buildSourceSpecificChecks(source, itemModes[idx], !isFirstItem)
       },
       reason: isFirstItem ? "meaning does not match the vocabulary item" : null
     };

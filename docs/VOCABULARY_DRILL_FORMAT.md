@@ -12,7 +12,10 @@ Vocabulary Drill generation is implemented for:
 Topic relevance is reviewer-owned.
 
 - `free_topic` requires `topicRelevant` in review checks.
-- `manual_vocabulary_list` requires `requestedTermPreserved` in review checks.
+- `manual_vocabulary_list` applies a per-item check based on the item's request
+  mode: `exact_term` items require `exactTermPreserved`, and `requested_concept`
+  items require `requestedConceptAligned`. The other mode's check is never
+  required for a given item.
 
 The generator does not fabricate missing checks.
 

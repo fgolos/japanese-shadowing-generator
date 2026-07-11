@@ -58,15 +58,31 @@ const PROGRESSIVE_WISH_PREDICATES = [
 ];
 
 function buildProgressivePass1Adapter() {
-  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
+  const sentencePairs = PROGRESSIVE_WISH_PREDICATES.slice(0, 8).map((predicate, index) => ({
     englishMeaning: `I hope item ${index + 1} goes well.`,
     japaneseSentence: `${predicate}といいですね。`,
+    targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
   }));
   return {
     mode: "real",
     generatePass1: async () => ({
       rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
     })
   };
 }
@@ -103,7 +119,7 @@ function buildBrief(format) {
       return {
         kind: format,
         vocabularySelectionObjective: "review supplied terms",
-        suppliedTerms: ["term-a"],
+        suppliedVocabularyItems: [{ value: "term-a", mode: "exact_term" }],
         topicOrSourceScope: "fruit",
         generationConstraints: ["use each term"]
       };
@@ -120,6 +136,13 @@ function buildBrief(format) {
 }
 
 function buildPlan(requestedPracticeFormat, selectedPracticeFormat) {
+  // A vocabulary drill that supplies authoritative terms is source_bound; every
+  // other fixture format is topic_inspired. The origin/mode grounding matrix now
+  // rejects supplied_source vocabulary under topic_inspired, so the plan's
+  // grounding mode must agree with the brief it carries.
+  const groundingMode = selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
+    ? GROUNDING_MODES.SOURCE_BOUND
+    : GROUNDING_MODES.TOPIC_INSPIRED;
   return {
     schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
     requestedPracticeFormat,
@@ -127,7 +150,7 @@ function buildPlan(requestedPracticeFormat, selectedPracticeFormat) {
     selectionReason: "Selected because it fits the interpreted goal.",
     confidence: 0.8,
     interpretedGoal: "Practise the interpreted goal.",
-    groundingMode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,
+    groundingMode,
     observedMaterial: emptyMaterial(),
     generatedSupportingMaterial: emptyMaterial(),
     generationBrief: buildBrief(selectedPracticeFormat)

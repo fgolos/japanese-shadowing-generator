@@ -21,7 +21,11 @@ const {
   PRACTICE_FORMAT_IDS
 } = require("./episodePracticeFormatRegistry");
 const { normalizeEpisodeInputRequest } = require("./episodeInputContract");
-const { validateEpisodePlan } = require("./episodePlanContract");
+const {
+  validateEpisodePlan,
+  VOCABULARY_ITEM_MODES,
+  VOCABULARY_ITEM_ORIGINS
+} = require("./episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 const {
   PLANNED_GENERATION_INPUT_SCHEMA_VERSION,
@@ -29,7 +33,8 @@ const {
   VOCABULARY_CONTENT_SOURCES,
   validatePlannedGenerationInput
 } = require("./plannedGenerationInputContract");
-const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
+const { getVocabularyTermCapacity, MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
+const { normalizeVocabularyTermForComparison } = require("./japaneseTextPolicy");
 
 const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_REQUEST_INVALID: "ADAPTER_REQUEST_INVALID",
@@ -37,6 +42,8 @@ const ADAPTER_ERROR_CODES = Object.freeze({
   ADAPTER_PLAN_REQUEST_MISMATCH: "ADAPTER_PLAN_REQUEST_MISMATCH",
   ADAPTER_UNSUPPORTED_MAPPING: "ADAPTER_UNSUPPORTED_MAPPING",
   ADAPTER_VOCABULARY_CAPACITY_EXCEEDED: "ADAPTER_VOCABULARY_CAPACITY_EXCEEDED",
+  ADAPTER_VOCABULARY_LIST_TOO_LARGE: "ADAPTER_VOCABULARY_LIST_TOO_LARGE",
+  ADAPTER_VOCABULARY_DUPLICATE_TERMS: "ADAPTER_VOCABULARY_DUPLICATE_TERMS",
   ADAPTER_UNADAPTABLE_FIELD: "ADAPTER_UNADAPTABLE_FIELD"
 });
 
@@ -52,17 +59,12 @@ function fail(errorCode, userMessage, extraCodes) {
   };
 }
 
-// Collect non-empty trimmed string terms from the supplied sources, preserving
-// first-seen order and exact-deduplicating them.
-//
-// Each supplied candidate is itself split on CRLF or LF before trimming. This
-// mirrors the finalized vocabulary parser (parseManualVocabularyList), which
-// splits vocabularyTerms by newline. Without this, a single supplied string
-// holding many newline-separated terms would be counted as one term here yet be
-// expanded into many entries by the generator, bypassing the capacity check.
-function collectVocabularyTerms(sources) {
-  const seen = new Set();
-  const terms = [];
+// Split each supplied candidate string into trimmed, non-empty lines, preserving
+// order. This mirrors the finalized vocabulary parser (parseManualVocabularyList),
+// which splits vocabularyTerms by newline, so a single supplied string holding
+// many newline-separated terms is counted as many terms rather than one.
+function splitVocabularySourceLines(sources) {
+  const lines = [];
   for (const source of sources) {
     if (!Array.isArray(source)) {
       continue;
@@ -73,13 +75,30 @@ function collectVocabularyTerms(sources) {
       }
       for (const line of candidate.split(/\r\n|\r|\n/)) {
         const trimmed = line.trim();
-        if (!trimmed || seen.has(trimmed)) {
+        if (!trimmed) {
           continue;
         }
-        seen.add(trimmed);
-        terms.push(trimmed);
+        lines.push(trimmed);
       }
     }
+  }
+  return lines;
+}
+
+// MANUAL collection: the supplied list is authoritative and must NEVER be
+// silently deduplicated. Every supplied term is preserved in first-seen order.
+// AUTO collection: planner-generated supporting vocabulary may legitimately be
+// exact-deduplicated (preserving first-seen order), matching the prior intended
+// behavior for the generated pool.
+function collectAutoVocabularyTerms(sources) {
+  const seen = new Set();
+  const terms = [];
+  for (const line of splitVocabularySourceLines(sources)) {
+    if (seen.has(line)) {
+      continue;
+    }
+    seen.add(line);
+    terms.push(line);
   }
   return terms;
 }
@@ -101,6 +120,7 @@ function buildDialogueGeneratorInput(plan, diagnostics) {
     kind: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     topic: brief.scenario,
     grammarFocus: brief.targetLanguageOrMaterial,
+    communicativeObjective: brief.communicativeObjective,
     learnerBoundaryText,
     bannedConcepts: []
   };
@@ -131,20 +151,116 @@ function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
 
 function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   const brief = plan.generationBrief;
-  const terms = collectVocabularyTerms([
-    brief.suppliedTerms,
-    plan.generatedSupportingMaterial.vocabulary
-  ]);
+
+  // The episode plan carries a single ordered vocabulary request:
+  // brief.suppliedVocabularyItems = [{ value, mode }]. Item count, order, and the
+  // interleaving of exact terms and concepts are authoritative. The adapter never
+  // infers language or intent and never reorders items:
+  //
+  // - exact_term: the supplied Japanese lexical form, preserved byte-identically.
+  // - requested_concept: a concept the generator realizes as one Japanese item
+  //   (count and order preserved; wordJa need not equal the concept; the reviewer
+  //   validates meaning alignment, and provenance keeps the concept).
+  //
+  // An empty list selects AUTO vocabulary mode, where planner-generated supporting
+  // vocabulary may be used under the duration capacity table.
+  const suppliedItems = Array.isArray(brief.suppliedVocabularyItems)
+    ? brief.suppliedVocabularyItems
+    : [];
+
+  if (suppliedItems.length > 0) {
+    // Preserve every supplied item in its original order. The contract already
+    // guarantees each entry is { value, mode }; the adapter normalizes mode
+    // defensively without ever reordering or dropping items.
+    const items = suppliedItems.map((item) => ({
+      value: String(item.value),
+      mode: item.mode === VOCABULARY_ITEM_MODES.REQUESTED_CONCEPT
+        ? VOCABULARY_ITEM_MODES.REQUESTED_CONCEPT
+        : VOCABULARY_ITEM_MODES.EXACT_TERM
+    }));
+
+    // Duplicate detection is deterministic (same normalization the finalized
+    // generator applies) and never silently discards an item — a duplicate fails
+    // with a clear, stable error so no supplied input is lost. The failure object
+    // exposes only safe structural metadata (positions, modes, counts) and NEVER
+    // the raw or normalized supplied values, so exact terms / concepts cannot leak
+    // before generation begins.
+    const seenNormalized = new Set();
+    const duplicatePositions = [];
+    const duplicateModes = [];
+    items.forEach((item, index) => {
+      const normalized = normalizeVocabularyTermForComparison(item.value);
+      if (seenNormalized.has(normalized)) {
+        duplicatePositions.push(index + 1);
+        duplicateModes.push(item.mode);
+        return;
+      }
+      seenNormalized.add(normalized);
+    });
+    if (duplicatePositions.length > 0) {
+      return {
+        ok: false,
+        errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_DUPLICATE_TERMS,
+        userMessage: "Supplied vocabulary list contains duplicate items. Remove the "
+          + "duplicates so every supplied term or concept is unique.",
+        diagnostics: {
+          suppliedCount: items.length,
+          duplicateCount: duplicatePositions.length,
+          duplicatePositions,
+          duplicateModes
+        }
+      };
+    }
+
+    if (items.length > MANUAL_VOCABULARY_MAX_TERMS) {
+      return {
+        ok: false,
+        errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_LIST_TOO_LARGE,
+        userMessage: `Supplied vocabulary item count (${items.length}) exceeds the `
+          + `maximum supported list size (${MANUAL_VOCABULARY_MAX_TERMS}).`,
+        diagnostics: {
+          suppliedCount: items.length,
+          maxTerms: MANUAL_VOCABULARY_MAX_TERMS
+        }
+      };
+    }
+
+    diagnostics.appliedPlanFields.push(
+      "generationBrief.topicOrSourceScope",
+      "generationBrief.suppliedVocabularyItems"
+    );
+    diagnostics.unappliedPlanFields.push(
+      "generationBrief.vocabularySelectionObjective",
+      "generationBrief.generationConstraints"
+    );
+
+    return {
+      ok: true,
+      generatorInput: {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+        topic: brief.topicOrSourceScope,
+        learnerLevel: settings.learnerLevel,
+        contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
+        vocabularyTerms: items.map((item) => item.value).join("\n"),
+        vocabularyItemModes: items.map((item) => item.mode),
+        // Provenance is authored explicitly from plan structure: these items came
+        // from planner-supplied generationBrief.suppliedVocabularyItems.
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+      }
+    };
+  }
+
+  const terms = collectAutoVocabularyTerms([plan.generatedSupportingMaterial.vocabulary]);
 
   // Enforce the finalized vocabulary generator's term capacity for the chosen
-  // duration. Terms are never truncated or silently discarded; an oversupplied
-  // manual list deterministically fails adaptation.
+  // duration. Generated terms are never truncated or silently discarded; an
+  // oversupplied generated pool deterministically fails adaptation.
   const capacity = getVocabularyTermCapacity(settings.targetDurationSec);
   if (terms.length > capacity) {
     return {
       ok: false,
       errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED,
-      userMessage: `Manual vocabulary term count (${terms.length}) exceeds the `
+      userMessage: `Generated vocabulary term count (${terms.length}) exceeds the `
         + `${settings.targetDurationSec}s capacity (${capacity}).`,
       diagnostics: {
         suppliedCount: terms.length,
@@ -156,13 +272,8 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
 
   diagnostics.appliedPlanFields.push(
     "generationBrief.topicOrSourceScope",
-    "generationBrief.suppliedTerms",
     "generatedSupportingMaterial.vocabulary"
   );
-
-  // The existing vocabulary generator has no compatible free-form fields for the
-  // selection objective or generation constraints, so they are reported as
-  // unapplied rather than silently discarded.
   diagnostics.unappliedPlanFields.push(
     "generationBrief.vocabularySelectionObjective",
     "generationBrief.generationConstraints"
@@ -171,15 +282,29 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   const hasTerms = terms.length > 0;
   return {
     ok: true,
-    generatorInput: {
-      kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-      topic: brief.topicOrSourceScope,
-      learnerLevel: settings.learnerLevel,
-      contentSource: hasTerms
-        ? VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
-        : VOCABULARY_CONTENT_SOURCES.FREE_TOPIC,
-      vocabularyTerms: hasTerms ? terms.join("\n") : ""
-    }
+    generatorInput: Object.assign(
+      {
+        kind: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+        topic: brief.topicOrSourceScope,
+        learnerLevel: settings.learnerLevel,
+        contentSource: hasTerms
+          ? VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
+          : VOCABULARY_CONTENT_SOURCES.FREE_TOPIC,
+        vocabularyTerms: hasTerms ? terms.join("\n") : "",
+        // Provenance is authored explicitly from plan structure: generated
+        // supporting vocabulary maps to generated_supporting; a genuine empty
+        // pool maps to free_topic. Origin is never inferred from term presence.
+        vocabularyItemOrigin: hasTerms
+          ? VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING
+          : VOCABULARY_ITEM_ORIGINS.FREE_TOPIC
+      },
+      // Planner-generated supporting vocabulary is a list of concrete Japanese
+      // forms, so each term is an exact_term. The manual-list shape requires a
+      // modes array aligned 1:1 with the terms; free_topic carries none.
+      hasTerms
+        ? { vocabularyItemModes: terms.map(() => VOCABULARY_ITEM_MODES.EXACT_TERM) }
+        : {}
+    )
   };
 }
 

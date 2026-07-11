@@ -138,7 +138,7 @@ enabled-state mechanism observable and testable.
   "selectionReason": "Brief user-facing explanation.",
   "confidence": 0.91,
   "interpretedGoal": "What the user appears to want to learn or practise.",
-  "groundingMode": "source_plus_generated",
+  "groundingMode": "topic_inspired",
   "observedMaterial": {
     "grammarPoints": [],
     "vocabulary": [],
@@ -190,6 +190,16 @@ Structural validation (`server/generation/episodePlanContract.js`):
 - `topic_inspired` — supplied material is used as inspiration for a broader
   episode. Structurally permissive.
 
+These modes are validated **structurally** at the plan/contract layer. Whether a
+given format actually supports a given mode is a separate, stricter check enforced
+at **execution** by `groundingPolicy.js`. The truthful per-format matrix is:
+`transformation_drill` / `textbook_exercise_drill` → `source_bound` (image only) +
+`topic_inspired`; `vocabulary_drill` → `source_bound` (manual term list) +
+`topic_inspired`; `progressive_sentence_drill` / `dialogue_practice` →
+`topic_inspired` only. No format currently supports `source_plus_generated` at
+execution, so a plan that structurally validates with an unsupported mode is still
+rejected before generation runs.
+
 ### Material provenance
 
 The plan separates two material containers so downstream stages know what was
@@ -232,7 +242,9 @@ not yet adapted into existing generator inputs.
 
 4. `vocabulary_drill` (`kind: "vocabulary_drill"`)
    - `vocabularySelectionObjective`
-   - `suppliedTerms`
+   - `suppliedVocabularyItems` — an ordered array of `{ value, mode }` entries
+     where `mode` is `"exact_term"` or `"requested_concept"`. The item count and
+     order are authoritative and the interleaving of the two modes is preserved.
    - `topicOrSourceScope`
    - `generationConstraints`
 

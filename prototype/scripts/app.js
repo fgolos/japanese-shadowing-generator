@@ -2937,6 +2937,9 @@
     appendReviewRow("Duration review sync", durationReview.syncDurationSec, { unit: "sec" });
     appendReviewRow("Duration review delta", durationReview.actualDeltaSec, { unit: "sec" });
     appendReviewRow("Duration review band result", durationReview.actualBand);
+    appendReviewRow("Duration calibration ran", durationReview.calibrationApplied);
+    appendReviewRow("Duration calibration status", durationReview.calibrationStatus);
+    appendReviewRow("Estimate-to-actual delta", durationReview.estimateToActualDeltaSec, { unit: "sec" });
 
     appendReviewRow("Playback instance count", review.playbackInstanceCount);
     appendReviewRow("Unique synthesis request count", review.uniqueSynthesisRequestCount);

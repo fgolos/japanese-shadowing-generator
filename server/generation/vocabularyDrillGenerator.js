@@ -14,6 +14,7 @@ const {
 const { stripMarkdownFence } = require("./providerAdapter");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { ERROR_CODES } = require("./constants");
+const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const {
   isAllowedVocabularyWordJa,
   normalizeVocabularyTermForComparison,
@@ -21,6 +22,18 @@ const {
   containsLatinLetters
 } = require("./japaneseTextPolicy");
 const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
+const { VOCABULARY_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+
+// Allowlist shape for a provider-supplied error code that is safe to surface in
+// a public diagnostic: an uppercase, underscore-delimited identifier. Anything
+// else (free-form provider messages, punctuation, mixed case, oversized values)
+// is rejected so no raw provider text can leak through the transport path.
+const SAFE_PROVIDER_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+function resolveSafeProviderErrorCode(error) {
+  const candidate = String((error && (error.errorCode || error.code)) || "").trim();
+  return SAFE_PROVIDER_ERROR_CODE.test(candidate) ? candidate : null;
+}
 
 function extractFirstJsonObject(text) {
   const source = String(text || "");
@@ -90,14 +103,15 @@ function parseVocabularyGenerationJson(rawOutput) {
 }
 
 function resolveItemProfile(targetDurationSec) {
+  // Stage 4: the unique core set is stable and independent of targetDurationSec.
+  // Manual vocabulary lists always preserve every supplied term; for free-topic
+  // generation the core item count is fixed. Playback duration is scaled
+  // downstream by the deterministic budgeter, never by inventing more terms.
   const sec = Number(targetDurationSec);
-  if (Number.isFinite(sec) && sec <= 180) {
-    return { durationLabel: "3m", practice: 4 };
-  }
-  if (Number.isFinite(sec) && sec <= 300) {
-    return { durationLabel: "5m", practice: 7 };
-  }
-  return { durationLabel: "7m", practice: 10 };
+  const durationLabel = Number.isFinite(sec) && sec <= 180
+    ? "3m"
+    : (Number.isFinite(sec) && sec <= 300 ? "5m" : "7m");
+  return { durationLabel, practice: VOCABULARY_CORE_ITEM_COUNT };
 }
 
 function normalizeJapaneseTerm(value) {
@@ -117,7 +131,8 @@ function dedupeManualEntries(entries) {
     unique.push({
       requestedTermJa: String(entry.requestedTermJa || "").trim(),
       providedMeaningEn: entry.providedMeaningEn == null ? null : String(entry.providedMeaningEn).trim() || null,
-      normalizedTerm: term
+      normalizedTerm: term,
+      mode: entry.mode === "requested_concept" ? "requested_concept" : "exact_term"
     });
   }
   return unique;
@@ -144,26 +159,71 @@ function validateManualRequestedTerms(entries) {
 function validateManualTermPreservation(items, requestedEntries) {
   const sourceItems = Array.isArray(items) ? items : [];
   const requested = Array.isArray(requestedEntries) ? requestedEntries : [];
-  const requestedSet = new Set(requested.map((entry) => entry.normalizedTerm));
+
+  // Manual mode is exact: the generated items must reproduce the requested terms
+  // one-for-one, in order, with no duplicates, no missing terms, and no extra
+  // terms. A Set-based comparison (the previous approach) silently accepted
+  // reordered or duplicated provider output, so we compare positionally instead.
+  if (sourceItems.length !== requested.length) {
+    return {
+      valid: false,
+      reason: `manual_item_count_mismatch expected=${requested.length} actual=${sourceItems.length}`
+    };
+  }
+
+  // Duplicate detection is a SEPARATE deterministic operation from exact-term
+  // preservation. It intentionally uses the shared comparison-normalization so
+  // two generated items that differ only by structural whitespace/case still
+  // collide. Exact-term preservation below NEVER relies on this normalization.
   const seen = new Set();
 
-  for (const item of sourceItems) {
-    const generated = normalizeJapaneseTerm(item && item.wordJa);
-    if (!generated) {
-      return { valid: false, reason: "generated item missing wordJa for requested-term preservation" };
+  for (let index = 0; index < sourceItems.length; index += 1) {
+    const rawWordJa = sourceItems[index] && sourceItems[index].wordJa;
+    // Fail closed on any non-string wordJa BEFORE normalization. A non-string
+    // value must never be coerced (e.g. through String(...)) into a lexically
+    // valid term. This guards both exact_term and requested_concept binding.
+    if (typeof rawWordJa !== "string") {
+      return {
+        valid: false,
+        reason: `manual_item_missing_word_at_position=${index + 1}`
+      };
     }
-    if (!requestedSet.has(generated)) {
-      return { valid: false, reason: `generated item term not in manual list: ${generated}` };
+    const normalizedForDuplicate = normalizeJapaneseTerm(rawWordJa);
+    if (!normalizedForDuplicate) {
+      return {
+        valid: false,
+        reason: `manual_item_missing_word_at_position=${index + 1}`
+      };
     }
-    seen.add(generated);
+    // No duplicate generated terms (deterministic, normalization-based).
+    if (seen.has(normalizedForDuplicate)) {
+      return { valid: false, reason: `manual_term_duplicate_at_position=${index + 1}` };
+    }
+    seen.add(normalizedForDuplicate);
+
+    // exact_term: the generated wordJa must equal the canonical requested value
+    // BYTE-IDENTICALLY. No case folding, no whitespace removal, no punctuation or
+    // hyphen normalization, no Unicode compatibility normalization, and no trim of
+    // the generated value. The canonical value (requestedTermJa) is the immutable
+    // value established by the ordered planner/adapter contract.
+    //
+    // requested_concept: the generator realizes the concept as a Japanese item, so
+    // the generated wordJa is NOT required to equal the (non-Japanese) concept —
+    // only count and order are bound here; meaning alignment is the reviewer's job.
+    if (requested[index].mode !== "requested_concept") {
+      const canonical = requested[index].requestedTermJa;
+      if (rawWordJa !== canonical) {
+        return {
+          valid: false,
+          reason: `manual_term_order_mismatch_at_position=${index + 1}`
+        };
+      }
+    }
   }
 
-  for (const expected of requestedSet) {
-    if (!seen.has(expected)) {
-      return { valid: false, reason: `missing requested manual term: ${expected}` };
-    }
-  }
-
+  // With an equal count, an exact byte-identical positional match for every
+  // exact_term, and no normalized duplicates, every requested exact term is
+  // preserved exactly once in order and no unexpected exact term exists.
   return { valid: true };
 }
 
@@ -210,7 +270,7 @@ function validateFreeTopicContentRelevance(items, requestedTopic) {
     ? { valid: true }
     : {
       valid: false,
-      reason: `only ${relevantItemCount}/${sourceItems.length} items contain topic tokens from "${requestedTopic}"`
+      reason: `topic_relevance_lexical relevant=${relevantItemCount} total=${sourceItems.length}`
     };
 }
 
@@ -260,17 +320,69 @@ function resolveVocabularyRequiredChecks(context) {
     "learnerLevelAppropriate"
   ];
 
+  // Manual-list items require a mode-specific check (exactTermPreserved or
+  // requestedConceptAligned) applied per item via perItemRequiredChecks, so no
+  // uniform manual-list check is added here. Free-topic items uniformly require
+  // topical relevance.
   if (source === "manual_vocabulary_list") {
-    return [...common, "requestedTermPreserved"];
+    return [...common];
   }
 
   return [...common, "topicRelevant"];
+}
+
+// Per-item required review check for manual-list items. exact_term items must be
+// judged with exactTermPreserved; requested_concept items with
+// requestedConceptAligned. The other mode's check is never required for an item.
+function resolveVocabularyPerItemChecks(item, index, context) {
+  const source = String((context && context.source) || "").trim().toLowerCase();
+  if (source !== "manual_vocabulary_list") {
+    return [];
+  }
+  const modes = Array.isArray(context && context.itemModes) ? context.itemModes : [];
+  return modes[index] === "requested_concept"
+    ? ["requestedConceptAligned"]
+    : ["exactTermPreserved"];
+}
+
+// Exact, closed set of review checks allowed for a vocabulary item. The nine
+// common checks always apply; the tenth check is mode/source specific:
+//   - free_topic        -> topicRelevant
+//   - exact_term        -> exactTermPreserved
+//   - requested_concept -> requestedConceptAligned
+// Declaring the exact set lets the review pipeline reject the wrong mode's check
+// (e.g. exactTermPreserved on a requested_concept item), reject an item carrying
+// both mode checks, and reject any unknown check key — all fail closed.
+const VOCABULARY_COMMON_CHECKS = [
+  "fullReadingCorrect",
+  "latinPronunciationsCorrect",
+  "pronunciationsConsistent",
+  "meaningAccurate",
+  "collocationNatural",
+  "exampleUsesIntendedSense",
+  "exampleMeaningAligned",
+  "naturalJapanese",
+  "learnerLevelAppropriate"
+];
+
+function resolveVocabularyStrictChecks(item, index, context) {
+  const source = String((context && context.source) || "").trim().toLowerCase();
+  if (source === "manual_vocabulary_list") {
+    const modes = Array.isArray(context && context.itemModes) ? context.itemModes : [];
+    const modeCheck = modes[index] === "requested_concept"
+      ? "requestedConceptAligned"
+      : "exactTermPreserved";
+    return [...VOCABULARY_COMMON_CHECKS, modeCheck];
+  }
+  return [...VOCABULARY_COMMON_CHECKS, "topicRelevant"];
 }
 
 const vocabularyReviewRunner = createReviewRunner({
   reviewerMethod: "reviewVocabularyDrill",
   promptBuilder: (context, items) => buildVocabularyReviewPrompt(context, items),
   requiredChecks: resolveVocabularyRequiredChecks,
+  perItemRequiredChecks: resolveVocabularyPerItemChecks,
+  perItemStrictChecks: resolveVocabularyStrictChecks,
   maxReviewAttempts: 3,
   unavailableErrorCode: ERROR_CODES.VOCABULARY_DRILL_REVIEWER_UNAVAILABLE,
   mockMaker: buildMockReviewAllValid,
@@ -302,19 +414,69 @@ function createVocabularyDrillGenerator(env, options) {
     const requiredItemCount = profile.practice;
     const effectiveTopic = requestedTopic;
 
+    const rawItemModes = source.vocabularyItemModes;
+    const hasItemModes = rawItemModes !== undefined && rawItemModes !== null;
+    const itemModes = Array.isArray(rawItemModes) ? rawItemModes : [];
+
+    // free_topic must never carry per-item mode metadata. A non-empty modes
+    // array on the free-topic path is a contract violation and fails closed
+    // rather than being silently ignored.
+    if (contentSource !== "manual_vocabulary_list" && hasItemModes) {
+      if (!Array.isArray(rawItemModes) || rawItemModes.length !== 0) {
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+          diagnostics: ["vocabulary_item_modes_unexpected_for_free_topic"]
+        };
+      }
+    }
+
     let manualEntries = [];
     if (contentSource === "manual_vocabulary_list") {
-      const parsedTerms = parseManualVocabularyList(vocabularyTermsRaw);
+      const parsedRaw = parseManualVocabularyList(vocabularyTermsRaw);
+      // vocabularyItemModes is REQUIRED for a manual list and must align 1:1 with
+      // the parsed term lines. A missing, non-array, misaligned, or
+      // unknown-valued modes array fails closed; missing entries are NEVER
+      // silently defaulted to exact_term, so requested_concept items can never be
+      // downgraded.
+      const validModeValues = new Set(["exact_term", "requested_concept"]);
+      if (
+        !hasItemModes
+        || !Array.isArray(rawItemModes)
+        || rawItemModes.length !== parsedRaw.length
+        || !rawItemModes.every((mode) => validModeValues.has(mode))
+      ) {
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+          diagnostics: [
+            "vocabulary_item_modes_invalid",
+            `expected_modes=${parsedRaw.length}`,
+            `received_modes=${Array.isArray(rawItemModes) ? rawItemModes.length : 0}`
+          ]
+        };
+      }
+      const parsedTerms = parsedRaw
+        .map((entry, index) => ({
+          ...entry,
+          mode: itemModes[index] === "requested_concept" ? "requested_concept" : "exact_term"
+        }));
+      // Only exact lexical terms are validated as Japanese forms; requested
+      // concepts are non-Japanese glosses that the generator will realize as
+      // Japanese vocabulary, so they are intentionally exempt from this check.
+      const exactTerms = parsedTerms.filter((entry) => entry.mode === "exact_term");
       const duplicateTerms = findDuplicateTerms(parsedTerms);
 
-      const manualTermValidation = validateManualRequestedTerms(parsedTerms);
+      const manualTermValidation = validateManualRequestedTerms(exactTerms);
       if (!manualTermValidation.valid) {
+        // Diagnostics never echo the raw supplied terms; only a safe count is
+        // surfaced so unsupported exact terms are not leaked into metadata.
         return {
           ok: false,
           errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
           diagnostics: [
             "manual vocabulary list contains unsupported terms",
-            ...manualTermValidation.invalidTerms.map((term) => `unsupported_term=${term}`)
+            `unsupported_term_count=${manualTermValidation.invalidTerms.length}`
           ]
         };
       }
@@ -330,22 +492,24 @@ function createVocabularyDrillGenerator(env, options) {
       }
 
       if (duplicateTerms.length > 0) {
+        // Diagnostics never echo the raw duplicate terms; only a safe count is
+        // surfaced.
         return {
           ok: false,
           errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
           diagnostics: [
             "manual list contains duplicate terms",
-            ...duplicateTerms.map((term) => `duplicate_term=${term}`)
+            `duplicate_term_count=${duplicateTerms.length}`
           ]
         };
       }
 
-      if (manualEntries.length > requiredItemCount) {
+      if (manualEntries.length > MANUAL_VOCABULARY_MAX_TERMS) {
         return {
           ok: false,
           errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
           diagnostics: [
-            `manual list exceeds ${profile.durationLabel} capacity (${requiredItemCount} items)`,
+            `manual list exceeds maximum supported size (${MANUAL_VOCABULARY_MAX_TERMS} terms)`,
             `provided_terms=${manualEntries.length}`
           ]
         };
@@ -391,7 +555,12 @@ function createVocabularyDrillGenerator(env, options) {
         ];
 
         generatedItems = seedEntries.map((entry, index) => {
-          const wordJa = String(entry.requestedTermJa || "").trim();
+          // Requested concepts are realized as Japanese vocabulary; exact terms
+          // are preserved verbatim. The mock produces deterministic Japanese for
+          // concepts so the concept gloss never leaks into wordJa.
+          const wordJa = entry.mode === "requested_concept"
+            ? `語彙${index + 1}`
+            : String(entry.requestedTermJa || "").trim();
           const meaningEnBase = String(entry.providedMeaningEn || "").trim();
           // All English-only fields must not embed Japanese text — use index-based
           // English labels instead so structural validation passes in mock mode.
@@ -423,7 +592,6 @@ function createVocabularyDrillGenerator(env, options) {
         const prompt = buildVocabularyGenerationPrompt({
           source: contentSource,
           learnerLevel,
-          targetDurationSec,
           topic: effectiveTopic,
           requiredItemCount: contentSource === "manual_vocabulary_list" ? manualEntries.length : requiredItemCount,
           manualTerms: manualEntries
@@ -441,12 +609,18 @@ function createVocabularyDrillGenerator(env, options) {
             }
           });
         } catch (error) {
+          // Sanitize provider transport failures. The exception object is used
+          // only to derive an allowlisted, structurally-safe provider code (if
+          // present); its message/stack/body are never serialized, returned, or
+          // logged from this path.
+          const safeProviderCode = resolveSafeProviderErrorCode(error);
           return {
             ok: false,
-            errorCode: ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
+            errorCode: safeProviderCode || ERROR_CODES.VOCABULARY_DRILL_GENERATION_INVALID,
             diagnostics: [
-              "provider_error",
-              String((error && error.message) || "unknown provider error")
+              "vocabulary_provider_transport_error",
+              `attempt=${attempt}`,
+              ...(safeProviderCode ? [`provider_code=${safeProviderCode}`] : [])
             ]
           };
         }
@@ -455,10 +629,11 @@ function createVocabularyDrillGenerator(env, options) {
         try {
           parsed = parseVocabularyGenerationJson(providerResult && providerResult.rawOutput);
         } catch (parseError) {
-          const raw = String(providerResult && providerResult.rawOutput || "").trim();
+          const raw = String(providerResult && providerResult.rawOutput || "");
           lastFailureDiagnostics = [
-            `attempt ${attempt}: ${String((parseError && parseError.message) || "provider output parse invalid")}`,
-            raw ? `raw_sample=${raw.slice(0, 220)}` : "raw_sample=<empty>"
+            "vocabulary_provider_parse_error",
+            `attempt=${attempt}`,
+            `output_length=${raw.length}`
           ];
           continue;
         }
@@ -466,27 +641,39 @@ function createVocabularyDrillGenerator(env, options) {
         generatedItems = Array.isArray(parsed && parsed.items) ? parsed.items : [];
       }
 
+      // Manual mode: bind requested terms against the ORIGINAL provider items
+      // BEFORE any structural validator trims/normalizes/reconstructs wordJa.
+      // Exact-term identity is compared byte-for-byte on raw provider values, so
+      // structural trimming can never mask a mismatch. This deterministic
+      // binding fails closed before structural review and before linguistic
+      // review; the reviewer cannot override it.
+      if (contentSource === "manual_vocabulary_list") {
+        const rawBinding = validateManualTermPreservation(generatedItems, manualEntries);
+        if (!rawBinding.valid) {
+          lastFailureDiagnostics = [
+            "vocabulary_manual_binding_failed",
+            `attempt=${attempt}`,
+            rawBinding.reason
+          ];
+          continue;
+        }
+      }
+
       const shape = validateVocabularyDrillItems(generatedItems);
       if (!shape.valid) {
         lastFailureDiagnostics = [
-          `attempt ${attempt}: structural validation failed`,
+          "vocabulary_structural_validation_failed",
+          `attempt=${attempt}`,
           ...(shape.diagnostics || [])
         ];
         continue;
       }
 
-      if (contentSource === "manual_vocabulary_list") {
-        const preservationCheck = validateManualTermPreservation(shape.items, manualEntries);
-        if (!preservationCheck.valid) {
-          lastFailureDiagnostics = [
-            `attempt ${attempt}: requested terms not preserved`,
-            preservationCheck.reason
-          ];
-          continue;
-        }
-      } else if (shape.items.length !== requiredItemCount) {
+      if (contentSource !== "manual_vocabulary_list" && shape.items.length !== requiredItemCount) {
         lastFailureDiagnostics = [
-          `attempt ${attempt}: expected ${requiredItemCount} items, got ${shape.items.length}`
+          "vocabulary_item_count_mismatch",
+          `expected=${requiredItemCount}`,
+          `actual=${shape.items.length}`
         ];
         continue;
       }
@@ -495,7 +682,18 @@ function createVocabularyDrillGenerator(env, options) {
         source: contentSource,
         learnerLevel,
         topic: effectiveTopic,
-        requestedTerms: manualEntries.map((entry) => entry.requestedTermJa)
+        // Aligned 1:1 with the generated items (and with manualEntries) so the
+        // reviewer can apply a mode-specific check per item and see each item's
+        // original requested value and mode.
+        itemModes: manualEntries.map((entry) => entry.mode),
+        requestedItems: manualEntries.map((entry) => ({
+          requestedValue: entry.requestedTermJa,
+          mode: entry.mode
+        })),
+        requestedTerms: manualEntries.map((entry) => entry.requestedTermJa),
+        requestedConcepts: manualEntries
+          .filter((entry) => entry.mode === "requested_concept")
+          .map((entry) => entry.requestedTermJa)
       };
 
       const reviewResult = await vocabularyReviewRunner(adapter, shape.items, reviewContext, generationMode);
@@ -509,13 +707,24 @@ function createVocabularyDrillGenerator(env, options) {
         }
 
         // Candidate rejection or malformed review response after retries:
-        // regenerate candidates on next attempt.
-        const rejectedIds = (reviewResult.reviews || [])
+        // regenerate candidates on next attempt. Provider-controlled item IDs
+        // are used privately to bind the review responses, but are mapped to
+        // numeric generated-item positions before any public diagnostic. Raw
+        // review IDs, free-form reviewer reasons, and any source/generated
+        // content are never echoed here. Unknown/duplicate review IDs already
+        // fail closed through the review contract.
+        const idToPosition = new Map(
+          shape.items.map((item, itemIndex) => [item && item.id, itemIndex + 1])
+        );
+        const rejectedPositions = (reviewResult.reviews || [])
           .filter((r) => r && !r.valid)
-          .map((r) => `${r.id}:${r.reason || "rejected"}`);
+          .map((r) => idToPosition.get(r && r.id))
+          .filter((position) => Number.isInteger(position));
         lastFailureDiagnostics = [
-          `attempt ${attempt}: ${reviewResult.reason || "review rejected items"}`,
-          ...(rejectedIds.length > 0 ? [`rejected_items=${rejectedIds.join(",")}`] : []),
+          "vocabulary_review_rejected",
+          `attempt=${attempt}`,
+          `rejected_count=${rejectedPositions.length}`,
+          ...rejectedPositions.map((position) => `vocabulary_review_rejected_at_position=${position}`),
           ...(reviewResult.diagnostics || [])
         ];
         continue;
@@ -571,6 +780,21 @@ function createVocabularyDrillGenerator(env, options) {
       ...lastFailureDiagnostics
     ];
 
+    const conceptCount = manualEntries.filter((entry) => entry.mode === "requested_concept").length;
+    if (conceptCount > 0) {
+      diagnostics.push(`requested_concept_count=${conceptCount}`);
+      // Provenance diagnostics are numeric-position based only. Neither the raw
+      // requested value, the generated word, nor the provider-controlled item ID
+      // is ever echoed into diagnostics, logs, or user-facing metadata; the
+      // requested value stays in validated internal input and reviewer context
+      // exclusively.
+      manualEntries.forEach((entry, index) => {
+        if (entry.mode === "requested_concept" && finalItems[index]) {
+          diagnostics.push(`concept_realized_at_position=${index + 1}`);
+        }
+      });
+    }
+
     if (contentSource === "manual_vocabulary_list" && manualEntries.length < requiredItemCount) {
       diagnostics.push(
         `manual_list_short_of_profile supplied=${manualEntries.length} expected=${requiredItemCount}`
@@ -590,5 +814,6 @@ function createVocabularyDrillGenerator(env, options) {
 module.exports = {
   createVocabularyDrillGenerator,
   parseVocabularyGenerationJson,
+  validateManualTermPreservation,
   resolveItemProfile
 };

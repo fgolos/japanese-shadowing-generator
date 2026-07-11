@@ -12,7 +12,7 @@ const {
   VOCABULARY_CONTENT_SOURCES
 } = require("../../server/generation/plannedGenerationInputContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
-const { GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { GROUNDING_MODES, VOCABULARY_ITEM_ORIGINS } = require("../../server/generation/episodePlanContract");
 const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 
 const IMAGE_A = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
@@ -53,7 +53,9 @@ function buildGeneratorInput(format, overrides) {
         topic: "fruit",
         learnerLevel: DEFAULT_GENERATION_SETTINGS.learnerLevel,
         contentSource: VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST,
-        vocabularyTerms: "りんご\nバナナ"
+        vocabularyTerms: "りんご\nバナナ",
+        vocabularyItemModes: ["exact_term", "exact_term"],
+        vocabularyItemOrigin: VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
       };
       break;
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
@@ -146,6 +148,7 @@ test("buildGenerationServiceInput translates dialogue exactly", () => {
     canonicalEpisodeType: "dialogue_practice",
     targetDurationSec: 300,
     settings: planned.settings,
+    grounding: planned.grounding,
     topic: "ordering coffee",
     grammarFocus: "polite requests",
     learnerBoundaryText: "Make a polite request.",
@@ -171,6 +174,75 @@ test("buildGenerationServiceInput forwards the private vocabulary contentSource"
   assert.equal(input.vocabularyTerms, "りんご\nバナナ");
   assert.equal(input.topic, "fruit");
   assert.equal(input.learnerLevel, DEFAULT_GENERATION_SETTINGS.learnerLevel);
+});
+
+// Part 1, test 1: buildGenerationServiceInput forwards vocabularyItemModes
+// exactly (same values, same order) for a manual list.
+test("buildGenerationServiceInput forwards vocabularyItemModes in exact order", () => {
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generatorInput: {
+      vocabularyTerms: "改札\n座席\n切符",
+      vocabularyItemModes: ["exact_term", "requested_concept", "exact_term"]
+    }
+  });
+  const input = buildGenerationServiceInput(planned);
+  assert.deepEqual(input.vocabularyItemModes, ["exact_term", "requested_concept", "exact_term"]);
+  assert.equal(input.vocabularyTerms, "改札\n座席\n切符");
+});
+
+// Part 1, test 2: the planned executor passes the modes array through to the
+// injected service unchanged, in order.
+test("planned executor forwards vocabularyItemModes to the injected service unchanged", async () => {
+  const service = recordingService();
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generatorInput: {
+      vocabularyTerms: "改札\n座席\n切符",
+      vocabularyItemModes: ["exact_term", "requested_concept", "exact_term"]
+    }
+  });
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.calls.length, 1);
+  assert.deepEqual(
+    service.calls[0].input.vocabularyItemModes,
+    ["exact_term", "requested_concept", "exact_term"]
+  );
+});
+
+// Part 1, test 8: a service that mutates the modes array it receives cannot
+// alter the caller's planned input (deep-clone isolation).
+test("a mutating service cannot alter the original vocabularyItemModes array", async () => {
+  const service = {
+    calls: [],
+    generateLesson(input) {
+      this.calls.push(input);
+      if (Array.isArray(input.vocabularyItemModes)) {
+        input.vocabularyItemModes.push("requested_concept");
+        input.vocabularyItemModes[0] = "MUTATED";
+      }
+      return { status: "ok", generationResult: { kind: "episode_v1_podcast_drill_real" } };
+    }
+  };
+  const executor = createPlannedGenerationExecutor({ generationService: service });
+  const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.VOCABULARY_DRILL, {
+    generatorInput: {
+      vocabularyTerms: "改札\n座席",
+      vocabularyItemModes: ["exact_term", "requested_concept"]
+    }
+  });
+  const snapshot = JSON.parse(JSON.stringify(planned));
+  const result = await executor.execute(planned);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.calls.length, 1);
+  // The service mutated its own isolated copy.
+  assert.equal(service.calls[0].vocabularyItemModes[0], "MUTATED");
+  // The caller's planned input is byte-for-byte unchanged.
+  assert.deepEqual(planned, snapshot);
+  assert.deepEqual(
+    planned.generatorInput.vocabularyItemModes,
+    ["exact_term", "requested_concept"]
+  );
 });
 
 test("buildGenerationServiceInput maps a single transformation image", () => {

@@ -555,6 +555,22 @@
         },
         "pausePromptLabel": {
           "type": ["string", "null"]
+        },
+        "grammarEvidenceSpansJa": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "sourceSectionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceSectionObjective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIndex": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

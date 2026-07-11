@@ -23,14 +23,14 @@ const {
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
-const { GROUNDING_MODES, MATERIAL_KEYS } = require("./episodePlanContract");
+const { GROUNDING_MODES, MATERIAL_KEYS, VOCABULARY_ITEM_MODES, VOCABULARY_ITEM_ORIGINS, VOCABULARY_ITEM_ORIGIN_SET } = require("./episodePlanContract");
 const {
   TARGET_DURATION_BANDS,
   LEARNER_LEVELS,
   validateAndNormalizeGenerationSettings
 } = require("./generationSettings");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
-const { getVocabularyTermCapacity } = require("./generatorCompatibilityProfiles");
+const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const { parseManualVocabularyList } = require("./vocabularyListParser");
 
 const PLANNED_GENERATION_INPUT_SCHEMA_VERSION = "planned_generation_input_v1";
@@ -55,6 +55,10 @@ const VOCABULARY_CONTENT_SOURCES = Object.freeze({
 
 const GROUNDING_MODE_SET = new Set(Object.values(GROUNDING_MODES));
 const LEARNER_LEVEL_SET = new Set(LEARNER_LEVELS);
+// The only two accepted per-item vocabulary modes. exact_term preserves the
+// supplied Japanese lexical form; requested_concept is realized by the generator
+// as one Japanese item whose meaning the reviewer validates.
+const VOCABULARY_ITEM_MODE_SET = new Set(Object.values(VOCABULARY_ITEM_MODES));
 const ALLOWED_TARGET_DURATIONS_SEC = Object.freeze(
   Object.keys(TARGET_DURATION_BANDS).map((value) => Number(value))
 );
@@ -93,6 +97,7 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "kind",
     "topic",
     "grammarFocus",
+    "communicativeObjective",
     "learnerBoundaryText",
     "bannedConcepts"
   ]),
@@ -108,7 +113,9 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "learnerLevel",
     "contentSource",
-    "vocabularyTerms"
+    "vocabularyTerms",
+    "vocabularyItemModes",
+    "vocabularyItemOrigin"
   ]),
   [PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL]: new Set([
     "kind",
@@ -205,6 +212,13 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (!isNonEmptyString(generatorInput.grammarFocus)) {
         return fieldInvalid;
       }
+      if (
+        generatorInput.communicativeObjective !== undefined &&
+        generatorInput.communicativeObjective !== null &&
+        !isNonEmptyString(generatorInput.communicativeObjective)
+      ) {
+        return fieldInvalid;
+      }
       if (!isNonEmptyString(generatorInput.learnerBoundaryText)) {
         return fieldInvalid;
       }
@@ -242,16 +256,65 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       ) {
         return fieldInvalid;
       }
+      // vocabularyItemOrigin is REQUIRED and explicit. It records the item
+      // provenance the drill will actually use (supplied_source /
+      // generated_supporting / free_topic). A missing or unknown origin fails
+      // closed here; origin is never inferred from term presence or modes.
+      const origin = generatorInput.vocabularyItemOrigin;
+      if (!VOCABULARY_ITEM_ORIGIN_SET.has(origin)) {
+        return fieldInvalid;
+      }
+      if (contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
+        // A manual list is either planner-supplied source items or generated
+        // supporting vocabulary; free_topic origin cannot carry a manual list.
+        if (
+          origin !== VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+          && origin !== VOCABULARY_ITEM_ORIGINS.GENERATED_SUPPORTING
+        ) {
+          return fieldInvalid;
+        }
+      } else if (origin !== VOCABULARY_ITEM_ORIGINS.FREE_TOPIC) {
+        // free_topic content must declare free_topic origin.
+        return fieldInvalid;
+      }
       if (typeof generatorInput.vocabularyTerms !== "string") {
         return fieldInvalid;
       }
+      const hasModes = Object.prototype.hasOwnProperty.call(generatorInput, "vocabularyItemModes");
+      const modes = generatorInput.vocabularyItemModes;
       if (contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST) {
         if (generatorInput.vocabularyTerms.trim().length === 0) {
           return fieldInvalid;
         }
-      } else if (generatorInput.vocabularyTerms.length !== 0) {
-        // free_topic must carry an empty vocabularyTerms string.
-        return fieldInvalid;
+        // vocabularyItemModes is REQUIRED for a manual vocabulary list. It must be
+        // an array of explicit per-item modes aligned 1:1 with the non-empty
+        // supplied term lines (the same count parseManualVocabularyList yields),
+        // and every entry must be exactly "exact_term" or "requested_concept".
+        // A missing, short, long, or unknown-valued modes array fails closed so
+        // requested_concept metadata can never be lost or silently defaulted.
+        if (!hasModes || !Array.isArray(modes)) {
+          return fieldInvalid;
+        }
+        const lineCount = parseManualVocabularyList(generatorInput.vocabularyTerms).length;
+        if (modes.length !== lineCount) {
+          return fieldInvalid;
+        }
+        if (!modes.every((mode) => VOCABULARY_ITEM_MODE_SET.has(mode))) {
+          return fieldInvalid;
+        }
+      } else {
+        // free_topic must carry an empty vocabularyTerms string and must not
+        // carry any per-item mode metadata. The only accepted representation is
+        // an absent field or an explicitly empty array; any non-empty modes
+        // array is rejected.
+        if (generatorInput.vocabularyTerms.length !== 0) {
+          return fieldInvalid;
+        }
+        if (hasModes) {
+          if (!Array.isArray(modes) || modes.length !== 0) {
+            return fieldInvalid;
+          }
+        }
       }
       return { ok: true };
     }
@@ -441,12 +504,12 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
   }
 
   // Cross-field invariant: a manual vocabulary list must parse into at least one
-  // entry and must not exceed the finalized vocabulary generator's term capacity
-  // for the chosen duration. The standalone contract must never accept an input
-  // the existing generator is structurally guaranteed to reject. Parsing here
-  // mirrors the generator's parseManualVocabularyList (newline-delimited), so a
-  // single supplied string holding many newline-separated terms is counted as
-  // many entries rather than one.
+  // entry. A manual list is the user's authoritative term set, so it is NOT
+  // rejected against the per-duration capacity table (4/7/10); only an absurd /
+  // unsafe list size is rejected, matching the finalized vocabulary generator's
+  // absolute cap. Parsing here mirrors the generator's parseManualVocabularyList
+  // (newline-delimited), so a single supplied string holding many
+  // newline-separated terms is counted as many entries rather than one.
   if (
     selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
     && input.generatorInput.contentSource === VOCABULARY_CONTENT_SOURCES.MANUAL_VOCABULARY_LIST
@@ -458,11 +521,10 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
         "Planned generation input manual vocabulary list must contain at least one entry."
       );
     }
-    const capacity = getVocabularyTermCapacity(input.targetDurationSec);
-    if (typeof capacity !== "number" || parsedEntries.length > capacity) {
+    if (parsedEntries.length > MANUAL_VOCABULARY_MAX_TERMS) {
       return fail(
         PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_VOCABULARY_CAPACITY_EXCEEDED,
-        "Planned generation input manual vocabulary list exceeds the term capacity for the chosen duration."
+        "Planned generation input manual vocabulary list exceeds the maximum supported list size."
       );
     }
   }

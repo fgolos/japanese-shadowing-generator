@@ -1,28 +1,33 @@
 "use strict";
 
+const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./drillCoreProfiles");
+
 /**
  * Pass 1 prompt builder for podcast drill core dialogue/scenario generation.
  * Focuses on generating coherent Japanese dialogue material with vocabulary/grammar anchors.
  * Kept separate from episode assembly prompts.
  */
 
-function resolveContentTargets(targetDurationSec) {
-  const sec = Number.isFinite(targetDurationSec) ? targetDurationSec : 300;
-  if (sec <= 180) {
-    return { dialogueLines: "6-8" };
-  }
-  if (sec <= 300) {
-    return { dialogueLines: "8-10" };
-  }
-  return { dialogueLines: "10-12" };
+// One shared, stable dialogue line range, independent of duration. The dialogue
+// content prompt never references targetDurationSec: duration controls how the
+// dialogue is practised during playback budgeting, not how many unique lines are
+// generated.
+function resolveContentTargets() {
+  return { dialogueLines: `${DIALOGUE_PRACTICE_LINE_RANGE.min}-${DIALOGUE_PRACTICE_LINE_RANGE.max}` };
 }
 
-function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, targetDurationSec) {
-  const ct = resolveContentTargets(targetDurationSec);
+function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, rejectionFeedback) {
+  const ct = resolveContentTargets();
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;
   const boundaryLine = learnerBoundaryText ? String(learnerBoundaryText).trim() : null;
   const bannedList = Array.isArray(bannedConcepts) ? bannedConcepts.slice() : [];
+  // Reviewer rejection feedback is folded directly into the prompt so the
+  // provider sees the correction. Non-array values (e.g. a stray duration) are
+  // ignored, keeping the first-attempt prompt byte-identical.
+  const feedbackLines = Array.isArray(rejectionFeedback)
+    ? rejectionFeedback.map((f) => String(f || "").trim()).filter((f) => f)
+    : [];
 
   const prompt = [
     "You are generating Pass 1 dialogue material for a canonical Dialogue Practice lesson as STRICT JSON.",
@@ -91,7 +96,16 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
     "- Do not include estimatedDurationSec or other legacy fields."
   ].join("\n");
 
-  return prompt;
+  if (feedbackLines.length === 0) {
+    return prompt;
+  }
+
+  return [
+    prompt,
+    "",
+    "A previous attempt was rejected by linguistic review. Fix these issues:",
+    ...feedbackLines.map((line) => `- ${line}`)
+  ].join("\n");
 }
 
 module.exports = {

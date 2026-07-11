@@ -115,7 +115,7 @@ test("all four enabled brief schemas are described", () => {
     // dialogue_practice
     "scenario", "communicativeObjective", "targetLanguageOrMaterial",
     // vocabulary_drill
-    "vocabularySelectionObjective", "suppliedTerms", "topicOrSourceScope"
+    "vocabularySelectionObjective", "suppliedVocabularyItems", "topicOrSourceScope"
   ];
   for (const field of requiredBriefFields) {
     assert.ok(prompt.systemPrompt.includes(field), `brief field ${field} must be described`);
@@ -125,11 +125,21 @@ test("all four enabled brief schemas are described", () => {
   }
 });
 
+test("vocabulary brief schema renders the structured per-item shape and mode semantics", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  // The renderer must actually emit the structured item schema, not just the field name.
+  assert.ok(prompt.systemPrompt.includes('"value"'));
+  assert.ok(prompt.systemPrompt.includes('"mode"'));
+  // Both modes must be explained so the planner knows how to populate each item.
+  assert.ok(prompt.systemPrompt.includes("exact_term"));
+  assert.ok(prompt.systemPrompt.includes("requested_concept"));
+});
+
 test("descriptor brief schema is derived from the plan contract, not duplicated", () => {
   const descriptors = buildEnabledFormatPromptDescriptor();
   const vocab = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
   assert.ok(vocab.briefSchema.includes('"kind": "vocabulary_drill"'));
-  assert.ok(vocab.briefSchema.includes("suppliedTerms"));
+  assert.ok(vocab.briefSchema.includes("suppliedVocabularyItems"));
   assert.ok(vocab.briefSchema.includes("generationConstraints"));
 });
 

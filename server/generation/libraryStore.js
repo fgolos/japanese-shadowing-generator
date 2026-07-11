@@ -75,7 +75,10 @@ const ALLOWED_DIAGNOSTICS_FIELDS = new Set([
   "uniqueSynthesisRequestCount",
   "mp3DurationMs",
   "syncDurationMs",
-  "durationDeltaMs"
+  "durationDeltaMs",
+  "durationBudget",
+  "measuredDurationBudget",
+  "durationReview"
 ]);
 
 function sanitizeDiagnostics(diagnostics) {

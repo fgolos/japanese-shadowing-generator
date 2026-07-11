@@ -1,6 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
+const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
@@ -8,23 +9,10 @@ const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
 
-function resolveProgressiveDurationProfile(targetDurationSec) {
-  const sec = normalizeTargetDurationSec(targetDurationSec);
-  if (sec <= 180) {
-    return {
-      sentenceCount: 8,
-      pauseMultiplier: 1.1
-    };
-  }
-  if (sec <= 300) {
-    return {
-      sentenceCount: 12,
-      pauseMultiplier: 1.5
-    };
-  }
+function resolveProgressiveDurationProfile() {
   return {
-    sentenceCount: 17,
-    pauseMultiplier: 2.4
+    sentenceCount: PROGRESSIVE_CORE_PAIR_COUNT,
+    pauseMultiplier: 1.0
   };
 }
 
@@ -71,19 +59,18 @@ function normalizeTargetDurationSec(value) {
   return Math.round(numeric);
 }
 
-function buildJapaneseGrammarCue(grammarTarget, fallbackSentence) {
-  const source = String(grammarTarget || "").trim();
-  const normalized = (source.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF々ヶー〜～]+/g) || []).join(" ").trim();
-  if (normalized) {
-    return normalized;
-  }
-
-  const fallback = String(fallbackSentence || "").trim();
-  if (fallback) {
-    return fallback;
-  }
-
-  return "この形";
+function buildJapaneseGrammarCue(grammarTarget, fallbackSentence, sentencePairs) {
+  // The Japanese intro/outro cue is ALWAYS the deterministic neutral form
+  // "この文型". It is never derived from the reviewed evidence spans, the raw
+  // planner objective, the grammarTarget prose, or any sentence fragment.
+  //
+  // Evidence spans remain authoritative for VALIDATION and provenance only.
+  // They cannot be safely spliced into Japanese prose before "を使って": a span
+  // is frequently an inflected realization (for example "読んでしまった"), and
+  // "読んでしまったを使って" is ungrammatical. Until a future contract supplies a
+  // separately reviewed, display-safe grammar label, no span or fragment is ever
+  // placed into the spoken cue; a label is never heuristically derived here.
+  return "この文型";
 }
 
 function normalizeProgressiveGrammarDrillInput(input) {
@@ -127,29 +114,9 @@ function calculateProgressivePauseMs(japaneseSentence, estimatedSpeechDurationMs
   return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, candidate));
 }
 
-function buildSentenceSeed(normalized) {
-  const grammarTarget = String(normalized && normalized.grammarTarget || "");
-  if (grammarTarget.includes("たり")) {
-    return [
-      {
-        meaning: "On weekends, I watch movies and read books.",
-        sentence: "週末は映画を見たり、本を読んだりします。"
-      },
-      {
-        meaning: "In the morning, I walk and drink coffee before studying.",
-        sentence: "朝は散歩したり、コーヒーを飲んでから勉強したりします。"
-      },
-      {
-        meaning: "At night, I listen to music, write my diary, and review tomorrow's plan.",
-        sentence: "夜は音楽を聞いたり、日記を書いたり、明日の予定を見直したりします。"
-      },
-      {
-        meaning: "On holidays, I cook, meet friends, and prepare meals for the next week.",
-        sentence: "休みの日は料理をしたり、友だちに会ったり、来週の作り置きをしたりします。"
-      }
-    ];
-  }
-
+function buildSentenceSeed() {
+  // Grammar-agnostic fallback seed used only when no generated sentence pairs are
+  // supplied. It does not depend on any specific grammar target.
   return [
     {
       meaning: "I study in the morning and exercise in the evening.",
@@ -174,27 +141,7 @@ function selectSentenceCount(targetDurationSec) {
   return resolveProgressiveDurationProfile(targetDurationSec).sentenceCount;
 }
 
-function normalizeJapaneseSentenceText(value) {
-  return String(value || "").trim().replace(/[。！？.!?]+$/u, "").trim();
-}
-
-function extractWishPredicateSignature(sentence) {
-  const normalized = normalizeJapaneseSentenceText(sentence);
-  if (!normalized || !normalized.includes("といい")) {
-    return "";
-  }
-
-  const toIiIndex = normalized.indexOf("といい");
-  const head = toIiIndex >= 0 ? normalized.slice(0, toIiIndex) : normalized;
-  const withoutSubject = head.replace(/^[^はがをにでへも]*[はがをにでへも]/u, "").trim();
-  const collapsed = (withoutSubject || head)
-    .replace(/\s+/g, "")
-    // Normalize accidental repeated kana/kanji typing like "混んんで" -> "混んで"
-    .replace(/([ぁ-ゖァ-ヺ一-龯ー])\1+/gu, "$1");
-  return collapsed;
-}
-
-function expandSentencePairsToCount(pairs, count, normalized) {
+function expandSentencePairsToCount(pairs, count) {
   if (!Array.isArray(pairs) || pairs.length === 0) {
     return [];
   }
@@ -203,7 +150,6 @@ function expandSentencePairsToCount(pairs, count, normalized) {
   const deduped = [];
   const seenSourceSentences = new Set();
   const seenSourcePairKeys = new Set();
-  const seenSourceSignatures = new Set();
   for (const pair of pairs) {
     const meaning = String(pair && pair.meaning || "").trim();
     const sentence = String(pair && pair.sentence || "").trim();
@@ -214,15 +160,8 @@ function expandSentencePairsToCount(pairs, count, normalized) {
     if (seenSourcePairKeys.has(pairKey) || seenSourceSentences.has(sentence)) {
       continue;
     }
-    const signature = extractWishPredicateSignature(sentence);
-    if (signature && seenSourceSignatures.has(signature)) {
-      continue;
-    }
     seenSourcePairKeys.add(pairKey);
     seenSourceSentences.add(sentence);
-    if (signature) {
-      seenSourceSignatures.add(signature);
-    }
     deduped.push(pair);
   }
 
@@ -237,17 +176,8 @@ function clampPauseMs(value) {
   return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
 }
 
-function describeGrammarTargetInEnglish(grammarTarget) {
-  const target = String(grammarTarget || "");
-  if (target.includes("たり")) {
-    return "listing multiple actions naturally";
-  }
-  if (target.includes("といい")) {
-    return "expressing hopes and wishes naturally";
-  }
-  if (target.includes("たい")) {
-    return "talking about what you want to do";
-  }
+function describeGrammarTargetInEnglish() {
+  // Grammar-agnostic: the cue never names or special-cases a construction.
   return "using the target grammar naturally";
 }
 
@@ -257,7 +187,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
   const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
   const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
-  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence);
+  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence, selected);
   const grammarDescriptionEn = describeGrammarTargetInEnglish(normalized.grammarTarget);
 
   const sentenceSteps = [];
@@ -297,7 +227,8 @@ function buildProgressiveGrammarDrillEpisode(input) {
       synthesisSpeed: 0.9,
       interaction: "repeat",
       expectsLearnerResponse: true,
-      pausePromptLabel: "repeat"
+      pausePromptLabel: "repeat",
+      grammarEvidenceSpansJa: Array.isArray(entry.targetEvidenceSpansJa) ? entry.targetEvidenceSpansJa : []
     });
 
     sentenceSteps.push({
@@ -312,7 +243,8 @@ function buildProgressiveGrammarDrillEpisode(input) {
       synthesisSpeed: 1,
       interaction: "shadow",
       expectsLearnerResponse: true,
-      pausePromptLabel: "shadow"
+      pausePromptLabel: "shadow",
+      grammarEvidenceSpansJa: Array.isArray(entry.targetEvidenceSpansJa) ? entry.targetEvidenceSpansJa : []
     });
   }
 
@@ -382,9 +314,13 @@ function normalizeSentencePairs(value) {
       continue;
     }
     const estimated = Number(item.estimatedJapaneseSpeechDurationMs);
+    const spans = Array.isArray(item.targetEvidenceSpansJa)
+      ? item.targetEvidenceSpansJa.map((span) => String(span || "").trim()).filter(Boolean)
+      : [];
     pairs.push({
       meaning,
       sentence,
+      targetEvidenceSpansJa: spans,
       estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
     });
   }

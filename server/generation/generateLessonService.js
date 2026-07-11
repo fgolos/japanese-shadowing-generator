@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { createProviderAdapter, stripMarkdownFence } = require("./providerAdapter");
 const { composeEpisodeScaffolding } = require("./episodeScaffoldingComposer");
-const { annotateEpisodeTextWithRuby } = require("./episodeRubyAnnotator");
+const { annotateEpisodeTextWithRuby, attachRubyAnnotationSummary } = require("./episodeRubyAnnotator");
 const { buildPodcastDrillEpisode } = require("./podcastDrillEpisodeBuilder");
 const { buildProgressiveGrammarDrillEpisode } = require("./progressiveGrammarDrillEpisodeBuilder");
 const { createProgressiveGrammarDrillPass1Generator } = require("./progressiveGrammarDrillPass1Generator");
@@ -14,7 +14,10 @@ const { createVocabularyDrillGenerator } = require("./vocabularyDrillGenerator")
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
+const { buildDurationReview } = require("./durationReview");
 const { ERROR_CODES } = require("./constants");
+const { enforceGrounding } = require("./groundingPolicy");
+const { VOCABULARY_ITEM_ORIGINS } = require("./episodePlanContract");
 const {
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings
@@ -26,6 +29,7 @@ const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_COMPOSITION_STAGES = [
   "episode_contract",
   "playback_step_adapter",
+  "episode_duration_budget",
   "playback_instance_expander",
   "episode_synthesis_planner"
 ];
@@ -59,17 +63,42 @@ function createGenerateLessonService(env, options) {
     if (!scaffoldingResult || !rubyAnnotator || typeof rubyAnnotator !== "function") {
       return scaffoldingResult;
     }
-    if (!adapter || typeof adapter.generateRubyAnnotations !== "function" || adapter.mode === "mock") {
-      return scaffoldingResult;
+    // Mock generation never contacts a ruby provider. Record an explicit,
+    // deterministic skipped_mock status instead of silently returning so
+    // downstream diagnostics always carry a stable ruby summary.
+    const rubyMode = String((adapter && adapter.mode) || env.GENERATION_MODE || "").trim().toLowerCase();
+    if (rubyMode === "mock") {
+      return attachRubyAnnotationSummary(scaffoldingResult, {
+        candidateCount: 0,
+        structurallyValidCount: 0,
+        semanticallyApprovedCount: 0,
+        appliedCount: 0,
+        status: "skipped_mock",
+        errorCode: null
+      });
     }
 
+    // Real mode ALWAYS runs the annotator — even when the adapter has no
+    // generateRubyAnnotations method — so the annotator's provider-unavailable
+    // path is reachable and reports an accurate candidate count.
     try {
       return await rubyAnnotator(scaffoldingResult, {
         adapter,
+        mode: rubyMode,
         requestedTopic: String((generationInput && generationInput.requestedTopic) || "").trim()
       });
     } catch (_error) {
-      return scaffoldingResult;
+      // An annotator that throws must never fail the lesson or leak exception
+      // prose. Preserve the plain-text scaffolding and record a stable internal
+      // error status with zero applied ruby.
+      return attachRubyAnnotationSummary(scaffoldingResult, {
+        candidateCount: 0,
+        structurallyValidCount: 0,
+        semanticallyApprovedCount: 0,
+        appliedCount: 0,
+        status: "annotation_internal_error",
+        errorCode: ERROR_CODES.RUBY_ANNOTATION_INTERNAL_ERROR
+      });
     }
   }
 
@@ -87,7 +116,7 @@ function createGenerateLessonService(env, options) {
       ? Math.round(requestedDelayMs)
       : 0;
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const track = (stage) => {
+    const pushEntry = (stage) => {
       const entry = { stage, elapsedMs: Date.now() - startMs };
       generationLog.push(entry);
       if (onProgress) {
@@ -96,6 +125,19 @@ function createGenerateLessonService(env, options) {
         } catch (_error) {
           // Keep generation resilient even if progress consumer fails.
         }
+      }
+    };
+    const track = (stage) => {
+      pushEntry(stage);
+      // Deterministically surface the duration-budget lifecycle in the progress
+      // log. The pre-synthesis (estimated) budget is finalised as part of episode
+      // composition; the post-synthesis (measured) recalibration is finalised as
+      // part of audio generation. Transcript-only paths never emit audio_generated
+      // and therefore never emit duration_calibrated.
+      if (stage === "episode_composed") {
+        pushEntry("duration_budgeted");
+      } else if (stage === "audio_generated") {
+        pushEntry("duration_calibrated");
       }
     };
     const trackStage = async (stage) => {
@@ -154,7 +196,8 @@ function createGenerateLessonService(env, options) {
         await trackStage("composing_episode");
         const scaffoldingResultRaw = await episodeComposer(
           episodeScaffoldingInput,
-          resolveEpisodeSynthesisOptions(options)
+          resolveEpisodeSynthesisOptions(options),
+          { targetDurationSec: resolvedTargetDurationSec }
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
         await trackStage("episode_composed");
@@ -165,15 +208,38 @@ function createGenerateLessonService(env, options) {
     }
 
     if (episodeMode === "podcast_drill_real") {
+      // Grounding is an enforced execution contract. When the planner supplied a
+      // grounding block, verify the mode is compatible with the format and its
+      // supplied source items BEFORE any provider call. Fail closed on any
+      // incompatibility with a stable, content-free code.
+      const groundingGate = resolveGroundingGate(generationInput);
+      if (!groundingGate.ok) {
+        return buildEpisodePodcastDrillRealFailurePayload(
+          baseMeta,
+          groundingGate.errorCode,
+          "grounding_enforcement",
+          groundingGate.diagnostics || []
+        );
+      }
+      if (groundingGate.applied) {
+        baseMeta.grounding = {
+          mode: groundingGate.effectiveMode,
+          provenanceCounts: groundingGate.provenanceCounts,
+          diagnostics: groundingGate.diagnostics
+        };
+      }
       if (
         generationInput.canonicalEpisodeType === "transformation_drill"
         || generationInput.canonicalEpisodeType === "textbook_exercise_drill"
       ) {
         const normalizedOptionalInstruction = normalizeOptionalText(generationInput.optionalInstruction);
         const resolvedTextbookTopic = requestedTopic || normalizedOptionalInstruction;
+        const hasSourceImage = Boolean(generationInput.image)
+          || (Array.isArray(generationInput.images) && generationInput.images.length >= 1);
         await trackStage("analyzing_textbook_exercise");
         const analysisResult = await textbookExerciseAnalyzer.analyze({
           image: generationInput.image,
+          images: generationInput.images,
           optionalInstruction: normalizedOptionalInstruction,
           minimumConfidence: Number(env.TEXTBOOK_ANALYSIS_MIN_CONFIDENCE || 0.65),
           maxImageBytes: Number(env.TEXTBOOK_IMAGE_MAX_BYTES || 4 * 1024 * 1024)
@@ -196,7 +262,11 @@ function createGenerateLessonService(env, options) {
           topic: resolvedTextbookTopic,
           targetDurationSec: resolvedTargetDurationSec,
           optionalInstruction: normalizedOptionalInstruction,
-          preferUserTopic: Boolean(resolvedTextbookTopic)
+          preferUserTopic: Boolean(resolvedTextbookTopic),
+          // Image-derived worksheets are strictly source-bound: the analyzed
+          // items are used verbatim with no second creative generation call.
+          // Instruction-only requests keep the generative path.
+          sourceBound: hasSourceImage
         });
 
         if (!drillResult.ok) {
@@ -224,7 +294,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             drillResult.episode,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -318,7 +389,14 @@ function createGenerateLessonService(env, options) {
           vocabularyTerms: normalizeOptionalText(generationInput.vocabularyTerms)
             || normalizeOptionalText(generationInput.manualVocabularyList)
             || normalizeOptionalText(generationInput.content)
-            || ""
+            || "",
+          // Forward the per-item modes whenever the planned input carried them so
+          // requested_concept items keep their concept semantics through the real
+          // execution path. Order is preserved; missing entries are never silently
+          // defaulted to exact_term by this layer.
+          ...(Object.prototype.hasOwnProperty.call(generationInput, "vocabularyItemModes")
+            ? { vocabularyItemModes: generationInput.vocabularyItemModes }
+            : {})
         });
 
         if (!vocabularyResult.ok) {
@@ -346,7 +424,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             vocabularyResult.episode,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -462,7 +541,8 @@ function createGenerateLessonService(env, options) {
           await trackStage("composing_episode");
           const scaffoldingResultRaw = await episodeComposer(
             episodeInput,
-            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
           );
           const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
           await trackStage("episode_composed");
@@ -548,6 +628,7 @@ function createGenerateLessonService(env, options) {
       const pass1Result = await podcastDrillPass1Generator.generatePass1({
         topic: requestedTopic,
         grammarFocus: normalizeOptionalText(generationInput.grammarFocus),
+        communicativeObjective: normalizeOptionalText(generationInput.communicativeObjective),
         learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
         bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
         targetDurationSec: resolvedTargetDurationSec
@@ -593,7 +674,8 @@ function createGenerateLessonService(env, options) {
       try {
         const scaffoldingResultRaw = await episodeComposer(
           pass2Result.episode,
-          resolveEpisodeSynthesisOptions({ episodeSynthesisOptions })
+          resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+          { targetDurationSec: resolvedTargetDurationSec }
         );
         const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
         await trackStage("episode_composed");
@@ -721,6 +803,9 @@ function createGenerateLessonService(env, options) {
       ? scaffoldingResult.synthesisPlan.synthesisRequests
       : [];
 
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+
     return {
       status: "ok",
       requestId: baseMeta.requestId,
@@ -732,7 +817,8 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: []
+        warningCodes: [],
+        durationReview: { ...durationReview }
       },
       generationResult: {
         kind: EPISODE_SCAFFOLDING_KIND,
@@ -745,7 +831,9 @@ function createGenerateLessonService(env, options) {
           playbackStepCount: playbackSteps.length,
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
-          compositionStages: EPISODE_COMPOSITION_STAGES.slice()
+          compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
+          durationBudget,
+          durationReview: { ...durationReview }
         }
       },
       userMessage: "Episode scaffolding composed successfully."
@@ -807,6 +895,9 @@ function createGenerateLessonService(env, options) {
       ? scaffoldingResult.episode.generationWarnings
       : [];
 
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+
     return {
       status: "ok",
       requestId: baseMeta.requestId,
@@ -819,7 +910,9 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        durationReview: { ...durationReview },
+        ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
         kind: EPISODE_PODCAST_DRILL_REAL_KIND,
@@ -833,7 +926,11 @@ function createGenerateLessonService(env, options) {
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
-          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          durationBudget,
+          durationReview: { ...durationReview },
+          ...buildGroundingDiagnosticsField(baseMeta),
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
       },
       userMessage: "Podcast drill transcript generated successfully."
@@ -842,18 +939,45 @@ function createGenerateLessonService(env, options) {
 
   function buildEpisodePodcastDrillRealSuccessPayloadWithAudio(scaffoldingResult, audioPackage, artifactRecord, baseMeta, details) {
     const payloadDetails = details || {};
-    const playbackSteps = Array.isArray(scaffoldingResult.playbackSteps)
-      ? scaffoldingResult.playbackSteps
-      : [];
-    const playbackInstances = Array.isArray(scaffoldingResult.playbackInstances)
-      ? scaffoldingResult.playbackInstances
-      : [];
-    const synthesisRequests = Array.isArray(scaffoldingResult.synthesisPlan && scaffoldingResult.synthesisPlan.synthesisRequests)
-      ? scaffoldingResult.synthesisPlan.synthesisRequests
+    // Prefer the measured (post-synthesis) final plan produced by the audio
+    // package. Fall back to the estimated scaffolding plan if calibration did not
+    // run. No second synthesis call is ever made for the measured plan.
+    const playbackSteps = Array.isArray(audioPackage.finalPlaybackSteps)
+      ? audioPackage.finalPlaybackSteps
+      : (Array.isArray(scaffoldingResult.playbackSteps) ? scaffoldingResult.playbackSteps : []);
+    const playbackInstances = Array.isArray(audioPackage.playbackInstances)
+      ? audioPackage.playbackInstances
+      : (Array.isArray(scaffoldingResult.playbackInstances) ? scaffoldingResult.playbackInstances : []);
+    const finalSynthesisPlan = (audioPackage.finalSynthesisPlan && typeof audioPackage.finalSynthesisPlan === "object")
+      ? audioPackage.finalSynthesisPlan
+      : scaffoldingResult.synthesisPlan;
+    const synthesisRequests = Array.isArray(finalSynthesisPlan && finalSynthesisPlan.synthesisRequests)
+      ? finalSynthesisPlan.synthesisRequests
       : [];
     const episodeWarnings = Array.isArray(scaffoldingResult.episode && scaffoldingResult.episode.generationWarnings)
       ? scaffoldingResult.episode.generationWarnings
       : [];
+
+    const durationBudget = scaffoldingResult.durationBudget || null;
+    const measuredDurationBudget = audioPackage.measuredDurationBudget || null;
+    const calibrationApplied = Boolean(measuredDurationBudget && measuredDurationBudget.replanApplied);
+    const calibrationStatus = measuredDurationBudget && typeof measuredDurationBudget.status === "string"
+      ? measuredDurationBudget.status
+      : "unavailable";
+    const durationReview = buildDurationReview({
+      settings: baseMeta.normalizedSettings,
+      estimatedDurationSec: durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
+        ? durationBudget.estimatedAfterSec
+        : null,
+      actualAudioDurationSec: Number.isFinite(audioPackage.audio && audioPackage.audio.durationMs)
+        ? audioPackage.audio.durationMs / 1000
+        : null,
+      syncDurationSec: Number.isFinite(audioPackage.sync && audioPackage.sync.durationMs)
+        ? audioPackage.sync.durationMs / 1000
+        : null,
+      calibrationApplied,
+      calibrationStatus
+    });
 
     return {
       status: "ok",
@@ -867,7 +991,9 @@ function createGenerateLessonService(env, options) {
         repeatExpansionDeferred: Boolean(scaffoldingResult.repeatExpansionDeferred),
         repairApplied: false,
         errorCodes: [],
-        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings]))
+        warningCodes: Array.from(new Set([...(payloadDetails.pass1Warnings || []), ...episodeWarnings])),
+        durationReview: { ...durationReview },
+        ...buildGroundingDiagnosticsField(baseMeta)
       },
       generationResult: {
         kind: EPISODE_PODCAST_DRILL_REAL_KIND,
@@ -875,13 +1001,18 @@ function createGenerateLessonService(env, options) {
         episode: scaffoldingResult.episode,
         playbackSteps,
         playbackInstances,
-        synthesisPlan: scaffoldingResult.synthesisPlan,
+        synthesisPlan: finalSynthesisPlan,
         diagnostics: {
           playbackStepCount: playbackSteps.length,
           playbackInstanceCount: playbackInstances.length,
           uniqueSynthesisRequestCount: synthesisRequests.length,
           compositionStages: EPISODE_COMPOSITION_STAGES.slice(),
-          pass1Diagnostics: payloadDetails.pass1Diagnostics || []
+          pass1Diagnostics: payloadDetails.pass1Diagnostics || [],
+          durationBudget,
+          measuredDurationBudget,
+          durationReview: { ...durationReview },
+          ...buildGroundingDiagnosticsField(baseMeta),
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
         }
       },
       audio: artifactRecord ? {
@@ -906,7 +1037,10 @@ function createGenerateLessonService(env, options) {
         uniqueSynthesisRequestCount: audioPackage.diagnostics.uniqueSynthesisRequestCount,
         mp3DurationMs: audioPackage.audio.durationMs,
         syncDurationMs: audioPackage.sync.durationMs,
-        durationDeltaMs: audioPackage.diagnostics.durationDeltaMs
+        durationDeltaMs: audioPackage.diagnostics.durationDeltaMs,
+        durationBudget,
+        measuredDurationBudget,
+        durationReview: { ...durationReview }
       },
       userMessage: "Podcast drill with audio generated successfully."
     };
@@ -999,8 +1133,104 @@ function resolveTargetDurationSec(input) {
   return undefined;
 }
 
+// Build a transcript-only duration review from the pre-synthesis (estimated)
+// budget. No audio exists yet, so actual/sync are null and calibration has not run.
+function buildTranscriptDurationReview(durationBudget, baseMeta) {
+  const estimatedDurationSec = durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
+    ? durationBudget.estimatedAfterSec
+    : null;
+  return buildDurationReview({
+    settings: baseMeta && baseMeta.normalizedSettings,
+    estimatedDurationSec,
+    actualAudioDurationSec: null,
+    syncDurationSec: null,
+    calibrationApplied: false,
+    calibrationStatus: "not_run"
+  });
+}
+
+// Derive the per-format execution signals the grounding gate needs to decide
+// whether authoritative supplied source items exist. These are counts, booleans,
+// and the explicit vocabulary origin only; no supplied content is read out.
+function computeGroundingSignals(generationInput) {
+  const source = generationInput && typeof generationInput === "object" ? generationInput : {};
+  const hasSourceImage = Boolean(source.image)
+    || (Array.isArray(source.images) && source.images.length >= 1);
+  // Vocabulary provenance is authoritative and explicit. Only supplied_source
+  // items are authoritative supplied source items; generated_supporting and
+  // free_topic contribute ZERO supplied source items. The count is never taken
+  // from observedMaterial (which mirrors generated items) nor inferred from mode
+  // or term presence — it is derived solely for the supplied_source origin.
+  const vocabularyItemOrigin = typeof source.vocabularyItemOrigin === "string"
+    ? source.vocabularyItemOrigin
+    : null;
+  const vocabularyItemCount = Array.isArray(source.vocabularyItemModes)
+    ? source.vocabularyItemModes.length
+    : 0;
+  const suppliedVocabularyItemCount = vocabularyItemOrigin === VOCABULARY_ITEM_ORIGINS.SUPPLIED_SOURCE
+    ? vocabularyItemCount
+    : 0;
+  return {
+    hasSourceImage,
+    vocabularyItemOrigin,
+    // The aligned count of vocabulary items the generator actually consumes
+    // (manual-list count for supplied_source, generated-supporting vocabulary
+    // count for generated_supporting, zero for free_topic). The grounding gate
+    // derives BOTH vocabulary provenance counts from this signal and the origin,
+    // never from generic generated-material arrays.
+    vocabularyItemCount,
+    suppliedVocabularyItemCount
+  };
+}
+
+// Fail-closed grounding enforcement gate for the real generation path. Legacy
+// and explicit flows that do not carry a grounding block stay compatible: no
+// grounding constraint is enforced and { applied: false } is returned.
+function resolveGroundingGate(generationInput) {
+  const grounding = generationInput && generationInput.grounding;
+  if (!grounding
+    || typeof grounding !== "object"
+    || typeof grounding.mode !== "string"
+    || !grounding.mode.trim()) {
+    return { applied: false, ok: true };
+  }
+  const result = enforceGrounding({
+    canonicalEpisodeType: generationInput.canonicalEpisodeType,
+    grounding,
+    signals: computeGroundingSignals(generationInput)
+  });
+  return Object.assign({ applied: true }, result);
+}
+
 function isRetryableEpisodeRealError(code) {
   return code === ERROR_CODES.PROVIDER_ERROR || code === ERROR_CODES.TIMEOUT;
+}
+
+// Expose the effective grounding mode and safe provenance counts in structured
+// diagnostics. Returns {} when the request carried no grounding block so legacy
+// payloads are byte-identical. Never echoes supplied source text or image data.
+function buildGroundingDiagnosticsField(baseMeta) {
+  const grounding = baseMeta && baseMeta.grounding;
+  if (!grounding || typeof grounding !== "object") {
+    return {};
+  }
+  return {
+    grounding: {
+      mode: grounding.mode,
+      provenanceCounts: grounding.provenanceCounts || null
+    }
+  };
+}
+
+// Surface the ruby annotation status counts when the annotator ran. Returns {}
+// when no ruby annotation summary is present so payloads stay unchanged for
+// formats/modes that skip ruby. Never echoes readings or original text.
+function buildRubyAnnotationDiagnosticsField(scaffoldingResult) {
+  const summary = scaffoldingResult && scaffoldingResult.rubyAnnotation;
+  if (!summary || typeof summary !== "object") {
+    return {};
+  }
+  return { rubyAnnotation: summary };
 }
 
 function resolveEpisodeSynthesisOptions(options) {

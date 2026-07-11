@@ -64,6 +64,38 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewRubyAnnotations(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item, index) => ({
+        id: item && item.id ? item.id : `ruby-${index + 1}`,
+        valid: true,
+        checks: {
+          readingCorrectInContext: true,
+          okuriganaBoundaryCorrect: true,
+          kanjiGroupingCorrect: true,
+          coverageAppropriate: true,
+          compatibleWithPronunciationKana: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_RUBY_SEMANTIC_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["RUBY_SEMANTIC_REVIEW_REQUEST"],
+      promptKind: "ruby_semantic_review"
+    });
+  }
+
   async function reviewTransformationDrill(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
@@ -250,25 +282,35 @@ function createProviderAdapter(env) {
     const reviewSource = String(context.source || "free_topic").trim().toLowerCase();
 
     if (mode === "mock") {
-      const mockReview = items.map((item) => ({
-        id: item.id || `item-${items.indexOf(item) + 1}`,
-        valid: true,
-        checks: {
-          fullReadingCorrect: true,
-          latinPronunciationsCorrect: true,
-          pronunciationsConsistent: true,
-          meaningAccurate: true,
-          collocationNatural: true,
-          exampleUsesIntendedSense: true,
-          exampleMeaningAligned: true,
-          naturalJapanese: true,
-          learnerLevelAppropriate: true,
-          ...(reviewSource === "manual_vocabulary_list"
-            ? { requestedTermPreserved: true }
-            : { topicRelevant: true })
-        },
-        reason: null
-      }));
+      const itemModes = Array.isArray(context.itemModes) ? context.itemModes : [];
+      const mockReview = items.map((item, index) => {
+        let sourceSpecificChecks;
+        if (reviewSource === "manual_vocabulary_list") {
+          // Each manual-list item is judged with the check matching its mode.
+          sourceSpecificChecks = itemModes[index] === "requested_concept"
+            ? { requestedConceptAligned: true }
+            : { exactTermPreserved: true };
+        } else {
+          sourceSpecificChecks = { topicRelevant: true };
+        }
+        return {
+          id: item.id || `item-${index + 1}`,
+          valid: true,
+          checks: {
+            fullReadingCorrect: true,
+            latinPronunciationsCorrect: true,
+            pronunciationsConsistent: true,
+            meaningAccurate: true,
+            collocationNatural: true,
+            exampleUsesIntendedSense: true,
+            exampleMeaningAligned: true,
+            naturalJapanese: true,
+            learnerLevelAppropriate: true,
+            ...sourceSpecificChecks
+          },
+          reason: null
+        };
+      });
       return {
         rawOutput: JSON.stringify(mockReview),
         diagnostics: ["MOCK_VOCABULARY_DRILL_REVIEW"]
@@ -283,12 +325,120 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function reviewProgressiveGrammarDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item, index) => ({
+        id: item.id || `ps-pair-${index + 1}`,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_PROGRESSIVE_GRAMMAR_DRILL_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["PROGRESSIVE_GRAMMAR_DRILL_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "progressive_drill_linguistic_review"
+    });
+  }
+
+  async function reviewDialoguePractice(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      const mockReview = items.map((item, index) => ({
+        id: item.id || `dl-line-${index + 1}`,
+        valid: true,
+        checks: {
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          coherentResponseToPrevious: true,
+          registerConsistent: true,
+          speakerConsistent: true,
+          learnerBoundaryRespected: true,
+          grammarFocusUsedNaturally: true,
+          noTeachingOrMetaLanguage: true,
+          notDuplicateOrNearDuplicate: true,
+          supportsNaturalConversationArc: true,
+          doesNotLeaveConversationUnresolved: true
+        },
+        reason: null
+      }));
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_DIALOGUE_PRACTICE_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["DIALOGUE_PRACTICE_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "dialogue_practice_linguistic_review"
+    });
+  }
+
+  async function reviewDialogueConversation(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+
+    if (mode === "mock") {
+      const mockReview = {
+        valid: true,
+        checks: {
+          openingNatural: true,
+          turnSequenceCoherent: true,
+          noUnexplainedTopicJump: true,
+          speakerRolesConsistent: true,
+          registerConsistentAcrossDialogue: true,
+          communicativeObjectiveAchieved: true,
+          endingResolved: true,
+          overallNaturalConversation: true
+        },
+        reasonCode: null
+      };
+      return {
+        rawOutput: JSON.stringify(mockReview),
+        diagnostics: ["MOCK_DIALOGUE_CONVERSATION_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["DIALOGUE_CONVERSATION_REVIEW_REQUEST"],
+      promptKind: "dialogue_conversation_review"
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
+    reviewRubyAnnotations,
     generateTextbookExerciseAnalysis,
     reviewTransformationDrill,
     reviewVocabularyDrill,
+    reviewProgressiveGrammarDrill,
+    reviewDialoguePractice,
+    reviewDialogueConversation,
     stripMarkdownFence,
     mode
   };
