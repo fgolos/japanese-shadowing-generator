@@ -16,3 +16,6 @@ test_output.txt
 evaluation/runs/
 evaluation/private-assets/*
 !evaluation/private-assets/.gitkeep
+
+# Local Copilot review evidence
+copilot-review-logs/
