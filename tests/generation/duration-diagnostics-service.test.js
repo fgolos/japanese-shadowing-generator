@@ -7,6 +7,7 @@ const fsp = require("node:fs/promises");
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
+const { resolveDrillContentCount } = require("../../server/generation/drillCoreProfiles");
 
 // Stage B2 acceptance: the generation service must expose both the pre-synthesis
 // (estimated) and post-synthesis (measured) duration diagnostics, the derived
@@ -133,7 +134,8 @@ test("audio success payload exposes durationBudget, measuredDurationBudget and d
 
     // Validation meta carries the duration review used by the UI.
     assert.ok(res.validationMeta.durationReview, "validationMeta carries the duration review");
-    assert.equal(res.validationMeta.durationReview.targetDurationSec, 300);
+    assert.equal(res.validationMeta.durationReview.basis, "observational");
+    assert.equal(res.validationMeta.durationReview.practiceLength, "normal");
   });
 });
 
@@ -286,4 +288,126 @@ test("public duration diagnostics never leak raw text, synthesis keys or voices"
         "no synthesis identity or text field may appear in public duration diagnostics");
     }
   });
+});
+
+// A pool of 12 unique wish predicates so the deterministic adapter can supply the
+// exact content-volume count for every practiceLength (short 5 / normal 8 / long
+// 12) without duplicates.
+const PROGRESSIVE_LENGTH_PREDICATES = [
+  "電車が時間どおりに来る",
+  "会議が予定どおりに終わる",
+  "天気が晴れる",
+  "資料が今日中に完成する",
+  "予約が取れる",
+  "荷物が明日届く",
+  "試験の結果がいい",
+  "店がまだ開いている",
+  "友だちが元気でいる",
+  "旅行の計画がうまくいく",
+  "新しい仕事が見つかる",
+  "週末にゆっくり休める"
+];
+
+// Deterministic real-mode adapter that returns EXACTLY the shared-profile pair
+// count for the resolved practiceLength (5/8/12). It reads practiceLength from
+// the normalized generator input, never from a legacy duration target.
+function buildLengthAwareProgressiveAdapter() {
+  return {
+    mode: "real",
+    generatePass1: async ({ input }) => {
+      const count = resolveDrillContentCount("progressive", input.practiceLength);
+      const sentencePairs = PROGRESSIVE_LENGTH_PREDICATES.slice(0, count).map((predicate, index) => ({
+        englishMeaning: `I hope item ${index + 1} goes well.`,
+        japaneseSentence: `${predicate}といいですね。`,
+        targetEvidenceSpansJa: ["といい"],
+        estimatedJapaneseSpeechDurationMs: 2500 + index
+      }));
+      return {
+        rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+      };
+    },
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          englishMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
+    })
+  };
+}
+
+function progressiveLengthRequest(practiceLength) {
+  return {
+    topic: "週末",
+    canonicalEpisodeType: "progressive_grammar_drill",
+    grammarTarget: "～といいですね",
+    learnerLevel: "genki_16",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real",
+    settings: { practiceLength, learnerLevel: "genki_16" }
+  };
+}
+
+test("progressive practiceLength drives the FINAL canonical episode unique pair count (5/8/12)", async () => {
+  // End-to-end through the real service: pass-1 generation -> episode builder ->
+  // final canonical episode. The assertions inspect the FINAL episode's
+  // progressive_sentences section and the final-episode duration diagnostics, not
+  // the pass-1 generator result. Long must reach 12 (the previously truncated case).
+  for (const [practiceLength, expected] of [["short", 5], ["normal", 8], ["long", 12]]) {
+    const service = createGenerateLessonService(
+      { GENERATION_MODE: "real", SPEECH_MODE: "mock" },
+      {
+        adapter: buildLengthAwareProgressiveAdapter(),
+        episodeMode: "podcast_drill_real",
+        episodeSynthesisOptions: EPISODE_SYNTHESIS_OPTIONS
+      }
+    );
+
+    const res = await service.generateLesson(progressiveLengthRequest(practiceLength));
+    assert.equal(res.status, "ok", `${practiceLength}: generation should succeed`);
+
+    // 1) Final canonical episode sections/steps.
+    const episode = res.generationResult.episode;
+    const progressiveSection = episode.sections.find((section) => section.type === "progressive_sentences");
+    assert.ok(progressiveSection, `${practiceLength}: progressive_sentences section is present`);
+
+    const clearStepIds = progressiveSection.steps
+      .map((step) => step.id)
+      .filter((id) => /^ps-step-\d+-ja-clear$/.test(id));
+    const uniqueClearStepIds = new Set(clearStepIds);
+
+    assert.equal(
+      uniqueClearStepIds.size,
+      expected,
+      `${practiceLength}: the final episode contains exactly ${expected} unique progressive pairs`
+    );
+    assert.equal(
+      clearStepIds.length,
+      expected,
+      `${practiceLength}: no duplicated or pass-suffixed progressive step ids`
+    );
+
+    // 2) Final-episode duration diagnostics.
+    const review = res.generationResult.diagnostics.durationReview;
+    assert.equal(review.practiceLength, practiceLength, `${practiceLength}: diagnostics report the practiceLength`);
+    assert.equal(
+      review.requestedUniqueCount,
+      expected,
+      `${practiceLength}: diagnostics requestedUniqueCount comes from the shared progressive profile`
+    );
+    assert.equal(
+      review.actualUniqueCount,
+      expected,
+      `${practiceLength}: diagnostics actualUniqueCount counts the final canonical episode`
+    );
+  }
 });

@@ -1,20 +1,12 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
-const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
+const { resolveDrillContentCount, normalizePracticeLength } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
-const DEFAULT_TARGET_DURATION_SEC = 300;
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
-
-function resolveProgressiveDurationProfile() {
-  return {
-    sentenceCount: PROGRESSIVE_CORE_PAIR_COUNT,
-    pauseMultiplier: 1.0
-  };
-}
 
 function normalizeOptionalText(value) {
   if (typeof value !== "string") {
@@ -51,14 +43,6 @@ function normalizeTopicPreferences(value) {
   return normalized;
 }
 
-function normalizeTargetDurationSec(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
-    return DEFAULT_TARGET_DURATION_SEC;
-  }
-  return Math.round(numeric);
-}
-
 function buildJapaneseGrammarCue(grammarTarget, fallbackSentence, sentencePairs) {
   // The Japanese intro/outro cue is ALWAYS the deterministic neutral form
   // "この文型". It is never derived from the reviewed evidence spans, the raw
@@ -93,7 +77,7 @@ function normalizeProgressiveGrammarDrillInput(input) {
     topic: normalizeOptionalText(source.topic),
     grammarTarget,
     learnerLevel,
-    targetDurationSec: normalizeTargetDurationSec(source.targetDurationSec),
+    practiceLength: normalizePracticeLength(source.practiceLength),
     topicPreferences: normalizeTopicPreferences(source.topicPreferences),
     bannedConcepts: Array.isArray(source.bannedConcepts) ? source.bannedConcepts : [],
     sentencePairs: Array.isArray(source.sentencePairs) ? source.sentencePairs : null
@@ -135,10 +119,6 @@ function buildSentenceSeed() {
       sentence: "休みの日は旅行して、友だちに会います。"
     }
   ];
-}
-
-function selectSentenceCount(targetDurationSec) {
-  return resolveProgressiveDurationProfile(targetDurationSec).sentenceCount;
 }
 
 function expandSentencePairsToCount(pairs, count) {
@@ -183,9 +163,8 @@ function describeGrammarTargetInEnglish() {
 
 function buildProgressiveGrammarDrillEpisode(input) {
   const normalized = normalizeProgressiveGrammarDrillInput(input);
-  const durationProfile = resolveProgressiveDurationProfile(normalized.targetDurationSec);
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
-  const sentenceCount = selectSentenceCount(normalized.targetDurationSec);
+  const sentenceCount = resolveDrillContentCount("progressive", normalized.practiceLength);
   const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
   const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence, selected);
   const grammarDescriptionEn = describeGrammarTargetInEnglish(normalized.grammarTarget);
@@ -196,7 +175,7 @@ function buildProgressiveGrammarDrillEpisode(input) {
     const sentenceId = index + 1;
     const japaneseRole = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
     const basePauseMs = calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
-    const scaledPauseMs = clampPauseMs(basePauseMs * durationProfile.pauseMultiplier);
+    const scaledPauseMs = clampPauseMs(basePauseMs);
     const repeatPauseMs = clampPauseMs(scaledPauseMs * 1.1);
     const shadowPauseMs = clampPauseMs(scaledPauseMs * 0.95);
 

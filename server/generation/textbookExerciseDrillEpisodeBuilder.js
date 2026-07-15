@@ -1,7 +1,7 @@
 "use strict";
 
 const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
-const { TRANSFORMATION_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+const { resolveDrillContentCount, resolvePracticeLength } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "transformation_drill";
 const SECTION_ORDER = [
@@ -21,8 +21,8 @@ function normalizeSentence(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function resolveItemProfile() {
-  return { practice: TRANSFORMATION_CORE_ITEM_COUNT };
+function resolveItemProfile(practiceLength) {
+  return { practice: resolveDrillContentCount("transformation", resolvePracticeLength({ practiceLength })) };
 }
 
 function toFriendlyFormName(value) {

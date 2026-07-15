@@ -9,17 +9,16 @@ const {
   measuredSpeechMs,
   CALIBRATION_ERROR_CODE
 } = require("../../server/generation/measuredDurationCalibration");
-const {
-  MAX_PAUSE_MS,
-  MAX_PRACTICE_PASSES
-} = require("../../server/generation/episodeDurationBudgeter");
 const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
 const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
 
-// Stage B2 acceptance: measured (post-synthesis) duration recalibration. All
-// fixtures are fully offline (no Azure, no network). Measured durations are
-// injected directly (or derived from mock WAVs) so the recalibration path is
-// exercised without a second speech-provider call.
+// Stage B2 acceptance: measured (post-synthesis) duration recalibration. The
+// exact-minute-duration target model and the whole-practice replay-pass product
+// model have both been REMOVED. Measured recalibration is now purely
+// OBSERVATIONAL: it re-estimates the SAME single-pass content using measured
+// speech durations, never duplicating steps into replay passes and never
+// comparing the projection to a runtime target band. All fixtures are fully
+// offline (no Azure, no network).
 
 const ROLE_OPTIONS = {
   defaults: {
@@ -50,8 +49,8 @@ function buildEpisode(sentencePairs = PROGRESSIVE_SENTENCE_PAIRS) {
   });
 }
 
-function compose(targetDurationSec, sentencePairs) {
-  return composeEpisodeScaffolding(buildEpisode(sentencePairs), ROLE_OPTIONS, { targetDurationSec });
+function compose(sentencePairs) {
+  return composeEpisodeScaffolding(buildEpisode(sentencePairs), ROLE_OPTIONS);
 }
 
 // Build a synthesizedByKey map from an initial synthesis plan, assigning each
@@ -67,14 +66,13 @@ function synthesizeAll(plan, durationForRequest) {
   return byKey;
 }
 
-function calibrateFrom(initial, synthesizedByKey, targetDurationSec) {
+function calibrateFrom(initial, synthesizedByKey) {
   return calibrateEpisodeDurationFromSynthesis({
     sourcePlaybackSteps: initial.durationBudgetSourcePlaybackSteps,
     initialPlaybackSteps: initial.playbackSteps,
     initialPlaybackInstances: initial.playbackInstances,
     initialSynthesisPlan: initial.synthesisPlan,
-    synthesizedByKey,
-    targetDurationSec
+    synthesizedByKey
   });
 }
 
@@ -102,31 +100,31 @@ test("measured speech duration derivation honours provider result shapes", () =>
   assert.equal(Number.isNaN(measuredSpeechMs(null)), true, "no result -> NaN");
 });
 
-test("measured rebudget corrects a deliberately wrong pre-synthesis estimate without a second synthesis call", () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+test("measured rebudget re-estimates using measured durations without a second synthesis call", () => {
+  const initial = compose();
 
   // The deterministic pre-synthesis estimate under-predicts real speech length.
-  // Inject a measured duration far larger than any per-utterance estimate so the
-  // measured budget must choose FEWER practice passes to hit the same target.
+  // Inject a measured duration far larger than any per-utterance estimate.
   const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 6000);
 
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
+  const calibration = calibrateFrom(initial, synthesizedByKey);
   const budget = calibration.measuredDurationBudget;
 
   assert.equal(budget.basis, "measured_synthesis");
+  assert.equal(budget.status, "observational");
   assert.equal(budget.schemaVersion, "duration_budget_v1");
   assert.equal(budget.missingMeasurementCount, 0, "every unique request had a measurement");
   assert.ok(budget.measuredSpeechItemCount > 0, "at least one measured speech item");
   assert.ok(budget.estimatedToMeasuredSpeechRatio > 1, "measured speech is longer than the estimate");
 
-  // The wrong estimate is corrected: the plan is replanned and uses fewer passes.
-  assert.equal(budget.replanApplied, true, "recalibration changed the plan");
-  assert.ok(
-    budget.passCount < initial.durationBudget.passCount,
-    `measured passes (${budget.passCount}) should be fewer than estimated passes (${initial.durationBudget.passCount})`
-  );
-  assert.ok(budget.ratio >= 0.7, `measured ratio ${budget.ratio} should not starve below 0.7`);
+  // Observational: exactly one pass over the content, no budgeting lever, and the
+  // step order/content is unchanged so no replan is triggered.
+  assert.equal(budget.passCount, 1, "observation never adds practice passes");
+  assert.deepEqual(budget.appliedStrategy, [], "no budgeting lever is applied");
+  assert.equal(budget.replanApplied, false, "unchanged single-pass content triggers no replan");
+  assert.deepEqual(budget.warnings, [], "complete measurements carry no warnings");
+  assert.equal(budget.ratio, undefined, "no runtime target ratio is reported");
+  assert.equal(budget.targetMaxSec, undefined, "no target band is reported");
 
   // No second synthesis call: every measured identity is drawn from the initial keys.
   const initialKeys = initialKeySet(initial);
@@ -138,13 +136,40 @@ test("measured rebudget corrects a deliberately wrong pre-synthesis estimate wit
   }
 });
 
+test("episode sync contains no pass-suffixed source step ids", () => {
+  // The whole-practice replay-pass product model has been removed. Measured
+  // recalibration must therefore never emit a `__pN` replay-suffixed source step
+  // id into the playback instances or the synthesis link map (the sync inputs).
+  const initial = compose();
+  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 3200);
+  const calibration = calibrateFrom(initial, synthesizedByKey);
+
+  for (const step of calibration.playbackSteps) {
+    assert.ok(
+      !/__p\d+$/.test(String(step.stepId)),
+      `playback step id ${step.stepId} must not carry a replay-pass suffix`
+    );
+  }
+  for (const instance of calibration.playbackInstances) {
+    assert.ok(
+      !/__p\d+$/.test(String(instance.sourceStepId)),
+      `sync instance sourceStepId ${instance.sourceStepId} must not carry a replay-pass suffix`
+    );
+  }
+  // The distinct source step ids feeding the synthesis link map are all base ids.
+  const sourceStepIds = new Set(calibration.playbackInstances.map((instance) => instance.sourceStepId));
+  for (const id of sourceStepIds) {
+    assert.equal(String(id).replace(/__p\d+$/, ""), id, "every sync source step id is a base id");
+  }
+  assert.equal(calibration.measuredDurationBudget.passCount, 1, "exactly one pass over the content");
+});
+
 test("measured rebudget never introduces an unsynthesized identity", () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+  const initial = compose();
   const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 2500);
 
   // Happy path: measured plan identities are a strict subset of the initial keys.
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
+  const calibration = calibrateFrom(initial, synthesizedByKey);
   const initialKeys = initialKeySet(initial);
   const measuredKeys = new Set(calibration.synthesisPlan.synthesisRequests.map((r) => r.synthesisKey));
   for (const key of measuredKeys) {
@@ -174,8 +199,7 @@ test("measured rebudget never introduces an unsynthesized identity", () => {
       initialPlaybackSteps: initial.playbackSteps,
       initialPlaybackInstances: initial.playbackInstances,
       initialSynthesisPlan: tamperedPlan,
-      synthesizedByKey,
-      targetDurationSec
+      synthesizedByKey
     }),
     (error) => error && error.code === CALIBRATION_ERROR_CODE,
     "missing identity must fail closed"
@@ -183,12 +207,11 @@ test("measured rebudget never introduces an unsynthesized identity", () => {
 });
 
 test("measured rebudget preserves the canonical episode and unique teaching content", () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+  const initial = compose();
   const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 3000);
 
   const referenceEpisode = JSON.parse(JSON.stringify(initial.episode));
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
+  const calibration = calibrateFrom(initial, synthesizedByKey);
 
   // Calibration operates on playback artefacts only; it never returns or mutates
   // the canonical episode.
@@ -208,42 +231,8 @@ test("measured rebudget preserves the canonical episode and unique teaching cont
   assert.equal(new Set(stepIds).size, stepIds.length, "playback step ids must be unique");
 });
 
-test("unreachable duration succeeds with a limited warning and no silence filler", () => {
-  const targetDurationSec = 420;
-  // A single-pair episode is too small to reach the longest band even at the
-  // maximum number of practice passes with bounded pauses.
-  const initial = compose(targetDurationSec, PROGRESSIVE_SENTENCE_PAIRS.slice(0, 1));
-
-  // Measured durations far shorter than the target: even the maximum number of
-  // whole practice passes and bounded pauses cannot reach the band.
-  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 50);
-
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
-  const budget = calibration.measuredDurationBudget;
-
-  assert.equal(budget.status, "limited", "unreachable target is reported as limited");
-  assert.ok(
-    budget.warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS"),
-    "must warn that the target is unreachable within limits"
-  );
-  assert.equal(budget.passCount, MAX_PRACTICE_PASSES, "levers are pushed to the maximum pass count");
-
-  // No silence filler: pauses stay bounded and the unique content is unchanged.
-  for (const step of calibration.playbackSteps) {
-    if (Number.isFinite(step.pauseAfterMs)) {
-      assert.ok(step.pauseAfterMs <= MAX_PAUSE_MS, "pauses never exceed the bounded maximum");
-    }
-  }
-  assert.deepEqual(
-    [...contentSet(calibration.playbackSteps)].sort(),
-    [...contentSet(initial.durationBudgetSourcePlaybackSteps)].sort(),
-    "unreachable duration must not pad with invented content"
-  );
-});
-
 test("audio package recalibrates and synthesizes each unique request exactly once", async () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+  const initial = compose();
 
   // Count synthesis calls per key; return real mock WAVs so ffmpeg assembly runs.
   const callsByKey = new Map();
@@ -275,8 +264,7 @@ test("audio package recalibrates and synthesizes each unique request exactly onc
 });
 
 test("audio package fails closed when measured calibration references an unsynthesized identity", async () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+  const initial = compose();
 
   // Drop the initial synthesis links for the first source step so its identity is
   // absent from the recalibration map. Synthesis still succeeds for every request;
@@ -353,16 +341,13 @@ test("audio package fails closed when measured calibration references an unsynth
 });
 
 test("audio package unavailable calibration keeps final playback plan consistent", async () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+  const initial = compose();
 
-  // Precondition: at this target the estimated budget adds practice passes, so the
-  // budgeted plan actually used differs from the pre-budget source plan.
-  assert.ok(initial.durationBudget.passCount > 1, "estimated budget adds practice passes");
-
-  // Remove the resolved target so measured recalibration legitimately cannot run.
+  // In the observational model the budgeted plan equals the pre-budget source plan
+  // (no replay passes are ever added), so the final plan is simply the plan used.
   const input = { ...initial };
-  delete input.durationBudget;
+  // Remove the pre-budget source so measured recalibration legitimately cannot run.
+  delete input.durationBudgetSourcePlaybackSteps;
 
   const pkg = await generatePodcastDrillAudioPackage(input, {
     synthesize: (request) => synthesizeMockSpeechWav(request)
@@ -375,169 +360,35 @@ test("audio package unavailable calibration keeps final playback plan consistent
   // instances, assemble audio, and build sync — i.e. the initial budgeted plan.
   assert.deepEqual(pkg.finalPlaybackSteps, initial.playbackSteps, "final plan is the budgeted plan actually used");
   assert.deepEqual(pkg.playbackInstances, initial.playbackInstances, "instances match the budgeted plan");
-
-  // And it must NOT be the pre-budget source plan when the two differ.
-  assert.notDeepEqual(
-    initial.playbackSteps,
-    initial.durationBudgetSourcePlaybackSteps,
-    "budgeted plan differs from the pre-budget source plan"
-  );
-  assert.notDeepEqual(
-    pkg.finalPlaybackSteps,
-    initial.durationBudgetSourcePlaybackSteps,
-    "final plan is not the pre-budget source plan"
-  );
 });
 
-test("measured budget reports applied when replanApplied is true", () => {
-  const targetDurationSec = 300;
-  const initial = compose(targetDurationSec);
+test("measured budget is observational: single pass, no lever, no target band", () => {
+  const initial = compose();
+  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 2000);
+  const budget = calibrateFrom(initial, synthesizedByKey).measuredDurationBudget;
 
-  // Find a uniform measured speech duration where a single measured pass lands
-  // inside the target band, so the measured budgeter applies no explicit lever,
-  // yet the plan still changes from the multi-pass estimate (replan applied).
-  let found = null;
-  for (let d = 500; d <= 60000 && !found; d += 100) {
-    const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => d);
-    const budget = calibrateFrom(initial, synthesizedByKey, targetDurationSec).measuredDurationBudget;
-    if (budget.appliedStrategy.length === 0 && budget.replanApplied === true) {
-      found = budget;
-    }
-  }
-
-  assert.ok(found, "a measured scenario with an empty lever set but a changed plan must exist");
-  assert.equal(found.passCount, 1, "the changed plan is a single measured pass");
-  assert.equal(found.replanApplied, true, "the plan changed versus the estimate");
-  assert.deepEqual(found.appliedStrategy, [], "no explicit budgeting lever was applied");
-  assert.equal(found.status, "applied", "a changed plan is reported as applied, never unchanged");
+  assert.equal(budget.status, "observational", "measured budget is always observational");
+  assert.equal(budget.passCount, 1, "exactly one pass over the content");
+  assert.deepEqual(budget.appliedStrategy, [], "no budgeting lever is ever applied");
+  assert.equal(budget.replanApplied, false, "unchanged single-pass content triggers no replan");
+  assert.deepEqual(budget.warnings, [], "complete measurements carry no warnings");
+  assert.equal(budget.targetMinSec, undefined, "no target band minimum is reported");
+  assert.equal(budget.targetMaxSec, undefined, "no target band maximum is reported");
+  assert.equal(budget.ratio, undefined, "no runtime target ratio is reported");
+  assert.ok(Number.isFinite(budget.projectedAfterSec), "a finite measured projection is reported");
+  assert.equal(budget.projectedAfterSec, budget.estimatedDurationSec, "projection mirrors the observed estimate");
 });
 
-test("measured budget reports limited when final projection remains outside target band", () => {
-  const targetDurationSec = 180;
-  const initial = compose(targetDurationSec);
+test("measured budget warns only when measurements are incomplete", () => {
+  const initial = compose();
+  // Provide measurements for none of the requests: every request is missing.
+  const budget = calibrateFrom(initial, {}).measuredDurationBudget;
 
-  // Measured durations so long that even a single mandatory pass overshoots the top
-  // of the target band; no bounded lever can shorten it and no silence is added.
-  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 60000);
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
-  const budget = calibration.measuredDurationBudget;
-
-  assert.equal(budget.status, "limited", "an out-of-band projection is reported as limited");
-  assert.ok(
-    budget.warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS"),
-    "must warn that the target is unreachable within limits (above band)"
-  );
-  assert.equal(budget.passCount, 1, "cannot drop below a single mandatory pass");
-  assert.ok(
-    budget.projectedAfterSec > budget.targetMaxSec,
-    `projection ${budget.projectedAfterSec}s must exceed the band max ${budget.targetMaxSec}s`
-  );
-
-  // No silence filler: pauses stay bounded and the unique content is unchanged.
-  for (const step of calibration.playbackSteps) {
-    if (Number.isFinite(step.pauseAfterMs)) {
-      assert.ok(step.pauseAfterMs <= MAX_PAUSE_MS, "pauses never exceed the bounded maximum");
-    }
-  }
+  assert.equal(budget.status, "observational", "incomplete data is still observational, never limited");
+  assert.ok(budget.missingMeasurementCount > 0, "missing measurements are counted");
   assert.deepEqual(
-    [...contentSet(calibration.playbackSteps)].sort(),
-    [...contentSet(initial.durationBudgetSourcePlaybackSteps)].sort(),
-    "above-band handling must not pad with invented content"
-  );
-});
-
-test("measured budget reports limited when below target band even without maxing practice passes", () => {
-  const targetDurationSec = 420;
-  // Six sentence pairs at a measured 4s/utterance: the shared budget policy settles
-  // on three whole practice passes (well under MAX_PRACTICE_PASSES) and neither an
-  // extra pass (it would breach the hard-over guard) nor the repeat/pause levers can
-  // close the remaining gap, so the projection stays just below the band minimum.
-  const initial = compose(targetDurationSec, PROGRESSIVE_SENTENCE_PAIRS.slice(0, 6));
-  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 4000);
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
-  const budget = calibration.measuredDurationBudget;
-
-  assert.ok(
-    budget.projectedAfterSec < budget.targetMinSec,
-    `projection ${budget.projectedAfterSec}s must fall below the band minimum ${budget.targetMinSec}s`
-  );
-  assert.ok(
-    budget.passCount < MAX_PRACTICE_PASSES,
-    `pass count ${budget.passCount} must be below the maximum ${MAX_PRACTICE_PASSES}`
-  );
-  assert.equal(budget.status, "limited", "a below-band projection is reported as limited");
-  assert.ok(
-    budget.warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS"),
-    "must warn that the target is unreachable within limits (below band)"
-  );
-
-  // No silence filler: pauses stay bounded and the unique content is unchanged.
-  for (const step of calibration.playbackSteps) {
-    if (Number.isFinite(step.pauseAfterMs)) {
-      assert.ok(step.pauseAfterMs <= MAX_PAUSE_MS, "pauses never exceed the bounded maximum");
-    }
-  }
-  assert.deepEqual(
-    [...contentSet(calibration.playbackSteps)].sort(),
-    [...contentSet(initial.durationBudgetSourcePlaybackSteps)].sort(),
-    "below-band handling must not pad with invented content"
-  );
-});
-
-test("measured budget reports limited when above target band even after bounded compression", () => {
-  const targetDurationSec = 300;
-  // Three sentence pairs at a measured 14s/utterance: the policy settles on two whole
-  // passes (not the single-pass floor) and, even after bounded pause compression, the
-  // projection remains above the band maximum. The limited decision must not depend on
-  // the pass count being floored.
-  const initial = compose(targetDurationSec, PROGRESSIVE_SENTENCE_PAIRS.slice(0, 3));
-  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 14000);
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
-  const budget = calibration.measuredDurationBudget;
-
-  assert.ok(
-    budget.projectedAfterSec > budget.targetMaxSec,
-    `projection ${budget.projectedAfterSec}s must exceed the band max ${budget.targetMaxSec}s`
-  );
-  assert.ok(budget.passCount > 1, `pass count ${budget.passCount} must not be floored to a single pass`);
-  assert.equal(budget.status, "limited", "an above-band projection is reported as limited");
-  assert.ok(
-    budget.warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS"),
-    "must warn that the target is unreachable within limits (above band)"
-  );
-
-  // No silence filler: pauses stay bounded and the unique content is unchanged.
-  for (const step of calibration.playbackSteps) {
-    if (Number.isFinite(step.pauseAfterMs)) {
-      assert.ok(step.pauseAfterMs <= MAX_PAUSE_MS, "pauses never exceed the bounded maximum");
-    }
-  }
-  assert.deepEqual(
-    [...contentSet(calibration.playbackSteps)].sort(),
-    [...contentSet(initial.durationBudgetSourcePlaybackSteps)].sort(),
-    "above-band handling must not pad with invented content"
-  );
-});
-
-test("measured budget keeps applied only when final projection is inside target band", () => {
-  const targetDurationSec = 300;
-  // Seven sentence pairs at a measured 0.5s/utterance: the policy replans to four whole
-  // practice passes and the measured projection lands inside the target band, so the
-  // outcome must remain a clean "applied" replan with no unreachable warning.
-  const initial = compose(targetDurationSec, PROGRESSIVE_SENTENCE_PAIRS.slice(0, 7));
-  const synthesizedByKey = synthesizeAll(initial.synthesisPlan, () => 500);
-  const calibration = calibrateFrom(initial, synthesizedByKey, targetDurationSec);
-  const budget = calibration.measuredDurationBudget;
-
-  assert.ok(
-    budget.projectedAfterSec >= budget.targetMinSec && budget.projectedAfterSec <= budget.targetMaxSec,
-    `projection ${budget.projectedAfterSec}s must fall inside [${budget.targetMinSec}, ${budget.targetMaxSec}]`
-  );
-  assert.equal(budget.replanApplied, true, "the measured plan changed versus the estimate");
-  assert.equal(budget.status, "applied", "an in-band changed plan stays applied");
-  assert.equal(
-    budget.warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS"),
-    false,
-    "an in-band projection must not warn about being unreachable"
+    budget.warnings,
+    ["DURATION_MEASURED_DATA_INCOMPLETE"],
+    "incomplete measured data raises the single documented warning"
   );
 });

@@ -179,14 +179,15 @@ async function generatePodcastDrillAudioPackage(input, options) {
     synthesizedByKey[result.synthesisKey] = result;
   }
 
-  // 2b. Measured post-synthesis duration recalibration.
+  // 2b. Measured post-synthesis duration OBSERVATION.
   // Using ONLY the audio already synthesized above (no second provider call), re-run
-  // the shared budgeting policy with measured speech durations. When it cannot run
-  // (no pre-budget source or no resolvable target) the initial estimated plan is kept
-  // and the measured budget is reported as "unavailable".
+  // the shared observational estimator with measured speech durations. This never
+  // duplicates steps into replay passes and never targets a runtime; it only reports
+  // measured duration diagnostics. When it cannot run (no pre-budget source) the
+  // initial plan is kept and the measured budget is reported as "unavailable".
   let effectivePlaybackInstances = playbackInstances;
   let effectiveInstanceToSynthesis = synthesisPlan.instanceToSynthesis || [];
-  // When measured recalibration does not run, the plan actually used for
+  // When measured observation does not run, the plan actually used for
   // playbackInstances, synthesis, assembly, and sync is the initial (estimated)
   // budgeted plan the instances were expanded from — NOT the pre-budget source
   // plan. finalPlaybackSteps must always describe the plan that was really used.
@@ -201,17 +202,9 @@ async function generatePodcastDrillAudioPackage(input, options) {
     warnings: []
   };
 
-  const calibrationTargetDurationSec = input.durationBudget
-    && typeof input.durationBudget === "object"
-    && Number.isFinite(Number(input.durationBudget.targetDurationSec))
-    ? Number(input.durationBudget.targetDurationSec)
-    : null;
-
   if (
     Array.isArray(input.durationBudgetSourcePlaybackSteps)
     && input.durationBudgetSourcePlaybackSteps.length > 0
-    && Number.isFinite(calibrationTargetDurationSec)
-    && calibrationTargetDurationSec > 0
   ) {
     try {
       const calibration = calibrateEpisodeDurationFromSynthesis({
@@ -219,8 +212,7 @@ async function generatePodcastDrillAudioPackage(input, options) {
         initialPlaybackSteps: input.playbackSteps || [],
         initialPlaybackInstances: playbackInstances,
         initialSynthesisPlan: synthesisPlan,
-        synthesizedByKey,
-        targetDurationSec: calibrationTargetDurationSec
+        synthesizedByKey
       });
       effectivePlaybackInstances = calibration.playbackInstances;
       effectiveInstanceToSynthesis = calibration.synthesisPlan.instanceToSynthesis;

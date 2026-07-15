@@ -22,7 +22,7 @@ const {
   containsLatinLetters
 } = require("./japaneseTextPolicy");
 const { extractDistinctLatinSegmentsFromVocabularyItem } = require("./latinPronunciationSegments");
-const { VOCABULARY_CORE_ITEM_COUNT } = require("./drillCoreProfiles");
+const { resolvePracticeLength, resolveDrillContentCount } = require("./drillCoreProfiles");
 
 // Allowlist shape for a provider-supplied error code that is safe to surface in
 // a public diagnostic: an uppercase, underscore-delimited identifier. Anything
@@ -102,16 +102,16 @@ function parseVocabularyGenerationJson(rawOutput) {
   }
 }
 
-function resolveItemProfile(targetDurationSec) {
-  // Stage 4: the unique core set is stable and independent of targetDurationSec.
-  // Manual vocabulary lists always preserve every supplied term; for free-topic
-  // generation the core item count is fixed. Playback duration is scaled
-  // downstream by the deterministic budgeter, never by inventing more terms.
-  const sec = Number(targetDurationSec);
-  const durationLabel = Number.isFinite(sec) && sec <= 180
-    ? "3m"
-    : (Number.isFinite(sec) && sec <= 300 ? "5m" : "7m");
-  return { durationLabel, practice: VOCABULARY_CORE_ITEM_COUNT };
+function resolveItemProfile(practiceLength) {
+  // The unique core set size is chosen by the content-volume mode (practiceLength).
+  // It does NOT target an exact runtime. Manual vocabulary lists always preserve
+  // every supplied term; for free-topic generation the unique item count comes
+  // from the shared drill content profile.
+  const resolvedPracticeLength = resolvePracticeLength({ practiceLength });
+  return {
+    practiceLength: resolvedPracticeLength,
+    practice: resolveDrillContentCount("vocabulary", resolvedPracticeLength)
+  };
 }
 
 function normalizeJapaneseTerm(value) {
@@ -406,11 +406,11 @@ function createVocabularyDrillGenerator(env, options) {
     const source = input && typeof input === "object" ? input : {};
     const requestedTopic = String(source.topic || "").trim();
     const learnerLevel = String(source.learnerLevel || "intermediate").trim();
-    const targetDurationSec = Number(source.targetDurationSec || 300);
+    const practiceLength = resolvePracticeLength(source);
     const contentSource = String(source.contentSource || "free_topic").trim();
     const vocabularyTermsRaw = String(source.vocabularyTerms || "").trim();
     const generationMode = mode;
-    const profile = resolveItemProfile(targetDurationSec);
+    const profile = resolveItemProfile(practiceLength);
     const requiredItemCount = profile.practice;
     const effectiveTopic = requestedTopic;
 
@@ -775,7 +775,7 @@ function createVocabularyDrillGenerator(env, options) {
 
     const diagnostics = [
       generationMode === "mock" ? "MOCK_VOCABULARY_DRILL" : "REAL_VOCABULARY_DRILL",
-      `duration_profile=${profile.durationLabel}`,
+      `practice_length=${profile.practiceLength}`,
       `item_count=${finalItems.length}`,
       ...lastFailureDiagnostics
     ];

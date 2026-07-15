@@ -16,7 +16,8 @@ const {
 } = require("./dialoguePracticeConversationReviewer");
 const {
   DIALOGUE_PRACTICE_LINE_RANGE,
-  DIALOGUE_PRACTICE_CORE_LINE_COUNT
+  resolvePracticeLength,
+  resolveDrillContentCount
 } = require("./drillCoreProfiles");
 
 /**
@@ -84,6 +85,7 @@ function createPodcastDrillPass1Generator(env, options) {
       learnerBoundaryText,
       communicativeObjective,
       bannedConcepts,
+      practiceLength: resolvePracticeLength(source),
       targetDurationSec: Number.isFinite(Number(source.targetDurationSec)) ? Number(source.targetDurationSec) : null
     };
   }
@@ -149,6 +151,7 @@ function createPodcastDrillPass1Generator(env, options) {
   async function generatePass1(input) {
     const normalized = normalizePodcastDrillPass1Input(input);
     const expectedLineRange = resolveExpectedLineRange();
+    const requestedLineCount = resolveDrillContentCount("dialogue", normalized.practiceLength);
     const reviewContextBase = {
       topic: normalized.topic,
       grammarFocus: normalized.grammarFocus,
@@ -173,12 +176,13 @@ function createPodcastDrillPass1Generator(env, options) {
         normalized.grammarFocus,
         normalized.learnerBoundaryText,
         normalized.bannedConcepts,
-        rejectionFeedback
+        rejectionFeedback,
+        requestedLineCount
       );
 
       let rawOutput;
       if (mode === "mock" || !adapter) {
-        rawOutput = buildMockPass1Output(normalized.topic, DIALOGUE_PRACTICE_CORE_LINE_COUNT);
+        rawOutput = buildMockPass1Output(normalized.topic, requestedLineCount);
       } else {
         try {
           const result = await adapter.generatePass1({ prompt, input: normalized });
@@ -373,19 +377,22 @@ function createPodcastDrillPass1Generator(env, options) {
 
 function buildMockPass1Output(topic, lineCount) {
   const resolvedCount = Number.isFinite(Number(lineCount)) ? Math.max(6, Math.round(Number(lineCount))) : 8;
+  // The sample is arranged so that a slice ending at 6, 8, or 12 lines always
+  // closes on a non-question statement (content volume is chosen by practiceLength:
+  // short=6, normal=8, long=12), keeping every truncated dialogue structurally valid.
   const sample = [
     { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
     { speaker: "B", englishMeaning: "Yeah, I am meeting a friend in the morning.", japaneseText: "うん、朝は友だちに会う予定だよ。" },
     { speaker: "A", englishMeaning: "What will you do in the afternoon?", japaneseText: "午後は何するの？" },
     { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
     { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
-    { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
+    { speaker: "B", englishMeaning: "Yeah, I am looking forward to it.", japaneseText: "うん、楽しみにしているんだ。" },
     { speaker: "A", englishMeaning: "I will clean my room, then cook dinner.", japaneseText: "私は部屋を片づけてから、夜ごはんを作るよ。" },
     { speaker: "B", englishMeaning: "Great, have a good weekend.", japaneseText: "いいね、週末楽しんで。" },
     { speaker: "A", englishMeaning: "Thanks, you too.", japaneseText: "ありがとう、そっちもね。" },
-    { speaker: "B", englishMeaning: "See you next week.", japaneseText: "また来週ね。" },
-    { speaker: "A", englishMeaning: "See you.", japaneseText: "またね。" },
-    { speaker: "B", englishMeaning: "Bye.", japaneseText: "じゃあね。" }
+    { speaker: "B", englishMeaning: "Do you have any plans for next week?", japaneseText: "来週は何か予定ある？" },
+    { speaker: "A", englishMeaning: "I want to start a new class.", japaneseText: "新しいクラスを始めたいんだ。" },
+    { speaker: "B", englishMeaning: "That sounds wonderful.", japaneseText: "それは素敵だね。" }
   ];
 
   const lines = sample.slice(0, resolvedCount);

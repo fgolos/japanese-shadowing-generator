@@ -1,33 +1,109 @@
 "use strict";
 
-// Stage 4 shared drill core profiles.
+// Shared drill content-volume profiles.
 //
-// These constants define the STABLE unique-content sizes for each canonical
-// drill format. They are intentionally independent of targetDurationSec:
-// playback duration is scaled downstream by the deterministic budgeter (passes,
-// repeats, pauses), never by inventing more unique content. Every prompt
-// builder, generator, validator, and episode builder must import these shared
-// values rather than redefining local literals.
+// The product selects the AMOUNT of unique generated content via a content-volume
+// mode ("practiceLength"): short | normal | long. These modes control how many
+// unique items / sentence pairs / dialogue lines each drill format generates.
+// They do NOT target an exact audio runtime; actual episode duration is
+// observational and best-effort.
+//
+// Every prompt builder, generator, validator, mock, and episode builder must
+// import the per-length counts from here rather than redefining local literals.
 
-// Progressive grammar drill: number of unique sentence pairs generated.
-const PROGRESSIVE_CORE_PAIR_COUNT = 8;
+const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
+const DEFAULT_PRACTICE_LENGTH = "normal";
 
-// Free-topic vocabulary drill: number of unique vocabulary items generated.
-const VOCABULARY_CORE_ITEM_COUNT = 7;
+// Per-drill unique-content counts by content-volume mode. "normal" intentionally
+// preserves the established baseline counts exactly so existing behavior is
+// unchanged for the default selection.
+const DRILL_CONTENT_PROFILES = Object.freeze({
+  progressive: Object.freeze({ short: 5, normal: 8, long: 12 }),
+  vocabulary: Object.freeze({ short: 5, normal: 7, long: 10 }),
+  transformation: Object.freeze({ short: 5, normal: 8, long: 12 }),
+  dialogue: Object.freeze({ short: 6, normal: 8, long: 12 })
+});
 
-// Instruction-only (legacy creative) transformation drill: number of unique
-// transformation items generated. Source-bound worksheets always preserve every
-// analyzed item and do not use this count.
-const TRANSFORMATION_CORE_ITEM_COUNT = 8;
+// Temporary legacy compatibility: a request may still supply targetDurationSec.
+// It is mapped ONCE to a content-volume mode and is never interpreted as a
+// duration target thereafter. This mapping must not activate replay passes,
+// silence filling, or exact-duration budgeting.
+const LEGACY_DURATION_SEC_TO_PRACTICE_LENGTH = Object.freeze({
+  180: "short",
+  300: "normal",
+  420: "long"
+});
 
-// Dialogue practice: inclusive range of unique dialogue lines accepted/requested.
-const DIALOGUE_PRACTICE_LINE_RANGE = Object.freeze({ min: 6, max: 12 });
+function isValidPracticeLength(value) {
+  return typeof value === "string" && PRACTICE_LENGTHS.includes(value);
+}
 
-// Dialogue practice: the fixed core line count requested/emitted by default
-// generation (e.g. mock mode).
-const DIALOGUE_PRACTICE_CORE_LINE_COUNT = 8;
+function normalizePracticeLength(value) {
+  return isValidPracticeLength(value) ? value : DEFAULT_PRACTICE_LENGTH;
+}
+
+// Map a legacy targetDurationSec to a practiceLength, or null when it is not one
+// of the recognized legacy values.
+function practiceLengthFromLegacyDurationSec(value) {
+  const numeric = Number(value);
+  return Object.prototype.hasOwnProperty.call(LEGACY_DURATION_SEC_TO_PRACTICE_LENGTH, numeric)
+    ? LEGACY_DURATION_SEC_TO_PRACTICE_LENGTH[numeric]
+    : null;
+}
+
+// Resolve the effective practiceLength from a generation-input-like object.
+// Precedence: an explicit valid practiceLength ALWAYS wins; otherwise the legacy
+// targetDurationSec mapping is used purely as temporary compatibility input;
+// otherwise the safe default ("normal") applies.
+function resolvePracticeLength(input) {
+  const source = input && typeof input === "object" ? input : {};
+  if (isValidPracticeLength(source.practiceLength)) {
+    return source.practiceLength;
+  }
+  const settings = source.settings && typeof source.settings === "object" ? source.settings : {};
+  if (isValidPracticeLength(settings.practiceLength)) {
+    return settings.practiceLength;
+  }
+  const legacyValue = typeof source.targetDurationSec !== "undefined"
+    ? source.targetDurationSec
+    : settings.targetDurationSec;
+  const legacy = practiceLengthFromLegacyDurationSec(legacyValue);
+  return legacy || DEFAULT_PRACTICE_LENGTH;
+}
+
+// Resolve the requested unique-content count for a drill type and practiceLength.
+function resolveDrillContentCount(drillType, practiceLength) {
+  const profile = DRILL_CONTENT_PROFILES[drillType];
+  if (!profile) {
+    throw new Error(`Unknown drill type for content profile: ${String(drillType)}`);
+  }
+  return profile[normalizePracticeLength(practiceLength)];
+}
+
+// Backward-compatible baseline ("normal") constants. Retained so any caller that
+// requested the fixed baseline count keeps working; new call sites should use
+// resolveDrillContentCount(drillType, practiceLength) instead.
+const PROGRESSIVE_CORE_PAIR_COUNT = DRILL_CONTENT_PROFILES.progressive.normal;
+const VOCABULARY_CORE_ITEM_COUNT = DRILL_CONTENT_PROFILES.vocabulary.normal;
+const TRANSFORMATION_CORE_ITEM_COUNT = DRILL_CONTENT_PROFILES.transformation.normal;
+const DIALOGUE_PRACTICE_CORE_LINE_COUNT = DRILL_CONTENT_PROFILES.dialogue.normal;
+
+// Dialogue accepts a range spanning the smallest (short) to largest (long) count.
+const DIALOGUE_PRACTICE_LINE_RANGE = Object.freeze({
+  min: DRILL_CONTENT_PROFILES.dialogue.short,
+  max: DRILL_CONTENT_PROFILES.dialogue.long
+});
 
 module.exports = {
+  PRACTICE_LENGTHS,
+  DEFAULT_PRACTICE_LENGTH,
+  DRILL_CONTENT_PROFILES,
+  LEGACY_DURATION_SEC_TO_PRACTICE_LENGTH,
+  isValidPracticeLength,
+  normalizePracticeLength,
+  practiceLengthFromLegacyDurationSec,
+  resolvePracticeLength,
+  resolveDrillContentCount,
   PROGRESSIVE_CORE_PAIR_COUNT,
   VOCABULARY_CORE_ITEM_COUNT,
   TRANSFORMATION_CORE_ITEM_COUNT,

@@ -21,17 +21,19 @@ test("universal text, image, and practice format controls are visible", () => {
   assert.equal(html.includes("id=\"contentSourceSelect\""), false);
 });
 
-test("duration selector exposes 3, 5, and 7 minute options with 5 as default", () => {
+test("practice length selector exposes short, normal, and long options with normal as default", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"durationSelect\""));
-  assert.ok(html.includes("Target duration"));
-  assert.ok(html.includes("value=\"180\""));
-  assert.ok(html.includes("value=\"300\" selected"));
-  assert.ok(html.includes("value=\"420\""));
-  assert.ok(html.includes(">3 minutes<"));
-  assert.ok(html.includes(">5 minutes<"));
-  assert.ok(html.includes(">7 minutes<"));
+  assert.ok(html.includes("id=\"practiceLengthSelect\""));
+  assert.ok(html.includes("Practice length"));
+  assert.ok(html.includes("value=\"short\""));
+  assert.ok(html.includes("value=\"normal\" selected"));
+  assert.ok(html.includes("value=\"long\""));
+  assert.ok(html.includes(">Short<"));
+  assert.ok(html.includes(">Normal<"));
+  assert.ok(html.includes(">Long<"));
+  // The retired minute-duration selector must be gone.
+  assert.equal(html.includes("id=\"durationSelect\""), false);
 });
 
 test("mode selector and removed static regression option are not exposed", () => {

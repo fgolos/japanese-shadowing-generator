@@ -392,6 +392,7 @@ function buildPlannedInput(mode) {
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
     canonicalEpisodeType: FORMAT_TO_CANONICAL_EPISODE_TYPE[PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE],
     targetDurationSec: 300,
+    practiceLength: DEFAULT_GENERATION_SETTINGS.practiceLength,
     settings: Object.assign({}, DEFAULT_GENERATION_SETTINGS),
     grounding: grounding(mode),
     generatorInput: {

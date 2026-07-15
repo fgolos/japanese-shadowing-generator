@@ -683,6 +683,34 @@ test("manual list of eight terms at 300s succeeds and preserves every term", asy
   assert.ok((result.diagnostics || []).includes("item_count=8"));
 });
 
+test("long mode generates more unique vocabulary items without replay passes", async () => {
+  // Content volume is chosen up front by practiceLength: long auto-generates
+  // strictly more UNIQUE vocabulary items than normal, which generates more than
+  // short. There is no replay-pass duplication — every item is a distinct term.
+  const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
+  const expected = { short: 5, normal: 7, long: 10 };
+  const counts = {};
+  for (const practiceLength of ["short", "normal", "long"]) {
+    const result = await generator.generate({
+      source: "free_topic",
+      topic: "weekend routine",
+      learnerLevel: "intermediate",
+      practiceLength
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const section = result.episode.sections.find((s) => s.type === "vocabulary_practice");
+    const words = section.steps
+      .filter((step) => /^vp-item-\d+-word-clear$/.test(step.id))
+      .map((step) => step.text);
+    counts[practiceLength] = words.length;
+    assert.equal(words.length, expected[practiceLength], `${practiceLength} must generate ${expected[practiceLength]} vocabulary items`);
+    const uniqueWords = new Set(words);
+    assert.equal(uniqueWords.size, words.length, `${practiceLength} vocabulary items must be unique (no replay passes)`);
+  }
+  assert.ok(counts.short < counts.normal, "short generates fewer items than normal");
+  assert.ok(counts.normal < counts.long, "long generates more items than normal");
+});
+
 test("manual list beyond the absolute safety cap remains a clear error", async () => {
   const generator = createVocabularyDrillGenerator({ GENERATION_MODE: "mock" }, {});
   const vocabularyTerms = Array.from({ length: 51 }, (_, i) => `語${i}`).join("\n");

@@ -21,7 +21,7 @@ function createError(stage, message, causeCode) {
   return error;
 }
 
-function composeEpisodeScaffolding(input, options, budgetOptions) {
+function composeEpisodeScaffolding(input, options) {
   const episode = buildEpisodeV1(input);
 
   const contractValidation = validateEpisodeV1(episode);
@@ -43,33 +43,28 @@ function composeEpisodeScaffolding(input, options, budgetOptions) {
   }
 
   // Capture a deep copy of the playback steps EXACTLY as derived from the
-  // canonical episode, before any budgeting mutates them. This pre-budget source
-  // is later used by post-synthesis measured recalibration so it can re-run the
-  // shared budgeting policy from the same starting point using measured speech
-  // durations, without a second synthesis provider call.
+  // canonical episode. This source is later reused by post-synthesis measured
+  // duration observation so it can re-estimate durations from measured speech
+  // without a second synthesis provider call. It is identical to the playback
+  // steps used below because no replay/budgeting mutation ever occurs.
   const durationBudgetSourcePlaybackSteps = playbackStepResult.playbackSteps.map((step) => ({ ...step }));
 
-  // Stage 4: deterministic playback-duration budgeting. Applied AFTER the
-  // canonical episode is built and validated and AFTER playback steps are derived,
-  // but BEFORE instance expansion and synthesis. It budgets the PLAYBACK STEPS
-  // (how existing content is practised); it never changes the canonical episode or
-  // its unique content. When no target is supplied the steps are left untouched.
+  // Observational duration estimate. The whole-practice replay-pass product model
+  // has been removed: playback steps are NEVER duplicated into additional passes,
+  // repeat cycles, or stretched pauses to hit an exact runtime. Runtime is a
+  // best-effort observation of the unique generated content as-is.
   let durationBudget = null;
-  let budgetedPlaybackSteps = playbackStepResult.playbackSteps;
-  const targetDurationSec = budgetOptions && budgetOptions.targetDurationSec;
-  if (Number.isFinite(Number(targetDurationSec)) && Number(targetDurationSec) > 0) {
-    try {
-      const budgetResult = budgetPlaybackSteps(playbackStepResult.playbackSteps, { targetDurationSec });
-      budgetedPlaybackSteps = budgetResult.playbackSteps;
-      durationBudget = budgetResult.diagnostics;
-    } catch (error) {
-      throw createError("episode_duration_budget", error.message, error.code);
-    }
+  const playbackSteps = playbackStepResult.playbackSteps;
+  try {
+    const observation = budgetPlaybackSteps(playbackSteps);
+    durationBudget = observation.diagnostics;
+  } catch (error) {
+    throw createError("episode_duration_budget", error.message, error.code);
   }
 
   let playbackInstances;
   try {
-    playbackInstances = expandEpisodePlaybackInstances(budgetedPlaybackSteps);
+    playbackInstances = expandEpisodePlaybackInstances(playbackSteps);
   } catch (error) {
     throw createError("playback_instance_expander", error.message, error.code);
   }
@@ -84,7 +79,7 @@ function composeEpisodeScaffolding(input, options, budgetOptions) {
   return {
     episode,
     durationBudget,
-    playbackSteps: budgetedPlaybackSteps,
+    playbackSteps,
     durationBudgetSourcePlaybackSteps,
     repeatExpansionDeferred: playbackStepResult.repeatExpansionDeferred,
     playbackInstances,

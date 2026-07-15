@@ -555,10 +555,14 @@ test("auto vocabulary mode uses generated supporting vocabulary", () => {
   assert.equal(gi.vocabularyTerms, "gen-a\ngen-b\ngen-c");
 });
 
-const VOCABULARY_CAPACITY_BY_DURATION = { 180: 4, 300: 7, 420: 10 };
+// Legacy targetDurationSec (180/300/420) maps to practiceLength (short/normal/long)
+// whose content-volume vocabulary capacities are 5/7/10.
+const VOCABULARY_CAPACITY_BY_DURATION = { 180: 5, 300: 7, 420: 10 };
+const PRACTICE_LENGTH_BY_DURATION = { 180: "short", 300: "normal", 420: "long" };
 
 for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATION)) {
   const durationSec = Number(duration);
+  const practiceLength = PRACTICE_LENGTH_BY_DURATION[durationSec];
 
   test(`auto vocabulary generated pool at exactly capacity (${capacity}) for ${durationSec}s is accepted`, () => {
     const vocabulary = [];
@@ -592,7 +596,7 @@ for (const [duration, capacity] of Object.entries(VOCABULARY_CAPACITY_BY_DURATIO
     assert.deepEqual(result.diagnostics, {
       suppliedCount: capacity + 1,
       capacity,
-      targetDurationSec: durationSec
+      practiceLength
     });
   });
 }

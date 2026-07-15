@@ -1,32 +1,30 @@
 "use strict";
 
-// Stage 4: deterministic playback-duration budgeting.
+// Stage 4: observational playback-duration estimation.
 //
-// targetDurationSec must control HOW existing content is practised, not HOW MUCH
-// unique content is invented. This module budgets the flat PLAYBACK STEPS derived
-// from an already-built, already-validated canonical episode. It never mutates the
-// canonical episode and it never invents, rewrites, omits, truncates, or reorders
-// unique content. It only scales playback by:
-//   1. adding whole additional practice passes over the existing steps,
-//   2. bounded repeat/shadow cycles on practice steps, and
-//   3. bounded learner-response pause adjustments.
+// The whole-practice replay-pass product model has been REMOVED. Episode duration
+// is no longer a controlled target: playback steps are never duplicated into
+// additional practice passes, bounded repeat/shadow cycles, or stretched
+// learner-response pauses to hit an exact runtime. Content volume is chosen up
+// front via practiceLength (short/normal/long); the resulting runtime is a
+// best-effort, observational consequence of the unique generated content.
 //
-// Intro/outro steps and listen-only natural passes are never duplicated as
-// filler, and no silence-only filler is ever added.
+// This module now only reports a deterministic duration ESTIMATE over the
+// playback steps derived from an already-built, already-validated canonical
+// episode. It never mutates the canonical episode and never invents, rewrites,
+// omits, truncates, reorders, or duplicates content.
 
 const { SYNTHESIS_SPEED_BOUNDS } = require("./constants");
-const { getTargetDurationBand } = require("./generationSettings");
 
-// Versioned contract identifiers for the duration-budget diagnostics. The
-// deterministic character-rate estimator is an explicit, named contract so both
-// estimated (pre-synthesis) and measured (post-synthesis) budgeting can be
-// reasoned about and evolved independently of the surrounding pipeline.
+// Versioned contract identifiers for the duration diagnostics. The deterministic
+// character-rate estimator is an explicit, named contract so both estimated
+// (pre-synthesis) and measured (post-synthesis) observation can be reasoned about
+// independently of the surrounding pipeline.
 const DURATION_BUDGET_SCHEMA_VERSION = "duration_budget_v1";
 const DETERMINISTIC_ESTIMATOR_VERSION = "char_rate_v1";
 
-// Section types that contain learner practice and may therefore be repeated as
-// additional whole passes. Everything else (brief_intro, brief_outro, the
-// listen-only natural_dialogue_* passes, setup, etc.) is left untouched.
+// Section types that contain learner practice. Retained only so downstream
+// consumers can classify practice sections; it no longer drives any replay.
 const PRACTICE_SECTION_TYPES = new Set([
   "guided_dialogue",
   "progressive_sentences",
@@ -35,26 +33,12 @@ const PRACTICE_SECTION_TYPES = new Set([
 ]);
 
 // Deterministic speech-duration model (offline, no synthesis required). The
-// absolute calibration only needs to be internally consistent: the budgeter and
-// the acceptance tests use this same estimator, so the produced ratios are
-// stable and reproducible.
+// absolute calibration only needs to be internally consistent: the estimator and
+// the acceptance tests use this same model, so the produced estimates are stable
+// and reproducible.
 const SPEECH_BASE_MS = 350;
 const MS_PER_JP_CHAR = 140;
 const MS_PER_LATIN_CHAR = 55;
-
-// Safe caps for the budgeting levers.
-const MAX_PRACTICE_PASSES = 8;
-const MAX_REPEAT_COUNT = 4; // honoured end-to-end by the playback pipeline; contract bound.
-const MIN_PAUSE_MS = 400;
-const MAX_PAUSE_MS = 5600;
-const MAX_PAUSE_FACTOR = 2.0;
-const MIN_PAUSE_FACTOR = 0.5;
-
-// Acceptance band targets.
-const TARGET_LOWER_RATIO = 0.9;
-const TARGET_UPPER_RATIO = 1.05;
-const OVERSHOOT_GUARD_RATIO = 1.08;
-const HARD_OVER_RATIO = 1.2;
 
 const BUDGETER_ERROR_CODE = "EPISODE_DURATION_BUDGET_INVALID";
 
@@ -151,163 +135,11 @@ function isPracticeSectionType(sectionType) {
   return PRACTICE_SECTION_TYPES.has(String(sectionType || "").trim());
 }
 
-function isPracticeStep(step) {
-  return Boolean(step) && isPracticeSectionType(step.sectionType);
-}
-
-function isLearnerResponseStep(step) {
-  return Boolean(step) && step.expectsLearnerResponse === true;
-}
-
-function isRepeatableInteraction(step) {
-  const interaction = String((step && step.interaction) || "").trim();
-  return interaction === "repeat" || interaction === "shadow";
-}
-
-function clampPauseMs(value) {
-  return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
-}
-
-// Group a flat playback-step list into contiguous runs that share the same
-// sectionId, preserving order.
-function groupContiguousSections(steps) {
-  const groups = [];
-  let current = null;
-  for (const step of steps) {
-    if (!current || current.sectionId !== step.sectionId) {
-      current = { sectionId: step.sectionId, sectionType: step.sectionType, steps: [] };
-      groups.push(current);
-    }
-    current.steps.push(step);
-  }
-  return groups;
-}
-
-// Lever 1: append whole additional practice passes. Each practice section's
-// canonical (first-pass) steps keep their original stepId; passes 2..N replay the
-// exact same steps with unique deterministic stepId `${baseStepId}__p${n}`. All
-// other fields (sectionId, sectionType, role, text, speechText, pronunciation_kana,
-// repeatCount, pauseAfterMs, synthesisSpeed, interaction, expectsLearnerResponse)
-// are preserved verbatim. Duplicates are inserted immediately after the run.
-function expandPracticePasses(steps, passCount) {
-  if (passCount <= 1) {
-    return steps.map((step) => ({ ...step }));
-  }
-
-  const groups = groupContiguousSections(steps);
-  const rebuilt = [];
-  for (const group of groups) {
-    rebuilt.push(...group.steps.map((step) => ({ ...step })));
-    if (!isPracticeSectionType(group.sectionType)) {
-      continue;
-    }
-    for (let pass = 2; pass <= passCount; pass += 1) {
-      for (const baseStep of group.steps) {
-        rebuilt.push({ ...baseStep, stepId: `${baseStep.stepId}__p${pass}` });
-      }
-    }
-  }
-  return rebuilt;
-}
-
-function estimatePracticeMs(steps, estimateSpeech = estimateStepSpeechMs) {
-  let total = 0;
-  for (const step of steps) {
-    if (isPracticeStep(step)) {
-      total += estimateStepTotalMs(step, estimateSpeech);
-    }
-  }
-  return total;
-}
-
-function estimateFixedMs(steps, estimateSpeech = estimateStepSpeechMs) {
-  let total = 0;
-  for (const step of steps) {
-    if (!isPracticeStep(step)) {
-      total += estimateStepTotalMs(step, estimateSpeech);
-    }
-  }
-  return total;
-}
-
-// Lever 2: bounded repeat/shadow cycles. Increment repeatCount one step at a time
-// (in deterministic playback order) up to MAX_REPEAT_COUNT, only while it does not
-// push the estimate past the overshoot guard.
-function applyRepeatCycles(steps, fixedMs, targetMs, estimateSpeech = estimateStepSpeechMs) {
-  const repeatable = steps.filter((step) => isPracticeStep(step) && isRepeatableInteraction(step));
-  let applied = false;
-  let progressed = true;
-  while (progressed) {
-    progressed = false;
-    for (const step of repeatable) {
-      if (step.repeatCount >= MAX_REPEAT_COUNT) {
-        continue;
-      }
-      const current = fixedMs + estimatePracticeMs(steps, estimateSpeech);
-      if (current >= targetMs) {
-        return applied;
-      }
-      const perOccurrence = estimateSpeech(step)
-        + (Number.isFinite(step.pauseAfterMs) && step.pauseAfterMs > 0 ? step.pauseAfterMs : 0);
-      const projected = current + perOccurrence;
-      if (projected > targetMs * OVERSHOOT_GUARD_RATIO) {
-        continue;
-      }
-      step.repeatCount += 1;
-      applied = true;
-      progressed = true;
-    }
-  }
-  return applied;
-}
-
-// Lever 3: bounded learner-response pause scaling to close (or reduce) the
-// remaining gap smoothly. Returns the factor actually applied (1 == no change).
-function applyPauseScaling(steps, fixedMs, targetMs, estimateSpeech = estimateStepSpeechMs) {
-  const pauseSteps = steps.filter(
-    (step) => isPracticeStep(step)
-      && isLearnerResponseStep(step)
-      && Number.isFinite(step.pauseAfterMs)
-      && step.pauseAfterMs > 0
-  );
-  if (pauseSteps.length === 0) {
-    return 1;
-  }
-
-  const practiceMs = estimatePracticeMs(steps, estimateSpeech);
-  const currentTotal = fixedMs + practiceMs;
-  const pauseTotal = pauseSteps.reduce((sum, step) => sum + step.pauseAfterMs, 0);
-  if (pauseTotal <= 0) {
-    return 1;
-  }
-
-  const remaining = targetMs - currentTotal;
-  let factor = 1 + remaining / pauseTotal;
-  factor = Math.max(MIN_PAUSE_FACTOR, Math.min(MAX_PAUSE_FACTOR, factor));
-  if (Math.abs(factor - 1) < 0.0001) {
-    return 1;
-  }
-
-  for (const step of pauseSteps) {
-    step.pauseAfterMs = clampPauseMs(step.pauseAfterMs * factor);
-  }
-  return factor;
-}
-
-function resolveTargetMs(targetDurationSec) {
-  const numeric = Number(targetDurationSec);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
-    return null;
-  }
-  return Math.round(numeric) * 1000;
-}
-
 function toSeconds(ms) {
   return Math.round(ms) / 1000;
 }
 
-// Re-number playbackOrder sequentially so duplicated passes occupy the correct
-// deterministic positions.
+// Preserve deterministic playback order on the returned copy.
 function resequence(steps) {
   for (let i = 0; i < steps.length; i += 1) {
     steps[i].playbackOrder = i;
@@ -316,16 +148,17 @@ function resequence(steps) {
 }
 
 /**
- * Deterministically budget a flat playback-step list toward targetDurationSec
- * without changing its unique content. The canonical episode is never touched.
+ * Observe (estimate) the playback duration of a flat playback-step list WITHOUT
+ * changing its content. The canonical episode is never touched and no replay is
+ * ever introduced: the returned playback steps are the input steps unchanged.
  *
- * The same shared policy engine drives both pre-synthesis (estimated) and
- * post-synthesis (measured) budgeting. The only difference is the injected
- * speech-duration estimator; the levers (whole practice passes, bounded
- * repeat/shadow cycles, bounded learner-response pauses) are identical.
+ * The same deterministic estimator drives both pre-synthesis (estimated) and
+ * post-synthesis (measured) observation; the only difference is the injected
+ * speech-duration estimator. There are no duration-target levers: content volume
+ * is chosen up front via practiceLength, and runtime is an observational result.
  *
  * @param {Array<object>} playbackSteps playback steps from buildPlaybackStepsFromEpisode.
- * @param {object} options { targetDurationSec, estimateSpeechMs?, basis? }
+ * @param {object} options { estimateSpeechMs?, basis? }
  * @returns {{ playbackSteps: Array<object>, diagnostics: object }}
  */
 function budgetPlaybackSteps(playbackSteps, options) {
@@ -336,128 +169,24 @@ function budgetPlaybackSteps(playbackSteps, options) {
   const opts = options && typeof options === "object" ? options : {};
   const estimateSpeech = resolveSpeechEstimator(opts.estimateSpeechMs);
   const basis = opts.basis === "measured_synthesis" ? "measured_synthesis" : "estimated";
-  const targetMs = resolveTargetMs(opts.targetDurationSec);
   const cloned = playbackSteps.map((step) => ({ ...step }));
-  const estimatedBeforeMs = estimatePlaybackStepsDurationMs(cloned, estimateSpeech);
-
-  // Duration band for the resolved target (diagnostics only; the existing
-  // point-target budgeting behavior is unchanged).
-  const band = targetMs === null ? null : getTargetDurationBand(Math.round(targetMs / 1000));
-
-  const baseDiagnostics = {
-    schemaVersion: DURATION_BUDGET_SCHEMA_VERSION,
-    basis,
-    status: "skipped",
-    estimatorVersion: DETERMINISTIC_ESTIMATOR_VERSION,
-    targetDurationSec: targetMs === null ? null : Math.round(targetMs / 1000),
-    targetMinSec: band ? band.minSec : null,
-    targetMaxSec: band ? band.maxSec : null,
-    estimatedBeforeSec: toSeconds(estimatedBeforeMs),
-    estimatedAfterSec: toSeconds(estimatedBeforeMs),
-    appliedStrategy: [],
-    passCount: 1,
-    ratio: null,
-    warnings: []
-  };
-
-  // Without a usable target we leave the playback steps exactly as built.
-  if (targetMs === null) {
-    baseDiagnostics.status = "skipped";
-    baseDiagnostics.warnings.push("BUDGET_TARGET_MISSING");
-    return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
-  }
-
-  const hasPractice = cloned.some(isPracticeStep);
-  if (!hasPractice) {
-    baseDiagnostics.status = "unchanged";
-    baseDiagnostics.ratio = estimatedBeforeMs / targetMs;
-    baseDiagnostics.warnings.push("BUDGET_NO_PRACTICE_SECTION");
-    return { playbackSteps: resequence(cloned), diagnostics: baseDiagnostics };
-  }
-
-  const unitMs = estimatePracticeMs(cloned, estimateSpeech); // one canonical pass
-  const fixedMs = estimateFixedMs(cloned, estimateSpeech); // intro/outro/listen-only, constant
-
-  const appliedStrategy = [];
-
-  // Lever 1: whole additional practice passes. Choose the pass count whose total
-  // lands at or just below the target so finer levers can close the gap upward.
-  let passCount = 1;
-  if (unitMs > 0) {
-    const ideal = Math.floor((targetMs - fixedMs) / unitMs);
-    passCount = Math.max(1, Math.min(MAX_PRACTICE_PASSES, ideal));
-    // If staying one pass under leaves us far below target and one more pass would
-    // not breach the hard-over guard, prefer the closer pass count.
-    const underTotal = fixedMs + unitMs * passCount;
-    const overTotal = fixedMs + unitMs * (passCount + 1);
-    if (
-      passCount < MAX_PRACTICE_PASSES
-      && targetMs - underTotal > overTotal - targetMs
-      && overTotal <= targetMs * HARD_OVER_RATIO
-    ) {
-      passCount += 1;
-    }
-  }
-
-  let budgeted = expandPracticePasses(cloned, passCount);
-  if (passCount > 1) {
-    appliedStrategy.push(`practice_passes:${passCount}`);
-  }
-
-  let estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
-
-  // Lever 2: bounded repeat/shadow cycles to climb toward the target.
-  if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO) {
-    const changed = applyRepeatCycles(budgeted, fixedMs, targetMs, estimateSpeech);
-    if (changed) {
-      appliedStrategy.push("repeat_cycles");
-    }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
-  }
-
-  // Lever 3: bounded learner-response pause scaling to close the remaining gap
-  // (upward when under target, downward when over and reduction is possible).
-  if (estimatedAfterMs < targetMs * TARGET_LOWER_RATIO || estimatedAfterMs > targetMs) {
-    const factor = applyPauseScaling(budgeted, fixedMs, targetMs, estimateSpeech);
-    if (factor !== 1) {
-      appliedStrategy.push(factor > 1 ? "pause_expand" : "pause_compress");
-    }
-    estimatedAfterMs = fixedMs + estimatePracticeMs(budgeted, estimateSpeech);
-  }
-
-  const warnings = [];
-  if (estimatedAfterMs > targetMs * HARD_OVER_RATIO) {
-    // Mandatory content alone exceeds the target; it is preserved and we warn.
-    warnings.push("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET");
-  }
-
-  const ratio = estimatedAfterMs / targetMs;
-
-  let status;
-  if (warnings.includes("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET")) {
-    status = "limited";
-  } else if (appliedStrategy.length > 0) {
-    status = "applied";
-  } else {
-    status = "unchanged";
-  }
+  const estimatedMs = estimatePlaybackStepsDurationMs(cloned, estimateSpeech);
 
   return {
-    playbackSteps: resequence(budgeted),
+    playbackSteps: resequence(cloned),
     diagnostics: {
       schemaVersion: DURATION_BUDGET_SCHEMA_VERSION,
       basis,
-      status,
+      status: "observational",
       estimatorVersion: DETERMINISTIC_ESTIMATOR_VERSION,
-      targetDurationSec: Math.round(targetMs / 1000),
-      targetMinSec: band ? band.minSec : null,
-      targetMaxSec: band ? band.maxSec : null,
-      estimatedBeforeSec: toSeconds(estimatedBeforeMs),
-      estimatedAfterSec: toSeconds(estimatedAfterMs),
-      appliedStrategy,
-      passCount,
-      ratio: Number(ratio.toFixed(4)),
-      warnings
+      estimatedDurationSec: toSeconds(estimatedMs),
+      // Retained for backward compatibility with existing diagnostics consumers;
+      // equal to estimatedDurationSec because no budgeting mutation occurs.
+      estimatedAfterSec: toSeconds(estimatedMs),
+      // Exactly one pass over the unique content; replay passes were removed.
+      passCount: 1,
+      appliedStrategy: [],
+      warnings: []
     }
   };
 }
@@ -473,13 +202,5 @@ module.exports = {
   PRACTICE_SECTION_TYPES,
   BUDGETER_ERROR_CODE,
   DURATION_BUDGET_SCHEMA_VERSION,
-  DETERMINISTIC_ESTIMATOR_VERSION,
-  MAX_PRACTICE_PASSES,
-  MAX_REPEAT_COUNT,
-  MIN_PAUSE_MS,
-  MAX_PAUSE_MS,
-  TARGET_LOWER_RATIO,
-  TARGET_UPPER_RATIO,
-  OVERSHOOT_GUARD_RATIO,
-  HARD_OVER_RATIO
+  DETERMINISTIC_ESTIMATOR_VERSION
 };

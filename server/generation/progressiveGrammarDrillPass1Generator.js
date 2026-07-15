@@ -1,7 +1,7 @@
 "use strict";
 
 const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGrammarDrillPass1PromptBuilder");
-const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
+const { resolvePracticeLength, resolveDrillContentCount } = require("./drillCoreProfiles");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
@@ -31,12 +31,12 @@ const progressiveReviewRunner = createReviewRunner({
 });
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
-    // Stage 4: the unique core set is stable and independent of targetDurationSec.
-    // Playback duration is scaled downstream by the deterministic budgeter (extra
-    // practice passes, repeat/shadow cycles, pause adjustments), never by inventing
-    // more unique sentences.
-    function resolveExpectedPairCount() {
-      return PROGRESSIVE_CORE_PAIR_COUNT;
+    // The unique core set size is chosen by the content-volume mode
+    // (practiceLength: short/normal/long). It does NOT target an exact runtime;
+    // additional unique sentences are only ever produced by selecting a larger
+    // content-volume mode, never by replaying existing content.
+    function resolveExpectedPairCount(practiceLength) {
+      return resolveDrillContentCount("progressive", practiceLength);
     }
 
   const adapter = (options && options.adapter) || null;
@@ -186,12 +186,14 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
     const targetDurationSec = Number(source.targetDurationSec);
     const duration = Number.isFinite(targetDurationSec) && targetDurationSec > 0 ? Math.round(targetDurationSec) : 300;
+    const practiceLength = resolvePracticeLength(source);
 
     return {
       topic: String(source.topic || "").trim(),
       grammarTarget,
       learnerLevel,
       targetDurationSec: duration,
+      practiceLength,
       topicPreferences: Array.isArray(source.topicPreferences) ? source.topicPreferences : []
     };
   }
@@ -363,7 +365,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
   async function generatePass1(input) {
     const normalized = normalizeInput(input);
-    const expectedPairCount = resolveExpectedPairCount();
+    const expectedPairCount = resolveExpectedPairCount(normalized.practiceLength);
     const generationAttempts = mode === "mock" ? 1 : 3;
 
     let lastFailureDiagnostics = ["progressive_generation_failed"];
@@ -375,6 +377,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       // separate adapter property, which providerAdapter would ignore.
       const prompt = buildProgressiveGrammarDrillPass1Prompt({
         ...normalized,
+        requestedPairCount: expectedPairCount,
         rejectionFeedback
       });
 

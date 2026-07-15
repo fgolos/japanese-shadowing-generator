@@ -88,27 +88,28 @@ free-topic behavior. It is **not** a universal-request content source.
 
 #### Vocabulary term capacity
 
-The adapter enforces the finalized vocabulary generator's per-duration term
-capacity. After trimming and exact-deduplicating the term pool, a manual term
-count that exceeds capacity fails adaptation with
+The adapter enforces the finalized vocabulary generator's content-volume term
+capacity for the selected `practiceLength`. After trimming and exact-deduplicating
+the term pool, a term count that exceeds capacity fails adaptation with
 `ADAPTER_VOCABULARY_CAPACITY_EXCEEDED` and deterministic diagnostics
-(`{ suppliedCount, capacity, targetDurationSec }`). Terms are never truncated or
+(`{ suppliedCount, capacity, practiceLength }`). Terms are never truncated or
 silently discarded. The capacity mapping lives in **one shared compatibility
-module**, `server/generation/generatorCompatibilityProfiles.js`, which exports
-`VOCABULARY_TERM_CAPACITY_BY_DURATION_SEC` and the
-`getVocabularyTermCapacity(targetDurationSec)` helper:
+module**, `server/generation/generatorCompatibilityProfiles.js`, whose
+`getVocabularyTermCapacity(practiceLength)` helper mirrors the shared vocabulary
+content profile in `drillCoreProfiles.js`:
 
-| `targetDurationSec` | term capacity |
-| ------------------- | ------------- |
-| `180`               | `4`           |
-| `300`               | `7`           |
-| `420`               | `10`          |
+| `practiceLength` | term capacity |
+| ---------------- | ------------- |
+| `short`          | `5`           |
+| `normal`         | `7`           |
+| `long`           | `10`          |
 
-This single source of truth is consumed by **both** the adapter and the
-`planned_generation_input_v1` contract, mirroring
-`vocabularyDrillGenerator.resolveItemProfile` /
+A legacy `targetDurationSec` maps to a `practiceLength` (`180 -> short`,
+`300 -> normal`, `420 -> long`) before capacity is resolved. This single source of
+truth is consumed by **both** the adapter and the `planned_generation_input_v1`
+contract, mirroring `vocabularyDrillGenerator.resolveItemProfile` /
 `vocabularyDrillPromptBuilder`. **Any later phase must keep this compatibility
-constant aligned with the existing generator profile.**
+profile aligned with the generator profile.**
 
 ### Transformation drill
 - `topic` ← `episodePlan.interpretedGoal`
@@ -149,6 +150,9 @@ never silently lost.
 
 - `settings.targetDurationSec === targetDurationSec`
   (`PLANNED_INPUT_DURATION_MISMATCH`).
+- `settings.practiceLength === practiceLength`
+  (`PLANNED_INPUT_PRACTICE_LENGTH_MISMATCH`). The top-level `practiceLength`
+  (`short` | `normal` | `long`) is required and selects the content volume.
 - For `progressive_sentence_drill` and `vocabulary_drill`,
   `generatorInput.learnerLevel === settings.learnerLevel`
   (`PLANNED_INPUT_LEARNER_LEVEL_MISMATCH`).

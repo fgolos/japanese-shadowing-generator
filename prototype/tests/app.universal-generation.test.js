@@ -25,7 +25,7 @@ test("universal builder produces the exact canonical text-only request shape", (
     text: "  Practice ～といい for hopes.  ",
     image: null,
     practiceFormat: PRACTICE_FORMATS.AUTO,
-    targetDurationSec: 300
+    practiceLength: "normal"
   });
 
   assert.deepEqual(payload, {
@@ -34,8 +34,28 @@ test("universal builder produces the exact canonical text-only request shape", (
       images: []
     },
     practiceFormat: "auto",
-    targetDurationSec: 300
+    practiceLength: "normal"
   });
+});
+
+test("frontend sends practiceLength instead of minute duration", () => {
+  // The minute-duration selector has been retired. The universal request builder
+  // now emits a content-volume practiceLength and never a targetDurationSec.
+  for (const practiceLength of ["short", "normal", "long"]) {
+    const payload = buildUniversalEpisodeRequestPayload({
+      text: "study",
+      image: null,
+      practiceFormat: PRACTICE_FORMATS.AUTO,
+      practiceLength
+    });
+    assert.equal(payload.practiceLength, practiceLength, `practiceLength ${practiceLength} is forwarded`);
+    assert.equal("targetDurationSec" in payload, false, "no legacy minute-duration field is sent");
+  }
+
+  // The app source no longer references the retired duration selector or field.
+  const source = readAppSource();
+  assert.equal(source.includes("getSelectedDurationSecFromDom"), false, "retired duration DOM reader is gone");
+  assert.equal(source.includes("durationSelect"), false, "retired duration selector reference is gone");
 });
 
 test("universal builder wraps a single image into a one-item images array", () => {
@@ -43,7 +63,7 @@ test("universal builder wraps a single image into a one-item images array", () =
     text: "",
     image: VALID_IMAGE,
     practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
-    targetDurationSec: 420
+    practiceLength: "long"
   });
 
   assert.equal(payload.input.text, "");
@@ -54,7 +74,7 @@ test("universal builder wraps a single image into a one-item images array", () =
     dataUrl: VALID_IMAGE.dataUrl
   });
   assert.equal(payload.practiceFormat, "transformation_drill");
-  assert.equal(payload.targetDurationSec, 420);
+  assert.equal(payload.practiceLength, "long");
 });
 
 test("universal builder forwards text and a single image together", () => {

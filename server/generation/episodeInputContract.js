@@ -31,6 +31,12 @@ const {
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
 const { TARGET_DURATION_BANDS, DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
+const {
+  PRACTICE_LENGTHS,
+  DEFAULT_PRACTICE_LENGTH,
+  isValidPracticeLength,
+  practiceLengthFromLegacyDurationSec
+} = require("./drillCoreProfiles");
 
 // Initially enforce the currently supported image MIME types.
 const SUPPORTED_IMAGE_MIME_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp"]);
@@ -44,7 +50,11 @@ const ALLOWED_TARGET_DURATIONS_SEC = Object.freeze(
 const ALLOWED_TARGET_DURATION_SET = new Set(ALLOWED_TARGET_DURATIONS_SEC);
 const DEFAULT_TARGET_DURATION_SEC = DEFAULT_GENERATION_SETTINGS.targetDurationSec;
 
-const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "targetDurationSec"]);
+// practiceLength is the current content-volume request field. targetDurationSec
+// is retained ONLY as temporary legacy compatibility input (mapped to a
+// practiceLength); it is never interpreted as a duration target downstream.
+const ALLOWED_PRACTICE_LENGTHS = PRACTICE_LENGTHS;
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec"]);
 const ALLOWED_INPUT_KEYS = new Set(["text", "images"]);
 const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
 
@@ -60,7 +70,8 @@ const EPISODE_INPUT_ERROR_CODES = Object.freeze({
   EPISODE_INPUT_PRACTICE_FORMAT_INVALID: "EPISODE_INPUT_PRACTICE_FORMAT_INVALID",
   EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN: "EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN",
   EPISODE_INPUT_PRACTICE_FORMAT_DISABLED: "EPISODE_INPUT_PRACTICE_FORMAT_DISABLED",
-  EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID"
+  EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID",
+  EPISODE_INPUT_PRACTICE_LENGTH_INVALID: "EPISODE_INPUT_PRACTICE_LENGTH_INVALID"
 });
 
 function reject(errorCode, userMessage) {
@@ -223,6 +234,32 @@ function normalizeTargetDurationSec(value) {
   return { ok: true, targetDurationSec: value };
 }
 
+// Resolve the content-volume mode (practiceLength). An explicitly supplied valid
+// practiceLength ALWAYS takes precedence. When it is absent, a supplied legacy
+// targetDurationSec is mapped to a practiceLength purely as temporary
+// compatibility input. Otherwise the safe default ("normal") applies. The legacy
+// mapping only selects a content volume; it never re-introduces a duration target.
+function normalizePracticeLength(rawPracticeLength, legacyTargetDurationSec, legacyDurationSupplied) {
+  if (typeof rawPracticeLength !== "undefined") {
+    if (!isValidPracticeLength(rawPracticeLength)) {
+      return {
+        ok: false,
+        errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_LENGTH_INVALID
+      };
+    }
+    return { ok: true, practiceLength: rawPracticeLength };
+  }
+
+  if (legacyDurationSupplied) {
+    const legacy = practiceLengthFromLegacyDurationSec(legacyTargetDurationSec);
+    if (legacy) {
+      return { ok: true, practiceLength: legacy };
+    }
+  }
+
+  return { ok: true, practiceLength: DEFAULT_PRACTICE_LENGTH };
+}
+
 // Normalize and structurally validate a universal episode request.
 //
 // Returns:
@@ -324,6 +361,18 @@ function normalizeEpisodeInputRequest(request) {
     );
   }
 
+  const practiceLengthResult = normalizePracticeLength(
+    request.practiceLength,
+    targetDurationResult.targetDurationSec,
+    Object.prototype.hasOwnProperty.call(request, "targetDurationSec")
+  );
+  if (!practiceLengthResult.ok) {
+    return reject(
+      practiceLengthResult.errorCode,
+      "practiceLength must be one of \"short\", \"normal\", or \"long\"."
+    );
+  }
+
   return {
     ok: true,
     normalizedRequest: {
@@ -332,6 +381,10 @@ function normalizeEpisodeInputRequest(request) {
         images
       },
       practiceFormat: practiceFormatResult.practiceFormat,
+      practiceLength: practiceLengthResult.practiceLength,
+      // Retained only for temporary legacy compatibility with downstream layers
+      // that have not yet been migrated; downstream content selection uses
+      // practiceLength, never this value as a duration target.
       targetDurationSec: targetDurationResult.targetDurationSec
     }
   };
@@ -340,6 +393,8 @@ function normalizeEpisodeInputRequest(request) {
 module.exports = {
   SUPPORTED_IMAGE_MIME_TYPES,
   ALLOWED_TARGET_DURATIONS_SEC,
+  ALLOWED_PRACTICE_LENGTHS,
+  DEFAULT_PRACTICE_LENGTH,
   EPISODE_INPUT_ERROR_CODES,
   DEFAULT_TARGET_DURATION_SEC,
   isStructurallyValidNormalizedImage,

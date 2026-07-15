@@ -1,19 +1,43 @@
-# Duration Budgeting (Estimated + Measured)
+# Duration Budgeting (Observational, Estimated + Measured)
 
-This document describes how episode playback duration is budgeted toward the
-requested `targetDurationSec`. Budgeting operates entirely on **playback
-artefacts** (playback steps, instances, pauses, and practice passes). It never
-changes the canonical episode's unique teaching content, and it never alters
-source-bound answers, vocabulary, grounding decisions, or the dialogue/ruby
-gates.
+Episode runtime is no longer a controlled target. The exact-minute-duration
+target model and the whole-practice **replay-pass product model** have both been
+**removed**. How much unique content an episode contains is chosen up front by
+`practiceLength` (`short` | `normal` | `long`); the resulting runtime is a
+best-effort, **observational** consequence of that content volume.
 
-Budgeting runs in two phases:
+Duration budgeting therefore only ever *observes* (estimates/measures) the
+playback duration of the already-built canonical episode. It never duplicates
+playback steps into additional practice passes, never scales pauses to hit a
+runtime, never pads with silence, and never invents, drops, rewrites, or reorders
+content. It also never alters source-bound answers, vocabulary, grounding
+decisions, or the dialogue/ruby gates.
 
-1. **Estimated (pre-synthesis) budgeting** — deterministic, before any speech is
-   synthesized.
-2. **Measured (post-synthesis) recalibration** — uses the durations of speech
-   that was **already synthesized for the episode**. It performs **no additional
+Observation runs in two phases:
+
+1. **Estimated (pre-synthesis) observation** — deterministic, before any speech
+   is synthesized.
+2. **Measured (post-synthesis) observation** — uses the durations of speech that
+   was **already synthesized for the episode**. It performs **no additional
    speech-provider call**.
+
+## Content volume vs. runtime
+
+`practiceLength` selects the number of UNIQUE generated items per drill format
+(`server/generation/drillCoreProfiles.js`):
+
+| drill format        | short | normal | long |
+| ------------------- | ----- | ------ | ---- |
+| progressive pairs   | 5     | 8      | 12   |
+| vocabulary items    | 5     | 7      | 10   |
+| transformation items| 5     | 8      | 12   |
+| dialogue lines      | 6     | 8      | 12   |
+
+`normal` preserves the historical baseline. A legacy `targetDurationSec` is still
+accepted purely for backward compatibility and mapped to a `practiceLength`
+(`180 -> short`, `300 -> normal`, `420 -> long`); an explicit valid
+`practiceLength` always wins. The legacy mapping never activates replay passes,
+silence filling, or exact-duration budgeting.
 
 ## Composition stage order
 
@@ -23,76 +47,73 @@ order (`generationResult.diagnostics.compositionStages`):
 ```
 episode_contract
 playback_step_adapter
-episode_duration_budget      <-- estimated (pre-synthesis) budgeting
+episode_duration_budget      <-- estimated (pre-synthesis) observation
 playback_instance_expander
 episode_synthesis_planner
 ```
 
 `episode_duration_budget` sits after the playback-step adapter and before
-instance expansion: the estimated budget decides how many practice passes,
-repeats, and pauses the playback steps carry, and expansion/synthesis planning
-then build the concrete instances and (deduplicated) synthesis requests.
+instance expansion. Because observation never mutates the playback steps, the
+budgeted plan is identical to the plan the instances are expanded from.
 
 ### Progress lifecycle
 
-The progress log surfaces the duration-budget lifecycle deterministically:
-
 - `episode_composed` is immediately followed by `duration_budgeted` (the
-  estimated budget is finalised as part of composition).
+  estimated observation is finalised as part of composition).
 - `audio_generated` is immediately followed by `duration_calibrated` (the
-  measured recalibration is finalised as part of audio generation).
+  measured observation is finalised as part of audio generation).
 
 Transcript-only generation never emits `audio_generated`, so it never emits
 `duration_calibrated`.
 
-## Estimated budgeting
+## Estimated observation
 
 `server/generation/episodeDurationBudgeter.js` — `budgetPlaybackSteps(steps, options)`.
 
 - The deterministic estimator (`char_rate_v1`) predicts per-step speech length
   from text. A custom estimator can be injected via `options.estimateSpeechMs`;
   invalid/non-finite values fall back to the deterministic estimate per step.
-- The budgeter scales playback toward the target by replaying the whole practice
-  set in additional passes and by scaling bounded pauses. It never invents,
-  drops, or rewrites unique content, and it never pads with silence beyond the
-  bounded pause maximum.
+- The returned playback steps are the input steps **unchanged** (only re-sequenced
+  for dense playback order). There is exactly **one** pass over the unique content
+  (`passCount: 1`) and no budgeting lever is ever applied (`appliedStrategy: []`).
 - `options.basis` selects `"estimated"` (default) or `"measured_synthesis"`.
 
-## Measured recalibration
+## Measured observation
 
 `server/generation/measuredDurationCalibration.js` —
 `calibrateEpisodeDurationFromSynthesis(input)`.
 
-After synthesis, the audio package recalibrates the playback plan using the
+After synthesis, the audio package re-estimates the playback plan using the
 **measured** duration of each already-synthesized request:
 
 - `measuredSpeechMs(result)` reads the measured duration from a synthesis result
   in priority order: top-level `durationMs` (mock) -> `diagnostics.durationMs`
   (azure) -> a PCM WAV-buffer parse -> `NaN`. A missing measurement triggers the
   deterministic per-step fallback and increments `missingMeasurementCount`.
-- Recalibration re-budgets from the pre-budget **source** playback steps with a
-  measured estimator (`basis: "measured_synthesis"`), then rebuilds instances and
-  the synthesis plan.
+- Re-estimation runs over the pre-budget **source** playback steps with a measured
+  estimator (`basis: "measured_synthesis"`), then rebuilds instances and the
+  synthesis plan. The steps are never duplicated or reordered, so the plan is
+  unchanged apart from benign re-sequencing.
 - **No second synthesis call.** The rebuilt synthesis plan reuses the initial
-  synthesis keys. If any source step lacks an initial synthesis key, recalibration
+  synthesis keys. If any source step lacks an initial synthesis key, re-estimation
   **fails closed** with `EPISODE_DURATION_CALIBRATION_INVALID` rather than
   inventing a new synthesis identity.
 
 ## Public diagnostics
 
 All three objects are whitelisted for persistence and contain **no** raw text,
-synthesis keys, voices, provider endpoints, keys, or exception messages.
+synthesis keys, voices, provider endpoints, keys, or exception messages. None of
+them carry a runtime target, target band, or acceptance ratio.
 
 ### `durationBudget` (estimated)
 
 ```
 schemaVersion: "duration_budget_v1"
 basis: "estimated"
-status: "skipped" | "unchanged" | "applied" | "limited"
+status: "observational"
 estimatorVersion: "char_rate_v1"
-targetDurationSec, targetMinSec, targetMaxSec
-estimatedBeforeSec, estimatedAfterSec
-appliedStrategy, passCount, ratio, warnings
+estimatedDurationSec, estimatedAfterSec
+passCount (always 1), appliedStrategy (always []), warnings (always [])
 ```
 
 ### `measuredDurationBudget` (measured)
@@ -100,46 +121,41 @@ appliedStrategy, passCount, ratio, warnings
 ```
 schemaVersion: "duration_budget_v1"
 basis: "measured_synthesis"
-status: "applied" | "unchanged" | "limited" | "unavailable"
+status: "observational" | "unavailable"
 estimatorVersion: "char_rate_v1"
-targetDurationSec, targetMinSec, targetMaxSec
-projectedBeforeSec, projectedAfterSec
-appliedStrategy, passCount, ratio
+estimatedDurationSec, projectedAfterSec
+passCount (always 1), appliedStrategy (always [])
 replanApplied
 measuredSpeechItemCount, missingMeasurementCount
 estimatedToMeasuredSpeechRatio
 warnings
 ```
 
-When recalibration does not run (transcript-only, or missing budget/target), the
+When re-estimation does not run (transcript-only, or no pre-budget source), the
 measured budget is reported with `status: "unavailable"`.
 
 ### `durationReview` (derived)
 
-`server/generation/durationReview.js` — `buildDurationReview(input)`. Compares
-the target band against the estimate, the actual audio, and the sync duration:
+`server/generation/durationReview.js` — `buildDurationReview(input)`. Reports the
+observed durations and their relationships for transparency, plus the selected
+`practiceLength`. It never compares runtime to a target band and never classifies
+a run as short/long/over/under.
 
 ```
-targetDurationSec, targetMinSec, targetMaxSec
+basis: "observational"
+practiceLength
 estimatedDurationSec, actualAudioDurationSec, syncDurationSec
-actualDeltaSec, actualBand
-estimatedDeltaSec, estimatedBand
 estimateToActualDeltaSec, estimateToActualRatio
 syncToAudioDeltaSec
 calibrationApplied, calibrationStatus   ("not_run" when no recalibration ran)
 ```
 
-## Warnings, `limited`, and `unreachable`
+## Warnings
 
-- `DURATION_MANDATORY_CONTENT_EXCEEDS_TARGET` — the mandatory (non-practice)
-  content alone already exceeds the target. Status becomes `limited`.
-- `DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS` — even the maximum number of whole
-  practice passes with bounded pauses cannot reach the band. Status becomes
-  `limited`; the target is **not** padded with silence.
 - `DURATION_MEASURED_DATA_INCOMPLETE` — one or more requests lacked a measured
   duration (`missingMeasurementCount > 0`); the deterministic per-step estimate
   was used for those.
 
-`limited` always succeeds (it never fails generation) and never introduces silence
-filler or new content — it simply reports that the band could not be reached
-within the allowed levers.
+There are no `limited` / `unreachable` / `mandatory-content-exceeds-target`
+warnings: with no runtime target there is nothing to be unreachable, and content
+volume is fixed by `practiceLength` before any observation runs.

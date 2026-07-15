@@ -8,27 +8,24 @@ const { buildTextbookExerciseDrillEpisode } = require("../../server/generation/t
 const { composeEpisodeScaffolding } = require("../../server/generation/episodeScaffoldingComposer");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 const {
-  isPracticeSectionType,
-  MAX_PAUSE_MS,
-  MAX_PRACTICE_PASSES
+  isPracticeSectionType
 } = require("../../server/generation/episodeDurationBudgeter");
 const {
   calibrateEpisodeDurationFromSynthesis
 } = require("../../server/generation/measuredDurationCalibration");
 
 // Stage B2 measured-recalibration acceptance matrix: 4 canonical episode types x
-// {180, 300, 420}s, exercised through the REAL composition boundary and then the
-// REAL measured-recalibration path. Fully offline (no Azure, no network); measured
-// durations are injected deterministically from the synthesized request text so the
-// recalibration runs WITHOUT a second speech-provider call. We assert that measured
-// recalibration:
+// measured speech scales, exercised through the REAL composition boundary and then
+// the REAL measured-recalibration path. Fully offline (no Azure, no network);
+// measured durations are injected deterministically from the synthesized request
+// text so the recalibration runs WITHOUT a second speech-provider call.
+//
+// The exact-minute-duration target model and the whole-practice replay-pass product
+// model have both been REMOVED. Measured recalibration is OBSERVATIONAL: it
 //   - never alters the canonical episode,
 //   - never changes the unique teaching content (byte-identical set),
 //   - never introduces a synthesis identity that was not already synthesized,
-//   - lands within the target band when feasible, otherwise reports a limited
-//     warning without silence filler.
-
-const DURATIONS = [180, 300, 420];
+//   - never duplicates steps into replay passes or targets a runtime band.
 
 const ROLE_OPTIONS = {
   defaults: {
@@ -143,29 +140,29 @@ function synthesizeAll(plan, scale) {
   return byKey;
 }
 
-function calibrate(initial, synthesizedByKey, targetDurationSec) {
+function calibrate(initial, synthesizedByKey) {
   return calibrateEpisodeDurationFromSynthesis({
     sourcePlaybackSteps: initial.durationBudgetSourcePlaybackSteps,
     initialPlaybackSteps: initial.playbackSteps,
     initialPlaybackInstances: initial.playbackInstances,
     initialSynthesisPlan: initial.synthesisPlan,
-    synthesizedByKey,
-    targetDurationSec
+    synthesizedByKey
   });
 }
 
 // --- Matrix ------------------------------------------------------------------
 
+const MEASURED_SCALES = [0.5, 1.0, 1.6];
+
 for (const formatId of Object.keys(FORMATS)) {
-  for (const targetDurationSec of DURATIONS) {
-    test(`measured recalibration preserves content and identity for ${formatId} @ ${targetDurationSec}s`, () => {
-      const initial = composeEpisodeScaffolding(FORMATS[formatId](), ROLE_OPTIONS, { targetDurationSec });
+  for (const scale of MEASURED_SCALES) {
+    test(`measured recalibration preserves content and identity for ${formatId} at measured scale ${scale}`, () => {
+      const initial = composeEpisodeScaffolding(FORMATS[formatId](), ROLE_OPTIONS);
       const referenceEpisode = JSON.parse(JSON.stringify(initial.episode));
       const sourceContent = practiceContentSet(initial.durationBudgetSourcePlaybackSteps);
 
-      // Measured speech is ~1.6x the estimate to force a genuine recalibration.
-      const synthesizedByKey = synthesizeAll(initial.synthesisPlan, 1.6);
-      const calibration = calibrate(initial, synthesizedByKey, targetDurationSec);
+      const synthesizedByKey = synthesizeAll(initial.synthesisPlan, scale);
+      const calibration = calibrate(initial, synthesizedByKey);
       const budget = calibration.measuredDurationBudget;
 
       // Canonical episode is never touched, remains valid.
@@ -191,25 +188,22 @@ for (const formatId of Object.keys(FORMATS)) {
         assert.ok(initialKeys.has(link.synthesisKey), "every instance maps to a synthesized key");
       }
 
-      // Playback step ids remain unique after any pass duplication.
+      // Playback step ids remain unique and carry no replay-pass suffix.
       const stepIds = calibration.playbackSteps.map((step) => step.stepId);
       assert.equal(new Set(stepIds).size, stepIds.length, "playback step ids unique");
-
-      // Within band when feasible, otherwise limited with a warning and no filler.
-      assert.ok(["applied", "unchanged", "limited"].includes(budget.status), `unexpected status ${budget.status}`);
-      if (budget.status === "limited") {
-        assert.ok(budget.warnings.length > 0, "limited status carries a warning");
-        assert.ok(budget.passCount <= MAX_PRACTICE_PASSES, "passes never exceed the maximum");
-      } else {
-        assert.ok(budget.ratio >= 0.7, `feasible budget must not starve below 0.7 (got ${budget.ratio})`);
-      }
-
-      // Pauses are always bounded — measured recalibration never pads with silence.
       for (const step of calibration.playbackSteps) {
-        if (Number.isFinite(step.pauseAfterMs)) {
-          assert.ok(step.pauseAfterMs <= MAX_PAUSE_MS, "pauses bounded by the maximum");
-        }
+        assert.ok(!/__p\d+$/.test(String(step.stepId)), "no replay-pass suffix on any step id");
       }
+
+      // Observational budget: exactly one pass, no lever, no target band, no replan.
+      assert.equal(budget.status, "observational", "measured budget is always observational");
+      assert.equal(budget.passCount, 1, "exactly one pass over the content");
+      assert.deepEqual(budget.appliedStrategy, [], "no budgeting lever is applied");
+      assert.equal(budget.replanApplied, false, "unchanged single-pass content triggers no replan");
+      assert.deepEqual(budget.warnings, [], "complete measurements carry no warnings");
+      assert.equal(budget.ratio, undefined, "no runtime target ratio is reported");
+      assert.equal(budget.targetMaxSec, undefined, "no target band is reported");
+      assert.ok(Number.isFinite(budget.projectedAfterSec), "a finite measured projection is reported");
     });
   }
 }

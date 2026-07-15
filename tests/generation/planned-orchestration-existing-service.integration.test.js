@@ -164,7 +164,7 @@ test("isolated orchestration drives the real service to a progressive_grammar_dr
   const result = await orchestrator.generate({
     input: { text: "Practice the target structure." },
     practiceFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-    targetDurationSec: 420
+    targetDurationSec: 300
   });
 
   assert.equal(result.ok, true, JSON.stringify(result, null, 2));

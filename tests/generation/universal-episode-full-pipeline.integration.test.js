@@ -257,6 +257,11 @@ function buildUniversalRequest(format) {
   if (format === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL) {
     return { input: { images: [VALID_IMAGE] }, practiceFormat: format, targetDurationSec: 420 };
   }
+  if (format === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL) {
+    // The deterministic injected Pass-1 adapter supplies the normal (8-pair)
+    // content volume, so drive the request at the matching normal length.
+    return { input: { text: "Practice the target structure." }, practiceFormat: format, targetDurationSec: 300 };
+  }
   return { input: { text: "Practice the target structure." }, practiceFormat: format, targetDurationSec: 420 };
 }
 

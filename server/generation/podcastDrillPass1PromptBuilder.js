@@ -8,16 +8,21 @@ const { DIALOGUE_PRACTICE_LINE_RANGE } = require("./drillCoreProfiles");
  * Kept separate from episode assembly prompts.
  */
 
-// One shared, stable dialogue line range, independent of duration. The dialogue
-// content prompt never references targetDurationSec: duration controls how the
-// dialogue is practised during playback budgeting, not how many unique lines are
-// generated.
-function resolveContentTargets() {
+// The number of unique dialogue lines the prompt requests is chosen by the
+// content-volume mode (practiceLength: short/normal/long) and resolved by the
+// caller. The dialogue content prompt never references a minute duration: the
+// selected mode controls how many unique lines are generated, and runtime is an
+// observational consequence, not a target.
+function resolveContentTargets(requestedLineCount) {
+  const count = Number(requestedLineCount);
+  if (Number.isFinite(count) && count > 0) {
+    return { dialogueLines: `${Math.round(count)}` };
+  }
   return { dialogueLines: `${DIALOGUE_PRACTICE_LINE_RANGE.min}-${DIALOGUE_PRACTICE_LINE_RANGE.max}` };
 }
 
-function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, rejectionFeedback) {
-  const ct = resolveContentTargets();
+function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, bannedConcepts, rejectionFeedback, requestedLineCount) {
+  const ct = resolveContentTargets(requestedLineCount);
   const topicLine = String(topic || "").trim();
   const grammarLine = grammarFocus ? String(grammarFocus).trim() : null;
   const boundaryLine = learnerBoundaryText ? String(learnerBoundaryText).trim() : null;

@@ -22,8 +22,10 @@
 
   // Universal episode request builder for POST /api/generate-episode.
   // Produces the canonical universal request: free-form text plus zero or one
-  // browser image, an explicit-or-Auto practice format, and a target duration.
-  // No content-source category and no client-side Auto resolution are involved.
+  // browser image, an explicit-or-Auto practice format, and a content-volume
+  // practice length (short/normal/long). Practice length selects HOW MUCH unique
+  // content is generated; episode runtime is an observational consequence, not a
+  // target. No content-source category and no client-side Auto resolution are involved.
   function buildUniversalEpisodeRequestPayload(options) {
     const cfg = options && typeof options === "object" ? options : {};
     const trimmedText = String(cfg.text || "").trim();
@@ -46,8 +48,8 @@
       practiceFormat
     };
 
-    if (Number.isFinite(Number(cfg.targetDurationSec))) {
-      payload.targetDurationSec = Number(cfg.targetDurationSec);
+    if (typeof cfg.practiceLength === "string" && cfg.practiceLength.trim()) {
+      payload.practiceLength = cfg.practiceLength.trim();
     }
 
     return payload;
@@ -840,7 +842,7 @@
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
     practiceFormatHelp: document.getElementById("practiceFormatHelp"),
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
-    durationSelect: document.getElementById("durationSelect"),
+    practiceLengthSelect: document.getElementById("practiceLengthSelect"),
     generateBtn: document.getElementById("generateBtn"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
@@ -2839,7 +2841,7 @@
       return REVIEW_PLACEHOLDER;
     }
 
-    const keys = ["targetDurationSec", "learnerLevel", "lessonFocus", "repetitionIntensity", "pauseStyle"];
+    const keys = ["practiceLength", "targetDurationSec", "learnerLevel", "lessonFocus", "repetitionIntensity", "pauseStyle"];
     const pairs = keys
       .filter((key) => Object.prototype.hasOwnProperty.call(settings, key))
       .map((key) => `${key}=${String(settings[key])}`);
@@ -2928,15 +2930,11 @@
       }
     }
 
-    appendReviewRow("Duration review target", durationReview.targetDurationSec, { unit: "sec" });
-    appendReviewRow("Duration review band", Number.isFinite(durationReview.targetMinSec) && Number.isFinite(durationReview.targetMaxSec)
-      ? `${durationReview.targetMinSec}..${durationReview.targetMaxSec} sec`
-      : REVIEW_PLACEHOLDER);
+    appendReviewRow("Duration review basis", durationReview.basis || "observational");
+    appendReviewRow("Duration review practice length", durationReview.practiceLength);
     appendReviewRow("Duration review estimated", durationReview.estimatedDurationSec, { unit: "sec" });
     appendReviewRow("Duration review actual audio", durationReview.actualAudioDurationSec, { unit: "sec" });
     appendReviewRow("Duration review sync", durationReview.syncDurationSec, { unit: "sec" });
-    appendReviewRow("Duration review delta", durationReview.actualDeltaSec, { unit: "sec" });
-    appendReviewRow("Duration review band result", durationReview.actualBand);
     appendReviewRow("Duration calibration ran", durationReview.calibrationApplied);
     appendReviewRow("Duration calibration status", durationReview.calibrationStatus);
     appendReviewRow("Estimate-to-actual delta", durationReview.estimateToActualDeltaSec, { unit: "sec" });
@@ -3002,7 +3000,7 @@
   function setGenerationControlsEnabled(enabled) {
     const controls = [
       dom.practiceFormatSelect,
-      dom.durationSelect,
+      dom.practiceLengthSelect,
       dom.universalTextInput,
       dom.universalImageSelectBtn,
       dom.universalImageRemoveBtn
@@ -3532,10 +3530,10 @@
     };
   }
 
-  function getSelectedDurationSecFromDom() {
-    const VALID_DURATIONS = [180, 300, 420];
-    const raw = dom.durationSelect ? Number(dom.durationSelect.value) : NaN;
-    return VALID_DURATIONS.includes(raw) ? raw : 300;
+  function getSelectedPracticeLengthFromDom() {
+    const VALID_PRACTICE_LENGTHS = ["short", "normal", "long"];
+    const raw = dom.practiceLengthSelect ? String(dom.practiceLengthSelect.value || "").trim() : "";
+    return VALID_PRACTICE_LENGTHS.includes(raw) ? raw : "normal";
   }
 
   function getProgressStageLabel(stage) {
@@ -3792,7 +3790,7 @@
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
       image: getReferenceImagePayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
-      targetDurationSec: getSelectedDurationSecFromDom()
+      practiceLength: getSelectedPracticeLengthFromDom()
     });
 
     state.enteredTopic = text;

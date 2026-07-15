@@ -1,11 +1,11 @@
 "use strict";
 
-// One shared, stable progressive core pair count, independent of duration. The
-// prompt builder, the generator validator, and the episode builder all import
-// this number from drillCoreProfiles. targetDurationSec controls HOW the pairs
-// are practised (passes, repeats, pauses) during playback budgeting, never HOW
-// MANY unique pairs exist, and it never appears in the generated-content prompt.
-const { PROGRESSIVE_CORE_PAIR_COUNT } = require("./drillCoreProfiles");
+// The number of unique sentence pairs the prompt requests is chosen by the
+// content-volume mode (practiceLength: short/normal/long). The prompt builder,
+// the generator validator, and the episode builder all resolve this count from
+// drillCoreProfiles. It selects HOW MANY unique pairs exist; it never targets an
+// exact runtime and no minute-duration ever appears in the generated-content prompt.
+const { resolveDrillContentCount, resolvePracticeLength } = require("./drillCoreProfiles");
 
 // Bounds on the reviewer-feedback correction section that is folded into a
 // regeneration prompt. These keep the prompt small and prevent raw, unrestricted
@@ -80,7 +80,9 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     ]
     : [];
 
-  const requestedPairCount = PROGRESSIVE_CORE_PAIR_COUNT;
+  const requestedPairCount = Number.isFinite(Number(source.requestedPairCount)) && Number(source.requestedPairCount) > 0
+    ? Math.round(Number(source.requestedPairCount))
+    : resolveDrillContentCount("progressive", resolvePracticeLength(source));
   const simpleCount = Math.max(2, Math.floor(requestedPairCount / 3));
   const complexCount = Math.max(2, Math.floor(requestedPairCount / 3));
   const mediumStart = simpleCount + 1;

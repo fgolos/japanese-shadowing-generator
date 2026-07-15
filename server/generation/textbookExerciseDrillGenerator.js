@@ -19,6 +19,7 @@ const {
 } = require("./transformationDrillLinguisticReviewer");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { stripMarkdownFence } = require("./providerAdapter");
+const { resolvePracticeLength } = require("./drillCoreProfiles");
 const { ERROR_CODES } = require("./constants");
 
 function extractFirstJsonObject(text) {
@@ -361,7 +362,7 @@ function createTextbookExerciseDrillGenerator(env, options) {
     }
 
     let candidateItems = Array.isArray(analysis.items) ? analysis.items : [];
-    const requiredItemCount = resolveItemProfile().practice;
+    const requiredItemCount = resolveItemProfile(resolvePracticeLength(source)).practice;
 
     if (mode !== "mock" && adapter && typeof adapter.generatePass1 === "function") {
       const prompt = buildTextbookExerciseDrillPrompt({

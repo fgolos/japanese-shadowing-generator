@@ -23,6 +23,39 @@ test("text-only canonical request is accepted", () => {
   assert.equal(result.normalizedRequest.targetDurationSec, 300);
 });
 
+test("legacy targetDurationSec maps to practiceLength without duration replay", () => {
+  // Legacy compatibility: a bare targetDurationSec maps to a content-volume mode
+  // (short/normal/long). This chooses HOW MUCH unique content is generated; it
+  // never re-activates the retired whole-practice replay-pass product model.
+  assert.equal(
+    normalizeEpisodeInputRequest({ input: { text: "x" }, targetDurationSec: 180 }).normalizedRequest.practiceLength,
+    "short"
+  );
+  assert.equal(
+    normalizeEpisodeInputRequest({ input: { text: "x" }, targetDurationSec: 300 }).normalizedRequest.practiceLength,
+    "normal"
+  );
+  assert.equal(
+    normalizeEpisodeInputRequest({ input: { text: "x" }, targetDurationSec: 420 }).normalizedRequest.practiceLength,
+    "long"
+  );
+
+  // An explicit practiceLength always wins over the legacy duration mapping.
+  const explicit = normalizeEpisodeInputRequest({
+    input: { text: "x" },
+    targetDurationSec: 180,
+    practiceLength: "long"
+  });
+  assert.equal(explicit.normalizedRequest.practiceLength, "long");
+
+  // The legacy mapping never emits any replay-pass / duration-target
+  // configuration into the normalized request.
+  const normalized = normalizeEpisodeInputRequest({ input: { text: "x" }, targetDurationSec: 420 }).normalizedRequest;
+  assert.ok(!/__p\d+/.test(JSON.stringify(normalized)), "no pass-suffixed replay identifiers");
+  assert.equal(normalized.practicePasses, undefined, "no replay-pass count is introduced");
+  assert.equal(normalized.replayPasses, undefined, "no replay-pass configuration is introduced");
+});
+
 test("image-only canonical request is accepted", () => {
   const result = normalizeEpisodeInputRequest({
     input: {

@@ -18,6 +18,7 @@ const { buildDurationReview } = require("./durationReview");
 const { ERROR_CODES } = require("./constants");
 const { enforceGrounding } = require("./groundingPolicy");
 const { VOCABULARY_ITEM_ORIGINS } = require("./episodePlanContract");
+const { resolvePracticeLength } = require("./drillCoreProfiles");
 const {
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings
@@ -165,6 +166,7 @@ function createGenerateLessonService(env, options) {
       settings: normalizedSettings
     };
     const resolvedTargetDurationSec = resolveTargetDurationSec(generationInput);
+    const resolvedPracticeLength = resolvePracticeLength(generationInput);
 
     const baseMeta = {
       requestId,
@@ -261,6 +263,7 @@ function createGenerateLessonService(env, options) {
           analysis: analysisResult.analysis,
           topic: resolvedTextbookTopic,
           targetDurationSec: resolvedTargetDurationSec,
+          practiceLength: resolvedPracticeLength,
           optionalInstruction: normalizedOptionalInstruction,
           preferUserTopic: Boolean(resolvedTextbookTopic),
           // Image-derived worksheets are strictly source-bound: the analyzed
@@ -385,6 +388,7 @@ function createGenerateLessonService(env, options) {
             || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel)
             || "intermediate",
           targetDurationSec: resolvedTargetDurationSec,
+          practiceLength: resolvedPracticeLength,
           contentSource: normalizeOptionalText(generationInput.contentSource) || "free_topic",
           vocabularyTerms: normalizeOptionalText(generationInput.vocabularyTerms)
             || normalizeOptionalText(generationInput.manualVocabularyList)
@@ -516,6 +520,7 @@ function createGenerateLessonService(env, options) {
           learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
             || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
           targetDurationSec: resolvedTargetDurationSec,
+          practiceLength: resolvedPracticeLength,
           topicPreferences: Array.isArray(generationInput.topicPreferences) ? generationInput.topicPreferences : []
         });
 
@@ -533,6 +538,7 @@ function createGenerateLessonService(env, options) {
           const episodeInput = resolveEpisodeScaffoldingInput(
             {
               ...generationInput,
+              practiceLength: resolvedPracticeLength,
               sentencePairs: progressivePass1Result.pass1Result.sentencePairs
             },
             podcastDrillEpisodeBuilder,
@@ -631,7 +637,8 @@ function createGenerateLessonService(env, options) {
         communicativeObjective: normalizeOptionalText(generationInput.communicativeObjective),
         learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
         bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
-        targetDurationSec: resolvedTargetDurationSec
+        targetDurationSec: resolvedTargetDurationSec,
+        practiceLength: resolvedPracticeLength
       });
 
       if (!pass1Result.ok) {
@@ -645,7 +652,8 @@ function createGenerateLessonService(env, options) {
 
       await trackStage("script_generated");
       const pass2Result = podcastDrillPass2Assembler.assemblePass2Episode(pass1Result.pass1Result, {
-        targetDurationSec: resolvedTargetDurationSec
+        targetDurationSec: resolvedTargetDurationSec,
+        practiceLength: resolvedPracticeLength
       });
       if (!pass2Result.ok) {
         return buildEpisodePodcastDrillRealFailurePayload(
@@ -804,7 +812,7 @@ function createGenerateLessonService(env, options) {
       : [];
 
     const durationBudget = scaffoldingResult.durationBudget || null;
-    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta, scaffoldingResult.episode);
 
     return {
       status: "ok",
@@ -896,7 +904,7 @@ function createGenerateLessonService(env, options) {
       : [];
 
     const durationBudget = scaffoldingResult.durationBudget || null;
-    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta);
+    const durationReview = buildTranscriptDurationReview(durationBudget, baseMeta, scaffoldingResult.episode);
 
     return {
       status: "ok",
@@ -966,6 +974,7 @@ function createGenerateLessonService(env, options) {
       : "unavailable";
     const durationReview = buildDurationReview({
       settings: baseMeta.normalizedSettings,
+      episode: scaffoldingResult.episode,
       estimatedDurationSec: durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
         ? durationBudget.estimatedAfterSec
         : null,
@@ -1135,12 +1144,13 @@ function resolveTargetDurationSec(input) {
 
 // Build a transcript-only duration review from the pre-synthesis (estimated)
 // budget. No audio exists yet, so actual/sync are null and calibration has not run.
-function buildTranscriptDurationReview(durationBudget, baseMeta) {
+function buildTranscriptDurationReview(durationBudget, baseMeta, episode) {
   const estimatedDurationSec = durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
     ? durationBudget.estimatedAfterSec
     : null;
   return buildDurationReview({
     settings: baseMeta && baseMeta.normalizedSettings,
+    episode: episode || null,
     estimatedDurationSec,
     actualAudioDurationSec: null,
     syncDurationSec: null,
@@ -1275,7 +1285,7 @@ function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder, progr
       topic: source.requestedTopic || source.topic,
       grammarTarget: source.grammarTarget || source.grammarFocus || learnerBoundary.grammarFocus,
       learnerLevel: source.learnerLevel || (source.settings && source.settings.learnerLevel),
-      targetDurationSec: source.targetDurationSec || (source.settings && source.settings.targetDurationSec),
+      practiceLength: resolvePracticeLength(source),
       topicPreferences: source.topicPreferences,
       bannedConcepts: source.bannedConcepts || learnerBoundary.bannedConcepts,
       sentencePairs: source.sentencePairs

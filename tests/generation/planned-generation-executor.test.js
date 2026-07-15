@@ -79,6 +79,7 @@ function buildPlannedInput(format, overrides) {
     selectedPracticeFormat: format,
     canonicalEpisodeType: FORMAT_TO_CANONICAL_EPISODE_TYPE[format],
     targetDurationSec: 300,
+    practiceLength: DEFAULT_GENERATION_SETTINGS.practiceLength,
     settings: normalizedSettings(),
     grounding: {
       mode: GROUNDING_MODES.SOURCE_PLUS_GENERATED,

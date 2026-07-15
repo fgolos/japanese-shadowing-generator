@@ -22,6 +22,7 @@ test("settings normalization accepts partial settings and fills defaults", () =>
   assert.equal(result.ok, true);
   assert.deepEqual(result.settings, {
     targetDurationSec: 180,
+    practiceLength: "normal",
     learnerLevel: "genki_16",
     lessonFocus: "conversation_flow",
     repetitionIntensity: "standard",

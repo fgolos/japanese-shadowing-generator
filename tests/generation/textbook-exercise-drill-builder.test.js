@@ -229,7 +229,7 @@ test("transformation drill real mode rejects incorrect i-adjective negative fami
   const result = await generator.generate({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, false);
@@ -267,11 +267,38 @@ test("transformation drill accepts regression transformation families", async ()
   const result = await generator.generate({
     analysis: buildAnalysis(),
     topic: "Textbook exercise",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, true);
   assert.equal(result.episode.sections[1].steps.length, 32);
+});
+
+test("long mode generates more unique transformation items without replay passes", async () => {
+  // Content volume is chosen up front by practiceLength: long produces strictly
+  // more UNIQUE transformation items than normal, which produces more than short.
+  // There is no replay-pass duplication — every practiced item is distinct.
+  const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
+  const expected = { short: 5, normal: 8, long: 12 };
+  const counts = {};
+  for (const practiceLength of ["short", "normal", "long"]) {
+    const result = await generator.generate({
+      analysis: buildAnalysis(),
+      topic: "Textbook exercise",
+      practiceLength
+    });
+    assert.equal(result.ok, true, `expected ok for ${practiceLength}: ${JSON.stringify(result.diagnostics)}`);
+    const section = result.episode.sections.find((s) => s.type === "transformation_practice");
+    // Each transformation item expands into exactly 4 playback steps.
+    counts[practiceLength] = section.steps.length / 4;
+    assert.equal(counts[practiceLength], expected[practiceLength], `${practiceLength} must practise ${expected[practiceLength]} unique items`);
+    // No replay-pass duplication: the answer prompts are all distinct.
+    const answerSteps = section.steps.filter((step) => /-answer-clear$/.test(step.id));
+    const uniqueAnswers = new Set(answerSteps.map((step) => step.text));
+    assert.equal(uniqueAnswers.size, answerSteps.length, `${practiceLength} answers must be unique (no replay passes)`);
+  }
+  assert.ok(counts.short < counts.normal, "short practises fewer items than normal");
+  assert.ok(counts.normal < counts.long, "long practises more items than normal");
 });
 
 function buildValidatingReviewAdapter(objective) {

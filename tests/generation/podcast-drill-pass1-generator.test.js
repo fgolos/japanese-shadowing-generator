@@ -186,21 +186,26 @@ test("Pass 1 validator rejects dialogue that ends on unanswered question", () =>
   assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_UNANSWERED_FINAL_QUESTION");
 });
 
-test("Pass 1 generator mock mode returns a stable core line count independent of duration", async () => {
+test("long mode generates more unique dialogue lines without replay passes", async () => {
+  // Content volume is chosen up front by practiceLength: long generates strictly
+  // more UNIQUE dialogue lines than normal, which generates more than short. There
+  // is no replay-pass duplication — every generated line is distinct.
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
 
-  let firstCount = null;
-  for (const targetDurationSec of [180, 300, 420]) {
-    const result = await generator.generatePass1({ topic: "weekend", targetDurationSec });
+  const expected = { short: 6, normal: 8, long: 12 };
+  const counts = {};
+  for (const practiceLength of ["short", "normal", "long"]) {
+    const result = await generator.generatePass1({ topic: "weekend", practiceLength });
     assert.equal(result.ok, true);
     assert.ok(Array.isArray(result.pass1Result.lines));
-    // Stable core count: duration controls practice, not how many unique lines exist.
-    assert.equal(result.pass1Result.lines.length, 8);
-    if (firstCount === null) {
-      firstCount = result.pass1Result.lines.length;
-    }
-    assert.equal(result.pass1Result.lines.length, firstCount);
+    const lines = result.pass1Result.lines;
+    counts[practiceLength] = lines.length;
+    assert.equal(lines.length, expected[practiceLength], `${practiceLength} must generate ${expected[practiceLength]} lines`);
+    const uniqueLines = new Set(lines.map((line) => JSON.stringify(line)));
+    assert.equal(uniqueLines.size, lines.length, `${practiceLength} lines must all be unique (no replay passes)`);
   }
+  assert.ok(counts.short < counts.normal, "short generates fewer lines than normal");
+  assert.ok(counts.normal < counts.long, "long generates more lines than normal");
 });
 
 test("Pass 1 generator performs bounded retries for invalid provider output", async () => {

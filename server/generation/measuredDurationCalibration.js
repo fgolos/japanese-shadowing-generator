@@ -86,7 +86,6 @@ function canonicalizePlaybackSteps(steps) {
  * @param {Array<object>} input.initialPlaybackInstances Instances from the initial budget.
  * @param {object} input.initialSynthesisPlan { synthesisRequests, instanceToSynthesis }.
  * @param {object} input.synthesizedByKey Map of synthesisKey -> synthesis result.
- * @param {number} input.targetDurationSec Resolved target duration in seconds.
  * @returns {{ playbackSteps, playbackInstances, synthesisPlan, measuredDurationBudget }}
  */
 function calibrateEpisodeDurationFromSynthesis(input) {
@@ -102,7 +101,6 @@ function calibrateEpisodeDurationFromSynthesis(input) {
   const synthesizedByKey = cfg.synthesizedByKey && typeof cfg.synthesizedByKey === "object"
     ? cfg.synthesizedByKey
     : {};
-  const targetDurationSec = cfg.targetDurationSec;
 
   if (!sourcePlaybackSteps) {
     throw createError("sourcePlaybackSteps must be an array.");
@@ -179,9 +177,11 @@ function calibrateEpisodeDurationFromSynthesis(input) {
     ? Number((sumMeasured / sumEstimated).toFixed(4))
     : null;
 
-  // Re-run the shared budgeting policy engine with measured speech durations.
+  // Re-run the shared OBSERVATIONAL estimator with measured speech durations. No
+  // replay passes, repeat cycles, or pause scaling are ever introduced: the
+  // measured steps are the source steps unchanged, only the per-step speech
+  // duration is measured instead of estimated.
   const budget = budgetPlaybackSteps(sourcePlaybackSteps, {
-    targetDurationSec,
     estimateSpeechMs: measuredEstimator,
     basis: "measured_synthesis"
   });
@@ -227,69 +227,31 @@ function calibrateEpisodeDurationFromSynthesis(input) {
   }
   const synthesisRequests = Array.from(measuredRequestByKey.values());
 
-  // Public measured-duration diagnostics (no text/keys/voices/exceptions).
+  // Public measured-duration diagnostics (no text/keys/voices/exceptions). The
+  // measured projection is reported for transparency only; it is never compared
+  // to a runtime target because no exact-duration target exists.
   const projectedAfterSec = diagnostics.estimatedAfterSec;
-  const targetMinSec = diagnostics.targetMinSec;
-  const targetMaxSec = diagnostics.targetMaxSec;
 
   const warnings = [];
-  if (diagnostics.warnings.includes("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET")) {
-    warnings.push("DURATION_MANDATORY_CONTENT_EXCEEDS_TARGET");
-  }
-  // The measured projection can land outside the target band after every bounded
-  // lever the shared budget policy could apply has already been attempted (whole
-  // practice passes, repeat/shadow cycles, and pause scaling). Whenever the final
-  // measured projection is below the band minimum or above the band maximum, the
-  // outcome is surfaced as unreachable-within-limits WITHOUT changing the target
-  // band and WITHOUT adding silence filler. The pass-count position (maxed or
-  // floored) is not part of this public decision.
-  const belowBand = Number.isFinite(targetMinSec) && Number.isFinite(projectedAfterSec)
-    && projectedAfterSec < targetMinSec;
-  const aboveBand = Number.isFinite(targetMaxSec) && Number.isFinite(projectedAfterSec)
-    && projectedAfterSec > targetMaxSec;
-  const outsideTargetBand = belowBand || aboveBand;
-  if (outsideTargetBand) {
-    warnings.push("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS");
-  }
   if (missing > 0) {
     warnings.push("DURATION_MEASURED_DATA_INCOMPLETE");
   }
 
-  // Whether the measured recalibration actually changed the playback plan versus
-  // the initial estimated plan. A changed plan must never be reported as
-  // "unchanged", even when the measured budgeter applied no explicit lever
-  // strategy of its own (e.g. a single measured pass replacing a multi-pass
-  // estimate).
+  // Whether the measured recalibration changed the playback plan versus the
+  // initial estimated plan. In the observational model the steps are never
+  // duplicated or reordered, so this only reflects benign resequencing.
   const replanApplied = canonicalizePlaybackSteps(initialPlaybackSteps)
     !== canonicalizePlaybackSteps(budget.playbackSteps);
-
-  let status;
-  if (diagnostics.targetDurationSec === null) {
-    status = "unavailable";
-  } else if (
-    warnings.includes("DURATION_MANDATORY_CONTENT_EXCEEDS_TARGET")
-    || warnings.includes("DURATION_TARGET_UNREACHABLE_WITHIN_LIMITS")
-  ) {
-    status = "limited";
-  } else if (diagnostics.appliedStrategy.length > 0 || replanApplied) {
-    status = "applied";
-  } else {
-    status = "unchanged";
-  }
 
   const measuredDurationBudget = {
     schemaVersion: diagnostics.schemaVersion,
     basis: "measured_synthesis",
-    status,
+    status: "observational",
     estimatorVersion: diagnostics.estimatorVersion,
-    targetDurationSec: diagnostics.targetDurationSec,
-    targetMinSec,
-    targetMaxSec,
-    projectedBeforeSec: diagnostics.estimatedBeforeSec,
+    estimatedDurationSec: projectedAfterSec,
     projectedAfterSec,
     appliedStrategy: diagnostics.appliedStrategy.slice(),
     passCount: diagnostics.passCount,
-    ratio: diagnostics.ratio,
     replanApplied,
     measuredSpeechItemCount,
     missingMeasurementCount: missing,

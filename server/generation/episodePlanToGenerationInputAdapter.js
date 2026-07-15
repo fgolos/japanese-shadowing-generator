@@ -34,6 +34,7 @@ const {
   validatePlannedGenerationInput
 } = require("./plannedGenerationInputContract");
 const { getVocabularyTermCapacity, MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
+const { resolvePracticeLength } = require("./drillCoreProfiles");
 const { normalizeVocabularyTermForComparison } = require("./japaneseTextPolicy");
 
 const ADAPTER_ERROR_CODES = Object.freeze({
@@ -252,20 +253,20 @@ function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
 
   const terms = collectAutoVocabularyTerms([plan.generatedSupportingMaterial.vocabulary]);
 
-  // Enforce the finalized vocabulary generator's term capacity for the chosen
-  // duration. Generated terms are never truncated or silently discarded; an
-  // oversupplied generated pool deterministically fails adaptation.
-  const capacity = getVocabularyTermCapacity(settings.targetDurationSec);
+  // Enforce the finalized vocabulary generator's content-volume capacity for the
+  // chosen practiceLength. Generated terms are never truncated or silently
+  // discarded; an oversupplied generated pool deterministically fails adaptation.
+  const capacity = getVocabularyTermCapacity(settings.practiceLength);
   if (terms.length > capacity) {
     return {
       ok: false,
       errorCode: ADAPTER_ERROR_CODES.ADAPTER_VOCABULARY_CAPACITY_EXCEEDED,
       userMessage: `Generated vocabulary term count (${terms.length}) exceeds the `
-        + `${settings.targetDurationSec}s capacity (${capacity}).`,
+        + `${settings.practiceLength} capacity (${capacity}).`,
       diagnostics: {
         suppliedCount: terms.length,
         capacity,
-        targetDurationSec: settings.targetDurationSec
+        practiceLength: settings.practiceLength
       }
     };
   }
@@ -382,10 +383,14 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     );
   }
 
-  // Merge defaults with the request's chosen duration. The result is a fully
-  // normalized settings object.
+  // Merge defaults with the request's chosen content-volume mode. The result is
+  // a fully normalized settings object. practiceLength selects the amount of
+  // unique generated content; targetDurationSec is retained only for legacy
+  // compatibility and is no longer treated as an exact-duration target.
+  const practiceLength = resolvePracticeLength(validatedRequest);
   const settings = Object.assign({}, DEFAULT_GENERATION_SETTINGS, {
-    targetDurationSec: validatedRequest.targetDurationSec
+    targetDurationSec: validatedRequest.targetDurationSec,
+    practiceLength
   });
 
   // appliedPlanFields lists only plan-derived fields. The top-level
@@ -442,6 +447,7 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     selectedPracticeFormat,
     canonicalEpisodeType,
     targetDurationSec: validatedRequest.targetDurationSec,
+    practiceLength,
     settings,
     grounding: {
       mode: plan.groundingMode,

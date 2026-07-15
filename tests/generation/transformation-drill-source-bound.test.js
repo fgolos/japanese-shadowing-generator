@@ -639,7 +639,7 @@ test("source-bound sourcePromptJa and answerJa remain byte-identical through the
 
 test("instruction-only generative path is unaffected by source binding", async () => {
   // No sourceBound flag (and no image-derived analysis): the legacy generative
-  // path still applies duration-based item profiles.
+  // path still applies the content-volume item profile for the practiceLength.
   const generator = createTextbookExerciseDrillGenerator({ GENERATION_MODE: "mock" });
   const result = await generator.generate({
     analysis: buildSourceBoundAnalysis([
@@ -649,13 +649,13 @@ test("instruction-only generative path is unaffected by source binding", async (
       { id: "item-8", englishMeaning: "It was not near.", sourcePromptJa: "近くありませんでした。", answerJa: "近くなかった。" }
     ]),
     topic: "Worksheet",
-    targetDurationSec: 180
+    practiceLength: "normal"
     // sourceBound omitted -> generative/legacy path
   });
 
   assert.equal(result.ok, true);
   const section = result.episode.sections.find((s) => s.type === "transformation_practice");
-  // Legacy path applies the 8-item profile for 180s.
+  // Legacy path applies the normal (8-item) profile.
   assert.equal(section.steps.length, 8 * 4);
 });
 

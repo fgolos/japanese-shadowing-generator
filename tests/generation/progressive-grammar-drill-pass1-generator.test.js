@@ -305,7 +305,7 @@ test("PART E.1: an arbitrary unseen target passes when evidence is valid and the
     topic: "日常",
     grammarTarget: "～ぬべからず (an obscure, never-hardcoded marker)",
     learnerLevel: "advanced",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -327,7 +327,7 @@ test("PART E.2: the same target fails when the reviewer says the grammar is not 
     topic: "日常",
     grammarTarget: "～ぬべからず (an obscure, never-hardcoded marker)",
     learnerLevel: "advanced",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, false);
@@ -348,7 +348,7 @@ test("PART E.6: partial / malformed review coverage fails closed", async () => {
     topic: "日常",
     grammarTarget: "invented marker",
     learnerLevel: "intermediate",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, false);
@@ -366,7 +366,7 @@ test("PART E.6b: a malformed review payload fails closed", async () => {
     topic: "日常",
     grammarTarget: "invented marker",
     learnerLevel: "intermediate",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, false);
@@ -384,7 +384,7 @@ test("PART E.7: reviewer unavailability in real mode fails closed with a stable 
     topic: "日常",
     grammarTarget: "invented marker",
     learnerLevel: "intermediate",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, false);
@@ -414,7 +414,7 @@ test("real-mode generation regenerates with feedback and then succeeds when the 
     topic: "日常",
     grammarTarget: "invented marker",
     learnerLevel: "intermediate",
-    targetDurationSec: 180
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -450,7 +450,7 @@ for (const grammarTarget of ["～ながら", "～たことがある", "～てし
       topic: "日常",
       grammarTarget,
       learnerLevel: "genki_16",
-      targetDurationSec: 180
+      practiceLength: "normal"
     });
 
     assert.equal(result.ok, true, JSON.stringify(result));
@@ -468,7 +468,7 @@ test("mock generation yields valid evidence-bearing pairs for an arbitrary inven
     topic: "日常",
     grammarTarget: "a brand new invented grammar marker",
     learnerLevel: "intermediate",
-    targetDurationSec: 300
+    practiceLength: "normal"
   });
 
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -481,20 +481,29 @@ test("mock generation yields valid evidence-bearing pairs for an arbitrary inven
   }
 });
 
-test("mock generation produces the stable core pair count at every duration for a real grammar string", async () => {
-  // Stage 4: the unique core set is stable; targetDurationSec no longer changes
-  // how many unique sentence pairs are generated.
+test("long mode generates more unique progressive pairs without replay passes", async () => {
+  // Content volume is chosen up front by practiceLength: long generates strictly
+  // more UNIQUE sentence pairs than normal, which generates more than short. There
+  // is no replay-pass duplication — every generated pair is a distinct sentence.
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
-  for (const targetDurationSec of [180, 300, 420]) {
+  const expected = { short: 5, normal: 8, long: 12 };
+  const counts = {};
+  for (const practiceLength of ["short", "normal", "long"]) {
     const result = await generator.generatePass1({
       topic: "週末",
       grammarTarget: "～たり～たりする",
       learnerLevel: "genki_16",
-      targetDurationSec
+      practiceLength
     });
-    assert.equal(result.ok, true, `expected ok for duration ${targetDurationSec}: ${JSON.stringify(result)}`);
-    assert.equal(result.pass1Result.sentencePairs.length, 8);
+    assert.equal(result.ok, true, `expected ok for ${practiceLength}: ${JSON.stringify(result)}`);
+    const pairs = result.pass1Result.sentencePairs;
+    counts[practiceLength] = pairs.length;
+    assert.equal(pairs.length, expected[practiceLength], `${practiceLength} must generate ${expected[practiceLength]} pairs`);
+    const uniqueSentences = new Set(pairs.map((pair) => pair.japaneseSentence));
+    assert.equal(uniqueSentences.size, pairs.length, `${practiceLength} pairs must all be unique (no replay passes)`);
   }
+  assert.ok(counts.short < counts.normal, "short generates fewer pairs than normal");
+  assert.ok(counts.normal < counts.long, "long generates more pairs than normal");
 });
 
 // ---------------------------------------------------------------------------

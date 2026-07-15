@@ -9,9 +9,7 @@ const { composeEpisodeScaffolding } = require("../../server/generation/episodeSc
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 const {
   estimatePlaybackStepsDurationMs,
-  isPracticeSectionType,
-  MAX_REPEAT_COUNT,
-  MIN_PAUSE_MS
+  isPracticeSectionType
 } = require("../../server/generation/episodeDurationBudgeter");
 const {
   buildProgressiveGrammarDrillPass1Prompt
@@ -21,18 +19,17 @@ const {
 } = require("../../server/generation/podcastDrillPass1PromptBuilder");
 const { buildPass2Episode } = require("../../server/generation/podcastDrillPass2Assembler");
 
-// Stage 4 acceptance matrix: 4 canonical episode types x {180, 300, 420}s,
-// exercised through the REAL integration boundary (composeEpisodeScaffolding),
-// not the budgeter in isolation.
+// Stage 4 acceptance matrix: 4 canonical episode types exercised through the
+// REAL integration boundary (composeEpisodeScaffolding), not the budgeter in
+// isolation.
 //
-// These fixtures are fully offline (no Azure, no network). Each canonical episode
-// is built ONCE from fixed deterministic input; the unique content is invariant
-// across target durations. composeEpisodeScaffolding builds + validates the
-// canonical episode, derives playback steps, budgets the PLAYBACK STEPS toward the
-// target, and expands instances. We assert that targetDurationSec changes HOW the
-// content is practised (passes / repeats / pauses on the playback steps) and never
-// WHAT or HOW MUCH unique content exists, and that the returned canonical episode
-// is left completely unchanged by budgeting.
+// The exact-minute-duration target model and the whole-practice replay-pass
+// product model have both been REMOVED. Content volume is chosen up front via
+// practiceLength at generation time; playback budgeting is now purely
+// OBSERVATIONAL. These fixtures are fully offline (no Azure, no network). Each
+// canonical episode is built ONCE from fixed deterministic input; we assert that
+// budgeting reports an estimate WITHOUT inventing additional passes, repeats, or
+// pauses, and that the canonical episode is left completely unchanged.
 
 const DURATIONS = [180, 300, 420];
 
@@ -162,150 +159,130 @@ function episodeStepTexts(episode) {
   return texts;
 }
 
-// --- Matrix tests -----------------------------------------------------------
+// --- Observational budgeting matrix -----------------------------------------
 
 for (const [format, build] of Object.entries(FORMATS)) {
-  // The unbudgeted canonical scaffolding is the invariant reference.
+  // The canonical scaffolding is the invariant reference.
   const reference = composeEpisodeScaffolding(build(), ROLE_OPTIONS);
   const baseContent = practiceContentSet(reference.playbackSteps);
   const baseStepIds = basePracticeStepIds(reference.playbackSteps);
 
-  for (const targetDurationSec of DURATIONS) {
-    test(`${format} @ ${targetDurationSec}s budgets playback steps without altering the canonical episode`, () => {
-      const result = composeEpisodeScaffolding(build(), ROLE_OPTIONS, { targetDurationSec });
-      const diagnostics = result.durationBudget;
+  test(`${format} scaffolding reports an observational duration budget without replay`, () => {
+    const result = composeEpisodeScaffolding(build(), ROLE_OPTIONS);
+    const diagnostics = result.durationBudget;
 
-      // 1. The returned canonical episode is valid contract output.
-      const validation = validateEpisodeV1(result.episode);
-      assert.ok(validation.valid, `${format}@${targetDurationSec}s episode invalid: ${validation.diagnostics ? validation.diagnostics.join(" | ") : ""}`);
+    // 1. The returned canonical episode is valid contract output.
+    const validation = validateEpisodeV1(result.episode);
+    assert.ok(validation.valid, `${format} episode invalid: ${validation.diagnostics ? validation.diagnostics.join(" | ") : ""}`);
 
-      // 2. The returned canonical episode is IDENTICAL to the unbudgeted episode;
-      //    budgeting never touches episode content or structure.
-      assert.deepEqual(result.episode, reference.episode, "budgeting must not modify the canonical episode");
+    // 2. The returned canonical episode is IDENTICAL to the reference episode;
+    //    observation never touches episode content or structure.
+    assert.deepEqual(result.episode, reference.episode, "observation must not modify the canonical episode");
 
-      // 3. Target is honoured and a finite ratio is reported on the playback steps.
-      assert.equal(diagnostics.targetDurationSec, targetDurationSec);
-      assert.ok(Number.isFinite(diagnostics.ratio), "ratio must be finite");
+    // 3. Observational diagnostics: no runtime target, no ratio, exactly one pass.
+    assert.equal(diagnostics.basis, "estimated");
+    assert.equal(diagnostics.status, "observational");
+    assert.equal(diagnostics.passCount, 1, "observation must never add practice passes");
+    assert.deepEqual(diagnostics.appliedStrategy, [], "no duration-hitting strategy may be applied");
+    assert.deepEqual(diagnostics.warnings, []);
+    assert.ok(Number.isFinite(diagnostics.estimatedDurationSec), "estimate must be finite");
+    assert.equal(diagnostics.targetDurationSec, undefined, "no runtime target may be reported");
+    assert.equal(diagnostics.ratio, undefined, "no target ratio may be reported");
 
-      // 4. Acceptance band: never starved below 0.70; never wildly over 1.20 unless
-      //    the mandatory single pass alone already exceeds the target, in which case
-      //    content is preserved and the budgeter warns.
-      assert.ok(diagnostics.ratio >= 0.70, `${format}@${targetDurationSec}s ratio ${diagnostics.ratio} < 0.70`);
-      if (diagnostics.ratio > 1.20) {
-        assert.ok(
-          diagnostics.warnings.includes("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET"),
-          `${format}@${targetDurationSec}s ratio ${diagnostics.ratio} > 1.20 must warn`
-        );
-      }
+    // 4. Unique semantic practice content is identical to the reference run.
+    assert.deepEqual(
+      [...practiceContentSet(result.playbackSteps)].sort(),
+      [...baseContent].sort(),
+      "observation must not invent, drop, or rewrite unique practice content"
+    );
 
-      // 5. Unique semantic practice content is identical to the unbudgeted run.
-      assert.deepEqual(
-        [...practiceContentSet(result.playbackSteps)].sort(),
-        [...baseContent].sort(),
-        "budgeting must not invent, drop, or rewrite unique practice content"
-      );
+    // 5. The set of distinct canonical (base) practice step ids is unchanged.
+    assert.deepEqual(
+      [...new Set(basePracticeStepIds(result.playbackSteps))].sort(),
+      [...new Set(baseStepIds)].sort()
+    );
 
-      // 6. The set of distinct canonical (base) practice step ids is unchanged:
-      //    duplication only replays existing ids, never adds new content.
-      assert.deepEqual(
-        [...new Set(basePracticeStepIds(result.playbackSteps))].sort(),
-        [...new Set(baseStepIds)].sort(),
-        "additional passes must replay the same canonical step ids"
-      );
-
-      // 7. Playback step ids are globally unique after pass duplication.
-      const stepIds = result.playbackSteps.map((step) => step.stepId);
-      assert.equal(new Set(stepIds).size, stepIds.length, "all playback step ids must be unique");
-
-      // 8. playbackOrder is a dense 0..n-1 sequence in deterministic order.
-      result.playbackSteps.forEach((step, index) => {
-        assert.equal(step.playbackOrder, index, "playbackOrder must be re-sequenced densely");
-      });
-
-      // 9. Repetition and pause caps respected on every practice playback step.
-      const BUILDER_MAX_PAUSE_MS = 10000;
-      for (const step of result.playbackSteps) {
-        if (!isPracticeSectionType(step.sectionType)) {
-          continue;
-        }
-        const repeatCount = Number.isInteger(step.repeatCount) ? step.repeatCount : 1;
-        assert.ok(repeatCount >= 1 && repeatCount <= MAX_REPEAT_COUNT, `repeatCount ${repeatCount} out of bounds`);
-        if (Number.isFinite(step.pauseAfterMs) && step.pauseAfterMs > 0) {
-          assert.ok(
-            step.pauseAfterMs >= MIN_PAUSE_MS && step.pauseAfterMs <= BUILDER_MAX_PAUSE_MS,
-            `pauseAfterMs ${step.pauseAfterMs} out of [${MIN_PAUSE_MS}, ${BUILDER_MAX_PAUSE_MS}]`
-          );
-        }
-      }
-
-      // 10. The reported after-estimate matches a fresh estimate of the budgeted
-      //     playback steps, and the expanded instances cover those steps.
-      const freshEstimateSec = Math.round(estimatePlaybackStepsDurationMs(result.playbackSteps)) / 1000;
-      assert.ok(
-        Math.abs(freshEstimateSec - diagnostics.estimatedAfterSec) < 0.001,
-        "diagnostics.estimatedAfterSec must match the budgeted playback steps"
-      );
-      assert.ok(result.playbackInstances.length >= result.playbackSteps.length, "instances must cover all steps");
+    // 6. Playback step ids are globally unique and densely re-sequenced.
+    const stepIds = result.playbackSteps.map((step) => step.stepId);
+    assert.equal(new Set(stepIds).size, stepIds.length, "all playback step ids must be unique");
+    result.playbackSteps.forEach((step, index) => {
+      assert.equal(step.playbackOrder, index, "playbackOrder must be dense");
     });
-  }
 
-  test(`${format} budgeting is deterministic for a fixed target`, () => {
-    const first = composeEpisodeScaffolding(build(), ROLE_OPTIONS, { targetDurationSec: 300 });
-    const second = composeEpisodeScaffolding(build(), ROLE_OPTIONS, { targetDurationSec: 300 });
+    // 7. The reported estimate matches a fresh estimate of the playback steps, and
+    //    the expanded instances cover those steps.
+    const freshEstimateSec = Math.round(estimatePlaybackStepsDurationMs(result.playbackSteps)) / 1000;
+    assert.ok(
+      Math.abs(freshEstimateSec - diagnostics.estimatedDurationSec) < 0.001,
+      "diagnostics.estimatedDurationSec must match the playback steps"
+    );
+    assert.ok(result.playbackInstances.length >= result.playbackSteps.length, "instances must cover all steps");
+  });
+
+  test(`${format} budgeting is deterministic`, () => {
+    const first = composeEpisodeScaffolding(build(), ROLE_OPTIONS);
+    const second = composeEpisodeScaffolding(build(), ROLE_OPTIONS);
     assert.deepEqual(first.playbackSteps, second.playbackSteps, "same input must yield byte-identical playback steps");
     assert.deepEqual(first.durationBudget, second.durationBudget);
     assert.deepEqual(first.episode, second.episode);
   });
 }
 
-// --- Guided dialogue structure stays canonical ------------------------------
-
-test("dialogue practice guided structure remains canonical across durations", () => {
-  const referenceTypes = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS)
-    .episode.sections.map((section) => section.type);
-  for (const targetDurationSec of DURATIONS) {
-    const result = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS, { targetDurationSec });
-    assert.deepEqual(
-      result.episode.sections.map((section) => section.type),
-      referenceTypes,
-      "dialogue practice section structure must not change with duration"
+test("playback budgeting does not create additional practice passes", () => {
+  // The whole-practice replay-pass product model has been removed. Across every
+  // canonical format, observation must leave exactly ONE pass of the unique
+  // content: no playback step id may carry a `__pN` replay suffix, and the number
+  // of practice playback steps must equal the number of distinct base ids.
+  for (const [format, build] of Object.entries(FORMATS)) {
+    const result = composeEpisodeScaffolding(build(), ROLE_OPTIONS);
+    const practiceSteps = result.playbackSteps.filter((step) => isPracticeSectionType(step.sectionType));
+    for (const step of practiceSteps) {
+      assert.ok(
+        !/__p\d+$/.test(String(step.stepId)),
+        `${format}: practice step id ${step.stepId} must not carry a replay-pass suffix`
+      );
+    }
+    const distinctBaseIds = new Set(practiceSteps.map((step) => String(step.stepId).replace(/__p\d+$/, "")));
+    assert.equal(
+      distinctBaseIds.size,
+      practiceSteps.length,
+      `${format}: every practice step must be a unique base step (no duplicated passes)`
     );
-    assert.ok(
-      result.episode.sections.some((section) => section.type === "guided_dialogue"),
-      "guided_dialogue section must be present"
-    );
+    assert.equal(result.durationBudget.passCount, 1, `${format}: exactly one pass over the content`);
   }
 });
 
-// --- Prompt + assembler are duration-independent ----------------------------
+// --- Guided dialogue structure stays canonical ------------------------------
 
-test("progressive Pass 1 prompt requests the same core count at 180/300/420", () => {
-  const counts = DURATIONS.map((targetDurationSec) => {
-    const prompt = buildProgressiveGrammarDrillPass1Prompt({
-      topic: "週末",
-      grammarTarget: "〜たり〜たりする",
-      learnerLevel: "genki_16",
-      targetDurationSec
-    });
-    const match = prompt.match(/Generate exactly (\d+) sentence pairs/);
-    assert.ok(match, "prompt must state an explicit pair count");
-    return Number(match[1]);
-  });
-  assert.equal(counts[0], 8, "progressive core count must be the stable value 8");
-  assert.ok(counts.every((count) => count === counts[0]), "progressive count must be duration-independent");
+test("dialogue practice guided structure remains canonical", () => {
+  const referenceTypes = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS)
+    .episode.sections.map((section) => section.type);
+  const result = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS);
+  assert.deepEqual(
+    result.episode.sections.map((section) => section.type),
+    referenceTypes,
+    "dialogue practice section structure must be stable"
+  );
+  assert.ok(
+    result.episode.sections.some((section) => section.type === "guided_dialogue"),
+    "guided_dialogue section must be present"
+  );
 });
 
-test("dialogue Pass 1 prompt requests the same stable line range at 180/300/420", () => {
-  const ranges = DURATIONS.map((targetDurationSec) => {
-    const prompt = buildPodcastDrillPass1Prompt("weekend", null, null, [], targetDurationSec);
-    const match = prompt.match(/targetDialogueLines:\s*([0-9-]+)/);
-    assert.ok(match, "prompt must state the target dialogue line range");
-    return match[1];
+// --- Prompt + assembler content guarantees ----------------------------------
+
+test("progressive Pass 1 prompt requests the normal core count by default", () => {
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "〜たり〜たりする",
+    learnerLevel: "genki_16"
   });
-  assert.ok(ranges.every((range) => range === ranges[0]), "dialogue line range must be duration-independent");
+  const match = prompt.match(/Generate exactly (\d+) sentence pairs/);
+  assert.ok(match, "prompt must state an explicit pair count");
+  assert.equal(Number(match[1]), 8, "default (normal) progressive core count is 8");
 });
 
-test("dialogue assembler line-count limits are duration-independent", () => {
+test("dialogue assembler line-count limits reject too-short and too-long dialogues", () => {
   const fourLines = Array.from({ length: 4 }).map((_, i) => ({
     speaker: i % 2 === 0 ? "A" : "B",
     englishMeaning: `line ${i + 1}`,
@@ -317,18 +294,16 @@ test("dialogue assembler line-count limits are duration-independent", () => {
     japaneseText: `会話${i + 1}です。`
   }));
 
-  for (const targetDurationSec of DURATIONS) {
-    assert.throws(
-      () => buildPass2Episode({ topic: "weekend", lines: fourLines }, targetDurationSec),
-      (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT",
-      `4 lines must be rejected at ${targetDurationSec}s`
-    );
-    assert.throws(
-      () => buildPass2Episode({ topic: "weekend", lines: thirteenLines }, targetDurationSec),
-      (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG",
-      `13 lines must be rejected at ${targetDurationSec}s`
-    );
-  }
+  assert.throws(
+    () => buildPass2Episode({ topic: "weekend", lines: fourLines }),
+    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_SHORT",
+    "4 lines must be rejected"
+  );
+  assert.throws(
+    () => buildPass2Episode({ topic: "weekend", lines: thirteenLines }),
+    (error) => error && error.code === "PODCAST_DRILL_PASS2_LINE_COUNT_TOO_LONG",
+    "13 lines must be rejected"
+  );
 });
 
 // --- Content-integrity guarantees ------------------------------------------
@@ -395,24 +370,4 @@ test("source whitespace (leading, trailing, internal) survives into the canonica
   const playbackClear = result.playbackSteps.find((step) => step.stepId === clearStep.id);
   assert.ok(playbackClear, "clear playback step must exist");
   assert.equal(playbackClear.text, padded, "playback step text must equal canonical episode text exactly");
-});
-
-test("mandatory content exceeding a tiny target is preserved with a warning, never truncated", () => {
-  // A 10s target cannot hold even one pass of the dialogue; the budgeter must keep
-  // all unique content and emit the over-target warning rather than cut.
-  const reference = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS);
-  const baseContent = practiceContentSet(reference.playbackSteps);
-  const result = composeEpisodeScaffolding(FORMATS.dialogue_practice(), ROLE_OPTIONS, { targetDurationSec: 10 });
-  const diagnostics = result.durationBudget;
-
-  assert.ok(diagnostics.ratio > 1.20, "tiny target must overshoot");
-  assert.ok(diagnostics.warnings.includes("BUDGET_MANDATORY_CONTENT_EXCEEDS_TARGET"));
-  assert.deepEqual(
-    [...practiceContentSet(result.playbackSteps)].sort(),
-    [...baseContent].sort(),
-    "no unique content may be dropped to fit a tiny target"
-  );
-  assert.equal(diagnostics.passCount, 1, "a tiny target uses exactly one mandatory pass");
-  // The canonical episode is still untouched even for an impossible target.
-  assert.deepEqual(result.episode, reference.episode);
 });

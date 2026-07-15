@@ -29,6 +29,7 @@ const {
   LEARNER_LEVELS,
   validateAndNormalizeGenerationSettings
 } = require("./generationSettings");
+const { isValidPracticeLength } = require("./drillCoreProfiles");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const { parseManualVocabularyList } = require("./vocabularyListParser");
@@ -69,6 +70,7 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   "selectedPracticeFormat",
   "canonicalEpisodeType",
   "targetDurationSec",
+  "practiceLength",
   "settings",
   "grounding",
   "generatorInput",
@@ -134,8 +136,10 @@ const PLANNED_GENERATION_INPUT_ERROR_CODES = Object.freeze({
   PLANNED_INPUT_SELECTED_FORMAT_DISABLED: "PLANNED_INPUT_SELECTED_FORMAT_DISABLED",
   PLANNED_INPUT_CANONICAL_TYPE_INVALID: "PLANNED_INPUT_CANONICAL_TYPE_INVALID",
   PLANNED_INPUT_TARGET_DURATION_INVALID: "PLANNED_INPUT_TARGET_DURATION_INVALID",
+  PLANNED_INPUT_PRACTICE_LENGTH_INVALID: "PLANNED_INPUT_PRACTICE_LENGTH_INVALID",
   PLANNED_INPUT_SETTINGS_INVALID: "PLANNED_INPUT_SETTINGS_INVALID",
   PLANNED_INPUT_DURATION_MISMATCH: "PLANNED_INPUT_DURATION_MISMATCH",
+  PLANNED_INPUT_PRACTICE_LENGTH_MISMATCH: "PLANNED_INPUT_PRACTICE_LENGTH_MISMATCH",
   PLANNED_INPUT_GROUNDING_INVALID: "PLANNED_INPUT_GROUNDING_INVALID",
   PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY: "PLANNED_INPUT_SOURCE_BOUND_GENERATED_NOT_EMPTY",
   PLANNED_INPUT_GENERATOR_INPUT_INVALID: "PLANNED_INPUT_GENERATOR_INPUT_INVALID",
@@ -401,6 +405,13 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     );
   }
 
+  if (!isValidPracticeLength(input.practiceLength)) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PRACTICE_LENGTH_INVALID,
+      "Planned generation input practiceLength must be one of \"short\", \"normal\", or \"long\"."
+    );
+  }
+
   // settings must be a complete, valid, normalized generation-settings object.
   if (!isPlainObject(input.settings)) {
     return fail(
@@ -436,6 +447,15 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     return fail(
       PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_DURATION_MISMATCH,
       "Planned generation input settings.targetDurationSec must equal targetDurationSec."
+    );
+  }
+
+  // Cross-field invariant: the embedded settings content-volume mode must agree
+  // with the top-level practiceLength.
+  if (input.settings.practiceLength !== input.practiceLength) {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PRACTICE_LENGTH_MISMATCH,
+      "Planned generation input settings.practiceLength must equal practiceLength."
     );
   }
 

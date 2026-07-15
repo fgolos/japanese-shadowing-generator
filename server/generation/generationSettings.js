@@ -1,9 +1,16 @@
 "use strict";
 
 const { ERROR_CODES } = require("./constants");
+const {
+  PRACTICE_LENGTHS,
+  DEFAULT_PRACTICE_LENGTH,
+  isValidPracticeLength,
+  normalizePracticeLength: normalizePracticeLengthMode
+} = require("./drillCoreProfiles");
 
 const DEFAULT_GENERATION_SETTINGS = {
   targetDurationSec: 300,
+  practiceLength: DEFAULT_PRACTICE_LENGTH,
   learnerLevel: "genki_16",
   lessonFocus: "balanced",
   repetitionIntensity: "standard",
@@ -45,6 +52,7 @@ const PAUSE_STYLE_GUIDANCE = {
 
 const SETTINGS_KEYS = [
   "targetDurationSec",
+  "practiceLength",
   "learnerLevel",
   "lessonFocus",
   "repetitionIntensity",
@@ -60,6 +68,7 @@ function normalizeGenerationSettings(rawSettings) {
 
   return {
     targetDurationSec: normalizeTargetDurationSec(settings.targetDurationSec),
+    practiceLength: normalizePracticeLengthMode(settings.practiceLength),
     learnerLevel: normalizeEnum(settings.learnerLevel, Object.keys(LEARNER_LEVEL_GUIDANCE), DEFAULT_GENERATION_SETTINGS.learnerLevel),
     lessonFocus: normalizeEnum(settings.lessonFocus, Object.keys(LESSON_FOCUS_GUIDANCE), DEFAULT_GENERATION_SETTINGS.lessonFocus),
     repetitionIntensity: normalizeEnum(settings.repetitionIntensity, Object.keys(REPETITION_GUIDANCE), DEFAULT_GENERATION_SETTINGS.repetitionIntensity),
@@ -100,6 +109,15 @@ function validateAndNormalizeGenerationSettings(rawSettings) {
         diagnostics.push(`Invalid targetDurationSec: ${String(value)}`);
       } else {
         normalized.targetDurationSec = numeric;
+      }
+      continue;
+    }
+
+    if (key === "practiceLength") {
+      if (!isValidPracticeLength(value)) {
+        diagnostics.push(`Invalid practiceLength: ${String(value)}`);
+      } else {
+        normalized.practiceLength = value;
       }
       continue;
     }
@@ -170,6 +188,8 @@ function getPauseStyleGuidance(pauseStyle) {
 module.exports = {
   DEFAULT_GENERATION_SETTINGS,
   TARGET_DURATION_BANDS,
+  PRACTICE_LENGTHS,
+  DEFAULT_PRACTICE_LENGTH,
   LEARNER_LEVELS,
   normalizeGenerationSettings,
   validateAndNormalizeGenerationSettings,
