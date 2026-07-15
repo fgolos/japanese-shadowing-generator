@@ -178,6 +178,7 @@ function createEpisodePlannerProviderAdapter(env, options) {
     const systemPrompt = String(source.systemPrompt || "");
     const userPrompt = String(source.userPrompt || "");
     const images = normalizeImages(source.images);
+    const practiceLength = String(source.practiceLength || "").toLowerCase();
 
     const provider = getProviderName(environment);
 
@@ -205,13 +206,16 @@ function createEpisodePlannerProviderAdapter(env, options) {
       return failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.INPUT_TOO_LARGE);
     }
 
+    // Adaptive timeout: long practice lengths need more time for AI provider planning
+    const resolvedTimeoutMs = practiceLength === "long" ? 90000 : timeoutMs;
+
     if (provider === PROVIDER_AZURE) {
-      return generateViaAzure({ systemPrompt, userPrompt, images });
+      return generateViaAzure({ systemPrompt, userPrompt, images, timeoutMs: resolvedTimeoutMs });
     }
-    return generateViaOpenAiCompatible({ systemPrompt, userPrompt });
+    return generateViaOpenAiCompatible({ systemPrompt, userPrompt, timeoutMs: resolvedTimeoutMs });
   }
 
-  async function generateViaAzure({ systemPrompt, userPrompt, images }) {
+  async function generateViaAzure({ systemPrompt, userPrompt, images, timeoutMs: customTimeoutMs }) {
     let url;
     try {
       url = buildAzureChatCompletionsUrl(environment);
@@ -232,6 +236,7 @@ function createEpisodePlannerProviderAdapter(env, options) {
       : buildAzureChatBody(systemPrompt, userPrompt, images, deployment);
 
     const providerMeta = { provider: PROVIDER_AZURE, transport, model: deployment };
+    const resolvedTimeoutMs = customTimeoutMs !== undefined ? customTimeoutMs : timeoutMs;
 
     return executeSingleRequest({
       url,
@@ -241,13 +246,15 @@ function createEpisodePlannerProviderAdapter(env, options) {
       extractContent: (payload) =>
         isResponses
           ? extractPlannerContentFromResponsesPayload(payload)
-          : extractChoicesContent(payload)
+          : extractChoicesContent(payload),
+      timeoutMs: resolvedTimeoutMs
     });
   }
 
-  async function generateViaOpenAiCompatible({ systemPrompt, userPrompt }) {
+  async function generateViaOpenAiCompatible({ systemPrompt, userPrompt, timeoutMs: customTimeoutMs }) {
     const baseUrl = String(environment.MODEL_BASE_URL || "").trim();
     const apiKey = String(environment.MODEL_API_KEY || "").trim();
+    const resolvedTimeoutMs = customTimeoutMs !== undefined ? customTimeoutMs : timeoutMs;
     const model = String(environment.MODEL_NAME || "").trim();
     if (!baseUrl || !apiKey || !model) {
       return failure(EPISODE_PLANNER_PROVIDER_ERROR_CODES.CONFIGURATION_INVALID);
@@ -260,17 +267,19 @@ function createEpisodePlannerProviderAdapter(env, options) {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       requestBody: buildOpenAiCompatibleBody(systemPrompt, userPrompt, model),
       providerMeta,
-      extractContent: extractChoicesContent
+      extractContent: extractChoicesContent,
+      timeoutMs: resolvedTimeoutMs
     });
   }
 
-  async function executeSingleRequest({ url, headers, requestBody, providerMeta, extractContent }) {
+  async function executeSingleRequest({ url, headers, requestBody, providerMeta, extractContent, timeoutMs: customTimeoutMs }) {
     // Keep the abort timer active across the entire operation: the fetch, the
     // status check, response-body parsing, and content extraction. A slow
     // response body that never resolves must still trip the timeout, so the
     // signal is honored until a result is produced.
+    const resolvedTimeoutMs = customTimeoutMs !== undefined ? customTimeoutMs : timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), resolvedTimeoutMs);
 
     try {
       const response = await fetchImpl(url, {

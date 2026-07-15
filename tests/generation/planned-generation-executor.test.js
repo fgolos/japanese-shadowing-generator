@@ -257,16 +257,20 @@ test("buildGenerationServiceInput maps a single transformation image", () => {
 
 // --- transformation image-count execution constraint ---
 
-test("transformation with zero images fails and the service is not called", async () => {
+test("transformation with zero images runs the instruction-only path and calls the service", async () => {
   const service = recordingService();
   const executor = createPlannedGenerationExecutor({ generationService: service });
   const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
     generatorInput: { images: [] }
   });
   const result = await executor.execute(planned);
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED);
-  assert.equal(service.calls.length, 0);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.calls.length, 1);
+  // No image is forwarded; the service resolves the instruction-only analysis
+  // path from optionalInstruction.
+  assert.ok(!Object.prototype.hasOwnProperty.call(service.calls[0].input, "image"),
+    "zero-image transformation must not forward an image object");
+  assert.equal(service.calls[0].input.optionalInstruction, "Transform each sentence.");
 });
 
 test("transformation with one image forwards exactly that image", async () => {

@@ -101,21 +101,21 @@ universal request.
 
 ## Transformation execution limitation
 
-Transformation execution currently supports **exactly one image**:
+Transformation execution supports **zero or one image**:
 
-- **Zero images** fails before the service is called
-  (`PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED`). The existing
-  `textbookExerciseAnalyzer` has an instruction-only path that fabricates
-  deterministic placeholder analysis when no image is present; executing that
-  path would silently invent material, so the boundary refuses it instead.
+- **Zero images** routes to the service's instruction-only analysis path. The
+  `textbookExerciseAnalyzer` derives a deterministic analysis from the required
+  `optionalInstruction` (the generative, non-source-bound path), so the format is
+  testable and usable without an uploaded worksheet.
 - **Multiple images** fails before the service is called
   (`PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`). The existing analyzer accepts
   only a single image, so the boundary refuses to drop or merge extras.
 - **Exactly one image** is forwarded as the single `image` object the existing
-  service expects (`generatorInput.images[0]`).
+  service expects (`generatorInput.images[0]`), which drives the source-bound
+  path.
 
 This constraint is enforced **before** translation and **before** the service is
-called, so the service only ever receives a single valid image.
+called, so the service only ever receives zero or one valid image.
 
 ## Result shapes
 
@@ -220,7 +220,6 @@ safe underlying codes from the failing stage:
 
 Executor codes (`PLANNED_EXECUTION_ERROR_CODES`): `PLANNED_EXECUTION_INPUT_INVALID`,
 `PLANNED_EXECUTION_SERVICE_UNAVAILABLE`,
-`PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED`,
 `PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`,
 `PLANNED_EXECUTION_SERVICE_THROWN`, `PLANNED_EXECUTION_GENERATION_FAILED`.
 

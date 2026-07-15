@@ -33,12 +33,19 @@ function createProviderAdapter(env) {
       };
     }
 
+    // Adaptive timeout based on content volume:
+    // - short/normal: 90s (5-8 pairs)
+    // - long: 120s (12 pairs with complex grammar may need more time for AI generation)
+    const practiceLength = String(pass1Input.practiceLength || "").toLowerCase();
+    const timeoutMs = practiceLength === "long" ? 120000 : 90000;
+
     return callRealProvider({
       env,
       prompt,
       diagnostics: [`PROMPT_TOPIC_LINE:${buildPromptTopicLine(requestedTopic)}`],
       promptKind: "pass1_generation",
-      requestedTopic
+      requestedTopic,
+      timeoutMs
     });
   }
 
@@ -329,6 +336,7 @@ function createProviderAdapter(env) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
     const items = Array.isArray(source.items) ? source.items : [];
+    const context = source.context && typeof source.context === "object" ? source.context : {};
 
     if (mode === "mock") {
       const mockReview = items.map((item, index) => ({
@@ -350,11 +358,17 @@ function createProviderAdapter(env) {
       };
     }
 
+    // Adaptive timeout: reviewing many pairs (long practice length with 12 items) needs more time
+    // long: 120s (reviewing 12 pairs), normal/short: 90s (reviewing 5-8 pairs)
+    const practiceLength = context && context.practiceLength ? String(context.practiceLength).toLowerCase() : "normal";
+    const timeoutMs = practiceLength === "long" ? 120000 : 90000;
+
     return callRealProvider({
       env,
       prompt,
       diagnostics: ["PROGRESSIVE_GRAMMAR_DRILL_LINGUISTIC_REVIEW_REQUEST"],
-      promptKind: "progressive_drill_linguistic_review"
+      promptKind: "progressive_drill_linguistic_review",
+      timeoutMs
     });
   }
 
@@ -464,16 +478,16 @@ function getProviderName(env) {
   return String(env.MODEL_PROVIDER || "openai_compatible").toLowerCase();
 }
 
-async function callRealProvider({ env, prompt, diagnostics, promptKind, requestedTopic, multimodal }) {
+async function callRealProvider({ env, prompt, diagnostics, promptKind, requestedTopic, multimodal, timeoutMs }) {
   const provider = getProviderName(env);
-  const timeoutMs = Number(env.REQUEST_TIMEOUT_MS || 45000);
+  const resolvedTimeoutMs = timeoutMs !== undefined ? timeoutMs : Number(env.REQUEST_TIMEOUT_MS || 45000);
   const safeDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
 
   if (provider === "azure_openai") {
     return callAzureOpenAiProvider({
       env,
       prompt,
-      timeoutMs,
+      timeoutMs: resolvedTimeoutMs,
       diagnostics: safeDiagnostics,
       promptKind,
       requestedTopic,
@@ -487,7 +501,7 @@ async function callRealProvider({ env, prompt, diagnostics, promptKind, requeste
     throw error;
   }
 
-  return callOpenAiCompatibleProvider({ env, prompt, timeoutMs, diagnostics: safeDiagnostics });
+  return callOpenAiCompatibleProvider({ env, prompt, timeoutMs: resolvedTimeoutMs, diagnostics: safeDiagnostics });
 }
 
 function buildAzureChatCompletionsUrl(env) {

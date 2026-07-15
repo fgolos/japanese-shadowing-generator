@@ -14,8 +14,9 @@
 //   format: the planned input already names the format and canonical episode
 //   type.
 // - It never retries generation and never mutates plannedGenerationInput.
-// - Transformation execution currently supports exactly one image. Zero images
-//   and multiple images both fail BEFORE the service is called.
+// - Transformation execution supports zero images (instruction-only analysis,
+//   handled by the service) or exactly one image (source-bound). Multiple images
+//   fail BEFORE the service is called.
 // - It never leaks raw input text, image data URLs, provider prompts, or raw
 //   provider output into its own error metadata.
 
@@ -31,7 +32,6 @@ const GENERIC_GENERATION_FAILURE_MESSAGE = "Planned episode generation failed.";
 const PLANNED_EXECUTION_ERROR_CODES = Object.freeze({
   PLANNED_EXECUTION_INPUT_INVALID: "PLANNED_EXECUTION_INPUT_INVALID",
   PLANNED_EXECUTION_SERVICE_UNAVAILABLE: "PLANNED_EXECUTION_SERVICE_UNAVAILABLE",
-  PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED: "PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED",
   PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED: "PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED",
   PLANNED_EXECUTION_SERVICE_THROWN: "PLANNED_EXECUTION_SERVICE_THROWN",
   PLANNED_EXECUTION_GENERATION_FAILED: "PLANNED_EXECUTION_GENERATION_FAILED"
@@ -127,8 +127,10 @@ function buildCommonGenerationServiceInput(plannedGenerationInput) {
 // existing generateLessonService input. This is a pure translation: it performs
 // no validation and assumes the planned input is already structurally valid.
 //
-// For transformation_drill it maps the single image at index 0; callers must
-// enforce the one-image execution constraint before relying on this output.
+// For transformation_drill it forwards the single image at index 0 as `image`
+// when one is present, and omits `image` entirely for the zero-image
+// instruction-only path; callers must enforce the at-most-one-image execution
+// constraint before relying on this output.
 function buildGenerationServiceInput(plannedGenerationInput) {
   const common = buildCommonGenerationServiceInput(plannedGenerationInput);
   const generatorInput = plannedGenerationInput.generatorInput;
@@ -176,9 +178,8 @@ function buildGenerationServiceInput(plannedGenerationInput) {
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,
-        image: generatorInput.images[0],
         optionalInstruction: generatorInput.optionalInstruction
-      });
+      }, generatorInput.images.length > 0 ? { image: generatorInput.images[0] } : {});
     default:
       return common;
   }
@@ -209,17 +210,12 @@ function createPlannedGenerationExecutor(options) {
       );
     }
 
-    // 2. Transformation execution constraint: exactly one image. Enforce this
-    //    BEFORE building the service input and BEFORE calling the service.
+    // 2. Transformation execution constraint: zero images route to the service's
+    //    instruction-only analysis path; exactly one image is source-bound. More
+    //    than one image is unsupported and fails BEFORE building the service
+    //    input and BEFORE calling the service.
     if (validatedInput.generatorInput.kind === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL) {
       const imageCount = validatedInput.generatorInput.images.length;
-      if (imageCount === 0) {
-        return failure(
-          "translation",
-          [PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_TRANSFORMATION_IMAGE_REQUIRED],
-          "Transformation drill execution requires exactly one image."
-        );
-      }
       if (imageCount > 1) {
         return failure(
           "translation",

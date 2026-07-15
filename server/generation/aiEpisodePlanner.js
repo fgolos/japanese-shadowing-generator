@@ -75,7 +75,8 @@ function createAiEpisodePlanner(env, options) {
       providerResult = await provider.generateEpisodePlan({
         systemPrompt: prompt.systemPrompt,
         userPrompt: prompt.userPrompt,
-        images: normalizedRequest.input.images
+        images: normalizedRequest.input.images,
+        practiceLength: normalizedRequest.practiceLength
       });
     } catch (_error) {
       return failure([AI_EPISODE_PLANNER_ERROR_CODES.PROVIDER_THROWN]);

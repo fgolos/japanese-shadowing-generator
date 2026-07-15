@@ -422,7 +422,8 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       const reviewItems = buildReviewItems(validation.parsed.sentencePairs);
       const reviewContext = {
         grammarTarget: normalized.grammarTarget,
-        learnerLevel: normalized.learnerLevel
+        learnerLevel: normalized.learnerLevel,
+        practiceLength: normalized.practiceLength
       };
       const reviewResult = await progressiveReviewRunner(adapter, reviewItems, reviewContext, mode);
 
