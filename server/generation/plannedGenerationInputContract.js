@@ -124,7 +124,10 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "images",
     "optionalInstruction",
-    "requiresAnalysis"
+    "requiresAnalysis",
+    "transformationPatterns",
+    "examplesPerPattern",
+    "requiredItemCount"
   ])
 });
 
@@ -336,6 +339,26 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       }
       if (generatorInput.requiresAnalysis !== true) {
         return fieldInvalid;
+      }
+      const hasPatterns = Object.prototype.hasOwnProperty.call(generatorInput, "transformationPatterns");
+      const hasExamplesPerPattern = Object.prototype.hasOwnProperty.call(generatorInput, "examplesPerPattern");
+      const hasRequiredItemCount = Object.prototype.hasOwnProperty.call(generatorInput, "requiredItemCount");
+      if (hasPatterns || hasExamplesPerPattern || hasRequiredItemCount) {
+        if (!hasPatterns || !hasExamplesPerPattern || !hasRequiredItemCount
+          || !Array.isArray(generatorInput.transformationPatterns)
+          || generatorInput.transformationPatterns.length === 0
+          || !generatorInput.transformationPatterns.every((pattern) => isPlainObject(pattern)
+            && hasOnlyAllowedKeys(pattern, new Set(["sourceForm", "targetForm"]))
+            && Object.keys(pattern).length === 2
+            && isNonEmptyString(pattern.sourceForm)
+            && isNonEmptyString(pattern.targetForm))
+          || !Number.isInteger(generatorInput.examplesPerPattern)
+          || generatorInput.examplesPerPattern < 1
+          || !Number.isInteger(generatorInput.requiredItemCount)
+          || generatorInput.requiredItemCount !== generatorInput.transformationPatterns.length * generatorInput.examplesPerPattern
+          || generatorInput.requiredItemCount > 100) {
+          return fieldInvalid;
+        }
       }
       return { ok: true };
     }

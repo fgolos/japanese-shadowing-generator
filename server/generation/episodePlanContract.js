@@ -98,7 +98,17 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
       "transformationDimension",
       "sourceMaterialSummary"
     ]),
-    requiredArrayFields: Object.freeze([])
+    requiredArrayFields: Object.freeze([]),
+    optionalItemArrayFields: Object.freeze({
+      transformationPatterns: Object.freeze({
+        itemSchemaHint: Object.freeze({
+          sourceForm: "exact learner-supplied source form",
+          targetForm: "exact learner-supplied target form"
+        }),
+        validateItem: validateTransformationPattern
+      })
+    }),
+    optionalIntegerFields: Object.freeze(["examplesPerPattern"])
   }),
   progressive_sentence_drill: Object.freeze({
     requiredStringFields: Object.freeze([
@@ -190,6 +200,18 @@ function validateSuppliedVocabularyItem(item) {
   return VOCABULARY_ITEM_MODE_SET.has(item.mode);
 }
 
+function validateTransformationPattern(item) {
+  if (!isPlainObject(item)) {
+    return false;
+  }
+  const keys = Object.keys(item);
+  return keys.length === 2
+    && keys.includes("sourceForm")
+    && keys.includes("targetForm")
+    && isNonEmptyString(item.sourceForm)
+    && isNonEmptyString(item.targetForm);
+}
+
 function validateMaterialContainer(container) {
   if (!isPlainObject(container)) {
     return false;
@@ -227,13 +249,22 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     : [];
   const itemArrayFields = isPlainObject(contract.itemArrayFields) ? contract.itemArrayFields : {};
   const itemArrayFieldNames = Object.keys(itemArrayFields);
+  const optionalItemArrayFields = isPlainObject(contract.optionalItemArrayFields)
+    ? contract.optionalItemArrayFields
+    : {};
+  const optionalItemArrayFieldNames = Object.keys(optionalItemArrayFields);
+  const optionalIntegerFields = Array.isArray(contract.optionalIntegerFields)
+    ? contract.optionalIntegerFields
+    : [];
   const allowedKeys = new Set([
     "kind",
     "generationConstraints",
     ...contract.requiredStringFields,
     ...contract.requiredArrayFields,
     ...optionalArrayFields,
-    ...itemArrayFieldNames
+    ...itemArrayFieldNames,
+    ...optionalItemArrayFieldNames,
+    ...optionalIntegerFields
   ]);
   for (const key of Object.keys(brief)) {
     if (!allowedKeys.has(key)) {
@@ -274,6 +305,34 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     }
     const validateItem = itemArrayFields[field] && itemArrayFields[field].validateItem;
     if (typeof validateItem === "function" && !value.every((element) => validateItem(element))) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  for (const field of optionalItemArrayFieldNames) {
+    if (!Object.prototype.hasOwnProperty.call(brief, field)) {
+      continue;
+    }
+    const value = brief[field];
+    const validateItem = optionalItemArrayFields[field] && optionalItemArrayFields[field].validateItem;
+    if (!Array.isArray(value) || value.length === 0
+      || (typeof validateItem === "function" && !value.every((element) => validateItem(element)))) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  for (const field of optionalIntegerFields) {
+    if (Object.prototype.hasOwnProperty.call(brief, field)
+      && (!Number.isInteger(brief[field]) || brief[field] < 1 || brief[field] > 20)) {
+      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    }
+  }
+
+  if (selectedPracticeFormat === "transformation_drill") {
+    const hasPatterns = Object.prototype.hasOwnProperty.call(brief, "transformationPatterns");
+    const hasExamplesPerPattern = Object.prototype.hasOwnProperty.call(brief, "examplesPerPattern");
+    if (hasPatterns !== hasExamplesPerPattern
+      || (hasPatterns && brief.transformationPatterns.length * brief.examplesPerPattern > 100)) {
       return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
     }
   }

@@ -9,6 +9,7 @@ const {
 } = require("../../server/generation/textbookExerciseDrillEpisodeBuilder");
 const { createTextbookExerciseDrillGenerator } = require("../../server/generation/textbookExerciseDrillGenerator");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
+const { validateTransformationDrillItems } = require("../../server/generation/transformationDrillStructuredValidator");
 
 function buildAnalysis(items) {
   const baseItems = Array.isArray(items) && items.length > 0
@@ -113,6 +114,23 @@ test("transformation drill core item count is stable across target durations", (
   assert.deepEqual(resolveItemProfile(180), { practice: 8 });
   assert.deepEqual(resolveItemProfile(300), { practice: 8 });
   assert.deepEqual(resolveItemProfile(420), { practice: 8 });
+});
+
+test("explicit per-pattern coverage rejects an uneven distribution with the correct total", () => {
+  const base = buildValidProviderItems().slice(0, 6).map((item, index) => ({
+    ...item,
+    transformationPatternIndex: index < 2 ? 1 : 2
+  }));
+  const result = validateTransformationDrillItems(base, buildAnalysis(), 6, {
+    transformationPatterns: [
+      { sourceForm: "ます", targetForm: "る" },
+      { sourceForm: "ません", targetForm: "ない" }
+    ],
+    examplesPerPattern: 3
+  });
+
+  assert.equal(result.ok, false);
+  assert.match(result.diagnostics[0], /pattern=1, expected=3, actual=2/);
 });
 
 test("transformation drill uses four-step practice groups with clear/natural answer identity", () => {

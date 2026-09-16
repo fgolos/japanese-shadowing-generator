@@ -84,6 +84,19 @@ function renderBriefSchema(formatId) {
       .join(", ");
     lines.push(`  "${field}": [{ ${inner} }],`);
   }
+  const optionalItemArrayFields = contract.optionalItemArrayFields && typeof contract.optionalItemArrayFields === "object"
+    ? contract.optionalItemArrayFields
+    : {};
+  for (const [field, spec] of Object.entries(optionalItemArrayFields)) {
+    const hint = (spec && spec.itemSchemaHint) || {};
+    const inner = Object.entries(hint)
+      .map(([key, value]) => `"${key}": "${value}"`)
+      .join(", ");
+    lines.push(`  "${field}": [{ ${inner} }],`);
+  }
+  for (const field of contract.optionalIntegerFields || []) {
+    lines.push(`  "${field}": "optional integer",`);
+  }
   lines.push('  "generationConstraints": ["non-empty strings"]');
   lines.push("}");
   return lines.join("\n");
@@ -212,12 +225,21 @@ function buildSystemPrompt(descriptors) {
     "source_bound:",
     "- use only when the source contains enough exact material for the selected",
     "  activity and the exercise should remain strictly limited to it;",
+    "- for transformation_drill, use only when at least one source image is attached;",
+    "  text-only transformation rules that need new examples are topic_inspired;",
     "- every generatedSupportingMaterial array must be empty.",
     "",
     "topic_inspired:",
     "- use when the source mainly provides a broad topic, intention, or scenario",
     "  and most learning material must be generated;",
     "- this mode is supported by every selectable format.",
+    "",
+    "TRANSFORMATION COVERAGE",
+    "",
+    "For transformation_drill, when the learner supplies an explicit ordered",
+    "list of source-to-target patterns, copy every pair into transformationPatterns",
+    "in order. If the learner requests a count per pattern, set examplesPerPattern",
+    "to that exact integer. Include both fields together or omit both.",
     "",
     "SUPPORTED GROUNDING MODES BY FORMAT (authoritative)",
     "",

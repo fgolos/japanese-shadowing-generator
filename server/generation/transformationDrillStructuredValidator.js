@@ -95,12 +95,16 @@ function validateTransformationDrillOutputShape(parsed) {
       };
     }
 
-    normalizedItems.push({
+    const normalizedItem = {
       id: String(item && item.id || "").trim() || `item-${normalizedItems.length + 1}`,
       englishMeaning,
       sourcePromptJa,
       answerJa
-    });
+    };
+    if (Object.prototype.hasOwnProperty.call(item, "transformationPatternIndex")) {
+      normalizedItem.transformationPatternIndex = item.transformationPatternIndex;
+    }
+    normalizedItems.push(normalizedItem);
   }
 
   // Reject duplicate generated item IDs
@@ -212,7 +216,7 @@ function validateItemAgainstObjective(item, analysis) {
   return "";
 }
 
-function validateTransformationDrillItems(items, analysis, requiredCount) {
+function validateTransformationDrillItems(items, analysis, requiredCount, coverage) {
   const normalized = Array.isArray(items) ? items : [];
   const seenPair = new Set();
   const seenAnswer = new Set();
@@ -227,6 +231,19 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
       sourcePromptJa: normalizeSentence(item.sourcePromptJa),
       answerJa: normalizeSentence(item.answerJa)
     };
+    if (Object.prototype.hasOwnProperty.call(item, "transformationPatternIndex")) {
+      normalizedItem.transformationPatternIndex = item.transformationPatternIndex;
+    }
+
+    if (coverage) {
+      const patternCount = coverage.transformationPatterns.length;
+      if (!Number.isInteger(normalizedItem.transformationPatternIndex)
+        || normalizedItem.transformationPatternIndex < 1
+        || normalizedItem.transformationPatternIndex > patternCount) {
+        diagnostics.push(`items[${index}] transformationPatternIndex invalid`);
+        continue;
+      }
+    }
 
     const itemError = validateItemAgainstObjective(normalizedItem, analysis);
     if (itemError) {
@@ -258,6 +275,23 @@ function validateTransformationDrillItems(items, analysis, requiredCount) {
         ...diagnostics
       ]
     };
+  }
+
+  if (coverage) {
+    const counts = Array.from({ length: coverage.transformationPatterns.length }, () => 0);
+    for (const item of selected) {
+      counts[item.transformationPatternIndex - 1] += 1;
+    }
+    const mismatchIndex = counts.findIndex((count) => count !== coverage.examplesPerPattern);
+    if (mismatchIndex >= 0) {
+      return {
+        ok: false,
+        diagnostics: [
+          `transformation pattern coverage mismatch: pattern=${mismatchIndex + 1}, expected=${coverage.examplesPerPattern}, actual=${counts[mismatchIndex]}`,
+          ...diagnostics
+        ]
+      };
+    }
   }
 
   return {

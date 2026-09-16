@@ -324,7 +324,21 @@ function buildTransformationGeneratorInput(plan, normalizedRequest, diagnostics)
     "generationBrief.generationConstraints"
   );
 
-  return {
+  const coverage = Array.isArray(brief.transformationPatterns) && Number.isInteger(brief.examplesPerPattern)
+    ? {
+      transformationPatterns: deepClone(brief.transformationPatterns),
+      examplesPerPattern: brief.examplesPerPattern,
+      requiredItemCount: brief.transformationPatterns.length * brief.examplesPerPattern
+    }
+    : {};
+  if (coverage.requiredItemCount) {
+    diagnostics.appliedPlanFields.push(
+      "generationBrief.transformationPatterns",
+      "generationBrief.examplesPerPattern"
+    );
+  }
+
+  return Object.assign({
     kind: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
     topic: plan.interpretedGoal,
     // Preserve the already-normalized universal images as an array. The adapter
@@ -332,7 +346,7 @@ function buildTransformationGeneratorInput(plan, normalizedRequest, diagnostics)
     images: deepClone(normalizedRequest.input.images),
     optionalInstruction,
     requiresAnalysis: true
-  };
+  }, coverage);
 }
 
 // Adapt a validated episode plan into a strict planned_generation_input_v1.

@@ -265,6 +265,9 @@ function createGenerateLessonService(env, options) {
           targetDurationSec: resolvedTargetDurationSec,
           practiceLength: resolvedPracticeLength,
           optionalInstruction: normalizedOptionalInstruction,
+          transformationPatterns: generationInput.transformationPatterns,
+          examplesPerPattern: generationInput.examplesPerPattern,
+          requiredItemCount: generationInput.requiredItemCount,
           preferUserTopic: Boolean(resolvedTextbookTopic),
           // Image-derived worksheets are strictly source-bound: the analyzed
           // items are used verbatim with no second creative generation call.

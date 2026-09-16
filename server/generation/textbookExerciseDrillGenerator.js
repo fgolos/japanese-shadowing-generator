@@ -362,13 +362,24 @@ function createTextbookExerciseDrillGenerator(env, options) {
     }
 
     let candidateItems = Array.isArray(analysis.items) ? analysis.items : [];
-    const requiredItemCount = resolveItemProfile(resolvePracticeLength(source)).practice;
+    const requestedItemCount = Number(source.requiredItemCount);
+    const requiredItemCount = Number.isInteger(requestedItemCount) && requestedItemCount > 0
+      ? requestedItemCount
+      : resolveItemProfile(resolvePracticeLength(source)).practice;
+    const coverage = Array.isArray(source.transformationPatterns) && Number.isInteger(source.examplesPerPattern)
+      ? {
+        transformationPatterns: source.transformationPatterns,
+        examplesPerPattern: source.examplesPerPattern
+      }
+      : null;
 
     if (mode !== "mock" && adapter && typeof adapter.generatePass1 === "function") {
       const prompt = buildTextbookExerciseDrillPrompt({
         analysis,
         optionalInstruction: source.optionalInstruction,
-        requiredItemCount
+        requiredItemCount,
+        transformationPatterns: coverage && coverage.transformationPatterns,
+        examplesPerPattern: coverage && coverage.examplesPerPattern
       });
 
       let lastFailureDiagnostics = ["provider drill generation failed"];
@@ -424,7 +435,7 @@ function createTextbookExerciseDrillGenerator(env, options) {
           const providerCandidateItems = shouldPreferAnalysisItems(shape.items, analysis.items)
             ? analysis.items
             : shape.items;
-          const vettedProvider = validateTransformationDrillItems(providerCandidateItems, analysis, requiredItemCount);
+          const vettedProvider = validateTransformationDrillItems(providerCandidateItems, analysis, requiredItemCount, coverage);
           if (!vettedProvider.ok) {
             lastFailureDiagnostics = [
               `attempt ${attempt}: provider drill items invalid`,
@@ -490,7 +501,7 @@ function createTextbookExerciseDrillGenerator(env, options) {
       candidateItems = providerValidatedItems;
     }
 
-    const vetted = validateTransformationDrillItems(candidateItems, analysis, requiredItemCount);
+    const vetted = validateTransformationDrillItems(candidateItems, analysis, requiredItemCount, coverage);
     if (!vetted.ok) {
       return {
         ok: false,

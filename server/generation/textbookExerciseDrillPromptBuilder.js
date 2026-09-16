@@ -9,6 +9,14 @@ function buildTextbookExerciseDrillPrompt(input) {
     ? Math.max(1, Math.round(Number(source.requiredItemCount)))
     : TRANSFORMATION_CORE_ITEM_COUNT;
   const note = typeof source.optionalInstruction === "string" ? source.optionalInstruction.trim() : "";
+  const transformationPatterns = Array.isArray(source.transformationPatterns)
+    ? source.transformationPatterns
+    : [];
+  const examplesPerPattern = Number.isInteger(source.examplesPerPattern)
+    ? source.examplesPerPattern
+    : null;
+  const coverageLines = transformationPatterns.map((pattern, index) =>
+    `${index + 1}. ${pattern.sourceForm} -> ${pattern.targetForm}`);
 
   return [
     "Generate a structured Japanese transformation drill from analysis JSON.",
@@ -19,6 +27,8 @@ function buildTextbookExerciseDrillPrompt(input) {
     `To form: ${String(analysis.objective && analysis.objective.toForm || "")}`,
     `Must preserve: ${Array.isArray(analysis.objective && analysis.objective.mustPreserve) ? analysis.objective.mustPreserve.join(", ") : "meaning"}`,
     note ? `Learner note: ${note}` : "",
+    coverageLines.length > 0 ? `Required transformation patterns:\n${coverageLines.join("\n")}` : "",
+    examplesPerPattern ? `Required examples per pattern: ${examplesPerPattern}` : "",
     "Preserve tense and polarity when transforming forms.",
     "Preserve full sentence context from the source exercise whenever it exists.",
     "Treat the learner note as freeform natural language, not as a rigid keyword field.",
@@ -34,11 +44,15 @@ function buildTextbookExerciseDrillPrompt(input) {
     "      \"englishMeaning\": \"...\",",
     "      \"sourcePromptJa\": \"...\",",
     "      \"answerJa\": \"...\"",
+    coverageLines.length > 0 ? "      \"transformationPatternIndex\": 1" : "",
     "    }",
     "  ]",
     "}",
     "Rules:",
     `- Return exactly ${requiredItemCount} items.`,
+    coverageLines.length > 0
+      ? `- Cover every transformationPatternIndex from 1 through ${transformationPatterns.length} exactly ${examplesPerPattern} times.`
+      : "",
     "- Every item must be unique by sourcePromptJa+answerJa pair.",
     "- answerJa values must be unique across all items.",
     "- englishMeaning must be English.",

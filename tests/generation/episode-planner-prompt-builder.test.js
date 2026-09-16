@@ -135,6 +135,15 @@ test("vocabulary brief schema renders the structured per-item shape and mode sem
   assert.ok(prompt.systemPrompt.includes("requested_concept"));
 });
 
+test("text-only transformation requests are explicitly topic-inspired", () => {
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({
+    input: { text: "Convert these polite forms to plain forms and generate examples.", images: [] },
+    practiceFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+  }));
+  assert.match(prompt.systemPrompt, /transformation_drill, use only when at least one source image is attached/);
+  assert.match(prompt.systemPrompt, /text-only transformation rules that need new examples are topic_inspired/);
+});
+
 test("descriptor brief schema is derived from the plan contract, not duplicated", () => {
   const descriptors = buildEnabledFormatPromptDescriptor();
   const vocab = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);

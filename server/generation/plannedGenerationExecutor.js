@@ -179,7 +179,12 @@ function buildGenerationServiceInput(plannedGenerationInput) {
       return Object.assign(common, {
         topic: generatorInput.topic,
         optionalInstruction: generatorInput.optionalInstruction
-      }, generatorInput.images.length > 0 ? { image: generatorInput.images[0] } : {});
+      }, generatorInput.images.length > 0 ? { image: generatorInput.images[0] } : {},
+      generatorInput.requiredItemCount ? {
+        transformationPatterns: generatorInput.transformationPatterns,
+        examplesPerPattern: generatorInput.examplesPerPattern,
+        requiredItemCount: generatorInput.requiredItemCount
+      } : {});
     default:
       return common;
   }

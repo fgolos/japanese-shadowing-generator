@@ -216,6 +216,26 @@ test("transformation preserves zero images as an array", () => {
   assert.deepEqual(result.plannedGenerationInput.generatorInput.images, []);
 });
 
+test("transformation carries 13 patterns with three examples each as 39 required items", () => {
+  const transformationPatterns = Array.from({ length: 13 }, (_, index) => ({
+    sourceForm: `source-${index + 1}`,
+    targetForm: `target-${index + 1}`
+  }));
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
+    groundingMode: GROUNDING_MODES.TOPIC_INSPIRED,
+    generationBrief: buildBrief(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
+      transformationPatterns,
+      examplesPerPattern: 3
+    })
+  });
+
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.plannedGenerationInput.generatorInput.transformationPatterns.length, 13);
+  assert.equal(result.plannedGenerationInput.generatorInput.examplesPerPattern, 3);
+  assert.equal(result.plannedGenerationInput.generatorInput.requiredItemCount, 39);
+});
+
 test("transformation preserves a single image as an array", () => {
   const result = adaptEpisodePlanToGenerationInput(
     buildRequest({ input: { text: "", images: [IMAGE_A] } }),
