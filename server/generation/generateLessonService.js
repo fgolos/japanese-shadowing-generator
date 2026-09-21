@@ -474,7 +474,8 @@ function createGenerateLessonService(env, options) {
                 baseMeta,
                 {
                   pass1Diagnostics: guidedResult.diagnostics || [],
-                  pass1Warnings: guidedResult.warnings || []
+                  pass1Warnings: guidedResult.warnings || [],
+                  guidedGrammarProfile: guidedResult.grammarProfile || null
                 }
               );
             } catch (audioError) {
@@ -495,7 +496,8 @@ function createGenerateLessonService(env, options) {
             baseMeta,
             {
               pass1Diagnostics: guidedResult.diagnostics || [],
-              pass1Warnings: guidedResult.warnings || []
+              pass1Warnings: guidedResult.warnings || [],
+              guidedGrammarProfile: guidedResult.grammarProfile || null
             }
           );
         } catch (error) {
@@ -1068,7 +1070,8 @@ function createGenerateLessonService(env, options) {
           durationBudget,
           durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
-          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult),
+          ...buildGuidedGrammarProfileDiagnosticsField(payloadDetails)
         }
       },
       userMessage: "Podcast drill transcript generated successfully."
@@ -1151,7 +1154,8 @@ function createGenerateLessonService(env, options) {
           measuredDurationBudget,
           durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
-          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult),
+          ...buildGuidedGrammarProfileDiagnosticsField(payloadDetails)
         }
       },
       audio: artifactRecord ? {
@@ -1365,6 +1369,17 @@ function buildGroundingDiagnosticsField(baseMeta) {
 // Surface the ruby annotation status counts when the annotator ran. Returns {}
 // when no ruby annotation summary is present so payloads stay unchanged for
 // formats/modes that skip ruby. Never echoes readings or original text.
+// Guided grammar lessons expose the validated grammar_profile_v1 artifact so the
+// analysis behind a lesson can be inspected and replayed. Other formats omit the
+// field entirely.
+function buildGuidedGrammarProfileDiagnosticsField(payloadDetails) {
+  const profile = payloadDetails && payloadDetails.guidedGrammarProfile;
+  if (!profile || typeof profile !== "object") {
+    return {};
+  }
+  return { guidedGrammarProfile: profile };
+}
+
 function buildRubyAnnotationDiagnosticsField(scaffoldingResult) {
   const summary = scaffoldingResult && scaffoldingResult.rubyAnnotation;
   if (!summary || typeof summary !== "object") {
