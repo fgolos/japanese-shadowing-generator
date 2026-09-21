@@ -8,8 +8,9 @@
 // lesson for ANY requested grammar focus and never inspects the focus text.
 //
 // Requested focus text is intentionally NOT echoed into the Russian fields: the
-// focus may be written in any script, and Russian narration must stay free of
-// Latin letters.
+// focus may be written in any script, while Russian fields must contain Cyrillic.
+// (Latin characters are legal inside Russian prose, but a focus written entirely
+// in Japanese or Latin script would leave the field without any Cyrillic.)
 
 const { GRAMMAR_PROFILE_SCHEMA_VERSION } = require("./guidedGrammarProfileContract");
 const { GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION } = require("./guidedGrammarLessonContentContract");

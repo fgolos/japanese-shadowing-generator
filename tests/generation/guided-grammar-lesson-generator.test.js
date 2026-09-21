@@ -12,10 +12,12 @@ const {
 } = require("../../server/generation/guidedGrammarContentGenerator");
 const {
   REVIEW_CHECKS,
+  PROFILE_REVIEW_CHECKS,
   createGuidedGrammarSemanticReviewer
 } = require("../../server/generation/guidedGrammarSemanticReviewer");
 const {
   MAX_REVIEW_ROUNDS,
+  MAX_ANALYSIS_ROUNDS,
   createGuidedGrammarLessonGenerator
 } = require("../../server/generation/guidedGrammarLessonGenerator");
 const {
@@ -86,6 +88,11 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /production: .*Allowed primitives: produce, transform, complete, correct\./);
   assert.match(prompt, /Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering\./);
   assert.match(prompt, /Write exactly ONE coherent dialogue/);
+  // The content prompt carries the same Russian-text policy as the analyzer
+  // prompt: Russian prose, with natural Latin citations allowed.
+  assert.match(prompt, /Russian text must be written in Russian/);
+  assert.equal(/no Latin letters/.test(prompt), false);
+  assert.equal(/contain any Latin letters/.test(prompt), false);
 });
 
 test("the content generator returns validated lesson content", async () => {
@@ -186,4 +193,84 @@ test("semantic rejection triggers a bounded correction path and never loops", as
   assert.equal(reviewCalls, MAX_REVIEW_ROUNDS);
   assert.deepEqual(seenCorrections[0], []);
   assert.equal(seenCorrections[1].length, 1);
+});
+
+test("a profile that replaced the requested grammar is retried and then fails closed", async () => {
+  const adapter = mockAdapter();
+  const UNRELATED_FOCUS = "\u3053\u3068\u304c\u3042\u308b";
+  const reviewPrompts = [];
+  let analyzeCalls = 0;
+  let contentCalls = 0;
+
+  // A real reviewer over a stub provider that always reports the requested
+  // focus as replaced. Every other profile check passes, so the profile is
+  // structurally valid but semantically about a different grammar.
+  const reviewer = createGuidedGrammarSemanticReviewer({
+    mode: "real",
+    adapter: {
+      async reviewGuidedGrammarLesson({ prompt }) {
+        reviewPrompts.push(prompt);
+        const checks = {};
+        for (const check of PROFILE_REVIEW_CHECKS) {
+          checks[check] = true;
+        }
+        checks.requestedFocusPreserved = false;
+        return {
+          rawOutput: JSON.stringify({
+            valid: true,
+            checks,
+            issues: [{
+              pointer: "/targets",
+              problemRu: "\u041f\u0440\u043e\u0444\u0438\u043b\u044c \u043e\u043f\u0438\u0441\u044b\u0432\u0430\u0435\u0442 \u0434\u0440\u0443\u0433\u0443\u044e \u0433\u0440\u0430\u043c\u043c\u0430\u0442\u0438\u043a\u0443."
+            }]
+          })
+        };
+      }
+    }
+  });
+
+  const generator = createGuidedGrammarLessonGenerator(MOCK_ENV, {
+    adapter,
+    reviewer,
+    analyzer: {
+      async analyze(input) {
+        analyzeCalls += 1;
+        // A structurally valid profile that is about an unrelated grammar.
+        const inner = createGuidedGrammarAnalyzer({ adapter, mode: "mock" });
+        return inner.analyze({ ...input, grammarFocus: UNRELATED_FOCUS });
+      }
+    },
+    contentGenerator: {
+      async generate() {
+        contentCalls += 1;
+        throw new Error("content generation must never run for a replaced focus");
+      }
+    }
+  });
+
+  const result = await generator.generate({
+    grammarFocus: GRAMMAR_FOCUS,
+    learnerLevel: "Genki II",
+    sourceMaterial: "\u0437\u0430\u043c\u0435\u0442\u043a\u0438 \u0438\u0437 \u0443\u0447\u0435\u0431\u043d\u0438\u043a\u0430"
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, "guided_grammar_profile_review");
+
+  // The analyzer is retried with the reviewer's objections, but only up to the
+  // bounded number of rounds; content generation is never reached.
+  assert.equal(analyzeCalls, MAX_ANALYSIS_ROUNDS);
+  assert.equal(reviewPrompts.length, MAX_ANALYSIS_ROUNDS);
+  assert.equal(contentCalls, 0);
+
+  // The original request is visible to the profile reviewer, which is what
+  // makes the replaced-focus check possible at all.
+  for (const prompt of reviewPrompts) {
+    assert.ok(prompt.includes(GRAMMAR_FOCUS), "profile review prompt carries the requested focus");
+    assert.ok(prompt.includes("Genki II"), "profile review prompt carries the learner level");
+    assert.match(prompt, /requestedFocusPreserved/);
+  }
+
+  assert.ok(result.diagnostics.includes("failed_check=requestedFocusPreserved"));
+  assert.ok(result.diagnostics.includes(`analysis_round=${MAX_ANALYSIS_ROUNDS}`));
 });
