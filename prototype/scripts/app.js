@@ -3833,7 +3833,13 @@
           && Array.isArray(payload.generationResult.diagnostics.details)
           ? payload.generationResult.diagnostics.details
           : [];
-        const combinedDiagnostics = validationDiagnostics.concat(generationDiagnostics)
+        const plannedFailureDiagnostics = payload
+          && payload.diagnostics
+          && Array.isArray(payload.diagnostics.validationErrors)
+          ? payload.diagnostics.validationErrors
+          : [];
+        const combinedDiagnostics = plannedFailureDiagnostics
+          .concat(validationDiagnostics, generationDiagnostics)
           .map(function (item) {
             return String(item || "").trim();
           })

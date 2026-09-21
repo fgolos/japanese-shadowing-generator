@@ -167,6 +167,12 @@ test("browser generation posts to the universal /api/generate-episode endpoint",
   assert.equal(source.includes("fetch(\"/api/generate-lesson?streamProgress=1\""), false);
 });
 
+test("planned generation failures display sanitized validation diagnostics", () => {
+  const source = readAppSource();
+  assert.match(source, /payload\.diagnostics\.validationErrors/);
+  assert.match(source, /plannedFailureDiagnostics/);
+});
+
 test("active generation flow uses the universal builder, not the legacy content-source builder", () => {
   const source = readAppSource();
   assert.match(source, /const requestPayload = buildUniversalEpisodeRequestPayload\(\{/);

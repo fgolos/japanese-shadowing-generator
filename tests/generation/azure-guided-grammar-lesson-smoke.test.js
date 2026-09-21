@@ -51,9 +51,12 @@ test(
     const generator = createGuidedGrammarLessonGenerator(env, { adapter });
 
     const result = await generator.generate({
-      grammarFocus: "\u306f \u0438 \u304c",
+      grammarFocus:
+        "Сделай hands-free урок уровня Genki II по конструкциям "
+        + "～なければいけない, ～てはいけない, ～てもいい, ～なくてもいい, "
+        + "～たほうがいい и ～ないほうがいい.",
       learnerLevel: "Genki II",
-      targetDurationSec: 900
+      practiceLength: "normal"
     });
 
     assert.equal(result.ok, true, JSON.stringify(result.diagnostics || result));
@@ -74,7 +77,6 @@ test(
     );
 
     // The real provider must not have replaced the requested grammar focus.
-    const profileText = JSON.stringify(result.grammarProfile);
-    assert.ok(profileText.includes("\u306f") && profileText.includes("\u304c"));
+    assert.equal(result.grammarProfile.targets.length, 6, "all six requested constructions are preserved");
   }
 );

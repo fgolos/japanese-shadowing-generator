@@ -83,9 +83,19 @@ test("the analyzer fails closed when the provider returns an invalid profile", a
 
 test("the content prompt only offers allow-listed primitives per phase", () => {
   const profile = getGuidedGrammarLessonFixture("contrast_set_reference").content.grammarProfile;
-  const prompt = buildGuidedGrammarContentPrompt({ profile, budget: { recognition: 5 } });
+  const prompt = buildGuidedGrammarContentPrompt({
+    profile,
+    budget: { recognition: 6, production: 6, contrastOrVariation: 3, quiz: 6, dialogueLines: 6 }
+  });
   assert.match(prompt, /warmup: .*Allowed primitives: model, compare\./);
   assert.match(prompt, /production: .*Allowed primitives: produce, transform, complete, correct\./);
+  assert.match(prompt, /recognition\/recognize: promptSegments include ja; answerSegments include ru\./);
+  assert.match(prompt, /production\/produce: promptSegments include ru; answerSegments include ja\./);
+  assert.match(prompt, /production\/transform: promptSegments include ja\+ru; answerSegments include ja\./);
+  assert.match(prompt, /Produce exactly 6 recognition drills, 6 production/);
+  assert.match(prompt, /Produce exactly 6 warmup drills/);
+  assert.match(prompt, /Do not emit grammarProfile\. The runtime attaches the authoritative validated profile\./);
+  assert.equal(prompt.includes("copy it back unchanged"), false);
   assert.match(prompt, /Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering\./);
   assert.match(prompt, /Write exactly ONE coherent dialogue/);
   // The content prompt carries the same Russian-text policy as the analyzer
@@ -93,6 +103,31 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /Russian text must be written in Russian/);
   assert.equal(/no Latin letters/.test(prompt), false);
   assert.equal(/contain any Latin letters/.test(prompt), false);
+});
+
+test("the content generator attaches the authoritative profile instead of requiring the model to echo it", async () => {
+  const fixture = getGuidedGrammarLessonFixture("contrast_set_reference");
+  const profile = fixture.content.grammarProfile;
+  const providerContent = JSON.parse(JSON.stringify(fixture.content));
+  delete providerContent.grammarProfile;
+
+  const generator = createGuidedGrammarContentGenerator({
+    mode: "real",
+    adapter: {
+      async generateGuidedGrammarLessonContent() {
+        return { rawOutput: JSON.stringify(providerContent) };
+      }
+    }
+  });
+
+  const result = await generator.generate({
+    profile,
+    budget: { recognition: 6, production: 6, contrastOrVariation: 3, quiz: 6, dialogueLines: 6 }
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics || []));
+  assert.deepEqual(result.content.grammarProfile, profile);
+  assert.equal(validateGuidedGrammarLessonContent(result.content).valid, true);
 });
 
 test("the content generator returns validated lesson content", async () => {

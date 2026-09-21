@@ -12,6 +12,8 @@ const {
   GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION,
   LESSON_PHASES,
   PHASE_ALLOWED_PRIMITIVES,
+  PRIMITIVE_LANGUAGE_DIRECTION,
+  PHASE_LANGUAGE_DIRECTION,
   validateGuidedGrammarLessonContent
 } = require("./guidedGrammarLessonContentContract");
 const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
@@ -29,6 +31,44 @@ const PHASE_PURPOSES = Object.freeze({
   quiz: "Mixed final test using appropriate primitives with a short answer reveal."
 });
 
+function requiredLanguages(phase, primitive) {
+  const prompt = new Set();
+  const answer = new Set();
+  for (const rule of [PRIMITIVE_LANGUAGE_DIRECTION[primitive], PHASE_LANGUAGE_DIRECTION[phase]]) {
+    if (!rule) {
+      continue;
+    }
+    if (rule.prompt) {
+      prompt.add(rule.prompt);
+    }
+    if (rule.answer) {
+      answer.add(rule.answer);
+    }
+  }
+  return { prompt: Array.from(prompt), answer: Array.from(answer) };
+}
+
+function renderLanguageDirectionRules() {
+  const lines = [];
+  for (const phase of LESSON_PHASES) {
+    for (const primitive of PHASE_ALLOWED_PRIMITIVES[phase]) {
+      const required = requiredLanguages(phase, primitive);
+      const prompt = required.prompt.length > 0 ? required.prompt.join("+") : "any";
+      const answer = required.answer.length > 0 ? required.answer.join("+") : "any";
+      lines.push(`- ${phase}/${primitive}: promptSegments include ${prompt}; answerSegments include ${answer}.`);
+    }
+  }
+  return lines;
+}
+
+function attachAuthoritativeGrammarProfile(content, profile) {
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return content;
+  }
+  const authoritativeProfile = JSON.parse(JSON.stringify(profile || {}));
+  return { ...content, grammarProfile: authoritativeProfile };
+}
+
 function buildGuidedGrammarContentPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const profile = source.profile && typeof source.profile === "object" ? source.profile : {};
@@ -37,10 +77,11 @@ function buildGuidedGrammarContentPrompt(input) {
 
   const lines = [
     "You write a Japanese grammar lesson for a Russian-speaking learner.",
-    `Return ONLY one JSON object conforming to ${GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION}.`,
+    "Return ONLY one JSON object with the lesson-content fields described below.",
+    `The runtime attaches grammarProfile and then validates ${GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION}.`,
     "No prose, no markdown fence.",
     "",
-    "Validated grammar profile (authoritative, copy it back unchanged into grammarProfile):",
+    "Validated grammar profile (authoritative context; do NOT echo it in the JSON output):",
     JSON.stringify(profile),
     "",
     "Phases and their fixed purposes:"
@@ -58,7 +99,6 @@ function buildGuidedGrammarContentPrompt(input) {
     "Shape:",
     "{",
     `  "schemaVersion": "${GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION}",`,
-    '  "grammarProfile": <the profile above>,',
     '  "phases": { "warmup": { "drills": [...] }, "recognition": { "drills": [...] },',
     '              "production": { "drills": [...] }, "contrastOrVariation": { "drills": [...] },',
     '              "quiz": { "drills": [...] } },',
@@ -71,11 +111,15 @@ function buildGuidedGrammarContentPrompt(input) {
     '  "promptSegments": [{ "language": "ru"|"ja", "text": string }],',
     '  "answerSegments": [{ "language": "ru"|"ja", "text": string }] }.',
     "",
+    "Required language directions (include every listed language; + means include both):",
+    ...renderLanguageDirectionRules(),
+    "",
     "Rules:",
-    `- Produce about ${budget.recognition || 4} recognition drills, ${budget.production || 4} production`,
+    `- Produce exactly ${budget.recognition || 4} recognition drills, ${budget.production || 4} production`,
     `  drills, ${budget.contrastOrVariation || 3} contrast/variation drills, ${budget.quiz || 4} quiz`,
     `  drills and ${budget.dialogueLines || 6} dialogue lines.`,
-    "- Model every declared target at least once in warmup, using the model primitive.",
+    `- Produce exactly ${Array.isArray(profile.targets) ? profile.targets.length : 1} warmup drills:`,
+    "  one model drill per declared target.",
     "- Cover every declared target in a balanced way across recognition, production and quiz.",
     "- promptSegments hold what the learner hears before answering; answerSegments hold the",
     "  reveal. Keep both short enough to follow without a screen.",
@@ -85,6 +129,8 @@ function buildGuidedGrammarContentPrompt(input) {
     "- Never repeat the same prompt twice inside one phase.",
     "- Write exactly ONE coherent dialogue. Do not write separate dialogues for separate passes;",
     "  the lesson reuses these same lines three times.",
+    "- Do not emit grammarProfile. The runtime attaches the authoritative validated profile.",
+    "- Keep every segment compact: one short spoken sentence or cue, with no redundant explanation.",
     "- Stay strictly inside the declared scope and learner level.",
     "- Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering."
   );
@@ -150,7 +196,8 @@ function createGuidedGrammarContentGenerator(options) {
         continue;
       }
 
-      const validation = validateGuidedGrammarLessonContent(parsed);
+      const candidate = attachAuthoritativeGrammarProfile(parsed, source.profile);
+      const validation = validateGuidedGrammarLessonContent(candidate);
       if (!validation.valid) {
         lastDiagnostics = [
           "guided_grammar_content_validation_failed",
@@ -163,7 +210,7 @@ function createGuidedGrammarContentGenerator(options) {
 
       return {
         ok: true,
-        content: parsed,
+        content: candidate,
         diagnostics: [`GUIDED_GRAMMAR_CONTENT_OK attempts=${attempt}`]
       };
     }
@@ -182,6 +229,9 @@ module.exports = {
   GUIDED_GRAMMAR_CONTENT_ERROR_CODE,
   MAX_CONTENT_ATTEMPTS,
   PHASE_PURPOSES,
+  requiredLanguages,
+  renderLanguageDirectionRules,
+  attachAuthoritativeGrammarProfile,
   buildGuidedGrammarContentPrompt,
   createGuidedGrammarContentGenerator
 };
