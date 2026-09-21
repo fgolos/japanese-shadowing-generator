@@ -43,7 +43,8 @@ const FORMAT_TO_CANONICAL_EPISODE_TYPE = Object.freeze({
   [PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL]: "transformation_drill",
   [PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL]: "progressive_grammar_drill",
   [PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]: "dialogue_practice",
-  [PRACTICE_FORMAT_IDS.VOCABULARY_DRILL]: "vocabulary_drill"
+  [PRACTICE_FORMAT_IDS.VOCABULARY_DRILL]: "vocabulary_drill",
+  [PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON]: "guided_grammar_lesson"
 });
 
 // Internal-only vocabulary content-source compatibility values. These are NOT
@@ -118,6 +119,15 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "vocabularyTerms",
     "vocabularyItemModes",
     "vocabularyItemOrigin"
+  ]),
+  [PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON]: new Set([
+    "kind",
+    "topic",
+    "grammarFocus",
+    "learnerLevel",
+    "sourceMaterial",
+    "learnerBoundaryText",
+    "bannedConcepts"
   ]),
   [PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL]: new Set([
     "kind",
@@ -245,6 +255,33 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
         return fieldInvalid;
       }
       if (!isArrayOfNonEmptyStrings(generatorInput.topicPreferences)) {
+        return fieldInvalid;
+      }
+      return { ok: true };
+    }
+    case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON: {
+      if (!isNonEmptyString(generatorInput.topic)) {
+        return fieldInvalid;
+      }
+      if (!isNonEmptyString(generatorInput.grammarFocus)) {
+        return fieldInvalid;
+      }
+      if (
+        generatorInput.learnerLevel !== undefined
+        && !LEARNER_LEVEL_SET.has(generatorInput.learnerLevel)
+      ) {
+        return fieldInvalid;
+      }
+      for (const field of ["sourceMaterial", "learnerBoundaryText"]) {
+        if (
+          generatorInput[field] !== undefined
+          && generatorInput[field] !== null
+          && !isNonEmptyString(generatorInput[field])
+        ) {
+          return fieldInvalid;
+        }
+      }
+      if (!Array.isArray(generatorInput.bannedConcepts) || !isArrayOfNonEmptyStrings(generatorInput.bannedConcepts)) {
         return fieldInvalid;
       }
       return { ok: true };

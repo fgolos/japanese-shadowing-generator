@@ -17,11 +17,20 @@ const SECTION_TYPE_LABELS = {
   sentence_build: "Sentence Build",
   controlled_variation: "Controlled Variation",
   mini_dialogue: "Mini Dialogue",
-  final_natural_pass: "Final Natural Pass"
+  final_natural_pass: "Final Natural Pass",
+  guided_warmup: "Guided Warmup",
+  recognition_drill: "Recognition Drill",
+  production_drill: "Production Drill",
+  contrast_or_variation_drill: "Contrast or Variation Drill",
+  dialogue_recognition: "Dialogue Recognition",
+  dialogue_repeat: "Dialogue Repeat",
+  dialogue_shadowing: "Dialogue Shadowing",
+  listening_quiz: "Listening Quiz"
 };
 
 const ROLE_LABELS = {
   narrator_en: "[EN]",
+  narrator_ru: "[RU]",
   speaker_male_ja: "[JP Male]",
   speaker_female_ja: "[JP Female]"
 };

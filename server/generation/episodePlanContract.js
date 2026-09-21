@@ -126,6 +126,17 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
     ]),
     requiredArrayFields: Object.freeze([])
   }),
+  guided_grammar_lesson: Object.freeze({
+    // Only the grammar focus is fundamentally required. The scope summary is the
+    // planner's interpretation of how much of that focus fits one lesson; the
+    // analyzer may still narrow it further and report the narrowing.
+    requiredStringFields: Object.freeze([
+      "grammarFocus",
+      "lessonScopeSummary"
+    ]),
+    requiredArrayFields: Object.freeze([]),
+    optionalArrayFields: Object.freeze(["sourceMaterialNotes"])
+  }),
   vocabulary_drill: Object.freeze({
     requiredStringFields: Object.freeze([
       "vocabularySelectionObjective",

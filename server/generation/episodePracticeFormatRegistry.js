@@ -17,7 +17,8 @@ const PRACTICE_FORMAT_IDS = {
   TRANSFORMATION_DRILL: "transformation_drill",
   PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
   DIALOGUE_PRACTICE: "dialogue_practice",
-  VOCABULARY_DRILL: "vocabulary_drill"
+  VOCABULARY_DRILL: "vocabulary_drill",
+  GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson"
 };
 
 // Stable, ordered registry entries.
@@ -68,6 +69,16 @@ const PRACTICE_FORMAT_REGISTRY = Object.freeze([
     suitableActivity:
       "Learner practices target terms through repetition and contextual usage examples.",
     generationBriefSchemaId: "vocabulary_drill_brief_v1",
+    enabled: true
+  }),
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON,
+    name: "Guided Grammar Lesson",
+    purpose:
+      "Train any Japanese grammar focus hands-free through a guided Russian-narrated lesson that models, drills, contrasts, and quizzes the analyzed targets.",
+    suitableActivity:
+      "Learner listens to a Russian-guided lesson about a requested grammar topic and answers aloud in fixed response windows, then works through one dialogue three times.",
+    generationBriefSchemaId: "guided_grammar_lesson_brief_v1",
     enabled: true
   }),
   // Reserved placeholder demonstrating the disabled state. It is intentionally

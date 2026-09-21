@@ -1,0 +1,215 @@
+"use strict";
+
+// Guided grammar analyzer.
+//
+// Turns a runtime guided_grammar_request_v1 into a validated grammar_profile_v1.
+// The analyzer is the ONLY place that interprets the learner's free-text grammar
+// focus, and it may only emit the generic profile contract: it never produces
+// audio steps, sections, pauses, voices, or repeated passes.
+
+const { stripMarkdownFence } = require("./providerAdapter");
+const {
+  GRAMMAR_PROFILE_SCHEMA_VERSION,
+  GRAMMAR_FOCUS_KINDS,
+  EXERCISE_PRIMITIVES,
+  MAX_PROFILE_TARGETS,
+  validateGrammarProfile
+} = require("./guidedGrammarProfileContract");
+
+const GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE = "GUIDED_GRAMMAR_ANALYSIS_INVALID";
+const MAX_ANALYSIS_ATTEMPTS = 3;
+
+function extractFirstJsonObject(text) {
+  const source = String(text || "");
+  const startIndex = source.indexOf("{");
+  if (startIndex < 0) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = startIndex; index < source.length; index += 1) {
+    const ch = source[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(startIndex, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+// Shared structured-output parser for every guided grammar provider call.
+function parseGuidedGrammarJson(rawOutput) {
+  const normalized = stripMarkdownFence(String(rawOutput || "")).trim();
+  if (!normalized) {
+    throw new Error("empty provider response");
+  }
+  try {
+    return JSON.parse(normalized);
+  } catch (_error) {
+    const extracted = extractFirstJsonObject(normalized);
+    if (!extracted) {
+      throw new Error("non-json provider response");
+    }
+    return JSON.parse(extracted);
+  }
+}
+
+function optionalLine(label, value) {
+  const text = String(value || "").trim();
+  return text ? `${label}: ${text}` : null;
+}
+
+function buildGrammarAnalysisPrompt(request) {
+  const source = request && typeof request === "object" ? request : {};
+  const lines = [
+    "You analyze Japanese grammar for a Russian-speaking learner.",
+    "Return ONLY one JSON object conforming to grammar_profile_v1. No prose, no markdown fence.",
+    "",
+    `Requested grammar focus: ${String(source.grammarFocus || "").trim()}`,
+    optionalLine("Learner level", source.learnerLevel),
+    optionalLine("Learner boundary", source.learnerBoundaryText),
+    optionalLine("Source material", source.sourceMaterial),
+    "",
+    "Schema:",
+    "{",
+    `  "schemaVersion": "${GRAMMAR_PROFILE_SCHEMA_VERSION}",`,
+    '  "titleRu": string,',
+    `  "focusKind": one of ${GRAMMAR_FOCUS_KINDS.join(" | ")},`,
+    '  "scopeRu": string,',
+    '  "targets": [{ "id": string, "labelRu": string, "patternJa": string, "meaningRu": string,',
+    '               "usageRu"?: string, "formationRu"?: string, "variationsJa"?: [string],',
+    '               "exceptionsRu"?: [string], "sourceGroundingRef"?: string }],',
+    '  "relationships"?: [{ "kind": "contrast"|"variation"|"transformation"|"prerequisite"|"related",',
+    '                       "targetIds": [string], "explanationRu": string }],',
+    '  "commonErrors"?: [{ "descriptionRu": string, "correctionRu"?: string }],',
+    `  "recommendedDrillCapabilities"?: [${EXERCISE_PRIMITIVES.map((value) => `"${value}"`).join(", ")}],`,
+    '  "prerequisitesRu"?: [string],',
+    '  "sourceGroundingRefs"?: [string],',
+    '  "warnings"?: [string]',
+    "}",
+    "",
+    "Rules:",
+    `- Declare between 1 and ${MAX_PROFILE_TARGETS} targets. One lesson must stay coherent.`,
+    "- If the requested focus is broader than one lesson, narrow it to an explicit teachable",
+    "  scope, describe that scope in scopeRu, and report the narrowing in warnings.",
+    "  Never silently drop an essential distinction and never replace the requested topic.",
+    "- Target ids are opaque (for example target_1, target_2). Do not encode meaning in them.",
+    "- patternJa must be written in Japanese.",
+    "- titleRu, scopeRu, labelRu, meaningRu, usageRu, formationRu, explanationRu, descriptionRu,",
+    "  correctionRu, prerequisitesRu and warnings must be written in Russian and must not",
+    "  contain any Latin letters.",
+    "- Distinguish form (patternJa/formationRu), meaning (meaningRu) and usage (usageRu).",
+    "- Respect the learner level and the learner boundary.",
+    "- Ground the analysis in the supplied source material when it is present."
+  ];
+
+  return lines.filter((line) => line !== null).join("\n");
+}
+
+// Analyze the runtime request into a validated grammar profile.
+//
+// mode "mock" uses the deterministic provider-adapter mock. Real mode retries a
+// bounded number of times on parse/validation failure and then fails closed.
+function createGuidedGrammarAnalyzer(options) {
+  const settings = options && typeof options === "object" ? options : {};
+  const adapter = settings.adapter || null;
+  const mode = String(settings.mode || "mock").toLowerCase();
+
+  async function analyze(request) {
+    if (!adapter || typeof adapter.analyzeGuidedGrammar !== "function") {
+      return {
+        ok: false,
+        errorCode: GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
+        diagnostics: ["guided_grammar_analysis_provider_unavailable"]
+      };
+    }
+
+    const prompt = buildGrammarAnalysisPrompt(request);
+    const attempts = mode === "mock" ? 1 : MAX_ANALYSIS_ATTEMPTS;
+    let lastDiagnostics = ["guided_grammar_analysis_failed"];
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      let providerResult = null;
+      try {
+        providerResult = await adapter.analyzeGuidedGrammar({ prompt, request });
+      } catch (_error) {
+        return {
+          ok: false,
+          errorCode: GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
+          diagnostics: ["guided_grammar_analysis_provider_transport_error", `attempt=${attempt}`]
+        };
+      }
+
+      let parsed = null;
+      try {
+        parsed = parseGuidedGrammarJson(providerResult && providerResult.rawOutput);
+      } catch (_parseError) {
+        lastDiagnostics = ["guided_grammar_analysis_parse_error", `attempt=${attempt}`];
+        continue;
+      }
+
+      const validation = validateGrammarProfile(parsed);
+      if (!validation.valid) {
+        lastDiagnostics = [
+          "guided_grammar_analysis_validation_failed",
+          `attempt=${attempt}`,
+          ...validation.diagnostics
+        ];
+        continue;
+      }
+
+      return {
+        ok: true,
+        profile: parsed,
+        warnings: Array.isArray(parsed.warnings) ? parsed.warnings.slice() : [],
+        diagnostics: [`GUIDED_GRAMMAR_ANALYSIS_OK attempts=${attempt}`]
+      };
+    }
+
+    return {
+      ok: false,
+      errorCode: GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
+      diagnostics: lastDiagnostics
+    };
+  }
+
+  return { analyze };
+}
+
+module.exports = {
+  GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
+  MAX_ANALYSIS_ATTEMPTS,
+  buildGrammarAnalysisPrompt,
+  parseGuidedGrammarJson,
+  createGuidedGrammarAnalyzer
+};

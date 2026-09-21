@@ -1,6 +1,11 @@
 "use strict";
 
 const { ERROR_CODES } = require("./constants");
+const {
+  buildMockGrammarProfile,
+  buildMockLessonContent,
+  buildMockSemanticReview
+} = require("./guidedGrammarMockContent");
 
 function buildPromptTopicLine(topic) {
   const normalized = String(topic || "").trim();
@@ -443,6 +448,68 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function analyzeGuidedGrammar(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify(buildMockGrammarProfile(source.request)),
+        diagnostics: ["MOCK_GUIDED_GRAMMAR_ANALYSIS"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["GUIDED_GRAMMAR_ANALYSIS_REQUEST"],
+      promptKind: "guided_grammar_analysis"
+    });
+  }
+
+  async function generateGuidedGrammarLessonContent(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+
+    if (mode === "mock") {
+      const profile = source.profile && typeof source.profile === "object"
+        ? source.profile
+        : buildMockGrammarProfile(source.request);
+      return {
+        rawOutput: JSON.stringify(buildMockLessonContent(profile)),
+        diagnostics: ["MOCK_GUIDED_GRAMMAR_CONTENT"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["GUIDED_GRAMMAR_CONTENT_REQUEST"],
+      promptKind: "guided_grammar_content",
+      timeoutMs: 120000
+    });
+  }
+
+  async function reviewGuidedGrammarLesson(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify(buildMockSemanticReview()),
+        diagnostics: ["MOCK_GUIDED_GRAMMAR_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["GUIDED_GRAMMAR_SEMANTIC_REVIEW_REQUEST"],
+      promptKind: "guided_grammar_semantic_review",
+      timeoutMs: 120000
+    });
+  }
+
   return {
     generatePass1,
     generateRubyAnnotations,
@@ -453,6 +520,9 @@ function createProviderAdapter(env) {
     reviewProgressiveGrammarDrill,
     reviewDialoguePractice,
     reviewDialogueConversation,
+    analyzeGuidedGrammar,
+    generateGuidedGrammarLessonContent,
+    reviewGuidedGrammarLesson,
     stripMarkdownFence,
     mode
   };
