@@ -181,6 +181,10 @@ function buildCanonicalEpisodeV1(input) {
   });
 }
 
+function containsCyrillicLetters(text) {
+  return /[\u0400-\u04FF]/.test(String(text || ""));
+}
+
 function containsLatinLetters(text) {
   return /[A-Za-z]/.test(String(text || ""));
 }
@@ -1272,7 +1276,9 @@ function validateGuidedGrammarLessonSections(episode) {
   }
 
   // No spoken English: the lesson uses the Russian narrator and Japanese
-  // speakers only, and Russian narration never carries Latin letters.
+  // speakers only. The invariant is structural (role plus language), not
+  // orthographic: Russian narration must actually be Russian, but it may still
+  // cite a textbook name, a JLPT level, or a romanized form in Latin script.
   for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
     const steps = Array.isArray(sections[sectionIndex] && sections[sectionIndex].steps)
       ? sections[sectionIndex].steps
@@ -1283,8 +1289,8 @@ function validateGuidedGrammarLessonSections(episode) {
         diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/role must not be narrator_en in guided_grammar_lesson`);
         continue;
       }
-      if (step.role === "narrator_ru" && containsLatinLetters(step.text)) {
-        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/text narrator_ru steps must not contain Latin letters`);
+      if (step.role === "narrator_ru" && !containsCyrillicLetters(step.text)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/text narrator_ru steps must contain Russian text`);
       }
     }
   }

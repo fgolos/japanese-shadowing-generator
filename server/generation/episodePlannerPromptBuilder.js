@@ -57,7 +57,21 @@ const FORMAT_SELECTION_GUIDANCE = Object.freeze({
     "Use when the goal is internalizing a grammar structure or communicative "
     + "pattern through sentences that grow in length and complexity. Use as the "
     + "general grammar-pattern format when no explicit transformation, "
-    + "vocabulary-list, or dialogue activity is a better fit."
+    + "vocabulary-list, or dialogue activity is a better fit. Prefer it over "
+    + "guided_grammar_lesson when the learner wants fluency practice on one "
+    + "pattern they already understand, rather than an explained lesson.",
+  guided_grammar_lesson:
+    "Use when the learner asks to LEARN or understand a Japanese grammar topic "
+    + "in Russian, rather than only to drill a pattern they already know. It "
+    + "suits an explained walkthrough of one construction, a contrast between "
+    + "several constructions, a conjugation or transformation family, or a "
+    + "choice that depends on context. Prefer it over progressive_sentence_drill "
+    + "when the request implies explanation, comparison, or 'what is the "
+    + "difference between', and whenever the learner asks in Russian for a "
+    + "grammar lesson. Put the requested grammar topic in grammarFocus, the "
+    + "part of it that fits one lesson in lessonScopeSummary, and any textbook "
+    + "notes, constraints, or excerpts the learner supplied in "
+    + "sourceMaterialNotes."
 });
 
 function renderBriefSchema(formatId) {
@@ -93,6 +107,11 @@ function renderBriefSchema(formatId) {
       .map(([key, value]) => `"${key}": "${value}"`)
       .join(", ");
     lines.push(`  "${field}": [{ ${inner} }],`);
+  }
+  // Optional plain-string arrays are rendered too, otherwise the planner has no
+  // legal way to forward a field the plan contract and the adapter accept.
+  for (const field of contract.optionalArrayFields || []) {
+    lines.push(`  "${field}": ["optional non-empty strings"],`);
   }
   for (const field of contract.optionalIntegerFields || []) {
     lines.push(`  "${field}": "optional integer",`);

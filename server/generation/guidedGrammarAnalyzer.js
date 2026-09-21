@@ -11,6 +11,7 @@ const { stripMarkdownFence } = require("./providerAdapter");
 const {
   GRAMMAR_PROFILE_SCHEMA_VERSION,
   GRAMMAR_FOCUS_KINDS,
+  GRAMMAR_RELATIONSHIP_KINDS,
   EXERCISE_PRIMITIVES,
   MAX_PROFILE_TARGETS,
   validateGrammarProfile
@@ -109,7 +110,7 @@ function buildGrammarAnalysisPrompt(request) {
     '  "targets": [{ "id": string, "labelRu": string, "patternJa": string, "meaningRu": string,',
     '               "usageRu"?: string, "formationRu"?: string, "variationsJa"?: [string],',
     '               "exceptionsRu"?: [string], "sourceGroundingRef"?: string }],',
-    '  "relationships"?: [{ "kind": "contrast"|"variation"|"transformation"|"prerequisite"|"related",',
+    `  "relationships"?: [{ "kind": ${GRAMMAR_RELATIONSHIP_KINDS.map((value) => `"${value}"`).join("|")},`,
     '                       "targetIds": [string], "explanationRu": string }],',
     '  "commonErrors"?: [{ "descriptionRu": string, "correctionRu"?: string }],',
     `  "recommendedDrillCapabilities"?: [${EXERCISE_PRIMITIVES.map((value) => `"${value}"`).join(", ")}],`,
@@ -126,12 +127,21 @@ function buildGrammarAnalysisPrompt(request) {
     "- Target ids are opaque (for example target_1, target_2). Do not encode meaning in them.",
     "- patternJa must be written in Japanese.",
     "- titleRu, scopeRu, labelRu, meaningRu, usageRu, formationRu, explanationRu, descriptionRu,",
-    "  correctionRu, prerequisitesRu and warnings must be written in Russian and must not",
-    "  contain any Latin letters.",
+    "  correctionRu, prerequisitesRu and warnings must be written in Russian. Latin characters",
+    "  are allowed only where they are natural inside Russian prose, such as a textbook name,",
+    "  a JLPT level, or a romanized citation. Do not write explanations in English.",
     "- Distinguish form (patternJa/formationRu), meaning (meaningRu) and usage (usageRu).",
     "- Respect the learner level and the learner boundary.",
     "- Ground the analysis in the supplied source material when it is present."
   ];
+
+  const corrections = Array.isArray(source.corrections) ? source.corrections : [];
+  if (corrections.length > 0) {
+    lines.push("", "A reviewer rejected your previous analysis. Fix these problems:");
+    for (const correction of corrections) {
+      lines.push(`- ${correction}`);
+    }
+  }
 
   return lines.filter((line) => line !== null).join("\n");
 }

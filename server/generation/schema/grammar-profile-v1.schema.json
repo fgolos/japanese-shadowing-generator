@@ -158,7 +158,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["contrast", "transformation", "variation", "prerequisite", "equivalence"]
+          "enum": ["contrast", "variation", "transformation", "prerequisite", "equivalence", "related"]
         },
         "targetIds": {
           "type": "array",

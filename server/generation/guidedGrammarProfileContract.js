@@ -28,6 +28,18 @@ const GRAMMAR_FOCUS_KINDS = Object.freeze([
   "mixed"
 ]);
 
+// The single canonical relationship vocabulary. The JSON Schema enum, the
+// analyzer prompt, the validator and the documentation are all derived from
+// this list so they can never drift apart.
+const GRAMMAR_RELATIONSHIP_KINDS = Object.freeze([
+  "contrast",
+  "variation",
+  "transformation",
+  "prerequisite",
+  "equivalence",
+  "related"
+]);
+
 // The complete allow-list of generic exercise primitives. Every drill in a
 // guided grammar lesson must declare exactly one of these.
 const EXERCISE_PRIMITIVES = Object.freeze([
@@ -76,15 +88,18 @@ function containsJapaneseCharacters(text) {
   return JAPANESE_RE.test(String(text || ""));
 }
 
-// Russian learner-facing text must actually be Russian and must never carry
-// English. This is the contract-level half of the no-spoken-English invariant.
+// Russian learner-facing text must actually be Russian: it must carry Cyrillic.
+//
+// It may still contain Latin characters. Natural Russian pedagogical prose
+// routinely cites textbook names, JLPT levels, and Japanese romanization
+// (Genki II, N5, wa/ga), and banning Latin outright would reject correct
+// Russian. The no-spoken-English invariant is enforced structurally instead, by
+// the role and language constraints: Russian is spoken only by narrator_ru and
+// narrator_en is rejected for this format.
 function checkRussianField(value, pointer, diagnostics) {
   const text = String(value || "");
   if (!containsCyrillic(text)) {
     diagnostics.push(`${pointer} must contain Russian text`);
-  }
-  if (containsLatinLetters(text)) {
-    diagnostics.push(`${pointer} must not contain Latin letters`);
   }
 }
 
@@ -173,6 +188,7 @@ function getTargetById(profile, targetId) {
 module.exports = {
   GRAMMAR_PROFILE_SCHEMA_VERSION,
   GRAMMAR_FOCUS_KINDS,
+  GRAMMAR_RELATIONSHIP_KINDS,
   EXERCISE_PRIMITIVES,
   EXERCISE_PRIMITIVE_SET,
   MAX_PROFILE_TARGETS,

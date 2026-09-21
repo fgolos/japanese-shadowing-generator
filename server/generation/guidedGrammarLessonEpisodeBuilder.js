@@ -70,7 +70,7 @@ const NARRATION = Object.freeze({
   contrastIntro: "Теперь обрати внимание на различия и варианты.",
   dialogueRecognitionIntro: "Слушай диалог по одной фразе и понимай смысл.",
   dialogueRepeatIntro: "Теперь повторяй каждую фразу вслух.",
-  dialogueShadowingIntro: "А теперь слушай весь диалог целиком.",
+  dialogueShadowingIntro: "А теперь весь диалог целиком. Повторяй почти одновременно, примерно на полсекунды позже диктора.",
   quizIntro: "И наконец итоговая проверка.",
   outroClosing: "Отличная работа. Продолжай тренироваться."
 });

@@ -277,7 +277,8 @@ test("supports canonical episode metadata", () => {
     "progressive_grammar_drill",
     "transformation_drill",
     "textbook_exercise_drill",
-    "vocabulary_drill"
+    "vocabulary_drill",
+    "guided_grammar_lesson"
   ]);
 });
 

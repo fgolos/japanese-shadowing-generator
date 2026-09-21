@@ -8,6 +8,8 @@ const {
   GRAMMAR_FOCUS_KINDS,
   EXERCISE_PRIMITIVES,
   MAX_PROFILE_TARGETS,
+  GRAMMAR_RELATIONSHIP_KINDS,
+  grammarProfileSchema,
   validateGrammarProfile,
   listTargetIds,
   getTargetById
@@ -16,6 +18,7 @@ const {
   GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION,
   LESSON_PHASES,
   PHASE_ALLOWED_PRIMITIVES,
+  COVERED_PHASES,
   validateGuidedGrammarLessonContent
 } = require("../../server/generation/guidedGrammarLessonContentContract");
 const {
@@ -181,4 +184,110 @@ test("runtime contracts contain no fixture-specific grammar knowledge", () => {
       );
     }
   }
+});
+
+test("the relationship vocabulary is canonical across the constant and the schema", () => {
+  const schemaEnum = grammarProfileSchema.$defs.relationship.properties.kind.enum;
+  assert.deepEqual(schemaEnum.slice().sort(), GRAMMAR_RELATIONSHIP_KINDS.slice().sort());
+
+  // Every advertised kind must actually validate.
+  for (const kind of GRAMMAR_RELATIONSHIP_KINDS) {
+    const profile = cloneFixtureContent("contrast_set_reference").grammarProfile;
+    profile.relationships = [
+      { kind, targetIds: ["target_1"], explanationRu: "\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u0441\u0432\u044f\u0437\u0438." }
+    ];
+    const result = validateGrammarProfile(profile);
+    assert.equal(result.valid, true, `${kind}: ${result.diagnostics.join("; ")}`);
+  }
+
+  const unknown = cloneFixtureContent("contrast_set_reference").grammarProfile;
+  unknown.relationships = [
+    { kind: "unsupported_kind", targetIds: ["target_1"], explanationRu: "\u0421\u0432\u044f\u0437\u044c." }
+  ];
+  assert.equal(validateGrammarProfile(unknown).valid, false);
+});
+
+test("Russian fields require Cyrillic but may cite Latin names and levels", () => {
+  const profile = cloneFixtureContent("contrast_set_reference").grammarProfile;
+  profile.scopeRu = "\u0423\u0440\u043e\u0432\u0435\u043d\u044c Genki II, \u043f\u0440\u0438\u043c\u0435\u0440\u043d\u043e N5.";
+  const accepted = validateGrammarProfile(profile);
+  assert.equal(accepted.valid, true, accepted.diagnostics.join("; "));
+
+  const englishOnly = cloneFixtureContent("contrast_set_reference").grammarProfile;
+  englishOnly.scopeRu = "Basic modal constructions at lower intermediate level.";
+  const rejected = validateGrammarProfile(englishOnly);
+  assert.equal(rejected.valid, false);
+  assert.ok(rejected.diagnostics.some((line) => line.includes("/scopeRu must contain Russian text")));
+});
+
+test("recognition drills must expose Japanese and reveal Russian", () => {
+  const content = cloneFixtureContent("single_pattern");
+  const drill = content.phases.recognition.drills[0];
+  drill.promptSegments = [{ language: "ru", text: "\u0421\u043a\u0430\u0436\u0438 \u0447\u0442\u043e-\u043d\u0438\u0431\u0443\u0434\u044c." }];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/phases/recognition/drills/0/promptSegments must include a ja segment")));
+});
+
+test("a production drill that never reveals Japanese is rejected", () => {
+  const content = cloneFixtureContent("single_pattern");
+  const drill = content.phases.production.drills[0];
+  drill.answerSegments = [{ language: "ru", text: "\u042d\u0442\u043e \u043e\u043f\u044b\u0442 \u0432 \u043f\u0440\u043e\u0448\u043b\u043e\u043c." }];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/phases/production/drills/0/answerSegments must include a ja segment")));
+});
+
+test("a quiz item must match the declared learner action of its primitive", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  const produceIndex = content.phases.quiz.drills.findIndex((drill) => drill.type === "produce");
+  assert.ok(produceIndex >= 0);
+  content.phases.quiz.drills[produceIndex].answerSegments = [
+    { language: "ru", text: "\u042d\u0442\u043e \u0437\u0430\u043f\u0440\u0435\u0442." }
+  ];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${produceIndex}/answerSegments must include a ja segment`)));
+
+  const classifyContent = cloneFixtureContent("contrast_set_reference");
+  const classifyIndex = classifyContent.phases.quiz.drills.findIndex((drill) => drill.type === "classify");
+  assert.ok(classifyIndex >= 0);
+  classifyContent.phases.quiz.drills[classifyIndex].answerSegments = [
+    { language: "ja", text: "\u3053\u308c\u306f\u7981\u6b62\u3067\u3059\u3002" }
+  ];
+  const classifyResult = validateGuidedGrammarLessonContent(classifyContent);
+  assert.equal(classifyResult.valid, false);
+  assert.ok(classifyResult.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${classifyIndex}/answerSegments must include a ru segment`)));
+});
+
+test("every selected target is covered by each of recognition, production and quiz", () => {
+  for (const fixture of GUIDED_GRAMMAR_LESSON_FIXTURES) {
+    const targetIds = listTargetIds(fixture.content.grammarProfile);
+    for (const phase of COVERED_PHASES) {
+      const covered = new Set();
+      for (const drill of fixture.content.phases[phase].drills) {
+        for (const targetId of drill.targetIds) {
+          covered.add(targetId);
+        }
+      }
+      for (const targetId of targetIds) {
+        assert.ok(covered.has(targetId), `${fixture.id}/${phase} must cover ${targetId}`);
+      }
+    }
+  }
+});
+
+test("a target that disappears from one covered phase is rejected", () => {
+  const content = cloneFixtureContent("contextual_choice");
+  const droppedId = listTargetIds(content.grammarProfile)[0];
+  content.phases.quiz.drills = content.phases.quiz.drills.filter(
+    (drill) => !drill.targetIds.includes(droppedId)
+  );
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes(`/phases/quiz/drills must practise target ${droppedId}`)));
 });

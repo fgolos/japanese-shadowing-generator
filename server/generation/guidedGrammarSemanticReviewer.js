@@ -9,12 +9,79 @@
 
 const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
 const { LESSON_PHASES } = require("./guidedGrammarLessonContentContract");
-const { GUIDED_GRAMMAR_REVIEW_CHECKS } = require("./guidedGrammarReviewChecks");
+const {
+  GUIDED_GRAMMAR_REVIEW_CHECKS,
+  GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS
+} = require("./guidedGrammarReviewChecks");
 
 const GUIDED_GRAMMAR_REVIEW_ERROR_CODE = "GUIDED_GRAMMAR_REVIEW_INVALID";
 
 // Every check the reviewer must answer. A missing or false check is a rejection.
 const REVIEW_CHECKS = GUIDED_GRAMMAR_REVIEW_CHECKS;
+const PROFILE_REVIEW_CHECKS = GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS;
+
+// The original runtime request, rendered for the reviewer.
+//
+// Without it a structurally valid profile or lesson about a DIFFERENT grammar
+// would pass review unnoticed. The reviewer therefore always sees what the
+// learner actually asked for.
+function renderRequestedFocus(request) {
+  const source = request && typeof request === "object" ? request : {};
+  const lines = ["Learner request (authoritative, must not be replaced):"];
+  lines.push(`- requested grammar focus: ${String(source.grammarFocus || "").trim()}`);
+  const level = String(source.learnerLevel || "").trim();
+  if (level) {
+    lines.push(`- learner level: ${level}`);
+  }
+  const boundary = String(source.learnerBoundaryText || "").trim();
+  if (boundary) {
+    lines.push(`- learner boundary: ${boundary}`);
+  }
+  const sourceMaterial = String(source.sourceMaterial || "").trim();
+  if (sourceMaterial) {
+    lines.push(`- source material notes: ${sourceMaterial}`);
+  }
+  return lines.join("\n");
+}
+
+function checksShape(checkNames) {
+  return [
+    '{ "valid": boolean, "checks": {',
+    checkNames.map((check) => `    "${check}": boolean`).join(",\n"),
+    "  },",
+    '  "issues": [{ "pointer": string, "problemRu": string }] }'
+  ].join("\n");
+}
+
+// Profile review runs BEFORE content generation, so a rejected analysis never
+// costs a content generation round.
+function buildGuidedGrammarProfileReviewPrompt(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const profile = source.profile && typeof source.profile === "object" ? source.profile : {};
+
+  return [
+    "You review a structured Japanese grammar analysis written for a Russian-speaking learner.",
+    "Return ONLY one JSON object. No prose, no markdown fence.",
+    "",
+    renderRequestedFocus(source.request),
+    "",
+    "Grammar profile to review:",
+    JSON.stringify(profile),
+    "",
+    "Shape:",
+    checksShape(PROFILE_REVIEW_CHECKS),
+    "",
+    "Judge only the semantics:",
+    "- requestedFocusPreserved: the profile analyzes the grammar that was actually requested.",
+    "  Narrowing a broad request to an explicit teachable scope is allowed and must be reported",
+    "  in warnings. Replacing the topic with a different grammar point is NOT allowed.",
+    "- scopeTeachable: scopeRu describes one coherent lesson.",
+    "- targetsAccurate: every target pattern, meaning and usage statement is correct.",
+    "- levelAndBoundaryRespected: nothing exceeds the declared level or boundary.",
+    "Set valid to false if any check fails, and list concrete issues.",
+    "Never propose a different grammar topic."
+  ].join("\n");
+}
 
 function buildGuidedGrammarReviewPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
@@ -24,16 +91,16 @@ function buildGuidedGrammarReviewPrompt(input) {
     "You review a Japanese grammar lesson written for a Russian-speaking learner.",
     "Return ONLY one JSON object. No prose, no markdown fence.",
     "",
+    renderRequestedFocus(source.request),
+    "",
     "Lesson content to review:",
     JSON.stringify(content),
     "",
     "Shape:",
-    '{ "valid": boolean, "checks": {',
-    REVIEW_CHECKS.map((check) => `    "${check}": boolean`).join(",\n"),
-    "  },",
-    '  "issues": [{ "pointer": string, "problemRu": string }] }',
+    checksShape(REVIEW_CHECKS),
     "",
     "Judge only the semantics:",
+    "- requestedFocusPreserved: the lesson still practises the requested grammar focus.",
     "- Japanese must be grammatically correct and natural for the declared level.",
     "- Russian must faithfully express the Japanese meaning or cue.",
     "- Every drill must genuinely practise the targets it declares.",
@@ -53,26 +120,26 @@ function createGuidedGrammarSemanticReviewer(options) {
   const settings = options && typeof options === "object" ? options : {};
   const adapter = settings.adapter || null;
 
-  async function review(input) {
+  // One provider round trip shared by the profile review and the content
+  // review. `checkNames` decides which checks are load-bearing; `stage` only
+  // labels the diagnostics.
+  async function runReview(prompt, payload, checkNames, stage) {
     if (!adapter || typeof adapter.reviewGuidedGrammarLesson !== "function") {
       return {
         ok: false,
         errorCode: GUIDED_GRAMMAR_REVIEW_ERROR_CODE,
-        diagnostics: ["guided_grammar_review_provider_unavailable"]
+        diagnostics: [`guided_grammar_${stage}_provider_unavailable`]
       };
     }
 
-    const source = input && typeof input === "object" ? input : {};
-    const prompt = buildGuidedGrammarReviewPrompt({ content: source.content });
-
     let providerResult = null;
     try {
-      providerResult = await adapter.reviewGuidedGrammarLesson({ prompt, content: source.content });
+      providerResult = await adapter.reviewGuidedGrammarLesson({ prompt, ...payload });
     } catch (_error) {
       return {
         ok: false,
         errorCode: GUIDED_GRAMMAR_REVIEW_ERROR_CODE,
-        diagnostics: ["guided_grammar_review_provider_transport_error"]
+        diagnostics: [`guided_grammar_${stage}_provider_transport_error`]
       };
     }
 
@@ -83,16 +150,17 @@ function createGuidedGrammarSemanticReviewer(options) {
       return {
         ok: false,
         errorCode: GUIDED_GRAMMAR_REVIEW_ERROR_CODE,
-        diagnostics: ["guided_grammar_review_parse_error"]
+        diagnostics: [`guided_grammar_${stage}_parse_error`]
       };
     }
 
     const checks = parsed && typeof parsed.checks === "object" && parsed.checks !== null
       ? parsed.checks
       : {};
-    const failedChecks = REVIEW_CHECKS.filter((check) => checks[check] !== true);
+    const failedChecks = checkNames.filter((check) => checks[check] !== true);
     const issues = Array.isArray(parsed && parsed.issues) ? parsed.issues : [];
     const valid = parsed && parsed.valid === true && failedChecks.length === 0;
+    const label = stage.toUpperCase();
 
     return {
       ok: true,
@@ -110,17 +178,38 @@ function createGuidedGrammarSemanticReviewer(options) {
         .filter(Boolean)
         .slice(0, 10),
       diagnostics: valid
-        ? ["GUIDED_GRAMMAR_REVIEW_OK"]
-        : ["GUIDED_GRAMMAR_REVIEW_REJECTED", ...failedChecks.map((check) => `failed_check=${check}`)]
+        ? [`GUIDED_GRAMMAR_${label}_OK`]
+        : [`GUIDED_GRAMMAR_${label}_REJECTED`, ...failedChecks.map((check) => `failed_check=${check}`)]
     };
   }
 
-  return { review };
+  // Semantic review of the grammar analysis itself, before any content exists.
+  async function reviewProfile(input) {
+    const source = input && typeof input === "object" ? input : {};
+    const prompt = buildGuidedGrammarProfileReviewPrompt({
+      request: source.request,
+      profile: source.profile
+    });
+    return runReview(prompt, { profile: source.profile }, PROFILE_REVIEW_CHECKS, "profile_review");
+  }
+
+  async function review(input) {
+    const source = input && typeof input === "object" ? input : {};
+    const prompt = buildGuidedGrammarReviewPrompt({
+      request: source.request,
+      content: source.content
+    });
+    return runReview(prompt, { content: source.content }, REVIEW_CHECKS, "review");
+  }
+
+  return { review, reviewProfile };
 }
 
 module.exports = {
   GUIDED_GRAMMAR_REVIEW_ERROR_CODE,
   REVIEW_CHECKS,
+  PROFILE_REVIEW_CHECKS,
+  buildGuidedGrammarProfileReviewPrompt,
   buildGuidedGrammarReviewPrompt,
   createGuidedGrammarSemanticReviewer
 };

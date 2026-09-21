@@ -18,7 +18,10 @@ const {
   MAX_REVIEW_ROUNDS,
   createGuidedGrammarLessonGenerator
 } = require("../../server/generation/guidedGrammarLessonGenerator");
-const { validateGrammarProfile } = require("../../server/generation/guidedGrammarProfileContract");
+const {
+  validateGrammarProfile,
+  GRAMMAR_RELATIONSHIP_KINDS
+} = require("../../server/generation/guidedGrammarProfileContract");
 const { validateGuidedGrammarLessonContent } = require("../../server/generation/guidedGrammarLessonContentContract");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 const {
@@ -45,7 +48,13 @@ test("the analyzer prompt constrains the profile without naming a grammar", () =
   const prompt = buildGrammarAnalysisPrompt({ grammarFocus: GRAMMAR_FOCUS, learnerLevel: "genki_16" });
   assert.match(prompt, /grammar_profile_v1/);
   assert.match(prompt, /narrow it to an explicit teachable/);
-  assert.match(prompt, /must not\n {2}contain any Latin letters/);
+  // Russian prose may legitimately cite a textbook name or a JLPT level, so the
+  // prompt asks for Russian without banning Latin characters outright.
+  assert.match(prompt, /must be written in Russian/);
+  assert.equal(/contain any Latin letters/.test(prompt), false);
+  for (const kind of GRAMMAR_RELATIONSHIP_KINDS) {
+    assert.ok(prompt.includes(`"${kind}"`), `prompt advertises relationship kind ${kind}`);
+  }
   assert.ok(prompt.includes(GRAMMAR_FOCUS));
 });
 
@@ -154,6 +163,9 @@ test("semantic rejection triggers a bounded correction path and never loops", as
       }
     },
     reviewer: {
+      async reviewProfile() {
+        return { ok: true, valid: true, failedChecks: [], issues: [], corrections: [], diagnostics: [] };
+      },
       async review() {
         reviewCalls += 1;
         return {

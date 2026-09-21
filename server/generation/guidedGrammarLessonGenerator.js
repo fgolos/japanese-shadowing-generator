@@ -25,6 +25,10 @@ const GUIDED_GRAMMAR_LESSON_ERROR_CODE = "GUIDED_GRAMMAR_LESSON_GENERATION_INVAL
 // Bounded correction path: one regeneration after a semantic rejection. The
 // pipeline never loops indefinitely and never swaps the requested topic.
 const MAX_REVIEW_ROUNDS = 2;
+// The analysis is semantically reviewed against the ORIGINAL request before any
+// content is generated, so a profile that replaced the requested grammar is
+// rejected without wasting a content generation round.
+const MAX_ANALYSIS_ROUNDS = 2;
 
 function normalizeText(value) {
   return String(value || "").trim();
@@ -59,13 +63,56 @@ function createGuidedGrammarLessonGenerator(env, options) {
       practiceLength
     };
 
-    const analysis = await analyzer.analyze(request);
-    if (!analysis.ok) {
+    let analysis = null;
+    let analysisDiagnostics = [];
+    let analysisCorrections = [];
+
+    for (let round = 1; round <= MAX_ANALYSIS_ROUNDS; round += 1) {
+      const attempt = await analyzer.analyze({ ...request, corrections: analysisCorrections });
+      if (!attempt.ok) {
+        return {
+          ok: false,
+          errorCode: attempt.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
+          stage: "guided_grammar_analysis",
+          diagnostics: analysisDiagnostics.concat(attempt.diagnostics || [])
+        };
+      }
+
+      const profileReview = await reviewer.reviewProfile({ request, profile: attempt.profile });
+      if (!profileReview.ok) {
+        return {
+          ok: false,
+          errorCode: profileReview.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
+          stage: "guided_grammar_profile_review",
+          diagnostics: analysisDiagnostics.concat(attempt.diagnostics || [], profileReview.diagnostics || [])
+        };
+      }
+
+      if (profileReview.valid) {
+        analysis = attempt;
+        analysisDiagnostics = analysisDiagnostics.concat(
+          attempt.diagnostics || [],
+          profileReview.diagnostics || []
+        );
+        break;
+      }
+
+      // The requested topic is never silently replaced: the analyzer is asked
+      // again with the reviewer's concrete objections, then the request fails.
+      analysisDiagnostics = analysisDiagnostics.concat(
+        attempt.diagnostics || [],
+        profileReview.diagnostics || [],
+        [`analysis_round=${round}`]
+      );
+      analysisCorrections = profileReview.corrections || [];
+    }
+
+    if (!analysis) {
       return {
         ok: false,
-        errorCode: analysis.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
-        stage: "guided_grammar_analysis",
-        diagnostics: analysis.diagnostics || []
+        errorCode: GUIDED_GRAMMAR_LESSON_ERROR_CODE,
+        stage: "guided_grammar_profile_review",
+        diagnostics: analysisDiagnostics
       };
     }
 
@@ -76,7 +123,7 @@ function createGuidedGrammarLessonGenerator(env, options) {
       targetCount: listTargetIds(profile).length
     });
 
-    const diagnostics = [...(analysis.diagnostics || [])];
+    const diagnostics = analysisDiagnostics.slice();
     let corrections = [];
     let lastDiagnostics = ["guided_grammar_review_not_passed"];
 
@@ -91,7 +138,7 @@ function createGuidedGrammarLessonGenerator(env, options) {
         };
       }
 
-      const reviewResult = await reviewer.review({ profile, content: contentResult.content });
+      const reviewResult = await reviewer.review({ request, profile, content: contentResult.content });
       if (!reviewResult.ok) {
         return {
           ok: false,
@@ -163,5 +210,6 @@ function createGuidedGrammarLessonGenerator(env, options) {
 module.exports = {
   GUIDED_GRAMMAR_LESSON_ERROR_CODE,
   MAX_REVIEW_ROUNDS,
+  MAX_ANALYSIS_ROUNDS,
   createGuidedGrammarLessonGenerator
 };

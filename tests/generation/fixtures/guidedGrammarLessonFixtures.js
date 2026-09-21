@@ -111,7 +111,9 @@ const CONTRAST_SET_CONTENT = {
         drill("classify", ["target_1"], [seg("ja", "六時に起きなければなりません。")], [seg("ru", "Это обязанность.")]),
         drill("classify", ["target_4"], [seg("ja", "教室で食べてはいけません。")], [seg("ru", "Это запрет.")]),
         drill("classify", ["target_3"], [seg("ja", "この本を借りてもいいです。")], [seg("ru", "Это разрешение.")]),
-        drill("classify", ["target_6"], [seg("ja", "漢字を読むことができます。")], [seg("ru", "Это возможность.")])
+        drill("classify", ["target_6"], [seg("ja", "漢字を読むことができます。")], [seg("ru", "Это возможность.")]),
+        drill("classify", ["target_2"], [seg("ja", "今日は来なくてもいいです。")], [seg("ru", "Это свобода выбора.")]),
+        drill("classify", ["target_5"], [seg("ja", "もう少し休んだほうがいいです。")], [seg("ru", "Это совет.")])
       ]
     },
     production: {
@@ -119,7 +121,9 @@ const CONTRAST_SET_CONTENT = {
         drill("produce", ["target_2"], [seg("ru", "Скажи по-японски: сегодня можно не работать.")], [seg("ja", "今日は働かなくてもいいです。")]),
         drill("produce", ["target_5"], [seg("ru", "Скажи по-японски: лучше пойти к врачу.")], [seg("ja", "病院に行ったほうがいいです。")]),
         drill("produce", ["target_1"], [seg("ru", "Скажи по-японски: надо написать письмо.")], [seg("ja", "手紙を書かなければなりません。")]),
-        drill("produce", ["target_3"], [seg("ru", "Скажи по-японски: можно войти.")], [seg("ja", "入ってもいいです。")])
+        drill("produce", ["target_3"], [seg("ru", "Скажи по-японски: можно войти.")], [seg("ja", "入ってもいいです。")]),
+        drill("produce", ["target_4"], [seg("ru", "Скажи по-японски: здесь нельзя фотографировать.")], [seg("ja", "ここで写真をとってはいけません。")]),
+        drill("produce", ["target_6"], [seg("ru", "Скажи по-японски: я умею читать по-японски.")], [seg("ja", "日本語を読むことができます。")])
       ]
     },
     contrastOrVariation: {
@@ -134,7 +138,9 @@ const CONTRAST_SET_CONTENT = {
         drill("classify", ["target_2"], [seg("ja", "明日は宿題をしなくてもいいです。")], [seg("ru", "Это отсутствие обязанности.")]),
         drill("produce", ["target_4"], [seg("ru", "Скажи по-японски: здесь нельзя бегать.")], [seg("ja", "ここで走ってはいけません。")]),
         drill("classify", ["target_5"], [seg("ja", "薬を飲んだほうがいいです。")], [seg("ru", "Это совет.")]),
-        drill("produce", ["target_6"], [seg("ru", "Скажи по-японски: я умею готовить.")], [seg("ja", "料理をすることができます。")])
+        drill("produce", ["target_6"], [seg("ru", "Скажи по-японски: я умею готовить.")], [seg("ja", "料理をすることができます。")]),
+        drill("classify", ["target_1"], [seg("ja", "毎日薬を飲まなければなりません。")], [seg("ru", "Это обязанность.")]),
+        drill("produce", ["target_3"], [seg("ru", "Скажи по-японски: здесь можно есть.")], [seg("ja", "ここで食べてもいいです。")])
       ]
     }
   },
@@ -205,7 +211,7 @@ const SINGLE_PATTERN_CONTENT = {
     contrastOrVariation: {
       drills: [
         drill("transform", ["experience"], [seg("ja", "すしを食べたことがあります。"), seg("ru", "Сделай отрицание.")], [seg("ja", "すしを食べたことがありません。")]),
-        drill("correct", ["experience"], [seg("ja", "日本に行くことがあります。")], [seg("ja", "日本に行ったことがあります。")])
+        drill("correct", ["experience"], [seg("ru", "Исправь ошибку и скажи правильный вариант."), seg("ja", "日本に行くことがあります。")], [seg("ja", "日本に行ったことがあります。")])
       ]
     },
     quiz: {
@@ -284,7 +290,7 @@ const CONTEXTUAL_CHOICE_CONTENT = {
       drills: [
         drill("complete", ["subject"], [seg("ja", "だれ…来ましたか。"), seg("ru", "Подставь нужную частицу.")], [seg("ja", "だれが来ましたか。")]),
         drill("produce", ["topic"], [seg("ru", "Скажи по-японски: что касается кошки, она любит рыбу.")], [seg("ja", "ねこは魚が好きです。")]),
-        drill("correct", ["topic"], [seg("ja", "私が学生です。今日はじめて会いました。")], [seg("ja", "私は学生です。")])
+        drill("correct", ["topic"], [seg("ru", "Исправь ошибку и скажи правильный вариант."), seg("ja", "私が学生です。今日はじめて会いました。")], [seg("ja", "私は学生です。")])
       ]
     },
     contrastOrVariation: {
@@ -383,7 +389,8 @@ const TRANSFORMATION_SYSTEM_CONTENT = {
       drills: [
         drill("classify", ["i_past"], [seg("ja", "おもしろかったです。")], [seg("ru", "Это прошедшее время у прилагательного на и.")]),
         drill("classify", ["na_negative"], [seg("ja", "ひまじゃないです。")], [seg("ru", "Это отрицание у прилагательного на на.")]),
-        drill("recognize", ["i_negative"], [seg("ja", "この本は新しくないです。")], [seg("ru", "Эта книга не новая.")])
+        drill("recognize", ["i_negative"], [seg("ja", "この本は新しくないです。")], [seg("ru", "Эта книга не новая.")]),
+        drill("classify", ["na_past"], [seg("ja", "その公園はきれいでした。")], [seg("ru", "Это прошедшее время у прилагательного на на.")])
       ]
     },
     production: {
@@ -396,7 +403,7 @@ const TRANSFORMATION_SYSTEM_CONTENT = {
     },
     contrastOrVariation: {
       drills: [
-        drill("correct", ["i_negative"], [seg("ja", "この店は高いじゃないです。")], [seg("ja", "この店は高くないです。")]),
+        drill("correct", ["i_negative"], [seg("ru", "Исправь ошибку и скажи правильный вариант."), seg("ja", "この店は高いじゃないです。")], [seg("ja", "この店は高くないです。")]),
         drill("compare", ["i_past", "na_past"], [seg("ja", "寒かったです。"), seg("ja", "元気でした。")], [seg("ru", "Два типа прилагательных дают разные концовки прошедшего времени.")])
       ]
     },

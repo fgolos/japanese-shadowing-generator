@@ -6,7 +6,18 @@
 // build its deterministic mock review without depending on the reviewer (which
 // in turn depends on the provider adapter for structured-output parsing).
 
+// The semantic checks the PROFILE review must answer. They are asked before any
+// content is generated, so a profile that silently replaced the requested
+// grammar is rejected without wasting a content generation round.
+const GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS = Object.freeze([
+  "requestedFocusPreserved",
+  "scopeTeachable",
+  "targetsAccurate",
+  "levelAndBoundaryRespected"
+]);
+
 const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
+  "requestedFocusPreserved",
   "japaneseGrammaticallyCorrect",
   "japaneseNatural",
   "russianMeaningFaithful",
@@ -18,4 +29,7 @@ const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
   "noUnsupportedGrammarClaims"
 ]);
 
-module.exports = { GUIDED_GRAMMAR_REVIEW_CHECKS };
+module.exports = {
+  GUIDED_GRAMMAR_REVIEW_CHECKS,
+  GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS
+};

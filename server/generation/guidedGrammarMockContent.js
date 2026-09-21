@@ -13,7 +13,10 @@
 
 const { GRAMMAR_PROFILE_SCHEMA_VERSION } = require("./guidedGrammarProfileContract");
 const { GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION } = require("./guidedGrammarLessonContentContract");
-const { GUIDED_GRAMMAR_REVIEW_CHECKS } = require("./guidedGrammarReviewChecks");
+const {
+  GUIDED_GRAMMAR_REVIEW_CHECKS,
+  GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS
+} = require("./guidedGrammarReviewChecks");
 
 const MOCK_TARGET_COUNT = 2;
 
@@ -138,9 +141,12 @@ function buildMockLessonContent(profile) {
 }
 
 // Deterministic all-valid semantic review used by the mock provider path.
+// One deterministic mock review answers both the profile review and the content
+// review: it reports every check either reviewer can ask for. Each reviewer
+// reads only the checks it declares, so the union is always sufficient.
 function buildMockSemanticReview() {
   const checks = {};
-  for (const check of GUIDED_GRAMMAR_REVIEW_CHECKS) {
+  for (const check of GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS.concat(GUIDED_GRAMMAR_REVIEW_CHECKS)) {
     checks[check] = true;
   }
   return { valid: true, checks, issues: [] };
