@@ -15,7 +15,8 @@ const EPISODE_CANONICAL_TYPES = [
   "progressive_grammar_drill",
   "transformation_drill",
   "textbook_exercise_drill",
-  "vocabulary_drill"
+  "vocabulary_drill",
+  "guided_grammar_lesson"
 ];
 const EPISODE_TYPES = [EPISODE_CANONICAL_FORMAT];
 const DIALOGUE_PRACTICE_SECTION_ORDER = [
@@ -44,7 +45,21 @@ const VOCABULARY_DRILL_SECTION_ORDER = [
   "vocabulary_practice",
   "brief_outro"
 ];
-const EPISODE_ROLES = ["narrator_en", "speaker_male_ja", "speaker_female_ja"];
+const GUIDED_GRAMMAR_LESSON_SECTION_ORDER = [
+  "brief_intro",
+  "guided_warmup",
+  "recognition_drill",
+  "production_drill",
+  "contrast_or_variation_drill",
+  "dialogue_recognition",
+  "dialogue_repeat",
+  "dialogue_shadowing",
+  "listening_quiz",
+  "brief_outro"
+];
+// narrator_ru is the real Russian narrator role. It is optional for every
+// pre-existing episode type, so older episodes stay valid unchanged.
+const EPISODE_ROLES = ["narrator_en", "narrator_ru", "speaker_male_ja", "speaker_female_ja"];
 const EPISODE_INTERACTIONS = ["listen", "repeat", "answer", "shadow"];
 const LEGACY_SECTION_NAMES = [
   "vocabulary_warmup",
@@ -127,6 +142,11 @@ function buildEpisodeV1(input) {
         : null
     },
     speakerMap: {
+      // narrator_ru is written only when the source declares it, so episodes
+      // produced by the existing formats keep their exact speakerMap shape.
+      ...(source.speakerMap && Object.prototype.hasOwnProperty.call(source.speakerMap, "narrator_ru")
+        ? { narrator_ru: source.speakerMap.narrator_ru }
+        : {}),
       narrator_en: source.speakerMap && Object.prototype.hasOwnProperty.call(source.speakerMap, "narrator_en")
         ? source.speakerMap.narrator_en
         : null,
@@ -1222,6 +1242,89 @@ function validateVocabularyDrillSections(episode) {
   return { valid: true, diagnostics: [] };
 }
 
+// Guided grammar lesson topology.
+//
+// The ten canonical sections, their order, the Russian-only narration rule, and
+// the three dialogue projections are all code-owned invariants. None of them is
+// derived from the requested grammar, so this validator contains no knowledge of
+// any particular construction.
+function validateGuidedGrammarLessonSections(episode) {
+  const sections = Array.isArray(episode && episode.sections) ? episode.sections : [];
+  if (sections.length !== GUIDED_GRAMMAR_LESSON_SECTION_ORDER.length) {
+    return {
+      valid: false,
+      diagnostics: [
+        `/sections must contain exactly ${GUIDED_GRAMMAR_LESSON_SECTION_ORDER.length} sections for guided_grammar_lesson`
+      ]
+    };
+  }
+
+  const diagnostics = [];
+  for (let index = 0; index < GUIDED_GRAMMAR_LESSON_SECTION_ORDER.length; index += 1) {
+    const expected = GUIDED_GRAMMAR_LESSON_SECTION_ORDER[index];
+    const section = sections[index] || {};
+    if (section.type !== expected) {
+      diagnostics.push(`/sections/${index}/type must be ${expected}`);
+    }
+    if (section.id !== expected) {
+      diagnostics.push(`/sections/${index}/id must be ${expected}`);
+    }
+  }
+
+  // No spoken English: the lesson uses the Russian narrator and Japanese
+  // speakers only, and Russian narration never carries Latin letters.
+  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+    const steps = Array.isArray(sections[sectionIndex] && sections[sectionIndex].steps)
+      ? sections[sectionIndex].steps
+      : [];
+    for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      const step = steps[stepIndex] || {};
+      if (step.role === "narrator_en") {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/role must not be narrator_en in guided_grammar_lesson`);
+        continue;
+      }
+      if (step.role === "narrator_ru" && containsLatinLetters(step.text)) {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex}/text narrator_ru steps must not contain Latin letters`);
+      }
+    }
+  }
+
+  const dialogueSections = [5, 6, 7].map((index) => sections[index] || {});
+  const japaneseLinesPerPass = dialogueSections.map((section) => getJapaneseSteps(section).map((step) => String(step.text || "")));
+  const [recognitionLines, repeatLines, shadowingLines] = japaneseLinesPerPass;
+  if (recognitionLines.length === 0) {
+    diagnostics.push("/sections/5/steps must contain at least one Japanese dialogue line");
+  }
+  if (repeatLines.join("\u0000") !== recognitionLines.join("\u0000")) {
+    diagnostics.push("/sections/6/steps must repeat the same Japanese dialogue lines in the same order");
+  }
+  if (shadowingLines.join("\u0000") !== recognitionLines.join("\u0000")) {
+    diagnostics.push("/sections/7/steps must shadow the same Japanese dialogue lines in the same order");
+  }
+
+  // The repeat and shadowing passes carry no Russian translation of the lines:
+  // only the single leading Russian instruction is allowed.
+  for (const sectionIndex of [6, 7]) {
+    const steps = Array.isArray(sections[sectionIndex] && sections[sectionIndex].steps)
+      ? sections[sectionIndex].steps
+      : [];
+    for (let stepIndex = 1; stepIndex < steps.length; stepIndex += 1) {
+      if ((steps[stepIndex] || {}).role === "narrator_ru") {
+        diagnostics.push(`/sections/${sectionIndex}/steps/${stepIndex} must not interleave narration between dialogue lines`);
+      }
+    }
+  }
+
+  validateLearnerResponsePauseRules(sections, diagnostics);
+  validateRoleLanguageRules(sections, diagnostics);
+
+  if (diagnostics.length > 0) {
+    return { valid: false, diagnostics };
+  }
+
+  return { valid: true, diagnostics: [] };
+}
+
 function validateEpisodeV1(episode) {
   const ok = validate(episode);
   if (!ok) {
@@ -1242,6 +1345,8 @@ function validateEpisodeV1(episode) {
     sectionValidation = validateTransformationDrillSections(episode);
   } else if (canonicalType === "vocabulary_drill") {
     sectionValidation = validateVocabularyDrillSections(episode);
+  } else if (canonicalType === "guided_grammar_lesson") {
+    sectionValidation = validateGuidedGrammarLessonSections(episode);
   } else {
     sectionValidation = validateShadowingMarathonSections(episode);
   }
@@ -1268,6 +1373,7 @@ module.exports = {
   PROGRESSIVE_GRAMMAR_DRILL_SECTION_ORDER,
   TRANSFORMATION_DRILL_SECTION_ORDER,
   VOCABULARY_DRILL_SECTION_ORDER,
+  GUIDED_GRAMMAR_LESSON_SECTION_ORDER,
   EPISODE_ROLES,
   EPISODE_INTERACTIONS,
   buildEpisodeStep,

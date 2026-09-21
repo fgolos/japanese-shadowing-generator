@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/guided-grammar-lesson-content-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "grammarProfile", "phases", "dialogue"],
+  "properties": {
+    "schemaVersion": {
+      "const": "guided_grammar_lesson_content_v1"
+    },
+    "grammarProfile": {
+      "$ref": "https://local/grammar-profile-v1.schema.json"
+    },
+    "phases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["warmup", "recognition", "production", "contrastOrVariation", "quiz"],
+      "properties": {
+        "warmup": { "$ref": "#/$defs/phase" },
+        "recognition": { "$ref": "#/$defs/phase" },
+        "production": { "$ref": "#/$defs/phase" },
+        "contrastOrVariation": { "$ref": "#/$defs/phase" },
+        "quiz": { "$ref": "#/$defs/phase" }
+      }
+    },
+    "dialogue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["titleRu", "lines"],
+      "properties": {
+        "titleRu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["speaker", "ja", "ru"],
+            "properties": {
+              "speaker": {
+                "type": "string",
+                "enum": ["A", "B"]
+              },
+              "ja": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ru": {
+                "type": "string",
+                "minLength": 1
+              },
+              "targetIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "generationWarnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["drills"],
+      "properties": {
+        "drills": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/drill"
+          }
+        }
+      }
+    },
+    "drill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "targetIds", "promptSegments", "answerSegments"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "model",
+            "recognize",
+            "produce",
+            "transform",
+            "choose",
+            "compare",
+            "complete",
+            "correct",
+            "classify"
+          ]
+        },
+        "targetIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "promptSegments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/segment"
+          }
+        },
+        "answerSegments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/segment"
+          }
+        }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "text"],
+      "properties": {
+        "language": {
+          "type": "string",
+          "enum": ["ru", "ja"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}
