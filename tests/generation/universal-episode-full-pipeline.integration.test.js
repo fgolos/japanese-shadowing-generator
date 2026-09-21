@@ -19,6 +19,11 @@ const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES
 } = require("../../server/generation/episodePlanContract");
+const {
+  buildMockGrammarProfile,
+  buildMockLessonContent,
+  buildMockSemanticReview
+} = require("../../server/generation/guidedGrammarMockContent");
 
 // ---------------------------------------------------------------------------
 // Shared offline fixtures
@@ -29,7 +34,8 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   roleVoiceMap: {
     narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
     speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
-    speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
+    speaker_female_ja: { voice: "ja-JP-NanamiNeural" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" }
   }
 };
 
@@ -68,6 +74,21 @@ function buildProgressivePass1Adapter() {
     mode: "real",
     generatePass1: async () => ({
       rawOutput: JSON.stringify({ sentencePairs, diagnostics: ["provider_ok"], warnings: [] })
+    }),
+    // The guided grammar lesson runs offline through the same deterministic
+    // mock content builders the mock provider adapter uses, so this injected
+    // adapter stays usable for every format in the matrix.
+    analyzeGuidedGrammar: async (request) => ({
+      rawOutput: JSON.stringify(buildMockGrammarProfile(request && request.request))
+    }),
+    generateGuidedGrammarLessonContent: async (request) => {
+      const profile = request && request.profile
+        ? request.profile
+        : buildMockGrammarProfile(request && request.request);
+      return { rawOutput: JSON.stringify(buildMockLessonContent(profile)) };
+    },
+    reviewGuidedGrammarLesson: async () => ({
+      rawOutput: JSON.stringify(buildMockSemanticReview())
     }),
     reviewProgressiveGrammarDrill: async ({ items }) => ({
       rawOutput: JSON.stringify(items.map((item) => ({
@@ -114,6 +135,14 @@ function buildBrief(format) {
         communicativeObjective: "make a request",
         targetLanguageOrMaterial: "polite requests",
         generationConstraints: ["two speakers"]
+      };
+    case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
+      return {
+        kind: format,
+        grammarFocus: "\u306f and \u304c",
+        lessonScopeSummary: "topic marking versus subject marking",
+        sourceMaterialNotes: ["learner asked for a contrast lesson"],
+        generationConstraints: ["contrast both particles"]
       };
     case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
       return {
@@ -273,7 +302,8 @@ const EXPLICIT_FORMATS = [
   PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
   PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
   PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
-  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
+  PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON
 ];
 
 // dialogue_practice, vocabulary_drill, and transformation_drill are
@@ -344,6 +374,35 @@ for (const format of EXPLICIT_FORMATS) {
         assert.equal(lessonPayload.status, "ok");
         assert.equal(lessonPayload.generationResult.episode.episode_type, FORMAT_TO_CANONICAL_EPISODE_TYPE[format]);
         assert.ok(lessonPayload.audio && lessonPayload.audio.base64, "saved episode must be playable");
+
+        if (format === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON) {
+          // The guided lesson must reach a real MP3 artifact, keep its Russian
+          // narration in the exported script, and persist the analyzed grammar
+          // profile alongside the stored lesson.
+          const mp3 = fs.readFileSync(path.join(artifactRoot, requestId, "lesson.mp3"));
+          assert.ok(mp3.length > 0, "guided lesson must produce non-empty MP3 bytes");
+
+          const script = fs.readFileSync(path.join(artifactRoot, requestId, "lesson.txt"), "utf8");
+          assert.match(script, /[\u0400-\u04FF]/, "exported script must contain Russian narration");
+          assert.equal(script.includes("narrator_en"), false);
+
+          const roles = new Set(
+            payload.generationResult.episode.sections
+              .flatMap((section) => section.steps)
+              .map((step) => step.role)
+          );
+          assert.ok(roles.has("narrator_ru"), "guided lesson must use the Russian narrator role");
+          assert.equal(roles.has("narrator_en"), false);
+
+          assert.ok(
+            payload.generationResult.diagnostics.guidedGrammarProfile,
+            "the analyzed grammar profile must be returned in generation diagnostics"
+          );
+          const storedProfile = lessonPayload.generationResult.diagnostics.guidedGrammarProfile;
+          assert.ok(storedProfile, "the analyzed grammar profile must be persisted with the lesson");
+          assert.equal(storedProfile.schemaVersion, "grammar_profile_v1");
+          assert.ok(Array.isArray(storedProfile.targets) && storedProfile.targets.length > 0);
+        }
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }
