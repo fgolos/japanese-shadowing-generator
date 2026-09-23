@@ -19,7 +19,7 @@
         "warmup": { "$ref": "#/$defs/phase" },
         "recognition": { "$ref": "#/$defs/phase" },
         "production": { "$ref": "#/$defs/phase" },
-        "contrastOrVariation": { "$ref": "#/$defs/phase" },
+        "contrastOrVariation": { "$ref": "#/$defs/contrastPhase" },
         "quiz": { "$ref": "#/$defs/phase" }
       }
     },
@@ -35,7 +35,7 @@
         "lines": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 12,
+          "maxItems": 16,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -79,9 +79,6 @@
       "additionalProperties": false,
       "required": ["drills"],
       "properties": {
-        "sharedAnchor": {
-          "$ref": "#/$defs/sharedAnchor"
-        },
         "drills": {
           "type": "array",
           "minItems": 1,
@@ -89,6 +86,94 @@
           "items": {
             "$ref": "#/$defs/drill"
           }
+        }
+      }
+    },
+    "contrastPhase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["matrices"],
+      "properties": {
+        "matrices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/contrastMatrix"
+          }
+        },
+        "drills": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/drill"
+          }
+        }
+      }
+    },
+    "contrastMatrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lexicalCore", "rows"],
+      "properties": {
+        "lexicalCore": {
+          "$ref": "#/$defs/lexicalCore"
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/contrastRow"
+          }
+        }
+      }
+    },
+    "lexicalCore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ja", "stemJa", "ru"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["verb", "adjective", "noun_predicate", "sentence_frame"]
+        },
+        "ja": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "stemJa": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "ru": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      }
+    },
+    "contrastRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetId", "ja", "ru"],
+      "properties": {
+        "targetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ja": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ru": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
         }
       }
     },
@@ -146,23 +231,6 @@
         "text": {
           "type": "string",
           "minLength": 1
-        }
-      }
-    },
-    "sharedAnchor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["ja", "ru"],
-      "properties": {
-        "ja": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "ru": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
         }
       }
     }

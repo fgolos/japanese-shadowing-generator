@@ -37,24 +37,43 @@ const SYNTHESIS_SPEEDS = Object.freeze({
   narratorRu: 0.97,
   japaneseDrill: 0.95,
   japaneseDialogue: 0.95,
-  japaneseShadowing: 1
+  japaneseShadowing: 1,
+  // The deterministic second pass over the warmup matrix. It is the same
+  // material at a slightly quicker, still comfortable pace; the model is never
+  // asked to author duplicate rows for it.
+  japaneseWarmupReplay: 1.05
 });
 
-// Baseline unique item counts per phase for each content-volume mode. They are
-// calibrated on a normal-duration lesson and are then raised, when necessary,
-// so every validated target can be covered in a balanced way.
-const PHASE_BASE_COUNTS = Object.freeze({
-  short: Object.freeze({ recognition: 3, production: 3, contrastOrVariation: 2, quiz: 3, dialogueLines: 4 }),
-  normal: Object.freeze({ recognition: 4, production: 4, contrastOrVariation: 3, quiz: 4, dialogueLines: 6 }),
-  long: Object.freeze({ recognition: 6, production: 6, contrastOrVariation: 4, quiz: 6, dialogueLines: 8 })
+// How many times the per-target practice volume is repeated for each selected
+// content volume. Lesson depth therefore scales with BOTH the requested length
+// and the number of validated targets, instead of collapsing to the target
+// count alone.
+const LENGTH_VOLUME_MULTIPLIER = Object.freeze({ short: 1, normal: 2, long: 3 });
+
+// Minimum unique item counts per phase. They keep a one- or two-target lesson
+// from becoming trivially small even though its target count is low.
+const PHASE_FLOOR_COUNTS = Object.freeze({
+  short: Object.freeze({ recognition: 4, production: 4, quiz: 4, dialogueLines: 4 }),
+  normal: Object.freeze({ recognition: 6, production: 6, quiz: 6, dialogueLines: 6 }),
+  long: Object.freeze({ recognition: 8, production: 8, quiz: 8, dialogueLines: 8 })
 });
 
-// Maximum drills a single practice phase may contribute, so a wide profile can
-// never inflate the lesson without bound.
-const MAX_DRILLS_PER_PHASE = 12;
+// Hard per-phase ceilings, so a wide profile at a long length can never inflate
+// the lesson without bound.
+const PHASE_CAP_COUNTS = Object.freeze({
+  short: Object.freeze({ recognition: 8, production: 8, quiz: 8, dialogueLines: 8 }),
+  normal: Object.freeze({ recognition: 14, production: 14, quiz: 12, dialogueLines: 12 }),
+  long: Object.freeze({ recognition: 18, production: 18, quiz: 14, dialogueLines: 14 })
+});
+
+// Absolute ceilings shared by every length, matching the content schema bounds.
+const MAX_DRILLS_PER_PHASE = 18;
 // Maximum warmup reinforcement beyond the one mandatory model per target.
 const MAX_EXTRA_WARMUP_DRILLS = 4;
-const MAX_DIALOGUE_LINES = 10;
+const MAX_DIALOGUE_LINES = 14;
+// A contrast matrix always covers every target once, so matrices are counted in
+// whole matrices rather than in rows.
+const MAX_CONTRAST_MATRICES = 3;
 
 function clamp(value, min, max) {
   const numeric = Number(value);
@@ -98,26 +117,54 @@ function resolveDialogueRepeatMs(japaneseLine) {
   return lengthScaledMs(japaneseLine, DIALOGUE_REPEAT_MIN_MS, DIALOGUE_REPEAT_MAX_MS);
 }
 
-// Deterministic per-lesson item budget. Counts depend only on the requested
-// content volume and the number of validated targets.
+// One phase count: the per-target volume for this length, lifted to the phase
+// floor and then clipped to the phase and absolute ceilings.
+function resolvePhaseCount(phase, targetCount, multiplier, floors, caps) {
+  const scaled = targetCount * multiplier;
+  const withFloor = Math.max(scaled, floors[phase]);
+  return Math.min(withFloor, caps[phase], MAX_DRILLS_PER_PHASE);
+}
+
+// Dialogue lines are spoken as alternating turns, so the count is kept even and
+// never drops below one full exchange.
+function evenLineCount(value) {
+  const even = value % 2 === 0 ? value : value - 1;
+  return Math.max(2, even);
+}
+
+// Deterministic per-lesson item budget.
+//
+// Counts depend only on the requested content volume and the number of
+// validated targets. Nothing here reads the grammar topic, a Japanese form, or
+// a target id.
 function resolveGuidedGrammarLessonBudget(input) {
   const source = input && typeof input === "object" ? input : {};
   const practiceLength = resolvePracticeLength(source);
-  const base = PHASE_BASE_COUNTS[practiceLength] || PHASE_BASE_COUNTS.normal;
+  const multiplier = LENGTH_VOLUME_MULTIPLIER[practiceLength] || LENGTH_VOLUME_MULTIPLIER.normal;
+  const floors = PHASE_FLOOR_COUNTS[practiceLength] || PHASE_FLOOR_COUNTS.normal;
+  const caps = PHASE_CAP_COUNTS[practiceLength] || PHASE_CAP_COUNTS.normal;
   const targetCount = Math.max(1, Number.isInteger(source.targetCount) ? source.targetCount : 1);
 
   return {
     practiceLength,
     targetCount,
-    // Every target must be reachable in each practice phase, so the budget can
-    // never fall below the number of targets.
-    recognition: Math.min(MAX_DRILLS_PER_PHASE, Math.max(base.recognition, targetCount)),
-    production: Math.min(MAX_DRILLS_PER_PHASE, Math.max(base.production, targetCount)),
-    contrastOrVariation: Math.min(MAX_DRILLS_PER_PHASE, Math.max(base.contrastOrVariation, 1)),
-    quiz: Math.min(MAX_DRILLS_PER_PHASE, Math.max(base.quiz, targetCount)),
+    // Every target must be reachable in each practice phase, so the per-target
+    // volume already guarantees the budget cannot fall below the target count.
+    recognition: resolvePhaseCount("recognition", targetCount, multiplier, floors, caps),
+    production: resolvePhaseCount("production", targetCount, multiplier, floors, caps),
+    // A matrix is one complete pass of one lexical core through every target,
+    // so the contrast phase scales in whole matrices, not in rows.
+    contrastMatrices: Math.min(multiplier, MAX_CONTRAST_MATRICES),
+    quiz: resolvePhaseCount("quiz", targetCount, multiplier, floors, caps),
     // Warmup always models every target once; extra reinforcement is bounded.
     warmupExtra: MAX_EXTRA_WARMUP_DRILLS,
-    dialogueLines: Math.min(MAX_DIALOGUE_LINES, base.dialogueLines)
+    // Normal and long lessons replay the complete warmup matrix once, slightly
+    // faster. The replay is emitted by the builder, never authored by a model.
+    warmupReplay: multiplier >= 2,
+    dialogueLines: Math.min(
+      MAX_DIALOGUE_LINES,
+      evenLineCount(resolvePhaseCount("dialogueLines", targetCount, multiplier, floors, caps))
+    )
   };
 }
 
@@ -196,6 +243,14 @@ function selectWarmupDrills(drills, targetIds, extraLimit) {
 
 // The three dialogue passes always project the SAME line list, so the line
 // budget is applied once, here, and never per pass.
+// Whole contrast matrices are selected in order; a matrix is never truncated,
+// because a partial matrix would stop covering every target.
+function selectContrastMatrices(matrices, limit) {
+  const list = Array.isArray(matrices) ? matrices : [];
+  const bounded = Math.max(1, Math.min(MAX_CONTRAST_MATRICES, Number.isInteger(limit) ? limit : 1));
+  return list.slice(0, bounded);
+}
+
 function selectDialogueLines(lines, limit) {
   const source = Array.isArray(lines) ? lines : [];
   const maxLines = Math.max(2, Number.isInteger(limit) ? limit : source.length);
@@ -219,14 +274,18 @@ module.exports = {
   EXPLANATORY_GAP_MS,
   SHADOWING_GAP_MS,
   SYNTHESIS_SPEEDS,
-  PHASE_BASE_COUNTS,
+  LENGTH_VOLUME_MULTIPLIER,
+  PHASE_FLOOR_COUNTS,
+  PHASE_CAP_COUNTS,
   MAX_DRILLS_PER_PHASE,
   MAX_DIALOGUE_LINES,
+  MAX_CONTRAST_MATRICES,
   isProductionPrimitive,
   resolveDrillResponseMs,
   resolveDialogueRepeatMs,
   resolveGuidedGrammarLessonBudget,
   selectBalancedDrills,
   selectWarmupDrills,
+  selectContrastMatrices,
   selectDialogueLines
 };

@@ -23,6 +23,13 @@ const MOCK_TARGET_COUNT = 2;
 
 const MOCK_PATTERNS = ["～ます", "～ません"];
 const MOCK_EXAMPLES = ["毎日日本語を勉強します。", "今日は勉強しません。"];
+// One lexical core passed through every mock target, so the mock content is a
+// real contrast matrix rather than unrelated sentences sharing a scene word.
+const MOCK_MATRIX_ROWS = ["毎日日本語を勉強します。", "毎日日本語を勉強しません。"];
+const MOCK_MATRIX_MEANINGS = [
+  "Каждый день я занимаюсь японским языком.",
+  "Каждый день я не занимаюсь японским языком."
+];
 const MOCK_MEANINGS = ["Каждый день занимаюсь японским.", "Сегодня не занимаюсь."];
 
 function segment(language, text) {
@@ -95,11 +102,13 @@ function buildMockLessonContent(profile) {
     answerSegments: [segment("ja", exampleFor(index))]
   }));
 
-  const contrastOrVariation = [{
-    type: "compare",
-    targetIds: ids,
-    promptSegments: targets.map((target, index) => segment("ja", exampleFor(index))),
-    answerSegments: [segment("ru", "Первая фраза утвердительная, а вторая отрицательная.")]
+  const contrastMatrices = [{
+    lexicalCore: { kind: "verb", ja: "勉強する", stemJa: "勉強", ru: "заниматься" },
+    rows: targets.map((target, index) => ({
+      targetId: target.id,
+      ja: MOCK_MATRIX_ROWS[index % MOCK_MATRIX_ROWS.length],
+      ru: MOCK_MATRIX_MEANINGS[index % MOCK_MATRIX_MEANINGS.length]
+    }))
   }];
 
   const quiz = targets.map((target, index) => ({
@@ -113,16 +122,10 @@ function buildMockLessonContent(profile) {
     schemaVersion: GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION,
     grammarProfile: profile,
     phases: {
-      warmup: {
-        sharedAnchor: { ja: "勉強する", ru: "заниматься" },
-        drills: warmup
-      },
+      warmup: { drills: warmup },
       recognition: { drills: recognition },
       production: { drills: production },
-      contrastOrVariation: {
-        sharedAnchor: { ja: "勉強する", ru: "заниматься" },
-        drills: contrastOrVariation
-      },
+      contrastOrVariation: { matrices: contrastMatrices },
       quiz: { drills: quiz }
     },
     dialogue: {

@@ -19,6 +19,7 @@ const {
   grammarProfileSchema,
   validateGrammarProfile,
   listTargetIds,
+  getTargetById,
   containsCyrillic,
   containsLatinLetters,
   containsJapaneseCharacters
@@ -40,7 +41,9 @@ const LESSON_PHASES = Object.freeze([
 // the primitive that realizes it adapts to the grammar profile.
 const PHASE_ALLOWED_PRIMITIVES = Object.freeze({
   warmup: Object.freeze(["model"]),
-  recognition: Object.freeze(["recognize", "classify", "compare"]),
+  // Recognition is Japanese -> full Russian meaning. Sorting a sentence into a
+  // category is a different learner action, so it belongs to the final quiz.
+  recognition: Object.freeze(["recognize"]),
   production: Object.freeze(["produce"]),
   contrastOrVariation: Object.freeze(["compare", "transform", "classify"]),
   quiz: Object.freeze(["recognize", "classify", "compare"])
@@ -88,6 +91,14 @@ const PHASE_LANGUAGE_DIRECTION = Object.freeze({
 
 // The phases whose coverage of every selected target is individually required.
 const COVERED_PHASES = Object.freeze(["recognition", "production", "contrastOrVariation", "quiz"]);
+
+// A recognition reveal must be a contextual Russian meaning, not a bare
+// grammatical label. Both rules below are generic: the second one reads the
+// labels out of the supplied profile instead of knowing any Russian wording.
+const MIN_RECOGNITION_MEANING_WORDS = 3;
+// How many words a reveal may add to a profile label before it stops being a
+// restatement of that label and becomes a real meaning.
+const LABEL_RESTATEMENT_SLACK_WORDS = 2;
 
 // Primitives whose prompt the learner answers out loud by producing Japanese.
 // The builder uses this to choose the longer production response window.
@@ -175,17 +186,158 @@ function checkLanguageDirection(drill, phase, pointer, diagnostics) {
   checkExactLanguages(segmentLanguages(drill.answerSegments), shape.answer, `${pointer}/answerSegments`, diagnostics);
 }
 
-function checkSharedAnchor(phase, pointer, diagnostics) {
-  const anchor = phase && phase.sharedAnchor;
-  if (!anchor || typeof anchor !== "object") {
-    diagnostics.push(`${pointer}/sharedAnchor is required for a contrast set`);
+function normalizeRussian(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/\u0451/g, "\u0435")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function countWords(normalized) {
+  return normalized ? normalized.split(" ").length : 0;
+}
+
+// Reject a recognition reveal that only names the grammar instead of saying
+// what the Japanese sentence means. Nothing here knows a specific label: the
+// comparison set is built from the validated profile at runtime.
+function checkRecognitionMeaning(drill, profile, pointer, diagnostics) {
+  const reveal = (Array.isArray(drill.answerSegments) ? drill.answerSegments : [])
+    .filter((segment) => segment && segment.language === "ru")
+    .map((segment) => segment.text)
+    .join(" ");
+  const normalized = normalizeRussian(reveal);
+  const revealWords = countWords(normalized);
+  if (revealWords < MIN_RECOGNITION_MEANING_WORDS) {
+    diagnostics.push(`${pointer}/answerSegments must reveal the full Russian meaning of the sentence, not a short label`);
     return;
   }
+
+  const labels = [];
+  for (const target of (profile && profile.targets) || []) {
+    labels.push(target.labelRu, target.meaningRu);
+  }
+  for (const label of labels) {
+    const normalizedLabel = normalizeRussian(label);
+    if (!normalizedLabel) {
+      continue;
+    }
+    const labelWords = countWords(normalizedLabel);
+    if (normalized.includes(normalizedLabel) && revealWords <= labelWords + LABEL_RESTATEMENT_SLACK_WORDS) {
+      diagnostics.push(`${pointer}/answerSegments must reveal the full Russian meaning of the sentence, not restate the target label`);
+      return;
+    }
+  }
+}
+
+// Kanji carry the lexical content of a Japanese sentence; kana carry the
+// inflection and the particles that the practised grammar changes.
+function kanjiSet(text) {
+  return new Set(String(text || "").match(/\p{Script=Han}/gu) || []);
+}
+
+function sameSet(a, b) {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const value of a) {
+    if (!b.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function describeSet(values) {
+  return Array.from(values).sort().join("");
+}
+
+// A contrast matrix must pass ONE lexical proposition through EVERY target, so
+// the learner hears the same meaning change grammatical shape. This is what
+// separates a real contrast matrix from unrelated sentences that merely share a
+// scene word.
+function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
+  const pointer = `/phases/contrastOrVariation/matrices/${index}`;
+  const core = matrix.lexicalCore;
+  const stem = String(core.stemJa || "");
+
   checkSegments(
-    [{ language: "ja", text: anchor.ja }, { language: "ru", text: anchor.ru }],
-    `${pointer}/sharedAnchor`,
+    [{ language: "ja", text: core.ja }, { language: "ru", text: core.ru }],
+    `${pointer}/lexicalCore`,
     diagnostics
   );
+  if (!String(core.ja || "").includes(stem)) {
+    diagnostics.push(`${pointer}/lexicalCore/stemJa must be the invariable part of ${core.ja}`);
+  }
+
+  const rows = matrix.rows;
+  const seenTargetIds = new Set();
+  const contentKanjiPerRow = [];
+
+  rows.forEach((row, rowIndex) => {
+    const rowPointer = `${pointer}/rows/${rowIndex}`;
+    checkSegments(
+      [{ language: "ja", text: row.ja }, { language: "ru", text: row.ru }],
+      rowPointer,
+      diagnostics
+    );
+
+    const target = getTargetById(profile, row.targetId);
+    if (!target) {
+      diagnostics.push(`${rowPointer}/targetId must reference a declared target id`);
+      return;
+    }
+    if (seenTargetIds.has(row.targetId)) {
+      diagnostics.push(`${rowPointer}/targetId must appear exactly once in a matrix`);
+      return;
+    }
+    seenTargetIds.add(row.targetId);
+
+    const ja = String(row.ja || "");
+    if (!stem || !ja.includes(stem)) {
+      diagnostics.push(`${rowPointer}/ja must keep the lexical core ${core.ja}`);
+      return;
+    }
+
+    // Everything after the core is the practised grammatical ending. It may
+    // only contain kanji that the target pattern itself contributes.
+    const tail = ja.slice(ja.lastIndexOf(stem) + stem.length);
+    const patternKanji = kanjiSet(target.patternJa);
+    for (const character of kanjiSet(tail)) {
+      if (!patternKanji.has(character)) {
+        diagnostics.push(`${rowPointer}/ja must end with the target pattern applied to ${core.ja}, not with another predicate`);
+        return;
+      }
+    }
+
+    const rowContentKanji = new Set();
+    for (const character of kanjiSet(ja)) {
+      if (!patternKanji.has(character)) {
+        rowContentKanji.add(character);
+      }
+    }
+    contentKanjiPerRow.push({ pointer: rowPointer, kanji: rowContentKanji });
+  });
+
+  for (const targetId of targetIds) {
+    if (!seenTargetIds.has(targetId)) {
+      diagnostics.push(`${pointer}/rows must contain one row for target ${targetId}`);
+    }
+  }
+
+  // The lexical proposition itself must be identical in every row; only the
+  // grammar may change. A shared scene word plus unrelated predicates fails.
+  const [first, ...rest] = contentKanjiPerRow;
+  if (first) {
+    for (const row of rest) {
+      if (!sameSet(first.kanji, row.kanji)) {
+        diagnostics.push(
+          `${row.pointer}/ja must express the same proposition as the other rows (${describeSet(first.kanji)} vs ${describeSet(row.kanji)})`
+        );
+      }
+    }
+  }
 }
 
 function drillPromptKey(drill) {
@@ -225,7 +377,7 @@ function validateGuidedGrammarLessonContent(content) {
   const coverageByPhase = new Map(COVERED_PHASES.map((phase) => [phase, new Set()]));
 
   for (const phase of LESSON_PHASES) {
-    const drills = content.phases[phase].drills;
+    const drills = Array.isArray(content.phases[phase].drills) ? content.phases[phase].drills : [];
     const allowed = PHASE_ALLOWED_PRIMITIVES[phase];
     const seenPromptKeys = new Set();
 
@@ -247,6 +399,9 @@ function validateGuidedGrammarLessonContent(content) {
       checkSegments(drill.promptSegments, `${pointer}/promptSegments`, diagnostics);
       checkSegments(drill.answerSegments, `${pointer}/answerSegments`, diagnostics);
       checkLanguageDirection(drill, phase, pointer, diagnostics);
+      if (phase === "recognition") {
+        checkRecognitionMeaning(drill, content.grammarProfile, pointer, diagnostics);
+      }
 
       const promptKey = drillPromptKey(drill);
       if (seenPromptKeys.has(promptKey)) {
@@ -259,6 +414,19 @@ function validateGuidedGrammarLessonContent(content) {
       }
     });
   }
+
+  // The contrast phase is built from complete matrices. Each matrix passes one
+  // lexical core through every target, which is also how that phase covers the
+  // profile.
+  const matrices = Array.isArray(content.phases.contrastOrVariation.matrices)
+    ? content.phases.contrastOrVariation.matrices
+    : [];
+  matrices.forEach((matrix, index) => {
+    checkContrastMatrix(matrix, index, content.grammarProfile, targetIds, diagnostics);
+    for (const row of matrix.rows) {
+      coverageByPhase.get("contrastOrVariation").add(row.targetId);
+    }
+  });
 
   // The warmup is a deterministic matrix: one short model row per target,
   // without extra repetitions invented by the model.
@@ -285,24 +453,11 @@ function validateGuidedGrammarLessonContent(content) {
     }
     for (const phase of COVERED_PHASES) {
       if (!coverageByPhase.get(phase).has(targetId)) {
-        diagnostics.push(`/phases/${phase}/drills must practise target ${targetId}`);
+        diagnostics.push(`/phases/${phase} must practise target ${targetId}`);
       }
     }
   }
 
-
-  // A contrast set must really behave like one: both the opening matrix and
-  // the dedicated contrast phase declare one shared lexical/context anchor,
-  // and the latter uses comparison drills rather than unrelated exercise UX.
-  if (content.grammarProfile.focusKind === "contrast_set") {
-    checkSharedAnchor(content.phases.warmup, "/phases/warmup", diagnostics);
-    checkSharedAnchor(content.phases.contrastOrVariation, "/phases/contrastOrVariation", diagnostics);
-    content.phases.contrastOrVariation.drills.forEach((drill, index) => {
-      if (drill.type !== "compare") {
-        diagnostics.push(`/phases/contrastOrVariation/drills/${index}/type must be compare for a contrast_set profile`);
-      }
-    });
-  }
 
   const lines = content.dialogue.lines;
   const dialogueCoverage = new Set();
@@ -360,6 +515,7 @@ module.exports = {
   PRIMITIVE_SEGMENT_SHAPES,
   PHASE_LANGUAGE_DIRECTION,
   COVERED_PHASES,
+  MIN_RECOGNITION_MEANING_WORDS,
   PRODUCTION_PRIMITIVES,
   EXERCISE_PRIMITIVES,
   GUIDED_GRAMMAR_LESSON_CONTENT_ERROR_CODES,

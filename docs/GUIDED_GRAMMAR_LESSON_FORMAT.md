@@ -102,10 +102,15 @@ Contains the validated profile, five drill phases (`warmup`, `recognition`,
 `production`, `contrastOrVariation`, `quiz`) and one semantic `dialogue`.
 
 Each drill carries: an allow-listed `type`, `targetIds`, `promptSegments` and
-`answerSegments` (each segment declares its `language`, `ja` or `ru`). A phase
-may also declare `sharedAnchor { ja, ru }`; the builder announces its two parts
-with the corresponding voices. Both matrix phases must provide one for a
-`contrast_set` profile.
+`answerSegments` (each segment declares its `language`, `ja` or `ru`).
+
+`contrastOrVariation` is different: it carries `matrices[]`. A matrix declares
+one `lexicalCore { kind, ja, stemJa, ru }` and exactly one row per profile
+target, so a single lexical proposition is heard passing through every target
+while only the practised grammar changes. `kind` is one of `verb`, `adjective`,
+`noun_predicate` or `sentence_frame`, which keeps the model usable for verb
+morphology, adjective paradigms, particle contrasts and sentence-level
+distinctions alike. The phase may add optional extra drills after its matrices.
 
 The LLM never emits pauses, speeds, voice ids, repeated passes, or raw episode
 sections. Validation rejects any such field.
@@ -115,17 +120,24 @@ Additional semantic validation:
 - the warmup contains exactly one model row per target;
 - every profile target is practised in *each* of `recognition`, `production`,
   `contrastOrVariation`, `quiz`, and in the dialogue;
+- recognition is Japanese to full Russian meaning: the only allowed primitive
+  is `recognize`, and the Russian reveal must state what the sentence means
+  rather than name the grammatical category. A reveal that is too short, or that
+  merely restates a profile label, is rejected. Short category labels remain
+  legal in the final quiz, which also allows `classify` and `compare`;
 - exercise language direction is an exact audible shape, not a minimum.
   Recognition and quiz items are Japanese-only prompts followed by one Russian
   reveal. Production is one Russian cue followed by one Japanese reveal.
   Transform is an explicit Russian instruction, then a Japanese source, then a
   Japanese answer. Compare is two or more Japanese alternatives followed by one
   Russian explanation. Additional or reordered segments are rejected;
-- `contrast_set` profiles require a shared lexical or contextual anchor in the
-  warmup and contrast phase. The contrast phase uses comparison drills and must
-  cover every target, so the model cannot replace the matrix with unrelated
-  examples;
-- `contrastOrVariation` is never empty;
+- every contrast matrix is validated structurally: `stemJa` must be the
+  invariable part of the core and must appear in every row, everything after the
+  core may only contain kanji contributed by that row's target pattern, and all
+  rows must express the same proposition. A shared scene or topic word combined
+  with unrelated predicates therefore fails, which is what separates a real
+  lexical core from a decorative anchor;
+- `contrastOrVariation` always contains at least one complete matrix;
 - no verbatim duplicate prompts inside a phase;
 - Japanese speech contains Japanese script but no Cyrillic or Latin text;
   Russian speech contains Cyrillic but no Japanese or Latin text;
@@ -140,9 +152,9 @@ Every guided grammar episode has exactly these 10 sections, in this order:
 |---:|---|---|
 | 0 | `brief_intro` | Russian introduction to the grammar and the activity. |
 | 1 | `guided_warmup` | Model of the important forms, meanings and contrasts. |
-| 2 | `recognition_drill` | Understand / classify / interpret Japanese. |
+| 2 | `recognition_drill` | Hear Japanese and say its full Russian meaning. |
 | 3 | `production_drill` | Produce Japanese from a Russian cue. |
-| 4 | `contrast_or_variation_drill` | Contrast targets, or practise audible variations / transformations. |
+| 4 | `contrast_or_variation_drill` | One lexical core heard through every target, row by row. |
 | 5 | `dialogue_recognition` | One line at a time: JA -> comprehension pause -> RU. |
 | 6 | `dialogue_repeat` | Same lines, same order: JA -> repetition pause. No Russian translations. |
 | 7 | `dialogue_shadowing` | Same dialogue once, continuous, alternating Japanese voices. |
@@ -171,9 +183,37 @@ Section order and membership are enforced by
 | `SHADOWING_GAP_MS` | 250 |
 | `MAX_PAUSE_MS` | 10000 (episode schema limit) |
 
-Drill counts per phase are derived from the requested target duration, the
-number of targets in the validated profile, and `MAX_DRILLS_PER_PHASE`. They are
-never hardcoded per grammar topic.
+Content volume scales with **both** the requested length and the number of
+validated targets:
+
+```text
+count = clamp(targetCount * LENGTH_VOLUME_MULTIPLIER[length],
+              PHASE_FLOOR_COUNTS[length][phase],
+              PHASE_CAP_COUNTS[length][phase])
+```
+
+`LENGTH_VOLUME_MULTIPLIER` is `1 / 2 / 3` for short / normal / long. Floors keep
+one- and two-target lessons useful; caps (and `MAX_DRILLS_PER_PHASE` = 18,
+`MAX_DIALOGUE_LINES` = 14, `MAX_CONTRAST_MATRICES` = 3) stop a broad profile
+from inflating without bound. Dialogue lines are always even, so every exchange
+is complete. Contrast volume is counted in whole matrices — one per multiplier
+step — because a partial matrix would stop covering every target.
+
+Resulting budgets:
+
+| targets | length | recognition | production | matrices | dialogue | quiz |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 or 2 | short | 4 | 4 | 1 | 4 | 4 |
+| 1 or 2 | normal | 6 | 6 | 2 | 6 | 6 |
+| 1 or 2 | long | 8 | 8 | 3 | 8 | 8 |
+| 6 | short | 6 | 6 | 1 | 6 | 6 |
+| 6 | normal | 12 | 12 | 2 | 12 | 12 |
+| 6 | long | 18 | 18 | 3 | 14 | 14 |
+
+Normal and long lessons additionally replay the complete warm-up matrix once at
+`SYNTHESIS_SPEEDS.japaneseWarmupReplay`. The replay is derived by the builder
+from the Japanese already modelled in the warm-up; the model is never asked to
+author duplicate rows. Counts are never hardcoded per grammar topic.
 
 `expectsLearnerResponse` is set on exactly the steps that open a learner
 response window, so the existing global response cue behaviour is unchanged.
@@ -199,7 +239,7 @@ builder with no LLM call:
 1. `contrast_set` — the six modal-construction reference lesson.
 2. `single_pattern` — `～たことがある` / `～たことがない`.
 3. `contextual_choice` — `は` vs `が`.
-4. `transformation_system` — `い`/`な` adjective conjugation.
+4. `transformation_system` — the conjugation family of one adjective class.
 
 The production builder contains no literal reference to these grammar names,
 Japanese strings, or target ids.

@@ -17,7 +17,7 @@ const {
   validateGuidedGrammarLessonContent,
   GUIDED_GRAMMAR_LESSON_CONTENT_ERROR_CODES
 } = require("./guidedGrammarLessonContentContract");
-const { listTargetIds } = require("./guidedGrammarProfileContract");
+const { listTargetIds, getTargetById } = require("./guidedGrammarProfileContract");
 const {
   RECOGNITION_RESPONSE_MS,
   QUIZ_RESPONSE_MS,
@@ -30,6 +30,7 @@ const {
   resolveGuidedGrammarLessonBudget,
   selectBalancedDrills,
   selectWarmupDrills,
+  selectContrastMatrices,
   selectDialogueLines,
   isProductionPrimitive
 } = require("./guidedGrammarLessonPolicy");
@@ -65,10 +66,11 @@ const DIALOGUE_SPEAKER_ROLES = Object.freeze({
 const NARRATION = Object.freeze({
   introInstruction: "Слушай внимательно и отвечай вслух в паузах.",
   warmupIntro: "Сначала послушай основные формы и их значения.",
-  sharedAnchorIntro: "Общая основа для этой матрицы.",
+  warmupReplayIntro: "А теперь все формы подряд ещё раз, чуть быстрее. Слушай разницу.",
+  matrixCoreIntro: "Одна и та же основа проходит через все формы.",
   recognitionIntro: "Теперь слушай японскую фразу и в паузе скажи её смысл по-русски.",
   productionIntro: "Теперь сам говори по-японски вслух.",
-  contrastIntro: "Теперь работай с различиями и вариантами. Отвечай в паузах.",
+  contrastIntro: "Теперь слушай одну и ту же основу во всех формах и повторяй вслух в паузах.",
   dialogueTitle: "Теперь диалог.",
   dialogueRecognitionIntro: "Слушай диалог по одной фразе и понимай смысл.",
   dialogueRepeatIntro: "Теперь повторяй каждую фразу вслух.",
@@ -178,10 +180,6 @@ function renderDrillSection(sectionId, prefix, introText, drills, options) {
   const settings = options && typeof options === "object" ? options : {};
   const steps = [narratorStep(`${prefix}-intro`, introText, EXPLANATORY_GAP_MS)];
 
-  if (settings.sharedAnchor) {
-    steps.push(...buildSharedAnchorSteps(`${prefix}-anchor`, settings.sharedAnchor));
-  }
-
   drills.forEach((drill, index) => {
     const drillSteps = renderDrill(drill, {
       idBase: `${prefix}-item-${index + 1}`,
@@ -195,21 +193,61 @@ function renderDrillSection(sectionId, prefix, introText, drills, options) {
   return { id: sectionId, type: sectionId, steps };
 }
 
-function buildSharedAnchorSteps(prefix, anchor) {
-  if (!anchor || typeof anchor !== "object") {
-    return [];
-  }
-  return [
-    narratorStep(`${prefix}-intro`, NARRATION.sharedAnchorIntro, EXPLANATORY_GAP_MS),
+// One contrast matrix, rendered as an audible row-by-row contrast: the shared
+// lexical core is stated once, then every target is heard applied to it and
+// repeated by the learner before the Russian meaning is revealed.
+function buildMatrixSteps(prefix, matrix, profile) {
+  const core = matrix.lexicalCore;
+  const steps = [
+    narratorStep(`${prefix}-core-intro`, NARRATION.matrixCoreIntro, EXPLANATORY_GAP_MS),
     buildStep({
-      id: `${prefix}-ja`,
+      id: `${prefix}-core-ja`,
       role: JAPANESE_ROLES[0],
-      text: normalizeText(anchor.ja),
+      text: normalizeText(core.ja),
       pauseAfterMs: EXPLANATORY_GAP_MS,
       synthesisSpeed: SYNTHESIS_SPEEDS.japaneseDrill
     }),
-    narratorStep(`${prefix}-ru`, anchor.ru, EXPLANATORY_GAP_MS)
+    narratorStep(`${prefix}-core-ru`, core.ru, EXPLANATORY_GAP_MS)
   ];
+
+  matrix.rows.forEach((row, index) => {
+    const rowPrefix = `${prefix}-row-${index + 1}`;
+    const target = getTargetById(profile, row.targetId);
+    if (target) {
+      steps.push(narratorStep(`${rowPrefix}-label`, target.labelRu, EXPLANATORY_GAP_MS));
+    }
+    steps.push(buildStep({
+      id: `${rowPrefix}-ja`,
+      role: japaneseRoleForIndex(index),
+      text: normalizeText(row.ja),
+      pauseAfterMs: resolveDialogueRepeatMs(row.ja),
+      synthesisSpeed: SYNTHESIS_SPEEDS.japaneseDrill,
+      interaction: "repeat",
+      expectsLearnerResponse: true,
+      pausePromptLabel: "repeat"
+    }));
+    steps.push(narratorStep(`${rowPrefix}-ru`, row.ru, EXPLANATORY_GAP_MS));
+  });
+
+  return steps;
+}
+
+function buildContrastSection(matrices, profile, drills) {
+  const steps = [narratorStep("ggl-con-intro", NARRATION.contrastIntro, EXPLANATORY_GAP_MS)];
+
+  matrices.forEach((matrix, index) => {
+    steps.push(...buildMatrixSteps(`ggl-con-matrix-${index + 1}`, matrix, profile));
+  });
+
+  drills.forEach((drill, index) => {
+    steps.push(...renderDrill(drill, {
+      idBase: `ggl-con-item-${index + 1}`,
+      japaneseRole: japaneseRoleForIndex(index),
+      recognitionMs: RECOGNITION_RESPONSE_MS
+    }));
+  });
+
+  return { id: "contrast_or_variation_drill", type: "contrast_or_variation_drill", steps };
 }
 
 function buildBriefIntroSection(profile) {
@@ -222,11 +260,8 @@ function buildBriefIntroSection(profile) {
   return { id: "brief_intro", type: "brief_intro", steps };
 }
 
-function buildWarmupSection(profile, drills, sharedAnchor) {
+function buildWarmupSection(profile, drills, replayMatrix) {
   const steps = [narratorStep("ggl-warmup-intro", NARRATION.warmupIntro, EXPLANATORY_GAP_MS)];
-  if (sharedAnchor) {
-    steps.push(...buildSharedAnchorSteps("ggl-warmup-anchor", sharedAnchor));
-  }
   const targetIds = listTargetIds(profile);
   const remaining = drills.slice();
   let drillIndex = 0;
@@ -260,6 +295,27 @@ function buildWarmupSection(profile, drills, sharedAnchor) {
   });
 
   remaining.forEach((drill) => emitDrill(drill));
+
+  // Deterministic second pass over the SAME modelled forms at a slightly
+  // quicker pace. The model is never asked to author duplicate rows: the
+  // replay is derived here from the Japanese already present in the warmup.
+  if (replayMatrix) {
+    const replayLines = steps
+      .filter((step) => JAPANESE_ROLES.includes(step.role))
+      .map((step) => step.text);
+    if (replayLines.length > 0) {
+      steps.push(narratorStep("ggl-warmup-replay-intro", NARRATION.warmupReplayIntro, EXPLANATORY_GAP_MS));
+      replayLines.forEach((text, index) => {
+        steps.push(buildStep({
+          id: `ggl-warmup-replay-${index + 1}`,
+          role: japaneseRoleForIndex(index),
+          text,
+          pauseAfterMs: EXPLANATORY_GAP_MS,
+          synthesisSpeed: SYNTHESIS_SPEEDS.japaneseWarmupReplay
+        }));
+      });
+    }
+  }
 
   return { id: "guided_warmup", type: "guided_warmup", steps };
 }
@@ -364,9 +420,13 @@ function buildGuidedGrammarLessonEpisode(input) {
   const warmupDrills = selectWarmupDrills(content.phases.warmup.drills, targetIds, budget.warmupExtra);
   const recognitionDrills = selectBalancedDrills(content.phases.recognition.drills, budget.recognition, targetIds);
   const productionDrills = selectBalancedDrills(content.phases.production.drills, budget.production, targetIds);
+  const contrastMatrices = selectContrastMatrices(
+    content.phases.contrastOrVariation.matrices,
+    budget.contrastMatrices
+  );
   const contrastDrills = selectBalancedDrills(
-    content.phases.contrastOrVariation.drills,
-    budget.contrastOrVariation,
+    Array.isArray(content.phases.contrastOrVariation.drills) ? content.phases.contrastOrVariation.drills : [],
+    budget.contrastMatrices,
     targetIds
   );
   const quizDrills = selectBalancedDrills(content.phases.quiz.drills, budget.quiz, targetIds);
@@ -374,17 +434,14 @@ function buildGuidedGrammarLessonEpisode(input) {
 
   const sections = [
     buildBriefIntroSection(profile),
-    buildWarmupSection(profile, warmupDrills, content.phases.warmup.sharedAnchor),
+    buildWarmupSection(profile, warmupDrills, budget.warmupReplay),
     renderDrillSection("recognition_drill", "ggl-rec", NARRATION.recognitionIntro, recognitionDrills, {
       recognitionMs: RECOGNITION_RESPONSE_MS
     }),
     renderDrillSection("production_drill", "ggl-pro", NARRATION.productionIntro, productionDrills, {
       recognitionMs: RECOGNITION_RESPONSE_MS
     }),
-    renderDrillSection("contrast_or_variation_drill", "ggl-con", NARRATION.contrastIntro, contrastDrills, {
-      recognitionMs: RECOGNITION_RESPONSE_MS,
-      sharedAnchor: content.phases.contrastOrVariation.sharedAnchor
-    }),
+    buildContrastSection(contrastMatrices, profile, contrastDrills),
     buildDialogueRecognitionSection(content.dialogue, dialogueLines),
     buildDialogueRepeatSection(dialogueLines),
     buildDialogueShadowingSection(dialogueLines),

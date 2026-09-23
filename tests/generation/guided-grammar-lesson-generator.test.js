@@ -84,14 +84,15 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   const profile = getGuidedGrammarLessonFixture("contrast_set_reference").content.grammarProfile;
   const prompt = buildGuidedGrammarContentPrompt({
     profile,
-    budget: { recognition: 6, production: 6, contrastOrVariation: 3, quiz: 6, dialogueLines: 6 }
+    budget: { recognition: 12, production: 12, contrastMatrices: 2, quiz: 12, dialogueLines: 12 }
   });
   assert.match(prompt, /warmup: .*Allowed primitives: model\./);
   assert.match(prompt, /production: .*Allowed primitives: produce\./);
   assert.match(prompt, /recognition\/recognize: promptSegments are exactly ja; answerSegments are exactly ru\./);
   assert.match(prompt, /production\/produce: promptSegments are exactly ru; answerSegments are exactly ja\./);
   assert.match(prompt, /quiz: .*Listening-only final test/);
-  assert.match(prompt, /Produce exactly 6 recognition drills, 6 production/);
+  assert.match(prompt, /Produce exactly 12 recognition drills, 12 production/);
+  assert.match(prompt, /drills, 2 contrast matrices, 12 quiz/);
   assert.match(prompt, /Produce exactly 6 warmup drills/);
   assert.match(prompt, /Do not emit grammarProfile\. The runtime attaches the authoritative validated profile\./);
   assert.equal(prompt.includes("copy it back unchanged"), false);
@@ -99,8 +100,10 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /Write exactly ONE coherent dialogue/);
   assert.match(prompt, /Never mix[\s\S]*scripts in one utterance/);
   assert.match(prompt, /Never use blanks, underscores, arrows, slashes, option/);
-  assert.match(prompt, /focusKind is contrast_set/);
-  assert.match(prompt, /sharedAnchor/);
+  assert.match(prompt, /Every contrast matrix declares ONE lexical core/);
+  assert.match(prompt, /shared scene or topic word with different predicates is NOT a lexical core/);
+  assert.match(prompt, /complete contextual Russian meaning of the Japanese/);
+  assert.equal(prompt.includes("sharedAnchor"), false);
 });
 
 test("the content generator attaches the authoritative profile instead of requiring the model to echo it", async () => {

@@ -272,9 +272,14 @@ test("every selected target is covered by every practice phase", () => {
     const targetIds = listTargetIds(fixture.content.grammarProfile);
     for (const phase of COVERED_PHASES) {
       const covered = new Set();
-      for (const drill of fixture.content.phases[phase].drills) {
+      for (const drill of fixture.content.phases[phase].drills || []) {
         for (const targetId of drill.targetIds) {
           covered.add(targetId);
+        }
+      }
+      for (const matrix of fixture.content.phases[phase].matrices || []) {
+        for (const row of matrix.rows) {
+          covered.add(row.targetId);
         }
       }
       for (const targetId of targetIds) {
@@ -325,21 +330,84 @@ test("phase directions are exact rather than minimum language requirements", () 
   assert.ok(productionResult.diagnostics.some((line) => line.includes("promptSegments must contain exactly ru")));
 });
 
-test("contrast sets require shared anchors and full target coverage", () => {
-  const missingAnchor = cloneFixtureContent("contrast_set_reference");
-  delete missingAnchor.phases.contrastOrVariation.sharedAnchor;
-  const anchorResult = validateGuidedGrammarLessonContent(missingAnchor);
-  assert.equal(anchorResult.valid, false);
-  assert.ok(anchorResult.diagnostics.some((line) => line.includes("sharedAnchor is required")));
+test("a contrast phase without matrices is rejected", () => {
+  const missingMatrices = cloneFixtureContent("contrast_set_reference");
+  delete missingMatrices.phases.contrastOrVariation.matrices;
+  const result = validateGuidedGrammarLessonContent(missingMatrices);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("matrices")));
+});
 
-  const uncovered = cloneFixtureContent("contrast_set_reference");
-  const droppedId = uncovered.grammarProfile.targets.at(-1).id;
-  uncovered.phases.contrastOrVariation.drills = uncovered.phases.contrastOrVariation.drills.filter(
-    (drill) => !drill.targetIds.includes(droppedId)
-  );
-  const coverageResult = validateGuidedGrammarLessonContent(uncovered);
-  assert.equal(coverageResult.valid, false);
-  assert.ok(coverageResult.diagnostics.some((line) => line.includes(`must practise target ${droppedId}`)));
+test("every contrast matrix passes one lexical core through every target exactly once", () => {
+  for (const fixture of GUIDED_GRAMMAR_LESSON_FIXTURES) {
+    const targetIds = listTargetIds(fixture.content.grammarProfile);
+    const matrices = fixture.content.phases.contrastOrVariation.matrices;
+    assert.ok(matrices.length >= 1, `${fixture.id} must declare at least one matrix`);
+    for (const matrix of matrices) {
+      const rowTargetIds = matrix.rows.map((row) => row.targetId);
+      assert.deepEqual(
+        rowTargetIds.slice().sort(),
+        targetIds.slice().sort(),
+        `${fixture.id} matrix must cover every target exactly once`
+      );
+      assert.equal(new Set(rowTargetIds).size, rowTargetIds.length);
+      for (const row of matrix.rows) {
+        assert.ok(row.ja.includes(matrix.lexicalCore.stemJa), `${fixture.id} row must keep the lexical core`);
+      }
+    }
+  }
+});
+
+test("a context word with unrelated predicates is not a lexical core", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  const [first, second, third] = content.grammarProfile.targets.map((target) => target.id);
+  content.phases.contrastOrVariation.matrices = [{
+    lexicalCore: { kind: "noun_predicate", ja: "\u56f3\u66f8\u9928", stemJa: "\u56f3\u66f8\u9928", ru: "\u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0430" },
+    rows: content.grammarProfile.targets.map((target, index) => ({
+      targetId: target.id,
+      ja: [
+        "\u56f3\u66f8\u9928\u3067\u52c9\u5f37\u3057\u306a\u3051\u308c\u3070\u306a\u308a\u307e\u305b\u3093\u3002",
+        "\u56f3\u66f8\u9928\u3067\u98df\u3079\u306a\u304f\u3066\u3082\u3044\u3044\u3067\u3059\u3002",
+        "\u56f3\u66f8\u9928\u306b\u884c\u3063\u3066\u3082\u3044\u3044\u3067\u3059\u3002",
+        "\u56f3\u66f8\u9928\u3067\u8a71\u3057\u3066\u306f\u3044\u3051\u307e\u305b\u3093\u3002",
+        "\u56f3\u66f8\u9928\u3067\u4f11\u3093\u3060\u307b\u3046\u304c\u3044\u3044\u3067\u3059\u3002",
+        "\u56f3\u66f8\u9928\u3067\u5bdd\u306a\u3044\u307b\u3046\u304c\u3044\u3044\u3067\u3059\u3002"
+      ][index],
+      ru: `\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043d\u043e\u043c\u0435\u0440 ${index + 1} \u0432 \u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0435.`
+    }))
+  }];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("same proposition") || line.includes("another predicate")));
+  assert.ok([first, second, third].every((id) => typeof id === "string"));
+});
+
+test("a recognition reveal that only names the target category is rejected", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  const drill = content.phases.recognition.drills[0];
+  const target = content.grammarProfile.targets.find((entry) => entry.id === drill.targetIds[0]);
+  drill.answerSegments = [{ language: "ru", text: `\u042d\u0442\u043e ${target.labelRu}.` }];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("full Russian meaning")));
+});
+
+test("a recognition drill may not classify instead of translating", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  content.phases.recognition.drills[0].type = "classify";
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("is not an allowed primitive for phase recognition")));
+});
+
+test("short category labels stay legal in the final quiz", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  const drill = content.phases.quiz.drills[0];
+  const target = content.grammarProfile.targets.find((entry) => entry.id === drill.targetIds[0]);
+  drill.answerSegments = [{ language: "ru", text: `\u042d\u0442\u043e ${target.labelRu}.` }];
+  assert.equal(validateGuidedGrammarLessonContent(content).valid, true);
 });
 
 test("a target that disappears from one covered phase is rejected", () => {
@@ -351,5 +419,5 @@ test("a target that disappears from one covered phase is rejected", () => {
 
   const result = validateGuidedGrammarLessonContent(content);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes(`/phases/quiz/drills must practise target ${droppedId}`)));
+  assert.ok(result.diagnostics.some((line) => line.includes(`/phases/quiz must practise target ${droppedId}`)));
 });

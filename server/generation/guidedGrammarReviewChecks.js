@@ -24,6 +24,8 @@ const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
   "russianMeaningFaithful",
   "targetAttributionCorrect",
   "phasePurposeRespected",
+  "recognitionRevealsFullMeaning",
+  "contrastMatrixSharesLexicalCore",
   "handsFreeAudible",
   "spokenLanguagePure",
   "promptsUnambiguous",

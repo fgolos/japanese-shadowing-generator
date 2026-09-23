@@ -22,11 +22,10 @@ const MAX_CONTENT_ATTEMPTS = 3;
 
 const PHASE_PURPOSES = Object.freeze({
   warmup: "Compact model of the important forms, meanings, variations or contrasts.",
-  recognition: "Hear Japanese, answer during the pause, then hear one Russian meaning or label.",
+  recognition: "Hear Japanese, answer during the pause, then hear the FULL Russian meaning of that sentence.",
   production: "Hear one Russian cue, produce Japanese during the pause, then hear one Japanese answer.",
   contrastOrVariation:
-    "Contrast the targets when several exist; otherwise practise meaningful audible variations "
-    + "or transformations. It must never be empty.",
+    "Pass one shared lexical core through every declared target as a complete contrast matrix.",
   quiz: "Listening-only final test: hear Japanese and reveal one short Russian meaning or label."
 });
 
@@ -86,10 +85,10 @@ function buildGuidedGrammarContentPrompt(input) {
     "Shape:",
     "{",
     `  "schemaVersion": "${GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION}",`,
-    '  "phases": { "warmup": { "sharedAnchor"?: { "ja": string, "ru": string }, "drills": [...] },',
+    '  "phases": { "warmup": { "drills": [...] },',
     '              "recognition": { "drills": [...] },',
     '              "production": { "drills": [...] },',
-    '              "contrastOrVariation": { "sharedAnchor"?: { "ja": string, "ru": string }, "drills": [...] },',
+    '              "contrastOrVariation": { "matrices": [...] },',
     '              "quiz": { "drills": [...] } },',
     '  "dialogue": { "titleRu": string, "lines": [{ "speaker": "A"|"B", "ja": string,',
     '               "ru": string, "targetIds": [string] }] },',
@@ -100,23 +99,30 @@ function buildGuidedGrammarContentPrompt(input) {
     '  "promptSegments": [{ "language": "ru"|"ja", "text": string }],',
     '  "answerSegments": [{ "language": "ru"|"ja", "text": string }] }.',
     "",
+    'Each contrast matrix is { "lexicalCore": { "kind": "verb"|"adjective"|"noun_predicate"|"sentence_frame",',
+    '    "ja": string, "stemJa": string, "ru": string },',
+    '  "rows": [{ "targetId": string, "ja": string, "ru": string }] }.',
+    "",
     "Exact audible segment shapes (no additional segments are allowed):",
     ...renderLanguageDirectionRules(),
     "",
     "Rules:",
     `- Produce exactly ${budget.recognition || 4} recognition drills, ${budget.production || 4} production`,
-    `  drills, ${budget.contrastOrVariation || 3} contrast/variation drills, ${budget.quiz || 4} quiz`,
+    `  drills, ${budget.contrastMatrices || 1} contrast matrices, ${budget.quiz || 4} quiz`,
     `  drills and ${budget.dialogueLines || 6} dialogue lines.`,
     `- Produce exactly ${Array.isArray(profile.targets) ? profile.targets.length : 1} warmup drills:`,
     "  one model drill per declared target.",
     "- Cover every declared target in a balanced way across recognition, production,",
-    "  contrastOrVariation, quiz and the dialogue.",
+    "  quiz and the dialogue; every matrix already covers all of them.",
+    "- In recognition, the reveal is the complete contextual Russian meaning of the Japanese",
+    "  sentence the learner just heard. Naming the grammatical category instead of translating",
+    "  the sentence is rejected. Short category labels belong to the quiz phase only.",
     "- promptSegments hold what the learner hears before answering; answerSegments hold the",
     "  reveal. Keep both short enough to follow without a screen.",
     "- In production, the ru prompt is the bare meaning or sentence to translate. Do not repeat",
     "  a meta-instruction such as 'say in Japanese' in every item; code announces the phase.",
     "- Each ru speech segment must contain Russian only. Each ja speech segment must contain",
-    "  Japanese only. sharedAnchor.ru and sharedAnchor.ja follow the same rule. Never mix",
+    "  Japanese only. Matrix cores and matrix rows follow the same rule. Never mix",
     "  scripts in one utterance and never write explanations in English.",
     "- This is audio without a screen. Never use blanks, underscores, arrows, slashes, option",
     "  letters, written menus, or cues such as A:, B:, 'first option' and 'second option'.",
@@ -133,14 +139,15 @@ function buildGuidedGrammarContentPrompt(input) {
     "- Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering."
   );
 
-  if (profile.focusKind === "contrast_set") {
-    lines.push(
-      "- Because focusKind is contrast_set, warmup and contrastOrVariation must each contain",
-      "  sharedAnchor {ja, ru}. Within each phase, reuse that one lexical item or sentence frame",
-      "  across every target. All contrastOrVariation drills must use compare. This is a generic",
-      "  shared-anchor matrix; do not substitute unrelated examples."
-    );
-  }
+  lines.push(
+    "- Every contrast matrix declares ONE lexical core (a verb, an adjective, a noun predicate",
+    "  or a sentence frame) and contains exactly one row per declared target, in profile order.",
+    "  stemJa is the invariable part of that core and must appear unchanged in every row.",
+    "- Inside one matrix all rows express the SAME proposition; only the practised grammar may",
+    "  change. A shared scene or topic word with different predicates is NOT a lexical core and",
+    "  is rejected: the row endings must be the target patterns applied to the same core.",
+    "- Each matrix may use a different lexical core, but every matrix must cover every target."
+  );
 
   if (corrections.length > 0) {
     lines.push("", "Fix these problems found in your previous attempt:");

@@ -17,7 +17,9 @@ const {
   DIALOGUE_REPEAT_MIN_MS,
   DIALOGUE_REPEAT_MAX_MS,
   RECOGNITION_RESPONSE_MS,
-  MAX_PAUSE_MS
+  MAX_PAUSE_MS,
+  SYNTHESIS_SPEEDS,
+  resolveGuidedGrammarLessonBudget
 } = require("../../server/generation/guidedGrammarLessonPolicy");
 const { buildPlaybackStepsFromEpisode } = require("../../server/generation/episodePlaybackStepAdapter");
 const { expandEpisodePlaybackInstances } = require("../../server/generation/episodePlaybackInstanceExpander");
@@ -181,19 +183,59 @@ test("targets are covered and the contrast or variation phase is never empty", (
   }
 });
 
-test("contrast-set anchors are announced with the correct voices", () => {
+test("contrast matrices are rendered row by row with the correct voices", () => {
   const content = getGuidedGrammarLessonFixture("contrast_set_reference").content;
   const episode = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
-  const pairs = [
-    [episode.sections[1], content.phases.warmup.sharedAnchor],
-    [episode.sections[4], content.phases.contrastOrVariation.sharedAnchor]
-  ];
+  const section = episode.sections[4];
+  const budget = resolveGuidedGrammarLessonBudget({
+    practiceLength: "normal",
+    targetCount: content.grammarProfile.targets.length
+  });
+  const matrices = content.phases.contrastOrVariation.matrices.slice(0, budget.contrastMatrices);
+  assert.equal(matrices.length, 2);
 
-  for (const [section, anchor] of pairs) {
-    const japanese = section.steps.find((step) => step.text === anchor.ja);
-    const russian = section.steps.find((step) => step.text === `${anchor.ru}.`);
-    assert.ok(japanese && japanese.role.endsWith("_ja"));
-    assert.ok(russian && russian.role === "narrator_ru");
+  for (const matrix of matrices) {
+    const core = section.steps.find((step) => step.text === matrix.lexicalCore.ja);
+    assert.ok(core && core.role.endsWith("_ja"));
+    assert.ok(section.steps.some((step) => step.role === "narrator_ru" && step.text === `${matrix.lexicalCore.ru}.`));
+
+    for (const row of matrix.rows) {
+      const japanese = section.steps.find((step) => step.text === row.ja);
+      assert.ok(japanese, `matrix row ${row.targetId} must be spoken`);
+      assert.ok(japanese.role.endsWith("_ja"));
+      assert.equal(japanese.interaction, "repeat");
+      assert.equal(japanese.expectsLearnerResponse, true);
+      assert.ok(japanese.pauseAfterMs > 0);
+      assert.ok(section.steps.some((step) => step.role === "narrator_ru" && step.text === row.ru));
+    }
+  }
+});
+
+test("the warmup replay is emitted by code from the same modelled Japanese", () => {
+  const content = getGuidedGrammarLessonFixture("contrast_set_reference").content;
+  const short = buildGuidedGrammarLessonEpisode({ content, practiceLength: "short" });
+  const normal = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
+
+  const replaySteps = (episode) => episode.sections[1].steps.filter(
+    (step) => step.synthesisSpeed === SYNTHESIS_SPEEDS.japaneseWarmupReplay
+  );
+
+  assert.equal(replaySteps(short).length, 0);
+
+  const firstPass = short.sections[1].steps
+    .filter((step) => step.role.endsWith("_ja"))
+    .map((step) => step.text);
+  const replay = replaySteps(normal).map((step) => step.text);
+  assert.deepEqual(replay, firstPass, "the replay repeats exactly the modelled forms");
+
+  // The replay must not require any additional generated material.
+  const modelled = new Set(
+    content.phases.warmup.drills.flatMap(
+      (drill) => drill.promptSegments.filter((segment) => segment.language === "ja").map((segment) => segment.text)
+    )
+  );
+  for (const text of replay) {
+    assert.ok(modelled.has(text), "the replay may only reuse modelled warmup Japanese");
   }
 });
 
@@ -218,8 +260,11 @@ test("lessons adapt their volume to the requested practice length", () => {
   const normal = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
   const long = buildGuidedGrammarLessonEpisode({ content, practiceLength: "long" });
 
+  // The builder never invents material: it renders as much of the supplied
+  // content as the budget allows, so a fixture smaller than the long budget
+  // simply renders in full.
   const countSteps = (episode) => allSteps(episode).length;
-  assert.ok(countSteps(short) <= countSteps(normal));
+  assert.ok(countSteps(short) < countSteps(normal), "a normal lesson must be longer than a short one");
   assert.ok(countSteps(normal) <= countSteps(long));
   assert.equal(validateEpisodeV1(short).valid, true);
   assert.equal(validateEpisodeV1(normal).valid, true);
