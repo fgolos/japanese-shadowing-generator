@@ -20,6 +20,7 @@ const {
   validateGrammarProfile,
   listTargetIds,
   containsCyrillic,
+  containsLatinLetters,
   containsJapaneseCharacters
 } = require("./guidedGrammarProfileContract");
 
@@ -38,11 +39,11 @@ const LESSON_PHASES = Object.freeze([
 // Which generic primitives may realize which phase. The phase purpose is fixed;
 // the primitive that realizes it adapts to the grammar profile.
 const PHASE_ALLOWED_PRIMITIVES = Object.freeze({
-  warmup: Object.freeze(["model", "compare"]),
-  recognition: Object.freeze(["recognize", "classify", "choose", "compare", "complete"]),
-  production: Object.freeze(["produce", "transform", "complete", "correct"]),
-  contrastOrVariation: Object.freeze(["compare", "choose", "transform", "correct", "complete", "classify"]),
-  quiz: Object.freeze(["recognize", "classify", "choose", "complete", "correct", "produce", "transform"])
+  warmup: Object.freeze(["model"]),
+  recognition: Object.freeze(["recognize", "classify", "compare"]),
+  production: Object.freeze(["produce"]),
+  contrastOrVariation: Object.freeze(["compare", "transform", "classify"]),
+  quiz: Object.freeze(["recognize", "classify", "compare"])
 });
 
 // Deterministic language direction per exercise primitive.
@@ -59,10 +60,18 @@ const PRIMITIVE_LANGUAGE_DIRECTION = Object.freeze({
   classify: Object.freeze({ prompt: "ja", answer: "ru" }),
   compare: Object.freeze({ prompt: "ja", answer: "ru" }),
   produce: Object.freeze({ prompt: "ru", answer: "ja" }),
-  transform: Object.freeze({ prompt: "ja", answer: "ja" }),
-  complete: Object.freeze({ prompt: "ja", answer: "ja" }),
-  correct: Object.freeze({ prompt: "ja", answer: "ja" }),
-  choose: Object.freeze({ prompt: null, answer: "ja" })
+  transform: Object.freeze({ prompt: "ru+ja", answer: "ja" })
+});
+
+// Exact audible shapes. Unlike the old minimum-language rules, these do not
+// let the model add a Japanese reveal to recognition, prepend Japanese to a
+// Russian production cue, or build a screen-dependent multiple-choice item.
+const PRIMITIVE_SEGMENT_SHAPES = Object.freeze({
+  model: Object.freeze({ prompt: Object.freeze(["ja"]), answer: Object.freeze(["ru"]) }),
+  recognize: Object.freeze({ prompt: Object.freeze(["ja"]), answer: Object.freeze(["ru"]) }),
+  classify: Object.freeze({ prompt: Object.freeze(["ja"]), answer: Object.freeze(["ru"]) }),
+  produce: Object.freeze({ prompt: Object.freeze(["ru"]), answer: Object.freeze(["ja"]) }),
+  transform: Object.freeze({ prompt: Object.freeze(["ru", "ja"]), answer: Object.freeze(["ja"]) })
 });
 
 // Phase-level direction, applied on top of the primitive table.
@@ -78,11 +87,11 @@ const PHASE_LANGUAGE_DIRECTION = Object.freeze({
 });
 
 // The phases whose coverage of every selected target is individually required.
-const COVERED_PHASES = Object.freeze(["recognition", "production", "quiz"]);
+const COVERED_PHASES = Object.freeze(["recognition", "production", "contrastOrVariation", "quiz"]);
 
 // Primitives whose prompt the learner answers out loud by producing Japanese.
 // The builder uses this to choose the longer production response window.
-const PRODUCTION_PRIMITIVES = Object.freeze(["produce", "transform", "complete", "correct"]);
+const PRODUCTION_PRIMITIVES = Object.freeze(["produce", "transform"]);
 
 const GUIDED_GRAMMAR_LESSON_CONTENT_ERROR_CODES = Object.freeze({
   GUIDED_GRAMMAR_LESSON_CONTENT_INVALID: "GUIDED_GRAMMAR_LESSON_CONTENT_INVALID"
@@ -94,59 +103,89 @@ const ajv = new Ajv2020({ allErrors: true, strict: false });
 ajv.addSchema(grammarProfileSchema);
 const validateSchema = ajv.compile(guidedGrammarLessonContentSchema);
 
+const SCREEN_ONLY_MARKUP_RE = /_{2,}|＿+|→|⇒|\/|／|(?:^|[\s(（])(?:A|B|C|D|Ａ|Ｂ|Ｃ|Ｄ)\s*[:：.)）]/i;
+
+function checkSpokenText(text, pointer, diagnostics) {
+  if (SCREEN_ONLY_MARKUP_RE.test(text)) {
+    diagnostics.push(`${pointer} must not contain screen-only blanks, arrows, slashes or option labels`);
+  }
+  if (/\r|\n/.test(text)) {
+    diagnostics.push(`${pointer} must be one compact spoken utterance`);
+  }
+}
+
 function checkSegments(segments, pointer, diagnostics) {
   const list = Array.isArray(segments) ? segments : [];
   list.forEach((segment, index) => {
     const text = String((segment && segment.text) || "");
     const segmentPointer = `${pointer}/${index}`;
+    checkSpokenText(text, `${segmentPointer}/text`, diagnostics);
     if (segment.language === "ja") {
       if (!containsJapaneseCharacters(text)) {
         diagnostics.push(`${segmentPointer}/text ja segments must contain Japanese characters`);
+      }
+      if (containsCyrillic(text)) {
+        diagnostics.push(`${segmentPointer}/text ja segments must not contain Cyrillic text`);
+      }
+      if (containsLatinLetters(text)) {
+        diagnostics.push(`${segmentPointer}/text ja segments must not contain Latin option labels or English text`);
       }
       return;
     }
     if (!containsCyrillic(text)) {
       diagnostics.push(`${segmentPointer}/text ru segments must contain Russian text`);
     }
+    if (containsJapaneseCharacters(text)) {
+      diagnostics.push(`${segmentPointer}/text ru segments must not contain Japanese text; use a separate ja segment`);
+    }
+    if (containsLatinLetters(text)) {
+      diagnostics.push(`${segmentPointer}/text ru segments must not contain Latin option labels or English text`);
+    }
   });
 }
 
-function hasLanguage(segments, language) {
-  const list = Array.isArray(segments) ? segments : [];
-  return list.some((segment) => segment && segment.language === language);
+function segmentLanguages(segments) {
+  return (Array.isArray(segments) ? segments : []).map((segment) => segment && segment.language);
 }
 
-// Enforce the deterministic language direction of one drill. Required
-// languages are a minimum: a drill may always carry additional segments, for
-// example a Russian gloss next to the Japanese answer.
+function checkExactLanguages(actual, expected, pointer, diagnostics) {
+  if (actual.length !== expected.length || actual.some((language, index) => language !== expected[index])) {
+    diagnostics.push(`${pointer} must contain exactly ${expected.join(" then ")}`);
+  }
+}
+
+// Enforce an exact audible interaction shape. `compare` is the only variable
+// shape: it speaks two or more Japanese alternatives before one Russian reveal.
 function checkLanguageDirection(drill, phase, pointer, diagnostics) {
-  const primitive = PRIMITIVE_LANGUAGE_DIRECTION[drill && drill.type] || null;
-  const phaseRule = PHASE_LANGUAGE_DIRECTION[phase] || null;
-
-  const requiredPrompt = new Set();
-  const requiredAnswer = new Set();
-  for (const rule of [primitive, phaseRule]) {
-    if (!rule) {
-      continue;
+  if (!drill || drill.type === "compare") {
+    const promptLanguages = segmentLanguages(drill && drill.promptSegments);
+    const answerLanguages = segmentLanguages(drill && drill.answerSegments);
+    if (promptLanguages.length < 2 || promptLanguages.some((language) => language !== "ja")) {
+      diagnostics.push(`${pointer}/promptSegments must contain at least two ja segments for a compare drill in phase ${phase}`);
     }
-    if (rule.prompt) {
-      requiredPrompt.add(rule.prompt);
-    }
-    if (rule.answer) {
-      requiredAnswer.add(rule.answer);
-    }
+    checkExactLanguages(answerLanguages, ["ru"], `${pointer}/answerSegments`, diagnostics);
+    return;
   }
 
-  for (const language of requiredPrompt) {
-    if (!hasLanguage(drill.promptSegments, language)) {
-      diagnostics.push(`${pointer}/promptSegments must include a ${language} segment for a ${drill.type} drill in phase ${phase}`);
-    }
+  const shape = PRIMITIVE_SEGMENT_SHAPES[drill.type];
+  if (!shape) {
+    return;
   }
-  for (const language of requiredAnswer) {
-    if (!hasLanguage(drill.answerSegments, language)) {
-      diagnostics.push(`${pointer}/answerSegments must include a ${language} segment for a ${drill.type} drill in phase ${phase}`);
-    }
+  checkExactLanguages(segmentLanguages(drill.promptSegments), shape.prompt, `${pointer}/promptSegments`, diagnostics);
+  checkExactLanguages(segmentLanguages(drill.answerSegments), shape.answer, `${pointer}/answerSegments`, diagnostics);
+}
+
+function checkSharedAnchor(phase, pointer, diagnostics) {
+  const anchor = phase && phase.sharedAnchor;
+  if (!anchor || typeof anchor !== "object") {
+    diagnostics.push(`${pointer}/sharedAnchor is required for a contrast set`);
+    return;
   }
+  checkSegments(
+    [{ language: "ja", text: anchor.ja }, { language: "ru", text: anchor.ru }],
+    `${pointer}/sharedAnchor`,
+    diagnostics
+  );
 }
 
 function drillPromptKey(drill) {
@@ -195,10 +234,15 @@ function validateGuidedGrammarLessonContent(content) {
       if (!allowed.includes(drill.type)) {
         diagnostics.push(`${pointer}/type ${drill.type} is not an allowed primitive for phase ${phase}`);
       }
+      const seenDrillTargetIds = new Set();
       drill.targetIds.forEach((targetId, targetIndex) => {
         if (!targetIdSet.has(targetId)) {
           diagnostics.push(`${pointer}/targetIds/${targetIndex} must reference a declared target id`);
         }
+        if (seenDrillTargetIds.has(targetId)) {
+          diagnostics.push(`${pointer}/targetIds/${targetIndex} must not duplicate a target id`);
+        }
+        seenDrillTargetIds.add(targetId);
       });
       checkSegments(drill.promptSegments, `${pointer}/promptSegments`, diagnostics);
       checkSegments(drill.answerSegments, `${pointer}/answerSegments`, diagnostics);
@@ -214,6 +258,13 @@ function validateGuidedGrammarLessonContent(content) {
         drill.targetIds.forEach((targetId) => coverageByPhase.get(phase).add(targetId));
       }
     });
+  }
+
+  // The warmup is a deterministic matrix: one short model row per target,
+  // without extra repetitions invented by the model.
+  const warmupDrills = content.phases.warmup.drills;
+  if (warmupDrills.length !== targetIds.length) {
+    diagnostics.push(`/phases/warmup/drills must contain exactly one model drill per target (${targetIds.length})`);
   }
 
   // Every selected target must be modelled in the warmup. This is the minimum
@@ -239,22 +290,52 @@ function validateGuidedGrammarLessonContent(content) {
     }
   }
 
+
+  // A contrast set must really behave like one: both the opening matrix and
+  // the dedicated contrast phase declare one shared lexical/context anchor,
+  // and the latter uses comparison drills rather than unrelated exercise UX.
+  if (content.grammarProfile.focusKind === "contrast_set") {
+    checkSharedAnchor(content.phases.warmup, "/phases/warmup", diagnostics);
+    checkSharedAnchor(content.phases.contrastOrVariation, "/phases/contrastOrVariation", diagnostics);
+    content.phases.contrastOrVariation.drills.forEach((drill, index) => {
+      if (drill.type !== "compare") {
+        diagnostics.push(`/phases/contrastOrVariation/drills/${index}/type must be compare for a contrast_set profile`);
+      }
+    });
+  }
+
   const lines = content.dialogue.lines;
+  const dialogueCoverage = new Set();
   lines.forEach((line, index) => {
     const pointer = `/dialogue/lines/${index}`;
     if (!containsJapaneseCharacters(line.ja)) {
       diagnostics.push(`${pointer}/ja must contain Japanese characters`);
     }
+    if (containsCyrillic(line.ja) || containsLatinLetters(line.ja)) {
+      diagnostics.push(`${pointer}/ja must contain Japanese only`);
+    }
+    checkSpokenText(String(line.ja || ""), `${pointer}/ja`, diagnostics);
     if (!containsCyrillic(line.ru)) {
       diagnostics.push(`${pointer}/ru must contain Russian text`);
     }
+    if (containsJapaneseCharacters(line.ru) || containsLatinLetters(line.ru)) {
+      diagnostics.push(`${pointer}/ru must contain Russian only`);
+    }
+    checkSpokenText(String(line.ru || ""), `${pointer}/ru`, diagnostics);
     const ids = Array.isArray(line.targetIds) ? line.targetIds : [];
     ids.forEach((targetId, targetIndex) => {
       if (!targetIdSet.has(targetId)) {
         diagnostics.push(`${pointer}/targetIds/${targetIndex} must reference a declared target id`);
       }
+      dialogueCoverage.add(targetId);
     });
   });
+
+  for (const targetId of targetIds) {
+    if (!dialogueCoverage.has(targetId)) {
+      diagnostics.push(`/dialogue/lines must practise target ${targetId}`);
+    }
+  }
 
   if (!containsCyrillic(content.dialogue.titleRu)) {
     diagnostics.push("/dialogue/titleRu must contain Russian text");
@@ -276,6 +357,7 @@ module.exports = {
   LESSON_PHASES,
   PHASE_ALLOWED_PRIMITIVES,
   PRIMITIVE_LANGUAGE_DIRECTION,
+  PRIMITIVE_SEGMENT_SHAPES,
   PHASE_LANGUAGE_DIRECTION,
   COVERED_PHASES,
   PRODUCTION_PRIMITIVES,

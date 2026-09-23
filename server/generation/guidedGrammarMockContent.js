@@ -63,7 +63,7 @@ function buildMockGrammarProfile(request) {
     commonErrors: [
       { descriptionRu: "Смешивать формы без учёта смысла." }
     ],
-    recommendedDrillCapabilities: ["model", "recognize", "produce", "compare", "choose"],
+    recommendedDrillCapabilities: ["model", "recognize", "produce", "compare"],
     warnings
   };
 }
@@ -84,37 +84,28 @@ function buildMockLessonContent(profile) {
   const recognition = targets.map((target, index) => ({
     type: "recognize",
     targetIds: [target.id],
-    promptSegments: [
-      segment("ru", "Что означает эта фраза?"),
-      segment("ja", `${exampleFor(index)}`)
-    ],
+    promptSegments: [segment("ja", `${exampleFor(index)}`)],
     answerSegments: [segment("ru", meaningFor(index))]
   }));
 
   const production = targets.map((target, index) => ({
     type: "produce",
     targetIds: [target.id],
-    promptSegments: [segment("ru", `Скажи по-японски: ${meaningFor(index)}`)],
+    promptSegments: [segment("ru", meaningFor(index))],
     answerSegments: [segment("ja", exampleFor(index))]
   }));
 
-  const contrastOrVariation = targets.map((target, index) => ({
+  const contrastOrVariation = [{
     type: "compare",
-    targetIds: ids.length > 1 ? ids : [target.id],
-    promptSegments: [
-      segment("ru", `Сравни вариант номер ${index + 1}.`),
-      segment("ja", exampleFor(index))
-    ],
-    answerSegments: [segment("ru", meaningFor(index))]
-  }));
+    targetIds: ids,
+    promptSegments: targets.map((target, index) => segment("ja", exampleFor(index))),
+    answerSegments: [segment("ru", "Первая фраза утвердительная, а вторая отрицательная.")]
+  }];
 
   const quiz = targets.map((target, index) => ({
     type: "classify",
     targetIds: [target.id],
-    promptSegments: [
-      segment("ru", "Назови смысл фразы."),
-      segment("ja", `${exampleFor(index)}`)
-    ],
+    promptSegments: [segment("ja", `${exampleFor(index)}`)],
     answerSegments: [segment("ru", meaningFor(index))]
   }));
 
@@ -122,10 +113,16 @@ function buildMockLessonContent(profile) {
     schemaVersion: GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION,
     grammarProfile: profile,
     phases: {
-      warmup: { drills: warmup },
+      warmup: {
+        sharedAnchor: { ja: "勉強する", ru: "заниматься" },
+        drills: warmup
+      },
       recognition: { drills: recognition },
       production: { drills: production },
-      contrastOrVariation: { drills: contrastOrVariation },
+      contrastOrVariation: {
+        sharedAnchor: { ja: "勉強する", ru: "заниматься" },
+        drills: contrastOrVariation
+      },
       quiz: { drills: quiz }
     },
     dialogue: {

@@ -41,10 +41,7 @@ test("grammar profile contract exposes bounded routing vocabulary", () => {
     "recognize",
     "produce",
     "transform",
-    "choose",
     "compare",
-    "complete",
-    "correct",
     "classify"
   ]);
   assert.ok(MAX_PROFILE_TARGETS >= 1);
@@ -207,11 +204,17 @@ test("the relationship vocabulary is canonical across the constant and the schem
   assert.equal(validateGrammarProfile(unknown).valid, false);
 });
 
-test("Russian fields require Cyrillic but may cite Latin names and levels", () => {
+test("spoken Russian profile fields reject Latin while analytic fields may cite it", () => {
   const profile = cloneFixtureContent("contrast_set_reference").grammarProfile;
-  profile.scopeRu = "\u0423\u0440\u043e\u0432\u0435\u043d\u044c Genki II, \u043f\u0440\u0438\u043c\u0435\u0440\u043d\u043e N5.";
+  profile.targets[0].formationRu = "\u0424\u043e\u0440\u043c\u0430 \u0438\u0437 Genki II.";
   const accepted = validateGrammarProfile(profile);
   assert.equal(accepted.valid, true, accepted.diagnostics.join("; "));
+
+  const mixedSpoken = cloneFixtureContent("contrast_set_reference").grammarProfile;
+  mixedSpoken.scopeRu = "\u0423\u0440\u043e\u0432\u0435\u043d\u044c Genki II.";
+  const mixedRejected = validateGrammarProfile(mixedSpoken);
+  assert.equal(mixedRejected.valid, false);
+  assert.ok(mixedRejected.diagnostics.some((line) => line.includes("/scopeRu is spoken")));
 
   const englishOnly = cloneFixtureContent("contrast_set_reference").grammarProfile;
   englishOnly.scopeRu = "Basic modal constructions at lower intermediate level.";
@@ -227,7 +230,7 @@ test("recognition drills must expose Japanese and reveal Russian", () => {
 
   const result = validateGuidedGrammarLessonContent(content);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("/phases/recognition/drills/0/promptSegments must include a ja segment")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/phases/recognition/drills/0/promptSegments must contain exactly ja")));
 });
 
 test("a production drill that never reveals Japanese is rejected", () => {
@@ -237,20 +240,21 @@ test("a production drill that never reveals Japanese is rejected", () => {
 
   const result = validateGuidedGrammarLessonContent(content);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("/phases/production/drills/0/answerSegments must include a ja segment")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/phases/production/drills/0/answerSegments must contain exactly ja")));
 });
 
-test("a quiz item must match the declared learner action of its primitive", () => {
+test("the final quiz is listening-only and rejects production primitives", () => {
   const content = cloneFixtureContent("contrast_set_reference");
-  const produceIndex = content.phases.quiz.drills.findIndex((drill) => drill.type === "produce");
-  assert.ok(produceIndex >= 0);
-  content.phases.quiz.drills[produceIndex].answerSegments = [
-    { language: "ru", text: "\u042d\u0442\u043e \u0437\u0430\u043f\u0440\u0435\u0442." }
-  ];
+  content.phases.quiz.drills[0] = {
+    type: "produce",
+    targetIds: content.phases.quiz.drills[0].targetIds,
+    promptSegments: [{ language: "ru", text: "\u0421\u043a\u0430\u0436\u0438 \u043f\u043e-\u044f\u043f\u043e\u043d\u0441\u043a\u0438." }],
+    answerSegments: [{ language: "ja", text: "\u660e\u65e5\u306f\u6765\u306a\u304f\u3066\u3082\u3044\u3044\u3067\u3059\u3002" }]
+  };
 
   const result = validateGuidedGrammarLessonContent(content);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${produceIndex}/answerSegments must include a ja segment`)));
+  assert.ok(result.diagnostics.some((line) => line.includes("produce is not an allowed primitive for phase quiz")));
 
   const classifyContent = cloneFixtureContent("contrast_set_reference");
   const classifyIndex = classifyContent.phases.quiz.drills.findIndex((drill) => drill.type === "classify");
@@ -260,10 +264,10 @@ test("a quiz item must match the declared learner action of its primitive", () =
   ];
   const classifyResult = validateGuidedGrammarLessonContent(classifyContent);
   assert.equal(classifyResult.valid, false);
-  assert.ok(classifyResult.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${classifyIndex}/answerSegments must include a ru segment`)));
+  assert.ok(classifyResult.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${classifyIndex}/answerSegments must contain exactly ru`)));
 });
 
-test("every selected target is covered by each of recognition, production and quiz", () => {
+test("every selected target is covered by every practice phase", () => {
   for (const fixture of GUIDED_GRAMMAR_LESSON_FIXTURES) {
     const targetIds = listTargetIds(fixture.content.grammarProfile);
     for (const phase of COVERED_PHASES) {
@@ -278,6 +282,64 @@ test("every selected target is covered by each of recognition, production and qu
       }
     }
   }
+});
+
+test("hands-free speech rejects mixed voices and screen-only notation", () => {
+  const mixedVoice = cloneFixtureContent("contrast_set_reference");
+  mixedVoice.phases.recognition.drills[0].promptSegments[0].text = "\u6765\u3066\u3082\u3044\u3044\u3002\u2192 \u043d\u0435 \u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u043d\u043e \u043f\u0440\u0438\u0445\u043e\u0434\u0438\u0442\u044c";
+  const mixedResult = validateGuidedGrammarLessonContent(mixedVoice);
+  assert.equal(mixedResult.valid, false);
+  assert.ok(mixedResult.diagnostics.some((line) => line.includes("must not contain Cyrillic")));
+  assert.ok(mixedResult.diagnostics.some((line) => line.includes("screen-only")));
+
+  const blank = cloneFixtureContent("single_pattern");
+  blank.phases.recognition.drills[0].promptSegments[0].text = "\u79c1\u306f\u7d0d\u8c46\u3092\u98df\u3079\u305f\u3053\u3068\u304c\uff3f\uff3f\u3002";
+  const blankResult = validateGuidedGrammarLessonContent(blank);
+  assert.equal(blankResult.valid, false);
+  assert.ok(blankResult.diagnostics.some((line) => line.includes("screen-only")));
+
+  const options = cloneFixtureContent("single_pattern");
+  options.phases.quiz.drills[0].promptSegments[0].text = "\u3069\u308c\uff1f A: \u884c\u3063\u305f\u3053\u3068\u304c\u3042\u308b B: \u884c\u3063\u305f\u3053\u3068\u304c\u306a\u3044";
+  const optionsResult = validateGuidedGrammarLessonContent(options);
+  assert.equal(optionsResult.valid, false);
+  assert.ok(optionsResult.diagnostics.some((line) => line.includes("Latin option labels")));
+});
+
+test("phase directions are exact rather than minimum language requirements", () => {
+  const recognitionReveal = cloneFixtureContent("single_pattern");
+  recognitionReveal.phases.recognition.drills[0].answerSegments.unshift({
+    language: "ja",
+    text: "\u884c\u3063\u305f\u3053\u3068\u304c\u3042\u308b\u3002"
+  });
+  const recognitionResult = validateGuidedGrammarLessonContent(recognitionReveal);
+  assert.equal(recognitionResult.valid, false);
+  assert.ok(recognitionResult.diagnostics.some((line) => line.includes("answerSegments must contain exactly ru")));
+
+  const reversedProduction = cloneFixtureContent("single_pattern");
+  reversedProduction.phases.production.drills[0].promptSegments = [
+    { language: "ja", text: "\u65e5\u672c\u3078\u884c\u3063\u305f\u3002" },
+    { language: "ru", text: "\u0421\u043a\u0430\u0436\u0438 \u043e\u0431 \u043e\u043f\u044b\u0442\u0435." }
+  ];
+  const productionResult = validateGuidedGrammarLessonContent(reversedProduction);
+  assert.equal(productionResult.valid, false);
+  assert.ok(productionResult.diagnostics.some((line) => line.includes("promptSegments must contain exactly ru")));
+});
+
+test("contrast sets require shared anchors and full target coverage", () => {
+  const missingAnchor = cloneFixtureContent("contrast_set_reference");
+  delete missingAnchor.phases.contrastOrVariation.sharedAnchor;
+  const anchorResult = validateGuidedGrammarLessonContent(missingAnchor);
+  assert.equal(anchorResult.valid, false);
+  assert.ok(anchorResult.diagnostics.some((line) => line.includes("sharedAnchor is required")));
+
+  const uncovered = cloneFixtureContent("contrast_set_reference");
+  const droppedId = uncovered.grammarProfile.targets.at(-1).id;
+  uncovered.phases.contrastOrVariation.drills = uncovered.phases.contrastOrVariation.drills.filter(
+    (drill) => !drill.targetIds.includes(droppedId)
+  );
+  const coverageResult = validateGuidedGrammarLessonContent(uncovered);
+  assert.equal(coverageResult.valid, false);
+  assert.ok(coverageResult.diagnostics.some((line) => line.includes(`must practise target ${droppedId}`)));
 });
 
 test("a target that disappears from one covered phase is rejected", () => {

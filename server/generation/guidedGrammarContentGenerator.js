@@ -12,8 +12,7 @@ const {
   GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION,
   LESSON_PHASES,
   PHASE_ALLOWED_PRIMITIVES,
-  PRIMITIVE_LANGUAGE_DIRECTION,
-  PHASE_LANGUAGE_DIRECTION,
+  PRIMITIVE_SEGMENT_SHAPES,
   validateGuidedGrammarLessonContent
 } = require("./guidedGrammarLessonContentContract");
 const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
@@ -23,39 +22,27 @@ const MAX_CONTENT_ATTEMPTS = 3;
 
 const PHASE_PURPOSES = Object.freeze({
   warmup: "Compact model of the important forms, meanings, variations or contrasts.",
-  recognition: "Understand, distinguish, classify or interpret Japanese.",
-  production: "Produce or transform Japanese from a Russian meaning, context or cue.",
+  recognition: "Hear Japanese, answer during the pause, then hear one Russian meaning or label.",
+  production: "Hear one Russian cue, produce Japanese during the pause, then hear one Japanese answer.",
   contrastOrVariation:
-    "Contrast the targets when several exist; otherwise practise meaningful variations, "
-    + "minimal pairs, transformations or error correction. It must never be empty.",
-  quiz: "Mixed final test using appropriate primitives with a short answer reveal."
+    "Contrast the targets when several exist; otherwise practise meaningful audible variations "
+    + "or transformations. It must never be empty.",
+  quiz: "Listening-only final test: hear Japanese and reveal one short Russian meaning or label."
 });
-
-function requiredLanguages(phase, primitive) {
-  const prompt = new Set();
-  const answer = new Set();
-  for (const rule of [PRIMITIVE_LANGUAGE_DIRECTION[primitive], PHASE_LANGUAGE_DIRECTION[phase]]) {
-    if (!rule) {
-      continue;
-    }
-    if (rule.prompt) {
-      prompt.add(rule.prompt);
-    }
-    if (rule.answer) {
-      answer.add(rule.answer);
-    }
-  }
-  return { prompt: Array.from(prompt), answer: Array.from(answer) };
-}
 
 function renderLanguageDirectionRules() {
   const lines = [];
   for (const phase of LESSON_PHASES) {
     for (const primitive of PHASE_ALLOWED_PRIMITIVES[phase]) {
-      const required = requiredLanguages(phase, primitive);
-      const prompt = required.prompt.length > 0 ? required.prompt.join("+") : "any";
-      const answer = required.answer.length > 0 ? required.answer.join("+") : "any";
-      lines.push(`- ${phase}/${primitive}: promptSegments include ${prompt}; answerSegments include ${answer}.`);
+      if (primitive === "compare") {
+        lines.push(`- ${phase}/compare: promptSegments are 2-8 ja segments; answerSegments are exactly 1 ru segment.`);
+        continue;
+      }
+      const shape = PRIMITIVE_SEGMENT_SHAPES[primitive];
+      lines.push(
+        `- ${phase}/${primitive}: promptSegments are exactly ${shape.prompt.join(" then ")}; `
+        + `answerSegments are exactly ${shape.answer.join(" then ")}.`
+      );
     }
   }
   return lines;
@@ -99,8 +86,10 @@ function buildGuidedGrammarContentPrompt(input) {
     "Shape:",
     "{",
     `  "schemaVersion": "${GUIDED_GRAMMAR_LESSON_CONTENT_SCHEMA_VERSION}",`,
-    '  "phases": { "warmup": { "drills": [...] }, "recognition": { "drills": [...] },',
-    '              "production": { "drills": [...] }, "contrastOrVariation": { "drills": [...] },',
+    '  "phases": { "warmup": { "sharedAnchor"?: { "ja": string, "ru": string }, "drills": [...] },',
+    '              "recognition": { "drills": [...] },',
+    '              "production": { "drills": [...] },',
+    '              "contrastOrVariation": { "sharedAnchor"?: { "ja": string, "ru": string }, "drills": [...] },',
     '              "quiz": { "drills": [...] } },',
     '  "dialogue": { "titleRu": string, "lines": [{ "speaker": "A"|"B", "ja": string,',
     '               "ru": string, "targetIds": [string] }] },',
@@ -111,7 +100,7 @@ function buildGuidedGrammarContentPrompt(input) {
     '  "promptSegments": [{ "language": "ru"|"ja", "text": string }],',
     '  "answerSegments": [{ "language": "ru"|"ja", "text": string }] }.',
     "",
-    "Required language directions (include every listed language; + means include both):",
+    "Exact audible segment shapes (no additional segments are allowed):",
     ...renderLanguageDirectionRules(),
     "",
     "Rules:",
@@ -120,20 +109,38 @@ function buildGuidedGrammarContentPrompt(input) {
     `  drills and ${budget.dialogueLines || 6} dialogue lines.`,
     `- Produce exactly ${Array.isArray(profile.targets) ? profile.targets.length : 1} warmup drills:`,
     "  one model drill per declared target.",
-    "- Cover every declared target in a balanced way across recognition, production and quiz.",
+    "- Cover every declared target in a balanced way across recognition, production,",
+    "  contrastOrVariation, quiz and the dialogue.",
     "- promptSegments hold what the learner hears before answering; answerSegments hold the",
     "  reveal. Keep both short enough to follow without a screen.",
-    "- Russian text must be written in Russian. Latin characters are allowed only where they",
-    "  are natural inside Russian prose, such as a textbook name, a JLPT level, or a romanized",
-    "  citation. Do not write explanations in English. Japanese text must be written in Japanese.",
+    "- In production, the ru prompt is the bare meaning or sentence to translate. Do not repeat",
+    "  a meta-instruction such as 'say in Japanese' in every item; code announces the phase.",
+    "- Each ru speech segment must contain Russian only. Each ja speech segment must contain",
+    "  Japanese only. sharedAnchor.ru and sharedAnchor.ja follow the same rule. Never mix",
+    "  scripts in one utterance and never write explanations in English.",
+    "- This is audio without a screen. Never use blanks, underscores, arrows, slashes, option",
+    "  letters, written menus, or cues such as A:, B:, 'first option' and 'second option'.",
+    "- Never present intentionally incorrect Japanese for the learner to repair.",
     "- Never repeat the same prompt twice inside one phase.",
     "- Write exactly ONE coherent dialogue. Do not write separate dialogues for separate passes;",
-    "  the lesson reuses these same lines three times.",
+    "  the lesson reuses these same lines three times. titleRu is only a short scene title.",
+    "  Alternate speakers naturally, keep one consistent register, make each reply answer the",
+    "  previous line, and cover every declared target across the dialogue.",
     "- Do not emit grammarProfile. The runtime attaches the authoritative validated profile.",
-    "- Keep every segment compact: one short spoken sentence or cue, with no redundant explanation.",
+    "- Keep every segment compact: one short, natural, complete spoken sentence or cue, with no",
+    "  redundant explanation. Use informal singular Russian instructions consistently.",
     "- Stay strictly inside the declared scope and learner level.",
     "- Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering."
   );
+
+  if (profile.focusKind === "contrast_set") {
+    lines.push(
+      "- Because focusKind is contrast_set, warmup and contrastOrVariation must each contain",
+      "  sharedAnchor {ja, ru}. Within each phase, reuse that one lexical item or sentence frame",
+      "  across every target. All contrastOrVariation drills must use compare. This is a generic",
+      "  shared-anchor matrix; do not substitute unrelated examples."
+    );
+  }
 
   if (corrections.length > 0) {
     lines.push("", "Fix these problems found in your previous attempt:");
@@ -229,7 +236,6 @@ module.exports = {
   GUIDED_GRAMMAR_CONTENT_ERROR_CODE,
   MAX_CONTENT_ATTEMPTS,
   PHASE_PURPOSES,
-  requiredLanguages,
   renderLanguageDirectionRules,
   attachAuthoritativeGrammarProfile,
   buildGuidedGrammarContentPrompt,

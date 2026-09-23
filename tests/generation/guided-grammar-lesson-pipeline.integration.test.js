@@ -15,7 +15,7 @@ const {
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
 const {
   exportEpisodeScript,
-  SECTION_TYPE_LABELS
+  GUIDED_GRAMMAR_SECTION_TYPE_LABELS_RU
 } = require("../../server/generation/episodeScriptExporter");
 const {
   validateEpisodeV1,
@@ -160,10 +160,10 @@ test("guided grammar pipeline: the script export reuses the shared exporter", as
   const payload = await runPipeline();
   const exported = exportEpisodeScript(payload.generationResult.episode);
   const text = exported.txtBuffer.toString("utf8");
-  assert.ok(text.includes("[RU]"), "Russian narration is labelled in the script export");
-  assert.equal(text.includes("[EN]"), false, "no English narration is exported");
+  assert.ok(text.includes("[РУ]"), "Russian narration is labelled in the script export");
+  assert.equal(/[A-Za-z]/.test(text), false, "guided lesson export contains no English or Latin metadata");
   for (const sectionId of GUIDED_GRAMMAR_LESSON_SECTION_ORDER) {
-    const label = SECTION_TYPE_LABELS[sectionId];
+    const label = GUIDED_GRAMMAR_SECTION_TYPE_LABELS_RU[sectionId];
     assert.ok(label, `section ${sectionId} has an export label`);
     assert.ok(text.includes(label), `section label ${label} is exported`);
   }

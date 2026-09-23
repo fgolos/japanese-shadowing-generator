@@ -50,10 +50,9 @@ test("the analyzer prompt constrains the profile without naming a grammar", () =
   const prompt = buildGrammarAnalysisPrompt({ grammarFocus: GRAMMAR_FOCUS, learnerLevel: "genki_16" });
   assert.match(prompt, /grammar_profile_v1/);
   assert.match(prompt, /narrow it to an explicit teachable/);
-  // Russian prose may legitimately cite a textbook name or a JLPT level, so the
-  // prompt asks for Russian without banning Latin characters outright.
   assert.match(prompt, /must be written in Russian/);
-  assert.equal(/contain any Latin letters/.test(prompt), false);
+  assert.match(prompt, /scopeRu is one short learner-facing Russian sentence/);
+  assert.match(prompt, /must contain neither Latin text nor Japanese script/);
   for (const kind of GRAMMAR_RELATIONSHIP_KINDS) {
     assert.ok(prompt.includes(`"${kind}"`), `prompt advertises relationship kind ${kind}`);
   }
@@ -87,22 +86,21 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
     profile,
     budget: { recognition: 6, production: 6, contrastOrVariation: 3, quiz: 6, dialogueLines: 6 }
   });
-  assert.match(prompt, /warmup: .*Allowed primitives: model, compare\./);
-  assert.match(prompt, /production: .*Allowed primitives: produce, transform, complete, correct\./);
-  assert.match(prompt, /recognition\/recognize: promptSegments include ja; answerSegments include ru\./);
-  assert.match(prompt, /production\/produce: promptSegments include ru; answerSegments include ja\./);
-  assert.match(prompt, /production\/transform: promptSegments include ja\+ru; answerSegments include ja\./);
+  assert.match(prompt, /warmup: .*Allowed primitives: model\./);
+  assert.match(prompt, /production: .*Allowed primitives: produce\./);
+  assert.match(prompt, /recognition\/recognize: promptSegments are exactly ja; answerSegments are exactly ru\./);
+  assert.match(prompt, /production\/produce: promptSegments are exactly ru; answerSegments are exactly ja\./);
+  assert.match(prompt, /quiz: .*Listening-only final test/);
   assert.match(prompt, /Produce exactly 6 recognition drills, 6 production/);
   assert.match(prompt, /Produce exactly 6 warmup drills/);
   assert.match(prompt, /Do not emit grammarProfile\. The runtime attaches the authoritative validated profile\./);
   assert.equal(prompt.includes("copy it back unchanged"), false);
   assert.match(prompt, /Do NOT emit pauses, voice ids, speeds, repeat counts, section ids or step ordering\./);
   assert.match(prompt, /Write exactly ONE coherent dialogue/);
-  // The content prompt carries the same Russian-text policy as the analyzer
-  // prompt: Russian prose, with natural Latin citations allowed.
-  assert.match(prompt, /Russian text must be written in Russian/);
-  assert.equal(/no Latin letters/.test(prompt), false);
-  assert.equal(/contain any Latin letters/.test(prompt), false);
+  assert.match(prompt, /Never mix[\s\S]*scripts in one utterance/);
+  assert.match(prompt, /Never use blanks, underscores, arrows, slashes, option/);
+  assert.match(prompt, /focusKind is contrast_set/);
+  assert.match(prompt, /sharedAnchor/);
 });
 
 test("the content generator attaches the authoritative profile instead of requiring the model to echo it", async () => {

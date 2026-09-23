@@ -47,10 +47,7 @@ const EXERCISE_PRIMITIVES = Object.freeze([
   "recognize",
   "produce",
   "transform",
-  "choose",
   "compare",
-  "complete",
-  "correct",
   "classify"
 ]);
 
@@ -88,18 +85,28 @@ function containsJapaneseCharacters(text) {
   return JAPANESE_RE.test(String(text || ""));
 }
 
-// Russian learner-facing text must actually be Russian: it must carry Cyrillic.
-//
-// It may still contain Latin characters. Natural Russian pedagogical prose
-// routinely cites textbook names, JLPT levels, and Japanese romanization
-// (Genki II, N5, wa/ga), and banning Latin outright would reject correct
-// Russian. The no-spoken-English invariant is enforced structurally instead, by
-// the role and language constraints: Russian is spoken only by narrator_ru and
-// narrator_en is rejected for this format.
+// Russian analytic text must actually be Russian: it must carry Cyrillic.
+// Non-spoken analytic fields may still cite a textbook or romanization. The
+// smaller set of fields routed to narrator_ru is checked more strictly below.
 function checkRussianField(value, pointer, diagnostics) {
   const text = String(value || "");
   if (!containsCyrillic(text)) {
     diagnostics.push(`${pointer} must contain Russian text`);
+  }
+}
+
+// These profile fields are spoken by narrator_ru. Keep them Russian-only so a
+// textbook name, an option label, or a Japanese pattern is never routed to the
+// wrong voice. Japanese forms belong in patternJa/variationsJa and are spoken
+// by a Japanese role in lesson-content segments.
+function checkSpokenRussianField(value, pointer, diagnostics) {
+  checkRussianField(value, pointer, diagnostics);
+  const text = String(value || "");
+  if (containsLatinLetters(text)) {
+    diagnostics.push(`${pointer} is spoken and must not contain Latin or English text`);
+  }
+  if (containsJapaneseCharacters(text)) {
+    diagnostics.push(`${pointer} is spoken and must not contain Japanese text`);
   }
 }
 
@@ -121,7 +128,10 @@ function validateGrammarProfile(profile) {
   }
 
   checkRussianField(profile.titleRu, "/titleRu", diagnostics);
-  checkRussianField(profile.scopeRu, "/scopeRu", diagnostics);
+  if (containsLatinLetters(profile.titleRu)) {
+    diagnostics.push("/titleRu must not contain Latin or English text");
+  }
+  checkSpokenRussianField(profile.scopeRu, "/scopeRu", diagnostics);
 
   const seenIds = new Set();
   targets.forEach((target, index) => {
@@ -130,10 +140,10 @@ function validateGrammarProfile(profile) {
       diagnostics.push(`/targets/${index}/id must be unique`);
     }
     seenIds.add(id);
-    checkRussianField(target.labelRu, `/targets/${index}/labelRu`, diagnostics);
-    checkRussianField(target.meaningRu, `/targets/${index}/meaningRu`, diagnostics);
+    checkSpokenRussianField(target.labelRu, `/targets/${index}/labelRu`, diagnostics);
+    checkSpokenRussianField(target.meaningRu, `/targets/${index}/meaningRu`, diagnostics);
     if (typeof target.usageRu === "string") {
-      checkRussianField(target.usageRu, `/targets/${index}/usageRu`, diagnostics);
+      checkSpokenRussianField(target.usageRu, `/targets/${index}/usageRu`, diagnostics);
     }
     if (typeof target.formationRu === "string") {
       checkRussianField(target.formationRu, `/targets/${index}/formationRu`, diagnostics);

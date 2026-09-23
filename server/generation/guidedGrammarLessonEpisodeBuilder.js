@@ -65,13 +65,15 @@ const DIALOGUE_SPEAKER_ROLES = Object.freeze({
 const NARRATION = Object.freeze({
   introInstruction: "Слушай внимательно и отвечай вслух в паузах.",
   warmupIntro: "Сначала послушай основные формы и их значения.",
-  recognitionIntro: "Теперь слушай японскую фразу и понимай её смысл.",
+  sharedAnchorIntro: "Общая основа для этой матрицы.",
+  recognitionIntro: "Теперь слушай японскую фразу и в паузе скажи её смысл по-русски.",
   productionIntro: "Теперь сам говори по-японски вслух.",
-  contrastIntro: "Теперь обрати внимание на различия и варианты.",
+  contrastIntro: "Теперь работай с различиями и вариантами. Отвечай в паузах.",
+  dialogueTitle: "Теперь диалог.",
   dialogueRecognitionIntro: "Слушай диалог по одной фразе и понимай смысл.",
   dialogueRepeatIntro: "Теперь повторяй каждую фразу вслух.",
   dialogueShadowingIntro: "А теперь весь диалог целиком. Повторяй почти одновременно, примерно на полсекунды позже диктора.",
-  quizIntro: "И наконец итоговая проверка.",
+  quizIntro: "И наконец проверка на слух. Слушай японскую фразу и назови её смысл.",
   outroClosing: "Отличная работа. Продолжай тренироваться."
 });
 
@@ -176,6 +178,10 @@ function renderDrillSection(sectionId, prefix, introText, drills, options) {
   const settings = options && typeof options === "object" ? options : {};
   const steps = [narratorStep(`${prefix}-intro`, introText, EXPLANATORY_GAP_MS)];
 
+  if (settings.sharedAnchor) {
+    steps.push(...buildSharedAnchorSteps(`${prefix}-anchor`, settings.sharedAnchor));
+  }
+
   drills.forEach((drill, index) => {
     const drillSteps = renderDrill(drill, {
       idBase: `${prefix}-item-${index + 1}`,
@@ -189,17 +195,38 @@ function renderDrillSection(sectionId, prefix, introText, drills, options) {
   return { id: sectionId, type: sectionId, steps };
 }
 
+function buildSharedAnchorSteps(prefix, anchor) {
+  if (!anchor || typeof anchor !== "object") {
+    return [];
+  }
+  return [
+    narratorStep(`${prefix}-intro`, NARRATION.sharedAnchorIntro, EXPLANATORY_GAP_MS),
+    buildStep({
+      id: `${prefix}-ja`,
+      role: JAPANESE_ROLES[0],
+      text: normalizeText(anchor.ja),
+      pauseAfterMs: EXPLANATORY_GAP_MS,
+      synthesisSpeed: SYNTHESIS_SPEEDS.japaneseDrill
+    }),
+    narratorStep(`${prefix}-ru`, anchor.ru, EXPLANATORY_GAP_MS)
+  ];
+}
+
 function buildBriefIntroSection(profile) {
+  const labels = profile.targets.map((target) => normalizeText(target.labelRu)).filter(Boolean);
   const steps = [
-    narratorStep("ggl-intro-1", profile.titleRu, EXPLANATORY_GAP_MS),
+    narratorStep("ggl-intro-1", `Сегодня тренируем: ${labels.join(", ")}`, EXPLANATORY_GAP_MS),
     narratorStep("ggl-intro-2", profile.scopeRu, EXPLANATORY_GAP_MS),
     narratorStep("ggl-intro-3", NARRATION.introInstruction, EXPLANATORY_GAP_MS)
   ];
   return { id: "brief_intro", type: "brief_intro", steps };
 }
 
-function buildWarmupSection(profile, drills) {
+function buildWarmupSection(profile, drills, sharedAnchor) {
   const steps = [narratorStep("ggl-warmup-intro", NARRATION.warmupIntro, EXPLANATORY_GAP_MS)];
+  if (sharedAnchor) {
+    steps.push(...buildSharedAnchorSteps("ggl-warmup-anchor", sharedAnchor));
+  }
   const targetIds = listTargetIds(profile);
   const remaining = drills.slice();
   let drillIndex = 0;
@@ -215,10 +242,7 @@ function buildWarmupSection(profile, drills) {
 
   targetIds.forEach((targetId, index) => {
     const target = profile.targets[index];
-    const headerParts = [target.labelRu, target.meaningRu];
-    if (typeof target.usageRu === "string" && target.usageRu.trim()) {
-      headerParts.push(target.usageRu);
-    }
+    const headerParts = [target.labelRu];
     steps.push(narratorStep(
       `ggl-warmup-target-${index + 1}`,
       headerParts.map((part) => sentence(part)).join(" "),
@@ -242,7 +266,7 @@ function buildWarmupSection(profile, drills) {
 
 function buildDialogueRecognitionSection(dialogue, lines) {
   const steps = [
-    narratorStep("ggl-dlg-rec-title", dialogue.titleRu, EXPLANATORY_GAP_MS),
+    narratorStep("ggl-dlg-rec-title", NARRATION.dialogueTitle, EXPLANATORY_GAP_MS),
     narratorStep("ggl-dlg-rec-intro", NARRATION.dialogueRecognitionIntro, EXPLANATORY_GAP_MS)
   ];
 
@@ -350,7 +374,7 @@ function buildGuidedGrammarLessonEpisode(input) {
 
   const sections = [
     buildBriefIntroSection(profile),
-    buildWarmupSection(profile, warmupDrills),
+    buildWarmupSection(profile, warmupDrills, content.phases.warmup.sharedAnchor),
     renderDrillSection("recognition_drill", "ggl-rec", NARRATION.recognitionIntro, recognitionDrills, {
       recognitionMs: RECOGNITION_RESPONSE_MS
     }),
@@ -358,7 +382,8 @@ function buildGuidedGrammarLessonEpisode(input) {
       recognitionMs: RECOGNITION_RESPONSE_MS
     }),
     renderDrillSection("contrast_or_variation_drill", "ggl-con", NARRATION.contrastIntro, contrastDrills, {
-      recognitionMs: RECOGNITION_RESPONSE_MS
+      recognitionMs: RECOGNITION_RESPONSE_MS,
+      sharedAnchor: content.phases.contrastOrVariation.sharedAnchor
     }),
     buildDialogueRecognitionSection(content.dialogue, dialogueLines),
     buildDialogueRepeatSection(dialogueLines),
@@ -378,7 +403,7 @@ function buildGuidedGrammarLessonEpisode(input) {
     format: "podcast_drill",
     episode_type: EPISODE_TYPE,
     title: normalizeText(source.title) || normalizeText(profile.titleRu),
-    topic: normalizeText(source.topic) || normalizeText(profile.titleRu),
+    topic: normalizeText(profile.titleRu),
     language: "ja",
     learnerBoundary: {
       boundaryText: normalizeText(source.learnerBoundaryText) || null,

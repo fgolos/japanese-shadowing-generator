@@ -10,7 +10,8 @@
     },
     "titleRu": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 160
     },
     "focusKind": {
       "type": "string",
@@ -24,7 +25,8 @@
     },
     "scopeRu": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 220
     },
     "targets": {
       "type": "array",
@@ -94,10 +96,7 @@
         "recognize",
         "produce",
         "transform",
-        "choose",
         "compare",
-        "complete",
-        "correct",
         "classify"
       ]
     },

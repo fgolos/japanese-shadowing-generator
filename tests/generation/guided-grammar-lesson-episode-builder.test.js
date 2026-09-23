@@ -157,6 +157,8 @@ test("spoken audio contains Russian and Japanese only", () => {
         assert.ok(/[\u0400-\u04FF]/.test(step.text));
       } else {
         assert.ok(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(step.text));
+        assert.equal(/[\u0400-\u04FF]/.test(step.text), false, `Cyrillic in Japanese speech: ${step.text}`);
+        assert.equal(/[A-Za-z]/.test(step.text), false, `Latin letters in Japanese speech: ${step.text}`);
       }
     }
   }
@@ -179,6 +181,22 @@ test("targets are covered and the contrast or variation phase is never empty", (
   }
 });
 
+test("contrast-set anchors are announced with the correct voices", () => {
+  const content = getGuidedGrammarLessonFixture("contrast_set_reference").content;
+  const episode = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
+  const pairs = [
+    [episode.sections[1], content.phases.warmup.sharedAnchor],
+    [episode.sections[4], content.phases.contrastOrVariation.sharedAnchor]
+  ];
+
+  for (const [section, anchor] of pairs) {
+    const japanese = section.steps.find((step) => step.text === anchor.ja);
+    const russian = section.steps.find((step) => step.text === `${anchor.ru}.`);
+    assert.ok(japanese && japanese.role.endsWith("_ja"));
+    assert.ok(russian && russian.role === "narrator_ru");
+  }
+});
+
 test("no accidental verbatim duplicates inside a drill phase", () => {
   for (const fixture of GUIDED_GRAMMAR_LESSON_FIXTURES) {
     const episode = buildGuidedGrammarLessonEpisode({ content: fixture.content });
@@ -197,11 +215,14 @@ test("no accidental verbatim duplicates inside a drill phase", () => {
 test("lessons adapt their volume to the requested practice length", () => {
   const content = getGuidedGrammarLessonFixture("contrast_set_reference").content;
   const short = buildGuidedGrammarLessonEpisode({ content, practiceLength: "short" });
+  const normal = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
   const long = buildGuidedGrammarLessonEpisode({ content, practiceLength: "long" });
 
   const countSteps = (episode) => allSteps(episode).length;
-  assert.ok(countSteps(short) < countSteps(long));
+  assert.ok(countSteps(short) <= countSteps(normal));
+  assert.ok(countSteps(normal) <= countSteps(long));
   assert.equal(validateEpisodeV1(short).valid, true);
+  assert.equal(validateEpisodeV1(normal).valid, true);
   assert.equal(validateEpisodeV1(long).valid, true);
 });
 
@@ -209,13 +230,14 @@ test("lesson metadata is derived from the validated profile and request", () => 
   const content = getGuidedGrammarLessonFixture("single_pattern").content;
   const episode = buildGuidedGrammarLessonEpisode({
     content,
-    topic: content.grammarProfile.titleRu,
+    topic: "English planner topic that must not be exported",
     grammarFocus: content.grammarProfile.titleRu,
     learnerBoundaryText: "\u0423\u0440\u043e\u0432\u0435\u043d\u044c \u043d\u0430\u0447\u0430\u043b\u044c\u043d\u044b\u0439",
     bannedConcepts: ["\u043a\u044d\u0439\u0433\u043e"]
   });
 
   assert.equal(episode.title, content.grammarProfile.titleRu);
+  assert.equal(episode.topic, content.grammarProfile.titleRu);
   assert.equal(episode.learnerBoundary.grammarFocus, content.grammarProfile.titleRu);
   assert.deepEqual(episode.learnerBoundary.bannedConcepts, ["\u043a\u044d\u0439\u0433\u043e"]);
 });

@@ -12,6 +12,7 @@
 const GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS = Object.freeze([
   "requestedFocusPreserved",
   "scopeTeachable",
+  "spokenRussianConcise",
   "targetsAccurate",
   "levelAndBoundaryRespected"
 ]);
@@ -22,10 +23,15 @@ const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
   "japaneseNatural",
   "russianMeaningFaithful",
   "targetAttributionCorrect",
+  "phasePurposeRespected",
+  "handsFreeAudible",
+  "spokenLanguagePure",
   "promptsUnambiguous",
   "answerRevealsCorrect",
+  "contrastOrVariationCoherent",
   "levelAndScopeRespected",
   "dialogueCoherent",
+  "registerConsistent",
   "noUnsupportedGrammarClaims"
 ]);
 

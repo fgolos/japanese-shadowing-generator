@@ -35,6 +35,25 @@ const ROLE_LABELS = {
   speaker_female_ja: "[JP Female]"
 };
 
+const GUIDED_GRAMMAR_SECTION_TYPE_LABELS_RU = Object.freeze({
+  brief_intro: "Краткое вступление",
+  guided_warmup: "Разогрев",
+  recognition_drill: "Японский — русский",
+  production_drill: "Русский — японский",
+  contrast_or_variation_drill: "Контраст и варианты",
+  dialogue_recognition: "Диалог: понимание",
+  dialogue_repeat: "Диалог: повторение",
+  dialogue_shadowing: "Диалог: повторение почти одновременно",
+  listening_quiz: "Финальная проверка на слух",
+  brief_outro: "Завершение"
+});
+
+const GUIDED_GRAMMAR_ROLE_LABELS_RU = Object.freeze({
+  narrator_ru: "[РУ]",
+  speaker_male_ja: "[ЯП, мужской голос]",
+  speaker_female_ja: "[ЯП, женский голос]"
+});
+
 function repeatMarker(count) {
   if (!Number.isInteger(count) || count <= 1) {
     return "";
@@ -48,6 +67,8 @@ function exportEpisodeScript(episode) {
   }
 
   const lines = [];
+  const episodeType = String(episode.episode_type || "").trim();
+  const isGuidedGrammarLesson = episodeType === "guided_grammar_lesson";
 
   const title = String(episode.title || "").trim();
   if (title) {
@@ -57,20 +78,21 @@ function exportEpisodeScript(episode) {
 
   const topic = String(episode.topic || "").trim();
   if (topic) {
-    lines.push(`Topic: ${topic}`);
+    lines.push(isGuidedGrammarLesson ? `Тема: ${topic}` : `Topic: ${topic}`);
     lines.push("");
   }
 
-  const episodeType = String(episode.episode_type || "").trim();
   if (episodeType) {
-    lines.push(`Type: ${episodeType}`);
+    lines.push(isGuidedGrammarLesson ? "Формат: грамматический аудиоурок" : `Type: ${episodeType}`);
     lines.push("");
   }
 
   const sections = Array.isArray(episode.sections) ? episode.sections : [];
   for (const section of sections) {
     const sectionType = String((section && section.type) || "").trim();
-    const sectionLabel = SECTION_TYPE_LABELS[sectionType] || sectionType || "Section";
+    const sectionLabel = isGuidedGrammarLesson
+      ? (GUIDED_GRAMMAR_SECTION_TYPE_LABELS_RU[sectionType] || sectionType || "Раздел")
+      : (SECTION_TYPE_LABELS[sectionType] || sectionType || "Section");
     lines.push(`[${sectionLabel}]`);
     lines.push("");
 
@@ -81,7 +103,9 @@ function exportEpisodeScript(episode) {
         continue;
       }
 
-      const roleLabel = ROLE_LABELS[step.role] || "";
+      const roleLabel = isGuidedGrammarLesson
+        ? (GUIDED_GRAMMAR_ROLE_LABELS_RU[step.role] || "")
+        : (ROLE_LABELS[step.role] || "");
       const count = step && typeof step.repeatCount === "number" ? step.repeatCount : 1;
       const marker = repeatMarker(count);
 
@@ -114,5 +138,7 @@ function exportEpisodeScript(episode) {
 module.exports = {
   exportEpisodeScript,
   SECTION_TYPE_LABELS,
-  ROLE_LABELS
+  ROLE_LABELS,
+  GUIDED_GRAMMAR_SECTION_TYPE_LABELS_RU,
+  GUIDED_GRAMMAR_ROLE_LABELS_RU
 };

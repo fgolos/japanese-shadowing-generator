@@ -55,11 +55,10 @@ A semantic analysis of the requested grammar, not an audio script.
 
 Key properties:
 
-- `titleRu`, `scopeRu` — Russian scope statement. Russian fields must contain
-  Cyrillic; Latin characters stay legal where they are natural inside Russian
-  prose (`Genki II`, `N5`, a romanized citation). "Russian, not English" is
-  enforced structurally through the `narrator_ru` role and the RU segment
-  language, not orthographically.
+- `titleRu`, `scopeRu` — Russian title and one short learner-facing scope
+  sentence. `scopeRu` and the Russian target labels used by narration contain
+  neither Latin nor Japanese script; Japanese forms live in `patternJa` and
+  `variationsJa`. This prevents mixed text from reaching the wrong TTS voice.
 - `focusKind` — bounded routing hint: `single_pattern`, `contrast_set`,
   `transformation_system`, `contextual_choice`, `mixed`.
 - `targets[]` — dynamic list of opaque-id targets, each with `labelRu`,
@@ -81,10 +80,14 @@ pattern string, or a grammar name.
 
 ## Exercise primitives
 
-The content generator may only compose the lesson from this allow list:
+The hands-free content generator may only compose the lesson from this allow
+list:
 
-`model`, `recognize`, `produce`, `transform`, `choose`, `compare`, `complete`,
-`correct`, `classify`.
+`model`, `recognize`, `produce`, `transform`, `compare`, `classify`.
+
+Screen-oriented completion and lettered-choice interactions, and correction
+items that deliberately play an incorrect Japanese sentence, are intentionally
+not part of this audio format.
 
 Per-phase allow lists live in `PHASE_ALLOWED_PRIMITIVES`
 (`guidedGrammarLessonContentContract.js`) and are enforced by both the schema
@@ -99,30 +102,35 @@ Contains the validated profile, five drill phases (`warmup`, `recognition`,
 `production`, `contrastOrVariation`, `quiz`) and one semantic `dialogue`.
 
 Each drill carries: an allow-listed `type`, `targetIds`, `promptSegments` and
-`answerSegments` (each segment declares its `language`, `ja` or `ru`).
+`answerSegments` (each segment declares its `language`, `ja` or `ru`). A phase
+may also declare `sharedAnchor { ja, ru }`; the builder announces its two parts
+with the corresponding voices. Both matrix phases must provide one for a
+`contrast_set` profile.
 
 The LLM never emits pauses, speeds, voice ids, repeated passes, or raw episode
 sections. Validation rejects any such field.
 
 Additional semantic validation:
 
-- every profile target is introduced in the warmup;
-- every profile target is practised in *each* of `recognition`, `production`
-  and `quiz` (`COVERED_PHASES`), not merely somewhere in their union, so no
-  target can silently disappear from production or from the final test;
-- exercise language direction is deterministic. `PRIMITIVE_LANGUAGE_DIRECTION`
-  fixes the minimum prompt/answer languages per primitive (`recognize`,
-  `classify`, `compare` and `model` expose Japanese and reveal Russian;
-  `produce` prompts from Russian and reveals Japanese; `transform`, `complete`
-  and `correct` work Japanese to Japanese; `choose` reveals Japanese).
-  `PHASE_LANGUAGE_DIRECTION` layers the phase contract on top: the recognition
-  phase always exposes Japanese and reveals Russian, and the production phase
-  always prompts from Russian and reveals Japanese. The final quiz has no phase
-  rule, so each quiz item must simply match its own declared learner action;
+- the warmup contains exactly one model row per target;
+- every profile target is practised in *each* of `recognition`, `production`,
+  `contrastOrVariation`, `quiz`, and in the dialogue;
+- exercise language direction is an exact audible shape, not a minimum.
+  Recognition and quiz items are Japanese-only prompts followed by one Russian
+  reveal. Production is one Russian cue followed by one Japanese reveal.
+  Transform is an explicit Russian instruction, then a Japanese source, then a
+  Japanese answer. Compare is two or more Japanese alternatives followed by one
+  Russian explanation. Additional or reordered segments are rejected;
+- `contrast_set` profiles require a shared lexical or contextual anchor in the
+  warmup and contrast phase. The contrast phase uses comparison drills and must
+  cover every target, so the model cannot replace the matrix with unrelated
+  examples;
 - `contrastOrVariation` is never empty;
 - no verbatim duplicate prompts inside a phase;
-- Japanese segments contain Japanese script and Russian segments contain
-  Cyrillic.
+- Japanese speech contains Japanese script but no Cyrillic or Latin text;
+  Russian speech contains Cyrillic but no Japanese or Latin text;
+- underscores, visual blanks, arrows, slashes, and lettered options such as
+  `A:` / `B:` are rejected before episode construction.
 
 ## Fixed section topology
 
@@ -134,11 +142,11 @@ Every guided grammar episode has exactly these 10 sections, in this order:
 | 1 | `guided_warmup` | Model of the important forms, meanings and contrasts. |
 | 2 | `recognition_drill` | Understand / classify / interpret Japanese. |
 | 3 | `production_drill` | Produce Japanese from a Russian cue. |
-| 4 | `contrast_or_variation_drill` | Contrast targets, or practise variations / correction. |
+| 4 | `contrast_or_variation_drill` | Contrast targets, or practise audible variations / transformations. |
 | 5 | `dialogue_recognition` | One line at a time: JA -> comprehension pause -> RU. |
 | 6 | `dialogue_repeat` | Same lines, same order: JA -> repetition pause. No Russian translations. |
 | 7 | `dialogue_shadowing` | Same dialogue once, continuous, alternating Japanese voices. |
-| 8 | `listening_quiz` | Mixed final test with a short answer reveal. |
+| 8 | `listening_quiz` | Japanese listening-only test with a short Russian reveal. |
 | 9 | `brief_outro` | Russian recap and closing. |
 
 The three dialogue passes are deterministic projections of one semantic
@@ -218,10 +226,9 @@ and `lessonScopeSummary`; `sourceMaterialNotes` is optional. Grounding is
   narrator instruction step. "No Russian" in the repeat pass is implemented as
   "no Russian translations of the dialogue lines"; the section validator
   enforces that no narration appears between dialogue lines.
-- Russian text in structured contracts must contain Cyrillic, but may also
-  contain Latin characters, so natural labels such as `Genki II`, `N5` or `LLM`
-  remain legal. The "Russian, not English" guarantee is carried by the
-  structured constraints instead: the format uses `narrator_ru` and forbids
-  `narrator_en`, and every RU segment declares `language: "ru"`.
+- Spoken Russian fields and segments contain no Latin or Japanese script.
+  Textbook names and level metadata remain available in non-spoken request and
+  analytic fields. The format uses `narrator_ru`, forbids `narrator_en`, and
+  rejects mixed-script segments before TTS planning.
 - Supporting learner languages other than Russian or target languages other
   than Japanese is explicitly out of scope, per the issue non-goals.
