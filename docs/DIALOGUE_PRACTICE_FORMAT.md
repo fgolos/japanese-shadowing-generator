@@ -179,12 +179,29 @@ Pass 1 model output is structured data, not final SSML:
 Russian label used only as reviewer context and in the trace; it is never spoken.
 The old `englishMeaning`, `scenarioEn` and `scenarioJa` fields no longer exist.
 
-Structural validation of `russianMeaning`: Cyrillic, no Japanese characters, one
-sentence (an ellipsis such as "Ну... хорошо." is one sentence), and not study
+Structural validation of `russianMeaning`: Cyrillic, no Japanese characters, no
+English clauses (see below), one sentence (an ellipsis such as "Ну... хорошо." is one sentence), and not study
 narration such as "Повторяй за мной" (`PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING`).
 This is a lexical guard only: that the Russian actually translates the Japanese is
 judged by the strict line reviewer (`russianMeaningAligned`), which also checks
-register (ты or вы) and treats an equally short reply as correct.
+register and treats an equally short reply as correct.
+
+**Register.** The Russian register (ты or вы, and the matching tone) is chosen from the
+speakers' relationship and the situation, not from the Japanese verb form. です/ます
+between friends or acquaintances may well be ты; casual speech to a stranger or a
+superior may call for вы. Neither the generator prompt nor the reviewer maps Japanese
+forms to pronouns. The reviewer fails a register that does not fit the relationship,
+changes the tone or degree of respect, or is inconsistent through the dialogue, and
+does not fail a line merely because です/ます became ты.
+
+**English inside the Russian.** "Да, I'll come tomorrow." is rejected
+(`PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING`, and by the episode contract for a
+guided cue). Names and established terms in Latin letters are fine: Wi-Fi, IKEA,
+iPhone, Apple Store, PDF, e-mail. The rule is lexical: common English words, four or
+more Latin words, or a Latin word written entirely in lowercase (except a short list
+such as Wi-Fi and e-mail) count as English. A rare phrase of three or fewer
+unfamiliar capitalised Latin words can pass the structural check; the strict line
+reviewer is the semantic backstop.
 
 Deterministic builders/assemblers expand each line into:
 

@@ -5,6 +5,7 @@ const { createPodcastDrillPass1Generator } = require("../../server/generation/po
 const {
   DIALOGUE_REVIEW_CHECKS,
   DIALOGUE_REVIEW_FORBIDDEN_FIELDS,
+  DIALOGUE_CHECK_REPAIR_HINTS,
   buildDialogueReviewPrompt,
   buildMockDialogueReviewAllValid
 } = require("../../server/generation/dialoguePracticeLinguisticReviewer");
@@ -200,14 +201,34 @@ test("line review is about Russian fidelity: check schema, prompt and forbidden 
   assert.ok(prompt.includes("Russian meaning: Конечно."));
   assert.ok(prompt.includes('"russianMeaningAligned"'));
   // Strict on fidelity and register, and short replies are explicitly correct.
-  assert.ok(prompt.includes("same meaning, tense, polarity, politeness"));
+  assert.ok(prompt.includes("same meaning, tense, polarity, nuance and degree of respect"));
   assert.ok(prompt.includes("A short reply such as"));
-  assert.equal(/english/i.test(prompt), false);
+  assert.equal(/englishMeaning|English meaning/.test(prompt), false);
 
   // Every declared check appears in the prompt and in the mock verdict, and nothing else does.
   const mock = buildMockDialogueReviewAllValid(items)[0];
   assert.deepEqual(Object.keys(mock.checks).sort(), [...DIALOGUE_REVIEW_CHECKS].sort());
   for (const check of DIALOGUE_REVIEW_CHECKS) assert.ok(prompt.includes(`"${check}"`), check);
+});
+
+test("the reviewer judges register by relationship and never maps です/ます to a pronoun", () => {
+  const items = [
+    { id: "dl-line-1", speaker: "A", russianMeaning: "Ты завтра придёшь?", japaneseText: "明日、来ますか。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false }
+  ];
+  const prompt = buildDialogueReviewPrompt({}, items);
+
+  // Polite Japanese between acquaintances may be ты; casual speech to a stranger may be вы.
+  assert.ok(prompt.includes("です/ます speech between friends or acquaintances may well be ты"));
+  assert.ok(prompt.includes("casual speech to a stranger or a superior may call for вы"));
+  assert.ok(prompt.includes("fit the speakers' relationship and the situation, not be derived from the Japanese verb form"));
+  assert.ok(prompt.includes("never fail a line merely because です/ます is rendered with ты or the reverse"));
+  assert.equal(prompt.includes("ты for casual Japanese"), false);
+  // It still fails a register that changes the tone or respect, and English inside the Russian.
+  assert.ok(prompt.includes("a register that does not fit the relationship or changes the tone or respect"));
+  assert.ok(prompt.includes("English words inside the Russian"));
+  // The strict Japanese checks are untouched.
+  assert.ok(prompt.includes("\"naturalJapanese\": true if the Japanese is natural and idiomatic"));
+  assert.ok(DIALOGUE_CHECK_REPAIR_HINTS.russianMeaningAligned.includes("degree of respect"));
 });
 
 test("a reviewer that returns the retired English check, or rewrites the Russian, fails closed", async () => {

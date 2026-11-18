@@ -39,6 +39,38 @@ function containsCyrillicLetters(text) {
   return /[\u0400-\u04FF]/.test(String(text || ""));
 }
 
+// English inside a Russian meaning. A name or established term in Latin letters
+// (Wi-Fi, IKEA, iPhone, Apple Store) is legitimate, an English clause is not.
+// Lexical heuristic, deliberately narrow in both directions:
+// - any common English function or content word is English ("Да, I'll come");
+// - four or more Latin words are a phrase, not a name;
+// - a Latin word written entirely in lowercase is not a name ("maybe"), while
+//   names and brands carry a capital ("IKEA", "Wi-Fi", "iPhone").
+// A rare three-word English phrase of unfamiliar capitalised words can slip
+// through; the line reviewer (russianMeaningAligned) is the semantic backstop.
+const ESTABLISHED_LATIN_TERMS = new Set(["wi-fi", "wifi", "e-mail", "email", "ok", "pdf", "sms", "usb", "tv", "dvd", "dj", "vip", "id", "gps"]);
+const ENGLISH_WORDS = new Set([
+  "i", "i'm", "i'll", "i'd", "i've", "you", "you're", "you'll", "he", "she", "it", "it's", "we", "they", "me", "my", "your", "our",
+  "the", "an", "is", "are", "was", "were", "be", "been", "will", "would", "can", "could", "should", "shall", "may", "might", "must",
+  "to", "of", "in", "on", "at", "for", "with", "from", "by", "and", "but", "or", "not", "no", "yes", "if", "so", "do", "don't", "does", "did",
+  "have", "has", "had", "this", "that", "these", "those", "what", "where", "when", "why", "how", "who",
+  "come", "go", "see", "tomorrow", "today", "tonight", "yesterday", "now", "later", "maybe", "sure", "okay", "thanks", "thank", "please",
+  "sorry", "hello", "hi", "bye", "good", "great", "nice", "want", "need", "like", "love", "know", "think", "meet", "wait"
+]);
+
+function detectEnglishInRussian(text) {
+  const tokens = (String(text || "").match(/[A-Za-z][A-Za-z'\u2019-]*/g) || [])
+    .map((token) => token.replace(/\u2019/g, "'"))
+    .filter((token) => !ESTABLISHED_LATIN_TERMS.has(token.toLowerCase()));
+  if (tokens.length === 0) {
+    return false;
+  }
+  if (tokens.length >= 4) {
+    return true;
+  }
+  return tokens.some((token) => ENGLISH_WORDS.has(token.toLowerCase()) || /^[a-z'-]{2,}$/.test(token));
+}
+
 // A Russian meaning is one sentence. A sentence boundary is a terminator followed
 // by a capital letter, so "Ну... хорошо." and "Да." are single sentences.
 function countRussianSentences(text) {
@@ -133,6 +165,9 @@ function validateDialoguePracticeStructuredData(input, options) {
     if (!containsCyrillicLetters(russianMeaning) || containsJapaneseCharacters(russianMeaning)) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING" };
     }
+    if (detectEnglishInRussian(russianMeaning)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING" };
+    }
     if (detectRussianStudyInstruction(russianMeaning)) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING" };
     }
@@ -196,5 +231,6 @@ function validateDialoguePracticeStructuredData(input, options) {
 module.exports = {
   validateDialoguePracticeStructuredData,
   detectRussianStudyInstruction,
+  detectEnglishInRussian,
   countRussianSentences
 };

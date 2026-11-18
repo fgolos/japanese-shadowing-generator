@@ -746,6 +746,14 @@ test("dialogue_practice guided cues must be Russian translations, short replies 
   withJapanese.sections[2].steps[0].text = "У тебя есть 予定?";
   assert.ok(validateEpisodeV1(withJapanese).diagnostics.some((line) => line.includes("must be Russian-only meaning text")));
 
+  const mixed = buildValidDialoguePracticeEpisode();
+  mixed.sections[2].steps[0].text = "Да, I'll come tomorrow.";
+  assert.ok(validateEpisodeV1(mixed).diagnostics.some((line) => line.includes("must be Russian-only meaning text")));
+
+  const name = buildValidDialoguePracticeEpisode();
+  name.sections[2].steps[0].text = "Здесь есть Wi-Fi?";
+  assert.equal(validateEpisodeV1(name).valid, true);
+
   const instruction = buildValidDialoguePracticeEpisode();
   instruction.sections[2].steps[0].text = "Повторяй за мной.";
   assert.ok(validateEpisodeV1(instruction).diagnostics.some((line) => line.includes("not instruction text")));

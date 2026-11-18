@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
 const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
-const { detectRussianStudyInstruction } = require("./dialoguePracticeStructuredValidator");
+const { detectRussianStudyInstruction, detectEnglishInRussian } = require("./dialoguePracticeStructuredValidator");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
@@ -344,7 +344,7 @@ function validateDialoguePracticeSections(episode) {
     // Any short Russian reply is a legitimate meaning ("Да."), so there is no
     // minimum length; the text only has to be Russian, free of Japanese and not
     // study narration. Faithfulness to the Japanese is the reviewer's job.
-    if (!containsCyrillicLetters(cueStep.text) || containsJapaneseCharacters(cueStep.text)) {
+    if (!containsCyrillicLetters(cueStep.text) || containsJapaneseCharacters(cueStep.text) || detectEnglishInRussian(cueStep.text)) {
       diagnostics.push(`/sections/2/steps/${base}/text must be Russian-only meaning text`);
     } else if (detectRussianStudyInstruction(cueStep.text)) {
       diagnostics.push(`/sections/2/steps/${base}/text must be a translation of the line, not instruction text`);

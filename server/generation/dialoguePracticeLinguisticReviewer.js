@@ -41,7 +41,7 @@ const DIALOGUE_REVIEW_CHECKS = Object.freeze([
 // only ever sees these sentences, the line position and its own rejected text.
 const DIALOGUE_CHECK_REPAIR_HINTS = Object.freeze({
   naturalJapanese: "the Japanese must be natural, idiomatic speech a native speaker would really say",
-  russianMeaningAligned: "the Russian meaning must faithfully and idiomatically translate the Japanese line, with the same meaning, tense, polarity, politeness (ты or вы) and nuance",
+  russianMeaningAligned: "the Russian meaning must faithfully and idiomatically translate the Japanese line, with the same meaning, tense, polarity, nuance and degree of respect, in a natural Russian register (ты or вы) that fits the speakers' relationship",
   coherentResponseToPrevious: "the line must be a sensible reply to, or continuation of, the previous line",
   registerConsistent: "keep the politeness level consistent with the rest of the conversation",
   speakerConsistent: "keep this speaker's voice and stance consistent",
@@ -111,7 +111,7 @@ function buildDialogueReviewPrompt(context, items) {
   lines.push("- \"valid\": true only if every check below is true, false otherwise");
   lines.push("- \"checks\": object with boolean properties:");
   lines.push("  - \"naturalJapanese\": true if the Japanese is natural and idiomatic");
-  lines.push("  - \"russianMeaningAligned\": true only if the russianMeaning is a faithful, natural Russian translation of the japaneseText: same meaning, tense, polarity, politeness (ты for casual Japanese, вы for polite speech) and nuance, with nothing added or omitted, written in Russian only. It is spoken aloud before the learner repeats the Japanese. A short reply such as \"Да.\" or \"Конечно.\" is correct when the Japanese is equally short. False for a mistranslation, an unnatural or word-for-word rendering, a wrong register, or study narration instead of a translation");
+  lines.push("  - \"russianMeaningAligned\": true only if the russianMeaning is a faithful, natural Russian translation of the japaneseText: same meaning, tense, polarity, nuance and degree of respect, with nothing added or omitted, written in Russian only (a name or established term such as Wi-Fi or IKEA may stay in Latin letters; English words or clauses are not allowed). The Russian register (ты or вы) must fit the speakers' relationship and the situation, not be derived from the Japanese verb form: です/ます speech between friends or acquaintances may well be ты, and casual speech to a stranger or a superior may call for вы; judge whether the choice is natural and consistent across the dialogue, and never fail a line merely because です/ます is rendered with ты or the reverse. It is spoken aloud before the learner repeats the Japanese. A short reply such as \"Да.\" or \"Конечно.\" is correct when the Japanese is equally short. False for a mistranslation, an unnatural or word-for-word rendering, a register that does not fit the relationship or changes the tone or respect, English words inside the Russian, or study narration instead of a translation");
   lines.push("  - \"coherentResponseToPrevious\": true if the line coheres with the previous line (for the opening line, true if it is a natural conversation opener)");
   lines.push("  - \"registerConsistent\": true if the politeness/register is consistent with the conversation");
   lines.push("  - \"speakerConsistent\": true if the speaker's voice and stance are consistent");

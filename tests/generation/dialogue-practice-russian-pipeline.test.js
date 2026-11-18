@@ -327,7 +327,7 @@ test("the real-mode service path, driven by injected providers, speaks Russian c
   // The reviewer was asked about the Russian, not English.
   assert.ok(reviewPrompts[0].includes("Russian meaning: У вас есть планы на эти выходные?"));
   assert.ok(reviewPrompts[0].includes("russianMeaningAligned"));
-  assert.equal(/english/i.test(reviewPrompts[0]), false);
+  assert.equal(/englishMeaning|English meaning/.test(reviewPrompts[0]), false);
 
   for (const request of res.generationResult.synthesisPlan.synthesisRequests.filter((entry) => entry.role === "narrator_ru")) {
     assert.equal(request.voice, "ru-RU-SvetlanaNeural");

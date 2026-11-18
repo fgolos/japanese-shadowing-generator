@@ -40,9 +40,24 @@ test("Pass 1 prompt asks for faithful Russian, allows short replies and no longe
   assert.equal(prompt.includes("scenarioEn"), false);
   assert.equal(prompt.includes("scenarioJa"), false);
   assert.equal(/English meaning|English only|natural English/.test(prompt), false);
-  assert.ok(prompt.includes("same meaning, tense, polarity, politeness"));
+  assert.ok(prompt.includes("same meaning, tense, polarity and nuance"));
   assert.ok(prompt.includes("Short replies are fine"));
   assert.ok(prompt.includes("Do not pad"));
+});
+
+test("Pass 1 prompt lets the Russian register follow the relationship, not the Japanese verb form", () => {
+  const prompt = buildPodcastDrillPass1Prompt("weekend plans", null, null, [], [], 8);
+
+  assert.ok(prompt.includes("natural Russian register (ты or вы"));
+  assert.ok(prompt.includes("from the speakers' relationship and the situation, not from the Japanese verb form"));
+  assert.ok(prompt.includes("です/ます speech between friends or acquaintances can be ты"));
+  assert.ok(prompt.includes("can still call for вы"));
+  assert.ok(prompt.includes("consistent through the dialogue"));
+  // No one-to-one mapping from Japanese forms to Russian pronouns.
+  assert.equal(prompt.includes("ты for casual"), false);
+  assert.equal(prompt.includes("use ты for casual Japanese and вы for polite"), false);
+  // English words are forbidden, names are explicitly allowed.
+  assert.ok(prompt.includes("Wi-Fi, IKEA"));
 });
 
 test("Pass 1 validator accepts valid structured output", () => {
@@ -92,6 +107,34 @@ test("Pass 1 validator rejects an English cue and Japanese text inside the Russi
   }));
   assert.equal(legacy.valid, false);
   assert.equal(legacy.errorCode, "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE");
+});
+
+test("Pass 1 validator rejects English clauses inside a Russian meaning", () => {
+  for (const mixed of [
+    "Да, I'll come tomorrow.",
+    "Да, maybe.",
+    "Спасибо, thank you.",
+    "Да, come tomorrow evening.",
+    "Nice to meet you, очень приятно."
+  ]) {
+    const result = validateOneLine(mixed);
+    assert.equal(result.valid, false, mixed);
+    assert.equal(result.errorCode, "PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING", mixed);
+  }
+});
+
+test("Pass 1 validator keeps legitimate names and established terms written in Latin letters", () => {
+  for (const reply of [
+    "Здесь есть Wi-Fi?",
+    "Встретимся у IKEA.",
+    "Я иду в Apple Store.",
+    "Купил новый iPhone.",
+    "Пришлите PDF, пожалуйста.",
+    "Вышлю по e-mail."
+  ]) {
+    const result = validateOneLine(reply);
+    assert.equal(result.valid, true, `${reply}: ${JSON.stringify(result)}`);
+  }
 });
 
 test("Pass 1 validator rejects study narration posing as a meaning", () => {
