@@ -383,6 +383,17 @@ test("a context word with unrelated predicates is not a lexical core", () => {
   assert.ok([first, second, third].every((id) => typeof id === "string"));
 });
 
+test("a stem that is not part of the declared core gets an actionable diagnostic", () => {
+  const content = cloneFixtureContent("contrast_set_reference");
+  const core = content.phases.contrastOrVariation.matrices[0].lexicalCore;
+  // An inflected stem: shared by some rows, but absent from the dictionary form.
+  core.stemJa = `${core.stemJa}\u3063`;
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes(`must be copied from lexicalCore.ja "${core.ja}"`)));
+});
+
 test("a recognition reveal that only names the target category is rejected", () => {
   const content = cloneFixtureContent("contrast_set_reference");
   const drill = content.phases.recognition.drills[0];

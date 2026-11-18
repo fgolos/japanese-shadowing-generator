@@ -22,9 +22,12 @@ const { listTargetIds } = require("./guidedGrammarProfileContract");
 const { resolvePracticeLength } = require("./drillCoreProfiles");
 
 const GUIDED_GRAMMAR_LESSON_ERROR_CODE = "GUIDED_GRAMMAR_LESSON_GENERATION_INVALID";
-// Bounded correction path: one regeneration after a semantic rejection. The
+// Bounded correction path. The reviewer surfaces defects incrementally: a real
+// six-target lesson has dozens of items and each pass reports only some of the
+// small Russian/Japanese mismatches. Every round after the first repairs the
+// flagged items of the previous attempt, so two repair rounds are allowed. The
 // pipeline never loops indefinitely and never swaps the requested topic.
-const MAX_REVIEW_ROUNDS = 2;
+const MAX_REVIEW_ROUNDS = 3;
 // The analysis is semantically reviewed against the ORIGINAL request before any
 // content is generated, so a profile that replaced the requested grammar is
 // rejected without wasting a content generation round.
@@ -125,10 +128,19 @@ function createGuidedGrammarLessonGenerator(env, options) {
 
     const diagnostics = analysisDiagnostics.slice();
     let corrections = [];
+    // The rejected attempt travels with its corrections, so the next round
+    // repairs the flagged items instead of regenerating the lesson blind.
+    let previousContent = null;
     let lastDiagnostics = ["guided_grammar_review_not_passed"];
 
     for (let round = 1; round <= MAX_REVIEW_ROUNDS; round += 1) {
-      const contentResult = await contentGenerator.generate({ request, profile, budget, corrections });
+      const contentResult = await contentGenerator.generate({
+        request,
+        profile,
+        budget,
+        corrections,
+        previousContent
+      });
       if (!contentResult.ok) {
         return {
           ok: false,
@@ -155,6 +167,7 @@ function createGuidedGrammarLessonGenerator(env, options) {
           [`review_round=${round}`]
         );
         corrections = reviewResult.corrections || [];
+        previousContent = contentResult.content;
         continue;
       }
 

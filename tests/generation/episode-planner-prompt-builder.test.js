@@ -192,6 +192,9 @@ test("auto-selection guidance distinguishes guided_grammar_lesson from the patte
   assert.ok(guided.selectionGuidance.includes("progressive_sentence_drill"));
   assert.ok(progressive.selectionGuidance.includes("guided_grammar_lesson"));
   assert.ok(guided.selectionGuidance.includes("sourceMaterialNotes"));
+  // The lesson topology is code-owned; planner constraints that restate it
+  // reach the semantic reviewer as requirements no content can satisfy.
+  assert.ok(guided.selectionGuidance.includes("never about the lesson format"));
 
   const prompt = buildEpisodePlannerPrompt(buildNormalized());
   const combined = `${prompt.systemPrompt}\n${prompt.userPrompt}`;

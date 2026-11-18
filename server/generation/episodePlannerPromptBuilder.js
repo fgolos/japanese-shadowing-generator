@@ -71,7 +71,10 @@ const FORMAT_SELECTION_GUIDANCE = Object.freeze({
     + "grammar lesson. Put the requested grammar topic in grammarFocus, the "
     + "part of it that fits one lesson in lessonScopeSummary, and any textbook "
     + "notes, constraints, or excerpts the learner supplied in "
-    + "sourceMaterialNotes."
+    + "sourceMaterialNotes. The lesson structure, narration language, pauses, "
+    + "repetitions and dialogue passes are fixed by the application: keep "
+    + "generationConstraints and sourceMaterialNotes about the grammar scope, "
+    + "learner level and supplied material only, never about the lesson format."
 });
 
 function renderBriefSchema(formatId) {

@@ -46,6 +46,26 @@ replaced the requested grammar is re-analyzed with explicit corrections instead
 of wasting a content round, and a second rejection fails closed at stage
 `guided_grammar_profile_review`.
 
+Both review prompts also state the review boundary: the reviewer sees semantic
+content only, while deterministic code adds the introduction and closing, every
+pause and response window, voices, speeds, the warm-up replay and the three
+dialogue passes. Format wishes in the request (hands-free operation, pauses,
+"a dialogue practised three times") are therefore never a reason to reject
+content. The planner is told the same thing from the other side: its
+`generationConstraints` and `sourceMaterialNotes` describe grammar scope, level
+and supplied material, not the lesson format.
+
+The content review receives the validated profile as fixed context and reviews
+only `phases` and `dialogue`. The profile is attached by the runtime, so an
+objection against it could never be repaired by the content generator.
+
+Corrections are repairs, not blind regenerations. Whenever content is rejected,
+by the structural contract (`MAX_CONTENT_ATTEMPTS`) or by the semantic reviewer
+(`MAX_REVIEW_ROUNDS`, one generation plus two repair rounds), the next prompt
+carries the rejected attempt together with the pointers into it and asks the
+model to change only what the problems require. The reviewer reports every
+defect it finds in one pass and says what the corrected item must express.
+
 ## Contract 1: `grammar_profile_v1`
 
 - module: `server/generation/guidedGrammarProfileContract.js`
@@ -131,12 +151,14 @@ Additional semantic validation:
   Transform is an explicit Russian instruction, then a Japanese source, then a
   Japanese answer. Compare is two or more Japanese alternatives followed by one
   Russian explanation. Additional or reordered segments are rejected;
-- every contrast matrix is validated structurally: `stemJa` must be the
-  invariable part of the core and must appear in every row, everything after the
-  core may only contain kanji contributed by that row's target pattern, and all
-  rows must express the same proposition. A shared scene or topic word combined
-  with unrelated predicates therefore fails, which is what separates a real
-  lexical core from a decorative anchor;
+- every contrast matrix is validated structurally: `stemJa` must be copied from
+  the core (the piece of `lexicalCore.ja` that never inflects) and must appear
+  in every row, everything after the core may only contain kanji contributed by
+  that row's target pattern, and all rows must express the same proposition. A
+  shared scene or topic word combined with unrelated predicates therefore fails,
+  which is what separates a real lexical core from a decorative anchor. The
+  diagnostics name the offending stem and what it has to be, because they are
+  fed back to the model as corrections;
 - `contrastOrVariation` always contains at least one complete matrix;
 - no verbatim duplicate prompts inside a phase;
 - Japanese speech contains Japanese script but no Cyrillic or Latin text;

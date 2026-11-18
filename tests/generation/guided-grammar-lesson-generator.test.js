@@ -13,6 +13,8 @@ const {
 const {
   REVIEW_CHECKS,
   PROFILE_REVIEW_CHECKS,
+  buildGuidedGrammarProfileReviewPrompt,
+  buildGuidedGrammarReviewPrompt,
   createGuidedGrammarSemanticReviewer
 } = require("../../server/generation/guidedGrammarSemanticReviewer");
 const {
@@ -170,6 +172,64 @@ test("the semantic reviewer rejects content when any check fails", async () => {
   assert.equal(result.corrections.length, 1);
 });
 
+test("a content retry shows the model its rejected attempt next to the corrections", async () => {
+  const fixture = getGuidedGrammarLessonFixture("contrast_set_reference");
+  const profile = fixture.content.grammarProfile;
+  const valid = JSON.parse(JSON.stringify(fixture.content));
+  delete valid.grammarProfile;
+  // The dictionary form inflects, so no row contains it. The live provider
+  // produced exactly this stem and then repeated it on every blind retry.
+  const rejected = JSON.parse(JSON.stringify(valid));
+  const core = rejected.phases.contrastOrVariation.matrices[0].lexicalCore;
+  core.stemJa = core.ja;
+
+  const prompts = [];
+  const generator = createGuidedGrammarContentGenerator({
+    mode: "real",
+    adapter: {
+      async generateGuidedGrammarLessonContent({ prompt }) {
+        prompts.push(prompt);
+        return { rawOutput: JSON.stringify(prompts.length === 1 ? rejected : valid) };
+      }
+    }
+  });
+
+  const result = await generator.generate({ profile, budget: {} });
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics || []));
+  assert.deepEqual(result.diagnostics, ["GUIDED_GRAMMAR_CONTENT_OK attempts=2"]);
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[0].includes("Your previous attempt:"), false);
+  assert.ok(prompts[1].includes(`Your previous attempt:\n${JSON.stringify(rejected)}`));
+  assert.match(prompts[1], /Change only what the\s+problems require/);
+  assert.ok(prompts[1].includes(`does not contain lexicalCore.stemJa "${core.ja}"`));
+});
+
+test("the review prompts state what deterministic code owns and keep the profile as fixed context", () => {
+  const content = getGuidedGrammarLessonFixture("contrast_set_reference").content;
+  // The planner restates the fixed lesson format as a constraint. The live
+  // reviewer rejected every lesson for "missing" the three dialogue passes.
+  const request = {
+    grammarFocus: GRAMMAR_FOCUS,
+    sourceMaterial: "Constraint: Conclude with one dialogue practiced three times"
+  };
+
+  const profilePrompt = buildGuidedGrammarProfileReviewPrompt({ request, profile: content.grammarProfile });
+  const contentPrompt = buildGuidedGrammarReviewPrompt({ request, content });
+
+  for (const prompt of [profilePrompt, contentPrompt]) {
+    assert.match(prompt, /three passes over the\s+single dialogue/);
+    assert.match(prompt, /Never fail a check or report an issue because\s+such elements are absent from the JSON/);
+  }
+
+  // The runtime-owned profile is context the content generator cannot repair,
+  // so it is never part of the reviewed lesson.
+  assert.match(contentPrompt, /Validated grammar profile \(fixed context, already reviewed; never report issues against it\)/);
+  const reviewedLesson = JSON.parse(contentPrompt.split("Lesson content to review:\n")[1].split("\n")[0]);
+  assert.equal(Object.prototype.hasOwnProperty.call(reviewedLesson, "grammarProfile"), false);
+  assert.deepEqual(reviewedLesson.phases, content.phases);
+  assert.deepEqual(reviewedLesson.dialogue, content.dialogue);
+});
+
 test("the full pipeline produces a valid episode for an arbitrary grammar focus", async () => {
   const generator = createGuidedGrammarLessonGenerator(MOCK_ENV, { adapter: mockAdapter() });
   const result = await generator.generate({ grammarFocus: GRAMMAR_FOCUS, practiceLength: "normal" });
@@ -194,6 +254,8 @@ test("semantic rejection triggers a bounded correction path and never loops", as
   let contentCalls = 0;
   let reviewCalls = 0;
   const seenCorrections = [];
+  const seenPreviousContent = [];
+  const producedContent = [];
 
   const generator = createGuidedGrammarLessonGenerator(MOCK_ENV, {
     adapter,
@@ -201,8 +263,11 @@ test("semantic rejection triggers a bounded correction path and never loops", as
       async generate(input) {
         contentCalls += 1;
         seenCorrections.push(input.corrections || []);
+        seenPreviousContent.push(input.previousContent || null);
         const inner = createGuidedGrammarContentGenerator({ adapter, mode: "mock" });
-        return inner.generate(input);
+        const produced = await inner.generate(input);
+        producedContent.push(produced.content);
+        return produced;
       }
     },
     reviewer: {
@@ -229,6 +294,11 @@ test("semantic rejection triggers a bounded correction path and never loops", as
   assert.equal(reviewCalls, MAX_REVIEW_ROUNDS);
   assert.deepEqual(seenCorrections[0], []);
   assert.equal(seenCorrections[1].length, 1);
+  // Each repair round receives the attempt its corrections point into.
+  assert.equal(seenPreviousContent[0], null);
+  for (let round = 1; round < MAX_REVIEW_ROUNDS; round += 1) {
+    assert.deepEqual(seenPreviousContent[round], producedContent[round - 1]);
+  }
 });
 
 test("a profile that replaced the requested grammar is retried and then fails closed", async () => {

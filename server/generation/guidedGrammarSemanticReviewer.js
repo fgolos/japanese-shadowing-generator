@@ -44,6 +44,25 @@ function renderRequestedFocus(request) {
   return lines.join("\n");
 }
 
+// The reviewer only ever sees semantic content. Everything else the learner
+// hears is added by deterministic code, so its absence from the JSON is never a
+// defect. Without this boundary a reviewer reads format wishes in the request
+// (response pauses, a dialogue practised three times) as missing content and
+// rejects a lesson that no amount of regeneration could fix.
+const REVIEW_BOUNDARY_LINES = Object.freeze([
+  "Review boundary:",
+  "- You see semantic content only. Deterministic application code adds everything else that",
+  "  is heard: the Russian introduction and closing, phase announcements, every pause and",
+  "  learner response window, voices, speeds, the warm-up replay, and three passes over the",
+  "  single dialogue (comprehension, line-by-line repetition, full shadowing).",
+  "- Wishes in the learner request about lesson format, hands-free operation, narration",
+  "  language, pauses, response opportunities, repetition counts, number of dialogue passes",
+  "  or duration are satisfied by that code. Never fail a check or report an issue because",
+  "  such elements are absent from the JSON.",
+  "- Use the learner level, boundary and source material notes only to judge the scope and",
+  "  difficulty of the Japanese and Russian content itself."
+]);
+
 function checksShape(checkNames) {
   return [
     '{ "valid": boolean, "checks": {',
@@ -64,6 +83,8 @@ function buildGuidedGrammarProfileReviewPrompt(input) {
     "Return ONLY one JSON object. No prose, no markdown fence.",
     "",
     renderRequestedFocus(source.request),
+    "",
+    ...REVIEW_BOUNDARY_LINES,
     "",
     "Grammar profile to review:",
     JSON.stringify(profile),
@@ -88,6 +109,10 @@ function buildGuidedGrammarProfileReviewPrompt(input) {
 function buildGuidedGrammarReviewPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const content = source.content && typeof source.content === "object" ? source.content : {};
+  // The profile was reviewed on its own before any content existed and is
+  // attached by the runtime, so the content generator cannot change it. It is
+  // shown as fixed context: an objection against it could never be repaired.
+  const { grammarProfile, ...lesson } = content;
 
   return [
     "You review a Japanese grammar lesson written for a Russian-speaking learner.",
@@ -95,8 +120,13 @@ function buildGuidedGrammarReviewPrompt(input) {
     "",
     renderRequestedFocus(source.request),
     "",
+    ...REVIEW_BOUNDARY_LINES,
+    "",
+    "Validated grammar profile (fixed context, already reviewed; never report issues against it):",
+    JSON.stringify(grammarProfile || {}),
+    "",
     "Lesson content to review:",
-    JSON.stringify(content),
+    JSON.stringify(lesson),
     "",
     "Shape:",
     checksShape(REVIEW_CHECKS),
@@ -126,7 +156,9 @@ function buildGuidedGrammarReviewPrompt(input) {
     "- registerConsistent: Russian instructions use one consistent form of address and the",
     "  Japanese dialogue does not switch politeness without a conversational reason.",
     "- Reject unsupported claims about the grammar.",
-    "Set valid to false if any check fails, and list concrete issues.",
+    "Set valid to false if any check fails. Report every defect you find in this one pass, each",
+    "with the JSON pointer of the exact item inside the lesson content (for example a drill or",
+    "a dialogue line). problemRu says what is wrong and what the corrected item must express.",
     "Never propose a different grammar topic."
   ].join("\n");
 }

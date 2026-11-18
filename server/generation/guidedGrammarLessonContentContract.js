@@ -268,7 +268,10 @@ function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
     diagnostics
   );
   if (!String(core.ja || "").includes(stem)) {
-    diagnostics.push(`${pointer}/lexicalCore/stemJa must be the invariable part of ${core.ja}`);
+    diagnostics.push(
+      `${pointer}/lexicalCore/stemJa "${stem}" must be copied from lexicalCore.ja "${core.ja}": `
+      + "use the piece of the core that every row contains unchanged"
+    );
   }
 
   const rows = matrix.rows;
@@ -296,7 +299,10 @@ function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
 
     const ja = String(row.ja || "");
     if (!stem || !ja.includes(stem)) {
-      diagnostics.push(`${rowPointer}/ja must keep the lexical core ${core.ja}`);
+      diagnostics.push(
+        `${rowPointer}/ja does not contain lexicalCore.stemJa "${stem}"; stemJa must be the text every row of `
+        + `${core.ja} shares unchanged, without an ending that inflects`
+      );
       return;
     }
 
@@ -306,7 +312,10 @@ function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
     const patternKanji = kanjiSet(target.patternJa);
     for (const character of kanjiSet(tail)) {
       if (!patternKanji.has(character)) {
-        diagnostics.push(`${rowPointer}/ja must end with the target pattern applied to ${core.ja}, not with another predicate`);
+        diagnostics.push(
+          `${rowPointer}/ja must end with the target pattern applied to ${core.ja}, not with another predicate; `
+          + `"${character}" follows stemJa "${stem}", so stemJa must include it if it belongs to the core predicate`
+        );
         return;
       }
     }

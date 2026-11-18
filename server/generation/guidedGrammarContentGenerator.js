@@ -19,6 +19,7 @@ const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
 
 const GUIDED_GRAMMAR_CONTENT_ERROR_CODE = "GUIDED_GRAMMAR_CONTENT_INVALID";
 const MAX_CONTENT_ATTEMPTS = 3;
+const JSON_ONLY_CORRECTION = "Return a single valid JSON object and nothing else.";
 
 const PHASE_PURPOSES = Object.freeze({
   warmup: "Compact model of the important forms, meanings, variations or contrasts.",
@@ -55,11 +56,22 @@ function attachAuthoritativeGrammarProfile(content, profile) {
   return { ...content, grammarProfile: authoritativeProfile };
 }
 
+// The attempt a correction refers to, as the model wrote it: the runtime-owned
+// profile is dropped so the model is never invited to echo it back.
+function toPreviousAttempt(content) {
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return null;
+  }
+  const { grammarProfile: _grammarProfile, ...attempt } = content;
+  return attempt;
+}
+
 function buildGuidedGrammarContentPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const profile = source.profile && typeof source.profile === "object" ? source.profile : {};
   const budget = source.budget && typeof source.budget === "object" ? source.budget : {};
   const corrections = Array.isArray(source.corrections) ? source.corrections : [];
+  const previousAttempt = toPreviousAttempt(source.previousContent);
 
   const lines = [
     "You write a Japanese grammar lesson for a Russian-speaking learner.",
@@ -119,6 +131,10 @@ function buildGuidedGrammarContentPrompt(input) {
     "  the sentence is rejected. Short category labels belong to the quiz phase only.",
     "- promptSegments hold what the learner hears before answering; answerSegments hold the",
     "  reveal. Keep both short enough to follow without a screen.",
+    "- The Russian and the Japanese of every drill, matrix row and dialogue line are direct",
+    "  translations of each other: the same action, the same people and things, the same tense",
+    "  and the same sentence type. A question is a question in both languages and is marked as",
+    "  one in the Japanese text; a statement is a statement in both.",
     "- In production, the ru prompt is the bare meaning or sentence to translate. Do not repeat",
     "  a meta-instruction such as 'say in Japanese' in every item; code announces the phase.",
     "- Each ru speech segment must contain Russian only. Each ja speech segment must contain",
@@ -142,7 +158,12 @@ function buildGuidedGrammarContentPrompt(input) {
   lines.push(
     "- Every contrast matrix declares ONE lexical core (a verb, an adjective, a noun predicate",
     "  or a sentence frame) and contains exactly one row per declared target, in profile order.",
-    "  stemJa is the invariable part of that core and must appear unchanged in every row.",
+    "- stemJa is copied from lexicalCore.ja: a piece of the core that every row of the matrix",
+    "  also contains unchanged. It reaches the last character of the core predicate that never",
+    "  changes and stops before the first character that inflects. It is never the whole",
+    "  dictionary form when that form's ending changes between rows, and never only the words",
+    "  in front of the predicate. After stemJa a row adds no other content word, only the",
+    "  ending contributed by its target pattern.",
     "- Inside one matrix all rows express the SAME proposition; only the practised grammar may",
     "  change. A shared scene or topic word with different predicates is NOT a lexical core and",
     "  is rejected: the row endings must be the target patterns applied to the same core.",
@@ -150,7 +171,22 @@ function buildGuidedGrammarContentPrompt(input) {
   );
 
   if (corrections.length > 0) {
-    lines.push("", "Fix these problems found in your previous attempt:");
+    if (previousAttempt) {
+      // Pointers in the corrections address this exact attempt. Showing it
+      // lets the model repair the flagged items instead of rewriting the whole
+      // lesson and introducing new mistakes elsewhere.
+      lines.push(
+        "",
+        "Your previous attempt:",
+        JSON.stringify(previousAttempt),
+        "",
+        "Fix these problems found in that attempt. Pointers refer to it. Change only what the",
+        "problems require, keep every other item exactly as it was, and return the complete",
+        "corrected JSON object:"
+      );
+    } else {
+      lines.push("", "Fix these problems found in your previous attempt:");
+    }
     for (const correction of corrections) {
       lines.push(`- ${correction}`);
     }
@@ -177,13 +213,15 @@ function createGuidedGrammarContentGenerator(options) {
     const source = input && typeof input === "object" ? input : {};
     const attempts = mode === "mock" ? 1 : MAX_CONTENT_ATTEMPTS;
     let corrections = Array.isArray(source.corrections) ? source.corrections.slice() : [];
+    let previousContent = source.previousContent || null;
     let lastDiagnostics = ["guided_grammar_content_failed"];
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       const prompt = buildGuidedGrammarContentPrompt({
         profile: source.profile,
         budget: source.budget,
-        corrections
+        corrections,
+        previousContent
       });
 
       let providerResult = null;
@@ -206,7 +244,11 @@ function createGuidedGrammarContentGenerator(options) {
         parsed = parseGuidedGrammarJson(providerResult && providerResult.rawOutput);
       } catch (_parseError) {
         lastDiagnostics = ["guided_grammar_content_parse_error", `attempt=${attempt}`];
-        corrections = ["Return a single valid JSON object and nothing else."];
+        // Nothing usable came back, so the earlier attempt and its corrections
+        // still stand; only the format reminder is added.
+        if (!corrections.includes(JSON_ONLY_CORRECTION)) {
+          corrections = corrections.concat([JSON_ONLY_CORRECTION]);
+        }
         continue;
       }
 
@@ -219,6 +261,7 @@ function createGuidedGrammarContentGenerator(options) {
           ...validation.diagnostics
         ];
         corrections = validation.diagnostics.slice(0, 10);
+        previousContent = candidate;
         continue;
       }
 
