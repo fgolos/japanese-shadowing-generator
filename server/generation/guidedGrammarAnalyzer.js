@@ -128,6 +128,10 @@ function buildGrammarAnalysisPrompt(request) {
     "  only what will be learned. Do not describe the lesson format, phases, repetitions or",
     "  hands-free operation, and do not put textbook names or Japanese patterns in scopeRu.",
     "- Target ids are opaque (for example target_1, target_2). Do not encode meaning in them.",
+    "- A pattern that is formed differently for different word classes (verbs, adjectives, nouns)",
+    "  is ONE target: describe each class in formationRu and variationsJa. Declare separate targets",
+    "  only for forms that are genuinely different things to learn, not for the same pattern once",
+    "  per word class.",
     "- patternJa must be written in Japanese.",
     "- All Russian fields must be written in Russian; never write explanations in English.",
     "  titleRu must not contain Latin text. scopeRu, labelRu, meaningRu and usageRu are spoken",
@@ -171,6 +175,8 @@ function createGuidedGrammarAnalyzer(options) {
     const prompt = buildGrammarAnalysisPrompt(request);
     const attempts = mode === "mock" ? 1 : MAX_ANALYSIS_ATTEMPTS;
     let lastDiagnostics = ["guided_grammar_analysis_failed"];
+    // Per-attempt outcomes for the optional local trace; never public.
+    const attemptLog = [];
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       let providerResult = null;
@@ -180,7 +186,8 @@ function createGuidedGrammarAnalyzer(options) {
         return {
           ok: false,
           errorCode: GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
-          diagnostics: ["guided_grammar_analysis_provider_transport_error", `attempt=${attempt}`]
+          diagnostics: ["guided_grammar_analysis_provider_transport_error", `attempt=${attempt}`],
+          attemptLog: attemptLog.concat([{ attempt, outcome: "provider_transport_error" }])
         };
       }
 
@@ -189,6 +196,7 @@ function createGuidedGrammarAnalyzer(options) {
         parsed = parseGuidedGrammarJson(providerResult && providerResult.rawOutput);
       } catch (_parseError) {
         lastDiagnostics = ["guided_grammar_analysis_parse_error", `attempt=${attempt}`];
+        attemptLog.push({ attempt, outcome: "parse_error" });
         continue;
       }
 
@@ -199,21 +207,25 @@ function createGuidedGrammarAnalyzer(options) {
           `attempt=${attempt}`,
           ...validation.diagnostics
         ];
+        attemptLog.push({ attempt, outcome: "validation_failed", diagnostics: validation.diagnostics.slice(0, 20) });
         continue;
       }
 
+      attemptLog.push({ attempt, outcome: "ok" });
       return {
         ok: true,
         profile: parsed,
         warnings: Array.isArray(parsed.warnings) ? parsed.warnings.slice() : [],
-        diagnostics: [`GUIDED_GRAMMAR_ANALYSIS_OK attempts=${attempt}`]
+        diagnostics: [`GUIDED_GRAMMAR_ANALYSIS_OK attempts=${attempt}`],
+        attemptLog
       };
     }
 
     return {
       ok: false,
       errorCode: GUIDED_GRAMMAR_ANALYSIS_ERROR_CODE,
-      diagnostics: lastDiagnostics
+      diagnostics: lastDiagnostics,
+      attemptLog
     };
   }
 

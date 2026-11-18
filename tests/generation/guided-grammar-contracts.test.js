@@ -338,7 +338,7 @@ test("a contrast phase without matrices is rejected", () => {
   assert.ok(result.diagnostics.some((line) => line.includes("matrices")));
 });
 
-test("every contrast matrix passes one lexical core through every target exactly once", () => {
+test("the reference fixtures' matrices each cover every target once", () => {
   for (const fixture of GUIDED_GRAMMAR_LESSON_FIXTURES) {
     const targetIds = listTargetIds(fixture.content.grammarProfile);
     const matrices = fixture.content.phases.contrastOrVariation.matrices;
