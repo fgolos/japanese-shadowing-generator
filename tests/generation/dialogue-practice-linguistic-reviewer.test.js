@@ -137,7 +137,7 @@ test("rejected review regenerates with bounded sanitized feedback then succeeds"
   assert.equal(genAttempts, 2);
   // The regeneration prompt carries the prose-free rejection feedback: a numeric
   // line position plus failing check names, never the reviewer's free text.
-  assert.ok(promptsSeen[1].includes("rejected by linguistic review"));
+  assert.ok(promptsSeen[1].includes("A previous attempt was rejected"));
   assert.ok(promptsSeen[1].includes("line 1"));
   assert.ok(promptsSeen[1].includes("naturalJapanese"));
   assert.equal(promptsSeen[1].includes("dl-line-1"), false);

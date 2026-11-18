@@ -383,8 +383,42 @@ shows the failure. A `PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_MEANING` means the
 model returned a meaning that was not Russian; a reviewer rejection on
 `russianMeaningAligned` means the reviewer judged the Russian a poor translation.
 
-## Review sheet
+### Retesting Dialogue Practice with the diagnostic trace (paid, Issue #14)
 
+The first real attempt at case 4, `dialogue-plans-weather-friends`, produced no
+dialogue: after three attempts the last candidate had one rejected line
+(`PODCAST_DRILL_PASS1_REVIEW_REJECTED`). Which line, which check, and whether it
+was the same on every attempt were not kept, and that run cannot be inspected
+afterwards. Issue #14 adds an optional trace and clearer failure codes. Whether
+the real model now produces a dialogue is **not established until you run it**.
+
+One case, real planner, real generation and real speech, with the trace on, under
+a new run id. This is paid; speech is billed only if the dialogue passes both
+review gates.
+
+```powershell
+$env:DIALOGUE_PRACTICE_TRACE = '1'; npm run eval:run -- --run-id minna25-dialogue-retest --corpus evaluation/corpus/minna-lesson25-pilot.json --case dialogue-plans-weather-friends --planner ai --generation real --speech real --allow-paid-calls
+```
+
+To read the dialogue first without paying for speech, use the same command with
+`--speech mock` and a different `--run-id`.
+
+Then read what happened, whether it succeeded or not (free, no provider call):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+npm run trace:dialogue
+npm run eval:review -- --run minna25-dialogue-retest    # listen, if a dialogue was produced
+```
+
+The report lists each attempt's candidate, the lines the reviewer rejected with
+the failed checks and its explanation, and the conversation verdict. Even without
+the trace, `response.json` now carries lines such as
+`attempt_3_rejected_line_5=naturalJapanese`. Details and a table of what each
+pattern means are in `docs/DIALOGUE_PRACTICE_FORMAT.md` ("Diagnostic trace").
+Success means an MP3 you have listened to and found natural and at your level.
+
+## Review sheet
 Copy this section into a new file, for example
 `docs/MINNA_LESSON25_PILOT_REVIEW.md`, and fill it in there so the blank sheet
 stays reusable. Record the run id or the episode names, and the date.

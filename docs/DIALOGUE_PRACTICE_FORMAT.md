@@ -159,8 +159,9 @@ Stable step IDs must remain deterministic so playback instance IDs keep stable m
 After deterministic structural validation, generated dialogue passes through two
 independent, provider-backed review gates. Both must approve. Neither gate can
 rewrite dialogue content; each returns only booleans plus a stable, machine-
-readable code. Reviewer free text is never threaded into regeneration prompts,
-diagnostics, or persistence.
+readable code. Reviewer free text is never threaded into regeneration prompts or
+public diagnostics. It can be read in one place only: the opt-in local trace
+(see "Diagnostic trace" below).
 
 ### Gate 1 — per-line review
 
@@ -175,8 +176,18 @@ the response must carry exactly the declared checks — a missing, extra, or
 non-boolean check fails the response as malformed rather than being tolerated.
 The reviewer still returns a free-text `reason` when a line is invalid (required
 by the runner), but the generator ignores that prose and builds regeneration
-feedback purely from the numeric line position and the failing check names
-(e.g. `line 3: naturalJapanese, registerConsistent`).
+feedback from our own data only: the numeric line position, the generator's own
+rejected Japanese line (each attempt is a fresh sample, so a bare position says
+nothing), and each failing check name with a fixed explanation, for example
+`line 3 ("..."): naturalJapanese (the Japanese must be natural, ...)`.
+
+Each candidate is judged on its own: the line reviewer is **not** shown feedback
+from earlier attempts, whose line numbers refer to a different candidate. It is
+shown the speaker of the previous line, because a line may follow the same
+speaker. `grammarFocusUsedNaturally` fails only when the focus is misused,
+unnatural or forced; a line that does not use the grammar focus is fine, in line
+with the generator prompt ("natural, not forced") and the pilot request ("not in
+every line").
 
 Failure policy:
 
@@ -187,6 +198,12 @@ Failure policy:
   response;
 - content rejection → bounded regeneration with prose-free feedback, then
   `PODCAST_DRILL_PASS1_REVIEW_REJECTED` if unresolved.
+
+An attempt that fails structural validation (not valid JSON, wrong line count,
+ends on a question, and so on) is also fed back, with a fixed explanation, so the
+next attempt is never given a previous attempt's stale feedback.
+
+Attempts are capped at three, unchanged.
 
 ### Gate 2 — whole-conversation review
 
@@ -225,3 +242,50 @@ Failure policy:
 
 Both gates are grammar- and topic-agnostic: no keyword routing, dictionaries, or
 hardcoded answers in production. Mock mode uses deterministic offline verdicts.
+
+## Diagnostic trace
+
+A failed generation reports only codes. Ordinary diagnostics (also in a saved
+`response.json`) now carry, as bounded codes with no Japanese text and no reviewer
+prose:
+
+- the rejected line and failing checks of the last attempt:
+  `attempt_3_rejected_line_5=naturalJapanese+registerConsistent`;
+- one outcome per attempt, so a repeated problem is visible:
+  `attempt_1_outcome=structural:PODCAST_DRILL_PASS1_INVALID_JSON`,
+  `attempt_2_outcome=line_review_rejected:line_5=naturalJapanese`,
+  `attempt_3_outcome=conversation_review_rejected:ENDING_UNRESOLVED`.
+
+For the actual sentences, enable the trace. It is **off by default** and never
+written when `NODE_ENV=production`. One JSON file per request is written to
+`runtime/traces/dialogue-practice/` (git-ignored; override with
+`DIALOGUE_PRACTICE_TRACE_DIR`). For every attempt it records the feedback carried
+into the prompt, the structurally validated candidate (position, speaker,
+Japanese, English meaning), the structural status, the per-line review (every
+check, the rejected positions, the reviewer's explanation), the
+whole-conversation review (status, `reasonCode`, failed checks, or that it did not
+run), and the feedback sent into the next attempt.
+
+What it never records: prompts, provider envelopes or headers, credentials,
+environment configuration. Every value passes the shared redactor, strings and
+file size are capped, and a failure to write never affects generation. The
+reviewer's explanation is private to this file and capped at 400 characters; it is
+never used in a prompt or a public diagnostic. The trace is never returned by an
+endpoint or included in evaluation reports, and it contains your request text and
+the generated dialogue, so send the report text rather than the file.
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+npm run trace:dialogue                      # newest trace, readable report; no provider call
+npm run trace:dialogue -- <path-to-trace>   # a specific file
+```
+
+A run made before this existed has no trace: its candidate cannot be recovered.
+Only runs started with `DIALOGUE_PRACTICE_TRACE=1` can be inspected.
+
+| What the report shows | Where the repair belongs |
+| --- | --- |
+| The same line and check on all three attempts | Read the line. If it is genuinely wrong, the generator prompt; if it is fine, the reviewer wording for that check. |
+| Different lines or checks each attempt | Sampling variance; look at which check recurs. |
+| `structural:` outcomes | The generator output shape or a structural rule. |
+| Line review accepted, conversation rejected | The arc, via the `reasonCode`. |
