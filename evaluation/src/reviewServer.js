@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { writeJsonAtomic } = require("./runStore");
-const { loadRunRecords } = require("./reportBuilder");
+const { loadRunRecords, describeResponseWindows, STRUCTURAL_OUTCOME_NOTE } = require("./reportBuilder");
 
 const HUMAN_REVIEW_SCHEMA_VERSION = "episode_human_review_v1";
 const REVIEW_HOST = "127.0.0.1";
@@ -233,7 +233,8 @@ function buildDashboardHtml(runId) {
 <section class="panel" id="explanation">
   <h2>How to use this dashboard</h2>
   <ul>
-    <li><strong>Deterministic evaluation</strong> — automated, objective checks (status ok, canonical formats, sync ordering, library playability, privacy, etc.). <em>pass</em> = all checks passed; <em>warning</em> = soft-quality concerns; <em>fail</em> = a hard rule was violated; <em>generation failed</em> = no episode was produced. A deterministic failure does <strong>not</strong> automatically mean you should reject the episode — it flags something to look at.</li>
+    <li><strong>Deterministic evaluation</strong> (structural checks) — automated, objective checks (status ok, canonical formats, sync ordering, library playability, privacy, etc.). <em>pass</em> = all checks passed; <em>warning</em> = soft-quality concerns; <em>fail</em> = a hard rule was violated; <em>generation failed</em> = no episode was produced. A deterministic failure does <strong>not</strong> automatically mean you should reject the episode — it flags something to look at. A pass is <strong>not</strong> a quality judgement. ${STRUCTURAL_OUTCOME_NOTE}</li>
+    <li><strong>Speaking windows</strong> — a count of the pauses in which the episode asks you to speak, by what you are asked to do: say Japanese <em>before</em> the model answer is played, say the meaning, repeat, or shadow. It is a count, not a judgement of whether the pauses are well placed or long enough.</li>
     <li><strong>AI review</strong> — an automated LLM judge's opinion (summary, per-dimension scores, strengths, and issues). It is advisory input, not a verdict.</li>
     <li><strong>Human review (you)</strong> — listen to the audio, read the transcript, and score the episode on each dimension (1–5), then record a verdict. Your judgement is the source of truth.</li>
   </ul>
@@ -547,7 +548,7 @@ function renderCard(r) {
   const meta = document.createElement('div');
   const detPill = document.createElement('span');
   detPill.className = 'pill status-' + (failed ? 'generation_failed' : (r.deterministicStatus || 'missing'));
-  detPill.textContent = failed ? 'generation failed' : ('deterministic: ' + (r.deterministicStatus || 'missing'));
+  detPill.textContent = failed ? 'generation failed' : ('structural checks: ' + (r.deterministicStatus || 'missing'));
   meta.appendChild(detPill);
   card.appendChild(meta);
 
@@ -559,6 +560,7 @@ function renderCard(r) {
   const durText = (r.targetDurationSec != null ? r.targetDurationSec + 's target' : 'target n/a')
     + ' / ' + (r.actualDurationSec != null ? Math.round(r.actualDurationSec) + 's actual' : 'actual n/a');
   addMeta(card, 'Duration', durText);
+  if (r.responseWindows) addMeta(card, 'Speaking windows', r.responseWindows);
   const inputModeLabels = { text_only: 'text only', image_only: 'image only', text_plus_image: 'text + image' };
   addMeta(card, 'Input mode', inputModeLabels[r.inputMode] || r.inputMode || 'text only');
 
@@ -741,6 +743,7 @@ function buildStatePayload(runStore) {
       targetDurationSec: record.targetDurationSec,
       actualDurationSec: typeof metrics.actualDurationSec === "number" ? metrics.actualDurationSec : null,
       deterministicStatus: record.deterministic ? record.deterministic.status : "missing",
+      responseWindows: describeResponseWindows(metrics),
       failingChecks: record.failingChecks || [],
       warningChecks: record.warningChecks || [],
       hasAudio: record.hasAudio,

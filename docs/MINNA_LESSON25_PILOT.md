@@ -1,0 +1,326 @@
+# Minna no Nihongo lesson 25 pilot
+
+A four-episode pilot for
+[issue #6](https://github.com/fgolos/japanese-shadowing-generator/issues/6). It
+answers one question: **after a Minna no Nihongo lesson, does this app produce
+audio practice that helps me speak?** The pilot uses lesson 25 (～たら and ～ても,
+with a contrast against ～とき and ～と).
+
+The pilot is finished when the four episodes have been generated with real AI
+and real speech, listened to, and the [review sheet](#review-sheet) is filled
+in. It is a checkpoint: nothing else gets built until that review says where
+the largest problem is.
+
+## What this pilot can and cannot tell you
+
+| Evidence | What it shows | What it cannot show |
+| --- | --- | --- |
+| Automated structural checks (`npm run eval:run`) | The episode was generated, is well-formed, plays, and how many pauses ask you to speak. | Whether the Japanese is natural, the explanations are right, or the practice is useful. |
+| Offline mock run | The pipeline works end to end for every pilot format, with no network. | Anything about content. Mock generation returns the same canned lesson whatever you ask for, and mock audio is not speech. |
+| AI judge (optional, paid) | A second opinion to triage what to listen to first. | It is a language model reading a transcript. It does not hear the audio and it can be wrong about Japanese. |
+| Your listening | Whether the Japanese sounds right, the pauses work, and you could answer. | Whether you will speak more fluently in a month. Only repeated use over time shows that. |
+
+No automated check, AI judge, or mock audio can establish that the app makes
+you more fluent. A green run means "worth listening to", not "good".
+
+## Learner boundary
+
+Every pilot prompt states the same boundary, because the app has no learner
+profile yet:
+
+- Minna no Nihongo I, second edition.
+- Lessons 1–24 studied, lesson 25 in progress.
+- Predominantly です／ます style.
+- No structures from later lessons unless they are explained.
+
+## The four scenarios
+
+| # | Case id | Practice format (as shown in the app) | What a good episode does |
+| --- | --- | --- | --- |
+| 1 | `guided-tara-temo-formation` | Guided Grammar Lesson (RU) | Models how ～たら and ～ても are formed from verbs, い-adjectives, な-adjectives and nouns, then makes you produce Japanese from a Russian cue, with a pause before the model answer. |
+| 2 | `guided-toki-to-tara-contrast` | Guided Grammar Lesson (RU) | Contrasts ～とき, ～と and ～たら in realistic situations. Where two forms are both natural, it says so instead of calling one wrong. |
+| 3 | `progressive-tara` | Progressive Sentence Drill | Sentences with ～たら that grow longer and stay natural and within level. |
+| 4 | `dialogue-plans-weather-friends` | Dialogue Practice | A polite everyday dialogue about plans, weather and meeting friends, using ～たら and ～ても only where they belong. |
+
+Use **Practice length: Normal** for all four. If case 1 does not get through
+all four word classes at Normal, record that as a finding, then try Long.
+
+### Copy-ready prompts
+
+Paste one prompt into **What would you like to practise?**, pick the practice
+format from the table above, and attach no images. These are the same texts as
+`evaluation/corpus/minna-lesson25-pilot.json`; a test keeps the two in sync.
+
+1. `guided-tara-temo-formation`, Guided Grammar Lesson (RU)
+
+```text
+Урок 25: условная форма ～たら («если, когда») и уступительная ～ても («даже если»).
+Хочу научиться быстро образовывать обе формы от глаголов, прилагательных на い, прилагательных на な и существительных и естественно употреблять их в простых бытовых фразах.
+Уровень: Minna no Nihongo I (2-е издание), уроки 1–24 пройдены, урок 25 прохожу сейчас. В основном стиль です／ます. Не используй грамматику из более поздних уроков без объяснения.
+```
+
+2. `guided-toki-to-tara-contrast`, Guided Grammar Lesson (RU)
+
+```text
+Хочу понять разницу между ～とき, ～と и ～たら и научиться выбирать нужную форму в реальных ситуациях: дорога и транспорт, погода, планы, встречи с друзьями.
+Важно: если в ситуации естественно подходят две формы, назови обе допустимыми и объясни оттенок, не объявляй одну из них ошибкой.
+Уровень: Minna no Nihongo I (2-е издание), уроки 1–24 пройдены, урок 25 прохожу сейчас. В основном стиль です／ます. Не используй грамматику из более поздних уроков без объяснения.
+```
+
+3. `progressive-tara`, Progressive Sentence Drill
+
+```text
+Practise ～たら in sentences that start short and grow longer, the way people actually say them in everyday polite conversation: plans, weather, meeting friends, shopping, travel.
+Learner level: Minna no Nihongo I (2nd edition), lessons 1–24 studied, lesson 25 in progress. Mostly です／ます style. Keep vocabulary and grammar within that level, and avoid structures from later lessons.
+```
+
+4. `dialogue-plans-weather-friends`, Dialogue Practice
+
+```text
+A polite everyday conversation about weekend plans: what to do if the weather is good or bad, and arranging to meet friends.
+Use ～たら and ～ても only where a native speaker would naturally say them, not in every line.
+Learner level: Minna no Nihongo I (2nd edition), lessons 1–24 studied, lesson 25 in progress. Mostly です／ます style. Keep vocabulary and grammar within that level, and avoid structures from later lessons.
+```
+
+The prompts contain grammar labels and original wording only. Do not attach
+textbook scans or paste textbook exercises into a prompt that will be committed.
+
+## Known before listening
+
+Two things are visible in the code and in the offline run, before any real
+episode exists. Neither has been confirmed by listening, so treat them as
+things to check, not as conclusions.
+
+### 1. Only the guided lessons make you produce Japanese before the answer
+
+The evaluator counts the pauses in which an episode asks you to speak, by what
+you are asked to do. The pattern is fixed by each format's episode builder, so
+it is the same for mock and real content; only the counts grow with real
+content.
+
+| Format | Say Japanese before the answer | Say the meaning | Repeat | Shadow |
+| --- | --- | --- | --- | --- |
+| Guided Grammar Lesson (RU), Normal | 6 planned, each 4–8 s | 12 planned | matrix rows and dialogue lines | none with a pause |
+| Progressive Sentence Drill, Normal | **0** | 0 | 8 | 8 |
+| Dialogue Practice, Normal | **0** | 0 | 8 | 8 |
+
+The guided figures are the lesson budget for up to three grammar targets; a
+generated lesson can contain fewer, which the run report shows per episode.
+
+In Progressive Sentence Drill and Dialogue Practice the English meaning is
+followed at once by the Japanese sentence, which you then repeat and shadow.
+That is how these two formats are designed. Whether it is enough for
+spontaneous speaking is exactly what cases 3 and 4 are there to find out.
+
+Offline mock run for comparison (canned content, so the guided counts are
+smaller than a real lesson's):
+
+| Case | Say Japanese before the answer | Say the meaning | Repeat | Shadow |
+| --- | --- | --- | --- | --- |
+| 1 and 2 (guided) | 2, shortest 4.1 s | 4 | 6 | 0 |
+| 3 (progressive) | 0 | 0 | 8 | 8 |
+| 4 (dialogue) | 0 | 0 | 8 | 8 |
+
+### 2. The level in your prompt competes with a built-in "Genki lesson 16"
+
+The request has no learner-level field, so the boundary written in your prompt
+reaches a generator only through the planner's brief. What each pilot format's
+generator is told about level:
+
+| Format | Level information the generator receives |
+| --- | --- |
+| Guided Grammar Lesson (RU) | The fixed label `genki_16`, plus the planner's lesson scope and constraints. |
+| Progressive Sentence Drill | The fixed label `genki_16`, plus the planner's constraints as topic preferences. Its reviewer checks sentences against `genki_16` too. |
+| Dialogue Practice | No level label. Only the planner's communicative objective and constraints. |
+
+`genki_16` is the default in `DEFAULT_GENERATION_SETTINGS`
+(`server/generation/generationSettings.js`), and the app offers no way to change
+it per request.
+
+So in cases 1 to 3 a level stated in the prompt competes with a different
+built-in one, and in case 4 it survives only if the planner copies it into its
+constraints. Listen for level drift in every case, most of all in the last
+third of case 3, where the progressive drill is asked for "genuinely complex"
+sentences with subordinate clauses.
+
+Nothing was changed for either point. They need real output and your ears
+first.
+
+## Route A: the app in the browser (main route)
+
+This is how the episodes will really be used, so do the review this way.
+
+1. Install once: `npm install`, then `Copy-Item .env.example .env`.
+2. Choose the modes in `.env`. The pilot needs real content and real speech,
+   which are **paid** Azure calls made only when you click Generate:
+
+   ```text
+   EPISODE_PLANNER_MODE=ai
+   GENERATION_MODE=real
+   SPEECH_MODE=real
+   SPEECH_PROVIDER=azure
+   MODEL_PROVIDER=azure_openai
+   ```
+
+   plus the Azure OpenAI and Azure Speech credentials described in
+   `.env.example`. To rehearse the steps for free first, set all three modes to
+   `mock`.
+3. Start the app: `npm run dev`, then open <http://localhost:3000>.
+4. Check the line at the bottom of the page. For the pilot it must read
+   `AI planner · Real generation · Azure speech`. If it says `Mock`, the
+   episode you are about to generate cannot be reviewed.
+5. Click **New**. Paste a prompt from [above](#copy-ready-prompts), choose its
+   **Practice format**, leave **Practice length** at Normal, attach no images,
+   and click **Generate Episode**.
+6. The episode opens when it is ready and is saved to the library.
+7. Listen to the whole episode once **without the transcript**, speaking aloud
+   in every pause. This is the pass that counts.
+8. Listen again with the transcript and fill in the [review sheet](#review-sheet).
+9. Repeat for the other three prompts.
+
+If generation fails, note the message and the case in the review sheet. A
+format that cannot produce the episode is a finding too. **Reuse inputs** on any
+saved episode reopens the form with the same prompt.
+
+## Route B: the evaluation harness
+
+Use this to check the plumbing offline, or to generate all four at once and
+keep them together as a run you can compare against later.
+
+### Offline (free, no network)
+
+```powershell
+# The repository's own checks.
+npm run check:mojibake
+npm test
+npm run test:eval
+
+# Validate the pilot corpus and print what a run would do. Makes no calls.
+npm run eval:dry-run -- --corpus evaluation/corpus/minna-lesson25-pilot.json
+
+# Run all four cases through the real pipeline with mock planner, mock
+# generation and mock speech.
+npm run eval:run -- --run-id minna25-pilot-mock --corpus evaluation/corpus/minna-lesson25-pilot.json
+
+# Open the review dashboard for that run (http://127.0.0.1:4500/).
+npm run eval:review -- --run minna25-pilot-mock
+```
+
+A healthy mock run reports 4 executions, 0 `generation failed`, 0
+`structural checks fail`, and 4 `structural checks warning`. The warnings come
+from the mocks, not from the episodes: the mock planner always reports a
+confidence of 0.5 (`planner_confidence_warning`), and canned content is shorter
+than a real episode (`duration_ratio_in_range`). The `requiredStrings` of a case
+are not checked in a mock run, because mock content ignores the prompt.
+
+Artifacts are written to `evaluation/runs/minna25-pilot-mock/` (git-ignored):
+`report.html`, `summary.json`, `summary.csv`, and per case `script.txt`,
+`audio.mp3`, `response.json` and `deterministic-evaluation.json`. To run the
+same id again, add `--force` (replace it) or `--resume` (continue it).
+
+### Real AI and real speech (paid, optional, never automatic)
+
+Nothing in the repository runs these for you. The CLI refuses a paid mode
+unless `--allow-paid-calls` is present, and prints the plan first.
+
+```powershell
+# Real planner and real generation, mock speech: read real content without
+# paying for speech. The transcript is reviewable, the audio is not.
+npm run eval:run -- --run-id minna25-pilot-text --corpus evaluation/corpus/minna-lesson25-pilot.json --planner ai --generation real --allow-paid-calls
+
+# Fully real, including Azure Speech: the run to listen to.
+npm run eval:run -- --run-id minna25-pilot-real --corpus evaluation/corpus/minna-lesson25-pilot.json --planner ai --generation real --speech real --allow-paid-calls
+
+# Listen and read in the dashboard.
+npm run eval:review -- --run minna25-pilot-real
+```
+
+Add `--judge ai` for an AI second opinion (also paid). In a real run the
+`requiredStrings` are checked: cases 1 to 3 fail if the generated content never
+contains the target form at all.
+
+Keep the real run directory. It is the "before" example for any later change to
+a learning format: generate again under a new run id and compare with
+
+```powershell
+npm run eval:compare -- --baseline minna25-pilot-real --candidate <new-run-id>
+```
+
+## Review sheet
+
+Copy this section into a new file, for example
+`docs/MINNA_LESSON25_PILOT_REVIEW.md`, and fill it in there so the blank sheet
+stays reusable. Record the run id or the episode names, and the date.
+
+Score each cell 1–5: 1 = unusable, 2 = weak, 3 = acceptable, 4 = good,
+5 = excellent. Write `n/a` where a criterion does not apply. Do not average the
+scores. A row of fours with one critical failure is a failed episode.
+
+| Criterion | What to check | 1 guided ～たら／～ても | 2 guided contrast | 3 progressive | 4 dialogue |
+| --- | --- | --- | --- | --- | --- |
+| Japanese naturalness | Would a native speaker say each model sentence this way, in this situation? | | | | |
+| Grammar and acceptable alternatives | Forms are built correctly. Explanations and translations match the Japanese. Where two forms are both natural, neither is called wrong. | | | | |
+| Learner-level fit | Vocabulary and grammar stay within lessons 1–25 and です／ます, or anything beyond is explained. | | | | |
+| Independent production before the answer | How many times did you have to say Japanese yourself before hearing it, and could you? Write the count you experienced. | | | | |
+| TTS and pause usability | Voices read the right language, pronunciation of the target forms is right, pauses are long enough to answer and short enough to keep pace. | | | | |
+| Usefulness for spontaneous conversation | After this episode, could you say these things unprompted in a real conversation? | | | | |
+| Critical failures (codes below) | List every code that occurred, or `none`. | | | | |
+| Verdict | `accept`, `needs_work` or `reject`. Any critical failure rules out `accept`. | | | | |
+
+### Critical failures
+
+One occurrence is enough. Note the case, the sentence, and roughly where in the
+episode it happens.
+
+| Code | Critical failure | Where to look |
+| --- | --- | --- |
+| CF1 | Unnatural or incorrect Japanese presented as the model answer. | All cases. |
+| CF2 | A valid alternative is corrected as wrong, or the lesson states a rule that excludes a natural form. | Case 2 above all: the contrast rows and the final quiz. |
+| CF3 | A prompt that should make you produce Japanese is followed by its answer with no usable pause. | Cases 1 and 2: the Russian-to-Japanese section. For cases 3 and 4 see the note below. |
+| CF4 | Serious level drift: the episode depends on grammar or vocabulary well beyond lesson 25 without explaining it. | All cases, most of all the end of case 3. |
+| CF5 | A wrong explanation or a translation that does not match the Japanese. | Cases 1 and 2. |
+| CF6 | Audio that defeats the exercise: text read by the wrong-language voice, a mispronounced target form, or speech that is cut off. | All cases. |
+
+Note on CF3 for cases 3 and 4: these formats play the Japanese straight after
+the English meaning by design (see [Known before listening](#known-before-listening)).
+Do not mark that as a generation defect. Record instead, under "Independent
+production", whether the missing chance to answer first made the episode
+noticeably less useful to you. That is a product finding about the format.
+
+### Observations
+
+| Case | What worked | What did not | Example (quote the sentence) |
+| --- | --- | --- | --- |
+| 1 | | | |
+| 2 | | | |
+| 3 | | | |
+| 4 | | | |
+
+## Deciding what to build next
+
+Pick the single largest obstacle the review demonstrated and open one issue for
+it. Suggested mapping:
+
+| What the review showed | Where the next issue should look |
+| --- | --- |
+| CF1, CF2 or CF5 in a guided lesson | The guided lesson's analysis, content and semantic-review prompts. |
+| CF1 in case 3 or 4 | That format's generation prompt and linguistic reviewer. |
+| CF4, or level scored low across cases | How the learner's level reaches the generators (the built-in `genki_16` label above). |
+| Cases 3 and 4 scored low on independent production and on usefulness | Whether those formats need an answer-first step, or whether guided lessons should carry the speaking practice. |
+| Pauses too short or too long | The timing policy of that format's episode builder. |
+| CF6 or low TTS scores | Voices, speeds and pronunciation handling. |
+| Generation failed for a case | That failure, before anything else. |
+
+If nothing stands out and the episodes are useful, the next step is to use the
+app after the next few lessons and see whether that holds.
+
+## Status of this checkpoint
+
+Checked offline when this pilot was added: the pilot corpus validates, all four
+cases run through the real pipeline in mock modes, and all four can be generated
+and opened from the browser form in mock modes.
+
+Not done, and not claimed: no real AI content and no real speech were generated,
+and nobody has listened to a pilot episode. Everything about naturalness,
+correctness, level and usefulness is still open until the review sheet is
+filled in.

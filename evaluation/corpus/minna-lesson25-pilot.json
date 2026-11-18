@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "phase6_evaluation_corpus_v1",
+  "name": "Minna no Nihongo I lesson 25 pilot",
+  "learnerProfile": {
+    "levelDescription": "Minna no Nihongo I (2nd edition): lessons 1-24 studied, lesson 25 in progress. Predominantly です／ます style.",
+    "knownLanguages": ["Russian", "English"],
+    "goal": "Speak more fluently and spontaneously after each textbook lesson."
+  },
+  "defaults": {
+    "targetDurationSec": 300,
+    "repetitions": 1
+  },
+  "cases": [
+    {
+      "id": "guided-tara-temo-formation",
+      "title": "Guided Grammar Lesson (RU): forming and using ～たら and ～ても",
+      "tags": ["pilot", "minna-25", "guided-grammar", "russian-text"],
+      "input": {
+        "text": "Урок 25: условная форма ～たら («если, когда») и уступительная ～ても («даже если»).\nХочу научиться быстро образовывать обе формы от глаголов, прилагательных на い, прилагательных на な и существительных и естественно употреблять их в простых бытовых фразах.\nУровень: Minna no Nihongo I (2-е издание), уроки 1–24 пройдены, урок 25 прохожу сейчас. В основном стиль です／ます. Не используй грамматику из более поздних уроков без объяснения."
+      },
+      "practiceFormat": "guided_grammar_lesson",
+      "expectations": {
+        "requiredStrings": ["たら", "ても"],
+        "allowedGroundingModes": ["topic_inspired"],
+        "minJapaneseProductionWindows": 1
+      }
+    },
+    {
+      "id": "guided-toki-to-tara-contrast",
+      "title": "Guided Grammar Lesson (RU): choosing between ～とき, ～と and ～たら",
+      "tags": ["pilot", "minna-25", "guided-grammar", "contrast", "russian-text"],
+      "input": {
+        "text": "Хочу понять разницу между ～とき, ～と и ～たら и научиться выбирать нужную форму в реальных ситуациях: дорога и транспорт, погода, планы, встречи с друзьями.\nВажно: если в ситуации естественно подходят две формы, назови обе допустимыми и объясни оттенок, не объявляй одну из них ошибкой.\nУровень: Minna no Nihongo I (2-е издание), уроки 1–24 пройдены, урок 25 прохожу сейчас. В основном стиль です／ます. Не используй грамматику из более поздних уроков без объяснения."
+      },
+      "practiceFormat": "guided_grammar_lesson",
+      "expectations": {
+        "requiredStrings": ["たら"],
+        "allowedGroundingModes": ["topic_inspired"],
+        "minJapaneseProductionWindows": 1
+      }
+    },
+    {
+      "id": "progressive-tara",
+      "title": "Progressive Sentence Drill: ～たら from short to longer sentences",
+      "tags": ["pilot", "minna-25", "progressive", "english-text"],
+      "input": {
+        "text": "Practise ～たら in sentences that start short and grow longer, the way people actually say them in everyday polite conversation: plans, weather, meeting friends, shopping, travel.\nLearner level: Minna no Nihongo I (2nd edition), lessons 1–24 studied, lesson 25 in progress. Mostly です／ます style. Keep vocabulary and grammar within that level, and avoid structures from later lessons."
+      },
+      "practiceFormat": "progressive_sentence_drill",
+      "expectations": {
+        "requiredStrings": ["たら"],
+        "allowedGroundingModes": ["topic_inspired"]
+      }
+    },
+    {
+      "id": "dialogue-plans-weather-friends",
+      "title": "Dialogue Practice: polite talk about plans, weather and meeting friends",
+      "tags": ["pilot", "minna-25", "dialogue", "english-text"],
+      "input": {
+        "text": "A polite everyday conversation about weekend plans: what to do if the weather is good or bad, and arranging to meet friends.\nUse ～たら and ～ても only where a native speaker would naturally say them, not in every line.\nLearner level: Minna no Nihongo I (2nd edition), lessons 1–24 studied, lesson 25 in progress. Mostly です／ます style. Keep vocabulary and grammar within that level, and avoid structures from later lessons."
+      },
+      "practiceFormat": "dialogue_practice",
+      "expectations": {
+        "allowedGroundingModes": ["topic_inspired"]
+      }
+    }
+  ]
+}

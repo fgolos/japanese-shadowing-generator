@@ -3,26 +3,11 @@
 const DETERMINISTIC_SCHEMA_VERSION = "episode_deterministic_evaluation_v1";
 
 const { sanitizeFailureDiagnostics } = require("./failureDiagnostics");
-
-const CANONICAL_PRACTICE_FORMATS = new Set([
-  "dialogue_practice",
-  "progressive_sentence_drill",
-  "vocabulary_drill",
-  "transformation_drill"
-]);
-
-const FORMAT_TO_CANONICAL_EPISODE_TYPE = Object.freeze({
-  transformation_drill: "transformation_drill",
-  progressive_sentence_drill: "progressive_grammar_drill",
-  dialogue_practice: "dialogue_practice",
-  vocabulary_drill: "vocabulary_drill"
-});
-
-const CANONICAL_GROUNDING_MODES = new Set([
-  "source_bound",
-  "source_plus_generated",
-  "topic_inspired"
-]);
+const {
+  SELECTABLE_PRACTICE_FORMATS,
+  FORMAT_TO_CANONICAL_EPISODE_TYPE,
+  CANONICAL_GROUNDING_MODES
+} = require("./canonicalDefinitions");
 
 // Exact keys that must NEVER appear anywhere in the public response payload.
 // These are planner internals and raw provider prompts. The safe production
@@ -70,7 +55,8 @@ const CHECKS_REQUIRING_GENERATED_EPISODE = Object.freeze([
   "japanese_char_warning",
   "unique_line_ratio_warning",
   "auto_selected_format_allowed",
-  "grounding_mode_expected"
+  "grounding_mode_expected",
+  "japanese_production_windows_expected"
 ]);
 
 const SMALL_SCRIPT_CHAR_THRESHOLD = 200;
@@ -78,8 +64,65 @@ const LOW_JAPANESE_CHAR_THRESHOLD = 120;
 const LOW_CONFIDENCE_WARNING_THRESHOLD = 0.65;
 const LOW_UNIQUE_LINE_RATIO_THRESHOLD = 0.25;
 
+// Mock generation returns canned content that ignores the request, so what a
+// case expects the content to say cannot be judged from a mock run.
+const MOCK_GENERATION_MODE = "mock";
+const CONTENT_EXPECTATION_SKIPPED_FOR_MOCK =
+  "Skipped: mock generation ignores the request, so content expectations do not apply.";
+
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function isJapaneseSpeakerRole(role) {
+  return typeof role === "string" && /^speaker_.*_ja$/.test(role);
+}
+
+// Count the windows in which the learner is expected to speak, by what they are
+// asked to do there. A window is a step that expects a response and leaves
+// silence for it. The kind is read from the step and from what is played next,
+// never from the practice format or the text:
+//   japaneseProduction - an "answer" window followed by a Japanese model
+//                        answer: the learner must say the Japanese before
+//                        hearing it.
+//   comprehension      - an "answer" window followed by narration: the learner
+//                        says what the Japanese meant.
+//   repeat / shadow    - the learner says Japanese they have just heard.
+// These are facts about the episode's structure. Whether the windows are well
+// placed, long enough, or useful is for a human listener to judge.
+function countLearnerResponseWindows(episode) {
+  const counts = {
+    japaneseProduction: 0,
+    comprehension: 0,
+    repeat: 0,
+    shadow: 0,
+    shortestJapaneseProductionMs: null
+  };
+  const sections = episode && Array.isArray(episode.sections) ? episode.sections : [];
+  for (const section of sections) {
+    const steps = section && Array.isArray(section.steps) ? section.steps : [];
+    steps.forEach((step, index) => {
+      if (!step || step.expectsLearnerResponse !== true || !(step.pauseAfterMs > 0)) {
+        return;
+      }
+      if (step.interaction === "repeat") {
+        counts.repeat += 1;
+      } else if (step.interaction === "shadow") {
+        counts.shadow += 1;
+      } else if (step.interaction === "answer") {
+        const next = steps[index + 1];
+        if (next && isJapaneseSpeakerRole(next.role)) {
+          counts.japaneseProduction += 1;
+          counts.shortestJapaneseProductionMs = counts.shortestJapaneseProductionMs === null
+            ? step.pauseAfterMs
+            : Math.min(counts.shortestJapaneseProductionMs, step.pauseAfterMs);
+        } else {
+          counts.comprehension += 1;
+        }
+      }
+    });
+  }
+  return counts;
 }
 
 // Count Japanese (hiragana, katakana, CJK unified ideographs, prolonged sound mark).
@@ -173,6 +216,11 @@ function buildBaseMetrics(extra) {
     japaneseSpokenLineCount: 0,
     uniqueJapaneseSpokenLineCount: 0,
     uniqueLineRatio: null,
+    japaneseProductionWindowCount: null,
+    comprehensionWindowCount: null,
+    repeatWindowCount: null,
+    shadowWindowCount: null,
+    shortestJapaneseProductionWindowMs: null,
     plannerConfidence: null,
     requestedFormat: ex.requestedFormat || null,
     selectedFormat: ex.selectedFormat || null,
@@ -245,6 +293,7 @@ function evaluateEpisode(input) {
   const audioByteLength = isFiniteNumber(cfg.audioByteLength) ? cfg.audioByteLength : 0;
   const scriptText = typeof cfg.scriptText === "string" ? cfg.scriptText : "";
   const elapsedGenerationMs = isFiniteNumber(cfg.elapsedGenerationMs) ? cfg.elapsedGenerationMs : null;
+  const contentExpectationsApply = cfg.generationMode !== MOCK_GENERATION_MODE;
 
   const checks = [];
   const validationMeta = (response.validationMeta && typeof response.validationMeta === "object")
@@ -328,9 +377,9 @@ function evaluateEpisode(input) {
 
   checks.push(safeCheck("selected_format_canonical", () => buildCheck(
     "selected_format_canonical",
-    CANONICAL_PRACTICE_FORMATS.has(selectedFormat) ? STATUS.PASS : STATUS.FAIL,
+    SELECTABLE_PRACTICE_FORMATS.includes(selectedFormat) ? STATUS.PASS : STATUS.FAIL,
     "Selected practice format must be canonical.",
-    Array.from(CANONICAL_PRACTICE_FORMATS),
+    SELECTABLE_PRACTICE_FORMATS.slice(),
     selectedFormat
   )));
 
@@ -360,9 +409,9 @@ function evaluateEpisode(input) {
 
   checks.push(safeCheck("grounding_mode_canonical", () => buildCheck(
     "grounding_mode_canonical",
-    CANONICAL_GROUNDING_MODES.has(groundingMode) ? STATUS.PASS : STATUS.FAIL,
+    CANONICAL_GROUNDING_MODES.includes(groundingMode) ? STATUS.PASS : STATUS.FAIL,
     "Grounding mode must be canonical.",
-    Array.from(CANONICAL_GROUNDING_MODES),
+    CANONICAL_GROUNDING_MODES.slice(),
     groundingMode
   )));
 
@@ -497,6 +546,9 @@ function evaluateEpisode(input) {
     if (required.length === 0) {
       return buildCheck("required_strings_present", STATUS.SKIP, "No required strings configured.", [], []);
     }
+    if (!contentExpectationsApply) {
+      return buildCheck("required_strings_present", STATUS.SKIP, CONTENT_EXPECTATION_SKIPPED_FOR_MOCK, required, null);
+    }
     const missing = required.filter((needle) => !serializedEducationalContent.includes(needle));
     return buildCheck(
       "required_strings_present",
@@ -512,6 +564,9 @@ function evaluateEpisode(input) {
     if (forbidden.length === 0) {
       return buildCheck("forbidden_strings_absent", STATUS.SKIP, "No forbidden strings configured.", [], []);
     }
+    if (!contentExpectationsApply) {
+      return buildCheck("forbidden_strings_absent", STATUS.SKIP, CONTENT_EXPECTATION_SKIPPED_FOR_MOCK, forbidden, null);
+    }
     const present = forbidden.filter((needle) => needle && serializedEducationalContent.includes(needle));
     return buildCheck(
       "forbidden_strings_absent",
@@ -519,6 +574,28 @@ function evaluateEpisode(input) {
       "No forbidden strings may appear in the educational content.",
       forbidden,
       { present }
+    );
+  }));
+
+  const responseWindows = countLearnerResponseWindows(episode);
+
+  checks.push(safeCheck("japanese_production_windows_expected", () => {
+    const minimum = expectations.minJapaneseProductionWindows;
+    if (!Number.isInteger(minimum) || minimum < 1) {
+      return buildCheck(
+        "japanese_production_windows_expected",
+        STATUS.SKIP,
+        "No Japanese production window expectation configured.",
+        null,
+        responseWindows.japaneseProduction
+      );
+    }
+    return buildCheck(
+      "japanese_production_windows_expected",
+      responseWindows.japaneseProduction >= minimum ? STATUS.PASS : STATUS.FAIL,
+      "The episode must contain windows in which the learner says Japanese before the model answer is played.",
+      `>= ${minimum}`,
+      responseWindows.japaneseProduction
     );
   }));
 
@@ -566,6 +643,11 @@ function evaluateEpisode(input) {
     japaneseSpokenLineCount: japaneseLines.length,
     uniqueJapaneseSpokenLineCount: uniqueJapaneseLines.size,
     uniqueLineRatio,
+    japaneseProductionWindowCount: responseWindows.japaneseProduction,
+    comprehensionWindowCount: responseWindows.comprehension,
+    repeatWindowCount: responseWindows.repeat,
+    shadowWindowCount: responseWindows.shadow,
+    shortestJapaneseProductionWindowMs: responseWindows.shortestJapaneseProductionMs,
     plannerConfidence: isFiniteNumber(plannerConfidence) ? plannerConfidence : null,
     requestedFormat,
     selectedFormat,
@@ -688,12 +770,10 @@ function evaluateEpisode(input) {
 module.exports = {
   DETERMINISTIC_SCHEMA_VERSION,
   STATUS,
-  CANONICAL_PRACTICE_FORMATS,
-  FORMAT_TO_CANONICAL_EPISODE_TYPE,
-  CANONICAL_GROUNDING_MODES,
   FORBIDDEN_RESPONSE_KEYS,
   CHECKS_REQUIRING_GENERATED_EPISODE,
   evaluateEpisode,
+  countLearnerResponseWindows,
   countJapaneseChars,
   extractJapaneseLines,
   findResponseLeaks

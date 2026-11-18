@@ -10,6 +10,10 @@ harness that runs a curated corpus through the production
 human-review reports. The evaluator changes no production behavior and never
 makes paid calls unless explicitly authorized.
 
+The current checkpoint is a four-episode pilot for one textbook lesson. See
+[docs/MINNA_LESSON25_PILOT.md](docs/MINNA_LESSON25_PILOT.md) for the prompts,
+the offline and paid commands, and the review sheet.
+
 The project supports:
 
 - Local synchronized audio player.

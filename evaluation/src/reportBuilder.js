@@ -51,8 +51,20 @@ const CSV_COLUMNS = [
   "AudioBytes",
   "ScriptCharacters",
   "LessonId",
-  "ErrorCodes"
+  "ErrorCodes",
+  "JapaneseProductionWindows",
+  "ShortestJapaneseProductionWindowMs",
+  "ComprehensionWindows",
+  "RepeatWindows",
+  "ShadowWindows"
 ];
+
+// What the automated outcome means, shown wherever it is displayed so a green
+// status is not read as "this episode is good practice".
+const STRUCTURAL_OUTCOME_NOTE =
+  "These outcomes are structural: generation succeeded and the episode is well-formed and playable. "
+  + "They do not show that the Japanese is natural or that the practice is useful. "
+  + "Only listening to the episode can show that.";
 
 // Escape text for safe inclusion in HTML text/attribute contexts. Generated
 // content is never trusted; this prevents HTML/script injection.
@@ -353,6 +365,24 @@ function round(value, digits) {
   return Number(value.toFixed(digits));
 }
 
+// One line saying how many times the episode asks the learner to speak, by what
+// they are asked to do. Empty for runs recorded before these counts existed and
+// for failed generations.
+function describeResponseWindows(metrics) {
+  const source = metrics && typeof metrics === "object" ? metrics : {};
+  if (!Number.isInteger(source.japaneseProductionWindowCount)) {
+    return "";
+  }
+  const shortestMs = source.shortestJapaneseProductionWindowMs;
+  const shortest = Number.isFinite(shortestMs) ? ` (shortest ${round(shortestMs / 1000, 1)} s)` : "";
+  return [
+    `say Japanese before the answer: ${source.japaneseProductionWindowCount}${shortest}`,
+    `say the meaning: ${source.comprehensionWindowCount ?? 0}`,
+    `repeat: ${source.repeatWindowCount ?? 0}`,
+    `shadow: ${source.shadowWindowCount ?? 0}`
+  ].join(" · ");
+}
+
 function buildCsv(runId, records) {
   const lines = [CSV_COLUMNS.join(",")];
   for (const record of records) {
@@ -396,7 +426,12 @@ function buildCsv(runId, records) {
       metrics.audioBytes ?? "",
       metrics.scriptCharacters ?? "",
       record.lessonId,
-      record.errorCodes.join("|")
+      record.errorCodes.join("|"),
+      metrics.japaneseProductionWindowCount ?? "",
+      metrics.shortestJapaneseProductionWindowMs ?? "",
+      metrics.comprehensionWindowCount ?? "",
+      metrics.repeatWindowCount ?? "",
+      metrics.shadowWindowCount ?? ""
     ];
     lines.push(row.map(csvCell).join(","));
   }
@@ -415,9 +450,9 @@ function renderDistribution(distribution) {
 
 const DISPLAY_STATUS_LABELS = {
   generation_failed: "generation failed",
-  pass: "deterministic pass",
-  warning: "deterministic warning",
-  fail: "deterministic fail",
+  pass: "structural checks pass",
+  warning: "structural checks warning",
+  fail: "structural checks fail",
   evaluation_data_missing: "evaluation data missing"
 };
 
@@ -498,6 +533,7 @@ function buildHtml(summary, records) {
       <td class="${statusClass(displayStatus)}">${escapeHtml(statusLabel)}${errorCodeText}${stageText}${failingText}${warningText}</td>
       <td>${aiCell}</td>
       <td>${escapeHtml(round(metrics.durationRatio, 2))}</td>
+      <td>${escapeHtml(describeResponseWindows(metrics) || "—")}</td>
       <td>${audioCell}</td>
       <td>${imageCells}</td>
       <td>${linksCell}</td>
@@ -532,11 +568,12 @@ function buildHtml(summary, records) {
 <h2>Outcomes</h2>
 <p>
   <span class="status-fail">generation failed: ${escapeHtml(det.generationFailed || 0)}</span> ·
-  <span class="status-pass">deterministic pass: ${escapeHtml(det.pass || 0)}</span> ·
-  <span class="status-warning">deterministic warning: ${escapeHtml(det.warning || 0)}</span> ·
-  <span class="status-fail">deterministic fail: ${escapeHtml(det.fail || 0)}</span> ·
+  <span class="status-pass">structural checks pass: ${escapeHtml(det.pass || 0)}</span> ·
+  <span class="status-warning">structural checks warning: ${escapeHtml(det.warning || 0)}</span> ·
+  <span class="status-fail">structural checks fail: ${escapeHtml(det.fail || 0)}</span> ·
   <span class="status-missing">evaluation data missing: ${escapeHtml(det.evaluationDataMissing || 0)}</span>
 </p>
+<p><small>${escapeHtml(STRUCTURAL_OUTCOME_NOTE)}</small></p>
 <h2>Input modes</h2>
 <p>
   text only: ${escapeHtml(inputModes.text_only || 0)} ·
@@ -556,7 +593,7 @@ ${renderScoreAverages(summary.byTag)}
 <table>
   <thead><tr>
     <th>Execution</th><th>Tags</th><th>Input</th><th>Format</th><th>Outcome</th><th>AI</th>
-    <th>Ratio</th><th>Audio</th><th>Images</th><th>Artifacts</th>
+    <th>Ratio</th><th>Speaking windows</th><th>Audio</th><th>Images</th><th>Artifacts</th>
   </tr></thead>
   <tbody>${executionRows}</tbody>
 </table>
@@ -585,6 +622,8 @@ module.exports = {
   SCORE_DIMENSIONS,
   CSV_COLUMNS,
   DISPLAY_STATUS,
+  STRUCTURAL_OUTCOME_NOTE,
+  describeResponseWindows,
   resolveDisplayStatus,
   deriveInputModeFromSummary,
   extractChecks,
