@@ -11,11 +11,15 @@
 //     -> deterministic builder   -> episode_v1
 //
 // Every intermediate artifact is validated and returned so it can be inspected
-// and replayed in tests without calling a provider.
+// and replayed in tests without calling a provider. With GUIDED_GRAMMAR_TRACE
+// enabled, the same artifacts are also written to a local trace file (see
+// guidedGrammarTrace.js), so a rejected lesson can be explained afterwards
+// without paying for the request again.
 
 const { createGuidedGrammarAnalyzer } = require("./guidedGrammarAnalyzer");
 const { createGuidedGrammarContentGenerator } = require("./guidedGrammarContentGenerator");
 const { createGuidedGrammarSemanticReviewer } = require("./guidedGrammarSemanticReviewer");
+const { createGuidedGrammarTrace } = require("./guidedGrammarTrace");
 const { buildGuidedGrammarLessonEpisode } = require("./guidedGrammarLessonEpisodeBuilder");
 const { resolveGuidedGrammarLessonBudget } = require("./guidedGrammarLessonPolicy");
 const { listTargetIds } = require("./guidedGrammarProfileContract");
@@ -37,6 +41,27 @@ function normalizeText(value) {
   return String(value || "").trim();
 }
 
+// What a trace keeps of a review: the verdict and the item-level objections.
+function summarizeReview(review) {
+  return {
+    valid: review.valid === true,
+    failedChecks: review.failedChecks || [],
+    unexplainedChecks: review.unexplainedChecks || [],
+    issues: review.issues || [],
+    corrections: review.corrections || []
+  };
+}
+
+// The lesson content as the model wrote it. The profile is runtime-owned and is
+// recorded once, with the analysis.
+function withoutProfile(content) {
+  if (!content || typeof content !== "object") {
+    return null;
+  }
+  const { grammarProfile: _grammarProfile, ...lesson } = content;
+  return lesson;
+}
+
 function createGuidedGrammarLessonGenerator(env, options) {
   const mode = String(((env && env.GENERATION_MODE) || "mock")).toLowerCase();
   const settings = options && typeof options === "object" ? options : {};
@@ -45,6 +70,7 @@ function createGuidedGrammarLessonGenerator(env, options) {
   const analyzer = settings.analyzer || createGuidedGrammarAnalyzer({ adapter, mode });
   const contentGenerator = settings.contentGenerator || createGuidedGrammarContentGenerator({ adapter, mode });
   const reviewer = settings.reviewer || createGuidedGrammarSemanticReviewer({ adapter, mode });
+  const trace = settings.trace || createGuidedGrammarTrace({ env });
 
   async function generate(input) {
     const source = input && typeof input === "object" ? input : {};
@@ -66,6 +92,20 @@ function createGuidedGrammarLessonGenerator(env, options) {
       practiceLength
     };
 
+    const run = trace.start(request);
+
+    // Every way out of the pipeline goes through here so the trace always ends
+    // with the outcome and the same public diagnostics a failed request returns.
+    function finish(result) {
+      run.finish({
+        ok: result.ok === true,
+        stage: result.stage || null,
+        errorCode: result.errorCode || null,
+        diagnostics: result.ok === true ? [] : result.diagnostics || []
+      });
+      return result;
+    }
+
     let analysis = null;
     let analysisDiagnostics = [];
     let analysisCorrections = [];
@@ -73,22 +113,29 @@ function createGuidedGrammarLessonGenerator(env, options) {
     for (let round = 1; round <= MAX_ANALYSIS_ROUNDS; round += 1) {
       const attempt = await analyzer.analyze({ ...request, corrections: analysisCorrections });
       if (!attempt.ok) {
-        return {
+        run.record("analysis_round", { round, attempts: attempt.attemptLog || [] });
+        return finish({
           ok: false,
           errorCode: attempt.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
           stage: "guided_grammar_analysis",
           diagnostics: analysisDiagnostics.concat(attempt.diagnostics || [])
-        };
+        });
       }
 
       const profileReview = await reviewer.reviewProfile({ request, profile: attempt.profile });
+      run.record("analysis_round", {
+        round,
+        attempts: attempt.attemptLog || [],
+        profile: attempt.profile,
+        profileReview: profileReview.ok ? summarizeReview(profileReview) : null
+      });
       if (!profileReview.ok) {
-        return {
+        return finish({
           ok: false,
           errorCode: profileReview.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
           stage: "guided_grammar_profile_review",
           diagnostics: analysisDiagnostics.concat(attempt.diagnostics || [], profileReview.diagnostics || [])
-        };
+        });
       }
 
       if (profileReview.valid) {
@@ -111,12 +158,12 @@ function createGuidedGrammarLessonGenerator(env, options) {
     }
 
     if (!analysis) {
-      return {
+      return finish({
         ok: false,
         errorCode: GUIDED_GRAMMAR_LESSON_ERROR_CODE,
         stage: "guided_grammar_profile_review",
         diagnostics: analysisDiagnostics
-      };
+      });
     }
 
     const profile = analysis.profile;
@@ -125,12 +172,14 @@ function createGuidedGrammarLessonGenerator(env, options) {
       targetDurationSec: source.targetDurationSec,
       targetCount: listTargetIds(profile).length
     });
+    run.record("budget", { budget });
 
     const diagnostics = analysisDiagnostics.slice();
     let corrections = [];
     // The rejected attempt travels with its corrections, so the next round
     // repairs the flagged items instead of regenerating the lesson blind.
     let previousContent = null;
+    let previousRejection = null;
     let lastDiagnostics = ["guided_grammar_review_not_passed"];
 
     for (let round = 1; round <= MAX_REVIEW_ROUNDS; round += 1) {
@@ -142,34 +191,80 @@ function createGuidedGrammarLessonGenerator(env, options) {
         previousContent
       });
       if (!contentResult.ok) {
-        return {
+        run.record("content_round", {
+          round,
+          correctionsSent: corrections,
+          attempts: contentResult.attemptLog || [],
+          content: withoutProfile(contentResult.lastCandidate)
+        });
+        return finish({
           ok: false,
           errorCode: contentResult.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
           stage: "guided_grammar_content_generation",
           diagnostics: diagnostics.concat(contentResult.diagnostics || [])
-        };
+        });
       }
 
       const reviewResult = await reviewer.review({ request, profile, content: contentResult.content });
       if (!reviewResult.ok) {
-        return {
+        run.record("content_round", {
+          round,
+          correctionsSent: corrections,
+          attempts: contentResult.attemptLog || [],
+          content: withoutProfile(contentResult.content)
+        });
+        return finish({
           ok: false,
           errorCode: reviewResult.errorCode || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
           stage: "guided_grammar_semantic_review",
           diagnostics: diagnostics.concat(contentResult.diagnostics || [], reviewResult.diagnostics || [])
-        };
+        });
       }
 
       if (!reviewResult.valid) {
+        // A round that returns the same lesson and meets the same objections as
+        // the round before cannot improve on it, so the remaining round is not
+        // spent. A candidate that changed, or an objection that changed, still
+        // gets its repair round.
+        const rejection = {
+          objection: JSON.stringify([reviewResult.failedChecks, reviewResult.corrections]),
+          content: JSON.stringify(contentResult.content)
+        };
+        const stalled = previousRejection !== null
+          && previousRejection.objection === rejection.objection
+          && previousRejection.content === rejection.content;
+
+        run.record("content_round", {
+          round,
+          correctionsSent: corrections,
+          attempts: contentResult.attemptLog || [],
+          content: withoutProfile(contentResult.content),
+          review: summarizeReview(reviewResult),
+          stalled
+        });
+
         lastDiagnostics = diagnostics.concat(
           contentResult.diagnostics || [],
           reviewResult.diagnostics || [],
-          [`review_round=${round}`]
+          [`review_round=${round}`],
+          stalled ? ["review_not_converging"] : []
         );
+        if (stalled) {
+          break;
+        }
+        previousRejection = rejection;
         corrections = reviewResult.corrections || [];
         previousContent = contentResult.content;
         continue;
       }
+
+      run.record("content_round", {
+        round,
+        correctionsSent: corrections,
+        attempts: contentResult.attemptLog || [],
+        content: withoutProfile(contentResult.content),
+        review: summarizeReview(reviewResult)
+      });
 
       let episode;
       try {
@@ -183,15 +278,15 @@ function createGuidedGrammarLessonGenerator(env, options) {
           bannedConcepts: Array.isArray(source.bannedConcepts) ? source.bannedConcepts : []
         });
       } catch (error) {
-        return {
+        return finish({
           ok: false,
           errorCode: (error && error.code) || GUIDED_GRAMMAR_LESSON_ERROR_CODE,
           stage: "guided_grammar_episode_build",
           diagnostics: diagnostics.concat(["guided_grammar_episode_build_failed"])
-        };
+        });
       }
 
-      return {
+      return finish({
         ok: true,
         episode,
         grammarProfile: profile,
@@ -206,15 +301,15 @@ function createGuidedGrammarLessonGenerator(env, options) {
             ? contentResult.content.generationWarnings
             : []
         )
-      };
+      });
     }
 
-    return {
+    return finish({
       ok: false,
       errorCode: GUIDED_GRAMMAR_LESSON_ERROR_CODE,
       stage: "guided_grammar_semantic_review",
       diagnostics: lastDiagnostics
-    };
+    });
   }
 
   return { generate };

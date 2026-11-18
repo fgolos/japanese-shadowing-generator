@@ -246,6 +246,44 @@ a learning format: generate again under a new run id and compare with
 npm run eval:compare -- --baseline minna25-pilot-real --candidate <new-run-id>
 ```
 
+### Retesting one guided lesson with the diagnostic trace (paid)
+
+The first real attempt at case 1, `guided-tara-temo-formation`, produced no
+episode: the semantic reviewer rejected the lesson after three repair rounds
+with `failed_check=targetAttributionCorrect` and
+`failed_check=contrastOrVariationCoherent`. The profile, the three candidates
+and the reviewer's objections were not kept, so the reason could not be read
+afterwards. Issue #9 corrected the contrast-matrix contract, made rejections
+item-level, and added an optional trace. Whether the real model now produces a
+valid lesson is **not established until you run it**.
+
+One case, real planner, real generation and real speech, with the trace on. This
+is paid; speech is billed only if the lesson passes review.
+
+```powershell
+$env:GUIDED_GRAMMAR_TRACE = '1'; npm run eval:run -- --run-id minna25-guided-retest --corpus evaluation/corpus/minna-lesson25-pilot.json --case guided-tara-temo-formation --planner ai --generation real --speech real --allow-paid-calls
+```
+
+To check the lesson text first without paying for speech, use the same command
+with `--speech mock` and a different `--run-id`.
+
+Then read what happened, whether the run succeeded or not:
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+npm run trace:guided                  # round-by-round report with the rejected items
+npm run eval:review -- --run minna25-guided-retest    # listen, if a lesson was produced
+```
+
+`docs/GUIDED_GRAMMAR_LESSON_FORMAT.md` (section "Diagnostic trace") explains the
+report and has a table mapping what you see to where the repair belongs. Send
+the report text, not the trace file, if you want to discuss a failure: the file
+holds your request and the generated lesson.
+
+In the browser form, choose **Practice length: Long** if you want three contrast
+matrices, for example one per word class; Normal uses two. The evaluation corpus
+always runs at Normal.
+
 ## Review sheet
 
 Copy this section into a new file, for example

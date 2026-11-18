@@ -422,7 +422,8 @@ function buildGuidedGrammarLessonEpisode(input) {
   const productionDrills = selectBalancedDrills(content.phases.production.drills, budget.production, targetIds);
   const contrastMatrices = selectContrastMatrices(
     content.phases.contrastOrVariation.matrices,
-    budget.contrastMatrices
+    budget.contrastMatrices,
+    targetIds
   );
   const contrastDrills = selectBalancedDrills(
     Array.isArray(content.phases.contrastOrVariation.drills) ? content.phases.contrastOrVariation.drills : [],

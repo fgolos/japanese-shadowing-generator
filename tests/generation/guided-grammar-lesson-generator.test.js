@@ -281,7 +281,9 @@ test("semantic rejection triggers a bounded correction path and never loops", as
           valid: false,
           failedChecks: ["japaneseNatural"],
           issues: [],
-          corrections: ["/phases/warmup: \u0438\u0441\u043f\u0440\u0430\u0432\u044c"],
+          // The objection differs each round: identical objections against an
+          // identical lesson stop the loop early (see the no-progress test).
+          corrections: [`/phases/warmup: \u0438\u0441\u043f\u0440\u0430\u0432\u044c ${reviewCalls}`],
           diagnostics: ["GUIDED_GRAMMAR_REVIEW_REJECTED"]
         };
       }

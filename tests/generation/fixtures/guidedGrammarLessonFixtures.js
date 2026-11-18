@@ -505,12 +505,187 @@ function cloneFixtureContent(fixtureId) {
   return JSON.parse(JSON.stringify(getGuidedGrammarLessonFixture(fixtureId).content));
 }
 
+// ---------------------------------------------------------------------------
+// Mixed word-class fixtures (issue #9).
+//
+// A conditional and a concessive form are formed differently for verbs,
+// adjectives and nouns, so no single lexical core can take all of them. The
+// same synthetic lesson is modelled two ways:
+//
+//   WORD_CLASS_TARGETS_CONTENT    six word-class-specific targets. Under the
+//                                 earlier contract ("every matrix covers every
+//                                 target") no correct matrix could exist: a verb
+//                                 core cannot take an adjective target.
+//   CONDITIONAL_CONCESSIVE_CONTENT two pattern-level targets, each matrix a
+//                                 different word class.
+//
+// Both use three matrices of two rows. A row's core clause (up to the comma)
+// carries the lexical core; the clause after the comma is a continuation that
+// differs between the conditional and the concessive row, as natural Japanese
+// requires. All sentences are original and use only everyday vocabulary.
+// ---------------------------------------------------------------------------
+
+const WORD_CLASS_TARGETS_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Условие и уступка",
+  focusKind: "mixed",
+  scopeRu: "Условие и уступка с глаголами, прилагательными и существительными",
+  targets: [
+    { id: "target_1", labelRu: "условие с глаголом", patternJa: "動詞＋たら", meaningRu: "если или когда сделать", usageRu: "Говорим, что произойдёт после действия" },
+    { id: "target_2", labelRu: "условие с прилагательным", patternJa: "い形容詞＋かったら", meaningRu: "если будет такой", usageRu: "Говорим, что будет при определённом качестве" },
+    { id: "target_3", labelRu: "условие с существительным", patternJa: "名詞＋だったら", meaningRu: "если это будет так", usageRu: "Говорим, что будет в определённой ситуации" },
+    { id: "target_4", labelRu: "уступка с глаголом", patternJa: "動詞＋ても", meaningRu: "даже если сделать", usageRu: "Говорим, что результат не изменится после действия" },
+    { id: "target_5", labelRu: "уступка с прилагательным", patternJa: "い形容詞＋くても", meaningRu: "даже если будет такой", usageRu: "Говорим, что качество не мешает" },
+    { id: "target_6", labelRu: "уступка с существительным", patternJa: "名詞＋でも", meaningRu: "даже если это так", usageRu: "Говорим, что ситуация не мешает" }
+  ],
+  recommendedDrillCapabilities: ["model", "recognize", "produce", "compare", "classify"]
+};
+
+// [targetId, warmup/recognition sentence, ru, production cue ru, production sentence, quiz sentence, quiz label]
+const WORD_CLASS_ITEMS = [
+  ["target_1", "家に帰ったら、すぐ寝ます。", "Когда вернусь домой, сразу лягу спать.", "Как только приду на работу, выпью кофе.", "会社に着いたら、コーヒーを飲みます。", "駅に着いたら、電話してください。", "Это условие с глаголом."],
+  ["target_2", "安かったら、買います。", "Если будет дёшево, куплю.", "Если будет тихо, буду учиться.", "静かだったら、勉強します。", "広かったら、住みたいです。", "Это условие с прилагательным."],
+  ["target_3", "休みだったら、旅行します。", "Если будет выходной, поеду путешествовать.", "Если будет хорошая погода, пойду гулять.", "天気だったら、散歩します。", "日曜日だったら、友達に会います。", "Это условие с существительным."],
+  ["target_4", "雨が降っても、出かけます。", "Даже если пойдёт дождь, выйду из дома.", "Даже если устану, пойду на работу.", "疲れても、会社に行きます。", "聞いても、分かりません。", "Это уступка с глаголом."],
+  ["target_5", "遠くても、歩いて行きます。", "Даже если далеко, пойду пешком.", "Даже если будет дорого, куплю.", "高くても、買います。", "寒くても、泳ぎます。", "Это уступка с прилагательным."],
+  ["target_6", "日曜日でも、働きます。", "Даже в воскресенье работаю.", "Даже если выходной, буду учиться.", "休みでも、勉強します。", "子供でも、できます。", "Это уступка с существительным."]
+];
+
+const WORD_CLASS_MATRICES = [
+  {
+    lexicalCore: { kind: "verb", ja: "行く", stemJa: "行", ru: "идти" },
+    rows: [
+      { targetId: "target_1", ja: "駅に行ったら、電話します。", ru: "Когда дойду до станции, позвоню." },
+      { targetId: "target_4", ja: "駅に行っても、会えません。", ru: "Даже если пойду на станцию, не встречусь." }
+    ]
+  },
+  {
+    lexicalCore: { kind: "adjective", ja: "高い", stemJa: "高", ru: "дорогой" },
+    rows: [
+      { targetId: "target_2", ja: "この本が高かったら、買いません。", ru: "Если эта книга дорогая, не куплю." },
+      { targetId: "target_5", ja: "この本が高くても、買います。", ru: "Даже если эта книга дорогая, куплю." }
+    ]
+  },
+  {
+    lexicalCore: { kind: "noun_predicate", ja: "雨", stemJa: "雨", ru: "дождь" },
+    rows: [
+      { targetId: "target_3", ja: "明日が雨だったら、行きません。", ru: "Если завтра будет дождь, не пойду." },
+      { targetId: "target_6", ja: "明日が雨でも、行きます。", ru: "Даже если завтра будет дождь, пойду." }
+    ]
+  }
+];
+
+const WORD_CLASS_DIALOGUE = [
+  { speaker: "A", ja: "家に帰ったら、何をしますか。", ru: "Что будешь делать, когда вернёшься домой?", targetIds: ["target_1"] },
+  { speaker: "B", ja: "安かったら、買い物に行きます。", ru: "Если будет дёшево, пойду за покупками.", targetIds: ["target_2"] },
+  { speaker: "A", ja: "日曜日だったら、私も行きたいです。", ru: "Если будет воскресенье, я тоже хочу пойти.", targetIds: ["target_3"] },
+  { speaker: "B", ja: "雨が降っても、行きますよ。", ru: "Даже если пойдёт дождь, я пойду.", targetIds: ["target_4"] },
+  { speaker: "A", ja: "遠くても、いいですか。", ru: "Даже если далеко, ничего?", targetIds: ["target_5"] },
+  { speaker: "B", ja: "日曜日でも、大丈夫です。", ru: "Даже в воскресенье всё в порядке.", targetIds: ["target_6"] }
+];
+
+function buildWordClassContent(profile, matrices, targetOf) {
+  const only = (ids) => ids.map(targetOf);
+  return {
+    schemaVersion: "guided_grammar_lesson_content_v1",
+    grammarProfile: profile,
+    phases: {
+      warmup: {
+        drills: profile.targets.map((target) => {
+          const [, ja, ru] = WORD_CLASS_ITEMS.find(([id]) => targetOf(id) === target.id);
+          return drill("model", [target.id], [seg("ja", ja)], [seg("ru", ru)]);
+        })
+      },
+      recognition: {
+        drills: WORD_CLASS_ITEMS.map(([id, ja, ru]) => drill("recognize", only([id]), [seg("ja", ja)], [seg("ru", ru)]))
+      },
+      production: {
+        drills: WORD_CLASS_ITEMS.map(([id, , , cueRu, answerJa]) => drill("produce", only([id]), [seg("ru", cueRu)], [seg("ja", answerJa)]))
+      },
+      contrastOrVariation: { matrices },
+      quiz: {
+        drills: WORD_CLASS_ITEMS.map(([id, , , , , quizJa, label]) => drill("classify", only([id]), [seg("ja", quizJa)], [seg("ru", label)]))
+      }
+    },
+    dialogue: {
+      titleRu: "Планы на выходные",
+      lines: WORD_CLASS_DIALOGUE.map((line) => ({ ...line, targetIds: only(line.targetIds) }))
+    }
+  };
+}
+
+const WORD_CLASS_TARGETS_CONTENT = buildWordClassContent(
+  WORD_CLASS_TARGETS_PROFILE,
+  WORD_CLASS_MATRICES,
+  (targetId) => targetId
+);
+
+// The same lesson with the two grammar patterns as targets. Each matrix applies
+// both patterns to a core of one word class.
+const CONDITIONAL_CONCESSIVE_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Условие и уступка",
+  focusKind: "contrast_set",
+  scopeRu: "Условие и уступка с глаголами, прилагательными и существительными",
+  targets: [
+    {
+      id: "conditional",
+      labelRu: "условие",
+      patternJa: "～たら",
+      meaningRu: "если или когда",
+      usageRu: "Говорим, что произойдёт при условии",
+      formationRu: "Образуется по-разному от глагола, прилагательного и существительного; формы показаны в примерах",
+      variationsJa: ["行ったら", "高かったら", "雨だったら"]
+    },
+    {
+      id: "concessive",
+      labelRu: "уступка",
+      patternJa: "～ても",
+      meaningRu: "даже если",
+      usageRu: "Говорим, что результат не изменится",
+      formationRu: "Образуется по-разному от глагола, прилагательного и существительного; формы показаны в примерах",
+      variationsJa: ["行っても", "高くても", "雨でも"]
+    }
+  ],
+  relationships: [
+    { kind: "contrast", targetIds: ["conditional", "concessive"], explanationRu: "Условие связывает действие с исходом, а уступка говорит, что исход не зависит от условия" }
+  ],
+  recommendedDrillCapabilities: ["model", "recognize", "produce", "compare", "classify"]
+};
+
+const CONDITIONAL_CONCESSIVE_TARGET_OF = (targetId) => (Number(targetId.replace("target_", "")) <= 3 ? "conditional" : "concessive");
+
+const CONDITIONAL_CONCESSIVE_CONTENT = buildWordClassContent(
+  CONDITIONAL_CONCESSIVE_PROFILE,
+  WORD_CLASS_MATRICES.map((matrix) => ({
+    lexicalCore: matrix.lexicalCore,
+    rows: matrix.rows.map((row) => ({ ...row, targetId: CONDITIONAL_CONCESSIVE_TARGET_OF(row.targetId) }))
+  })),
+  CONDITIONAL_CONCESSIVE_TARGET_OF
+);
+
+const MIXED_WORD_CLASS_FIXTURES = Object.freeze([
+  Object.freeze({ id: "word_class_targets", content: WORD_CLASS_TARGETS_CONTENT }),
+  Object.freeze({ id: "conditional_concessive", content: CONDITIONAL_CONCESSIVE_CONTENT })
+]);
+
+function cloneMixedFixtureContent(fixtureId) {
+  const fixture = MIXED_WORD_CLASS_FIXTURES.find((entry) => entry.id === fixtureId);
+  if (!fixture) {
+    throw new Error(`Unknown mixed word-class fixture: ${fixtureId}`);
+  }
+  return JSON.parse(JSON.stringify(fixture.content));
+}
+
 module.exports = {
   GUIDED_GRAMMAR_LESSON_FIXTURES,
+  MIXED_WORD_CLASS_FIXTURES,
+  WORD_CLASS_MATRICES,
   CONTRAST_SET_CONTENT,
   SINGLE_PATTERN_CONTENT,
   CONTEXTUAL_CHOICE_CONTENT,
   TRANSFORMATION_SYSTEM_CONTENT,
   getGuidedGrammarLessonFixture,
-  cloneFixtureContent
+  cloneFixtureContent,
+  cloneMixedFixtureContent
 };

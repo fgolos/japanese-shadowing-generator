@@ -59,6 +59,88 @@ The content review receives the validated profile as fixed context and reviews
 only `phases` and `dialogue`. The profile is attached by the runtime, so an
 objection against it could never be repaired by the content generator.
 
+### Review output is item-level
+
+The reviewer answers boolean checks **and** lists `issues`, each with the
+`check` it supports, a JSON `pointer` to the exact item, and `problemRu`. The
+prompt defines the checks that decide the contrast phase
+(`GUIDED_GRAMMAR_CHECK_DEFINITIONS` in `guidedGrammarReviewChecks.js`);
+`targetAttributionCorrect` was previously not defined at all.
+
+- Corrections sent to the next round read `[check] pointer: problem`, next to the
+  preserved rejected attempt.
+- A check that fails without any issue becomes an explicit correction that
+  restates what the check requires, and a `check_without_issue=<check>`
+  diagnostic, rather than a blind retry.
+- A rejection's public failure diagnostics now include, for the first eight
+  issues, `issue <check> <pointer>: <problem>` (problem text capped at 120
+  characters), after the existing `failed_check=` lines. They pass the same
+  allow-list sanitizer as every other failure diagnostic, so nothing about
+  prompts, provider bodies or credentials is added.
+- If a repair round returns the **same lesson** and meets the **same
+  objections** as the round before, the remaining round is not spent and the
+  failure carries `review_not_converging`. A lesson that changed, or an
+  objection that changed, still gets its round.
+
+## Diagnostic trace (optional, local)
+
+A rejected lesson used to leave only the stage and the names of the failed
+checks, because the profile, the content candidates and the reviewer's issues
+existed only in memory. The trace keeps them, **only when you ask for it**.
+
+```powershell
+# Enable for one run (PowerShell). Off by default.
+$env:GUIDED_GRAMMAR_TRACE = '1'
+
+# Optional: choose the directory (default: runtime/traces/guided-grammar).
+$env:GUIDED_GRAMMAR_TRACE_DIR = 'C:\some\folder'
+```
+
+Both can also be set in `.env`. With tracing on, the server prints one line,
+`[guided-grammar-trace] <file>`, when a guided request starts. The file is
+rewritten after every step, so an interrupted request still leaves a readable
+trace.
+
+Read it without any provider call:
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8   # Japanese and Russian text
+npm run trace:guided                      # the newest trace
+npm run trace:guided -- path\to\guided-20261118-120000-ab12.json
+```
+
+The report lists the request, the grammar profile, each analysis and content
+round (structural attempts and their diagnostics, the corrections sent in), and
+for every reviewer issue the check, the reason, and the **actual item** the
+pointer names, taken from that round's candidate.
+
+What is stored (`guided_grammar_trace_v1`): the request, the validated profile,
+the budget, per round the content candidate as the model wrote it, the
+reviewer's failed checks, issues and corrections, and the outcome with the same
+diagnostics the failure response carries.
+
+What is never stored: prompts, provider request or response envelopes, HTTP
+headers, API keys, environment settings. The trace is built only from parsed
+objects the pipeline already holds, and every value still passes a redactor
+(sensitive key names, credential-like strings, `data:` URLs and long base64
+runs are replaced; strings are capped at 20 000 characters, the file at 2 MB).
+It is never returned by an endpoint or included in evaluation reports, it is
+written under the git-ignored `runtime/` directory by default, and tracing is
+disabled when `NODE_ENV=production`. A write failure never affects generation.
+If you point `GUIDED_GRAMMAR_TRACE_DIR` somewhere inside the repository, keep it
+out of version control yourself: it contains your requests and the generated
+lessons.
+
+### Reading a rejection
+
+| What the trace shows | Meaning | Where the repair lives |
+|---|---|---|
+| Rejected items are plainly wrong Japanese or Russian | The reviewer was right | Content prompt or model |
+| A matrix pairs a target with a core of another word class | The profile's targets cannot share a core | The analyzer (targets) or the matrix grouping instructions |
+| The reviewer objects to correct Japanese, or an item that fits two targets | A reviewer false positive | The check definitions in `guidedGrammarReviewChecks.js` |
+| A check failed with no issue (`check_without_issue`) | The reviewer did not say what is wrong | The reviewer prompt |
+| `review_not_converging` | The model did not change the lesson, or cannot | Look at the corrections it received |
+
 Corrections are repairs, not blind regenerations. Whenever content is rejected,
 by the structural contract (`MAX_CONTENT_ATTEMPTS`) or by the semantic reviewer
 (`MAX_REVIEW_ROUNDS`, one generation plus two repair rounds), the next prompt
@@ -98,6 +180,14 @@ narrowing. It must never silently drop essential distinctions.
 Target ids are opaque. Production code never branches on a target id, a Japanese
 pattern string, or a grammar name.
 
+A pattern that is formed differently for different word classes (verbs,
+adjectives, nouns) is **one target**: the analyzer describes each class in
+`formationRu` and `variationsJa` instead of declaring the pattern once per word
+class. Separate targets are for forms that are genuinely different things to
+learn. The contrast phase then gives each word class its own matrix (see
+Contract 2). A profile that does declare word-class-specific targets is still
+supported: their matrices are grouped by compatibility.
+
 ## Exercise primitives
 
 The hands-free content generator may only compose the lesson from this allow
@@ -125,12 +215,24 @@ Each drill carries: an allow-listed `type`, `targetIds`, `promptSegments` and
 `answerSegments` (each segment declares its `language`, `ja` or `ru`).
 
 `contrastOrVariation` is different: it carries `matrices[]`. A matrix declares
-one `lexicalCore { kind, ja, stemJa, ru }` and exactly one row per profile
-target, so a single lexical proposition is heard passing through every target
-while only the practised grammar changes. `kind` is one of `verb`, `adjective`,
-`noun_predicate` or `sentence_frame`, which keeps the model usable for verb
-morphology, adjective paradigms, particle contrasts and sentence-level
-distinctions alike. The phase may add optional extra drills after its matrices.
+one `lexicalCore { kind, ja, stemJa, ru }` and one row for each target that can
+grammatically be applied to that core, so the learner hears one lexical core
+pass through those targets while only the practised grammar changes. `kind` is
+one of `verb`, `adjective`, `noun_predicate` or `sentence_frame`, which keeps
+the model usable for verb morphology, adjective paradigms, particle contrasts
+and sentence-level distinctions alike. The phase may add optional extra drills
+after its matrices.
+
+A matrix covers a **compatible subset** of the targets, not necessarily all of
+them. Targets that belong to different word classes cannot share one core (a
+verb core cannot take an adjective-specific target), so each compatible group
+gets its own matrix with a core of the fitting kind, and the matrices together
+cover every target. A target never repeats inside one matrix. A lesson uses at
+most `MAX_CONTRAST_MATRICES` (3) matrices. When all targets fit one core, each
+matrix covers all of them and the length budget (1 / 2 / 3 matrices for short /
+normal / long) decides how many are used. When the targets need several groups,
+**coverage takes precedence over the length budget**, up to that ceiling
+(`selectContrastMatrices`).
 
 The LLM never emits pauses, speeds, voice ids, repeated passes, or raw episode
 sections. Validation rejects any such field.
@@ -153,13 +255,25 @@ Additional semantic validation:
   Russian explanation. Additional or reordered segments are rejected;
 - every contrast matrix is validated structurally: `stemJa` must be copied from
   the core (the piece of `lexicalCore.ja` that never inflects) and must appear
-  in every row, everything after the core may only contain kanji contributed by
-  that row's target pattern, and all rows must express the same proposition. A
+  in every row. The checks that follow apply to the **core clause** of a row:
+  the text from the previous clause break to the next one (`、 ， 。 ！ ？`).
+  Within it, everything after the core may only contain kanji contributed by
+  that row's target pattern, and all rows must keep the same core clause. A
   shared scene or topic word combined with unrelated predicates therefore fails,
-  which is what separates a real lexical core from a decorative anchor. The
-  diagnostics name the offending stem and what it has to be, because they are
-  fed back to the model as corrections;
-- `contrastOrVariation` always contains at least one complete matrix;
+  which is what separates a real lexical core from a decorative anchor.
+  Grammar that joins the core to a second clause (a condition, a concession, a
+  reason, a time frame) puts a comma between the clauses, and the continuation
+  after it is **not compared**: a condition and a concession need different
+  outcomes, so `駅に行ったら、電話します。` and `駅に行っても、会えません。` are one
+  matrix. Before this rule every kanji after the core had to belong to the
+  pattern, which rejected exactly these sentences. The diagnostics name the
+  offending character and say to add the comma, because they are fed back to
+  the model as corrections. These kanji checks are a lexical proxy; the
+  semantic reviewer's `contrastMatrixSharesLexicalCore` and
+  `contrastOrVariationCoherent` remain the judge of whether a matrix is really
+  coherent;
+- the matrices together cover every target (the coverage rule above);
+- `contrastOrVariation` always contains at least one matrix;
 - no verbatim duplicate prompts inside a phase;
 - Japanese speech contains Japanese script but no Cyrillic or Latin text;
   Russian speech contains Cyrillic but no Japanese or Latin text;
@@ -176,7 +290,7 @@ Every guided grammar episode has exactly these 10 sections, in this order:
 | 1 | `guided_warmup` | Model of the important forms, meanings and contrasts. |
 | 2 | `recognition_drill` | Hear Japanese and say its full Russian meaning. |
 | 3 | `production_drill` | Produce Japanese from a Russian cue. |
-| 4 | `contrast_or_variation_drill` | One lexical core heard through every target, row by row. |
+| 4 | `contrast_or_variation_drill` | One lexical core heard through the targets that fit it, row by row; one matrix per compatible group. |
 | 5 | `dialogue_recognition` | One line at a time: JA -> comprehension pause -> RU. |
 | 6 | `dialogue_repeat` | Same lines, same order: JA -> repetition pause. No Russian translations. |
 | 7 | `dialogue_shadowing` | Same dialogue once, continuous, alternating Japanese voices. |

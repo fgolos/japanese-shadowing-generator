@@ -217,6 +217,7 @@ function sanitizePlannedFailureDiagnostics(raw) {
 }
 
 module.exports = {
+  SENSITIVE_DIAGNOSTIC_PATTERN,
   PLANNED_FAILURE_DIAGNOSTICS_ALLOWLIST: Object.freeze([
     "component",
     "stage",

@@ -9,7 +9,7 @@
 // the Japanese the learner is expected to produce.
 
 const { resolvePracticeLength } = require("./drillCoreProfiles");
-const { PRODUCTION_PRIMITIVES } = require("./guidedGrammarLessonContentContract");
+const { PRODUCTION_PRIMITIVES, MAX_CONTRAST_MATRICES, selectContrastMatrices } = require("./guidedGrammarLessonContentContract");
 
 // Hard ceiling from the episode contract.
 const MAX_PAUSE_MS = 10000;
@@ -71,9 +71,6 @@ const MAX_DRILLS_PER_PHASE = 18;
 // Maximum warmup reinforcement beyond the one mandatory model per target.
 const MAX_EXTRA_WARMUP_DRILLS = 4;
 const MAX_DIALOGUE_LINES = 14;
-// A contrast matrix always covers every target once, so matrices are counted in
-// whole matrices rather than in rows.
-const MAX_CONTRAST_MATRICES = 3;
 
 function clamp(value, min, max) {
   const numeric = Number(value);
@@ -152,9 +149,12 @@ function resolveGuidedGrammarLessonBudget(input) {
     // volume already guarantees the budget cannot fall below the target count.
     recognition: resolvePhaseCount("recognition", targetCount, multiplier, floors, caps),
     production: resolvePhaseCount("production", targetCount, multiplier, floors, caps),
-    // A matrix is one complete pass of one lexical core through every target,
-    // so the contrast phase scales in whole matrices, not in rows.
+    // A matrix is one complete pass of one lexical core through the targets that
+    // fit it, so the contrast phase scales in whole matrices, not in rows. When
+    // the targets need several compatible groups, coverage takes precedence over
+    // this count (see selectContrastMatrices), up to MAX_CONTRAST_MATRICES.
     contrastMatrices: Math.min(multiplier, MAX_CONTRAST_MATRICES),
+    maxContrastMatrices: MAX_CONTRAST_MATRICES,
     quiz: resolvePhaseCount("quiz", targetCount, multiplier, floors, caps),
     // Warmup always models every target once; extra reinforcement is bounded.
     warmupExtra: MAX_EXTRA_WARMUP_DRILLS,
@@ -243,14 +243,6 @@ function selectWarmupDrills(drills, targetIds, extraLimit) {
 
 // The three dialogue passes always project the SAME line list, so the line
 // budget is applied once, here, and never per pass.
-// Whole contrast matrices are selected in order; a matrix is never truncated,
-// because a partial matrix would stop covering every target.
-function selectContrastMatrices(matrices, limit) {
-  const list = Array.isArray(matrices) ? matrices : [];
-  const bounded = Math.max(1, Math.min(MAX_CONTRAST_MATRICES, Number.isInteger(limit) ? limit : 1));
-  return list.slice(0, bounded);
-}
-
 function selectDialogueLines(lines, limit) {
   const source = Array.isArray(lines) ? lines : [];
   const maxLines = Math.max(2, Number.isInteger(limit) ? limit : source.length);

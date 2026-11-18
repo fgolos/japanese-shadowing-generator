@@ -11,7 +11,8 @@ const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
 const { LESSON_PHASES } = require("./guidedGrammarLessonContentContract");
 const {
   GUIDED_GRAMMAR_REVIEW_CHECKS,
-  GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS
+  GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS,
+  GUIDED_GRAMMAR_CHECK_DEFINITIONS
 } = require("./guidedGrammarReviewChecks");
 
 const GUIDED_GRAMMAR_REVIEW_ERROR_CODE = "GUIDED_GRAMMAR_REVIEW_INVALID";
@@ -19,6 +20,57 @@ const GUIDED_GRAMMAR_REVIEW_ERROR_CODE = "GUIDED_GRAMMAR_REVIEW_INVALID";
 // Every check the reviewer must answer. A missing or false check is a rejection.
 const REVIEW_CHECKS = GUIDED_GRAMMAR_REVIEW_CHECKS;
 const PROFILE_REVIEW_CHECKS = GUIDED_GRAMMAR_PROFILE_REVIEW_CHECKS;
+
+// Bounds for what a review may carry forward. The problem text goes back into
+// the next generation prompt; the shorter form goes into failure diagnostics.
+const MAX_REVIEW_ISSUES = 20;
+const MAX_CORRECTIONS = 10;
+const MAX_PROBLEM_CHARS = 300;
+const MAX_DIAGNOSTIC_ISSUES = 8;
+const MAX_DIAGNOSTIC_PROBLEM_CHARS = 120;
+
+function clip(value, maxChars) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}\u2026` : text;
+}
+
+// One reviewer issue, reduced to the three fields the pipeline uses. `check` is
+// the review check the issue supports; it is empty when the reviewer left it out.
+function normalizeIssue(raw, knownChecks) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const check = String(source.check || "").trim();
+  return {
+    check: knownChecks.includes(check) ? check : "",
+    pointer: clip(source.pointer, 160),
+    problemRu: clip(source.problemRu, MAX_PROBLEM_CHARS)
+  };
+}
+
+function describeIssueForCorrection(issue) {
+  const label = issue.check ? `[${issue.check}] ` : "";
+  const detail = issue.pointer && issue.problemRu
+    ? `${issue.pointer}: ${issue.problemRu}`
+    : issue.problemRu || issue.pointer;
+  return detail ? `${label}${detail}` : "";
+}
+
+// A failed check the reviewer did not explain with any item gives the generator
+// nothing to repair. Issues that name no check are assumed to explain the failed
+// checks, so only a failure with no issue at all counts as unexplained.
+function findUnexplainedChecks(failedChecks, issues) {
+  const anyUntaggedIssue = issues.some((issue) => !issue.check);
+  return failedChecks.filter(
+    (check) => !anyUntaggedIssue && !issues.some((issue) => issue.check === check)
+  );
+}
+
+// The correction for such a check says so and restates what the check requires.
+function describeUnexplainedCheck(check) {
+  const definition = GUIDED_GRAMMAR_CHECK_DEFINITIONS[check];
+  return definition
+    ? `[${check}] The reviewer rejected this without naming an item. Re-examine every item against this requirement: ${definition}`
+    : `[${check}] The reviewer rejected this without naming an item. Re-examine every item that this check covers.`;
+}
 
 // The original runtime request, rendered for the reviewer.
 //
@@ -68,7 +120,10 @@ function checksShape(checkNames) {
     '{ "valid": boolean, "checks": {',
     checkNames.map((check) => `    "${check}": boolean`).join(",\n"),
     "  },",
-    '  "issues": [{ "pointer": string, "problemRu": string }] }'
+    '  "issues": [{ "check": string, "pointer": string, "problemRu": string }] }',
+    "Every failed check needs at least one issue. `check` is the name of the failed check the",
+    "issue supports, and `pointer` is the JSON pointer of the exact item. Do not fail a check",
+    "without saying which item breaks it."
   ].join("\n");
 }
 
@@ -136,6 +191,7 @@ function buildGuidedGrammarReviewPrompt(input) {
     "- Japanese must be grammatically correct and natural for the declared level.",
     "- Russian must faithfully express the Japanese meaning or cue.",
     "- Every drill must genuinely practise the targets it declares.",
+    `- targetAttributionCorrect: ${GUIDED_GRAMMAR_CHECK_DEFINITIONS.targetAttributionCorrect}`,
     "- phasePurposeRespected: recognition is Japanese-to-Russian, production is",
     "  Russian-to-Japanese, and quiz is a Japanese listening check.",
     "- Prompts must be answerable without a screen and answer reveals must be correct.",
@@ -145,12 +201,8 @@ function buildGuidedGrammarReviewPrompt(input) {
     "  segment is natural Russian only, so each segment can be sent to one TTS voice.",
     "- recognitionRevealsFullMeaning: every recognition reveal states what the Japanese sentence",
     "  actually means in Russian. A bare grammatical category name is not a meaning.",
-    "- contrastMatrixSharesLexicalCore: in every contrast matrix the declared lexical core is the",
-    "  real predicate of every row and all rows express the same proposition, with only the",
-    "  practised grammar changing. A shared scene or topic word combined with different verbs is",
-    "  not a lexical core and must fail this check.",
-    "- contrastOrVariationCoherent: the matrices form one purposeful contrast or variation set",
-    "  and each of them covers every declared target exactly once.",
+    `- contrastMatrixSharesLexicalCore: ${GUIDED_GRAMMAR_CHECK_DEFINITIONS.contrastMatrixSharesLexicalCore}`,
+    `- contrastOrVariationCoherent: ${GUIDED_GRAMMAR_CHECK_DEFINITIONS.contrastOrVariationCoherent}`,
     "- Content must stay inside the declared scope and learner level.",
     `- All ${LESSON_PHASES.length} phases and the dialogue must be internally coherent.`,
     "- registerConsistent: Russian instructions use one consistent form of address and the",
@@ -208,28 +260,41 @@ function createGuidedGrammarSemanticReviewer(options) {
       ? parsed.checks
       : {};
     const failedChecks = checkNames.filter((check) => checks[check] !== true);
-    const issues = Array.isArray(parsed && parsed.issues) ? parsed.issues : [];
+    const issues = (Array.isArray(parsed && parsed.issues) ? parsed.issues : [])
+      .slice(0, MAX_REVIEW_ISSUES)
+      .map((issue) => normalizeIssue(issue, checkNames))
+      .filter((issue) => issue.pointer || issue.problemRu);
     const valid = parsed && parsed.valid === true && failedChecks.length === 0;
     const label = stage.toUpperCase();
+    const unexplained = valid ? [] : findUnexplainedChecks(failedChecks, issues);
 
     return {
       ok: true,
       valid,
       failedChecks,
       issues,
-      // Corrections are safe, structural strings: a pointer and the reviewer's
-      // own Russian problem description. No raw provider prose is forwarded.
+      unexplainedChecks: unexplained,
+      // Corrections are safe, structural strings: the check, a pointer and the
+      // reviewer's own Russian problem description. No raw provider prose is
+      // forwarded. A check that failed without any item is stated as such.
       corrections: issues
-        .map((issue) => {
-          const pointer = String((issue && issue.pointer) || "").trim();
-          const problem = String((issue && issue.problemRu) || "").trim();
-          return pointer && problem ? `${pointer}: ${problem}` : problem || pointer;
-        })
+        .map(describeIssueForCorrection)
         .filter(Boolean)
-        .slice(0, 10),
+        .concat(unexplained.map(describeUnexplainedCheck))
+        .slice(0, MAX_CORRECTIONS),
+      // Diagnostics reach the failure result, so they stay short: which checks
+      // failed and, for the first few issues, which item and why. Without the
+      // item lines a rejection can only be explained as "failed_check=...".
       diagnostics: valid
         ? [`GUIDED_GRAMMAR_${label}_OK`]
-        : [`GUIDED_GRAMMAR_${label}_REJECTED`, ...failedChecks.map((check) => `failed_check=${check}`)]
+        : [
+          `GUIDED_GRAMMAR_${label}_REJECTED`,
+          ...failedChecks.map((check) => `failed_check=${check}`),
+          ...issues.slice(0, MAX_DIAGNOSTIC_ISSUES).map(
+            (issue) => `issue ${issue.check || "unspecified"} ${issue.pointer || "-"}: ${clip(issue.problemRu, MAX_DIAGNOSTIC_PROBLEM_CHARS)}`
+          ),
+          ...unexplained.map((check) => `check_without_issue=${check}`)
+        ]
     };
   }
 

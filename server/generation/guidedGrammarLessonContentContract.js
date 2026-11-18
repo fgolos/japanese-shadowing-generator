@@ -253,11 +253,48 @@ function describeSet(values) {
   return Array.from(values).sort().join("");
 }
 
-// A contrast matrix must pass ONE lexical proposition through EVERY target, so
-// the learner hears the same meaning change grammatical shape. This is what
-// separates a real contrast matrix from unrelated sentences that merely share a
-// scene word.
-function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
+// Clause boundaries inside one spoken sentence.
+const CLAUSE_BREAK_RE = /[、，。！？!?]/;
+
+// The clause of a row that holds the lexical core: from the previous clause
+// break up to the next one. Grammar that joins the core to another clause (a
+// condition, a concession, a reason, a time frame) puts the continuation after
+// a clause break, and that continuation is allowed to differ from row to row:
+// a condition and a concession need different outcomes to make sense. Only the
+// core clause is compared across rows.
+function coreClauseOf(ja, stem) {
+  const text = String(ja || "");
+  const stemIndex = text.indexOf(stem);
+  if (stemIndex < 0) {
+    return { clause: text, tail: "" };
+  }
+  let start = 0;
+  for (let index = stemIndex - 1; index >= 0; index -= 1) {
+    if (CLAUSE_BREAK_RE.test(text[index])) {
+      start = index + 1;
+      break;
+    }
+  }
+  let end = text.length;
+  for (let index = stemIndex + stem.length; index < text.length; index += 1) {
+    if (CLAUSE_BREAK_RE.test(text[index])) {
+      end = index;
+      break;
+    }
+  }
+  return { clause: text.slice(start, end), tail: text.slice(stemIndex + stem.length, end) };
+}
+
+// A contrast matrix passes ONE lexical core through the targets that can be
+// applied to it, so the learner hears the same core change grammatical shape.
+// This is what separates a real contrast matrix from unrelated sentences that
+// merely share a scene word.
+//
+// A matrix covers a compatible subset of the profile's targets, not
+// necessarily all of them: targets that belong to different word classes cannot
+// share one core, and forcing them to would demand ungrammatical Japanese. The
+// matrices of a lesson together cover every target (checked by the caller).
+function checkContrastMatrix(matrix, index, profile, diagnostics) {
   const pointer = `/phases/contrastOrVariation/matrices/${index}`;
   const core = matrix.lexicalCore;
   const stem = String(core.stemJa || "");
@@ -276,7 +313,7 @@ function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
 
   const rows = matrix.rows;
   const seenTargetIds = new Set();
-  const contentKanjiPerRow = [];
+  const coreClauseKanjiPerRow = [];
 
   rows.forEach((row, rowIndex) => {
     const rowPointer = `${pointer}/rows/${rowIndex}`;
@@ -306,43 +343,42 @@ function checkContrastMatrix(matrix, index, profile, targetIds, diagnostics) {
       return;
     }
 
-    // Everything after the core is the practised grammatical ending. It may
-    // only contain kanji that the target pattern itself contributes.
-    const tail = ja.slice(ja.lastIndexOf(stem) + stem.length);
+    // Everything after the core inside its clause is the practised grammatical
+    // ending. It may only contain kanji that the target pattern itself
+    // contributes. A continuation after a clause break is not part of it.
+    const { clause, tail } = coreClauseOf(ja, stem);
     const patternKanji = kanjiSet(target.patternJa);
     for (const character of kanjiSet(tail)) {
       if (!patternKanji.has(character)) {
         diagnostics.push(
-          `${rowPointer}/ja must end with the target pattern applied to ${core.ja}, not with another predicate; `
-          + `"${character}" follows stemJa "${stem}", so stemJa must include it if it belongs to the core predicate`
+          `${rowPointer}/ja must end the clause that holds ${core.ja} with the target pattern, not with another predicate; `
+          + `"${character}" follows stemJa "${stem}" in that clause. If the grammar continues into a second clause, `
+          + `separate the clauses with a comma (、) so only the first is compared; if "${character}" belongs to the `
+          + "core predicate, stemJa must include it"
         );
         return;
       }
     }
 
     const rowContentKanji = new Set();
-    for (const character of kanjiSet(ja)) {
+    for (const character of kanjiSet(clause)) {
       if (!patternKanji.has(character)) {
         rowContentKanji.add(character);
       }
     }
-    contentKanjiPerRow.push({ pointer: rowPointer, kanji: rowContentKanji });
+    coreClauseKanjiPerRow.push({ pointer: rowPointer, kanji: rowContentKanji });
   });
 
-  for (const targetId of targetIds) {
-    if (!seenTargetIds.has(targetId)) {
-      diagnostics.push(`${pointer}/rows must contain one row for target ${targetId}`);
-    }
-  }
-
-  // The lexical proposition itself must be identical in every row; only the
-  // grammar may change. A shared scene word plus unrelated predicates fails.
-  const [first, ...rest] = contentKanjiPerRow;
+  // The core clause must hold the same lexical content in every row; only the
+  // grammar may change there. A shared scene word plus unrelated predicates
+  // fails. What follows a clause break is deliberately not compared.
+  const [first, ...rest] = coreClauseKanjiPerRow;
   if (first) {
     for (const row of rest) {
       if (!sameSet(first.kanji, row.kanji)) {
         diagnostics.push(
-          `${row.pointer}/ja must express the same proposition as the other rows (${describeSet(first.kanji)} vs ${describeSet(row.kanji)})`
+          `${row.pointer}/ja must keep the same core clause as the other rows (${describeSet(first.kanji)} vs ${describeSet(row.kanji)}); `
+          + "only the practised grammar may change before the first comma (、)"
         );
       }
     }
@@ -354,6 +390,44 @@ function drillPromptKey(drill) {
   return segments
     .map((segment) => `${segment.language}:${String(segment.text || "").replace(/\s+/g, " ").trim()}`)
     .join("|");
+}
+
+// A lesson uses at most this many contrast matrices, whatever the length.
+const MAX_CONTRAST_MATRICES = 3;
+
+// Choose which matrices a lesson uses. Coverage comes first: a matrix is taken
+// while it adds a target no chosen matrix covers yet, so a lesson whose targets
+// need several compatible groups never loses a group to the length budget. The
+// remaining slots, up to `limit`, are then filled in authored order. The result
+// keeps authored order and never exceeds MAX_CONTRAST_MATRICES. Whole matrices
+// only: a partial matrix would stop being a complete contrast.
+function selectContrastMatrices(matrices, limit, targetIds) {
+  const list = Array.isArray(matrices) ? matrices : [];
+  const wanted = Math.max(1, Math.min(MAX_CONTRAST_MATRICES, Number.isInteger(limit) ? limit : 1));
+  const covered = new Set();
+  const chosen = new Set();
+
+  list.forEach((matrix, index) => {
+    if (chosen.size >= MAX_CONTRAST_MATRICES) {
+      return;
+    }
+    const ids = (Array.isArray(matrix && matrix.rows) ? matrix.rows : []).map((row) => row.targetId);
+    const addsTarget = (Array.isArray(targetIds) ? targetIds : ids).some(
+      (targetId) => ids.includes(targetId) && !covered.has(targetId)
+    );
+    if (addsTarget) {
+      chosen.add(index);
+      ids.forEach((targetId) => covered.add(targetId));
+    }
+  });
+
+  list.forEach((_matrix, index) => {
+    if (chosen.size < wanted && !chosen.has(index)) {
+      chosen.add(index);
+    }
+  });
+
+  return list.filter((_matrix, index) => chosen.has(index));
 }
 
 // Validate a guided_grammar_lesson_content_v1 object.
@@ -425,17 +499,29 @@ function validateGuidedGrammarLessonContent(content) {
   }
 
   // The contrast phase is built from complete matrices. Each matrix passes one
-  // lexical core through every target, which is also how that phase covers the
-  // profile.
+  // lexical core through the targets that fit it; the matrices the lesson will
+  // actually use must together cover every target.
   const matrices = Array.isArray(content.phases.contrastOrVariation.matrices)
     ? content.phases.contrastOrVariation.matrices
     : [];
   matrices.forEach((matrix, index) => {
-    checkContrastMatrix(matrix, index, content.grammarProfile, targetIds, diagnostics);
+    checkContrastMatrix(matrix, index, content.grammarProfile, diagnostics);
+  });
+  const usedMatrices = selectContrastMatrices(matrices, MAX_CONTRAST_MATRICES, targetIds);
+  for (const matrix of usedMatrices) {
     for (const row of matrix.rows) {
       coverageByPhase.get("contrastOrVariation").add(row.targetId);
     }
-  });
+  }
+  if (matrices.length > MAX_CONTRAST_MATRICES && usedMatrices.length < matrices.length) {
+    const unreached = targetIds.filter((targetId) => !coverageByPhase.get("contrastOrVariation").has(targetId));
+    if (unreached.length > 0) {
+      diagnostics.push(
+        `/phases/contrastOrVariation must cover every target within ${MAX_CONTRAST_MATRICES} matrices: `
+        + "group the targets that fit one lexical core together instead of adding matrices"
+      );
+    }
+  }
 
   // The warmup is a deterministic matrix: one short model row per target,
   // without extra repetitions invented by the model.
@@ -527,6 +613,8 @@ module.exports = {
   MIN_RECOGNITION_MEANING_WORDS,
   PRODUCTION_PRIMITIVES,
   EXERCISE_PRIMITIVES,
+  MAX_CONTRAST_MATRICES,
+  selectContrastMatrices,
   GUIDED_GRAMMAR_LESSON_CONTENT_ERROR_CODES,
   guidedGrammarLessonContentSchema,
   validateGuidedGrammarLessonContent
