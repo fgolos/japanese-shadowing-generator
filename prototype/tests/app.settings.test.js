@@ -2,39 +2,43 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
-  extractReferenceImageFileFromDataTransfer,
+  extractReferenceImageFilesFromDataTransfer,
   resolveDownloadState,
   sanitizeMp3DownloadNameBase,
   resolveBulkDownloadTitle
 } = require("../scripts/app.js");
 
-test("extractReferenceImageFileFromDataTransfer prefers image files", () => {
-  const imageFile = { type: "image/png", name: "page.png", size: 1024 };
+test("extractReferenceImageFilesFromDataTransfer returns every image file in the order supplied", () => {
+  const firstImage = { type: "image/png", name: "page-1.png", size: 1024 };
+  const textFile = { type: "text/plain", name: "notes.txt", size: 15 };
+  const secondImage = { type: "image/jpeg", name: "page-2.jpg", size: 2048 };
+
+  const resolved = extractReferenceImageFilesFromDataTransfer({
+    files: [firstImage, textFile, secondImage]
+  });
+
+  assert.deepEqual(resolved, [firstImage, secondImage]);
+});
+
+test("extractReferenceImageFilesFromDataTransfer falls back to the first dropped file when no image type is present", () => {
+  const pdfFile = { type: "application/pdf", name: "worksheet.pdf", size: 2200 };
   const textFile = { type: "text/plain", name: "notes.txt", size: 15 };
 
-  const resolved = extractReferenceImageFileFromDataTransfer({
-    files: [textFile, imageFile]
+  const resolved = extractReferenceImageFilesFromDataTransfer({
+    files: [pdfFile, textFile]
   });
 
-  assert.equal(resolved, imageFile);
+  // One file, so the form can explain why it was not accepted.
+  assert.deepEqual(resolved, [pdfFile]);
 });
 
-test("extractReferenceImageFileFromDataTransfer falls back to first dropped file when no image type is present", () => {
-  const pdfFile = { type: "application/pdf", name: "worksheet.pdf", size: 2200 };
-
-  const resolved = extractReferenceImageFileFromDataTransfer({
-    files: [pdfFile]
-  });
-
-  assert.equal(resolved, pdfFile);
-});
-
-test("extractReferenceImageFileFromDataTransfer can read image clipboard items", () => {
+test("extractReferenceImageFilesFromDataTransfer can read image clipboard items", () => {
   const clipboardImage = { type: "image/webp", name: "clip.webp", size: 3000 };
 
-  const resolved = extractReferenceImageFileFromDataTransfer({
+  const resolved = extractReferenceImageFilesFromDataTransfer({
     files: [],
     items: [
+      { kind: "string", type: "text/plain" },
       {
         kind: "file",
         type: "image/webp",
@@ -45,7 +49,12 @@ test("extractReferenceImageFileFromDataTransfer can read image clipboard items",
     ]
   });
 
-  assert.equal(resolved, clipboardImage);
+  assert.deepEqual(resolved, [clipboardImage]);
+});
+
+test("extractReferenceImageFilesFromDataTransfer returns nothing for a text-only paste", () => {
+  assert.deepEqual(extractReferenceImageFilesFromDataTransfer({ files: [], items: [{ kind: "string", type: "text/plain" }] }), []);
+  assert.deepEqual(extractReferenceImageFilesFromDataTransfer(null), []);
 });
 
 test("resolveDownloadState exposes links for playback-ready episode payloads", () => {

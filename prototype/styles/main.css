@@ -1244,14 +1244,78 @@ body {
   font-weight: 600;
 }
 
-.reference-image-preview {
-  margin-top: 0.35rem;
-  max-height: 140px;
-  width: 100%;
-  object-fit: contain;
+/* Attached reference images: numbered thumbnails in sending order */
+.reference-image-list {
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem;
+}
+
+.reference-image-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.4rem;
   border: 1px solid #dde6f0;
   border-radius: 6px;
   background: #fff;
+}
+
+.reference-image-thumb {
+  width: 100%;
+  height: 110px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #f4f7fb;
+}
+
+.reference-image-item-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.reference-image-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.reference-image-item-actions .button.compact {
+  flex: 1 1 auto;
+  padding: 0.28rem 0.4rem;
+  font-size: 0.78rem;
+}
+
+/* Create view actions: Generate (primary) with Regenerate beside it when reusing inputs */
+.generate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.generate-actions .button.primary {
+  flex: 1 1 14rem;
+  width: auto;
+}
+
+.generate-actions #regenerateBtn {
+  flex: 0 1 auto;
+  border-color: var(--active-border);
+  background: var(--active-bg);
+}
+
+.button-confirm {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.button-confirm:hover,
+.button-confirm:focus-visible {
+  background: var(--accent-strong);
 }
 
 @media (max-width: 860px) {

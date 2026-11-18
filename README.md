@@ -107,18 +107,31 @@ Azure usage requirements:
 - `GET /artifacts/:requestId/lesson.txt`
 - `GET /api/library/lessons` (saved episodes; never includes source inputs)
 - `GET /api/library/lessons/:lessonId` (playback; reports only
-  `sourceInputsAvailable`)
+  `sourceInputsAvailable`, `previousVersionAvailable`, and a `customDisplayName`
+  when the user renamed the episode)
 - `GET /api/library/lessons/:lessonId/source-inputs` (the saved request an
   episode was generated from, fetched on demand; `404` with
   `LIBRARY_SOURCE_INPUTS_NOT_FOUND` for episodes saved without inputs)
+- `POST /api/library/lessons/:lessonId/regenerate` (same request and pipeline as
+  `/api/generate-episode`, including `?streamProgress=1`, but the result replaces
+  that episode's content in place)
+- `POST /api/library/lessons/:lessonId/restore-previous` (switches the episode
+  back to its retained previous version; nothing is generated)
 - `PATCH` / `DELETE /api/library/lessons/:lessonId`,
   `POST /api/library/lessons/:lessonId/play`
 
 The browser **Generate Episode** view drives the universal endpoint with a single
-free-form "What would you like to practise?" field plus an optional single
-reference image. The HTTP API accepts multiple images; the browser is limited to
-one. Successful episodes are saved to the library with audio and artifacts. See
-`docs/PHASE_4_REAL_END_TO_END_TEST.md` for a full real end-to-end walkthrough.
+free-form "What would you like to practise?" field plus optional reference
+images: up to 6 PNG, JPEG, or WebP images, 4 MB each and 20 MB in total, sent in
+the order shown. Those limits match the AI planner's defaults
+(`EPISODE_PLANNER_MAX_IMAGES`, `EPISODE_PLANNER_MAX_TOTAL_IMAGE_BYTES`), which
+reject a larger request outright; the form names any image it does not add
+rather than dropping it. Every practice format accepts the same input: text
+only, images only, or both, with any number of images up to those limits.
+Transformation Drill reads all attached images, in order, as one worksheet.
+Successful episodes are saved to
+the library with audio and artifacts. See `docs/PHASE_4_REAL_END_TO_END_TEST.md`
+for a full real end-to-end walkthrough.
 
 ### Saved episode inputs
 
@@ -134,13 +147,38 @@ runtime/library/<lessonId>/source-inputs/image-001.png   (one file per image)
 ```
 
 On an episode page, **Reuse inputs** opens the create form with those inputs
-restored. **Generate as new** creates a separate episode and leaves the original
-unchanged; if generation fails, the edited form stays as it was for a retry.
-Episodes saved before this existed have no `source-inputs` folder: they still
-play, and Reuse inputs explains that nothing was saved. The form still edits one
-image, so reusing a request saved with more images loads the first and states
-which images are not included. In-place regeneration is not implemented yet
-(see BL-05 in `docs/PRODUCT_BACKLOG.md`).
+restored, every image included and in order. **Generate as new** is the default:
+it creates a separate episode and leaves the original unchanged. If generation
+fails, the edited form stays as it was for a retry. Episodes saved before this
+existed have no `source-inputs` folder: they still play, and Reuse inputs
+explains that nothing was saved. A saved request that exceeds the form's image
+limits (possible only through the HTTP API) loads the leading images that fit
+and states which ones are not included.
+
+### Regenerating an episode in place
+
+From a form opened with Reuse inputs, **Regenerate this episode** (after a
+confirmation) replaces that episode's generated content and saved inputs. The
+episode keeps its ID and URL, a name the user gave it, its favorite status, its
+creation date, and its play count, and no library entry is added.
+
+The complete new package is staged in its own folder first. The episode then
+switches to it by rewriting one small pointer file, so a reader gets the old
+version or the new one, never a mix. A generation or save failure leaves the
+existing version playable and the edited form in place.
+
+```text
+runtime/library/<lessonId>/metadata.json, audio.mp3, ...   the version as first saved
+runtime/library/<lessonId>/package-versions.json           { activeVersionId, previousVersionId }
+runtime/library/<lessonId>/versions/<versionId>/...        one complete package per later version
+```
+
+Exactly one earlier version is kept. **Restore previous version** on the episode
+page switches back to it, content and saved inputs together, without any planner,
+model, or speech call. The version being left becomes the retained one, so
+restoring again switches back. Regenerating again permanently removes the older
+retained version, and deleting the episode removes every version. An episode
+that was never regenerated has no pointer file or `versions` folder.
 
 Artifacts are stored in local ephemeral storage (`runtime/artifacts` by default) and cleaned up by TTL.
 

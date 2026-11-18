@@ -29,13 +29,15 @@ const EPISODE_SYNTHESIS_OPTIONS = {
 };
 
 // The mock planner, with a switch that makes the next planning call fail so a
-// test can simulate a failed generation deterministically.
+// test can simulate a failed generation deterministically, and a call counter so
+// a test can prove that an operation generated nothing.
 function createControllableMockPlanner() {
   const mockPlanner = createMockEpisodePlanner();
-  const control = { failNextCall: false };
+  const control = { failNextCall: false, callCount: 0 };
   return {
     control,
     planEpisode(normalizedRequest, planOptions) {
+      control.callCount += 1;
       if (control.failNextCall) {
         control.failNextCall = false;
         return {
@@ -49,10 +51,15 @@ function createControllableMockPlanner() {
   };
 }
 
-async function startMockEpisodeServer(baseDir) {
+// options.libraryStoreOptions is passed to the library store, for its test hooks.
+async function startMockEpisodeServer(baseDir, options) {
   const libraryRoot = path.join(baseDir, "library");
   const artifactStore = createArtifactStore({ artifactRoot: path.join(baseDir, "artifacts") });
-  const libraryStore = createLibraryStore({ libraryRoot });
+  const libraryStore = createLibraryStore(Object.assign(
+    {},
+    options && options.libraryStoreOptions,
+    { libraryRoot }
+  ));
   const generationService = createGenerateLessonService(
     { GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     {

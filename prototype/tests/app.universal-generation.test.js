@@ -19,11 +19,13 @@ const VALID_IMAGE = {
   mimeType: "image/png",
   dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 };
+const SECOND_IMAGE = { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,BBBB" };
+const THIRD_IMAGE = { mimeType: "image/webp", dataUrl: "data:image/webp;base64,CCCC" };
 
 test("universal builder produces the exact canonical text-only request shape", () => {
   const payload = buildUniversalEpisodeRequestPayload({
     text: "  Practice ～といい for hopes.  ",
-    image: null,
+    images: [],
     practiceFormat: PRACTICE_FORMATS.AUTO,
     practiceLength: "normal"
   });
@@ -44,7 +46,7 @@ test("frontend sends practiceLength instead of minute duration", () => {
   for (const practiceLength of ["short", "normal", "long"]) {
     const payload = buildUniversalEpisodeRequestPayload({
       text: "study",
-      image: null,
+      images: [],
       practiceFormat: PRACTICE_FORMATS.AUTO,
       practiceLength
     });
@@ -58,10 +60,10 @@ test("frontend sends practiceLength instead of minute duration", () => {
   assert.equal(source.includes("durationSelect"), false, "retired duration selector reference is gone");
 });
 
-test("universal builder wraps a single image into a one-item images array", () => {
+test("universal builder sends an image-only request as a one-item images array", () => {
   const payload = buildUniversalEpisodeRequestPayload({
     text: "",
-    image: VALID_IMAGE,
+    images: [VALID_IMAGE],
     practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
     practiceLength: "long"
   });
@@ -77,10 +79,10 @@ test("universal builder wraps a single image into a one-item images array", () =
   assert.equal(payload.practiceLength, "long");
 });
 
-test("universal builder forwards text and a single image together", () => {
+test("universal builder forwards text and an image together", () => {
   const payload = buildUniversalEpisodeRequestPayload({
     text: "買い物",
-    image: VALID_IMAGE,
+    images: [VALID_IMAGE],
     practiceFormat: PRACTICE_FORMATS.VOCABULARY_DRILL,
     targetDurationSec: 180
   });
@@ -88,6 +90,21 @@ test("universal builder forwards text and a single image together", () => {
   assert.equal(payload.input.text, "買い物");
   assert.equal(payload.input.images.length, 1);
   assert.equal(payload.practiceFormat, "vocabulary_drill");
+});
+
+test("universal builder sends several images in the order given, without form-only fields", () => {
+  const payload = buildUniversalEpisodeRequestPayload({
+    text: "Use the attached pages.",
+    images: [
+      { ...THIRD_IMAGE, byteLength: 3, name: "page-3.webp" },
+      { ...VALID_IMAGE, byteLength: 70, name: "page-1.png" },
+      null,
+      { ...SECOND_IMAGE, byteLength: 3, name: "page-2.jpg" }
+    ],
+    practiceFormat: PRACTICE_FORMATS.AUTO
+  });
+
+  assert.deepEqual(payload.input.images, [THIRD_IMAGE, VALID_IMAGE, SECOND_IMAGE]);
 });
 
 test("universal builder defaults the practice format to auto", () => {
@@ -98,7 +115,7 @@ test("universal builder defaults the practice format to auto", () => {
 test("universal builder never emits content-source, topic, or requestedPracticeFormat fields", () => {
   const payload = buildUniversalEpisodeRequestPayload({
     text: "free topic style request",
-    image: VALID_IMAGE,
+    images: [VALID_IMAGE],
     practiceFormat: PRACTICE_FORMATS.DIALOGUE_PRACTICE,
     targetDurationSec: 300
   });

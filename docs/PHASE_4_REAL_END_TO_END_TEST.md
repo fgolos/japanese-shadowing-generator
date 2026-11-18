@@ -121,8 +121,9 @@ AZURE_SPEECH_REGION=japaneast
 9. The episode is saved to the library; return to **Episodes** to confirm it
    appears and replays with audio.
 
-The browser form sends exactly one image at most. The HTTP API accepts the full
-canonical `images[]` array (multiple images), as shown below.
+The browser form sends up to six images, in the order shown (see the README for
+the limits). The HTTP API accepts the full canonical `images[]` array, as shown
+below.
 
 ## API test (curl / PowerShell)
 

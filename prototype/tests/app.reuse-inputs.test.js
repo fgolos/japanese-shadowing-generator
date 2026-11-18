@@ -3,11 +3,17 @@ const assert = require("node:assert/strict");
 
 const app = require("../scripts/app.js");
 
-// Mapping an episode's saved source inputs onto the one-image create form.
+// Mapping an episode's saved source inputs onto the create form, and deciding
+// which newly offered image files can join the ones already attached.
 
-const IMAGE_A = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
-const IMAGE_B = { mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,BBBB" };
-const IMAGE_C = { mimeType: "image/webp", dataUrl: "data:image/webp;base64,CCCC" };
+function imageOfSize(mimeType, byteLength) {
+  return { mimeType, dataUrl: `data:${mimeType};base64,${Buffer.alloc(byteLength, 7).toString("base64")}` };
+}
+
+const IMAGE_A = imageOfSize("image/png", 30);
+const IMAGE_B = imageOfSize("image/jpeg", 40);
+const IMAGE_C = imageOfSize("image/webp", 50);
+const MEGABYTE = 1024 * 1024;
 
 function savedInputs(overrides) {
   return {
@@ -19,32 +25,43 @@ function savedInputs(overrides) {
   };
 }
 
+function loadedImages(model) {
+  return model.images.map((image) => ({ mimeType: image.mimeType, dataUrl: image.dataUrl }));
+}
+
 test("text-only, image-only, and combined inputs prefill the form without limitations", () => {
   assert.deepEqual(app.buildReusedInputsFormModel(savedInputs()), {
     text: "買い物の練習",
-    image: null,
+    images: [],
     practiceFormat: "auto",
     practiceLength: "normal",
     savedImageCount: 0,
     limitations: []
   });
 
-  assert.deepEqual(app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [IMAGE_A] } })), {
-    text: "",
-    image: IMAGE_A,
-    practiceFormat: "auto",
-    practiceLength: "normal",
-    savedImageCount: 1,
-    limitations: []
-  });
+  const imageOnly = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [IMAGE_A] } }));
+  assert.equal(imageOnly.text, "");
+  assert.deepEqual(imageOnly.images, [{ ...IMAGE_A, byteLength: 30 }]);
+  assert.deepEqual(imageOnly.limitations, []);
 
   const combined = app.buildReusedInputsFormModel(
     savedInputs({ input: { text: "買い物の練習", images: [IMAGE_B] }, practiceLength: "long" })
   );
   assert.equal(combined.text, "買い物の練習");
-  assert.deepEqual(combined.image, IMAGE_B);
+  assert.deepEqual(loadedImages(combined), [IMAGE_B]);
   assert.equal(combined.practiceLength, "long");
   assert.deepEqual(combined.limitations, []);
+});
+
+test("several saved images are all loaded, in their saved order", () => {
+  const model = app.buildReusedInputsFormModel(
+    savedInputs({ input: { text: "", images: [IMAGE_C, IMAGE_A, IMAGE_B] } })
+  );
+
+  assert.deepEqual(loadedImages(model), [IMAGE_C, IMAGE_A, IMAGE_B]);
+  assert.deepEqual(model.images.map((image) => image.byteLength), [50, 30, 40]);
+  assert.equal(model.savedImageCount, 3);
+  assert.deepEqual(model.limitations, []);
 });
 
 test("the requested practice format is restored as saved, including Auto", () => {
@@ -55,21 +72,34 @@ test("the requested practice format is restored as saved, including Auto", () =>
   );
 });
 
-test("more saved images than the editor supports are reported, not dropped silently", () => {
-  const two = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [IMAGE_A, IMAGE_B] } }));
-  assert.deepEqual(two.image, IMAGE_A);
-  assert.equal(two.savedImageCount, 2);
-  assert.equal(two.limitations.length, 1);
-  assert.match(two.limitations[0], /saved with 2 images/);
-  assert.match(two.limitations[0], /Image 2 is not included/);
+test("more saved images than the form holds are reported, not dropped silently", () => {
+  const images = Array.from({ length: app.REFERENCE_IMAGE_MAX_COUNT + 2 }, (_unused, index) =>
+    imageOfSize("image/png", 10 + index));
+  const model = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images } }));
 
-  const three = app.buildReusedInputsFormModel(
-    savedInputs({ input: { text: "", images: [IMAGE_A, IMAGE_B, IMAGE_C] } })
-  );
-  assert.deepEqual(three.image, IMAGE_A);
-  assert.equal(three.savedImageCount, 3);
-  assert.match(three.limitations[0], /Images 2\u20133 are not included/);
-  assert.match(three.limitations[0], /All 3 images stay saved with the original episode/);
+  // The leading images are kept, unbroken and in order.
+  assert.deepEqual(loadedImages(model), images.slice(0, app.REFERENCE_IMAGE_MAX_COUNT));
+  assert.equal(model.savedImageCount, 8);
+  assert.equal(model.limitations.length, 1);
+  assert.match(model.limitations[0], /saved with 8 images/);
+  assert.match(model.limitations[0], /holds at most 6 images/);
+  assert.match(model.limitations[0], /Only images 1\u20136 are loaded/);
+  assert.match(model.limitations[0], /Images 7\u20138 are not included/);
+});
+
+test("saved images over the total size limit are reported from the first that does not fit", () => {
+  const big = imageOfSize("image/png", 9 * MEGABYTE);
+  const small = imageOfSize("image/jpeg", 100);
+  const model = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [big, big, big, small] } }));
+
+  // The third 9 MB image would exceed 20 MB. Loading stops there rather than
+  // skipping ahead to the small one, so the loaded images stay a leading run.
+  assert.equal(model.images.length, 2);
+  assert.equal(model.limitations.length, 1);
+  assert.match(model.limitations[0], /saved with 4 images/);
+  assert.match(model.limitations[0], /at most 20 MB of images in total/);
+  assert.match(model.limitations[0], /Only images 1\u20132 are loaded/);
+  assert.match(model.limitations[0], /Images 3\u20134 are not included/);
 });
 
 test("a saved format or length the form cannot select falls back with an explicit notice", () => {
@@ -83,4 +113,52 @@ test("a saved format or length the form cannot select falls back with an explici
   assert.equal(model.limitations.length, 2);
   assert.match(model.limitations[0], /"retired_format" is not available in this form, so Auto is selected/);
   assert.match(model.limitations[1], /"epic" is not available in this form, so Normal is selected/);
+});
+
+test("new image files are added until a limit is reached, and every rejection names the file and the reason", () => {
+  const attached = [{ byteLength: 3 * MEGABYTE }, { byteLength: 3 * MEGABYTE }, { byteLength: 3 * MEGABYTE + 1 }];
+  const plan = app.planReferenceImageAdditions(attached, [
+    { name: "page-4.png", type: "image/png", size: 3 * MEGABYTE },
+    { name: "notes.pdf", type: "application/pdf", size: 1000 },
+    { name: "huge.png", type: "image/png", size: 5 * MEGABYTE },
+    { name: "page-5.jpg", type: "image/jpeg", size: 4 * MEGABYTE },
+    { name: "page-6.webp", type: "image/webp", size: 4 * MEGABYTE },
+    { name: "tiny.png", type: "image/png", size: 100 },
+    { name: "one-too-many.png", type: "image/png", size: 100 }
+  ]);
+
+  // 9 MB and one byte attached. page-4 and page-5 fit (16 MB and a byte); page-6
+  // would take the total one byte past 20 MB and is refused; tiny still fits as
+  // the sixth image; the next file is one over the count limit.
+  assert.deepEqual(plan.acceptedIndexes, [0, 3, 5]);
+  assert.deepEqual(plan.rejections, [
+    "\u201cnotes.pdf\u201d was not added. Only PNG, JPEG, or WebP images are supported.",
+    "\u201chuge.png\u201d was not added. Image is too large. Choose a smaller file.",
+    "\u201cpage-6.webp\u201d was not added. Attached images can total at most 20 MB.",
+    "\u201cone-too-many.png\u201d was not added. At most 6 images can be attached."
+  ]);
+});
+
+test("adding to an empty form accepts up to the count limit in the order offered", () => {
+  const files = Array.from({ length: app.REFERENCE_IMAGE_MAX_COUNT + 1 }, (_unused, index) => ({
+    name: `page-${index + 1}.png`,
+    type: "image/png",
+    size: 1000
+  }));
+  const plan = app.planReferenceImageAdditions([], files);
+
+  assert.deepEqual(plan.acceptedIndexes, [0, 1, 2, 3, 4, 5]);
+  assert.equal(plan.rejections.length, 1);
+  assert.match(plan.rejections[0], /page-7\.png/);
+});
+
+test("failures the user can act on are explained in plain language", () => {
+  assert.deepEqual(app.describeKnownGenerationFailures(["PLANNED_ORCHESTRATION_EXECUTION_FAILED"]), []);
+  assert.deepEqual(app.describeKnownGenerationFailures(undefined), []);
+
+  const [tooLarge] = app.describeKnownGenerationFailures([
+    "PLANNED_ORCHESTRATION_PLANNING_FAILED",
+    "EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE"
+  ]);
+  assert.match(tooLarge, /larger than the planner accepts/);
 });

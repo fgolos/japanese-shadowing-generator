@@ -184,6 +184,12 @@ function createAppServer(options) {
         baseLibraryInput.sourceInputs = args.sourceInputs;
       }
 
+      // With replaceLessonId the package becomes the new active version of that
+      // existing episode instead of a new library entry.
+      const persistPackage = (libraryInput) => (args.replaceLessonId
+        ? libraryStore.replaceLessonPackage(args.replaceLessonId, libraryInput)
+        : libraryStore.saveLessonPackage(libraryInput));
+
       const canPersistEpisodeRealMedia = episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
         && payload.audio
         && payload.script
@@ -199,7 +205,7 @@ function createAppServer(options) {
           fsp.readFile(artifactPaths.scriptPath, "utf8")
         ]);
 
-        return await libraryStore.saveLessonPackage({
+        return await persistPackage({
           ...baseLibraryInput,
           storageKind: "episode_real_package",
           sync: payload.sync,
@@ -208,13 +214,13 @@ function createAppServer(options) {
         });
       }
 
-      return await libraryStore.saveLessonPackage({
+      return await persistPackage({
         ...baseLibraryInput,
         storageKind: "episode_scaffold_preview"
       });
     } catch (error) {
       logInfo({
-        event: "library_save_failed",
+        event: args.replaceLessonId ? "library_replace_failed" : "library_save_failed",
         requestId: payload.requestId,
         errorCode: (error && error.code) || "UNKNOWN_ERROR"
       });
@@ -227,7 +233,12 @@ function createAppServer(options) {
   // route uses, then persisted to the library together with the validated request
   // it was generated from. Failures are mapped to safe HTTP responses and save
   // nothing. Returns { httpStatus, payload }.
-  const finalizeUniversalEpisodeResult = async (orchestratorResult, requestBody) => {
+  //
+  // With options.replaceLessonId the result replaces that episode's content in
+  // place. There a failed save is a failed request: the episode keeps its
+  // existing version and the caller is told, so the edited inputs can be retried.
+  const finalizeUniversalEpisodeResult = async (orchestratorResult, requestBody, options) => {
+    const replaceLessonId = options && options.replaceLessonId ? options.replaceLessonId : null;
     if (orchestratorResult && orchestratorResult.ok) {
       const payload = buildEpisodePreviewPayload(orchestratorResult.generationResult, {
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
@@ -246,7 +257,8 @@ function createAppServer(options) {
         episodeResult: orchestratorResult.generationResult,
         settings,
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
-        sourceInputs: buildSourceInputsForLibrary(requestBody)
+        sourceInputs: buildSourceInputsForLibrary(requestBody),
+        replaceLessonId
       });
 
       // Expose only the safe saved lesson identifier so the browser can route to
@@ -254,10 +266,27 @@ function createAppServer(options) {
       const savedLessonId = saveResult && typeof saveResult.lessonId === "string"
         ? saveResult.lessonId.trim()
         : "";
+
+      if (replaceLessonId && payload.status === "ok" && !savedLessonId) {
+        return {
+          httpStatus: 500,
+          payload: {
+            status: "error",
+            retryable: true,
+            errorCodes: ["LIBRARY_LESSON_REPLACE_FAILED"],
+            userMessage: "The new version was generated but could not be saved. The episode is unchanged."
+          }
+        };
+      }
+
       if (savedLessonId) {
         payload.lessonId = savedLessonId;
         // Availability flag only; the inputs themselves are fetched on demand.
         payload.sourceInputsAvailable = saveResult.hasSourceInputs === true;
+        payload.previousVersionAvailable = saveResult.hasPreviousVersion === true;
+        if (saveResult.customDisplayName) {
+          payload.customDisplayName = saveResult.customDisplayName;
+        }
       }
 
       return { httpStatus: 200, payload };
@@ -358,7 +387,7 @@ function createAppServer(options) {
               settings: record.settings,
               diagnostics: record.diagnostics,
               validationMeta: record.validationMeta,
-              sourceInputsAvailable: record.hasSourceInputs === true
+              ...buildEpisodeLibraryFlags(record)
             });
             return;
           }
@@ -381,7 +410,7 @@ function createAppServer(options) {
               settings: record.settings,
               diagnostics: record.diagnostics,
               validationMeta: record.validationMeta,
-              sourceInputsAvailable: record.hasSourceInputs === true
+              ...buildEpisodeLibraryFlags(record)
             });
             return;
           }
@@ -533,6 +562,39 @@ function createAppServer(options) {
         return;
       }
 
+      const lessonRestorePathMatch = /^\/api\/library\/lessons\/([^/]+)\/restore-previous$/.exec(url.pathname);
+      if (lessonRestorePathMatch && req.method === "POST") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonRestorePathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        // Switches the episode back to its retained previous version from disk.
+        // Nothing is generated, so no planner, model, or speech call is made.
+        try {
+          const result = await libraryStore.restorePreviousLessonVersion(lessonId);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: result.lessonId,
+            sourceInputsAvailable: result.hasSourceInputs === true,
+            previousVersionAvailable: result.hasPreviousVersion === true
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
       const lessonPlayPathMatch = /^\/api\/library\/lessons\/([^/]+)\/play$/.exec(url.pathname);
       if (lessonPlayPathMatch && req.method === "POST") {
         let lessonId;
@@ -581,7 +643,27 @@ function createAppServer(options) {
       // This is the only working generation endpoint. It accepts ONLY the
       // universal request shape; request validation is delegated entirely to the
       // orchestrator's normalizeEpisodeInputRequest.
-      if (req.method === "POST" && url.pathname === "/api/generate-episode") {
+      //
+      // POST /api/library/lessons/:lessonId/regenerate takes the same request and
+      // runs the same pipeline, but the result replaces that episode's content in
+      // place instead of creating a new library entry.
+      const lessonRegeneratePathMatch = /^\/api\/library\/lessons\/([^/]+)\/regenerate$/.exec(url.pathname);
+      if (req.method === "POST" && (url.pathname === "/api/generate-episode" || lessonRegeneratePathMatch)) {
+        let replaceLessonId = null;
+        if (lessonRegeneratePathMatch) {
+          try {
+            replaceLessonId = decodeURIComponent(lessonRegeneratePathMatch[1]);
+          } catch (_error) {
+            sendJson(res, 400, {
+              status: "error",
+              retryable: false,
+              errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+              userMessage: "Lesson ID is invalid."
+            });
+            return;
+          }
+        }
+
         let body;
         try {
           // Read with the universal route's own (large) body-size constant.
@@ -620,6 +702,19 @@ function createAppServer(options) {
           return;
         }
 
+        if (replaceLessonId) {
+          // Fail before generating anything if the episode cannot receive it.
+          try {
+            replaceLessonId = (await libraryStore.getLessonVersionState(replaceLessonId)).lessonId;
+          } catch (error) {
+            if (!sendLibraryApiError(res, error)) {
+              throw error;
+            }
+            return;
+          }
+        }
+        const finalizeOptions = { replaceLessonId };
+
         const streamProgress = url.searchParams.get("streamProgress") === "1";
 
         if (streamProgress) {
@@ -651,7 +746,7 @@ function createAppServer(options) {
               }
             });
 
-            const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body);
+            const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body, finalizeOptions);
             writeNdjsonEvent({ type: "result", payload: finalized.payload });
           } catch (_error) {
             writeNdjsonEvent({
@@ -682,7 +777,7 @@ function createAppServer(options) {
           return;
         }
 
-        const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body);
+        const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body, finalizeOptions);
         sendJson(res, finalized.httpStatus, finalized.payload);
         return;
       }
@@ -754,6 +849,17 @@ function sendLibraryApiError(res, error) {
     return true;
   }
 
+  if (code === "LIBRARY_PREVIOUS_VERSION_NOT_FOUND") {
+    sendJson(res, 404, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "This episode has no previous version to restore.",
+      errorMessage
+    });
+    return true;
+  }
+
   if (code === "LIBRARY_SOURCE_INPUTS_UNSUPPORTED_VERSION") {
     sendJson(res, 500, {
       status: "error",
@@ -795,6 +901,20 @@ function normalizeOptionalString(value) {
     return "";
   }
   return value.trim();
+}
+
+// What a playback response says about an episode beyond its content: whether
+// saved inputs and a previous version exist (never the inputs or the version
+// themselves), and the name the user gave it, if any.
+function buildEpisodeLibraryFlags(record) {
+  const flags = {
+    sourceInputsAvailable: record.hasSourceInputs === true,
+    previousVersionAvailable: record.hasPreviousVersion === true
+  };
+  if (typeof record.customDisplayName === "string" && record.customDisplayName.trim()) {
+    flags.customDisplayName = record.customDisplayName.trim();
+  }
+  return flags;
 }
 
 // Derive the source inputs to save with a generated episode from the request body
