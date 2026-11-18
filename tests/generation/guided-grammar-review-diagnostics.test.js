@@ -33,6 +33,7 @@ const {
 } = require("../../server/generation/guidedGrammarTrace");
 const { sanitizePlannedFailureDiagnostics } = require("../../server/generation/plannedFailureDiagnostics");
 const {
+  cloneFixtureContent,
   cloneMixedFixtureContent,
   WORD_CLASS_MATRICES
 } = require("./fixtures/guidedGrammarLessonFixtures");
@@ -142,6 +143,56 @@ test("matrix selection takes coverage before length, within the matrix ceiling",
   // Never above the ceiling.
   const many = ids.map((id) => matrix(id));
   assert.equal(selectContrastMatrices(many, 3, ids).length, MAX_CONTRAST_MATRICES);
+});
+
+test("matrix selection maximizes coverage within the ceiling instead of taking the first that fits", () => {
+  const ids = ["a", "b", "c", "d"];
+  const matrix = (...targetIds) => ({ rows: targetIds.map((targetId) => ({ targetId })) });
+  const coveredBy = (selected) => new Set(selected.flatMap((entry) => entry.rows.map((row) => row.targetId)));
+
+  // Three narrow matrices come first and a later one covers everything. First-fit
+  // spends all three slots on the narrow ones and never reaches the last.
+  const narrowFirst = [matrix("a"), matrix("b"), matrix("c"), matrix("a", "b", "c", "d")];
+  const selected = selectContrastMatrices(narrowFirst, 1, ids);
+  assert.deepEqual(Array.from(coveredBy(selected)).sort(), ids);
+  assert.deepEqual(selected, [narrowFirst[3]]);
+
+  // The same lesson at a larger length keeps the covering matrix and fills the
+  // remaining slots in authored order.
+  assert.deepEqual(selectContrastMatrices(narrowFirst, 3, ids), [narrowFirst[0], narrowFirst[1], narrowFirst[3]]);
+
+  // Full coverage needs two matrices that are not the first two that add something.
+  const split = [matrix("a", "b"), matrix("a", "c"), matrix("b", "d"), matrix("c", "d"), matrix("e")];
+  const splitIds = ["a", "b", "c", "d"];
+  assert.deepEqual(Array.from(coveredBy(selectContrastMatrices(split, 1, splitIds))).sort(), splitIds);
+  assert.equal(selectContrastMatrices(split, 1, splitIds).length, 2);
+
+  // When no selection can cover everything, the most coverage within the ceiling wins.
+  const tooMany = [matrix("a"), matrix("b"), matrix("c"), matrix("d"), matrix("e", "f")];
+  const best = selectContrastMatrices(tooMany, 1, ["a", "b", "c", "d", "e", "f"]);
+  assert.equal(best.length, MAX_CONTRAST_MATRICES);
+  assert.ok(best.includes(tooMany[4]));
+  assert.equal(coveredBy(best).size, 4);
+});
+
+test("a lesson whose full matrix comes after three partial ones is accepted by the validator and the builder", () => {
+  // Six targets that share one core. Three single-row matrices come first; the
+  // matrix that covers all six comes fourth. Taking the first three that add a
+  // target would reject this valid lesson as not covering targets 4 to 6.
+  const content = cloneFixtureContent("contrast_set_reference");
+  const full = content.phases.contrastOrVariation.matrices[0];
+  const partial = (index) => ({ lexicalCore: full.lexicalCore, rows: [full.rows[index]] });
+  content.phases.contrastOrVariation.matrices = [partial(0), partial(1), partial(2), full];
+
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, true, result.diagnostics.join("; "));
+
+  const episode = buildGuidedGrammarLessonEpisode({ content, practiceLength: "short" });
+  assert.equal(validateEpisodeV1(episode).valid, true);
+  const contrast = episode.sections.find((section) => section.id === "contrast_or_variation_drill");
+  // Short budget is one matrix, and the one that covers everything is the one kept.
+  assert.equal(contrast.steps.filter((step) => step.id.endsWith("-core-intro")).length, 1);
+  assert.equal(contrast.steps.filter((step) => step.id.endsWith("-ja") && step.id.includes("-row-")).length, 6);
 });
 
 test("a short lesson built from word-class matrices keeps every group", () => {

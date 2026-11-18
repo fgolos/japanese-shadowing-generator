@@ -94,7 +94,7 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /production\/produce: promptSegments are exactly ru; answerSegments are exactly ja\./);
   assert.match(prompt, /quiz: .*Listening-only final test/);
   assert.match(prompt, /Produce exactly 12 recognition drills, 12 production/);
-  assert.match(prompt, /drills, 2 contrast matrices, 12 quiz/);
+  assert.match(prompt, /drills, 12 quiz drills and 12 dialogue lines/);
   assert.match(prompt, /Produce exactly 6 warmup drills/);
   assert.match(prompt, /Do not emit grammarProfile\. The runtime attaches the authoritative validated profile\./);
   assert.equal(prompt.includes("copy it back unchanged"), false);
@@ -106,6 +106,65 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /shared scene or topic word with different predicates is NOT a lexical core/);
   assert.match(prompt, /complete contextual Russian meaning of the Japanese/);
   assert.equal(prompt.includes("sharedAnchor"), false);
+});
+
+test("a normal lesson whose targets need three compatible groups gets a prompt it can satisfy", () => {
+  const { MAX_CONTRAST_MATRICES } = require("../../server/generation/guidedGrammarLessonContentContract");
+  const { buildGuidedGrammarLessonEpisode } = require("../../server/generation/guidedGrammarLessonEpisodeBuilder");
+  const { resolveGuidedGrammarLessonBudget } = require("../../server/generation/guidedGrammarLessonPolicy");
+  const { cloneMixedFixtureContent } = require("./fixtures/guidedGrammarLessonFixtures");
+
+  // Six word-class targets form three compatible groups; a normal lesson's own
+  // matrix budget is two.
+  const content = cloneMixedFixtureContent("word_class_targets");
+  const budget = resolveGuidedGrammarLessonBudget({ practiceLength: "normal", targetCount: content.grammarProfile.targets.length });
+  assert.equal(budget.contrastMatrices, 2);
+  const groupsNeeded = content.phases.contrastOrVariation.matrices.length;
+  assert.equal(groupsNeeded, 3);
+
+  const prompt = buildGuidedGrammarContentPrompt({ profile: content.grammarProfile, budget });
+
+  // The prompt never demands a fixed count the lesson cannot meet: no
+  // "exactly N" in front of matrices, and the hard limit is stated.
+  assert.equal(/exactly \d+ (?:contrast )?matri/.test(prompt), false);
+  assert.equal(/\d+ contrast matrices,/.test(prompt), false);
+  assert.match(prompt, /the number of matrices may then\s+exceed 2/);
+  const stated = Number(/Produce at most (\d+) matrices in total/.exec(prompt)[1]);
+  assert.equal(stated, MAX_CONTRAST_MATRICES);
+  assert.ok(stated >= groupsNeeded, "the stated limit admits the groups this lesson needs");
+
+  // And what the prompt asks for is what the validator accepts and the builder uses.
+  assert.equal(validateGuidedGrammarLessonContent(content).valid, true);
+  const episode = buildGuidedGrammarLessonEpisode({ content, practiceLength: "normal" });
+  const contrast = episode.sections.find((section) => section.id === "contrast_or_variation_drill");
+  assert.equal(contrast.steps.filter((step) => step.id.endsWith("-core-intro")).length, groupsNeeded);
+});
+
+test("the content generator allows the repair loop to reach three matrices from a two-matrix draft", async () => {
+  const { cloneMixedFixtureContent } = require("./fixtures/guidedGrammarLessonFixtures");
+  const full = cloneMixedFixtureContent("word_class_targets");
+  const profile = full.grammarProfile;
+  const twoOnly = JSON.parse(JSON.stringify(full));
+  delete twoOnly.grammarProfile;
+  twoOnly.phases.contrastOrVariation.matrices = twoOnly.phases.contrastOrVariation.matrices.slice(0, 2);
+  const complete = JSON.parse(JSON.stringify(full));
+  delete complete.grammarProfile;
+
+  const prompts = [];
+  const generator = createGuidedGrammarContentGenerator({
+    mode: "real",
+    adapter: {
+      async generateGuidedGrammarLessonContent({ prompt }) {
+        prompts.push(prompt);
+        return { rawOutput: JSON.stringify(prompts.length === 1 ? twoOnly : complete) };
+      }
+    }
+  });
+  // A draft that follows the length budget of two misses the third group.
+  const result = await generator.generate({ profile, budget: { contrastMatrices: 2, maxContrastMatrices: 3 } });
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.ok(prompts[1].includes("/phases/contrastOrVariation must practise target target_3"));
+  assert.equal(result.content.phases.contrastOrVariation.matrices.length, 3);
 });
 
 test("the content generator attaches the authoritative profile instead of requiring the model to echo it", async () => {

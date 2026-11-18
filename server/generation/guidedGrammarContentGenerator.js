@@ -13,6 +13,7 @@ const {
   LESSON_PHASES,
   PHASE_ALLOWED_PRIMITIVES,
   PRIMITIVE_SEGMENT_SHAPES,
+  MAX_CONTRAST_MATRICES,
   validateGuidedGrammarLessonContent
 } = require("./guidedGrammarLessonContentContract");
 const { parseGuidedGrammarJson } = require("./guidedGrammarAnalyzer");
@@ -46,6 +47,25 @@ function renderLanguageDirectionRules() {
     }
   }
   return lines;
+}
+
+// The contrast phase is the one count the model cannot be given as a flat
+// "exactly N": the validator and the episode builder use as many matrices as
+// it takes to cover every target, up to MAX_CONTRAST_MATRICES. So the rule
+// states the length budget as the normal count, the coverage need as the
+// reason it may be exceeded, and the hard ceiling.
+function renderContrastMatrixCountRule(budget) {
+  const normal = budget.contrastMatrices || 1;
+  const max = budget.maxContrastMatrices || MAX_CONTRAST_MATRICES;
+  return [
+    `- Contrast matrices: produce ${normal} of them when every target fits the same lexical core;`,
+    "  each then covers all targets, with a different core in each matrix.",
+    "  When the targets cannot all fit one core (for example they belong to different word",
+    "  classes), group the targets that fit together and give every group its own matrix, with a",
+    "  core of the kind that fits. Every group needs a matrix, so the number of matrices may then",
+    `  exceed ${normal}. Produce at most ${max} matrices in total (the hard limit), and make them`,
+    "  together cover every declared target."
+  ];
 }
 
 function attachAuthoritativeGrammarProfile(content, profile) {
@@ -120,10 +140,10 @@ function buildGuidedGrammarContentPrompt(input) {
     "",
     "Rules:",
     `- Produce exactly ${budget.recognition || 4} recognition drills, ${budget.production || 4} production`,
-    `  drills, ${budget.contrastMatrices || 1} contrast matrices, ${budget.quiz || 4} quiz`,
-    `  drills and ${budget.dialogueLines || 6} dialogue lines.`,
+    `  drills, ${budget.quiz || 4} quiz drills and ${budget.dialogueLines || 6} dialogue lines.`,
     `- Produce exactly ${Array.isArray(profile.targets) ? profile.targets.length : 1} warmup drills:`,
     "  one model drill per declared target.",
+    ...renderContrastMatrixCountRule(budget),
     "- Cover every declared target in a balanced way across recognition, production,",
     "  quiz and the dialogue; the contrast matrices together cover them too.",
     "- In recognition, the reveal is the complete contextual Russian meaning of the Japanese",
@@ -158,13 +178,8 @@ function buildGuidedGrammarContentPrompt(input) {
   lines.push(
     "- Every contrast matrix declares ONE lexical core (a verb, an adjective, a noun predicate",
     "  or a sentence frame) and lists one row for each target that can grammatically be applied",
-    "  to that core, in profile order, never the same target twice.",
-    "- When every target fits the same core, each matrix covers all targets. When the targets",
-    "  cannot share one core (for example they belong to different word classes), group the",
-    "  targets that fit together, give every group its own matrix with a core of the kind that",
-    "  fits, and make the matrices together cover every target. Never force a target onto a core",
-    "  it does not grammatically apply to.",
-    `  Use at most ${budget.maxContrastMatrices || 3} matrices in total.`,
+    "  to that core, in profile order, never the same target twice. Never force a target onto a",
+    "  core it does not grammatically apply to.",
     "- stemJa is copied from lexicalCore.ja: a piece of the core that every row of the matrix",
     "  also contains unchanged. It reaches the last character of the core predicate that never",
     "  changes and stops before the first character that inflects. It is never the whole",

@@ -394,33 +394,75 @@ function drillPromptKey(drill) {
 
 // A lesson uses at most this many contrast matrices, whatever the length.
 const MAX_CONTRAST_MATRICES = 3;
+// The content schema allows at most six matrices, so every subset can be tried.
+// A longer list (never produced by validated content) is searched over its first
+// MAX_MATRIX_SEARCH entries only, which keeps the search bounded.
+const MAX_MATRIX_SEARCH = 8;
 
-// Choose which matrices a lesson uses. Coverage comes first: a matrix is taken
-// while it adds a target no chosen matrix covers yet, so a lesson whose targets
-// need several compatible groups never loses a group to the length budget. The
-// remaining slots, up to `limit`, are then filled in authored order. The result
-// keeps authored order and never exceeds MAX_CONTRAST_MATRICES. Whole matrices
-// only: a partial matrix would stop being a complete contrast.
+// Choose which matrices a lesson uses.
+//
+// Coverage comes first: among all subsets of at most MAX_CONTRAST_MATRICES
+// matrices, take the one that covers the most targets, preferring fewer
+// matrices and then the earliest in authored order. First-fit would be wrong
+// here: three narrow matrices followed by one that covers everything exhaust
+// the ceiling before the covering one is reached. With at most six candidates
+// the exhaustive search is both simpler and certain.
+//
+// The remaining slots, up to `limit` (the length budget), are then filled with
+// the unchosen matrices in authored order. The result keeps authored order,
+// never exceeds MAX_CONTRAST_MATRICES, and never exceeds `limit` unless
+// coverage needs more. Whole matrices only: a partial matrix would stop being a
+// complete contrast.
 function selectContrastMatrices(matrices, limit, targetIds) {
   const list = Array.isArray(matrices) ? matrices : [];
   const wanted = Math.max(1, Math.min(MAX_CONTRAST_MATRICES, Number.isInteger(limit) ? limit : 1));
-  const covered = new Set();
-  const chosen = new Set();
+  const rowTargets = list.map((matrix) => (Array.isArray(matrix && matrix.rows) ? matrix.rows : [])
+    .map((row) => row.targetId));
+  const universe = new Set(Array.isArray(targetIds) ? targetIds : rowTargets.flat());
+  const candidateCount = Math.min(list.length, MAX_MATRIX_SEARCH);
 
-  list.forEach((matrix, index) => {
-    if (chosen.size >= MAX_CONTRAST_MATRICES) {
+  const coverageOf = (indexes) => {
+    const covered = new Set();
+    for (const index of indexes) {
+      for (const targetId of rowTargets[index]) {
+        if (universe.has(targetId)) {
+          covered.add(targetId);
+        }
+      }
+    }
+    return covered.size;
+  };
+
+  // Subsets in increasing size, each in lexicographic index order, so a later
+  // subset replaces the best one only by covering strictly more.
+  let best = [];
+  let bestCoverage = 0;
+  const search = (size, start, picked) => {
+    if (picked.length === size) {
+      const coverage = coverageOf(picked);
+      if (coverage > bestCoverage) {
+        best = picked.slice();
+        bestCoverage = coverage;
+      }
       return;
     }
-    const ids = (Array.isArray(matrix && matrix.rows) ? matrix.rows : []).map((row) => row.targetId);
-    const addsTarget = (Array.isArray(targetIds) ? targetIds : ids).some(
-      (targetId) => ids.includes(targetId) && !covered.has(targetId)
-    );
-    if (addsTarget) {
-      chosen.add(index);
-      ids.forEach((targetId) => covered.add(targetId));
+    for (let index = start; index < candidateCount; index += 1) {
+      picked.push(index);
+      search(size, index + 1, picked);
+      picked.pop();
+      if (bestCoverage === universe.size) {
+        return;
+      }
     }
-  });
+  };
+  for (let size = 1; size <= Math.min(MAX_CONTRAST_MATRICES, candidateCount); size += 1) {
+    search(size, 0, []);
+    if (bestCoverage === universe.size) {
+      break;
+    }
+  }
 
+  const chosen = new Set(best);
   list.forEach((_matrix, index) => {
     if (chosen.size < wanted && !chosen.has(index)) {
       chosen.add(index);

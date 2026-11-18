@@ -228,11 +228,24 @@ them. Targets that belong to different word classes cannot share one core (a
 verb core cannot take an adjective-specific target), so each compatible group
 gets its own matrix with a core of the fitting kind, and the matrices together
 cover every target. A target never repeats inside one matrix. A lesson uses at
-most `MAX_CONTRAST_MATRICES` (3) matrices. When all targets fit one core, each
-matrix covers all of them and the length budget (1 / 2 / 3 matrices for short /
-normal / long) decides how many are used. When the targets need several groups,
-**coverage takes precedence over the length budget**, up to that ceiling
-(`selectContrastMatrices`).
+most `MAX_CONTRAST_MATRICES` (3) matrices.
+
+When all targets fit one core, each matrix covers all of them and the length
+budget (1 / 2 / 3 matrices for short / normal / long) decides how many are used.
+When the targets need several groups, **coverage takes precedence over the
+length budget**, up to the ceiling. The generation prompt says exactly this: it
+gives the length budget as the normal count, says the count may exceed it when
+groups need it, and states the ceiling, so it never asks for a number the
+validator and the builder would not accept.
+
+`selectContrastMatrices` is used by both the validator and the builder. It
+tries every subset of at most three matrices (the schema allows at most six
+candidates), takes the one that covers the most targets, prefers fewer matrices
+and then the earliest in authored order, and fills any remaining slots up to the
+length budget in authored order. It is exhaustive rather than first-fit because
+first-fit can spend all three slots on narrow matrices and never reach a later
+one that covers the rest. A lesson with more incompatible groups than the
+ceiling cannot be covered; it fails with a diagnostic and needs narrowing.
 
 The LLM never emits pauses, speeds, voice ids, repeated passes, or raw episode
 sections. Validation rejects any such field.
@@ -264,7 +277,7 @@ Additional semantic validation:
   Grammar that joins the core to a second clause (a condition, a concession, a
   reason, a time frame) puts a comma between the clauses, and the continuation
   after it is **not compared**: a condition and a concession need different
-  outcomes, so `駅に行ったら、電話します。` and `駅に行っても、会えません。` are one
+  outcomes, so `駅に行ったら、電話します。` and `駅に行っても、友達に会えません。` are one
   matrix. Before this rule every kanji after the core had to belong to the
   pattern, which rejected exactly these sentences. The diagnostics name the
   offending character and say to add the comma, because they are fed back to
