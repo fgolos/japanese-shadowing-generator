@@ -16,7 +16,19 @@ const SECTION_ORDER = [
 ];
 
 const MIN_GUIDED_PAUSE_MS = 900;
-const MAX_GUIDED_PAUSE_MS = 5600;
+const MAX_SHADOW_PAUSE_MS = 5600;
+// Owner feedback: the repeat window was a little short. The repeat pause is the
+// base pause scaled by REPEAT_PAUSE_SCALE (previously 1.1, now 1.1 x 1.2 = +20%),
+// and its cap rises by the same 20% so the longest lines get the increase too.
+// The shadow pause is deliberately unchanged.
+const REPEAT_PAUSE_SCALE = 1.32;
+const MAX_REPEAT_PAUSE_MS = 6720;
+const SHADOW_PAUSE_SCALE = 0.9;
+
+// One short Russian sentence each, spoken by the Russian narrator. The outro is a
+// single brief closing line; nothing is said between lines.
+const INTRO_TEXT_RU = "Сначала послушай весь диалог, потом повторяй каждую реплику, а в конце послушай его ещё раз.";
+const OUTRO_TEXT_RU = "На сегодня всё.";
 
 function normalizeOptionalText(value) {
   if (typeof value !== "string") {
@@ -61,8 +73,7 @@ function normalizeDialoguePracticeEpisodeInput(input) {
   return {
     topic: normalized.topic,
     title: normalized.title,
-    scenarioEn: normalized.scenarioEn,
-    scenarioJa: normalized.scenarioJa,
+    scenarioRu: normalized.scenarioRu,
     grammarFocus: normalizeOptionalText(source.grammarFocus),
     learnerBoundary: normalizeOptionalText(source.learnerBoundary),
     warnings: normalized.warnings,
@@ -81,8 +92,8 @@ function countJapaneseCharacters(text) {
   return matches ? matches.length : 0;
 }
 
-function clampPauseMs(value) {
-  return Math.max(MIN_GUIDED_PAUSE_MS, Math.min(MAX_GUIDED_PAUSE_MS, Math.round(value)));
+function clampPauseMs(value, maxMs) {
+  return Math.max(MIN_GUIDED_PAUSE_MS, Math.min(maxMs, Math.round(value)));
 }
 
 function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs, mode) {
@@ -96,39 +107,26 @@ function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs,
   const fromEstimated = Number.isFinite(estimated) && estimated > 0 ? estimated * 1.45 : null;
   const base = fromEstimated !== null ? fromEstimated : fromChars;
 
-  const multiplier = mode === "shadow" ? 0.9 : 1.1;
-  return clampPauseMs(base * multiplier);
+  return mode === "shadow"
+    ? clampPauseMs(base * SHADOW_PAUSE_SCALE, MAX_SHADOW_PAUSE_MS)
+    : clampPauseMs(base * REPEAT_PAUSE_SCALE, MAX_REPEAT_PAUSE_MS);
 }
 
-function buildBriefIntroSection(normalized) {
+function buildBoundarySection(sectionId, sectionType, idPrefix, text) {
   return {
-    id: "sec-1",
-    type: "brief_intro",
+    id: sectionId,
+    type: sectionType,
     steps: [
       {
-        id: "bi-step-1-en",
-        role: "narrator_en",
-        text: `Today you will practise ${normalized.scenarioEn}. First listen to the full dialogue, then practise each line, and finally listen again.`,
+        id: `${idPrefix}-step-1-ru`,
+        role: "narrator_ru",
+        text,
         speechText: null,
         pronunciation_kana: null,
         chunkType: "sentence",
         repeatCount: 1,
         pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      },
-      {
-        id: "bi-step-1-ja",
-        role: "speaker_female_ja",
-        text: `今日は、${normalized.scenarioJa}を練習します。まず会話全体を聞いて、そのあとセリフを一つずつ練習し、最後にもう一度聞きましょう。`,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
+        synthesisSpeed: 1,
         interaction: "listen",
         expectsLearnerResponse: false,
         pausePromptLabel: null
@@ -137,6 +135,9 @@ function buildBriefIntroSection(normalized) {
   };
 }
 
+function buildBriefIntroSection() {
+  return buildBoundarySection("sec-1", "brief_intro", "bi", INTRO_TEXT_RU);
+}
 function buildNaturalDialogueFirstSection(normalized) {
   return {
     id: "sec-2",
@@ -170,15 +171,15 @@ function buildGuidedDialogueSection(normalized) {
 
       return [
         {
-          id: `gd-step-${idBase}-en`,
-          role: "narrator_en",
-          text: line.englishMeaning,
+          id: `gd-step-${idBase}-ru`,
+          role: "narrator_ru",
+          text: line.russianMeaning,
           speechText: null,
           pronunciation_kana: null,
           chunkType: "sentence",
           repeatCount: 1,
           pauseAfterMs: 0,
-          synthesisSpeed: 0.98,
+          synthesisSpeed: 1,
           interaction: "listen",
           expectsLearnerResponse: false,
           pausePromptLabel: null
@@ -237,43 +238,9 @@ function buildNaturalDialogueFinalSection(normalized) {
   };
 }
 
-function buildBriefOutroSection(normalized) {
-  return {
-    id: "sec-5",
-    type: "brief_outro",
-    steps: [
-      {
-        id: "bo-step-1-en",
-        role: "narrator_en",
-        text: `Today you practised ${normalized.scenarioEn}. Good work. Keep practising until the conversation feels natural.`,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      },
-      {
-        id: "bo-step-1-ja",
-        role: "speaker_male_ja",
-        text: `今日は、${normalized.scenarioJa}を練習しました。おつかれさまでした。自然に言えるようになるまで続けましょう。`,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 0.98,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      }
-    ]
-  };
+function buildBriefOutroSection() {
+  return buildBoundarySection("sec-5", "brief_outro", "bo", OUTRO_TEXT_RU);
 }
-
 function buildDialoguePracticeEpisode(input) {
   const normalized = normalizeDialoguePracticeEpisodeInput(input);
 
@@ -288,15 +255,16 @@ function buildDialoguePracticeEpisode(input) {
     },
     speakerMap: {
       narrator_en: null,
+      narrator_ru: null,
       speaker_male_ja: null,
       speaker_female_ja: null
     },
     sections: [
-      buildBriefIntroSection(normalized),
+      buildBriefIntroSection(),
       buildNaturalDialogueFirstSection(normalized),
       buildGuidedDialogueSection(normalized),
       buildNaturalDialogueFinalSection(normalized),
-      buildBriefOutroSection(normalized)
+      buildBriefOutroSection()
     ],
     generationWarnings: normalized.warnings
   });
@@ -304,6 +272,13 @@ function buildDialoguePracticeEpisode(input) {
 
 module.exports = {
   SECTION_ORDER,
+  INTRO_TEXT_RU,
+  OUTRO_TEXT_RU,
+  MIN_GUIDED_PAUSE_MS,
+  MAX_SHADOW_PAUSE_MS,
+  REPEAT_PAUSE_SCALE,
+  MAX_REPEAT_PAUSE_MS,
+  SHADOW_PAUSE_SCALE,
   DIALOGUE_PRACTICE_LINE_RANGE,
   DIALOGUE_PRACTICE_CORE_LINE_COUNT,
   buildDialoguePracticeEpisode,

@@ -46,8 +46,7 @@ function normalizePass1Result(input) {
   return {
     topic,
     title: typeof source.title === "string" ? source.title.trim() || null : null,
-    scenarioEn: typeof source.scenarioEn === "string" ? source.scenarioEn.trim() : "",
-    scenarioJa: typeof source.scenarioJa === "string" ? source.scenarioJa.trim() : "",
+    scenarioRu: typeof source.scenarioRu === "string" ? source.scenarioRu.trim() : "",
     grammarFocus,
     boundaryText,
     bannedConcepts,
@@ -84,16 +83,16 @@ function normalizeRequiredLineArray(input, fieldName) {
     }
 
     const speaker = String(item.speaker || "").trim();
-    const englishMeaning = String(item.englishMeaning || "").trim();
+    const russianMeaning = String(item.russianMeaning || "").trim();
     const japaneseText = String(item.japaneseText || "").trim();
 
-    if ((speaker !== "A" && speaker !== "B") || !englishMeaning || !japaneseText) {
-      const error = new Error(`${fieldName}[${index}] has invalid speaker/englishMeaning/japaneseText`);
+    if ((speaker !== "A" && speaker !== "B") || !russianMeaning || !japaneseText) {
+      const error = new Error(`${fieldName}[${index}] has invalid speaker/russianMeaning/japaneseText`);
       error.code = "PODCAST_DRILL_PASS2_INPUT_INVALID";
       throw error;
     }
 
-    return { speaker, englishMeaning, japaneseText };
+    return { speaker, russianMeaning, japaneseText };
   });
 
   return normalized;
@@ -122,8 +121,7 @@ function buildPass2Episode(pass1Result, targetDurationSec) {
   return buildDialoguePracticeEpisode({
     topic: normalized.topic,
     title: normalized.title,
-    scenarioEn: normalized.scenarioEn,
-    scenarioJa: normalized.scenarioJa,
+    scenarioRu: normalized.scenarioRu,
     lines: normalized.lines,
     learnerBoundary: normalized.boundaryText,
     grammarFocus: normalized.grammarFocus,

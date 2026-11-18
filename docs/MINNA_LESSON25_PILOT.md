@@ -107,8 +107,7 @@ content.
 The guided figures are the lesson budget for up to three grammar targets; a
 generated lesson can contain fewer, which the run report shows per episode.
 
-In Progressive Sentence Drill (Russian meaning) and Dialogue Practice (English
-meaning) the meaning is followed at once by the Japanese sentence, which you then
+In Progressive Sentence Drill and Dialogue Practice (both with a Russian meaning cue) the meaning is followed at once by the Japanese sentence, which you then
 repeat and shadow. That is how these two formats are designed. Whether it is enough for
 spontaneous speaking is exactly what cases 3 and 4 are there to find out.
 
@@ -418,6 +417,57 @@ the trace, `response.json` now carries lines such as
 pattern means are in `docs/DIALOGUE_PRACTICE_FORMAT.md` ("Diagnostic trace").
 Success means an MP3 you have listened to and found natural and at your level.
 
+### Retesting Dialogue Practice with Russian cues (paid, Issue #17)
+
+`minna25-dialogue-retest` produced a Dialogue Practice episode you were happy with,
+in English cues with a bilingual intro and outro. Issue #17 gives it the same three
+changes as the Progressive drill: Russian meaning cues (spoken by the Russian
+voice), a one-sentence Russian intro and a one-line Russian outro, and repeat
+pauses about 20% longer. The Japanese dialogue, the A/B voices and the three
+stages are unchanged, and shadow pauses are untouched. This is one case, real
+planner, real generation and real Azure Speech, under a new run id (paid; speech is
+billed only if the dialogue passes both review gates):
+
+```powershell
+$env:DIALOGUE_PRACTICE_TRACE = '1'; npm run eval:run -- --run-id minna25-dialogue-ru --corpus evaluation/corpus/minna-lesson25-pilot.json --case dialogue-plans-weather-friends --planner ai --generation real --speech real --allow-paid-calls
+```
+
+The trace is optional but cheap: if the run is rejected, `npm run trace:dialogue`
+shows the exact line, the failed check and the Russian next to it. To read the
+dialogue first without paying for speech, use the same command with `--speech mock`
+and a different `--run-id`.
+
+Check the script and the pauses (free, offline):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$run = 'evaluation/runs/minna25-dialogue-ru/executions/dialogue-plans-weather-friends__r01'
+$lines = Get-Content "$run/script.txt" -Encoding UTF8
+"English narrator lines (expect 0): " + @($lines | Where-Object { $_ -like '[[]EN]*' }).Count
+"Russian narrator lines (expect lines + 2: one cue per line, intro, outro): " + @($lines | Where-Object { $_ -like '[[]RU]*' }).Count
+
+$response = Get-Content "$run/response.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$guided = ($response.generationResult.episode.sections | Where-Object { $_.type -eq 'guided_dialogue' }).steps
+$guided | Where-Object { $_.interaction -in 'repeat', 'shadow' } | Format-Table id, interaction, pauseAfterMs
+```
+
+Expected, by construction: the intro is one Russian sentence and the outro is
+`На сегодня всё.`; every guided cue is `[RU]`; repeat pauses are about 1.2x what the
+same lines had in `minna25-dialogue-retest` (compare the `repeat` rows with that run's
+`response.json`), shadow pauses are identical, and the two natural passes have no
+pauses. Then listen, because the checks only prove what was requested:
+
+1. The cue is spoken by the Russian voice and the Russian is a natural, faithful
+   translation of the Japanese line (register, tense and nuance, short replies
+   such as "Да." included).
+2. The repeat window feels longer without dead air. 20% is an initial hypothesis:
+   if it is still short or now too long, change `REPEAT_PAUSE_SCALE` in
+   `server/generation/dialoguePracticeEpisodeBuilder.js` (1.32 now, 1.1 before).
+3. The Japanese dialogue is as natural as before. The Russian field is a new thing
+   the strict reviewer has not met on the real model yet, so a rejection on
+   `russianMeaningAligned` in the trace is a result worth reading, not a bug to
+   silence.
+
 ## Review sheet
 Copy this section into a new file, for example
 `docs/MINNA_LESSON25_PILOT_REVIEW.md`, and fill it in there so the blank sheet
@@ -453,7 +503,7 @@ episode it happens.
 | CF6 | Audio that defeats the exercise: text read by the wrong-language voice, a mispronounced target form, or speech that is cut off. | All cases. |
 
 Note on CF3 for cases 3 and 4: these formats play the Japanese straight after
-the English meaning by design (see [Known before listening](#known-before-listening)).
+the Russian meaning by design (see [Known before listening](#known-before-listening)).
 Do not mark that as a generation defect. Record instead, under "Independent
 production", whether the missing chance to answer first made the episode
 noticeably less useful to you. That is a product finding about the format.

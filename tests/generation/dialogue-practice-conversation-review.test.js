@@ -20,14 +20,14 @@ const {
 
 function validLines(count = 8) {
   const seed = [
-    { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
-    { speaker: "B", englishMeaning: "I am meeting a friend in the morning.", japaneseText: "朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "What about the afternoon?", japaneseText: "午後はどうするの？" },
-    { speaker: "B", englishMeaning: "I might go to a cafe.", japaneseText: "カフェに行こうかな。" },
-    { speaker: "A", englishMeaning: "Sounds good.", japaneseText: "いいね。" },
-    { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
-    { speaker: "A", englishMeaning: "I will clean and cook.", japaneseText: "私は片づけして、ごはんを作るよ。" },
-    { speaker: "B", englishMeaning: "Have a great weekend.", japaneseText: "いい週末を。" }
+    { speaker: "A", russianMeaning: "У вас есть планы на эти выходные?", japaneseText: "今週末、何か予定ある？" },
+    { speaker: "B", russianMeaning: "Утром я встречаюсь с другом.", japaneseText: "朝は友だちに会う予定だよ。" },
+    { speaker: "A", russianMeaning: "А как насчёт второй половины дня?", japaneseText: "午後はどうするの？" },
+    { speaker: "B", russianMeaning: "Может, схожу в кафе.", japaneseText: "カフェに行こうかな。" },
+    { speaker: "A", russianMeaning: "Звучит неплохо.", japaneseText: "いいね。" },
+    { speaker: "B", russianMeaning: "А у тебя?", japaneseText: "そっちはどう？" },
+    { speaker: "A", russianMeaning: "Я уберусь и приготовлю еду.", japaneseText: "私は片づけして、ごはんを作るよ。" },
+    { speaker: "B", russianMeaning: "Хороших выходных.", japaneseText: "いい週末を。" }
   ];
   return seed.slice(0, count);
 }
@@ -36,8 +36,7 @@ function validProviderOutput() {
   return {
     rawOutput: JSON.stringify({
       topic: "weekend plans",
-      scenarioEn: "talking about weekend plans",
-      scenarioJa: "週末の予定について話す会話",
+      scenarioRu: "разговор о планах на выходные",
       lines: validLines(8),
       diagnostics: [],
       warnings: []
@@ -338,7 +337,7 @@ test("conversation reviewer cannot rewrite dialogue content (forbidden field rej
     {
       adapter: makeAdapter(async () => {
         const verdict = conversationVerdict({});
-        verdict.lines = [{ speaker: "A", japaneseText: "書き換えた文。", englishMeaning: "rewritten" }];
+        verdict.lines = [{ speaker: "A", japaneseText: "書き換えた文。", russianMeaning: "переписано" }];
         return { rawOutput: JSON.stringify(verdict) };
       })
     }
@@ -676,7 +675,7 @@ test("generator: a malformed conversation review does not regenerate dialogue (f
   assert.equal(generateCalls, 1);
 });
 
-test("generator: serialized conversation-rejection failure contains no dialogue text, English meanings, provider output, or reviewer prose", async () => {
+test("generator: serialized conversation-rejection failure contains no dialogue text, Russian meanings, provider output, or reviewer prose", async () => {
   const adapter = makeAdapter(async () => ({
     rawOutput: JSON.stringify(conversationVerdict({
       valid: false,
@@ -690,12 +689,13 @@ test("generator: serialized conversation-rejection failure contains no dialogue 
   const serialized = JSON.stringify(result);
   // No Japanese content from the dialogue lines.
   assert.equal(/[\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF]/.test(serialized), false);
-  // No English meanings from the dialogue lines.
-  assert.equal(serialized.includes("Do you have plans for this weekend?"), false);
-  assert.equal(serialized.includes("I am meeting a friend"), false);
+  // No Russian meanings from the dialogue lines.
+  assert.equal(serialized.includes("У вас есть планы на эти выходные?"), false);
+  assert.equal(serialized.includes("Утром я встречаюсь с другом"), false);
+  assert.equal(/[\u0400-\u04FF]/.test(serialized), false);
   // No raw provider output, prompt text, or reviewer prose fields.
   assert.equal(serialized.includes("rawOutput"), false);
-  assert.equal(serialized.includes("scenarioJa"), false);
+  assert.equal(serialized.includes("scenarioRu"), false);
   // Only the stable machine reason code is present.
   assert.ok(serialized.includes("TURN_SEQUENCE_INCOHERENT"));
 });

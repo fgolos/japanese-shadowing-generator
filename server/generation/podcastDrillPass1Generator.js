@@ -41,14 +41,13 @@ const STRUCTURAL_REPAIR_HINTS = Object.freeze({
   PODCAST_DRILL_PASS1_MISSING_DIALOGUE_LINES: "the lines array was missing or empty",
   PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES: "it had too many lines",
   PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT: "it did not have the requested number of lines",
-  PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN: "scenarioEn was missing",
-  PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN: "scenarioEn must be one short English phrase",
-  PODCAST_DRILL_PASS1_MISSING_SCENARIO_JA: "scenarioJa was missing",
-  PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA: "scenarioJa must be one short Japanese phrase with no English letters",
-  PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE: "a line had no speaker A or B, no Japanese or no English meaning",
-  PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING: "englishMeaning must be English only, with no Japanese",
+  PODCAST_DRILL_PASS1_MISSING_SCENARIO_RU: "scenarioRu was missing",
+  PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU: "scenarioRu must be one short Russian phrase with no Japanese",
+  PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE: "a line had no speaker A or B, no Japanese or no Russian meaning",
+  PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING: "russianMeaning must be Russian (Cyrillic) with no Japanese",
+  PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING: "a russianMeaning was study narration instead of a translation of what the speaker says",
   PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT: "japaneseText must be Japanese only, with no English letters or romaji",
-  PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING: "each englishMeaning must be exactly one sentence",
+  PODCAST_DRILL_PASS1_MULTI_SENTENCE_RUSSIAN_MEANING: "each russianMeaning must be exactly one sentence",
   PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT: "each japaneseText must be exactly one sentence",
   PODCAST_DRILL_PASS1_META_LANGUAGE: "a line contained teaching or meta wording; use only things the speakers would say",
   PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE: "two lines had identical Japanese",
@@ -143,7 +142,7 @@ function createPodcastDrillPass1Generator(env, options) {
     return list.map((line, index) => ({
       id: `dl-line-${index + 1}`,
       speaker: line.speaker,
-      englishMeaning: line.englishMeaning,
+      russianMeaning: line.russianMeaning,
       japaneseText: line.japaneseText,
       previousJapaneseText: index > 0 ? list[index - 1].japaneseText : null,
       previousSpeaker: index > 0 ? list[index - 1].speaker : null,
@@ -354,14 +353,13 @@ function createPodcastDrillPass1Generator(env, options) {
       }
 
       event.candidate = {
-        scenarioEn: validation.parsed.scenarioEn,
-        scenarioJa: validation.parsed.scenarioJa,
+        scenarioRu: validation.parsed.scenarioRu,
         lines: validation.parsed.lines.map((line, index) => ({
           position: index + 1,
           id: `dl-line-${index + 1}`,
           speaker: line.speaker,
           japaneseText: line.japaneseText,
-          englishMeaning: line.englishMeaning
+          russianMeaning: line.russianMeaning
         }))
       };
 
@@ -463,8 +461,7 @@ function createPodcastDrillPass1Generator(env, options) {
         conversationInput,
         {
           ...reviewContextBase,
-          scenarioEn: validation.parsed.scenarioEn,
-          scenarioJa: validation.parsed.scenarioJa,
+          scenarioRu: validation.parsed.scenarioRu,
           rejectionReasonCodes: conversationRejectionReasonCodes
         },
         mode
@@ -569,26 +566,25 @@ function buildMockPass1Output(topic, lineCount) {
   // closes on a non-question statement (content volume is chosen by practiceLength:
   // short=6, normal=8, long=12), keeping every truncated dialogue structurally valid.
   const sample = [
-    { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
-    { speaker: "B", englishMeaning: "Yeah, I am meeting a friend in the morning.", japaneseText: "うん、朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "What will you do in the afternoon?", japaneseText: "午後は何するの？" },
-    { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
-    { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
-    { speaker: "B", englishMeaning: "Yeah, I am looking forward to it.", japaneseText: "うん、楽しみにしているんだ。" },
-    { speaker: "A", englishMeaning: "I will clean my room, then cook dinner.", japaneseText: "私は部屋を片づけてから、夜ごはんを作るよ。" },
-    { speaker: "B", englishMeaning: "Great, have a good weekend.", japaneseText: "いいね、週末楽しんで。" },
-    { speaker: "A", englishMeaning: "Thanks, you too.", japaneseText: "ありがとう、そっちもね。" },
-    { speaker: "B", englishMeaning: "Do you have any plans for next week?", japaneseText: "来週は何か予定ある？" },
-    { speaker: "A", englishMeaning: "I want to start a new class.", japaneseText: "新しいクラスを始めたいんだ。" },
-    { speaker: "B", englishMeaning: "That sounds wonderful.", japaneseText: "それは素敵だね。" }
+    { speaker: "A", russianMeaning: "У тебя есть планы на эти выходные?", japaneseText: "今週末、何か予定ある？" },
+    { speaker: "B", russianMeaning: "Да, утром я встречаюсь с другом.", japaneseText: "うん、朝は友だちに会う予定だよ。" },
+    { speaker: "A", russianMeaning: "А что ты будешь делать днём?", japaneseText: "午後は何するの？" },
+    { speaker: "B", russianMeaning: "Может, схожу в кафе и почитаю.", japaneseText: "カフェに行って、本を読もうかな。" },
+    { speaker: "A", russianMeaning: "Звучит расслабляюще.", japaneseText: "それ、ゆっくりできそうだね。" },
+    { speaker: "B", russianMeaning: "Да, жду с нетерпением.", japaneseText: "うん、楽しみにしているんだ。" },
+    { speaker: "A", russianMeaning: "Я уберусь в комнате, а потом приготовлю ужин.", japaneseText: "私は部屋を片づけてから、夜ごはんを作るよ。" },
+    { speaker: "B", russianMeaning: "Здорово, хороших выходных.", japaneseText: "いいね、週末楽しんで。" },
+    { speaker: "A", russianMeaning: "Спасибо, и тебе.", japaneseText: "ありがとう、そっちもね。" },
+    { speaker: "B", russianMeaning: "А у тебя есть планы на следующую неделю?", japaneseText: "来週は何か予定ある？" },
+    { speaker: "A", russianMeaning: "Хочу записаться на новые курсы.", japaneseText: "新しいクラスを始めたいんだ。" },
+    { speaker: "B", russianMeaning: "Звучит замечательно.", japaneseText: "それは素敵だね。" }
   ];
 
   const lines = sample.slice(0, resolvedCount);
   const mockOutput = {
     title: `Dialogue Practice: ${topic}`,
     topic,
-    scenarioEn: "talking about daily plans",
-    scenarioJa: "日常の予定について話す会話",
+    scenarioRu: "разговор о планах на выходные",
     lines,
     diagnostics: ["mock_output"],
     warnings: []

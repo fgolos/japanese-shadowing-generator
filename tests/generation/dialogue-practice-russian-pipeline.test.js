@@ -1,0 +1,336 @@
+"use strict";
+
+// Issue #17: Dialogue Practice with Russian meaning cues, one-step Russian
+// boundaries and +20% repeat pauses. Everything runs offline: providers are
+// injected fakes and speech is never synthesized, so no call is paid.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { buildPass2Episode } = require("../../server/generation/podcastDrillPass2Assembler");
+const {
+  calculateGuidedPauseMs,
+  INTRO_TEXT_RU,
+  OUTRO_TEXT_RU,
+  MIN_GUIDED_PAUSE_MS,
+  MAX_SHADOW_PAUSE_MS,
+  MAX_REPEAT_PAUSE_MS,
+  REPEAT_PAUSE_SCALE
+} = require("../../server/generation/dialoguePracticeEpisodeBuilder");
+const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
+const { composeEpisodeScaffolding } = require("../../server/generation/episodeScaffoldingComposer");
+const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
+const { createPodcastDrillPass1Generator } = require("../../server/generation/podcastDrillPass1Generator");
+const { buildMockDialogueReviewAllValid } = require("../../server/generation/dialoguePracticeLinguisticReviewer");
+const { exportEpisodeScript } = require("../../server/generation/episodeScriptExporter");
+const { EPISODE_PREVIEW_SYNTHESIS_OPTIONS } = require("../../server/index");
+
+const PAIRS = [
+  ["はい。", "Да."],
+  ["今週末、何か予定がありますか。", "У вас есть планы на эти выходные?"],
+  ["晴れたら、公園へ行きます。", "Если будет солнечно, пойду в парк."],
+  ["雨が降ったら、どうしますか。", "Что вы будете делать, если пойдёт дождь?"],
+  ["雨でも、友だちに会います。", "Даже если пойдёт дождь, я встречусь с другом."],
+  ["どこで会いますか。", "Где вы встретитесь?"],
+  ["十時に駅の改札口の前で友だちと会う約束をしています。", "Я договорился встретиться с другом в десять у турникетов станции."],
+  ["いいですね、私もぜひ行きたいです。", "Здорово, я тоже очень хочу пойти."]
+];
+
+function lines() {
+  return PAIRS.map(([japaneseText, russianMeaning], index) => ({
+    speaker: index % 2 === 0 ? "A" : "B",
+    japaneseText,
+    russianMeaning
+  }));
+}
+
+function buildEpisode() {
+  return buildPass2Episode({
+    topic: "weekend plans",
+    scenarioRu: "разговор о планах на выходные",
+    lines: lines(),
+    diagnostics: [],
+    warnings: []
+  }, 300);
+}
+
+function allSteps(episode) {
+  return episode.sections.flatMap((section) => section.steps);
+}
+
+const isJapanese = (text) => /[\u3040-\u30FF\u4E00-\u9FFF]/.test(text);
+
+// ---------------------------------------------------------------------------
+// Structure: three stages kept, boundaries compact, Russian everywhere
+// ---------------------------------------------------------------------------
+
+test("the assembled episode keeps its five sections and uses no English anywhere", () => {
+  const episode = buildEpisode();
+  assert.deepEqual(episode.sections.map((section) => section.type), [
+    "brief_intro", "natural_dialogue_first", "guided_dialogue", "natural_dialogue_final", "brief_outro"
+  ]);
+  assert.equal(validateEpisodeV1(episode).valid, true, validateEpisodeV1(episode).diagnostics.join(" | "));
+
+  const steps = allSteps(episode);
+  assert.equal(steps.some((step) => step.role === "narrator_en"), false);
+  assert.equal(steps.filter((step) => step.role === "narrator_ru").length, PAIRS.length + 2);
+  assert.equal(steps.some((step) => /[A-Za-z]/.test(step.text)), false, "no Latin text is spoken");
+  assert.equal(episode.speakerMap.narrator_ru, null);
+
+  // Section sizes: 1 + 8 + 24 + 8 + 1 = 42 steps (the old episode had 44).
+  assert.deepEqual(episode.sections.map((section) => section.steps.length), [1, 8, 24, 8, 1]);
+});
+
+test("the intro is one short Russian sentence and the outro one short Russian line", () => {
+  const episode = buildEpisode();
+  const [introStep] = episode.sections[0].steps;
+  const [outroStep] = episode.sections[4].steps;
+
+  assert.equal(introStep.text, INTRO_TEXT_RU);
+  assert.equal(outroStep.text, OUTRO_TEXT_RU);
+  for (const step of [introStep, outroStep]) {
+    assert.equal(step.role, "narrator_ru");
+    assert.equal(step.interaction, "listen");
+    assert.equal(step.expectsLearnerResponse, false);
+    assert.equal(step.pauseAfterMs, 0);
+    assert.equal(isJapanese(step.text), false);
+  }
+  assert.equal((INTRO_TEXT_RU.match(/[.!?]/g) || []).length, 1);
+  assert.ok(INTRO_TEXT_RU.length <= 100, `intro is ${INTRO_TEXT_RU.length} characters`);
+  assert.ok(OUTRO_TEXT_RU.split(/\s+/).length <= 4);
+  // The old boundaries spoke 303 characters in four steps for a typical scenario.
+  assert.ok(INTRO_TEXT_RU.length + OUTRO_TEXT_RU.length < 303 / 2);
+});
+
+test("guided cues are each line's Russian meaning, one per line, and nothing is said between lines", () => {
+  const episode = buildEpisode();
+  const guided = episode.sections[2].steps;
+  assert.equal(guided.length, PAIRS.length * 3);
+
+  PAIRS.forEach(([japanese, russian], index) => {
+    const [cue, clear, natural] = guided.slice(index * 3, index * 3 + 3);
+    assert.equal(cue.role, "narrator_ru");
+    assert.equal(cue.text, russian);
+    assert.equal(cue.id, `gd-step-${index + 1}-ru`);
+    assert.equal(clear.text, japanese);
+    assert.equal(natural.text, japanese);
+    assert.equal(clear.interaction, "repeat");
+    assert.equal(natural.interaction, "shadow");
+  });
+
+  // Narrator steps exist only as the intro, the outro and one cue per line.
+  const narrators = allSteps(episode).filter((step) => step.role === "narrator_ru");
+  assert.equal(narrators.length, PAIRS.length + 2);
+  for (const section of [episode.sections[1], episode.sections[3]]) {
+    assert.equal(section.steps.some((step) => step.role === "narrator_ru"), false);
+  }
+});
+
+test("Japanese A and B keep their voices through all three stages, and the two natural passes are identical", () => {
+  const episode = buildEpisode();
+  const [, first, guided, final] = episode.sections;
+
+  first.steps.forEach((step, index) => {
+    const expected = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
+    assert.equal(step.role, expected, `first pass line ${index + 1}`);
+    assert.equal(final.steps[index].role, expected, `final pass line ${index + 1}`);
+    assert.equal(guided.steps[index * 3 + 1].role, expected, `guided clear ${index + 1}`);
+    assert.equal(guided.steps[index * 3 + 2].role, expected, `guided natural ${index + 1}`);
+  });
+
+  assert.deepEqual(
+    first.steps.map((step) => [step.text, step.role]),
+    final.steps.map((step) => [step.text, step.role])
+  );
+  for (const step of [...first.steps, ...final.steps]) {
+    assert.equal(step.pauseAfterMs, 0, "no pause between lines of a natural pass");
+    assert.equal(step.interaction, "listen");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Timing: repeat +20%, shadow unchanged
+// ---------------------------------------------------------------------------
+
+// The pause calculation before this change: repeat clamp(base * 1.1, 900, 5600),
+// shadow clamp(base * 0.9, 900, 5600), base = 800 + 120 per Japanese character.
+function previousPauseMs(japanese, mode) {
+  const chars = (japanese.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g) || []).length;
+  const base = 800 + chars * 120;
+  return Math.max(900, Math.min(5600, Math.round(base * (mode === "shadow" ? 0.9 : 1.1))));
+}
+
+test("repeat pauses are about 20% longer than before for short, medium and long lines", () => {
+  const cases = [
+    "どこで会いますか。",
+    "今週末、何か予定がありますか。",
+    "十時に駅の改札口の前で友だちと会う約束をしています。"
+  ];
+  const repeats = cases.map((japanese) => {
+    const before = previousPauseMs(japanese, "repeat");
+    const after = calculateGuidedPauseMs(japanese, null, "repeat");
+    assert.ok(Math.abs(after / before - 1.2) < 0.01, `${japanese}: ${before} -> ${after}`);
+    return after;
+  });
+  assert.ok(repeats[0] < repeats[1] && repeats[1] < repeats[2], "pauses still grow with sentence length");
+});
+
+test("the repeat cap rises by the same 20%, and the floor and shadow cap are unchanged", () => {
+  assert.equal(REPEAT_PAUSE_SCALE, 1.1 * 1.2);
+  assert.equal(MAX_REPEAT_PAUSE_MS, 5600 * 1.2);
+  assert.equal(MAX_SHADOW_PAUSE_MS, 5600);
+  assert.equal(MIN_GUIDED_PAUSE_MS, 900);
+
+  const veryLong = "あ".repeat(80);
+  assert.equal(calculateGuidedPauseMs(veryLong, null, "repeat"), MAX_REPEAT_PAUSE_MS);
+  assert.equal(calculateGuidedPauseMs(veryLong, null, "shadow"), MAX_SHADOW_PAUSE_MS);
+
+  // A tiny estimate still gets the floor.
+  assert.equal(calculateGuidedPauseMs("はい。", 100, "repeat"), MIN_GUIDED_PAUSE_MS);
+  assert.equal(calculateGuidedPauseMs("はい。", 100, "shadow"), MIN_GUIDED_PAUSE_MS);
+});
+
+test("shadow pauses are exactly what they were; only repeat pauses changed", () => {
+  const episode = buildEpisode();
+  const guided = episode.sections[2].steps;
+  const repeat = guided.filter((step) => step.interaction === "repeat");
+  const shadow = guided.filter((step) => step.interaction === "shadow");
+
+  PAIRS.forEach(([japanese], index) => {
+    assert.equal(shadow[index].pauseAfterMs, previousPauseMs(japanese, "shadow"), `shadow ${index + 1}`);
+    assert.equal(repeat[index].pauseAfterMs, calculateGuidedPauseMs(japanese, null, "repeat"));
+    assert.ok(repeat[index].pauseAfterMs > previousPauseMs(japanese, "repeat") || repeat[index].pauseAfterMs === MAX_REPEAT_PAUSE_MS);
+  });
+
+  const total = (steps) => steps.reduce((sum, step) => sum + step.pauseAfterMs, 0);
+  const previousRepeatTotal = PAIRS.reduce((sum, [japanese]) => sum + previousPauseMs(japanese, "repeat"), 0);
+  const ratio = total(repeat) / previousRepeatTotal;
+  assert.ok(ratio > 1.18 && ratio < 1.22, `repeat total ${previousRepeatTotal} -> ${total(repeat)} (${ratio.toFixed(3)})`);
+  assert.equal(shadow[0].synthesisSpeed, 1);
+  assert.ok(repeat[0].synthesisSpeed < 1);
+});
+
+// ---------------------------------------------------------------------------
+// Speech: Russian reaches the Russian Azure voice (production voice map)
+// ---------------------------------------------------------------------------
+
+test("every Russian step is synthesized with the production Russian voice and locale", () => {
+  const composed = composeEpisodeScaffolding(buildEpisode(), EPISODE_PREVIEW_SYNTHESIS_OPTIONS);
+  const requests = composed.synthesisPlan.synthesisRequests;
+
+  const russian = requests.filter((request) => /[\u0400-\u04FF]/.test(request.text));
+  assert.equal(russian.length, PAIRS.length + 2);
+  for (const request of russian) {
+    assert.equal(request.role, "narrator_ru");
+    assert.equal(request.voice, "ru-RU-SvetlanaNeural");
+    assert.equal(request.locale, "ru-RU");
+  }
+
+  const japanese = requests.filter((request) => isJapanese(request.text));
+  assert.ok(japanese.length > 0);
+  for (const request of japanese) {
+    assert.match(request.voice, /^ja-JP-(Keita|Nanami)Neural$/);
+    assert.equal(request.locale, "ja-JP");
+  }
+  assert.equal(requests.some((request) => request.role === "narrator_en" || request.voice.startsWith("en-")), false);
+});
+
+test("the exported script labels Russian narration and keeps the Japanese", () => {
+  const { text } = exportEpisodeScript(buildEpisode());
+  assert.ok(text.includes(`[RU] ${INTRO_TEXT_RU}`));
+  assert.ok(text.includes("[RU] Да."));
+  assert.equal(text.includes("[EN]"), false);
+  assert.ok(text.includes("どこで会いますか。"));
+});
+
+// ---------------------------------------------------------------------------
+// The whole pipeline offline: generation, both reviews, assembly, speech plan
+// ---------------------------------------------------------------------------
+
+const CONVERSATION_OK = {
+  valid: true,
+  checks: {
+    openingNatural: true,
+    turnSequenceCoherent: true,
+    noUnexplainedTopicJump: true,
+    speakerRolesConsistent: true,
+    registerConsistentAcrossDialogue: true,
+    communicativeObjectiveAchieved: true,
+    endingResolved: true,
+    overallNaturalConversation: true
+  },
+  reasonCode: null
+};
+
+const GENERATED = [
+  ["今週末、何か予定がありますか。", "У вас есть планы на эти выходные?"],
+  ["晴れたら、公園へ行きます。", "Если будет солнечно, пойду в парк."],
+  ["雨が降ったら、どうしますか。", "Что вы будете делать, если пойдёт дождь?"],
+  ["雨でも、友だちに会います。", "Даже если пойдёт дождь, я встречусь с другом."],
+  ["どこで会いますか。", "Где вы встретитесь?"],
+  ["十時に駅で会います。", "В десять на станции."],
+  ["いいですね。", "Здорово."],
+  ["あなたもぜひ来てください。", "Пожалуйста, приходите и вы."]
+];
+
+test("mock mode produces a Russian dialogue that assembles into a valid episode", async () => {
+  const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
+  const result = await generator.generatePass1({ topic: "weekend plans" });
+  assert.equal(result.ok, true);
+  assert.equal(typeof result.pass1Result.scenarioRu, "string");
+  for (const line of result.pass1Result.lines) {
+    assert.match(line.russianMeaning, /[\u0400-\u04FF]/);
+    assert.equal("englishMeaning" in line, false);
+  }
+  const episode = buildPass2Episode(result.pass1Result, 300);
+  assert.equal(validateEpisodeV1(episode).valid, true);
+});
+
+test("the real-mode service path, driven by injected providers, speaks Russian cues with the Russian voice", async () => {
+  const reviewPrompts = [];
+  const adapter = {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({
+        topic: "weekend plans",
+        scenarioRu: "разговор о планах на выходные",
+        lines: GENERATED.map(([japaneseText, russianMeaning], index) => ({
+          speaker: index % 2 === 0 ? "A" : "B", japaneseText, russianMeaning
+        }))
+      })
+    }),
+    reviewDialoguePractice: async ({ items, prompt }) => {
+      reviewPrompts.push(prompt);
+      return { rawOutput: JSON.stringify(buildMockDialogueReviewAllValid(items)) };
+    },
+    reviewDialogueConversation: async () => ({ rawOutput: JSON.stringify(CONVERSATION_OK) })
+  };
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real", SPEECH_MODE: "mock" },
+    { adapter, episodeMode: "podcast_drill_real", episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS }
+  );
+  const res = await service.generateLesson({
+    topic: "weekend plans",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real"
+  });
+
+  assert.equal(res.status, "ok", JSON.stringify(res.diagnostics || res.errorCodes));
+  const episode = res.generationResult.episode;
+  assert.equal(episode.episode_type, "dialogue_practice");
+  const cues = episode.sections[2].steps.filter((step) => step.interaction === "listen");
+  assert.deepEqual(cues.map((step) => step.text), GENERATED.map(([, russian]) => russian));
+  assert.equal(allSteps(episode).some((step) => step.role === "narrator_en"), false);
+
+  // The reviewer was asked about the Russian, not English.
+  assert.ok(reviewPrompts[0].includes("Russian meaning: У вас есть планы на эти выходные?"));
+  assert.ok(reviewPrompts[0].includes("russianMeaningAligned"));
+  assert.equal(/englishMeaning|English meaning/.test(reviewPrompts[0]), false);
+
+  for (const request of res.generationResult.synthesisPlan.synthesisRequests.filter((entry) => entry.role === "narrator_ru")) {
+    assert.equal(request.voice, "ru-RU-SvetlanaNeural");
+    assert.equal(request.locale, "ru-RU");
+  }
+});

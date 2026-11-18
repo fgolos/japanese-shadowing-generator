@@ -17,7 +17,7 @@
 //
 // HARD DESIGN CONSTRAINTS mirror the line reviewer:
 // - Booleans and a stable reason only. The reviewer may NEVER return or rewrite
-//   dialogue content (lines/turns/japaneseText/englishMeaning/speaker).
+//   dialogue content (lines/turns/japaneseText/russianMeaning/speaker).
 // - Malformed responses fail closed with bounded retry; content rejection
 //   triggers bounded regeneration upstream; reviewer-unavailable/transport fail
 //   closed immediately.
@@ -43,7 +43,7 @@ const DIALOGUE_CONVERSATION_REVIEW_FORBIDDEN_FIELDS = Object.freeze([
   "lines",
   "turns",
   "japaneseText",
-  "englishMeaning",
+  "russianMeaning",
   "speaker",
   "rewrittenLines"
 ]);
@@ -89,7 +89,7 @@ function buildConversationReviewInput(lines) {
     turns: list.map((line, index) => ({
       order: index + 1,
       speaker: line.speaker,
-      englishMeaning: line.englishMeaning,
+      russianMeaning: line.russianMeaning,
       japaneseText: line.japaneseText
     }))
   };
@@ -101,8 +101,7 @@ function buildDialogueConversationReviewPrompt(context, conversation) {
   const learnerBoundaryText = String(ctx.learnerBoundaryText || "").trim();
   const communicativeObjective = String(ctx.communicativeObjective || "").trim();
   const topic = String(ctx.topic || "").trim();
-  const scenarioEn = String(ctx.scenarioEn || "").trim();
-  const scenarioJa = String(ctx.scenarioJa || "").trim();
+  const scenarioRu = String(ctx.scenarioRu || "").trim();
   const payload = conversation && typeof conversation === "object" ? conversation : { turnCount: 0, turns: [] };
   const turns = Array.isArray(payload.turns) ? payload.turns : [];
   // Only prior rejection REASON CODES (stable, allowlisted) are ever echoed back;
@@ -115,8 +114,7 @@ function buildDialogueConversationReviewPrompt(context, conversation) {
     "Review the WHOLE dialogue as a single conversation, not line by line.",
     "",
     `Topic (optional): ${topic || "(none provided)"}`,
-    `Scenario EN (optional): ${scenarioEn || "(none provided)"}`,
-    `Scenario JA (optional): ${scenarioJa || "(none provided)"}`,
+    `Scenario (optional): ${scenarioRu || "(none provided)"}`,
     `Communicative objective (optional): ${communicativeObjective || "(none provided)"}`,
     `Grammar focus (optional): ${grammarFocus || "(none provided)"}`,
     `Learner boundary (optional): ${learnerBoundaryText || "(none provided)"}`,
@@ -133,7 +131,7 @@ function buildDialogueConversationReviewPrompt(context, conversation) {
 
   lines.push("Conversation (in order):");
   for (const turn of turns) {
-    lines.push(`${turn.order}. [${turn.speaker}] ${turn.japaneseText}  (${turn.englishMeaning})`);
+    lines.push(`${turn.order}. [${turn.speaker}] ${turn.japaneseText}  (${turn.russianMeaning})`);
   }
   lines.push("");
   lines.push("Return ONLY one JSON object (no array, no markdown, no prose) with:");
@@ -161,7 +159,7 @@ function buildDialogueConversationReviewPrompt(context, conversation) {
   lines.push("- valid=false requires at least one check to be false.");
   lines.push("- the chosen reasonCode must map (per the list above) to a check that is false.");
   lines.push("- choosing a code whose mapped check is still true makes the response malformed.");
-  lines.push("Do not include any dialogue content fields (lines, turns, japaneseText, englishMeaning, speaker) in your response.");
+  lines.push("Do not include any dialogue content fields (lines, turns, japaneseText, russianMeaning, speaker) in your response.");
 
   return lines.join("\n");
 }

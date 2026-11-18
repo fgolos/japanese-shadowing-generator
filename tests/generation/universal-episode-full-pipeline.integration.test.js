@@ -376,6 +376,27 @@ for (const format of EXPLICIT_FORMATS) {
         assert.equal(lessonPayload.generationResult.episode.episode_type, FORMAT_TO_CANONICAL_EPISODE_TYPE[format]);
         assert.ok(lessonPayload.audio && lessonPayload.audio.base64, "saved episode must be playable");
 
+        if (format === PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE) {
+          // Dialogue Practice narrates in Russian only: the exported script has
+          // Russian cues, no English narrator, and the synthesis plan routes every
+          // Russian step to the Russian Azure voice from the production voice map.
+          const script = fs.readFileSync(path.join(artifactRoot, requestId, "lesson.txt"), "utf8");
+          assert.match(script, /\[RU\]/, "exported script must contain Russian narration");
+          assert.equal(script.includes("[EN]"), false);
+
+          const steps = payload.generationResult.episode.sections.flatMap((section) => section.steps);
+          assert.equal(steps.some((step) => step.role === "narrator_en"), false);
+          assert.ok(steps.some((step) => step.role === "narrator_ru"));
+
+          const russianRequests = payload.generationResult.synthesisPlan.synthesisRequests
+            .filter((request) => request.role === "narrator_ru");
+          assert.ok(russianRequests.length > 0);
+          for (const request of russianRequests) {
+            assert.equal(request.voice, "ru-RU-SvetlanaNeural");
+            assert.equal(request.locale, "ru-RU");
+          }
+        }
+
         if (format === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON) {
           // The guided lesson must reach a real MP3 artifact, keep its Russian
           // narration in the exported script, and persist the analyzed grammar

@@ -8,7 +8,7 @@
  * The deterministic structured validator only proves structural facts (schema,
  * language separation, single-sentence lines, speaker switching, no duplicate
  * lines, no unanswered final question). It makes no linguistic claim about
- * whether each line is natural Japanese, whether the English meaning aligns,
+ * whether each line is natural Japanese, whether the Russian meaning aligns,
  * whether a reply coheres with the previous line, or whether the conversation
  * reads as a natural arc. Those judgements are delegated entirely to this
  * reviewer, so the application can support any topic or grammar focus without a
@@ -24,7 +24,7 @@
 // grammar construction or topic; they are the same questions for any line.
 const DIALOGUE_REVIEW_CHECKS = Object.freeze([
   "naturalJapanese",
-  "englishMeaningAligned",
+  "russianMeaningAligned",
   "coherentResponseToPrevious",
   "registerConsistent",
   "speakerConsistent",
@@ -41,7 +41,7 @@ const DIALOGUE_REVIEW_CHECKS = Object.freeze([
 // only ever sees these sentences, the line position and its own rejected text.
 const DIALOGUE_CHECK_REPAIR_HINTS = Object.freeze({
   naturalJapanese: "the Japanese must be natural, idiomatic speech a native speaker would really say",
-  englishMeaningAligned: "the English meaning must accurately translate the Japanese line",
+  russianMeaningAligned: "the Russian meaning must faithfully and idiomatically translate the Japanese line, with the same meaning, tense, polarity, nuance and degree of respect, in a natural Russian register (ты or вы) that fits the speakers' relationship",
   coherentResponseToPrevious: "the line must be a sensible reply to, or continuation of, the previous line",
   registerConsistent: "keep the politeness level consistent with the rest of the conversation",
   speakerConsistent: "keep this speaker's voice and stance consistent",
@@ -57,7 +57,7 @@ const DIALOGUE_CHECK_REPAIR_HINTS = Object.freeze({
 // it judges content, it does not author it.
 const DIALOGUE_REVIEW_FORBIDDEN_FIELDS = Object.freeze([
   "speaker",
-  "englishMeaning",
+  "russianMeaning",
   "japaneseText"
 ]);
 
@@ -82,7 +82,7 @@ function buildDialogueReviewPrompt(context, items) {
         + `   Position: ${position}\n`
         + `   Speaker: ${item.speaker}\n`
         + `   Previous line (Japanese): ${item.previousJapaneseText ? previousSpeaker : ""}${previous}\n`
-        + `   English meaning: ${item.englishMeaning}\n`
+        + `   Russian meaning: ${item.russianMeaning}\n`
         + `   Japanese text: ${item.japaneseText}`;
     }).join("\n")
     : "";
@@ -111,7 +111,7 @@ function buildDialogueReviewPrompt(context, items) {
   lines.push("- \"valid\": true only if every check below is true, false otherwise");
   lines.push("- \"checks\": object with boolean properties:");
   lines.push("  - \"naturalJapanese\": true if the Japanese is natural and idiomatic");
-  lines.push("  - \"englishMeaningAligned\": true if the englishMeaning accurately translates the japaneseText");
+  lines.push("  - \"russianMeaningAligned\": true only if the russianMeaning is a faithful, natural Russian translation of the japaneseText: same meaning, tense, polarity, nuance and degree of respect, with nothing added or omitted, written in Russian only (a name or established term such as Wi-Fi or IKEA may stay in Latin letters; English words or clauses are not allowed). The Russian register (ты or вы) must fit the speakers' relationship and the situation, not be derived from the Japanese verb form: です/ます speech between friends or acquaintances may well be ты, and casual speech to a stranger or a superior may call for вы; judge whether the choice is natural and consistent across the dialogue, and never fail a line merely because です/ます is rendered with ты or the reverse. It is spoken aloud before the learner repeats the Japanese. A short reply such as \"Да.\" or \"Конечно.\" is correct when the Japanese is equally short. False for a mistranslation, an unnatural or word-for-word rendering, a register that does not fit the relationship or changes the tone or respect, English words inside the Russian, or study narration instead of a translation");
   lines.push("  - \"coherentResponseToPrevious\": true if the line coheres with the previous line (for the opening line, true if it is a natural conversation opener)");
   lines.push("  - \"registerConsistent\": true if the politeness/register is consistent with the conversation");
   lines.push("  - \"speakerConsistent\": true if the speaker's voice and stance are consistent");
@@ -123,7 +123,7 @@ function buildDialogueReviewPrompt(context, items) {
   lines.push("  - \"doesNotLeaveConversationUnresolved\": true unless this is the final line and it leaves the conversation on an unanswered question");
   lines.push("- \"reason\": string or null; if null, item is valid; if string, a concise explanation of why invalid");
   lines.push("");
-  lines.push("Return ONLY valid JSON. Do not include markdown fences or prose. Do not include the dialogue content fields (speaker, englishMeaning, japaneseText) in your response.");
+  lines.push("Return ONLY valid JSON. Do not include markdown fences or prose. Do not include the dialogue content fields (speaker, russianMeaning, japaneseText) in your response.");
 
   return lines.join("\n");
 }
@@ -135,7 +135,7 @@ function buildMockDialogueReviewAllValid(items) {
       valid: true,
       checks: {
         naturalJapanese: true,
-        englishMeaningAligned: true,
+        russianMeaningAligned: true,
         coherentResponseToPrevious: true,
         registerConsistent: true,
         speakerConsistent: true,

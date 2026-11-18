@@ -1345,5 +1345,6 @@ module.exports = {
   resolveUniversalEpisodeRequestBodyMaxBytes,
   parseByteRange,
   buildEpisodePreviewPayload,
-  mapUniversalOrchestrationFailure
+  mapUniversalOrchestrationFailure,
+  EPISODE_PREVIEW_SYNTHESIS_OPTIONS
 };
