@@ -29,7 +29,8 @@ const PRACTICE_SECTION_TYPES = new Set([
   "guided_dialogue",
   "progressive_sentences",
   "transformation_practice",
-  "vocabulary_practice"
+  "vocabulary_practice",
+  "production_practice"
 ]);
 
 // Deterministic speech-duration model (offline, no synthesis required). The

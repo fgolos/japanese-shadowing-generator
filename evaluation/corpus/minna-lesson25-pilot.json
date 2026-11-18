@@ -63,6 +63,20 @@
       "expectations": {
         "allowedGroundingModes": ["topic_inspired"]
       }
+    },
+    {
+      "id": "active-production-tara-temo",
+      "title": "Active Production Drill (RU): say ～たら and ～ても sentences yourself, then hear the model",
+      "tags": ["pilot", "minna-25", "active-production", "russian-text"],
+      "input": {
+        "text": "Хочу тренироваться говорить сам: слышу ситуацию по-русски, сам говорю фразу по-японски вслух и только потом слышу образец.\nТренирую ～たら («если, когда») и ～ても («даже если») в простых бытовых ситуациях: планы, погода, встречи с друзьями, покупки, дорога. Часть фраз пусть будет на обычной знакомой грамматике.\nУровень: Minna no Nihongo I (2-е издание), уроки 1–24 пройдены, урок 25 прохожу сейчас. В основном стиль です／ます. Не используй грамматику из более поздних уроков."
+      },
+      "practiceFormat": "active_production_drill",
+      "expectations": {
+        "requiredStrings": ["たら", "ても"],
+        "allowedGroundingModes": ["topic_inspired"],
+        "minJapaneseProductionWindows": 10
+      }
     }
   ]
 }

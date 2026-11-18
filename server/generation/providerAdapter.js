@@ -1,6 +1,8 @@
 "use strict";
 
 const { ERROR_CODES } = require("./constants");
+const { buildMockItems: buildMockActiveProductionItems } = require("./activeProductionDrillPolicy");
+const { buildMockActiveProductionReviewAllValid } = require("./activeProductionDrillReviewer");
 const {
   buildMockGrammarProfile,
   buildMockLessonContent,
@@ -383,6 +385,48 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function generateActiveProductionDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const input = source.input && typeof source.input === "object" ? source.input : {};
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify({ items: buildMockActiveProductionItems(input.requestedCount) }),
+        diagnostics: ["MOCK_ACTIVE_PRODUCTION_DRILL_CONTENT"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["ACTIVE_PRODUCTION_DRILL_CONTENT_REQUEST"],
+      promptKind: "active_production_drill_content",
+      timeoutMs: 90000
+    });
+  }
+
+  async function reviewActiveProductionDrill(request) {
+    const source = request && typeof request === "object" ? request : {};
+    const prompt = String(source.prompt || "").trim();
+    const items = Array.isArray(source.items) ? source.items : [];
+
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify(buildMockActiveProductionReviewAllValid(items)),
+        diagnostics: ["MOCK_ACTIVE_PRODUCTION_DRILL_REVIEW"]
+      };
+    }
+
+    return callRealProvider({
+      env,
+      prompt,
+      diagnostics: ["ACTIVE_PRODUCTION_DRILL_LINGUISTIC_REVIEW_REQUEST"],
+      promptKind: "active_production_drill_linguistic_review",
+      timeoutMs: 120000
+    });
+  }
+
   async function reviewDialoguePractice(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
@@ -524,6 +568,8 @@ function createProviderAdapter(env) {
     reviewTransformationDrill,
     reviewVocabularyDrill,
     reviewProgressiveGrammarDrill,
+    generateActiveProductionDrill,
+    reviewActiveProductionDrill,
     reviewDialoguePractice,
     reviewDialogueConversation,
     analyzeGuidedGrammar,

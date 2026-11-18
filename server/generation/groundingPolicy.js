@@ -121,6 +121,17 @@ const GROUNDING_CAPABILITIES = Object.freeze({
       [GROUNDING_MODES.TOPIC_INSPIRED]: true
     })
   }),
+  active_production_drill: Object.freeze({
+    // topic_inspired only: the drill writes its own cue/model pairs. Supplied
+    // sentences, images or textbook items are not preserved verbatim, so
+    // source_bound cannot be honored and must not be advertised as supported.
+    supportedModes: Object.freeze([GROUNDING_MODES.TOPIC_INSPIRED]),
+    sourceBoundRequiresSourceItems: true,
+    exactSourcePreservationRequired: false,
+    generatedContentPermitted: Object.freeze({
+      [GROUNDING_MODES.TOPIC_INSPIRED]: true
+    })
+  }),
   dialogue_practice: Object.freeze({
     // topic_inspired only: no structured authoritative supplied-dialogue
     // contract exists yet. Because source_bound is unsupported, no source-item
@@ -141,7 +152,8 @@ const CANONICAL_TYPE_TO_CAPABILITY_KEY = Object.freeze({
   progressive_grammar_drill: "progressive_grammar_drill",
   dialogue_practice: "dialogue_practice",
   vocabulary_drill: "vocabulary_drill",
-  guided_grammar_lesson: "guided_grammar_lesson"
+  guided_grammar_lesson: "guided_grammar_lesson",
+  active_production_drill: "active_production_drill"
 });
 
 function resolveCapabilityKey(canonicalEpisodeType) {

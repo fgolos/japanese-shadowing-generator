@@ -64,6 +64,14 @@ function buildNeutralGenerationBrief(formatId) {
         targetLanguageOrMaterial: "Mock target language or material.",
         generationConstraints
       };
+    case PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL:
+      return {
+        kind: PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL,
+        productionObjective: "Mock production objective.",
+        targetLanguageOrMaterial: "Mock target language or material.",
+        learnerScope: "Mock learner scope.",
+        generationConstraints
+      };
     case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
       return {
         kind: PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON,

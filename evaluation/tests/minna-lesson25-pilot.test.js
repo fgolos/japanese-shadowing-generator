@@ -22,10 +22,11 @@ function loadPilotCases() {
   };
 }
 
-test("the pilot corpus holds the four lesson 25 cases, each with the learner boundary and no images", () => {
+test("the pilot corpus holds the five lesson 25 cases, each with the learner boundary and no images", () => {
   const { cases } = loadPilotCases();
 
   assert.deepEqual(cases.map((c) => c.practiceFormat).sort(), [
+    "active_production_drill",
     "dialogue_practice",
     "guided_grammar_lesson",
     "guided_grammar_lesson",
@@ -93,10 +94,11 @@ test("the pilot runs offline end to end and leaves reviewable artifacts", { time
       assert.ok(fs.statSync(artifactPath).size > 0, `${pilotCase.id}: ${artifact}`);
     }
 
-    // The guided lessons are the pilot's independent-production cases: the
-    // structural expectation holds even for canned mock content.
-    if (pilotCase.practiceFormat === "guided_grammar_lesson") {
-      assert.equal(deterministic.metrics.canonicalEpisodeType, "guided_grammar_lesson");
+    // The guided lessons and the active production drill are the pilot's
+    // independent-production cases: the structural expectation holds even for
+    // canned mock content.
+    if (pilotCase.practiceFormat === "guided_grammar_lesson" || pilotCase.practiceFormat === "active_production_drill") {
+      assert.equal(deterministic.metrics.canonicalEpisodeType, pilotCase.practiceFormat);
       const production = deterministic.checks.find((c) => c.id === "japanese_production_windows_expected");
       assert.equal(production.status, "pass", pilotCase.id);
     }

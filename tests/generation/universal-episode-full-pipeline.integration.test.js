@@ -137,6 +137,14 @@ function buildBrief(format) {
         targetLanguageOrMaterial: "polite requests",
         generationConstraints: ["two speakers"]
       };
+    case PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL:
+      return {
+        kind: format,
+        productionObjective: "say conditional and concessive sentences without help",
+        targetLanguageOrMaterial: "conditional and concessive sentences",
+        learnerScope: "beginner who has finished lessons 1-24",
+        generationConstraints: ["everyday situations"]
+      };
     case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
       return {
         kind: format,
@@ -287,7 +295,7 @@ function buildUniversalRequest(format) {
   if (format === PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL) {
     return { input: { images: [VALID_IMAGE] }, practiceFormat: format, targetDurationSec: 420 };
   }
-  if (format === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL) {
+  if (format === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL || format === PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL) {
     // The deterministic injected Pass-1 adapter supplies the normal (8-pair)
     // content volume, so drive the request at the matching normal length.
     return { input: { text: "Practice the target structure." }, practiceFormat: format, targetDurationSec: 300 };
@@ -304,7 +312,8 @@ const EXPLICIT_FORMATS = [
   PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
   PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
   PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-  PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON
+  PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON,
+  PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL
 ];
 
 // dialogue_practice, vocabulary_drill, and transformation_drill are
@@ -397,6 +406,31 @@ for (const format of EXPLICIT_FORMATS) {
           }
         }
 
+        if (format === PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL) {
+          const script = fs.readFileSync(path.join(artifactRoot, requestId, "lesson.txt"), "utf8");
+          assert.match(script, /\[RU\]/, "exported script must contain Russian narration");
+          assert.equal(script.includes("[EN]"), false);
+
+          const episode = payload.generationResult.episode;
+          const steps = episode.sections.flatMap((section) => section.steps);
+          assert.equal(steps.some((step) => step.role === "narrator_en"), false);
+
+          // Normal length: ten unique production items, each with its own silent window.
+          const windows = episode.sections[1].steps.filter((step) => step.interaction === "answer");
+          assert.equal(windows.length, 10);
+          assert.ok(windows.every((step) => step.pauseAfterMs >= 5000 && step.pauseAfterMs <= 10000));
+
+          // The Russian narrator uses the Russian voice; every Japanese model uses
+          // the same Japanese voice, so the voice cannot signal an answer.
+          const requests = payload.generationResult.synthesisPlan.synthesisRequests;
+          for (const request of requests.filter((entry) => entry.role === "narrator_ru")) {
+            assert.equal(request.voice, "ru-RU-SvetlanaNeural");
+            assert.equal(request.locale, "ru-RU");
+          }
+          const japaneseVoices = new Set(requests.filter((entry) => /_ja$/.test(entry.role)).map((entry) => entry.voice));
+          assert.equal(japaneseVoices.size, 1);
+        }
+
         if (format === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON) {
           // The guided lesson must reach a real MP3 artifact, keep its Russian
           // narration in the exported script, and persist the analyzed grammar
@@ -465,6 +499,34 @@ test("an Auto universal request lets the injected planner select the format", as
         FORMAT_TO_CANONICAL_EPISODE_TYPE[PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]
       );
       assert.equal(planner.calls.count, 1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+test("an Auto request whose plan selects active_production_drill reaches that generator", async () => {
+  await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
+    const planner = injectedPlanner(PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL);
+    const options = buildServerOptions({
+      artifactRoot,
+      libraryRoot,
+      planner,
+      env: { GENERATION_MODE: "mock", SPEECH_MODE: "mock" }
+    });
+    const server = createAppServer(options);
+    await new Promise((resolve) => server.listen(0, resolve));
+    try {
+      const res = await httpRequest(
+        server.address().port,
+        "POST",
+        "/api/generate-episode",
+        JSON.stringify({ input: { text: "Хочу тренироваться говорить сам." }, practiceFormat: "auto", targetDurationSec: 300 })
+      );
+      assert.equal(res.statusCode, 200, res.body);
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.validationMeta.selectedPracticeFormat, PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL);
+      assert.equal(payload.generationResult.episode.episode_type, "active_production_drill");
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

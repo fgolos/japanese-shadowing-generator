@@ -25,7 +25,8 @@ const SECTION_TYPE_LABELS = {
   dialogue_recognition: "Dialogue Recognition",
   dialogue_repeat: "Dialogue Repeat",
   dialogue_shadowing: "Dialogue Shadowing",
-  listening_quiz: "Listening Quiz"
+  listening_quiz: "Listening Quiz",
+  production_practice: "Production Practice"
 };
 
 const ROLE_LABELS = {

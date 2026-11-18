@@ -18,7 +18,8 @@ const PRACTICE_FORMAT_IDS = {
   PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
   DIALOGUE_PRACTICE: "dialogue_practice",
   VOCABULARY_DRILL: "vocabulary_drill",
-  GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson"
+  GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson",
+  ACTIVE_PRODUCTION_DRILL: "active_production_drill"
 };
 
 // Stable, ordered registry entries.
@@ -79,6 +80,16 @@ const PRACTICE_FORMAT_REGISTRY = Object.freeze([
     suitableActivity:
       "Learner listens to a Russian-guided lesson about a requested grammar topic and answers aloud in fixed response windows, then works through one dialogue three times.",
     generationBriefSchemaId: "guided_grammar_lesson_brief_v1",
+    enabled: true
+  }),
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL,
+    name: "Active Production Drill",
+    purpose:
+      "Build spontaneous speaking by producing Japanese sentences independently from a Russian meaning cue, before hearing any Japanese model.",
+    suitableActivity:
+      "Learner hears a Russian meaning or situation cue, says a complete Japanese sentence aloud in a silent answer window, then hears one natural Japanese model answer and repeats it.",
+    generationBriefSchemaId: "active_production_drill_brief_v1",
     enabled: true
   }),
   // Reserved placeholder demonstrating the disabled state. It is intentionally

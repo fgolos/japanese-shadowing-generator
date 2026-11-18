@@ -857,7 +857,7 @@ test("library store: episode preview rejects wrong canonical episode_type", asyn
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', 'textbook_exercise_drill', 'vocabulary_drill', or 'guided_grammar_lesson'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', 'textbook_exercise_drill', 'vocabulary_drill', 'guided_grammar_lesson', or 'active_production_drill'")
   );
 });
 
@@ -883,7 +883,7 @@ test("library store: episode real rejects wrong canonical episode_type", async (
     () => store.saveLessonPackage(wrongType),
     (error) => error
       && error.code === LIBRARY_ERROR_CODES.INVALID_INPUT
-      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', 'textbook_exercise_drill', 'vocabulary_drill', or 'guided_grammar_lesson'")
+      && error.message.includes("episode_type must be 'dialogue_practice', 'shadowing_marathon', 'progressive_grammar_drill', 'transformation_drill', 'textbook_exercise_drill', 'vocabulary_drill', 'guided_grammar_lesson', or 'active_production_drill'")
   );
 });
 

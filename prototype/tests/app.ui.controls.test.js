@@ -69,6 +69,7 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("value=\"dialogue_practice\""));
   assert.ok(html.includes("value=\"vocabulary_drill\""));
   assert.ok(html.includes("value=\"guided_grammar_lesson\""));
+  assert.ok(html.includes("value=\"active_production_drill\""));
   assert.ok(html.includes("Saved episodes"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
@@ -107,7 +108,7 @@ test("legacy manual grammar, vocabulary, and free topic controls are removed", (
   assert.equal(html.includes("id=\"topicInput\""), false);
 });
 
-test("only Auto and the five supported practice formats are listed", () => {
+test("only Auto and the six supported practice formats are listed", () => {
   const html = readIndexHtml();
 
   assert.match(html, /value="auto" selected/);
@@ -116,6 +117,7 @@ test("only Auto and the five supported practice formats are listed", () => {
   assert.match(html, /value="dialogue_practice"/);
   assert.match(html, /value="vocabulary_drill"/);
   assert.match(html, /value="guided_grammar_lesson"/);
+  assert.match(html, /value="active_production_drill"/);
   // No disabled "coming later" fictional formats remain.
   assert.equal(html.includes("value=\"common_phrase_drill\""), false);
   assert.equal(html.includes("value=\"word_mastery_drill\""), false);

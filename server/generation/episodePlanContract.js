@@ -140,6 +140,18 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
     ]),
     requiredArrayFields: Object.freeze([])
   }),
+  active_production_drill: Object.freeze({
+    // productionObjective: what the learner should be able to say after the drill.
+    // targetLanguageOrMaterial: the grammar or vocabulary to practice.
+    // learnerScope: the learner level and the grammar already known, so the model
+    // sentences stay within it; the generator never assumes a level of its own.
+    requiredStringFields: Object.freeze([
+      "productionObjective",
+      "targetLanguageOrMaterial",
+      "learnerScope"
+    ]),
+    requiredArrayFields: Object.freeze([])
+  }),
   guided_grammar_lesson: Object.freeze({
     // Only the grammar focus is fundamentally required. The scope summary is the
     // planner's interpretation of how much of that focus fits one lesson; the

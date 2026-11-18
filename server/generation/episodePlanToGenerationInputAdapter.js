@@ -127,6 +127,31 @@ function buildDialogueGeneratorInput(plan, diagnostics) {
   };
 }
 
+// Active production drill input. The planner's learner scope is forwarded as the
+// boundary text; the request's learnerLevel setting is deliberately NOT forwarded,
+// so the drill never falls back to a level the learner did not ask for.
+function buildActiveProductionGeneratorInput(plan, diagnostics) {
+  const brief = plan.generationBrief;
+  const learnerBoundaryText = [brief.learnerScope]
+    .concat(brief.generationConstraints)
+    .join("\n");
+
+  diagnostics.appliedPlanFields.push(
+    "generationBrief.productionObjective",
+    "generationBrief.targetLanguageOrMaterial",
+    "generationBrief.learnerScope",
+    "generationBrief.generationConstraints"
+  );
+
+  return {
+    kind: PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL,
+    topic: brief.productionObjective,
+    grammarFocus: brief.targetLanguageOrMaterial,
+    learnerBoundaryText,
+    bannedConcepts: []
+  };
+}
+
 function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
   const brief = plan.generationBrief;
   const topicPreferences = [
@@ -477,6 +502,9 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     }
     case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
       generatorInput = buildGuidedGrammarGeneratorInput(plan, settings, diagnostics);
+      break;
+    case PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL:
+      generatorInput = buildActiveProductionGeneratorInput(plan, diagnostics);
       break;
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       generatorInput = buildTransformationGeneratorInput(plan, validatedRequest, diagnostics);
