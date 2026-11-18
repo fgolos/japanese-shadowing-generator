@@ -24,6 +24,12 @@ async function recheckExecution(runStore, executionId) {
   const response = readJsonIfExists(path.join(dir, "response.json"));
   const status = (await runStore.readExecutionStatus(executionId)) || {};
   const requestSummary = readJsonIfExists(path.join(dir, "request-summary.json")) || {};
+  // The run's generation mode decides whether content expectations apply, so a
+  // recheck grades a mock run the same way the run itself did.
+  const manifest = (await runStore.readManifest()) || {};
+  const generationMode = manifest.modes && typeof manifest.modes.generation === "string"
+    ? manifest.modes.generation
+    : null;
 
   // Genuinely incomplete / corrupted run storage: no response was ever recorded.
   // We must NOT fabricate a deterministic result; this is the one true case of
@@ -62,6 +68,7 @@ async function recheckExecution(runStore, executionId) {
     targetDurationSec: typeof requestSummary.targetDurationSec === "number"
       ? requestSummary.targetDurationSec
       : null,
+    generationMode,
     audioByteLength,
     scriptText,
     errorCodes,

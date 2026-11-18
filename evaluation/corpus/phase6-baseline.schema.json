@@ -72,13 +72,8 @@
         },
         "practiceFormat": {
           "type": "string",
-          "enum": [
-            "auto",
-            "dialogue_practice",
-            "progressive_sentence_drill",
-            "vocabulary_drill",
-            "transformation_drill"
-          ]
+          "minLength": 1,
+          "description": "\"auto\" or the id of an enabled practice format in server/generation/episodePracticeFormatRegistry.js. The corpus loader checks the id against that registry, so this schema does not repeat the list."
         },
         "targetDurationSec": { "type": "integer", "enum": [180, 300, 420] },
         "repetitions": { "type": "integer", "minimum": 1, "maximum": 5 },
@@ -88,30 +83,28 @@
           "properties": {
             "allowedSelectedPracticeFormats": {
               "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "dialogue_practice",
-                  "progressive_sentence_drill",
-                  "vocabulary_drill",
-                  "transformation_drill"
-                ]
-              }
+              "description": "Ids of enabled practice formats, checked by the corpus loader against the registry.",
+              "items": { "type": "string", "minLength": 1 }
             },
             "requiredStrings": {
               "type": "array",
+              "description": "Strings that must appear in the generated content. Not checked when generation is mock, because mock content ignores the request.",
               "items": { "type": "string" }
             },
             "forbiddenStrings": {
               "type": "array",
+              "description": "Strings that must not appear in the generated content. Not checked when generation is mock.",
               "items": { "type": "string" }
             },
             "allowedGroundingModes": {
               "type": "array",
-              "items": {
-                "type": "string",
-                "enum": ["source_bound", "source_plus_generated", "topic_inspired"]
-              }
+              "description": "Grounding modes from server/generation/episodePlanContract.js, checked by the corpus loader.",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "minJapaneseProductionWindows": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Fewest response windows in which the learner has to say Japanese before the model answer is played. Use it on cases whose point is independent production."
             },
             "durationRatio": {
               "type": "object",

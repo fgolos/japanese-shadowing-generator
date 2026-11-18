@@ -13,6 +13,10 @@ const {
   mimeTypeForPath,
   CORPUS_SCHEMA_VERSION
 } = require("../src/corpusLoader");
+const {
+  listPracticeFormats,
+  listEnabledPracticeFormats
+} = require("../../server/generation/episodePracticeFormatRegistry");
 
 const BASELINE_CORPUS = path.join(__dirname, "..", "corpus", "phase6-baseline.json");
 
@@ -76,6 +80,50 @@ test("rejects invalid practice format", () => {
   ]);
   const result = loadCorpus(writeCorpus(dir, corpus));
   assert.equal(result.ok, false);
+});
+
+test("a corpus may request exactly the formats the registry has enabled", () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, "form.png"), TINY_PNG);
+  const loadWithFormat = (practiceFormat) => loadCorpus(writeCorpus(dir, minimalCorpus([
+    { id: "format-case", title: "A", input: { text: "x", imagePaths: ["./form.png"] }, practiceFormat }
+  ])));
+
+  // Read from the registry itself, so enabling a format in the app is all it
+  // takes for the evaluator to accept it.
+  const enabledIds = listEnabledPracticeFormats().map((entry) => entry.id);
+  assert.ok(enabledIds.includes("guided_grammar_lesson"));
+  for (const practiceFormat of enabledIds) {
+    const result = loadWithFormat(practiceFormat);
+    assert.equal(result.ok, true, `${practiceFormat}: ${JSON.stringify(result.errors)}`);
+  }
+
+  const disabled = listPracticeFormats().find((entry) => entry.enabled !== true);
+  const rejected = loadWithFormat(disabled.id);
+  assert.equal(rejected.ok, false);
+  assert.ok(rejected.errors.some((e) => e.includes(disabled.id) && /not an enabled practice format/.test(e)));
+});
+
+test("expectation ids are checked against the production definitions", () => {
+  const dir = tempDir();
+  const loadWithExpectations = (expectations) => loadCorpus(writeCorpus(dir, minimalCorpus([
+    { id: "expectation-case", title: "A", input: { text: "x" }, practiceFormat: "auto", expectations }
+  ])));
+
+  const valid = loadWithExpectations({
+    allowedSelectedPracticeFormats: ["guided_grammar_lesson", "dialogue_practice"],
+    allowedGroundingModes: ["topic_inspired"]
+  });
+  assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+
+  // "auto" can be requested but is never a format the planner selects.
+  const autoSelected = loadWithExpectations({ allowedSelectedPracticeFormats: ["auto"] });
+  assert.equal(autoSelected.ok, false);
+  assert.ok(autoSelected.errors.some((e) => /allowedSelectedPracticeFormats/.test(e)));
+
+  const unknownMode = loadWithExpectations({ allowedGroundingModes: ["made_up_mode"] });
+  assert.equal(unknownMode.ok, false);
+  assert.ok(unknownMode.errors.some((e) => /allowedGroundingModes/.test(e)));
 });
 
 test("rejects invalid duration", () => {

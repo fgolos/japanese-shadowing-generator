@@ -5,14 +5,13 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const Ajv = require("ajv");
 
+const {
+  REQUESTABLE_PRACTICE_FORMATS,
+  SELECTABLE_PRACTICE_FORMATS,
+  CANONICAL_GROUNDING_MODES
+} = require("./canonicalDefinitions");
+
 const CORPUS_SCHEMA_VERSION = "phase6_evaluation_corpus_v1";
-const ALLOWED_PRACTICE_FORMATS = Object.freeze([
-  "auto",
-  "dialogue_practice",
-  "progressive_sentence_drill",
-  "vocabulary_drill",
-  "transformation_drill"
-]);
 const ALLOWED_DURATIONS = Object.freeze([180, 300, 420]);
 const MIME_BY_EXT = Object.freeze({
   ".png": "image/png",
@@ -38,6 +37,14 @@ function resolveImagePath(corpusDir, relativePath) {
 function mimeTypeForPath(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_BY_EXT[ext] || "application/octet-stream";
+}
+
+// The schema checks the shape of a corpus. The ids a corpus may name (practice
+// formats, grounding modes) are owned by production code, so they are checked
+// here against those definitions rather than against a list copied into the
+// schema.
+function unknownIds(values, allowed) {
+  return (Array.isArray(values) ? values : []).filter((value) => !allowed.includes(value));
 }
 
 function sha256OfBuffer(buffer) {
@@ -79,8 +86,27 @@ function validateSemantics(corpus, corpusDir) {
 
     const enabled = testCase.enabled !== false;
     const practiceFormat = testCase.practiceFormat;
-    if (!ALLOWED_PRACTICE_FORMATS.includes(practiceFormat)) {
-      errors.push(`Case ${id}: invalid practiceFormat "${practiceFormat}".`);
+    if (!REQUESTABLE_PRACTICE_FORMATS.includes(practiceFormat)) {
+      errors.push(
+        `Case ${id}: practiceFormat "${practiceFormat}" is not an enabled practice format ` +
+        `(expected one of: ${REQUESTABLE_PRACTICE_FORMATS.join(", ")}).`
+      );
+    }
+
+    const expectations = (testCase.expectations && typeof testCase.expectations === "object")
+      ? testCase.expectations
+      : {};
+    for (const format of unknownIds(expectations.allowedSelectedPracticeFormats, SELECTABLE_PRACTICE_FORMATS)) {
+      errors.push(
+        `Case ${id}: expectations.allowedSelectedPracticeFormats names "${format}", ` +
+        `which is not a selectable practice format (expected: ${SELECTABLE_PRACTICE_FORMATS.join(", ")}).`
+      );
+    }
+    for (const mode of unknownIds(expectations.allowedGroundingModes, CANONICAL_GROUNDING_MODES)) {
+      errors.push(
+        `Case ${id}: expectations.allowedGroundingModes names "${mode}", ` +
+        `which is not a grounding mode (expected: ${CANONICAL_GROUNDING_MODES.join(", ")}).`
+      );
     }
 
     const targetDurationSec = typeof testCase.targetDurationSec === "number"
@@ -197,7 +223,6 @@ function normalizeCase(corpus, testCase) {
 
 module.exports = {
   CORPUS_SCHEMA_VERSION,
-  ALLOWED_PRACTICE_FORMATS,
   ALLOWED_DURATIONS,
   loadCorpus,
   normalizeCase,

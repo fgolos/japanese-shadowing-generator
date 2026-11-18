@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 
 const {
   evaluateEpisode,
+  countLearnerResponseWindows,
   countJapaneseChars,
   findResponseLeaks,
   STATUS
@@ -99,6 +100,107 @@ test("explicit requested format must equal selected format", () => {
   input.response.validationMeta.requestedPracticeFormat = "vocabulary_drill";
   const result = evaluateEpisode(input);
   assert.ok(result.checks.some((c) => c.id === "requested_equals_selected_when_explicit" && c.status === STATUS.FAIL));
+});
+
+test("a guided grammar lesson is a canonical format with its own episode type", () => {
+  const input = buildPassingInput();
+  input.response.validationMeta.requestedPracticeFormat = "guided_grammar_lesson";
+  input.response.validationMeta.selectedPracticeFormat = "guided_grammar_lesson";
+  input.response.generationResult.episode.episode_type = "guided_grammar_lesson";
+  const result = evaluateEpisode(input);
+  assert.equal(result.failureCount, 0, JSON.stringify(result.checks.filter((c) => c.status === STATUS.FAIL)));
+
+  // The episode type is still checked against the selected format.
+  input.response.generationResult.episode.episode_type = "dialogue_practice";
+  const mismatched = evaluateEpisode(input);
+  assert.ok(mismatched.checks.some((c) => c.id === "canonical_episode_type_matches" && c.status === STATUS.FAIL));
+});
+
+function step(role, interaction, pauseAfterMs, expectsLearnerResponse) {
+  return { role, interaction, pauseAfterMs, expectsLearnerResponse };
+}
+
+// One section holding every kind of learner response window, plus steps that
+// must not be counted.
+function episodeWithResponseWindows() {
+  return {
+    episode_type: "guided_grammar_lesson",
+    sections: [{
+      id: "sec1",
+      steps: [
+        // Cue, silence, then the Japanese model answer: independent production.
+        step("narrator_ru", "answer", 6000, true),
+        step("speaker_female_ja", "listen", 600, false),
+        step("narrator_ru", "answer", 4200, true),
+        step("speaker_male_ja", "listen", 600, false),
+        // Japanese, silence, then narration: the learner says the meaning.
+        step("speaker_female_ja", "answer", 3000, true),
+        step("narrator_ru", "listen", 600, false),
+        // The learner has already heard what they say.
+        step("speaker_male_ja", "repeat", 4000, true),
+        step("speaker_male_ja", "shadow", 3000, true),
+        // Not windows: no response expected, or no silence to respond in.
+        step("speaker_female_ja", "shadow", 250, false),
+        step("narrator_ru", "answer", 0, true),
+        step("speaker_female_ja", "listen", 0, false)
+      ]
+    }]
+  };
+}
+
+test("learner response windows are counted by what the learner is asked to do", () => {
+  assert.deepEqual(countLearnerResponseWindows(episodeWithResponseWindows()), {
+    japaneseProduction: 2,
+    comprehension: 1,
+    repeat: 1,
+    shadow: 1,
+    shortestJapaneseProductionMs: 4200
+  });
+});
+
+test("a case that needs independent production fails on a repeat-only episode", () => {
+  const repeatOnly = {
+    episode_type: "dialogue_practice",
+    sections: [{
+      id: "sec1",
+      steps: [
+        // The meaning is followed at once by the Japanese the learner repeats.
+        step("narrator_en", "listen", 0, false),
+        step("speaker_female_ja", "repeat", 3000, true),
+        step("speaker_female_ja", "shadow", 2500, true)
+      ]
+    }]
+  };
+  const input = buildPassingInput({ expectations: { minJapaneseProductionWindows: 1 } });
+  input.response.generationResult.episode = repeatOnly;
+  const result = evaluateEpisode(input);
+  const check = result.checks.find((c) => c.id === "japanese_production_windows_expected");
+  assert.equal(check.status, STATUS.FAIL);
+  assert.equal(result.metrics.japaneseProductionWindowCount, 0);
+  assert.equal(result.metrics.repeatWindowCount, 1);
+
+  // Without the expectation the same episode is not penalised: repeat-only
+  // formats are legitimate, the count is simply reported.
+  const unconstrained = buildPassingInput();
+  unconstrained.response.generationResult.episode = repeatOnly;
+  const neutral = evaluateEpisode(unconstrained);
+  assert.equal(neutral.checks.find((c) => c.id === "japanese_production_windows_expected").status, STATUS.SKIP);
+  assert.equal(neutral.status, STATUS.PASS);
+});
+
+test("content expectations are not judged against mock generation", () => {
+  const expectations = { requiredStrings: ["映画館"], forbiddenStrings: ["えいがを"] };
+  const result = evaluateEpisode(buildPassingInput({ expectations, generationMode: "mock" }));
+  for (const id of ["required_strings_present", "forbidden_strings_absent"]) {
+    const check = result.checks.find((c) => c.id === id);
+    assert.equal(check.status, STATUS.SKIP, id);
+    assert.match(check.message, /mock generation/);
+  }
+  assert.equal(result.failureCount, 0);
+
+  // Real generation is still held to them.
+  const real = evaluateEpisode(buildPassingInput({ expectations, generationMode: "real" }));
+  assert.equal(real.checks.find((c) => c.id === "required_strings_present").status, STATUS.FAIL);
 });
 
 test("malformed response does not throw and reports failure", () => {

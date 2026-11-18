@@ -95,6 +95,29 @@ test("recheck reports evaluation_data_missing without fabricating a result", asy
   assert.equal(deterministic, null);
 });
 
+test("recheck grades content expectations the way the original mock run did", async () => {
+  const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "recheck-mock" });
+  await runStore.ensureRunDir();
+  await runStore.writeManifest({ modes: { planner: "mock", generation: "mock", speech: "mock", judge: "off" } });
+  await runStore.writeExecutionJson("case__r01", "response.json", { status: "ok" });
+  await runStore.writeExecutionJson("case__r01", "request-summary.json", {
+    caseId: "case",
+    title: "t",
+    expectations: { requiredStrings: ["たら"] }
+  });
+  await runStore.writeExecutionStatus("case__r01", { caseId: "case", repetition: 1, state: "evaluated" });
+
+  await recheckExecution(runStore, "case__r01");
+  const requiredStrings = async () => (await runStore.readExecutionJson("case__r01", "deterministic-evaluation.json"))
+    .checks.find((c) => c.id === "required_strings_present");
+  assert.equal((await requiredStrings()).status, "skip");
+
+  // The same stored execution in a real-generation run is held to the expectation.
+  await runStore.writeManifest({ modes: { planner: "ai", generation: "real", speech: "mock", judge: "off" } });
+  await recheckExecution(runStore, "case__r01");
+  assert.equal((await requiredStrings()).status, "fail");
+});
+
 test("recheckRun recomputes every execution and regenerates reports with no network", async () => {
   const runStore = createRunStore({ runsRoot: tempRunsRoot(), runId: "recheck-run" });
   await runStore.ensureRunDir();

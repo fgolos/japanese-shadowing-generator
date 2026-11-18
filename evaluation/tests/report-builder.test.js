@@ -68,6 +68,33 @@ test("buildCsv emits the canonical column header", () => {
   assert.equal(header, CSV_COLUMNS.join(","));
 });
 
+test("the report shows speaking windows and says its outcomes are structural", () => {
+  const withWindows = sampleRecord({
+    metrics: {
+      ...sampleRecord().metrics,
+      japaneseProductionWindowCount: 6,
+      shortestJapaneseProductionWindowMs: 4120,
+      comprehensionWindowCount: 12,
+      repeatWindowCount: 10,
+      shadowWindowCount: 0
+    }
+  });
+  // A run stored before these counts existed has none to show.
+  const older = sampleRecord({ executionId: "older__r01" });
+  const records = [withWindows, older];
+  const html = buildHtml(buildSummary("run-x", records), records);
+
+  assert.match(html, /say Japanese before the answer: 6 \(shortest 4\.1 s\) · say the meaning: 12 · repeat: 10 · shadow: 0/);
+  assert.match(html, /structural checks pass: 2/);
+  assert.match(html, /do not show that the Japanese is natural or that the practice is useful/);
+
+  const csv = buildCsv("run-x", records);
+  const header = csv.split("\n")[0].split(",");
+  const row = csv.split("\n")[1].split(",");
+  assert.equal(row[header.indexOf("JapaneseProductionWindows")], "6");
+  assert.equal(row[header.indexOf("RepeatWindows")], "10");
+});
+
 test("buildCsv quotes cells containing commas or quotes", () => {
   const record = sampleRecord({ caseId: "a,b\"c" });
   const csv = buildCsv("run-x", [record]);

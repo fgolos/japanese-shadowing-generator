@@ -230,6 +230,7 @@ async function executeOne(context, normalized, repetition) {
       orchestrationStage: null,
       expectations: normalized.expectations,
       targetDurationSec: normalized.targetDurationSec,
+      generationMode: modes.generation,
       audioByteLength: 0,
       scriptText: ""
     });
@@ -265,6 +266,7 @@ async function executeOne(context, normalized, repetition) {
       orchestrationStage,
       expectations: normalized.expectations,
       targetDurationSec: normalized.targetDurationSec,
+      generationMode: modes.generation,
       audioByteLength: 0,
       scriptText: ""
     });
@@ -328,6 +330,7 @@ async function executeOne(context, normalized, repetition) {
     savedLibraryResponse,
     expectations: normalized.expectations,
     targetDurationSec: normalized.targetDurationSec,
+    generationMode: modes.generation,
     audioByteLength,
     scriptText,
     elapsedGenerationMs
