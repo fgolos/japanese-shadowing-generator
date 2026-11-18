@@ -108,7 +108,7 @@ function buildPodcastDrillPass1Prompt(topic, grammarFocus, learnerBoundaryText, 
   return [
     prompt,
     "",
-    "A previous attempt was rejected by linguistic review. Fix these issues:",
+    "A previous attempt was rejected. Write a new dialogue that fixes these issues:",
     ...feedbackLines.map((line) => `- ${line}`)
   ].join("\n");
 }

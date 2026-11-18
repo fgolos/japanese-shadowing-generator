@@ -6,6 +6,7 @@ const { validateDialoguePracticeStructuredData } = require("./dialoguePracticeSt
 const { createReviewRunner } = require("./itemReviewPipeline");
 const {
   DIALOGUE_REVIEW_CHECKS,
+  DIALOGUE_CHECK_REPAIR_HINTS,
   DIALOGUE_REVIEW_FORBIDDEN_FIELDS,
   buildDialogueReviewPrompt,
   buildMockDialogueReviewAllValid
@@ -14,6 +15,7 @@ const {
   buildConversationReviewInput,
   createDialogueConversationReviewRunner
 } = require("./dialoguePracticeConversationReviewer");
+const { createDialoguePracticeTrace, capReviewerExplanation } = require("./dialoguePracticeTrace");
 const {
   DIALOGUE_PRACTICE_LINE_RANGE,
   resolvePracticeLength,
@@ -26,9 +28,38 @@ const {
  * Internal module not exposed at public API.
  */
 
+// Bounds on the regeneration feedback built from a rejected candidate.
+const MAX_FEEDBACK_LINES = 6;
+const MAX_FEEDBACK_LINE_CHARS = 80;
+
+// Fixed explanations for structural failures, sent back so the next attempt knows
+// what was wrong with the whole output. Code-authored, never model text.
+const STRUCTURAL_REPAIR_HINTS = Object.freeze({
+  PODCAST_DRILL_PASS1_EMPTY_OUTPUT: "it was empty; return the complete JSON object",
+  PODCAST_DRILL_PASS1_INVALID_JSON: "it was not valid JSON; return one JSON object only",
+  PODCAST_DRILL_PASS1_MISSING_TOPIC: "the topic was missing",
+  PODCAST_DRILL_PASS1_MISSING_DIALOGUE_LINES: "the lines array was missing or empty",
+  PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES: "it had too many lines",
+  PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT: "it did not have the requested number of lines",
+  PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN: "scenarioEn was missing",
+  PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN: "scenarioEn must be one short English phrase",
+  PODCAST_DRILL_PASS1_MISSING_SCENARIO_JA: "scenarioJa was missing",
+  PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA: "scenarioJa must be one short Japanese phrase with no English letters",
+  PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE: "a line had no speaker A or B, no Japanese or no English meaning",
+  PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING: "englishMeaning must be English only, with no Japanese",
+  PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT: "japaneseText must be Japanese only, with no English letters or romaji",
+  PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING: "each englishMeaning must be exactly one sentence",
+  PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT: "each japaneseText must be exactly one sentence",
+  PODCAST_DRILL_PASS1_META_LANGUAGE: "a line contained teaching or meta wording; use only things the speakers would say",
+  PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE: "two lines had identical Japanese",
+  PODCAST_DRILL_PASS1_NO_SPEAKER_SWITCH: "the speakers never changed; A and B must both speak",
+  PODCAST_DRILL_PASS1_UNANSWERED_FINAL_QUESTION: "the dialogue ended on a question; end with a statement that closes the exchange"
+});
 function createPodcastDrillPass1Generator(env, options) {
   const adapter = (options && options.adapter) || null;
   const mode = (env && env.GENERATION_MODE) || "mock";
+  // Default-off local diagnostic trace (DIALOGUE_PRACTICE_TRACE=1).
+  const trace = (options && options.trace) || createDialoguePracticeTrace({ env });
 
   // Independent linguistic reviewer, run after structural validation. The
   // shared runner fails closed in real mode when no reviewer is available, uses
@@ -115,6 +146,7 @@ function createPodcastDrillPass1Generator(env, options) {
       englishMeaning: line.englishMeaning,
       japaneseText: line.japaneseText,
       previousJapaneseText: index > 0 ? list[index - 1].japaneseText : null,
+      previousSpeaker: index > 0 ? list[index - 1].speaker : null,
       isFirstLine: index === 0,
       isFinalLine: index === list.length - 1
     }));
@@ -134,17 +166,78 @@ function createPodcastDrillPass1Generator(env, options) {
     return Object.keys(checks).filter((name) => checks[name] === false);
   }
 
-  // Build prose-free regeneration feedback for rejected lines: a numeric line
-  // position plus the failing check names. The reviewer's free-text reason is
-  // deliberately dropped so no reviewer prose reaches the prompt, diagnostics,
-  // or persistence.
-  function buildLineRejectionFeedback(reviews) {
-    const rejected = (Array.isArray(reviews) ? reviews : []).filter((review) => review && review.valid === false);
-    return rejected.map((review) => {
+  function rejectedReviews(reviews) {
+    return (Array.isArray(reviews) ? reviews : []).filter((review) => review && review.valid === false);
+  }
+
+  // The generator's own rejected line, shortened and stripped of anything that
+  // could break the quoted feedback line. This is authored candidate content, not
+  // reviewer prose.
+  function quoteRejectedLine(text) {
+    const flat = String(text || "").replace(/[\u0000-\u001f\u007f"]+/g, " ").replace(/\s+/g, " ").trim();
+    return flat.length > MAX_FEEDBACK_LINE_CHARS ? `${flat.slice(0, MAX_FEEDBACK_LINE_CHARS)}\u2026` : flat;
+  }
+
+  // Regeneration feedback for rejected lines: the numeric position, the model's
+  // own rejected text (each attempt is a fresh sample, so a bare position says
+  // nothing), and each failing check with a fixed explanation. The reviewer's
+  // free-text reason is deliberately dropped so no reviewer prose reaches the
+  // prompt, diagnostics, or persistence.
+  function buildLineRejectionFeedback(reviews, lines) {
+    return rejectedReviews(reviews).slice(0, MAX_FEEDBACK_LINES).map((review) => {
       const position = linePositionFromId(review.id);
       const label = position === null ? "line" : `line ${position}`;
+      const source = position === null ? null : (Array.isArray(lines) ? lines[position - 1] : null);
+      const quoted = source ? ` ("${quoteRejectedLine(source.japaneseText)}")` : "";
       const failing = failingCheckNames(review);
-      return failing.length > 0 ? `${label}: ${failing.join(", ")}` : label;
+      if (failing.length === 0) {
+        return `${label}${quoted}`;
+      }
+      const described = failing.map((name) => (
+        DIALOGUE_CHECK_REPAIR_HINTS[name] ? `${name} (${DIALOGUE_CHECK_REPAIR_HINTS[name]})` : name
+      ));
+      return `${label}${quoted}: ${described.join("; ")}`;
+    });
+  }
+
+  // Compact, code-only description of rejected lines for public diagnostics:
+  // positions and check names, never Japanese text or reviewer prose.
+  function describeRejectedLines(reviews) {
+    return rejectedReviews(reviews).map((review) => {
+      const position = linePositionFromId(review.id);
+      return `line_${position === null ? "unknown" : position}=${failingCheckNames(review).join("+") || "none"}`;
+    });
+  }
+
+  // Feedback for an attempt that never reached (or failed before) line review.
+  function buildStructuralFeedback(errorCode, requestedLineCount) {
+    const hint = STRUCTURAL_REPAIR_HINTS[errorCode];
+    const count = Number.isFinite(Number(requestedLineCount)) ? ` Write exactly ${requestedLineCount} lines.` : "";
+    if (errorCode === "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT") {
+      return [`the whole previous output was unusable: ${hint}${count}`];
+    }
+    return [`the whole previous output was unusable: ${hint || `it failed structural validation (${errorCode})`}`];
+  }
+
+  function describeStructuralOutcome(errorCode) {
+    return `structural:${errorCode}`;
+  }
+
+  function describeLineReviewOutcome(reviews) {
+    const text = `line_review_rejected:${describeRejectedLines(reviews).join(";")}`;
+    return text.length > 150 ? text.slice(0, 150) : text;
+  }
+
+  function summarizeLineReviews(reviews) {
+    return (Array.isArray(reviews) ? reviews : []).map((review) => {
+      const position = linePositionFromId(review && review.id);
+      return {
+        position,
+        valid: Boolean(review && review.valid),
+        failedChecks: failingCheckNames(review),
+        checks: review && review.checks ? review.checks : {},
+        reviewerExplanation: review && review.valid === false ? capReviewerExplanation(review.reason) : null
+      };
     });
   }
 
@@ -152,6 +245,8 @@ function createPodcastDrillPass1Generator(env, options) {
     const normalized = normalizePodcastDrillPass1Input(input);
     const expectedLineRange = resolveExpectedLineRange();
     const requestedLineCount = resolveDrillContentCount("dialogue", normalized.practiceLength);
+    // The line reviewer judges every candidate on its own: it is never given
+    // feedback from earlier attempts (see buildDialogueReviewPrompt).
     const reviewContextBase = {
       topic: normalized.topic,
       grammarFocus: normalized.grammarFocus,
@@ -161,6 +256,21 @@ function createPodcastDrillPass1Generator(env, options) {
     };
     const generationAttempts = mode === "mock" ? 1 : 3;
 
+    const traceRun = trace.start({
+      topic: normalized.topic,
+      grammarFocus: normalized.grammarFocus,
+      learnerBoundaryText: normalized.learnerBoundaryText,
+      communicativeObjective: normalized.communicativeObjective,
+      bannedConcepts: normalized.bannedConcepts,
+      practiceLength: normalized.practiceLength,
+      requestedLineCount,
+      generationAttempts
+    });
+
+    // One short, code-only outcome per attempt, so a final failure still shows
+    // whether the same problem repeated across candidates.
+    const attemptOutcomes = [];
+
     let rejectionFeedback = [];
     // Prior whole-conversation rejection reason codes (stable, allowlisted). Only
     // these are echoed back to the conversation reviewer, never reviewer prose.
@@ -169,6 +279,19 @@ function createPodcastDrillPass1Generator(env, options) {
       errorCode: "PODCAST_DRILL_PASS1_INVALID_JSON",
       diagnostics: ["PODCAST_DRILL_PASS1_INVALID_JSON"]
     };
+
+    function finishFailure(result, attempt, ...historyOutcomes) {
+      const withHistory = {
+        ...result,
+        diagnostics: [
+          ...(Array.isArray(result.diagnostics) ? result.diagnostics : []),
+          ...attemptOutcomes.map((outcome, index) => `attempt_${index + 1}_outcome=${outcome}`),
+          ...historyOutcomes
+        ]
+      };
+      traceRun.finish({ ok: false, errorCode: withHistory.errorCode, attempt, diagnostics: withHistory.diagnostics });
+      return withHistory;
+    }
 
     for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
       const prompt = buildPodcastDrillPass1Prompt(
@@ -180,6 +303,8 @@ function createPodcastDrillPass1Generator(env, options) {
         requestedLineCount
       );
 
+      const event = { attempt, feedbackInPrompt: rejectionFeedback.slice() };
+
       let rawOutput;
       if (mode === "mock" || !adapter) {
         rawOutput = buildMockPass1Output(normalized.topic, requestedLineCount);
@@ -188,11 +313,13 @@ function createPodcastDrillPass1Generator(env, options) {
           const result = await adapter.generatePass1({ prompt, input: normalized });
           rawOutput = result && result.rawOutput ? String(result.rawOutput) : null;
         } catch (error) {
-          return {
+          event.structural = { status: "provider_error" };
+          traceRun.record("attempt", event);
+          return finishFailure({
             ok: false,
             errorCode: error.code || ERROR_CODES.PROVIDER_ERROR,
             diagnostics: [String(error.message || "Provider error")]
-          };
+          }, attempt);
         }
       }
 
@@ -201,8 +328,13 @@ function createPodcastDrillPass1Generator(env, options) {
           errorCode: "PODCAST_DRILL_PASS1_EMPTY_OUTPUT",
           diagnostics: ["PODCAST_DRILL_PASS1_EMPTY_OUTPUT"]
         };
+        attemptOutcomes.push(describeStructuralOutcome(lastFailure.errorCode));
+        rejectionFeedback = buildStructuralFeedback(lastFailure.errorCode, requestedLineCount);
+        event.structural = { status: "rejected", errorCode: lastFailure.errorCode };
+        event.feedbackForNextAttempt = rejectionFeedback;
+        traceRun.record("attempt", event);
         if (mode === "mock") {
-          return { ok: false, ...lastFailure };
+          return finishFailure({ ok: false, ...lastFailure }, attempt);
         }
         continue;
       }
@@ -210,11 +342,28 @@ function createPodcastDrillPass1Generator(env, options) {
       const validation = validatePass1Output(rawOutput, { requiredTopic: normalized.topic });
       if (!validation.valid) {
         lastFailure = { errorCode: validation.errorCode, diagnostics: [validation.errorCode] };
+        attemptOutcomes.push(describeStructuralOutcome(validation.errorCode));
+        rejectionFeedback = buildStructuralFeedback(validation.errorCode, requestedLineCount);
+        event.structural = { status: "rejected", errorCode: validation.errorCode };
+        event.feedbackForNextAttempt = rejectionFeedback;
+        traceRun.record("attempt", event);
         if (mode === "mock") {
-          return { ok: false, ...lastFailure };
+          return finishFailure({ ok: false, ...lastFailure }, attempt);
         }
         continue;
       }
+
+      event.candidate = {
+        scenarioEn: validation.parsed.scenarioEn,
+        scenarioJa: validation.parsed.scenarioJa,
+        lines: validation.parsed.lines.map((line, index) => ({
+          position: index + 1,
+          id: `dl-line-${index + 1}`,
+          speaker: line.speaker,
+          japaneseText: line.japaneseText,
+          englishMeaning: line.englishMeaning
+        }))
+      };
 
       const lineCount = validation.parsed.lines.length;
       if (lineCount < expectedLineRange.min || lineCount > expectedLineRange.max) {
@@ -222,65 +371,88 @@ function createPodcastDrillPass1Generator(env, options) {
           errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT",
           diagnostics: ["PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT"]
         };
+        attemptOutcomes.push(describeStructuralOutcome(lastFailure.errorCode));
+        rejectionFeedback = buildStructuralFeedback(lastFailure.errorCode, requestedLineCount);
+        event.structural = { status: "rejected", errorCode: lastFailure.errorCode, lineCount };
+        event.feedbackForNextAttempt = rejectionFeedback;
+        traceRun.record("attempt", event);
         if (mode === "mock") {
-          return { ok: false, ...lastFailure };
+          return finishFailure({ ok: false, ...lastFailure }, attempt);
         }
         continue;
       }
+      event.structural = { status: "accepted", lineCount };
 
       // Independent linguistic review after Pass 1 structural validation.
       const reviewItems = buildReviewItems(validation.parsed.lines);
-      const reviewResult = await dialogueReviewRunner(
-        adapter,
-        reviewItems,
-        { ...reviewContextBase, rejectionFeedback },
-        mode
-      );
+      const reviewResult = await dialogueReviewRunner(adapter, reviewItems, reviewContextBase, mode);
 
       if (!reviewResult.ok) {
         if (reviewResult.errorCode) {
           // Reviewer unavailable or transport error: fail closed rather than
           // accept unreviewed content.
-          return {
+          event.lineReview = { status: "unavailable", diagnostics: reviewResult.diagnostics || [] };
+          traceRun.record("attempt", event);
+          return finishFailure({
             ok: false,
             errorCode: reviewResult.errorCode,
             diagnostics: Array.isArray(reviewResult.diagnostics) && reviewResult.diagnostics.length > 0
               ? reviewResult.diagnostics
               : [reviewResult.errorCode]
-          };
+          }, attempt);
         }
 
         if (!Array.isArray(reviewResult.reviews)) {
           // Malformed reviewer response that survived bounded retries. This is
           // NOT a content verdict, so it STOPS the run (fail closed) rather than
           // triggering dialogue regeneration.
-          return {
+          event.lineReview = {
+            status: "malformed",
+            diagnostics: reviewResult.diagnostics || [],
+            problem: typeof reviewResult.details === "string" ? reviewResult.details : null
+          };
+          traceRun.record("attempt", event);
+          return finishFailure({
             ok: false,
             errorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEW_INVALID,
             diagnostics: [`attempt_${attempt}_review_invalid`, "line_review_malformed"]
-          };
+          }, attempt);
         }
 
         // Content rejection: regenerate with bounded, prose-free feedback derived
-        // from numeric line positions and failing check names.
-        const rejectedCount = reviewResult.reviews.filter((review) => review && review.valid === false).length;
-        rejectionFeedback = buildLineRejectionFeedback(reviewResult.reviews);
+        // from numeric line positions, the rejected text and failing check names.
+        const rejectedCount = rejectedReviews(reviewResult.reviews).length;
+        rejectionFeedback = buildLineRejectionFeedback(reviewResult.reviews, validation.parsed.lines);
+        attemptOutcomes.push(describeLineReviewOutcome(reviewResult.reviews));
+        event.lineReview = {
+          status: "rejected",
+          diagnostics: reviewResult.diagnostics || [],
+          lines: summarizeLineReviews(reviewResult.reviews)
+        };
+        event.feedbackForNextAttempt = rejectionFeedback;
+        traceRun.record("attempt", event);
         lastFailure = {
           errorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEW_REJECTED,
           diagnostics: [
             `attempt_${attempt}_review_rejected`,
-            `rejected_line_count=${rejectedCount}`
+            `rejected_line_count=${rejectedCount}`,
+            ...describeRejectedLines(reviewResult.reviews).map((code) => `attempt_${attempt}_rejected_${code}`)
           ]
         };
         if (mode === "mock" || attempt >= generationAttempts) {
-          return {
+          return finishFailure({
             ok: false,
             errorCode: ERROR_CODES.PODCAST_DRILL_PASS1_REVIEW_REJECTED,
             diagnostics: [`review_rejected_after_${generationAttempts}_attempts`, ...lastFailure.diagnostics]
-          };
+          }, attempt);
         }
         continue;
       }
+      event.lineReview = {
+        status: "accepted",
+        diagnostics: reviewResult.diagnostics || [],
+        lines: summarizeLineReviews(reviewResult.reviews)
+      };
 
       // Second gate: whole-conversation review. Runs only once every line has
       // passed per-line review. Failure here blocks acceptance even though all
@@ -302,23 +474,27 @@ function createPodcastDrillPass1Generator(env, options) {
         if (conversationReviewResult.errorCode) {
           // Reviewer unavailable or transport error: fail closed rather than
           // accept an unreviewed conversation.
-          return {
+          event.conversationReview = { status: "unavailable", diagnostics: conversationReviewResult.diagnostics || [] };
+          traceRun.record("attempt", event);
+          return finishFailure({
             ok: false,
             errorCode: conversationReviewResult.errorCode,
             diagnostics: Array.isArray(conversationReviewResult.diagnostics) && conversationReviewResult.diagnostics.length > 0
               ? conversationReviewResult.diagnostics
               : [conversationReviewResult.errorCode]
-          };
+          }, attempt);
         }
 
         if (!conversationReviewResult.review) {
           // Malformed conversation review after bounded retries: STOP (fail
           // closed), never regenerate on an uninterpretable verdict.
-          return {
+          event.conversationReview = { status: "malformed", diagnostics: conversationReviewResult.diagnostics || [] };
+          traceRun.record("attempt", event);
+          return finishFailure({
             ok: false,
             errorCode: ERROR_CODES.DIALOGUE_CONVERSATION_REVIEW_INVALID,
             diagnostics: [`attempt_${attempt}_conversation_review_invalid`, "conversation_review_malformed"]
-          };
+          }, attempt);
         }
 
         // Content rejection: regenerate with a bounded, stable reason code. The
@@ -326,19 +502,32 @@ function createPodcastDrillPass1Generator(env, options) {
         const reasonCode = conversationReviewResult.review.reasonCode || "UNNATURAL_CONVERSATION";
         conversationRejectionReasonCodes = [reasonCode];
         rejectionFeedback = [`conversation: ${reasonCode}`];
+        attemptOutcomes.push(`conversation_review_rejected:${reasonCode}`);
+        event.conversationReview = {
+          status: "rejected",
+          reasonCode,
+          failedChecks: Object.keys(conversationReviewResult.review.checks || {})
+            .filter((name) => conversationReviewResult.review.checks[name] === false)
+        };
+        event.feedbackForNextAttempt = rejectionFeedback;
+        traceRun.record("attempt", event);
         lastFailure = {
           errorCode: ERROR_CODES.DIALOGUE_CONVERSATION_REVIEW_REJECTED,
           diagnostics: [`attempt_${attempt}_conversation_review_rejected`, `conversation_reason_code=${reasonCode}`]
         };
         if (mode === "mock" || attempt >= generationAttempts) {
-          return {
+          return finishFailure({
             ok: false,
             errorCode: ERROR_CODES.DIALOGUE_CONVERSATION_REVIEW_REJECTED,
             diagnostics: [`conversation_review_rejected_after_${generationAttempts}_attempts`, ...lastFailure.diagnostics]
-          };
+          }, attempt);
         }
         continue;
       }
+
+      event.conversationReview = { status: "accepted", reasonCode: null };
+      traceRun.record("attempt", event);
+      traceRun.finish({ ok: true, attempt });
 
       return {
         ok: true,
@@ -361,13 +550,12 @@ function createPodcastDrillPass1Generator(env, options) {
       };
     }
 
-    return {
+    return finishFailure({
       ok: false,
       errorCode: lastFailure.errorCode,
       diagnostics: lastFailure.diagnostics
-    };
+    }, generationAttempts);
   }
-
   return {
     generatePass1,
     normalizePodcastDrillPass1Input,

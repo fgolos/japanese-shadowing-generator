@@ -36,6 +36,23 @@ const DIALOGUE_REVIEW_CHECKS = Object.freeze([
   "doesNotLeaveConversationUnresolved"
 ]);
 
+// Fixed, code-authored explanation of each check, sent back to the generator when a
+// line fails it. The reviewer's own prose is never used for this: the generator
+// only ever sees these sentences, the line position and its own rejected text.
+const DIALOGUE_CHECK_REPAIR_HINTS = Object.freeze({
+  naturalJapanese: "the Japanese must be natural, idiomatic speech a native speaker would really say",
+  englishMeaningAligned: "the English meaning must accurately translate the Japanese line",
+  coherentResponseToPrevious: "the line must be a sensible reply to, or continuation of, the previous line",
+  registerConsistent: "keep the politeness level consistent with the rest of the conversation",
+  speakerConsistent: "keep this speaker's voice and stance consistent",
+  learnerBoundaryRespected: "stay within the learner boundary and avoid banned concepts",
+  grammarFocusUsedNaturally: "if the grammar focus appears in this line it must be used correctly and naturally, not forced",
+  noTeachingOrMetaLanguage: "no teaching or meta commentary, only things the speakers would say",
+  notDuplicateOrNearDuplicate: "do not repeat what another line already says",
+  supportsNaturalConversationArc: "the line must fit a natural opening, development and close",
+  doesNotLeaveConversationUnresolved: "the conversation must not end on an unanswered question"
+});
+
 // Fields that describe dialogue content. The reviewer must never return these;
 // it judges content, it does not author it.
 const DIALOGUE_REVIEW_FORBIDDEN_FIELDS = Object.freeze([
@@ -51,9 +68,6 @@ function buildDialogueReviewPrompt(context, items) {
   const bannedConcepts = Array.isArray(ctx.bannedConcepts)
     ? ctx.bannedConcepts.map((c) => String(c || "").trim()).filter((c) => c)
     : [];
-  const rejectionFeedback = Array.isArray(ctx.rejectionFeedback)
-    ? ctx.rejectionFeedback.map((f) => String(f || "").trim()).filter((f) => f)
-    : [];
 
   const itemsList = Array.isArray(items)
     ? items.map((item, idx) => {
@@ -63,10 +77,11 @@ function buildDialogueReviewPrompt(context, items) {
       const previous = item.previousJapaneseText
         ? item.previousJapaneseText
         : "(none; this is the opening line)";
+      const previousSpeaker = item.previousSpeaker ? `${item.previousSpeaker}: ` : "";
       return `${idx + 1}. ID: ${item.id || `dl-line-${idx + 1}`}\n`
         + `   Position: ${position}\n`
         + `   Speaker: ${item.speaker}\n`
-        + `   Previous line (Japanese): ${previous}\n`
+        + `   Previous line (Japanese): ${item.previousJapaneseText ? previousSpeaker : ""}${previous}\n`
         + `   English meaning: ${item.englishMeaning}\n`
         + `   Japanese text: ${item.japaneseText}`;
     }).join("\n")
@@ -80,17 +95,13 @@ function buildDialogueReviewPrompt(context, items) {
     `Banned concepts: ${bannedConcepts.length > 0 ? JSON.stringify(bannedConcepts) : "(none)"}`
   ];
 
-  if (rejectionFeedback.length > 0) {
-    lines.push("");
-    lines.push("A previous attempt was rejected for these reasons; ensure they are resolved:");
-    for (const feedback of rejectionFeedback) {
-      lines.push(`- ${feedback}`);
-    }
-  }
-
+  // Deliberately no rejection feedback from earlier attempts: this candidate is a
+  // fresh sample, so line numbers from another one would mislead the judge and
+  // prime it to look for the old problems. Every candidate is judged on its own.
   lines.push("");
   lines.push("Lines are given in conversation order. Judge each line in the context of the");
   lines.push("whole conversation (opening, development, and close).");
+  lines.push("A line may follow a line spoken by the same speaker; the speaker of the previous line is shown.");
   lines.push("");
   lines.push("Items to review:");
   lines.push(itemsList);
@@ -105,7 +116,7 @@ function buildDialogueReviewPrompt(context, items) {
   lines.push("  - \"registerConsistent\": true if the politeness/register is consistent with the conversation");
   lines.push("  - \"speakerConsistent\": true if the speaker's voice and stance are consistent");
   lines.push("  - \"learnerBoundaryRespected\": true if the line respects the learner boundary and avoids banned concepts");
-  lines.push("  - \"grammarFocusUsedNaturally\": true if the grammar focus is used naturally when relevant, or true if no grammar focus was provided");
+  lines.push("  - \"grammarFocusUsedNaturally\": the grammar focus is NOT expected in every line. false only if this line uses the grammar focus incorrectly, unnaturally or in a forced way; true if it uses it correctly and naturally, or does not use it at all, or no grammar focus was provided");
   lines.push("  - \"noTeachingOrMetaLanguage\": true if the line contains no teaching or meta commentary");
   lines.push("  - \"notDuplicateOrNearDuplicate\": true if the line is not a duplicate or near-duplicate of another line");
   lines.push("  - \"supportsNaturalConversationArc\": true if the line fits a natural opening/development/close (the final line should read as a natural close)");
@@ -142,6 +153,7 @@ function buildMockDialogueReviewAllValid(items) {
 
 module.exports = {
   DIALOGUE_REVIEW_CHECKS,
+  DIALOGUE_CHECK_REPAIR_HINTS,
   DIALOGUE_REVIEW_FORBIDDEN_FIELDS,
   buildDialogueReviewPrompt,
   buildMockDialogueReviewAllValid
