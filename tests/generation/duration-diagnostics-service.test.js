@@ -23,6 +23,7 @@ const EPISODE_SYNTHESIS_OPTIONS = {
   },
   roleVoiceMap: {
     narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
     speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
     speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
   }
@@ -41,7 +42,7 @@ const PROGRESSIVE_WISH_PREDICATES = [
 
 function buildProgressiveAdapter() {
   const sentencePairs = PROGRESSIVE_WISH_PREDICATES.map((predicate, index) => ({
-    englishMeaning: `I hope item ${index + 1} goes well.`,
+    russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
     japaneseSentence: `${predicate}といいですね。`,
     targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -60,7 +61,7 @@ function buildProgressiveAdapter() {
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null
@@ -317,7 +318,7 @@ function buildLengthAwareProgressiveAdapter() {
     generatePass1: async ({ input }) => {
       const count = resolveDrillContentCount("progressive", input.practiceLength);
       const sentencePairs = PROGRESSIVE_LENGTH_PREDICATES.slice(0, count).map((predicate, index) => ({
-        englishMeaning: `I hope item ${index + 1} goes well.`,
+        russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
         japaneseSentence: `${predicate}といいですね。`,
         targetEvidenceSpansJa: ["といい"],
         estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -335,7 +336,7 @@ function buildLengthAwareProgressiveAdapter() {
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null

@@ -107,9 +107,9 @@ content.
 The guided figures are the lesson budget for up to three grammar targets; a
 generated lesson can contain fewer, which the run report shows per episode.
 
-In Progressive Sentence Drill and Dialogue Practice the English meaning is
-followed at once by the Japanese sentence, which you then repeat and shadow.
-That is how these two formats are designed. Whether it is enough for
+In Progressive Sentence Drill (Russian meaning) and Dialogue Practice (English
+meaning) the meaning is followed at once by the Japanese sentence, which you then
+repeat and shadow. That is how these two formats are designed. Whether it is enough for
 spontaneous speaking is exactly what cases 3 and 4 are there to find out.
 
 Offline mock run for comparison (canned content, so the guided counts are
@@ -332,6 +332,56 @@ synthesised:
 The script check is deliberately a heuristic (a reveal under three words, or one
 starting with a lowercase letter, is flagged as label-like). A natural lowercase
 translation would be a false alarm; read the flagged line before deciding.
+
+### Retesting the Progressive Sentence Drill with Russian cues (paid, Issue #13)
+
+The first real episode (`minna25-progressive-real`) used English meaning cues, a
+bilingual intro and outro of 4 spoken steps and 490 characters, and repeat pauses
+that felt a little short. Issue #13 changed all three. This is one case, real
+planner, real generation and real Azure Speech, under a new run id:
+
+```powershell
+npm run eval:run -- --run-id minna25-progressive-ru --corpus evaluation/corpus/minna-lesson25-pilot.json --case progressive-tara --planner ai --generation real --speech real --allow-paid-calls
+```
+
+To read the sentences and Russian cues first without paying for speech, run the
+same command with `--speech mock` and a different `--run-id`.
+
+Check the script, then the pauses (both free and offline):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$run = 'evaluation/runs/minna25-progressive-ru/executions/progressive-tara__r01'
+$lines = Get-Content "$run/script.txt" -Encoding UTF8
+"English narrator lines (expect 0): " + @($lines | Where-Object { $_ -like '[[]EN]*' }).Count
+"Russian narrator lines (expect 10 = intro + 8 cues + outro): " + @($lines | Where-Object { $_ -like '[[]RU]*' }).Count
+
+$response = Get-Content "$run/response.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$steps = $response.generationResult.episode.sections[1].steps
+$steps | Where-Object { $_.interaction -in 'repeat', 'shadow' } | Format-Table id, interaction, pauseAfterMs
+```
+
+Expected, by construction: the intro is one Russian sentence and the outro is
+`На сегодня всё.`; every meaning cue is `[RU]`; repeat pauses are about 1.2x the
+old ones for the same sentence (for example 3300, 3802, 4646, 6970 ms where the
+first episode had 2750, 3168, 3872, 5808 ms); shadow pauses are unchanged
+(2500 to about 5000 ms). The compare command above shows the same run next to
+`minna25-pilot-real` if you also keep that one.
+
+Then listen, because the checks only prove what was requested:
+
+1. The Russian cue is spoken by a Russian voice, not by an English voice reading
+   Cyrillic, and the Russian reads as a natural translation of the Japanese.
+2. Repeat windows feel longer but not like dead air. 20% is an initial
+   hypothesis: if it is still short or now too long, change `REPEAT_PAUSE_SCALE`
+   in `server/generation/progressiveGrammarDrillEpisodeBuilder.js` (1.32 now,
+   1.1 before) and retest.
+3. The Japanese is still natural, varied and growing longer.
+
+If the run produces no episode, `npm run eval:review -- --run minna25-progressive-ru`
+shows the failure. A `PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_MEANING` means the
+model returned a meaning that was not Russian; a reviewer rejection on
+`russianMeaningAligned` means the reviewer judged the Russian a poor translation.
 
 ## Review sheet
 

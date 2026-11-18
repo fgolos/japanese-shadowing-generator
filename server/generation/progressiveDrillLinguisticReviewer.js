@@ -13,7 +13,7 @@
  * family id, or curated list.
  *
  * The reviewer receives the requested grammarTarget, the learnerLevel, and for
- * every pair its englishMeaning, japaneseSentence, and targetEvidenceSpansJa.
+ * every pair its russianMeaning, japaneseSentence, and targetEvidenceSpansJa.
  * It returns structured per-item results consumed by the shared review runner
  * (server/generation/itemReviewPipeline.js).
  */
@@ -25,7 +25,7 @@ const PROGRESSIVE_REVIEW_CHECKS = Object.freeze([
   "evidenceSpansAccurate",
   "requestedVariantOrNuancePreserved",
   "naturalJapanese",
-  "englishMeaningAligned",
+  "russianMeaningAligned",
   "learnerLevelAppropriate"
 ]);
 
@@ -36,7 +36,7 @@ function buildProgressiveReviewPrompt(context, items) {
   const itemsList = Array.isArray(items)
     ? items.map((item, idx) =>
       `${idx + 1}. ID: ${item.id || `ps-pair-${idx + 1}`}\n`
-      + `   English meaning: ${item.englishMeaning}\n`
+      + `   Russian meaning: ${item.russianMeaning}\n`
       + `   Japanese sentence: ${item.japaneseSentence}\n`
       + `   Evidence spans (must be the exact substrings realizing the grammar target): ${JSON.stringify(Array.isArray(item.targetEvidenceSpansJa) ? item.targetEvidenceSpansJa : [])}`
     ).join("\n")
@@ -62,7 +62,7 @@ For each item, respond with a JSON array with one object per item. Each must hav
   - "evidenceSpansAccurate": true if each evidence span is a verbatim substring of the japaneseSentence that realizes the grammar target. Accept the natural morphophonemic/allomorphic realization (e.g. for ～てしまう accept ～でしまった after a voiced stem); do NOT require an extra lexical-stem character beyond the grammar attachment, and do NOT reject a span merely because the surface kana differs from the display form
   - "requestedVariantOrNuancePreserved": true if the specific requested variant/nuance (politeness, ending, particle) is preserved rather than substituted with a different one
   - "naturalJapanese": true if the Japanese is natural and learner-appropriate
-  - "englishMeaningAligned": true if the englishMeaning accurately translates the japaneseSentence
+  - "russianMeaningAligned": true if the russianMeaning is a natural, accurate Russian translation of the japaneseSentence and is written in Russian only. It is spoken aloud as the cue before the learner repeats the Japanese, so reject a meaning that is awkward, literal to the point of being unnatural, or that conveys a different tense, polarity, condition or nuance than the Japanese
   - "learnerLevelAppropriate": true if the sentence is appropriate for the learner level
 - "reason": string or null; if null, item is valid; if string, a concise explanation of why invalid
 
@@ -76,7 +76,7 @@ Example response format (strict JSON only, no prose):
       "evidenceSpansAccurate": true,
       "requestedVariantOrNuancePreserved": true,
       "naturalJapanese": true,
-      "englishMeaningAligned": true,
+      "russianMeaningAligned": true,
       "learnerLevelAppropriate": true
     },
     "reason": null
@@ -96,7 +96,7 @@ function buildMockProgressiveReviewAllValid(items) {
         evidenceSpansAccurate: true,
         requestedVariantOrNuancePreserved: true,
         naturalJapanese: true,
-        englishMeaningAligned: true,
+        russianMeaningAligned: true,
         learnerLevelAppropriate: true
       },
       reason: null

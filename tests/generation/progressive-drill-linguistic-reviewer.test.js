@@ -10,13 +10,13 @@ const {
 const SAMPLE_ITEMS = [
   {
     id: "ps-pair-1",
-    englishMeaning: "On weekends I watch movies and read books.",
+    russianMeaning: "По выходным я смотрю фильмы и читаю книги.",
     japaneseSentence: "週末は映画を見たり、本を読んだりします。",
     targetEvidenceSpansJa: ["見たり", "読んだり"]
   },
   {
     id: "ps-pair-2",
-    englishMeaning: "I rested and chatted.",
+    russianMeaning: "Я немного отдыхал и болтал.",
     japaneseSentence: "少し休んだり、話したりしました。",
     targetEvidenceSpansJa: ["休んだり", "話したり"]
   }
@@ -28,7 +28,7 @@ test("reviewer exposes exactly the six grammar-agnostic checks", () => {
     "evidenceSpansAccurate",
     "requestedVariantOrNuancePreserved",
     "naturalJapanese",
-    "englishMeaningAligned",
+    "russianMeaningAligned",
     "learnerLevelAppropriate"
   ]);
 });
@@ -62,8 +62,16 @@ test("reviewer mock fixture approves every item with all checks true", () => {
       assert.equal(review.checks[check], true);
     }
     // The reviewer never echoes generated content fields.
-    assert.equal("englishMeaning" in review, false);
+    assert.equal("russianMeaning" in review, false);
     assert.equal("japaneseSentence" in review, false);
     assert.equal("targetEvidenceSpansJa" in review, false);
   }
+});
+
+test("reviewer judges Russian-to-Japanese fidelity and the Russian wording, not English", () => {
+  const prompt = buildProgressiveReviewPrompt({ grammarTarget: "invented", learnerLevel: "genki_16" }, SAMPLE_ITEMS);
+
+  assert.ok(prompt.includes("Russian meaning: По выходным я смотрю фильмы и читаю книги."));
+  assert.ok(prompt.includes("russianMeaningAligned"));
+  assert.equal(/english/i.test(prompt), false);
 });

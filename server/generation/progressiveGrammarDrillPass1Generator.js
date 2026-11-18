@@ -4,7 +4,7 @@ const { buildProgressiveGrammarDrillPass1Prompt } = require("./progressiveGramma
 const { resolvePracticeLength, resolveDrillContentCount } = require("./drillCoreProfiles");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
-const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
+const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const {
   PROGRESSIVE_REVIEW_CHECKS,
@@ -27,7 +27,7 @@ const progressiveReviewRunner = createReviewRunner({
   maxReviewAttempts: 3,
   unavailableErrorCode: ERROR_CODES.PROGRESSIVE_GRAMMAR_DRILL_REVIEWER_UNAVAILABLE,
   mockMaker: buildMockProgressiveReviewAllValid,
-  forbiddenReviewFields: ["englishMeaning", "japaneseSentence", "targetEvidenceSpansJa"]
+  forbiddenReviewFields: ["russianMeaning", "japaneseSentence", "targetEvidenceSpansJa"]
 });
 
 function createProgressiveGrammarDrillPass1Generator(env, options) {
@@ -160,8 +160,8 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       if (leftLen !== rightLen) {
         return leftLen - rightLen;
       }
-      const leftMeaningLen = String(left && left.englishMeaning || "").length;
-      const rightMeaningLen = String(right && right.englishMeaning || "").length;
+      const leftMeaningLen = String(left && left.russianMeaning || "").length;
+      const rightMeaningLen = String(right && right.russianMeaning || "").length;
       if (leftMeaningLen !== rightMeaningLen) {
         return leftMeaningLen - rightMeaningLen;
       }
@@ -236,10 +236,15 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       if (!pair) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR" };
       }
-      const englishMeaning = String(pair.englishMeaning || "").trim();
+      const russianMeaning = String(pair.russianMeaning || "").trim();
       const japaneseSentence = String(pair.japaneseSentence || "").trim();
-      if (!englishMeaning || !japaneseSentence) {
+      if (!russianMeaning || !japaneseSentence) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR" };
+      }
+      // The meaning is spoken by the Russian narrator, so a non-Russian cue (for
+      // example a leftover English meaning) must never reach the episode.
+      if (detectRussianMeaningProblem(russianMeaning)) {
+        return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_MEANING" };
       }
       if (detectJapaneseMetaLanguage(japaneseSentence)) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_META_TALK" };
@@ -257,7 +262,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       }
       const evidenceSpans = rawSpans.map((span) => String(span));
 
-      const pairKey = `${englishMeaning}::${japaneseSentence}`;
+      const pairKey = `${russianMeaning}::${japaneseSentence}`;
       if (seenPairKeys.has(pairKey) || seenJapanese.has(japaneseSentence)) {
         return { valid: false, errorCode: "PROGRESSIVE_GRAMMAR_DRILL_PASS1_DUPLICATE_PAIR" };
       }
@@ -266,7 +271,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
 
       const estimated = Number(pair.estimatedJapaneseSpeechDurationMs);
       pairs.push({
-        englishMeaning,
+        russianMeaning,
         japaneseSentence,
         targetEvidenceSpansJa: evidenceSpans,
         estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
@@ -345,7 +350,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       const prefix = MOCK_CONTEXT_PREFIXES[index];
       const japaneseSentence = `${prefix}${token}。`;
       pairs.push({
-        englishMeaning: `Mock progressive sentence ${index + 1} for the requested grammar target.`,
+        russianMeaning: `Пример ${index + 1} для выбранной грамматической модели.`,
         japaneseSentence,
         targetEvidenceSpansJa: [token],
         estimatedJapaneseSpeechDurationMs: 2400 + (index * 120)
@@ -357,7 +362,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
   function buildReviewItems(sentencePairs) {
     return (Array.isArray(sentencePairs) ? sentencePairs : []).map((pair, index) => ({
       id: `ps-pair-${index + 1}`,
-      englishMeaning: pair.englishMeaning,
+      russianMeaning: pair.russianMeaning,
       japaneseSentence: pair.japaneseSentence,
       targetEvidenceSpansJa: Array.isArray(pair.targetEvidenceSpansJa) ? pair.targetEvidenceSpansJa : []
     }));

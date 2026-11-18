@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
-const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
+const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
@@ -69,7 +69,6 @@ const LEGACY_SECTION_NAMES = [
   "outro_challenge"
 ];
 const FINAL_NARRATOR_ACTION_WORD_RE = /\b(shadow|repeat|answer|say|respond|speak)\b/i;
-const PROGRESSIVE_FORBIDDEN_ENGLISH_INSTRUCTION_RE = /(let'?s start|i will add|now connect|use the same pattern|final line)/i;
 const PROGRESSIVE_NATURAL_SPEED_MIN = 0.99;
 
 const schemaPath = path.join(__dirname, "schema", "episode-v1.schema.json");
@@ -574,9 +573,9 @@ function validateProgressiveGrammarDrillSections(episode) {
     }
   }
 
-  validateProgressiveBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
+  validateProgressiveRussianBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
   validateProgressiveSentences(sections[1] || {}, episode, diagnostics);
-  validateProgressiveBoundarySection(sections[2] || {}, 2, "brief_outro", diagnostics);
+  validateProgressiveRussianBoundarySection(sections[2] || {}, 2, "brief_outro", diagnostics);
 
   if (diagnostics.length > 0) {
     return { valid: false, diagnostics };
@@ -613,10 +612,31 @@ function validateProgressiveBoundarySection(section, sectionIndex, expectedType,
   }
 }
 
+// Progressive intro/outro is a single Russian narrator step: no English, no Japanese
+// meta-introduction, no second language repeating the same instruction.
+function validateProgressiveRussianBoundarySection(section, sectionIndex, expectedType, diagnostics) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  if (section.type !== expectedType) {
+    diagnostics.push(`/sections/${sectionIndex}/type must be ${expectedType}`);
+  }
+  if (steps.length !== 1) {
+    diagnostics.push(`/sections/${sectionIndex}/steps must contain exactly 1 Russian narrator step`);
+    return;
+  }
+
+  const step = steps[0] || {};
+  if (step.role !== "narrator_ru") {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0/role must be narrator_ru`);
+  }
+  if (!containsCyrillicLetters(step.text) || containsJapaneseCharacters(step.text) || containsLatinLetters(step.text)) {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0/text must be Russian narrator text only`);
+  }
+}
+
 function validateProgressiveSentences(section, episode, diagnostics) {
   const steps = Array.isArray(section && section.steps) ? section.steps : [];
   if (steps.length === 0 || steps.length % 3 !== 0) {
-    diagnostics.push("/sections/1/steps must follow 3-step pattern: English cue, Japanese clear/slower, Japanese natural");
+    diagnostics.push("/sections/1/steps must follow 3-step pattern: Russian cue, Japanese clear/slower, Japanese natural");
     return;
   }
 
@@ -624,20 +644,19 @@ function validateProgressiveSentences(section, episode, diagnostics) {
 
   for (let index = 0; index < steps.length; index += 3) {
     const pair = Math.floor(index / 3);
-    const enStep = steps[index] || {};
+    const cueStep = steps[index] || {};
     const jaClearStep = steps[index + 1] || {};
     const jaNaturalStep = steps[index + 2] || {};
 
-    if (enStep.role !== "narrator_en") {
-      diagnostics.push(`/sections/1/steps/${index}/role must be narrator_en`);
+    if (cueStep.role !== "narrator_ru") {
+      diagnostics.push(`/sections/1/steps/${index}/role must be narrator_ru`);
     }
-    if (!containsLatinLetters(enStep.text)) {
-      diagnostics.push(`/sections/1/steps/${index}/text must be English meaning text`);
-    }
-    if (containsJapaneseCharacters(enStep.text)) {
-      diagnostics.push(`/sections/1/steps/${index}/text narrator_en steps must not contain Japanese text`);
-    }
-    if (PROGRESSIVE_FORBIDDEN_ENGLISH_INSTRUCTION_RE.test(String(enStep.text || ""))) {
+    const cueProblem = detectRussianMeaningProblem(cueStep.text);
+    if (cueProblem === "meaning_not_russian") {
+      diagnostics.push(`/sections/1/steps/${index}/text must be Russian meaning text`);
+    } else if (cueProblem === "meaning_contains_japanese") {
+      diagnostics.push(`/sections/1/steps/${index}/text narrator_ru steps must not contain Japanese text`);
+    } else if (cueProblem === "meaning_is_instruction") {
       diagnostics.push(`/sections/1/steps/${index}/text must be a direct meaning/translation, not instruction text`);
     }
 
@@ -734,7 +753,7 @@ function validateProgressiveSentences(section, episode, diagnostics) {
       }
     }
 
-    const pairKey = `${String(enStep.text || "").trim()}::${clearText}`;
+    const pairKey = `${String(cueStep.text || "").trim()}::${clearText}`;
     if (seenPairKeys.has(pairKey)) {
       diagnostics.push(`/sections/1/steps/${index}/text and Japanese pair must be unique`);
     } else {

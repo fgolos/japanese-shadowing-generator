@@ -41,6 +41,7 @@ const ROLE_OPTIONS = {
   },
   roleVoiceMap: {
     narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
     speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
     speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
   }
@@ -83,7 +84,7 @@ const VOCABULARY_ITEMS = [
 ];
 
 const PROGRESSIVE_SENTENCE_PAIRS = Array.from({ length: 8 }).map((_, i) => ({
-  englishMeaning: `On weekends I do various things (${i + 1}).`,
+  russianMeaning: `По выходным я занимаюсь разными делами (${i + 1}).`,
   japaneseSentence: `毎日勉強したり、復習したり、記録したりします${"あ".repeat(i)}。`,
   targetEvidenceSpansJa: ["たり"],
   estimatedJapaneseSpeechDurationMs: 2300 + (i * 80)
