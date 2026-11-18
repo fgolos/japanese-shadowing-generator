@@ -11,14 +11,14 @@ const {
 
 function validLines(count = 8) {
   const seed = [
-    { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
-    { speaker: "B", englishMeaning: "I am meeting a friend in the morning.", japaneseText: "朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "What about the afternoon?", japaneseText: "午後はどうするの？" },
-    { speaker: "B", englishMeaning: "I might go to a cafe.", japaneseText: "カフェに行こうかな。" },
-    { speaker: "A", englishMeaning: "Sounds good.", japaneseText: "いいね。" },
-    { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
-    { speaker: "A", englishMeaning: "I will clean and cook.", japaneseText: "私は片づけして、ごはんを作るよ。" },
-    { speaker: "B", englishMeaning: "Have a great weekend.", japaneseText: "いい週末を。" }
+    { speaker: "A", russianMeaning: "У вас есть планы на эти выходные?", japaneseText: "今週末、何か予定ある？" },
+    { speaker: "B", russianMeaning: "Утром я встречаюсь с другом.", japaneseText: "朝は友だちに会う予定だよ。" },
+    { speaker: "A", russianMeaning: "А как насчёт второй половины дня?", japaneseText: "午後はどうするの？" },
+    { speaker: "B", russianMeaning: "Может, схожу в кафе.", japaneseText: "カフェに行こうかな。" },
+    { speaker: "A", russianMeaning: "Звучит неплохо.", japaneseText: "いいね。" },
+    { speaker: "B", russianMeaning: "А у тебя?", japaneseText: "そっちはどう？" },
+    { speaker: "A", russianMeaning: "Я уберусь и приготовлю еду.", japaneseText: "私は片づけして、ごはんを作るよ。" },
+    { speaker: "B", russianMeaning: "Хороших выходных.", japaneseText: "いい週末を。" }
   ];
   return seed.slice(0, count);
 }
@@ -27,8 +27,7 @@ function validProviderOutput() {
   return {
     rawOutput: JSON.stringify({
       topic: "weekend plans",
-      scenarioEn: "talking about weekend plans",
-      scenarioJa: "週末の予定について話す会話",
+      scenarioRu: "разговор о планах на выходные",
       lines: validLines(8),
       diagnostics: [],
       warnings: []
@@ -46,8 +45,8 @@ test("dialogue review checks are grammar- and topic-agnostic", () => {
 
 test("dialogue review prompt lists each line with conversation position and previous line", () => {
   const items = [
-    { id: "dl-line-1", speaker: "A", englishMeaning: "Hi.", japaneseText: "こんにちは。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false },
-    { id: "dl-line-2", speaker: "B", englishMeaning: "Bye.", japaneseText: "またね。", previousJapaneseText: "こんにちは。", isFirstLine: false, isFinalLine: true }
+    { id: "dl-line-1", speaker: "A", russianMeaning: "Привет.", japaneseText: "こんにちは。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false },
+    { id: "dl-line-2", speaker: "B", russianMeaning: "Пока.", japaneseText: "またね。", previousJapaneseText: "こんにちは。", isFirstLine: false, isFinalLine: true }
   ];
   const prompt = buildDialogueReviewPrompt({ grammarFocus: "～たり～たりする" }, items);
   assert.ok(prompt.includes("dl-line-1"));
@@ -186,4 +185,57 @@ test("reviewer cannot rewrite dialogue content (forbidden fields rejected)", asy
   const result = await generator.generatePass1({ topic: "weekend plans" });
   assert.equal(result.ok, false);
   assert.ok(DIALOGUE_REVIEW_FORBIDDEN_FIELDS.includes("japaneseText"));
+});
+
+test("line review is about Russian fidelity: check schema, prompt and forbidden fields agree", () => {
+  assert.ok(DIALOGUE_REVIEW_CHECKS.includes("russianMeaningAligned"));
+  assert.equal(DIALOGUE_REVIEW_CHECKS.includes("englishMeaningAligned"), false);
+  assert.ok(DIALOGUE_REVIEW_FORBIDDEN_FIELDS.includes("russianMeaning"));
+  assert.equal(DIALOGUE_REVIEW_FORBIDDEN_FIELDS.includes("englishMeaning"), false);
+
+  const items = [
+    { id: "dl-line-1", speaker: "A", russianMeaning: "Конечно.", japaneseText: "もちろん。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false }
+  ];
+  const prompt = buildDialogueReviewPrompt({}, items);
+  assert.ok(prompt.includes("Russian meaning: Конечно."));
+  assert.ok(prompt.includes('"russianMeaningAligned"'));
+  // Strict on fidelity and register, and short replies are explicitly correct.
+  assert.ok(prompt.includes("same meaning, tense, polarity, politeness"));
+  assert.ok(prompt.includes("A short reply such as"));
+  assert.equal(/english/i.test(prompt), false);
+
+  // Every declared check appears in the prompt and in the mock verdict, and nothing else does.
+  const mock = buildMockDialogueReviewAllValid(items)[0];
+  assert.deepEqual(Object.keys(mock.checks).sort(), [...DIALOGUE_REVIEW_CHECKS].sort());
+  for (const check of DIALOGUE_REVIEW_CHECKS) assert.ok(prompt.includes(`"${check}"`), check);
+});
+
+test("a reviewer that returns the retired English check, or rewrites the Russian, fails closed", async () => {
+  const run = async (mutate) => {
+    const generator = createPodcastDrillPass1Generator(
+      { GENERATION_MODE: "live" },
+      {
+        adapter: {
+          generatePass1: async () => validProviderOutput(),
+          reviewDialoguePractice: async ({ items }) => {
+            const reviews = buildMockDialogueReviewAllValid(items);
+            mutate(reviews[0]);
+            return { rawOutput: JSON.stringify(reviews) };
+          }
+        }
+      }
+    );
+    return generator.generatePass1({ topic: "weekend plans" });
+  };
+
+  const legacyCheck = await run((review) => {
+    delete review.checks.russianMeaningAligned;
+    review.checks.englishMeaningAligned = true;
+  });
+  assert.equal(legacyCheck.ok, false);
+  assert.equal(legacyCheck.errorCode, "PODCAST_DRILL_PASS1_REVIEW_INVALID");
+
+  const rewrite = await run((review) => { review.russianMeaning = "Переписанный перевод."; });
+  assert.equal(rewrite.ok, false);
+  assert.equal(rewrite.errorCode, "PODCAST_DRILL_PASS1_REVIEW_INVALID");
 });

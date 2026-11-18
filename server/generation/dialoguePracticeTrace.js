@@ -202,8 +202,8 @@ function describeLineReview(lineReview, candidate) {
     const line = byPosition.get(review.position) || {};
     lines.push(`    line ${review.position} REJECTED: ${(review.failedChecks || []).join(", ") || "(no check named)"}`);
     lines.push(`      ${line.speaker || "?"}: ${line.japaneseText || "(text not recorded)"}`);
-    if (line.englishMeaning) {
-      lines.push(`      meaning: ${line.englishMeaning}`);
+    if (line.russianMeaning) {
+      lines.push(`      meaning: ${line.russianMeaning}`);
     }
     if (review.reviewerExplanation) {
       lines.push(`      reviewer says: ${review.reviewerExplanation}`);
@@ -248,10 +248,10 @@ function formatDialoguePracticeTrace(trace) {
       }
       out.push(`  structural: ${event.structural ? event.structural.status : "?"}${event.structural && event.structural.errorCode ? ` (${event.structural.errorCode})` : ""}`);
       if (event.candidate) {
-        out.push(`  scenario: ${event.candidate.scenarioEn || "?"} / ${event.candidate.scenarioJa || "?"}`);
+        out.push(`  scenario: ${event.candidate.scenarioRu || "?"}`);
         for (const line of event.candidate.lines || []) {
           out.push(`    ${String(line.position).padStart(2, " ")}. ${line.speaker}: ${line.japaneseText}`);
-          out.push(`        ${line.englishMeaning}`);
+          out.push(`        ${line.russianMeaning}`);
         }
       }
       out.push(...describeLineReview(event.lineReview, event.candidate));

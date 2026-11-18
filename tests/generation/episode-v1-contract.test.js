@@ -176,6 +176,7 @@ function buildValidDialoguePracticeEpisode() {
     },
     speakerMap: {
       narrator_en: null,
+      narrator_ru: null,
       speaker_male_ja: null,
       speaker_female_ja: null
     },
@@ -184,12 +185,7 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-1",
         type: "brief_intro",
         steps: [
-          buildStep("bi-en", "narrator_en", "First listen, then practise each line, then listen again.", {
-            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
-          }),
-          buildStep("bi-ja", "speaker_female_ja", "最初に全体を聞いて、そのあと一行ずつ練習し、最後にもう一度聞きます。", {
-            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
-          })
+          buildStep("bi-ru", "narrator_ru", "Сначала послушай весь диалог, потом повторяй каждую реплику.")
         ]
       },
       {
@@ -208,7 +204,7 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-3",
         type: "guided_dialogue",
         steps: [
-          buildStep("gd-1-en", "narrator_en", "Do you have plans for this weekend?", {
+          buildStep("gd-1-ru", "narrator_ru", "У тебя есть планы на эти выходные?", {
             interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
           }),
           buildStep("gd-1-clear", "speaker_female_ja", "今週末、何か予定ある？", {
@@ -217,7 +213,7 @@ function buildValidDialoguePracticeEpisode() {
           buildStep("gd-1-natural", "speaker_female_ja", "今週末、何か予定ある？", {
             interaction: "shadow", expectsLearnerResponse: true, pauseAfterMs: 2200, synthesisSpeed: 1
           }),
-          buildStep("gd-2-en", "narrator_en", "I am meeting a friend in the morning.", {
+          buildStep("gd-2-ru", "narrator_ru", "Утром я встречаюсь с другом.", {
             interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
           }),
           buildStep("gd-2-clear", "speaker_male_ja", "朝は友だちに会う予定だよ。", {
@@ -244,12 +240,7 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-5",
         type: "brief_outro",
         steps: [
-          buildStep("bo-en", "narrator_en", "Great work today. Keep practising.", {
-            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
-          }),
-          buildStep("bo-ja", "speaker_male_ja", "おつかれさまでした。この調子で続けましょう。", {
-            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
-          })
+          buildStep("bo-ru", "narrator_ru", "На сегодня всё.")
         ]
       }
     ],
@@ -727,8 +718,50 @@ test("schema accepts dialogue_practice with finalized five sections", () => {
   assert.equal(result.valid, true, result.diagnostics.join(" | "));
 });
 
-test("dialogue_practice requires first/final dialogue text and roles to match", () => {
-  const episode = buildValidDialoguePracticeEpisode();
+test("dialogue_practice boundaries are one Russian-only narrator step", () => {
+  const bilingual = buildValidDialoguePracticeEpisode();
+  bilingual.sections[0].steps.push(buildStep("bi-ja", "speaker_female_ja", "今日は練習します。"));
+  assert.ok(validateEpisodeV1(bilingual).diagnostics.some((line) => line.includes("/sections/0/steps must contain exactly 1 Russian narrator step")));
+
+  const english = buildValidDialoguePracticeEpisode();
+  english.sections[0].steps[0] = buildStep("bi-en", "narrator_en", "First listen, then practise each line.");
+  const englishDiagnostics = validateEpisodeV1(english).diagnostics;
+  assert.ok(englishDiagnostics.some((line) => line.includes("/sections/0/steps/0/role must be narrator_ru")));
+
+  const englishOutro = buildValidDialoguePracticeEpisode();
+  englishOutro.sections[4].steps[0].text = "Great work today.";
+  assert.ok(validateEpisodeV1(englishOutro).diagnostics.some((line) => line.includes("/sections/4/steps/0/text must be Russian narrator text only")));
+});
+
+test("dialogue_practice guided cues must be Russian translations, short replies included", () => {
+  const english = buildValidDialoguePracticeEpisode();
+  english.sections[2].steps[0].text = "Do you have plans for this weekend?";
+  assert.ok(validateEpisodeV1(english).diagnostics.some((line) => line.includes("/sections/2/steps/0/text must be Russian-only meaning text")));
+
+  const englishRole = buildValidDialoguePracticeEpisode();
+  englishRole.sections[2].steps[0].role = "narrator_en";
+  assert.ok(validateEpisodeV1(englishRole).diagnostics.some((line) => line.includes("/sections/2/steps/0/role must be narrator_ru")));
+
+  const withJapanese = buildValidDialoguePracticeEpisode();
+  withJapanese.sections[2].steps[0].text = "У тебя есть 予定?";
+  assert.ok(validateEpisodeV1(withJapanese).diagnostics.some((line) => line.includes("must be Russian-only meaning text")));
+
+  const instruction = buildValidDialoguePracticeEpisode();
+  instruction.sections[2].steps[0].text = "Повторяй за мной.";
+  assert.ok(validateEpisodeV1(instruction).diagnostics.some((line) => line.includes("not instruction text")));
+
+  for (const reply of ["Да.", "Нет.", "Конечно."]) {
+    const short = buildValidDialoguePracticeEpisode();
+    short.sections[2].steps[0].text = reply;
+    assert.equal(validateEpisodeV1(short).valid, true, reply);
+  }
+
+  const spokenInGuided = buildValidDialoguePracticeEpisode();
+  spokenInGuided.sections[2].steps[0].pauseAfterMs = 500;
+  assert.ok(validateEpisodeV1(spokenInGuided).diagnostics.some((line) => line.includes("must be listen-only with zero pause")));
+});
+
+test("dialogue_practice requires first/final dialogue text and roles to match", () => {  const episode = buildValidDialoguePracticeEpisode();
   episode.sections[3].steps[1].text = "朝は仕事に行く予定だよ。";
 
   const result = validateEpisodeV1(episode);

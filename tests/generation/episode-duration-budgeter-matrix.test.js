@@ -286,12 +286,12 @@ test("progressive Pass 1 prompt requests the normal core count by default", () =
 test("dialogue assembler line-count limits reject too-short and too-long dialogues", () => {
   const fourLines = Array.from({ length: 4 }).map((_, i) => ({
     speaker: i % 2 === 0 ? "A" : "B",
-    englishMeaning: `line ${i + 1}`,
+    russianMeaning: `Фраза ${i + 1}`,
     japaneseText: `文${i + 1}です。`
   }));
   const thirteenLines = Array.from({ length: 13 }).map((_, i) => ({
     speaker: i % 2 === 0 ? "A" : "B",
-    englishMeaning: `line ${i + 1}`,
+    russianMeaning: `Фраза ${i + 1}`,
     japaneseText: `会話${i + 1}です。`
   }));
 

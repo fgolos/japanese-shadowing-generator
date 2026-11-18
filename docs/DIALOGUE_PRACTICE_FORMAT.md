@@ -28,12 +28,13 @@ Dialogue Practice episodes must contain exactly these five sections, in this ord
 
 ### 1) brief_intro
 
-Exactly 2 spoken steps:
+Exactly 1 spoken step:
 
-- narrator_en: brief explanation of topic and activity flow.
-- Japanese speaker role: same activity explanation in natural Japanese.
+- role: `narrator_ru` (`ru-RU-SvetlanaNeural`, locale `ru-RU`)
+- one Russian sentence: first listen to the whole dialogue, then repeat each line, then listen again
+- Russian-only text: no English, no Japanese, no Latin letters; it never mentions the scenario
 
-Both steps:
+There is no Japanese or English introduction and no second copy of the instruction.
 
 - interaction: listen
 - expectsLearnerResponse: false
@@ -45,7 +46,7 @@ Both steps:
 - Japanese speaker roles only.
 - Natural speed.
 - No learner pauses.
-- No English narration.
+- No narration.
 
 Per step:
 
@@ -57,9 +58,10 @@ Per step:
 
 For each dialogue line, this exact triplet:
 
-1. English meaning
-- role: narrator_en
-- English only
+1. Russian meaning
+- role: `narrator_ru`
+- the line's `russianMeaning`: Russian (Cyrillic) only, no Japanese characters, not study narration
+- any length: a short reply such as "Да." is a correct cue, there is no minimum
 - interaction: listen
 - no learner pause
 
@@ -92,16 +94,18 @@ And:
 
 - natural speed
 - no learner pauses
-- no English narration
+- no narration
 
 ### 5) brief_outro
 
-Exactly 2 spoken steps:
+Exactly 1 spoken step:
 
-- narrator_en: brief encouragement and sign-off.
-- Japanese speaker role: brief Japanese encouragement and sign-off.
+- role: `narrator_ru`
+- one short Russian line ("На сегодня всё."), Russian-only text
 
-Both steps:
+No summary or encouragement speech. Nothing is spoken between dialogue lines in the two natural passes.
+
+The step:
 
 - interaction: listen
 - expectsLearnerResponse: false
@@ -109,10 +113,33 @@ Both steps:
 
 ## Shared language constraints
 
-- narrator_en spoken text must be English-only.
+- `narrator_ru` spoken text must be Russian-only. No spoken segment uses English or `narrator_en`.
 - Japanese speaker spoken text must be Japanese-only.
 - No romaji.
 - No mixed-language spoken segments.
+- Japanese speakers keep their roles: speaker A is `speaker_female_ja`, speaker B is `speaker_male_ja`, in all three stages.
+
+The boundary and cue rules live in a dialogue-specific validator in
+`episodeV1Contract.js`. The English-narrator boundary rules of Transformation and
+Vocabulary are unchanged.
+
+## Timing
+
+Pauses exist only in the guided stage. For a line the base pause is
+`1.45 x estimated speech ms`, or `800 + 120 x Japanese characters` when no estimate
+is available (the assembler passes no estimate, so the character formula is what
+runs).
+
+| Pass | Pause | Floor | Cap |
+| --- | --- | --- | --- |
+| Repeat (slower) | base x 1.32 | 900 ms | 6720 ms |
+| Shadow (natural) | base x 0.9 | 900 ms | 5600 ms |
+
+The repeat factor was 1.1; 1.32 is that plus 20%, an initial hypothesis from
+listening feedback rather than a validated optimum, and its cap rises by the same
+20% so long lines get the increase too. The shadow pause is deliberately unchanged.
+The constants are `REPEAT_PAUSE_SCALE` and `MAX_REPEAT_PAUSE_MS` in
+`dialoguePracticeEpisodeBuilder.js`. The two natural passes have zero pauses.
 
 ## Japanese meta-language rejection
 
@@ -135,21 +162,34 @@ Pass 1 model output is structured data, not final SSML:
   "lines": [
     {
       "speaker": "A",
-      "englishMeaning": "...",
+      "russianMeaning": "...",
       "japaneseText": "..."
     },
     {
       "speaker": "B",
-      "englishMeaning": "...",
+      "russianMeaning": "...",
       "japaneseText": "..."
     }
-  ]
+  ],
+  "scenarioRu": "..."
 }
+
+`russianMeaning` is a faithful, idiomatic Russian translation of the Japanese line
+(same meaning, tense, polarity, politeness, nuance). `scenarioRu` is a short
+Russian label used only as reviewer context and in the trace; it is never spoken.
+The old `englishMeaning`, `scenarioEn` and `scenarioJa` fields no longer exist.
+
+Structural validation of `russianMeaning`: Cyrillic, no Japanese characters, one
+sentence (an ellipsis such as "Ну... хорошо." is one sentence), and not study
+narration such as "Повторяй за мной" (`PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING`).
+This is a lexical guard only: that the Russian actually translates the Japanese is
+judged by the strict line reviewer (`russianMeaningAligned`), which also checks
+register (ты or вы) and treats an equally short reply as correct.
 
 Deterministic builders/assemblers expand each line into:
 
 - natural_dialogue_first line
-- guided_dialogue EN/clear/natural triplet
+- guided_dialogue RU/clear/natural triplet
 - natural_dialogue_final line
 
 Stable step IDs must remain deterministic so playback instance IDs keep stable mapping for transcript sync and seek behavior.
@@ -167,7 +207,7 @@ public diagnostics. It can be read in one place only: the opt-in local trace
 
 `server/generation/dialoguePracticeLinguisticReviewer.js`, run through the shared
 item-review runner. Judges each line against its immediate context (natural
-Japanese, English alignment, coherence with the previous line, register/speaker
+Japanese, Russian alignment, coherence with the previous line, register/speaker
 consistency, learner boundary, no meta-language, no duplication, arc support,
 no unresolved final question).
 
@@ -261,7 +301,7 @@ written when `NODE_ENV=production`. One JSON file per request is written to
 `runtime/traces/dialogue-practice/` (git-ignored; override with
 `DIALOGUE_PRACTICE_TRACE_DIR`). For every attempt it records the feedback carried
 into the prompt, the structurally validated candidate (position, speaker,
-Japanese, English meaning), the structural status, the per-line review (every
+Japanese, Russian meaning), the structural status, the per-line review (every
 check, the rejected positions, the reviewer's explanation), the
 whole-conversation review (status, `reasonCode`, failed checks, or that it did not
 run), and the feedback sent into the next attempt.

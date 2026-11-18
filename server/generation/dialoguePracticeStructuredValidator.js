@@ -2,15 +2,13 @@
 
 const { detectJapaneseMetaLanguage } = require("./progressiveSentencePolicy");
 
-function splitSentences(text, language) {
+function splitJapaneseSentences(text) {
   const value = String(text || "").trim();
   if (!value) {
     return [];
   }
 
-  const sentenceRegex = language === "ja"
-    ? /[^。！？!?]+[。！？!?]?/gu
-    : /[^.!?]+[.!?]?/g;
+  const sentenceRegex = /[^。！？!?]+[。！？!?]?/gu;
   const parts = [];
   for (const match of value.matchAll(sentenceRegex)) {
     const part = String(match[0] || "").trim();
@@ -37,26 +35,54 @@ function containsLatinLetters(text) {
   return /[A-Za-z]/.test(String(text || ""));
 }
 
-function isConciseScenarioPhrase(text, language) {
+function containsCyrillicLetters(text) {
+  return /[\u0400-\u04FF]/.test(String(text || ""));
+}
+
+// A Russian meaning is one sentence. A sentence boundary is a terminator followed
+// by a capital letter, so "Ну... хорошо." and "Да." are single sentences.
+function countRussianSentences(text) {
   const value = String(text || "").trim();
   if (!value) {
+    return 0;
+  }
+  return value.split(/(?<=[.!?\u2026])\s+(?=[\u0410-\u042F\u0401A-Z\u00AB"(])/u).filter((part) => part.trim()).length;
+}
+
+// Study-instruction phrases that are narration about the exercise, not a
+// translation of what a speaker says. Deliberately narrow: ordinary requests such
+// as "Повторите, пожалуйста." are legitimate dialogue. This is a lexical guard
+// only; whether the Russian faithfully translates the Japanese is the reviewer's
+// job (russianMeaningAligned).
+const RUSSIAN_STUDY_INSTRUCTION_RE = new RegExp(
+  [
+    "повторя(й|йте)\\s+(за|вслед)",
+    "повтор(и|ите)\\s+(за\\s+мной|вслед|фразу|реплику|предложение)",
+    "теперь\\s+(послушай|послушайте|повтори|повторите|скажи|скажите)",
+    "сначала\\s+послушай",
+    "послушай(те)?\\s+(и\\s+повтор|диалог|ещё\\s+раз\\s+весь)",
+    "в\\s+этом\\s+(упражнении|диалоге|уроке)",
+    "это\\s+(упражнение|грамматическ)",
+    "(грамматическ\\p{L}+|шаблон|образец)\\s+(конструкци|форм|модел)"
+  ].join("|"),
+  "iu"
+);
+
+function detectRussianStudyInstruction(text) {
+  return RUSSIAN_STUDY_INSTRUCTION_RE.test(String(text || ""));
+}
+
+// The scenario is a short Russian label used for reviewer context and the trace,
+// never spoken.
+function isConciseScenarioPhrase(text) {
+  const value = String(text || "").trim();
+  if (!value || countRussianSentences(value) !== 1) {
     return false;
   }
-
-  const sentenceCount = splitSentences(value, language).length;
-  if (sentenceCount !== 1) {
+  if (/[\r\n]/.test(value) || value.length > 80) {
     return false;
   }
-
-  if (language === "en") {
-    if (/[\r\n]/.test(value) || value.length > 80) {
-      return false;
-    }
-    const words = value.split(/\s+/).filter(Boolean);
-    return words.length <= 12;
-  }
-
-  return !(/[\r\n]/.test(value) || value.length > 50);
+  return value.split(/\s+/).filter(Boolean).length <= 12;
 }
 
 function validateDialoguePracticeStructuredData(input, options) {
@@ -78,29 +104,15 @@ function validateDialoguePracticeStructuredData(input, options) {
     return { valid: false, errorCode: "PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES" };
   }
 
-  const scenarioEn = String(source.scenarioEn || "").trim();
-  if (!scenarioEn) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_EN" };
+  const scenarioRu = String(source.scenarioRu || "").trim();
+  if (!scenarioRu) {
+    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_RU" };
   }
-  if (!containsLatinLetters(scenarioEn) || containsJapaneseCharacters(scenarioEn)) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN" };
+  if (!containsCyrillicLetters(scenarioRu) || containsJapaneseCharacters(scenarioRu)) {
+    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU" };
   }
-  if (!isConciseScenarioPhrase(scenarioEn, "en")) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_EN" };
-  }
-
-  const scenarioJa = String(source.scenarioJa || "").trim();
-  if (!scenarioJa) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_JA" };
-  }
-  if (!containsJapaneseCharacters(scenarioJa) || containsLatinLetters(scenarioJa)) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA" };
-  }
-  if (detectJapaneseMetaLanguage(scenarioJa)) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_META_LANGUAGE" };
-  }
-  if (!isConciseScenarioPhrase(scenarioJa, "ja")) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_JA" };
+  if (!isConciseScenarioPhrase(scenarioRu)) {
+    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU" };
   }
 
   const seenJapanese = new Set();
@@ -111,24 +123,27 @@ function validateDialoguePracticeStructuredData(input, options) {
     }
 
     const speaker = String(line.speaker || "").trim();
-    const englishMeaning = String(line.englishMeaning || "").trim();
+    const russianMeaning = String(line.russianMeaning || "").trim();
     const japaneseText = String(line.japaneseText || "").trim();
     const estimated = Number(line.estimatedJapaneseSpeechDurationMs);
 
-    if ((speaker !== "A" && speaker !== "B") || !englishMeaning || !japaneseText) {
+    if ((speaker !== "A" && speaker !== "B") || !russianMeaning || !japaneseText) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE" };
     }
-    if (!containsLatinLetters(englishMeaning) || containsJapaneseCharacters(englishMeaning)) {
-      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_ENGLISH_MEANING" };
+    if (!containsCyrillicLetters(russianMeaning) || containsJapaneseCharacters(russianMeaning)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING" };
+    }
+    if (detectRussianStudyInstruction(russianMeaning)) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING" };
     }
     if (!containsJapaneseCharacters(japaneseText) || containsLatinLetters(japaneseText)) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_JAPANESE_TEXT" };
     }
 
-    if (splitSentences(englishMeaning, "en").length !== 1) {
-      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING" };
+    if (countRussianSentences(russianMeaning) !== 1) {
+      return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MULTI_SENTENCE_RUSSIAN_MEANING" };
     }
-    if (splitSentences(japaneseText, "ja").length !== 1) {
+    if (splitJapaneseSentences(japaneseText).length !== 1) {
       return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT" };
     }
 
@@ -142,7 +157,7 @@ function validateDialoguePracticeStructuredData(input, options) {
     seenJapanese.add(japaneseText);
     normalizedLines.push({
       speaker,
-      englishMeaning,
+      russianMeaning,
       japaneseText,
       estimatedJapaneseSpeechDurationMs: Number.isFinite(estimated) && estimated > 0 ? Math.round(estimated) : null
     });
@@ -170,8 +185,7 @@ function validateDialoguePracticeStructuredData(input, options) {
     parsed: {
       topic,
       title: typeof source.title === "string" ? source.title.trim() || null : null,
-      scenarioEn,
-      scenarioJa,
+      scenarioRu,
       lines: normalizedLines,
       diagnostics: Array.isArray(source.diagnostics) ? source.diagnostics.map((d) => String(d || "")).filter((d) => d) : [],
       warnings: Array.isArray(source.warnings) ? source.warnings.map((w) => String(w || "")).filter((w) => w) : []
@@ -180,5 +194,7 @@ function validateDialoguePracticeStructuredData(input, options) {
 }
 
 module.exports = {
-  validateDialoguePracticeStructuredData
+  validateDialoguePracticeStructuredData,
+  detectRussianStudyInstruction,
+  countRussianSentences
 };

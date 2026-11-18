@@ -394,7 +394,7 @@ function createProviderAdapter(env) {
         valid: true,
         checks: {
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           coherentResponseToPrevious: true,
           registerConsistent: true,
           speakerConsistent: true,

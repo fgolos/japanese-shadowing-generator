@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
 const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
+const { detectRussianStudyInstruction } = require("./dialoguePracticeStructuredValidator");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
@@ -262,8 +263,8 @@ function validateDialoguePracticeSections(episode) {
     }
   }
 
-  validateProgressiveBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
-  validateProgressiveBoundarySection(sections[4] || {}, 4, "brief_outro", diagnostics);
+  validateRussianBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
+  validateRussianBoundarySection(sections[4] || {}, 4, "brief_outro", diagnostics);
 
   const firstDialogue = sections[1] || {};
   const guided = sections[2] || {};
@@ -332,18 +333,23 @@ function validateDialoguePracticeSections(episode) {
 
   for (let index = 0; index < firstSteps.length; index += 1) {
     const base = index * 3;
-    const enStep = guidedSteps[base] || {};
+    const cueStep = guidedSteps[base] || {};
     const jaClearStep = guidedSteps[base + 1] || {};
     const jaNaturalStep = guidedSteps[base + 2] || {};
     const source = firstSteps[index] || {};
 
-    if (enStep.role !== "narrator_en") {
-      diagnostics.push(`/sections/2/steps/${base}/role must be narrator_en`);
+    if (cueStep.role !== "narrator_ru") {
+      diagnostics.push(`/sections/2/steps/${base}/role must be narrator_ru`);
     }
-    if (!containsLatinLetters(enStep.text) || containsJapaneseCharacters(enStep.text)) {
-      diagnostics.push(`/sections/2/steps/${base}/text must be English-only meaning text`);
+    // Any short Russian reply is a legitimate meaning ("Да."), so there is no
+    // minimum length; the text only has to be Russian, free of Japanese and not
+    // study narration. Faithfulness to the Japanese is the reviewer's job.
+    if (!containsCyrillicLetters(cueStep.text) || containsJapaneseCharacters(cueStep.text)) {
+      diagnostics.push(`/sections/2/steps/${base}/text must be Russian-only meaning text`);
+    } else if (detectRussianStudyInstruction(cueStep.text)) {
+      diagnostics.push(`/sections/2/steps/${base}/text must be a translation of the line, not instruction text`);
     }
-    if (enStep.interaction !== "listen" || enStep.expectsLearnerResponse !== false || Number(enStep.pauseAfterMs) !== 0) {
+    if (cueStep.interaction !== "listen" || cueStep.expectsLearnerResponse !== false || Number(cueStep.pauseAfterMs) !== 0) {
       diagnostics.push(`/sections/2/steps/${base} must be listen-only with zero pause`);
     }
 
@@ -573,9 +579,9 @@ function validateProgressiveGrammarDrillSections(episode) {
     }
   }
 
-  validateProgressiveRussianBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
+  validateRussianBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
   validateProgressiveSentences(sections[1] || {}, episode, diagnostics);
-  validateProgressiveRussianBoundarySection(sections[2] || {}, 2, "brief_outro", diagnostics);
+  validateRussianBoundarySection(sections[2] || {}, 2, "brief_outro", diagnostics);
 
   if (diagnostics.length > 0) {
     return { valid: false, diagnostics };
@@ -612,9 +618,10 @@ function validateProgressiveBoundarySection(section, sectionIndex, expectedType,
   }
 }
 
-// Progressive intro/outro is a single Russian narrator step: no English, no Japanese
+// Intro/outro of the Russian-narrated formats (Progressive Sentence Drill and
+// Dialogue Practice) is a single Russian narrator step: no English, no Japanese
 // meta-introduction, no second language repeating the same instruction.
-function validateProgressiveRussianBoundarySection(section, sectionIndex, expectedType, diagnostics) {
+function validateRussianBoundarySection(section, sectionIndex, expectedType, diagnostics) {
   const steps = Array.isArray(section && section.steps) ? section.steps : [];
   if (section.type !== expectedType) {
     diagnostics.push(`/sections/${sectionIndex}/type must be ${expectedType}`);

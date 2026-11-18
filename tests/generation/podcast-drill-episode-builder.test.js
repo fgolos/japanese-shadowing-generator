@@ -23,8 +23,7 @@ test("input normalization trims and deduplicates", () => {
   assert.equal(normalized.grammarFocus, "ta-form");
   assert.equal(normalized.learnerBoundaryText, "polite only");
   assert.deepEqual(normalized.bannedConcepts, ["slang"]);
-  assert.equal(normalized.scenarioEn, "talking about daily plans");
-  assert.equal(normalized.scenarioJa, "日常の予定について話す会話");
+  assert.equal(normalized.scenarioRu, "разговор о планах на неделю");
   assert.equal(Array.isArray(normalized.lines), true);
   assert.equal(normalized.lines.length, 9);
 });
@@ -35,20 +34,18 @@ test("default mock seed lines are atomic one-sentence pairs", () => {
   for (const line of normalized.lines) {
     const validation = validateDialoguePracticeStructuredData({
       topic: "weekend plans",
-      scenarioEn: "talking about daily plans",
-      scenarioJa: "日常の予定について話す会話",
+      scenarioRu: "разговор о планах на неделю",
       lines: [
         line,
-        { speaker: line.speaker === "A" ? "B" : "A", englishMeaning: "Okay.", japaneseText: "わかりました。" }
+        { speaker: line.speaker === "A" ? "B" : "A", russianMeaning: "Хорошо.", japaneseText: "わかりました。" }
       ]
     });
-    assert.equal(validation.valid, true, `Expected atomic seed line to pass validation: ${line.englishMeaning}`);
+    assert.equal(validation.valid, true, `Expected atomic seed line to pass validation: ${line.japaneseText}`);
   }
 
   const combined = validateDialoguePracticeStructuredData({
     topic: "weekend plans",
-    scenarioEn: "talking about daily plans",
-    scenarioJa: "日常の予定について話す会話",
+    scenarioRu: "разговор о планах на неделю",
     lines: normalized.lines
   });
   assert.equal(combined.valid, true);
@@ -73,11 +70,11 @@ test("guided triplets preserve text identity and role identity", () => {
   assert.equal(final.length, first.length);
 
   for (let i = 0; i < first.length; i += 1) {
-    const en = guided[i * 3];
+    const cue = guided[i * 3];
     const clear = guided[i * 3 + 1];
     const natural = guided[i * 3 + 2];
 
-    assert.equal(en.role, "narrator_en");
+    assert.equal(cue.role, "narrator_ru");
     assert.equal(clear.text, natural.text);
     assert.equal(clear.role, natural.role);
     assert.equal(clear.text, first[i].text);
@@ -93,55 +90,33 @@ test("builder output passes episode_v1 contract validation", () => {
   assert.equal(validation.valid, true, validation.diagnostics.join(" | "));
 });
 
-test("intro and outro are scenario-aware in both languages", () => {
-  const episode = buildPodcastDrillEpisode({
-    topic: "hotel check-in",
-    scenarioEn: "checking into a hotel",
-    scenarioJa: "ホテルでチェックインする会話"
-  });
+test("intro and outro are the same short Russian lines whatever the scenario", () => {
+  const hotel = buildPodcastDrillEpisode({ topic: "hotel check-in", scenarioRu: "заселение в гостиницу" });
+  const free = buildPodcastDrillEpisode({ topic: "free topic input" });
 
-  const introEn = episode.sections[0].steps[0].text;
-  const introJa = episode.sections[0].steps[1].text;
-  const outroEn = episode.sections[4].steps[0].text;
-  const outroJa = episode.sections[4].steps[1].text;
-
-  assert.ok(introEn.includes("checking into a hotel"));
-  assert.ok(introJa.includes("ホテルでチェックインする会話"));
-  assert.ok(outroEn.includes("checking into a hotel"));
-  assert.ok(outroJa.includes("ホテルでチェックインする会話"));
+  assert.equal(hotel.sections[0].steps.length, 1);
+  assert.equal(hotel.sections[4].steps.length, 1);
+  assert.deepEqual(hotel.sections[0], free.sections[0]);
+  assert.deepEqual(hotel.sections[4], free.sections[4]);
+  assert.equal(JSON.stringify(hotel.sections[0]).includes("гостиниц"), false);
 });
-
-test("default mock intro and outro describe the same fixed bilingual scenario", () => {
-  const episode = buildPodcastDrillEpisode({ topic: "free topic input" });
-  const introEn = episode.sections[0].steps[0].text;
-  const introJa = episode.sections[0].steps[1].text;
-  const outroEn = episode.sections[4].steps[0].text;
-  const outroJa = episode.sections[4].steps[1].text;
-
-  assert.ok(introEn.includes("talking about daily plans"));
-  assert.ok(outroEn.includes("talking about daily plans"));
-  assert.ok(introJa.includes("日常の予定について話す会話"));
-  assert.ok(outroJa.includes("日常の予定について話す会話"));
-});
-
 test("shared validator parity: pass1 and direct builder reject the same invalid structured data", () => {
   const invalid = {
     topic: "hotel",
-    scenarioEn: "checking into a hotel",
-    scenarioJa: "ホテルでチェックインする会話",
+    scenarioRu: "заселение в гостиницу",
     lines: [
-      { speaker: "A", englishMeaning: "Here is your key. Breakfast starts at seven.", japaneseText: "こちらが鍵です。" },
-      { speaker: "B", englishMeaning: "Thank you.", japaneseText: "ありがとうございます。" }
+      { speaker: "A", russianMeaning: "Вот ваш ключ. Завтрак начинается в семь.", japaneseText: "こちらが鍵です。" },
+      { speaker: "B", russianMeaning: "Спасибо.", japaneseText: "ありがとうございます。" }
     ]
   };
 
   const validation = validateDialoguePracticeStructuredData(invalid, {});
   assert.equal(validation.valid, false);
-  assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING");
+  assert.equal(validation.errorCode, "PODCAST_DRILL_PASS1_MULTI_SENTENCE_RUSSIAN_MEANING");
 
   assert.throws(
     () => normalizeDialoguePracticeEpisodeInput(invalid),
-    (error) => error && error.code === "PODCAST_DRILL_PASS1_MULTI_SENTENCE_ENGLISH_MEANING"
+    (error) => error && error.code === "PODCAST_DRILL_PASS1_MULTI_SENTENCE_RUSSIAN_MEANING"
   );
 });
 
@@ -149,11 +124,10 @@ test("direct builder input rejects multi-sentence japanese lines and duplicate j
   assert.throws(
     () => normalizeDialoguePracticeEpisodeInput({
       topic: "hotel",
-      scenarioEn: "checking into a hotel",
-      scenarioJa: "ホテルでチェックインする会話",
+      scenarioRu: "заселение в гостиницу",
       lines: [
-        { speaker: "A", englishMeaning: "Here is your key.", japaneseText: "こちらが鍵です。朝食は七時です。" },
-        { speaker: "B", englishMeaning: "Thank you.", japaneseText: "ありがとうございます。" }
+        { speaker: "A", russianMeaning: "Вот ваш ключ.", japaneseText: "こちらが鍵です。朝食は七時です。" },
+        { speaker: "B", russianMeaning: "Спасибо.", japaneseText: "ありがとうございます。" }
       ]
     }),
     (error) => error && error.code === "PODCAST_DRILL_PASS1_MULTI_SENTENCE_JAPANESE_TEXT"
@@ -162,11 +136,10 @@ test("direct builder input rejects multi-sentence japanese lines and duplicate j
   assert.throws(
     () => normalizeDialoguePracticeEpisodeInput({
       topic: "hotel",
-      scenarioEn: "checking into a hotel",
-      scenarioJa: "ホテルでチェックインする会話",
+      scenarioRu: "заселение в гостиницу",
       lines: [
-        { speaker: "A", englishMeaning: "Here is your key.", japaneseText: "こちらが鍵です。" },
-        { speaker: "B", englishMeaning: "Thanks.", japaneseText: "こちらが鍵です。" }
+        { speaker: "A", russianMeaning: "Вот ваш ключ.", japaneseText: "こちらが鍵です。" },
+        { speaker: "B", russianMeaning: "Спасибо.", japaneseText: "こちらが鍵です。" }
       ]
     }),
     (error) => error && error.code === "PODCAST_DRILL_PASS1_DUPLICATE_DIALOGUE_LINE"
@@ -175,27 +148,25 @@ test("direct builder input rejects multi-sentence japanese lines and duplicate j
 
 test("mock and real paths share the same dialogue episode builder", () => {
   const lines = [
-    { speaker: "A", englishMeaning: "Do you have a reservation?", japaneseText: "予約していますか。" },
-    { speaker: "B", englishMeaning: "Yes, under Sato.", japaneseText: "はい、佐藤で予約しています。" },
-    { speaker: "A", englishMeaning: "May I see your passport?", japaneseText: "パスポートを見せていただけますか。" },
-    { speaker: "B", englishMeaning: "Sure, here you are.", japaneseText: "はい、どうぞ。" },
-    { speaker: "A", englishMeaning: "Breakfast starts at seven.", japaneseText: "朝食は七時からです。" },
-    { speaker: "B", englishMeaning: "Thank you.", japaneseText: "ありがとうございます。" },
-    { speaker: "A", englishMeaning: "Your room is on the fifth floor.", japaneseText: "お部屋は五階です。" },
-    { speaker: "B", englishMeaning: "Great.", japaneseText: "助かります。" }
+    { speaker: "A", russianMeaning: "У вас есть бронь?", japaneseText: "予約していますか。" },
+    { speaker: "B", russianMeaning: "Да, на имя Сато.", japaneseText: "はい、佐藤で予約しています。" },
+    { speaker: "A", russianMeaning: "Можно ваш паспорт?", japaneseText: "パスポートを見せていただけますか。" },
+    { speaker: "B", russianMeaning: "Конечно, пожалуйста.", japaneseText: "はい、どうぞ。" },
+    { speaker: "A", russianMeaning: "Завтрак начинается в семь.", japaneseText: "朝食は七時からです。" },
+    { speaker: "B", russianMeaning: "Спасибо.", japaneseText: "ありがとうございます。" },
+    { speaker: "A", russianMeaning: "Ваш номер на пятом этаже.", japaneseText: "お部屋は五階です。" },
+    { speaker: "B", russianMeaning: "Отлично.", japaneseText: "助かります。" }
   ];
 
   const mockBuilt = buildPodcastDrillEpisode({
     topic: "hotel check-in",
-    scenarioEn: "checking into a hotel",
-    scenarioJa: "ホテルでチェックインする会話",
+    scenarioRu: "заселение в гостиницу",
     lines
   });
 
   const realBuilt = buildPass2Episode({
     topic: "hotel check-in",
-    scenarioEn: "checking into a hotel",
-    scenarioJa: "ホテルでチェックインする会話",
+    scenarioRu: "заселение в гостиницу",
     lines,
     diagnostics: [],
     warnings: []
@@ -206,5 +177,5 @@ test("mock and real paths share the same dialogue episode builder", () => {
     realBuilt.sections.map((section) => section.type)
   );
   assert.equal(mockBuilt.sections[0].steps[0].text, realBuilt.sections[0].steps[0].text);
-  assert.equal(mockBuilt.sections[4].steps[1].text, realBuilt.sections[4].steps[1].text);
+  assert.equal(mockBuilt.sections[4].steps[0].text, realBuilt.sections[4].steps[0].text);
 });

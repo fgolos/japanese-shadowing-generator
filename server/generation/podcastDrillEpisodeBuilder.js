@@ -49,22 +49,21 @@ function normalizePodcastDrillInput(input) {
     learnerBoundaryText: normalizeOptionalText(source.learnerBoundaryText),
     bannedConcepts: normalizeBannedConcepts(source.bannedConcepts),
     lines: Array.isArray(source.lines) ? source.lines : buildSeedLines(),
-    scenarioEn: normalizeOptionalText(source.scenarioEn) || "talking about daily plans",
-    scenarioJa: normalizeOptionalText(source.scenarioJa) || "日常の予定について話す会話"
+    scenarioRu: normalizeOptionalText(source.scenarioRu) || "разговор о планах на неделю"
   };
 }
 
 function buildSeedLines() {
   return [
-    { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定ある？" },
-    { speaker: "B", englishMeaning: "I am going to meet a friend in the morning.", japaneseText: "朝は友だちに会う予定だよ。" },
-    { speaker: "A", englishMeaning: "Nice.", japaneseText: "いいね。" },
-    { speaker: "A", englishMeaning: "What will you do after that?", japaneseText: "そのあと何するの？" },
-    { speaker: "B", englishMeaning: "I might go to a cafe and read.", japaneseText: "カフェに行って、本を読もうかな。" },
-    { speaker: "A", englishMeaning: "That sounds relaxing.", japaneseText: "それ、ゆっくりできそうだね。" },
-    { speaker: "B", englishMeaning: "How about you?", japaneseText: "そっちはどう？" },
-    { speaker: "A", englishMeaning: "I will clean my room and cook dinner.", japaneseText: "私は部屋を片づけて、夜ごはんを作るよ。" },
-    { speaker: "B", englishMeaning: "Great, have a good weekend.", japaneseText: "いいね、週末楽しんで。" }
+    { speaker: "A", russianMeaning: "У тебя есть планы на эти выходные?", japaneseText: "今週末、何か予定ある？" },
+    { speaker: "B", russianMeaning: "Утром я собираюсь встретиться с другом.", japaneseText: "朝は友だちに会う予定だよ。" },
+    { speaker: "A", russianMeaning: "Здорово.", japaneseText: "いいね。" },
+    { speaker: "A", russianMeaning: "А что ты будешь делать потом?", japaneseText: "そのあと何するの？" },
+    { speaker: "B", russianMeaning: "Может, схожу в кафе и почитаю.", japaneseText: "カフェに行って、本を読もうかな。" },
+    { speaker: "A", russianMeaning: "Звучит расслабляюще.", japaneseText: "それ、ゆっくりできそうだね。" },
+    { speaker: "B", russianMeaning: "А у тебя?", japaneseText: "そっちはどう？" },
+    { speaker: "A", russianMeaning: "Я уберусь в комнате и приготовлю ужин.", japaneseText: "私は部屋を片づけて、夜ごはんを作るよ。" },
+    { speaker: "B", russianMeaning: "Здорово, хороших выходных.", japaneseText: "いいね、週末楽しんで。" }
   ];
 }
 
@@ -84,8 +83,7 @@ function buildPodcastDrillEpisode(input) {
 
   return buildDialoguePracticeEpisode({
     topic: normalized.topic,
-    scenarioEn: normalized.scenarioEn,
-    scenarioJa: normalized.scenarioJa,
+    scenarioRu: normalized.scenarioRu,
     lines: normalized.lines,
     learnerBoundary: normalized.learnerBoundaryText,
     grammarFocus: normalized.grammarFocus,

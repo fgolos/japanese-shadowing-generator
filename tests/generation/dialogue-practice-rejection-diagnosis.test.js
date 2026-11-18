@@ -27,22 +27,21 @@ const { sanitizePlannedFailureDiagnostics } = require("../../server/generation/p
 const LIVE_ENV = { GENERATION_MODE: "live" };
 
 const SEED_LINES = [
-  { speaker: "A", englishMeaning: "Do you have plans for this weekend?", japaneseText: "今週末、何か予定がありますか。" },
-  { speaker: "B", englishMeaning: "If it is sunny, I will go to the park.", japaneseText: "晴れたら、公園へ行きます。" },
-  { speaker: "A", englishMeaning: "What will you do if it rains?", japaneseText: "雨が降ったら、どうしますか。" },
-  { speaker: "B", englishMeaning: "Even if it rains, I will meet a friend.", japaneseText: "雨でも、友だちに会います。" },
-  { speaker: "A", englishMeaning: "Where will you meet?", japaneseText: "どこで会いますか。" },
-  { speaker: "B", englishMeaning: "At the station at ten.", japaneseText: "十時に駅で会います。" },
-  { speaker: "A", englishMeaning: "That sounds nice.", japaneseText: "いいですね。" },
-  { speaker: "B", englishMeaning: "Please come too.", japaneseText: "あなたもぜひ来てください。" }
+  { speaker: "A", russianMeaning: "У вас есть планы на эти выходные?", japaneseText: "今週末、何か予定がありますか。" },
+  { speaker: "B", russianMeaning: "Если будет солнечно, пойду в парк.", japaneseText: "晴れたら、公園へ行きます。" },
+  { speaker: "A", russianMeaning: "Что ты будешь делать, если пойдёт дождь?", japaneseText: "雨が降ったら、どうしますか。" },
+  { speaker: "B", russianMeaning: "Даже если пойдёт дождь, я встречусь с другом.", japaneseText: "雨でも、友だちに会います。" },
+  { speaker: "A", russianMeaning: "Где вы встретитесь?", japaneseText: "どこで会いますか。" },
+  { speaker: "B", russianMeaning: "В десять на станции.", japaneseText: "十時に駅で会います。" },
+  { speaker: "A", russianMeaning: "Звучит здорово.", japaneseText: "いいですね。" },
+  { speaker: "B", russianMeaning: "Пожалуйста, приходи тоже.", japaneseText: "あなたもぜひ来てください。" }
 ];
 
 function candidate(lines) {
   return {
     rawOutput: JSON.stringify({
       topic: "weekend plans",
-      scenarioEn: "talking about weekend plans",
-      scenarioJa: "週末の予定について話す会話",
+      scenarioRu: "разговор о планах на выходные",
       lines,
       diagnostics: [],
       warnings: []
@@ -224,6 +223,7 @@ test("a persistent rejection after three attempts reports each attempt's lines a
   const joined = result.diagnostics.join("\n");
   assert.equal(joined.includes("SECRET-PROSE"), false);
   assert.equal(/[\u3040-\u30FF\u4E00-\u9FFF]/.test(joined), false, "no Japanese sentences in public diagnostics");
+  assert.equal(/[\u0400-\u04FF]/.test(joined), false, "no Russian meanings in public diagnostics");
 
   // They survive the planned-failure sanitizer used for saved responses.
   const sanitized = sanitizePlannedFailureDiagnostics({ validationErrors: result.diagnostics });
@@ -240,7 +240,7 @@ test("different problems across attempts stay visible in the final diagnostics",
         return attempt === 1 ? { rawOutput: "not json" } : candidate(SEED_LINES);
       },
       reviewDialoguePractice: async ({ items }) => reviewRejecting(items, [
-        { position: attempt === 2 ? 2 : 6, checks: ["englishMeaningAligned"] }
+        { position: attempt === 2 ? 2 : 6, checks: ["russianMeaningAligned"] }
       ]),
       reviewDialogueConversation: async () => ({ rawOutput: JSON.stringify(VALID_CONVERSATION) })
     }
@@ -249,8 +249,8 @@ test("different problems across attempts stay visible in the final diagnostics",
   const result = await generator.generatePass1({ topic: "weekend plans" });
   assert.equal(result.ok, false);
   assert.ok(result.diagnostics.includes("attempt_1_outcome=structural:PODCAST_DRILL_PASS1_INVALID_JSON"));
-  assert.ok(result.diagnostics.includes("attempt_2_outcome=line_review_rejected:line_2=englishMeaningAligned"));
-  assert.ok(result.diagnostics.includes("attempt_3_outcome=line_review_rejected:line_6=englishMeaningAligned"));
+  assert.ok(result.diagnostics.includes("attempt_2_outcome=line_review_rejected:line_2=russianMeaningAligned"));
+  assert.ok(result.diagnostics.includes("attempt_3_outcome=line_review_rejected:line_6=russianMeaningAligned"));
 });
 
 test("a valid alternative expression is not rejected by the generator's own gates", async () => {
@@ -275,7 +275,7 @@ test("a valid alternative expression is not rejected by the generator's own gate
 });
 
 test("the grammar-focus check is not allowed to demand the grammar in every line", () => {
-  const items = [{ id: "dl-line-1", speaker: "A", englishMeaning: "Hi.", japaneseText: "こんにちは。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false }];
+  const items = [{ id: "dl-line-1", speaker: "A", russianMeaning: "Привет.", japaneseText: "こんにちは。", previousJapaneseText: null, isFirstLine: true, isFinalLine: false }];
   const prompt = buildDialogueReviewPrompt({ grammarFocus: "～たら" }, items);
   assert.ok(prompt.includes("NOT expected in every line"));
   // Misuse is still a failure.
@@ -284,8 +284,8 @@ test("the grammar-focus check is not allowed to demand the grammar in every line
 
 test("the reviewer is told who spoke the previous line", () => {
   const items = [
-    { id: "dl-line-1", speaker: "A", englishMeaning: "Hi.", japaneseText: "こんにちは。", previousJapaneseText: null, previousSpeaker: null, isFirstLine: true, isFinalLine: false },
-    { id: "dl-line-2", speaker: "A", englishMeaning: "Fine, you?", japaneseText: "元気です。", previousJapaneseText: "こんにちは。", previousSpeaker: "A", isFirstLine: false, isFinalLine: true }
+    { id: "dl-line-1", speaker: "A", russianMeaning: "Привет.", japaneseText: "こんにちは。", previousJapaneseText: null, previousSpeaker: null, isFirstLine: true, isFinalLine: false },
+    { id: "dl-line-2", speaker: "A", russianMeaning: "Хорошо, а ты?", japaneseText: "元気です。", previousJapaneseText: "こんにちは。", previousSpeaker: "A", isFirstLine: false, isFinalLine: true }
   ];
   const prompt = buildDialogueReviewPrompt({}, items);
   assert.ok(prompt.includes("Previous line (Japanese): A: こんにちは。"));
@@ -426,6 +426,8 @@ test("an enabled trace records every attempt: candidate, rejected lines, checks,
     assert.equal(first.candidate.lines.length, 8);
     assert.equal(first.candidate.lines[3].position, 4);
     assert.equal(first.candidate.lines[3].japaneseText, SEED_LINES[3].japaneseText);
+    assert.equal(first.candidate.lines[3].russianMeaning, SEED_LINES[3].russianMeaning);
+    assert.equal(first.candidate.scenarioRu, "разговор о планах на выходные");
     assert.equal(first.structural.status, "accepted");
     assert.equal(first.lineReview.status, "rejected");
     const rejected = first.lineReview.lines.filter((line) => !line.valid);
@@ -448,6 +450,7 @@ test("an enabled trace records every attempt: candidate, rejected lines, checks,
     const text = formatDialoguePracticeTrace(trace);
     assert.ok(text.includes("line 4 REJECTED: naturalJapanese"));
     assert.ok(text.includes(SEED_LINES[3].japaneseText));
+    assert.ok(text.includes(`meaning: ${SEED_LINES[3].russianMeaning}`));
     assert.ok(text.includes("reviewer says: The particle choice sounds stilted"));
     assert.ok(text.includes("conversation review: rejected (ENDING_UNRESOLVED)"));
     assert.equal(findLatestDialoguePracticeTrace(dir), file);
