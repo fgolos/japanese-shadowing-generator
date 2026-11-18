@@ -49,7 +49,9 @@ universal request
 Each stage is entered in order and the pipeline **stops on the first failure**.
 The planner is **always awaited**, so a future asynchronous real planner is a
 drop-in replacement. `planner.planEpisode` and `executor.execute` are each
-invoked **at most once**; there are **no retries** anywhere.
+invoked **at most once**; the orchestrator itself never retries a stage. (The AI
+planner may ask its model again inside that single `planEpisode` call when an
+answer fails validation; see `AI_EPISODE_PLANNER.md`.)
 
 ## Dependency injection
 
@@ -99,23 +101,26 @@ discriminator passed straight to the existing vocabulary generator path; it is
 **not** a universal-request content source and is never reflected back into the
 universal request.
 
-## Transformation execution limitation
+## Transformation execution and images
 
-Transformation execution supports **zero or one image**:
+Transformation execution accepts **any number of images**, like every other
+practice format:
 
 - **Zero images** routes to the service's instruction-only analysis path. The
   `textbookExerciseAnalyzer` derives a deterministic analysis from the required
   `optionalInstruction` (the generative, non-source-bound path), so the format is
   testable and usable without an uploaded worksheet.
-- **Multiple images** fails before the service is called
-  (`PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`). The existing analyzer accepts
-  only a single image, so the boundary refuses to drop or merge extras.
-- **Exactly one image** is forwarded as the single `image` object the existing
-  service expects (`generatorInput.images[0]`), which drives the source-bound
-  path.
+- **One or more images** are forwarded, in order, as the `images` array and
+  drive the source-bound path. The analyzer sends them to the provider in a
+  single request and treats them as one worksheet. With several images every
+  analyzed item must name the image it was read from (`sourceImageIndex`,
+  1-based, never decreasing through the item list); the analyzer validates that
+  and records it as `provenance.imageId` (`image-1`, `image-2`, ...). A missing,
+  out-of-range, or out-of-order index fails closed with
+  `TEXTBOOK_SOURCE_BINDING_VIOLATION`. No image is dropped.
 
-This constraint is enforced **before** translation and **before** the service is
-called, so the service only ever receives zero or one valid image.
+A single image produces the same analysis prompt, provider request, and
+provenance (`image-1`) as before multi-image support was added.
 
 ## Result shapes
 
@@ -220,7 +225,6 @@ safe underlying codes from the failing stage:
 
 Executor codes (`PLANNED_EXECUTION_ERROR_CODES`): `PLANNED_EXECUTION_INPUT_INVALID`,
 `PLANNED_EXECUTION_SERVICE_UNAVAILABLE`,
-`PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED`,
 `PLANNED_EXECUTION_SERVICE_THROWN`, `PLANNED_EXECUTION_GENERATION_FAILED`.
 
 ## What this phase is not

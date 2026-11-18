@@ -121,8 +121,9 @@ AZURE_SPEECH_REGION=japaneast
 9. The episode is saved to the library; return to **Episodes** to confirm it
    appears and replays with audio.
 
-The browser form sends exactly one image at most. The HTTP API accepts the full
-canonical `images[]` array (multiple images), as shown below.
+The browser form sends up to six images, in the order shown (see the README for
+the limits). The HTTP API accepts the full canonical `images[]` array, as shown
+below.
 
 ## API test (curl / PowerShell)
 
@@ -224,6 +225,7 @@ Confirm `plannerMode`, `generationMode`, `speechMode`, `speechProvider`, and the
 | Server fails to start the universal runtime; `/api/generate-episode` returns 500 | Invalid `EPISODE_PLANNER_MODE` or missing generation service wiring | Set `EPISODE_PLANNER_MODE` to `mock` or `ai`; verify generation env |
 | `runtime-modes` shows `plannerMode: "invalid"` | `EPISODE_PLANNER_MODE` is set to an unrecognized value | Use `mock` or `ai` (case/space-insensitive) |
 | Planning fails with a 502/504 and `EPISODE_PLANNER_PROVIDER_TIMEOUT` | Planner provider timeout or upstream error | Check Azure OpenAI endpoint/key/deployment; raise `EPISODE_PLANNER_TIMEOUT_MS` |
+| Planning fails with `AI_EPISODE_PLANNER_PLAN_INVALID` | The model's plan failed validation on every attempt (3 by default) | Read the code that follows it; for a brief, the `EPISODE_PLAN_BRIEF_...` code names the kind of mistake (see `AI_EPISODE_PLANNER.md`). Retry; raise `EPISODE_PLANNER_MAX_ATTEMPTS` if it recurs |
 | 422 with an orchestration stage of `plan_validation` / `adaptation` / `planned_input_validation` / `execution` | Planner returned a malformed plan, or generation rejected the planned input | Inspect `errorCodes` and `orchestrationStage`; retry; adjust input |
 | 400 non-retryable at `input_validation` | Request shape invalid (unknown fields, malformed `images[]`) | Send only `input.text`, `input.images[]`, `practiceFormat`, `targetDurationSec` |
 | 413 Payload Too Large | Request body exceeds `UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES` | Reduce image size/count or raise the limit |

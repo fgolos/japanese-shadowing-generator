@@ -48,35 +48,58 @@ Evidence: [generation UI](../prototype/scripts/app.js) (`generateMilestone2Lesso
 **Status:** Still applicable; the old `textbook*` element names are obsolete.
 
 The current universal image panel still has a separate blue drop zone, an
-initially hidden preview, an Upload image button, and a Remove button.
+Upload images button, and a Remove all button, now with a list of numbered
+thumbnails (each with its own Earlier, Later, and Remove controls) added by
+BL-03.
 
 - Use one always-visible preview/empty-state area as the click, paste, and drop
   target instead of a separate drop-zone control.
 - Put upload instructions and supported file types below that area.
-- Remove the redundant Upload image button.
-- Find a clearer place for Remove, associated with the attached image.
+- Remove the redundant Upload images button.
 - Preserve keyboard access and the existing upload, paste, and drag/drop flows.
 
 Evidence: [create-view markup](../prototype/index.html)
-(`universalImageDropZone`, `universalImagePreview`, `universalImageSelectBtn`,
+(`universalImageDropZone`, `universalImageList`, `universalImageSelectBtn`,
 `universalImageRemoveBtn`) and [styles](../prototype/styles/main.css).
 
 ### BL-03 - Support multiple reference images in the browser
 
-**Status:** Partially implemented at the API/planner level, not in the create UI.
+**Status:** Implemented in the create form and covered by automated tests on
+2026-11-18. One limit remains (below).
 
-The universal request accepts an image array, and the AI planner forwards images
-in order with configured limits. The browser currently holds and submits only
-one image.
+- The create form holds several images: add by upload, paste, or drop (several
+  at once), preview each as a numbered thumbnail, reorder, and remove.
+- Images are sent, saved, and restored in the order shown.
+- Limits are stated in the form and enforced there: 6 images, 4 MB each, 20 MB
+  in total, matching the planner's default input limits. A file that is not
+  added is named with the reason. A saved request that exceeds the limits loads
+  the leading images that fit and says which are not included.
+- Every practice format accepts the same input (text only, images only, or
+  both, with any number of images within the limits). Transformation Drill,
+  which used to reject more than one image, now sends all images to the
+  worksheet analysis in a single request, in order, and treats them as one
+  worksheet: instructions on one image apply to items on the next, a section may
+  continue across images, and each item records the image it was read from. An
+  item with a missing, out-of-range, or out-of-order image reference fails the
+  analysis rather than being guessed.
 
-- Allow adding, previewing, and removing several images.
-- Preserve their supplied order throughout planning.
-- Surface applicable limits explicitly rather than silently dropping images.
+Still open:
 
-Evidence: [browser request builder](../prototype/scripts/app.js)
-(`buildUniversalEpisodeRequestPayload`),
-[input contract](../server/generation/episodeInputContract.js), and
-[planner input limits](AI_EPISODE_PLANNER.md).
+- The form's limits are constants. If `EPISODE_PLANNER_MAX_IMAGES` or
+  `EPISODE_PLANNER_MAX_TOTAL_IMAGE_BYTES` are raised or lowered, the form does
+  not follow; the server remains the authority and rejects an oversized request.
+- Multi-image Transformation Drill is verified with mock and fake providers
+  only. The wording that asks the model to read several images as one worksheet
+  has not been run against the real model.
+
+Evidence: [browser form](../prototype/scripts/app.js)
+(`planReferenceImageAdditions`, `buildUniversalEpisodeRequestPayload`),
+[input contract](../server/generation/episodeInputContract.js),
+[planner input limits](AI_EPISODE_PLANNER.md),
+[worksheet analyzer](../server/generation/textbookExerciseAnalyzer.js)
+(`validateAndStampImageProvenance`),
+[analysis prompt](../server/generation/textbookExerciseAnalysisPromptBuilder.js),
+and [executor](../server/generation/plannedGenerationExecutor.js).
 
 ### BL-04 - Design library organization
 
@@ -101,24 +124,54 @@ Evidence: [library UI](../prototype/index.html) and
 
 ### BL-05 - Save original inputs for editing and regeneration
 
-**Status:** Not implemented as a complete user workflow.
+**Status:** Implemented and covered by automated tests on 2026-11-18: checkpoint
+1 (save inputs, Reuse inputs, Generate as new) and checkpoint 2 (regenerate in
+place with one-step restore). Tracked in
+[#5](https://github.com/fgolos/japanese-shadowing-generator/issues/5).
 
-Library packages save generated content, settings, media where available, and
-validation metadata. The universal save path does not persist the original
-text-and-image request as an editable source record. Renaming an episode is not
-the same as editing its inputs.
+Checkpoint 1:
 
-- Retain the supplied text, original images and their order, requested practice
-  format (including Auto), and practice length.
-- Reopen those inputs in the create/edit screen and regenerate from changes.
-- Keep the requested format distinct from the format selected by Auto.
-- Decide whether regeneration creates a new episode, a revision, or replaces
-  the existing one, and how source-image retention/deletion should work.
-- Handle older episodes without saved inputs explicitly.
+- The universal save path stores the validated request with the episode as an
+  optional, versioned `source-inputs` folder: text, original images in order,
+  requested practice format (Auto stays `auto`, distinct from the format Auto
+  selected), and practice length. Deleting the episode removes it.
+- Source inputs are fetched only on demand
+  (`GET /api/library/lessons/:lessonId/source-inputs`). Library listings and
+  playback responses do not include them; playback reports only whether they
+  exist.
+- **Reuse inputs** on an episode opens the create form with the inputs restored,
+  every image included (see BL-03). **Generate as new** creates a separate
+  episode and leaves the original unchanged; a failed generation leaves the
+  edited form in place.
+- Episodes without saved inputs still play, and Reuse inputs says that nothing
+  was saved.
+
+Checkpoint 2:
+
+- **Regenerate this episode**, offered beside Generate as new and confirmed
+  before it runs, replaces the generated content and saved inputs under the same
+  episode ID. The URL, a custom name, favorite status, creation date, and play
+  count are kept, and no library entry is added.
+- The complete replacement is staged in its own folder, then made active by
+  rewriting one pointer file. A generation or save failure leaves the old version
+  playable and the edited form in place. Reads never return a mix of versions.
+- Only the immediately previous version is retained. **Restore previous
+  version** switches back to its content and inputs from disk, with no planner,
+  model, or speech call; restoring again switches back. Deleting the episode
+  removes every version.
+- A name the user gives an episode is now marked as custom in the library index.
+  Previously the next library listing replaced it with a generated name, so
+  there was no custom name to preserve.
+
+Not included, by design: a full history browser, diffs, or named revisions.
 
 Evidence: [universal result persistence](../server/index.js)
-(`finalizeUniversalEpisodeResult`, `persistEpisodeToLibrary`) and
-[package storage](../server/generation/libraryStore.js) (`saveLessonPackage`).
+(`finalizeUniversalEpisodeResult`, `buildSourceInputsForLibrary`),
+[package storage](../server/generation/libraryStore.js) (`saveLessonPackage`,
+`readLessonSourceInputs`, `replaceLessonPackage`,
+`restorePreviousLessonVersion`), and [reuse UI](../prototype/scripts/app.js)
+(`reuseInputsFromCurrentEpisode`, `buildReusedInputsFormModel`,
+`startGeneration`, `restorePreviousVersionOfCurrentEpisode`).
 
 ### BL-06 - Audit remaining semantic heuristics and codify the genericity rule
 
@@ -167,7 +220,7 @@ and [grounding capabilities](../server/generation/groundingPolicy.js).
 | Earlier idea | Current state |
 | --- | --- |
 | Remove "What are you studying?" source-category dropdown | Removed from the current create form. |
-| Use free-form text and an optional screenshot instead of source-specific forms | Implemented; text-only, image-only, and combined input are supported. Multiple browser images remain BL-03. |
+| Use free-form text and an optional screenshot instead of source-specific forms | Implemented; text-only, image-only, and combined input are supported, with several images in the browser (see BL-03 for the remaining limits). |
 | Offer a manual practice format or Auto | Implemented; Auto is the default. Real semantic selection requires `EPISODE_PLANNER_MODE=ai`; mock mode is deterministic test/local behavior. |
 | Do not require input keywords such as `Topic:` or infer Auto in browser code | Implemented at the universal input/planner boundary. The downstream audit remains BL-06. |
 | Rework controls named `textbookImageDropZone`, `textbookImagePreview`, and `textbookRequirementHint` | Those identifiers are retired. Preserve the UX intent against the current universal image panel instead (BL-02). |

@@ -106,7 +106,7 @@ test("disabled case referencing a missing image is allowed", () => {
   assert.equal(result.ok, true, JSON.stringify(result.errors));
 });
 
-test("enabled transformation_drill requires exactly one source image", () => {
+test("enabled transformation_drill requires at least one source image", () => {
   const dir = tempDir();
   const imagePath = path.join(dir, "form.png");
   fs.writeFileSync(imagePath, TINY_PNG);
@@ -118,16 +118,15 @@ test("enabled transformation_drill requires exactly one source image", () => {
   assert.equal(textOnly.ok, false);
   assert.ok(textOnly.errors.some((e) => /transformation_drill/i.test(e) && /image/i.test(e)));
 
-  // Two images are rejected.
+  // Several images are accepted, like every other practice format.
   const second = path.join(dir, "form2.png");
   fs.writeFileSync(second, TINY_PNG);
   const multiImage = loadCorpus(writeCorpus(dir, minimalCorpus([
     { id: "tx-multi", title: "A", input: { imagePaths: ["./form.png", "./form2.png"] }, practiceFormat: "transformation_drill" }
   ])));
-  assert.equal(multiImage.ok, false);
-  assert.ok(multiImage.errors.some((e) => /transformation_drill/i.test(e) && /image/i.test(e)));
+  assert.equal(multiImage.ok, true, JSON.stringify(multiImage.errors));
 
-  // Exactly one image is accepted.
+  // One image is accepted.
   const single = loadCorpus(writeCorpus(dir, minimalCorpus([
     { id: "tx-single", title: "A", input: { imagePaths: ["./form.png"] }, practiceFormat: "transformation_drill" }
   ])));

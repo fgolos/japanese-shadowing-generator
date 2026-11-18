@@ -211,3 +211,106 @@ test("textbook analysis does not silently fallback to text-only on non-azure pro
     }
   );
 });
+
+// Capture the request body the adapter sends for a textbook analysis.
+async function captureTextbookAnalysisBody(endpoint, responsePayload, request) {
+  const originalFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => responsePayload };
+  };
+  try {
+    const adapter = createProviderAdapter({
+      GENERATION_MODE: "real",
+      MODEL_PROVIDER: "azure_openai",
+      AZURE_OPENAI_ENDPOINT: endpoint,
+      AZURE_OPENAI_DEPLOYMENT: "test-deploy",
+      AZURE_OPENAI_API_KEY: "test-key",
+      REQUEST_TIMEOUT_MS: "1000"
+    });
+    await adapter.generateTextbookExerciseAnalysis(request);
+  } finally {
+    global.fetch = originalFetch;
+  }
+  assert.equal(calls.length, 1);
+  return JSON.parse(calls[0].options.body);
+}
+
+const ANALYSIS_IMAGES = [
+  { dataUrl: "data:image/png;base64,AAAA", mimeType: "image/png" },
+  { dataUrl: "data:image/jpeg;base64,BBBB", mimeType: "image/jpeg" },
+  { dataUrl: "data:image/webp;base64,CCCC", mimeType: "image/webp" }
+];
+
+test("azure chat textbook analysis sends every image after the prompt, in order", async () => {
+  const body = await captureTextbookAnalysisBody(
+    "https://example.openai.azure.com",
+    { choices: [{ message: { content: "{}" } }] },
+    { prompt: "analyze", images: ANALYSIS_IMAGES, input: {} }
+  );
+
+  assert.deepEqual(body.messages[1].content, [
+    { type: "text", text: "analyze" },
+    { type: "image_url", image_url: { url: ANALYSIS_IMAGES[0].dataUrl } },
+    { type: "image_url", image_url: { url: ANALYSIS_IMAGES[1].dataUrl } },
+    { type: "image_url", image_url: { url: ANALYSIS_IMAGES[2].dataUrl } }
+  ]);
+});
+
+test("azure responses textbook analysis sends every image after the prompt, in order", async () => {
+  const body = await captureTextbookAnalysisBody(
+    "https://example.cognitiveservices.azure.com/openai/responses?api-version=2025-04-01-preview",
+    { output_text: "{}" },
+    { prompt: "analyze", images: ANALYSIS_IMAGES, input: {} }
+  );
+
+  assert.deepEqual(body.input[1].content, [
+    { type: "input_text", text: "analyze" },
+    { type: "input_image", image_url: ANALYSIS_IMAGES[0].dataUrl },
+    { type: "input_image", image_url: ANALYSIS_IMAGES[1].dataUrl },
+    { type: "input_image", image_url: ANALYSIS_IMAGES[2].dataUrl }
+  ]);
+});
+
+test("a one-image textbook analysis request keeps its single image part", async () => {
+  const body = await captureTextbookAnalysisBody(
+    "https://example.openai.azure.com",
+    { choices: [{ message: { content: "{}" } }] },
+    { prompt: "analyze", imageDataUrl: ANALYSIS_IMAGES[0].dataUrl, imageMimeType: "image/png", input: {} }
+  );
+
+  assert.deepEqual(body.messages[1].content, [
+    { type: "text", text: "analyze" },
+    { type: "image_url", image_url: { url: ANALYSIS_IMAGES[0].dataUrl } }
+  ]);
+});
+
+test("textbook analysis rejects a request with an incomplete image before any fetch", async () => {
+  const originalFetch = global.fetch;
+  let fetched = false;
+  global.fetch = async () => {
+    fetched = true;
+    return { ok: true, json: async () => ({}) };
+  };
+  try {
+    const adapter = createProviderAdapter({
+      GENERATION_MODE: "real",
+      MODEL_PROVIDER: "azure_openai",
+      AZURE_OPENAI_ENDPOINT: "https://example.openai.azure.com",
+      AZURE_OPENAI_DEPLOYMENT: "test-deploy",
+      AZURE_OPENAI_API_KEY: "test-key"
+    });
+    await assert.rejects(
+      adapter.generateTextbookExerciseAnalysis({
+        prompt: "analyze",
+        images: [ANALYSIS_IMAGES[0], { dataUrl: "", mimeType: "image/png" }],
+        input: {}
+      }),
+      (error) => error.code === ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR
+    );
+    assert.equal(fetched, false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

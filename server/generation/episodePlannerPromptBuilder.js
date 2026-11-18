@@ -24,7 +24,10 @@ const {
 const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
-  GENERATION_BRIEF_CONTRACTS
+  GENERATION_BRIEF_CONTRACTS,
+  BRIEF_OPTIONAL_INTEGER_MIN,
+  BRIEF_OPTIONAL_INTEGER_MAX,
+  TRANSFORMATION_COVERAGE_MAX_ITEMS
 } = require("./episodePlanContract");
 const { getSupportedGroundingModes } = require("./groundingPolicy");
 const { FORMAT_TO_CANONICAL_EPISODE_TYPE } = require("./plannedGenerationInputContract");
@@ -77,6 +80,17 @@ const FORMAT_SELECTION_GUIDANCE = Object.freeze({
     + "learner level and supplied material only, never about the lesson format."
 });
 
+function renderItemShape(spec) {
+  const hint = (spec && spec.itemSchemaHint) || {};
+  return Object.entries(hint)
+    .map(([key, value]) => `"${key}": "${value}"`)
+    .join(", ");
+}
+
+// Render one format's brief schema from the plan contract: the required keys as
+// a JSON object, then the optional keys as a separate list. Optional keys are
+// kept out of the JSON object so the model never reads them as required, and
+// every rule the validator applies to them is stated next to them.
 function renderBriefSchema(formatId) {
   const contract = GENERATION_BRIEF_CONTRACTS[formatId];
   if (!contract) {
@@ -95,32 +109,40 @@ function renderBriefSchema(formatId) {
     ? contract.itemArrayFields
     : {};
   for (const [field, spec] of Object.entries(itemArrayFields)) {
-    const hint = (spec && spec.itemSchemaHint) || {};
-    const inner = Object.entries(hint)
-      .map(([key, value]) => `"${key}": "${value}"`)
-      .join(", ");
-    lines.push(`  "${field}": [{ ${inner} }],`);
+    lines.push(`  "${field}": [{ ${renderItemShape(spec)} }],`);
   }
+  lines.push('  "generationConstraints": ["non-empty strings"]');
+  lines.push("}");
+
+  // Optional keys are rendered too, otherwise the planner has no legal way to
+  // forward a field the plan contract and the adapter accept.
+  const optionalLines = [];
   const optionalItemArrayFields = contract.optionalItemArrayFields && typeof contract.optionalItemArrayFields === "object"
     ? contract.optionalItemArrayFields
     : {};
   for (const [field, spec] of Object.entries(optionalItemArrayFields)) {
-    const hint = (spec && spec.itemSchemaHint) || {};
-    const inner = Object.entries(hint)
-      .map(([key, value]) => `"${key}": "${value}"`)
-      .join(", ");
-    lines.push(`  "${field}": [{ ${inner} }],`);
+    optionalLines.push(`  "${field}": [{ ${renderItemShape(spec)} }]   (one or more items)`);
   }
-  // Optional plain-string arrays are rendered too, otherwise the planner has no
-  // legal way to forward a field the plan contract and the adapter accept.
   for (const field of contract.optionalArrayFields || []) {
-    lines.push(`  "${field}": ["optional non-empty strings"],`);
+    optionalLines.push(`  "${field}": ["non-empty strings"]`);
   }
   for (const field of contract.optionalIntegerFields || []) {
-    lines.push(`  "${field}": "optional integer",`);
+    optionalLines.push(
+      `  "${field}": integer from ${BRIEF_OPTIONAL_INTEGER_MIN} to ${BRIEF_OPTIONAL_INTEGER_MAX}`
+    );
   }
-  lines.push('  "generationConstraints": ["non-empty strings"]');
-  lines.push("}");
+  if (optionalLines.length > 0) {
+    lines.push(
+      `Optional ${formatId} keys. Add one only when it applies; otherwise leave the key`,
+      "out of the object entirely. Never send null, an empty list, or placeholder text:",
+      ...optionalLines
+    );
+    for (const group of contract.fieldsRequiredTogether || []) {
+      lines.push(
+        `  ${group.join(" and ")} go together: send all of them or none of them.`
+      );
+    }
+  }
   return lines.join("\n");
 }
 
@@ -256,12 +278,22 @@ function buildSystemPrompt(descriptors) {
     "  and most learning material must be generated;",
     "- this mode is supported by every selectable format.",
     "",
-    "TRANSFORMATION COVERAGE",
+    "TRANSFORMATION COVERAGE (optional transformation_drill keys)",
     "",
-    "For transformation_drill, when the learner supplies an explicit ordered",
-    "list of source-to-target patterns, copy every pair into transformationPatterns",
-    "in order. If the learner requests a count per pattern, set examplesPerPattern",
-    "to that exact integer. Include both fields together or omit both.",
+    "transformationPatterns and examplesPerPattern exist for one case only: the",
+    "learner's own request states BOTH an explicit ordered list of source-to-target",
+    "patterns AND how many examples to produce for each pattern. Then copy every",
+    "pair into transformationPatterns in order and set examplesPerPattern to that",
+    "exact integer. The number of patterns multiplied by examplesPerPattern must",
+    `not exceed ${TRANSFORMATION_COVERAGE_MAX_ITEMS}.`,
+    "In every other case leave BOTH keys out, including when:",
+    "- no count per pattern is stated (never invent or estimate one);",
+    "- the patterns are only visible as worked examples or exercise items in the",
+    "  source material;",
+    "- groundingMode is source_bound, because the source's own items are then used",
+    "  as they are.",
+    "Describe such patterns in learningTarget, transformationDimension, and",
+    "sourceMaterialSummary instead.",
     "",
     "SUPPORTED GROUNDING MODES BY FORMAT (authoritative)",
     "",
@@ -315,6 +347,7 @@ function buildSystemPrompt(descriptors) {
     briefSchemas,
     "",
     "No unknown generationBrief fields are allowed.",
+    "A key listed as optional is either present with a real value or absent.",
     ...vocabularySemanticsSection,
     "",
     "QUALITY RULES",
@@ -333,7 +366,34 @@ function buildSystemPrompt(descriptors) {
   ].join("\n");
 }
 
-function buildUserPrompt(normalizedRequest) {
+const REJECTED_PLAN_PROBLEM_MAX_COUNT = 12;
+const REJECTED_PLAN_PROBLEM_MAX_LENGTH = 400;
+
+// The correction block for a repeat attempt. Each problem is a sentence written
+// by the application's validator; it is flattened to one bounded line so nothing
+// in it can pose as a new section of the prompt.
+function renderRejectedPlanSection(rejectedPlanProblems) {
+  const problems = (Array.isArray(rejectedPlanProblems) ? rejectedPlanProblems : [])
+    .filter((problem) => typeof problem === "string")
+    .map((problem) => problem.replace(/\s+/g, " ").trim().slice(0, REJECTED_PLAN_PROBLEM_MAX_LENGTH))
+    .filter(Boolean)
+    .slice(0, REJECTED_PLAN_PROBLEM_MAX_COUNT);
+  if (problems.length === 0) {
+    return [];
+  }
+  return [
+    "CORRECTION REQUIRED",
+    "Your previous answer to this same request was rejected by the application's",
+    "validator. The problems it reported:",
+    ...problems.map((problem) => `- ${problem}`),
+    "Plan the request again from the same source material and return a complete",
+    "episode_plan_v1 object that fixes every listed problem and still follows all",
+    "of the rules.",
+    ""
+  ];
+}
+
+function buildUserPrompt(normalizedRequest, options) {
   const request = normalizedRequest && typeof normalizedRequest === "object" ? normalizedRequest : {};
   const input = request.input && typeof request.input === "object" ? request.input : {};
   const requestedPracticeFormat = typeof request.practiceFormat === "string" && request.practiceFormat
@@ -361,19 +421,21 @@ function buildUserPrompt(normalizedRequest) {
     "",
     imageStatement,
     "",
+    ...renderRejectedPlanSection(options && options.rejectedPlanProblems),
     "Return exactly one episode_plan_v1 JSON object and nothing else."
   ].join("\n");
 }
 
 // Build the system/user prompt pair for the planner. Image data URLs are never
 // placed in either prompt string; the provider adapter attaches image content
-// separately.
-function buildEpisodePlannerPrompt(normalizedRequest) {
+// separately. options.rejectedPlanProblems (an array of validator sentences)
+// turns the user prompt into a correction request for a repeat attempt.
+function buildEpisodePlannerPrompt(normalizedRequest, options) {
   const descriptors = buildEnabledFormatPromptDescriptor();
   return {
     promptVersion: EPISODE_PLANNER_PROMPT_VERSION,
     systemPrompt: buildSystemPrompt(descriptors),
-    userPrompt: buildUserPrompt(normalizedRequest)
+    userPrompt: buildUserPrompt(normalizedRequest, options)
   };
 }
 

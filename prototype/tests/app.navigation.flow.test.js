@@ -82,9 +82,11 @@ test("universal text input updates the generate button state on input", () => {
 test("new action resets loaded playback state before opening create view", () => {
   const source = readAppSource();
 
+  // "New" first leaves reuse-inputs mode (unless a generation is in flight), then
+  // resets loaded playback state before routing to the create view.
   assert.match(
     source,
-    /function openCreateEpisode\(options\) \{\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
+    /function openCreateEpisode\(options\) \{\s+(?:\/\/[^\n]*\s+)*if \(!state\.isGenerating\) \{\s+endReuseInputsMode\(\);\s+\}\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
   );
 });
 

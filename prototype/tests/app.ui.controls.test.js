@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const { describeReferenceImageLimits } = require("../scripts/app.js");
+
 function readIndexHtml() {
   const filePath = path.join(__dirname, "..", "index.html");
   return fs.readFileSync(filePath, "utf8");
@@ -77,16 +79,18 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("id=\"progressMilestoneLog\""));
 });
 
-test("a single universal reference image control is present", () => {
+test("the universal reference image control accepts several images", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"universalImageDropZone\""));
   assert.ok(html.includes("id=\"universalImageInput\""));
-  assert.ok(html.includes("id=\"universalImagePreview\""));
+  assert.ok(html.includes("id=\"universalImageList\""));
   assert.ok(html.includes("id=\"universalImageSelectBtn\""));
   assert.ok(html.includes("id=\"universalImageRemoveBtn\""));
-  assert.ok(html.includes("Reference image"));
-  assert.ok(html.includes("accept=\"image/png,image/jpeg,image/webp\""));
+  assert.ok(html.includes("Reference images"));
+  assert.match(html, /<input id="universalImageInput"[^>]*accept="image\/png,image\/jpeg,image\/webp"[^>]*\smultiple[\s>]/);
+  // The limits are stated up front, in the same words the form uses at runtime.
+  assert.ok(html.includes(describeReferenceImageLimits()));
   // Legacy textbook-specific controls and labels must be gone.
   assert.equal(html.includes("id=\"textbookExerciseControls\""), false);
   assert.equal(html.includes("id=\"textbookImageInput\""), false);

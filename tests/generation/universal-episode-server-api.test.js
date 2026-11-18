@@ -274,8 +274,7 @@ test("accepts a text-plus-image universal request", async () => {
 });
 
 test("accepts multiple images at the API level", async () => {
-  // The universal contract accepts multiple images. (The executor only limits
-  // transformation drills to one image; a progressive auto request is fine.)
+  // The universal contract accepts multiple images for every practice format.
   const service = recordingGenerationService();
   await withServer(realPipelineOptions(service), async (port) => {
     const res = await httpRequest(

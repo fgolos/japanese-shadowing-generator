@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 
 // Library-specific error codes
 const LIBRARY_ERROR_CODES = {
@@ -16,8 +17,56 @@ const LIBRARY_ERROR_CODES = {
   LESSON_READ_FAILED: "LIBRARY_LESSON_READ_FAILED",
   LESSON_DELETE_FAILED: "LIBRARY_LESSON_DELETE_FAILED",
   LESSON_UPDATE_FAILED: "LIBRARY_LESSON_UPDATE_FAILED",
-  PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED"
+  PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED",
+  SOURCE_INPUTS_NOT_FOUND: "LIBRARY_SOURCE_INPUTS_NOT_FOUND",
+  SOURCE_INPUTS_UNSUPPORTED_VERSION: "LIBRARY_SOURCE_INPUTS_UNSUPPORTED_VERSION",
+  SOURCE_INPUTS_READ_FAILED: "LIBRARY_SOURCE_INPUTS_READ_FAILED",
+  LESSON_REPLACE_FAILED: "LIBRARY_LESSON_REPLACE_FAILED",
+  LESSON_RESTORE_FAILED: "LIBRARY_LESSON_RESTORE_FAILED",
+  PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND"
 };
+
+// Saved source inputs are an OPTIONAL part of an episode package: the request the
+// episode was generated from (text, original images in order, the REQUESTED
+// practice format, and practice length). They live in their own folder so that
+// listing and playback never read them, and so that packages saved before this
+// existed remain valid without one.
+//
+//   <lessonId>/source-inputs/manifest.json
+//   <lessonId>/source-inputs/image-001.png
+//
+// Bump the schema version when the manifest layout changes incompatibly.
+const SOURCE_INPUTS_SCHEMA_VERSION = 1;
+const SOURCE_INPUTS_DIR = "source-inputs";
+const SOURCE_INPUTS_MANIFEST_FILE = "manifest.json";
+const SOURCE_IMAGE_EXTENSION_BY_MIME_TYPE = Object.freeze({
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp"
+});
+const SOURCE_IMAGE_FALLBACK_EXTENSION = ".img";
+// Image file names are read back from the manifest, so they are re-checked
+// against this pattern before being joined onto a path.
+const SOURCE_IMAGE_FILE_NAME_PATTERN = /^image-\d{3,}\.[a-z0-9]{1,8}$/;
+
+// Episode versions. Regenerating an episode in place stages a complete package
+// (content plus source inputs) in its own folder and then switches to it by
+// rewriting one small pointer file, so a reader sees the old version or the new
+// one, never a mix. Exactly one earlier version is kept for a one-step restore.
+//
+//   <lessonId>/metadata.json, audio.mp3, ...     the "initial" version (as first saved)
+//   <lessonId>/package-versions.json             { activeVersionId, previousVersionId }
+//   <lessonId>/versions/<versionId>/...          one complete package per later version
+//
+// An episode that was never regenerated has no pointer file and no versions
+// folder; its top-level files are the active version.
+const PACKAGE_VERSIONS_SCHEMA_VERSION = 1;
+const PACKAGE_VERSIONS_FILE = "package-versions.json";
+const PACKAGE_VERSIONS_DIR = "versions";
+const INITIAL_VERSION_ID = "initial";
+const VERSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TRANSIENT_RENAME_ERROR_CODES = new Set(["EPERM", "EBUSY", "ENOTEMPTY"]);
+const REMOVE_OPTIONS = Object.freeze({ recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 
 const STORAGE_KINDS = {
   EPISODE_PREVIEW: "episode_scaffold_preview",
@@ -56,6 +105,27 @@ function validateLessonId(lessonId) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_LESSON_ID, "Lesson ID must be a valid UUID v4.");
   }
   return normalized;
+}
+
+// Rename with a short retry for transient Windows filesystem errors (a scanner or
+// indexer briefly holding the file).
+async function renameWithRetry(src, dst, maxAttempts = 5) {
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await fsp.rename(src, dst);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!TRANSIENT_RENAME_ERROR_CODES.has(error && error.code)) {
+        throw error;
+      }
+      if (attempt < maxAttempts - 1) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  }
+  throw lastError;
 }
 
 function validatePathSafety(basePath, subPath) {
@@ -282,6 +352,323 @@ function validateEpisodeRealPackageInput(input) {
   }
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+// Convert a validated generation request into the on-disk source-inputs layout:
+// a small manifest plus one binary file per image, in request order. Returns null
+// when no source inputs were supplied. Error messages never include input content.
+function prepareSourceInputsForStorage(sourceInputs) {
+  if (typeof sourceInputs === "undefined" || sourceInputs === null) {
+    return null;
+  }
+
+  const invalid = (message) => createError(LIBRARY_ERROR_CODES.INVALID_INPUT, message);
+
+  if (!isPlainObject(sourceInputs) || !isPlainObject(sourceInputs.input)) {
+    throw invalid("sourceInputs must be an object with an input object.");
+  }
+
+  const { text, images } = sourceInputs.input;
+  if (typeof text !== "string") {
+    throw invalid("sourceInputs.input.text must be a string.");
+  }
+  if (!Array.isArray(images)) {
+    throw invalid("sourceInputs.input.images must be an array.");
+  }
+  if (!isNonEmptyString(sourceInputs.practiceFormat)) {
+    throw invalid("sourceInputs.practiceFormat must be a non-empty string.");
+  }
+  if (!isNonEmptyString(sourceInputs.practiceLength)) {
+    throw invalid("sourceInputs.practiceLength must be a non-empty string.");
+  }
+  if (!text && images.length === 0) {
+    throw invalid("sourceInputs must include text or at least one image.");
+  }
+
+  const imageFiles = images.map((image, index) => {
+    if (!isStructurallyValidNormalizedImage(image)) {
+      throw invalid(`sourceInputs.input.images[${index}] is not a valid image.`);
+    }
+    const mimeType = image.mimeType.trim().toLowerCase();
+    const dataUrl = image.dataUrl.trim();
+    const extension = SOURCE_IMAGE_EXTENSION_BY_MIME_TYPE[mimeType] || SOURCE_IMAGE_FALLBACK_EXTENSION;
+    return {
+      fileName: `image-${String(index + 1).padStart(3, "0")}${extension}`,
+      mimeType,
+      buffer: Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")
+    };
+  });
+
+  return {
+    manifest: {
+      schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION,
+      input: {
+        text,
+        images: imageFiles.map((imageFile) => ({
+          fileName: imageFile.fileName,
+          mimeType: imageFile.mimeType,
+          byteLength: imageFile.buffer.length
+        }))
+      },
+      practiceFormat: sourceInputs.practiceFormat,
+      practiceLength: sourceInputs.practiceLength
+    },
+    imageFiles
+  };
+}
+
+async function writeSourceInputsFiles(packageDir, preparedSourceInputs) {
+  const sourceDir = path.join(packageDir, SOURCE_INPUTS_DIR);
+  await fsp.mkdir(sourceDir, { recursive: true });
+  for (const imageFile of preparedSourceInputs.imageFiles) {
+    await fsp.writeFile(path.join(sourceDir, imageFile.fileName), imageFile.buffer);
+  }
+  await fsp.writeFile(
+    path.join(sourceDir, SOURCE_INPUTS_MANIFEST_FILE),
+    JSON.stringify(preparedSourceInputs.manifest, null, 2),
+    "utf8"
+  );
+}
+
+async function hasSourceInputsManifest(packageDir) {
+  try {
+    const info = await fsp.stat(path.join(packageDir, SOURCE_INPUTS_DIR, SOURCE_INPUTS_MANIFEST_FILE));
+    return info.isFile();
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Write one complete episode package (content plus optional source inputs) into
+// packageDir. Inputs are never mutated.
+async function writePackageFiles(packageDir, values) {
+  const {
+    lessonId,
+    storageKind,
+    requestId,
+    nowIso,
+    generationResult,
+    sync,
+    scriptText,
+    audioBuffer,
+    settings,
+    diagnostics,
+    validationMeta,
+    preparedSourceInputs
+  } = values;
+
+  const metadataJson = {
+    lessonId,
+    generationRequestId: requestId,
+    storageKind,
+    formatVersion: EPISODE_FORMAT_VERSION,
+    episodeType: EPISODE_TYPE_PODCAST_DRILL,
+    savedAt: nowIso,
+    savedByVersion: "1.0.0"
+  };
+  const settingsJson = Object.assign({}, settings);
+  // Sanitize diagnostics to exclude secrets
+  const diagnosticsJson = sanitizeDiagnostics(diagnostics);
+  const validationMetaJson = Object.assign({}, validationMeta);
+
+  // Write storage-kind-specific payload files.
+  if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+    const generationResultJson = Object.assign({}, generationResult);
+    await fsp.writeFile(path.join(packageDir, "generation-result.json"), JSON.stringify(generationResultJson, null, 2), "utf8");
+  } else if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
+    const generationResultJson = Object.assign({}, generationResult);
+    const syncJson = Object.assign({}, sync);
+    await fsp.writeFile(path.join(packageDir, "generation-result.json"), JSON.stringify(generationResultJson, null, 2), "utf8");
+    await fsp.writeFile(path.join(packageDir, "sync.json"), JSON.stringify(syncJson, null, 2), "utf8");
+    await fsp.writeFile(path.join(packageDir, "script.txt"), scriptText, "utf8");
+    await fsp.writeFile(path.join(packageDir, "audio.mp3"), audioBuffer);
+  }
+
+  await fsp.writeFile(path.join(packageDir, "metadata.json"), JSON.stringify(metadataJson, null, 2), "utf8");
+  await fsp.writeFile(path.join(packageDir, "settings.json"), JSON.stringify(settingsJson, null, 2), "utf8");
+  await fsp.writeFile(path.join(packageDir, "diagnostics.json"), JSON.stringify(diagnosticsJson, null, 2), "utf8");
+  await fsp.writeFile(path.join(packageDir, "validation-meta.json"), JSON.stringify(validationMetaJson, null, 2), "utf8");
+
+  // Source inputs are written into the same directory, so they become visible
+  // together with the rest of the package or not at all.
+  if (preparedSourceInputs) {
+    await writeSourceInputsFiles(packageDir, preparedSourceInputs);
+  }
+}
+
+// Read one complete episode package from packageDir. Source inputs are not read;
+// only their availability is reported.
+async function readPackageRecord(lessonId, packageDir) {
+  const metadataContent = await fsp.readFile(path.join(packageDir, "metadata.json"), "utf8");
+  const metadata = JSON.parse(metadataContent);
+  const storageKind = normalizeStorageKind(metadata);
+  const hasSourceInputs = await hasSourceInputsManifest(packageDir);
+
+  if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
+    const [generationResultContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
+      fsp.readFile(path.join(packageDir, "generation-result.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "settings.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "diagnostics.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "validation-meta.json"), "utf8")
+    ]);
+
+    return {
+      lessonId,
+      storageKind,
+      formatVersion: EPISODE_FORMAT_VERSION,
+      episodeType: EPISODE_TYPE_PODCAST_DRILL,
+      generationResult: JSON.parse(generationResultContent),
+      metadata,
+      settings: JSON.parse(settingsContent),
+      diagnostics: JSON.parse(diagnosticsContent),
+      validationMeta: JSON.parse(validationMetaContent),
+      hasSourceInputs
+    };
+  }
+
+  if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
+    const [generationResultContent, syncContent, scriptContent, audioBuffer, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
+      fsp.readFile(path.join(packageDir, "generation-result.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "sync.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "script.txt"), "utf8"),
+      fsp.readFile(path.join(packageDir, "audio.mp3")),
+      fsp.readFile(path.join(packageDir, "settings.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "diagnostics.json"), "utf8"),
+      fsp.readFile(path.join(packageDir, "validation-meta.json"), "utf8")
+    ]);
+
+    return {
+      lessonId,
+      storageKind,
+      formatVersion: EPISODE_FORMAT_VERSION,
+      episodeType: EPISODE_TYPE_PODCAST_DRILL,
+      generationResult: JSON.parse(generationResultContent),
+      sync: JSON.parse(syncContent),
+      scriptText: scriptContent,
+      audioBuffer,
+      audioByteLength: audioBuffer.length,
+      metadata,
+      settings: JSON.parse(settingsContent),
+      diagnostics: JSON.parse(diagnosticsContent),
+      validationMeta: JSON.parse(validationMetaContent),
+      hasSourceInputs
+    };
+  }
+
+  // Unsupported or invalid storageKind
+  throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `Unsupported or invalid storageKind: ${storageKind}`);
+}
+
+function isValidVersionId(versionId) {
+  return versionId === INITIAL_VERSION_ID
+    || (typeof versionId === "string" && VERSION_ID_PATTERN.test(versionId));
+}
+
+// Version ids are read back from the pointer file, so they are re-checked before
+// being joined onto a path.
+function resolveVersionDir(lessonDir, versionId) {
+  if (!isValidVersionId(versionId)) {
+    throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, "Episode version pointer is invalid.");
+  }
+  return versionId === INITIAL_VERSION_ID
+    ? lessonDir
+    : path.join(lessonDir, PACKAGE_VERSIONS_DIR, versionId);
+}
+
+// Which version of an episode is active and which (if any) is retained for
+// restore. An episode with no pointer file has only its initial version.
+async function readPackageVersions(lessonDir) {
+  let content;
+  try {
+    content = await fsp.readFile(path.join(lessonDir, PACKAGE_VERSIONS_FILE), "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return { activeVersionId: INITIAL_VERSION_ID, previousVersionId: null };
+    }
+    throw error;
+  }
+
+  const parsed = JSON.parse(content);
+  const previousVersionId = parsed && Object.prototype.hasOwnProperty.call(parsed, "previousVersionId")
+    ? parsed.previousVersionId
+    : null;
+  if (
+    !isPlainObject(parsed)
+    || parsed.schemaVersion !== PACKAGE_VERSIONS_SCHEMA_VERSION
+    || !isValidVersionId(parsed.activeVersionId)
+    || (previousVersionId !== null && !isValidVersionId(previousVersionId))
+    || previousVersionId === parsed.activeVersionId
+  ) {
+    throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, "Episode version pointer is invalid.");
+  }
+  return { activeVersionId: parsed.activeVersionId, previousVersionId };
+}
+
+// The switch between versions: one small file replaced by an atomic rename.
+async function writePackageVersions(lessonDir, versions) {
+  const pointerPath = path.join(lessonDir, PACKAGE_VERSIONS_FILE);
+  const tempPath = `${pointerPath}.tmp`;
+  try {
+    await fsp.writeFile(tempPath, JSON.stringify({
+      schemaVersion: PACKAGE_VERSIONS_SCHEMA_VERSION,
+      activeVersionId: versions.activeVersionId,
+      previousVersionId: versions.previousVersionId
+    }, null, 2), "utf8");
+    await renameWithRetry(tempPath, pointerPath);
+  } catch (error) {
+    await fsp.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function removeDirIfEmpty(directory) {
+  try {
+    await fsp.rmdir(directory);
+  } catch (_error) {
+    // Not empty or already gone: leave it.
+  }
+}
+
+// Remove every version that is neither active nor retained for restore, plus any
+// staging folder left by an interrupted regeneration. Best effort: a leftover is
+// wasted disk space, never wrong content, and is retried on the next switch.
+async function removeUnreferencedVersions(lessonDir, versions) {
+  const keep = new Set([versions.activeVersionId, versions.previousVersionId]);
+  const versionsRoot = path.join(lessonDir, PACKAGE_VERSIONS_DIR);
+
+  let versionEntries = [];
+  try {
+    versionEntries = await fsp.readdir(versionsRoot);
+  } catch (_error) {
+    versionEntries = [];
+  }
+  for (const name of versionEntries) {
+    if (!keep.has(name)) {
+      await fsp.rm(path.join(versionsRoot, name), REMOVE_OPTIONS).catch(() => {});
+    }
+  }
+
+  if (!keep.has(INITIAL_VERSION_ID)) {
+    let rootEntries = [];
+    try {
+      rootEntries = await fsp.readdir(lessonDir);
+    } catch (_error) {
+      rootEntries = [];
+    }
+    for (const name of rootEntries) {
+      if (name !== PACKAGE_VERSIONS_DIR && name !== PACKAGE_VERSIONS_FILE) {
+        await fsp.rm(path.join(lessonDir, name), REMOVE_OPTIONS).catch(() => {});
+      }
+    }
+  }
+}
+
 function validatePackageInput(input) {
   const storageKind = normalizeStorageKind(input);
   if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
@@ -401,7 +788,16 @@ function buildIndexEntryForEpisodeRealPackage(values) {
   };
 }
 
+function hasCustomDisplayName(entry) {
+  return Boolean(entry && entry.hasCustomDisplayName === true && String(entry.displayName || "").trim());
+}
+
 function resolveIndexEntryDisplayName(entry) {
+  // A name the user typed is kept as is; only generated names are derived.
+  if (hasCustomDisplayName(entry)) {
+    return String(entry.displayName).trim();
+  }
+
   const title = String(entry && entry.title || "").trim();
   const topic = String(entry && entry.topic || "").trim();
   const requestedTopic = String(entry && entry.requestedTopic || "").trim();
@@ -435,6 +831,30 @@ function resolveIndexEntryDisplayName(entry) {
   }
 
   return `${title} - ${topic}`;
+}
+
+// Index entry for an episode whose active version just changed (regenerated or
+// restored). Everything derived from content is rebuilt; the episode's identity
+// is kept: ID, creation date, favorite status, a custom name, and play count.
+function buildIndexEntryForActiveVersion(existingEntry, values) {
+  const fresh = values.storageKind === STORAGE_KINDS.EPISODE_PREVIEW
+    ? buildIndexEntryForEpisodePreviewPackage(values)
+    : buildIndexEntryForEpisodeRealPackage(values);
+  const existing = existingEntry && typeof existingEntry === "object" ? existingEntry : {};
+  const existingStats = existing.episodeStats && typeof existing.episodeStats === "object"
+    ? existing.episodeStats
+    : {};
+  const keepCustomName = hasCustomDisplayName(existing);
+
+  return Object.assign({}, fresh, {
+    createdAt: existing.createdAt || fresh.createdAt,
+    isFavorite: existing.isFavorite === true,
+    displayName: keepCustomName ? String(existing.displayName).trim() : fresh.displayName,
+    episodeStats: Object.assign({}, fresh.episodeStats, {
+      playCount: Number.isFinite(Number(existingStats.playCount)) ? Number(existingStats.playCount) : 0
+    }),
+    deletedAt: existing.deletedAt || null
+  }, keepCustomName ? { hasCustomDisplayName: true } : {});
 }
 
 function hasNormalizedIndexEntryChanges(entry, normalized) {
@@ -646,13 +1066,42 @@ function createLibraryStore(options) {
   const cfg = options || {};
   const libraryRoot = path.resolve(cfg.libraryRoot || buildDefaultLibraryRoot(cfg));
   const generateId = (typeof cfg.generateId === "function") ? cfg.generateId : () => randomUUID();
+  const generateVersionId = (typeof cfg.generateVersionId === "function") ? cfg.generateVersionId : () => randomUUID();
   const now = typeof cfg.now === "function" ? cfg.now : () => Date.now();
   // Test-only hooks for simulating failures
   const onTempDirCreated = typeof cfg.onTempDirCreated === "function" ? cfg.onTempDirCreated : undefined;
   const onBeforeRename = typeof cfg.onBeforeRename === "function" ? cfg.onBeforeRename : undefined;
+  const onVersionStaged = typeof cfg.onVersionStaged === "function" ? cfg.onVersionStaged : undefined;
+  const onVersionSwitched = typeof cfg.onVersionSwitched === "function" ? cfg.onVersionSwitched : undefined;
 
   const INDEX_FILE = "index.json";
   const INDEX_VERSION = 1;
+
+  // In-process ordering. Operations on one episode run one at a time, so a read
+  // never overlaps a version switch or a delete, and a rename never overlaps a
+  // regeneration. Index updates run one at a time, so none is lost. Lock order
+  // is always episode first, then index.
+  const lessonQueues = new Map();
+  let indexQueue = Promise.resolve();
+
+  function withLessonLock(lessonId, task) {
+    const previous = lessonQueues.get(lessonId) || Promise.resolve();
+    const run = previous.then(task);
+    const settled = run.catch(() => {});
+    lessonQueues.set(lessonId, settled);
+    settled.then(() => {
+      if (lessonQueues.get(lessonId) === settled) {
+        lessonQueues.delete(lessonId);
+      }
+    });
+    return run;
+  }
+
+  function withIndexLock(task) {
+    const run = indexQueue.then(task);
+    indexQueue = run.catch(() => {});
+    return run;
+  }
 
   async function ensureRoot() {
     await fsp.mkdir(libraryRoot, { recursive: true });
@@ -700,7 +1149,7 @@ function createLibraryStore(options) {
     try {
       const content = JSON.stringify(index, null, 2);
       await fsp.writeFile(tempPath, content, "utf8");
-      await fsp.rename(tempPath, indexPath);
+      await renameWithRetry(tempPath, indexPath);
     } catch (error) {
       try {
         await fsp.rm(tempPath, { force: true });
@@ -711,8 +1160,59 @@ function createLibraryStore(options) {
     }
   }
 
+  async function assertLessonDirExists(lessonDir, lessonId) {
+    try {
+      await fsp.stat(lessonDir);
+    } catch (_error) {
+      throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${lessonId} not found.`);
+    }
+  }
+
+  function findIndexEntryPosition(index, lessonId) {
+    return (index.lessons || []).findIndex(entry => entry && entry.lessonId === lessonId);
+  }
+
+  // Switch an episode to another complete version and bring its index entry in
+  // line, as one step: if the index cannot be updated, the pointer is put back so
+  // the episode stays on the version it was on.
+  async function switchActiveVersion(lessonDir, lessonId, versionsBefore, versionsAfter, indexValues) {
+    return withIndexLock(async () => {
+      const index = await readIndex();
+      const position = findIndexEntryPosition(index, lessonId);
+      if (position < 0) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${lessonId} not found.`);
+      }
+
+      await writePackageVersions(lessonDir, versionsAfter);
+      try {
+        if (onVersionSwitched) {
+          await onVersionSwitched(lessonDir);
+        }
+        const nextEntry = buildIndexEntryForActiveVersion(index.lessons[position], indexValues);
+        index.lessons[position] = nextEntry;
+        index.lastUpdatedAt = indexValues.nowIso;
+        await writeIndex(index);
+        return nextEntry;
+      } catch (error) {
+      await restorePackageVersions(lessonDir, versionsBefore);
+        throw error;
+      }
+    });
+  }
+
+  // Put the pointer back after a failed switch. An episode on its initial version
+  // with nothing retained is represented by having no pointer file at all.
+  async function restorePackageVersions(lessonDir, versions) {
+    if (versions.activeVersionId === INITIAL_VERSION_ID && versions.previousVersionId === null) {
+      await fsp.rm(path.join(lessonDir, PACKAGE_VERSIONS_FILE), { force: true, maxRetries: 4, retryDelay: 100 });
+      return;
+    }
+    await writePackageVersions(lessonDir, versions);
+  }
+
   async function saveLessonPackage(input) {
     const storageKind = validatePackageInput(input);
+    const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
 
     const {
       sync,
@@ -733,28 +1233,6 @@ function createLibraryStore(options) {
     const lessonDir = getLessonDir(validatedId);
     const tempId = `${validatedId}-${Date.now()}`;
     const tempDir = getTempLessonDir(tempId);
-
-    // Helper to retry transient Windows filesystem errors (EPERM, EBUSY, ENOTEMPTY)
-    async function renameWithRetry(src, dst, maxAttempts = 5) {
-      const TRANSIENT_ERRORS = new Set(["EPERM", "EBUSY", "ENOTEMPTY"]);
-      let lastError;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        try {
-          await fsp.rename(src, dst);
-          return;
-        } catch (error) {
-          lastError = error;
-          if (!TRANSIENT_ERRORS.has(error && error.code)) {
-            throw error; // Not a transient error, throw immediately
-          }
-          if (attempt < maxAttempts - 1) {
-            // Wait 100ms before retrying
-            await new Promise(resolve => setTimeout(resolve, 100));
-          }
-        }
-      }
-      throw lastError;
-    }
 
     try {
       await ensureRoot();
@@ -783,38 +1261,21 @@ function createLibraryStore(options) {
         await onTempDirCreated(tempDir, lessonDir);
       }
 
-      // Prepare files to write (do not write to input objects)
-      const metadataJson = {
+      // Write the complete package to the temp directory (inputs are not mutated).
+      await writePackageFiles(tempDir, {
         lessonId: validatedId,
-        generationRequestId: requestId,
         storageKind,
-        formatVersion: EPISODE_FORMAT_VERSION,
-        episodeType: EPISODE_TYPE_PODCAST_DRILL,
-        savedAt: now_iso,
-        savedByVersion: "1.0.0"
-      };
-      const settingsJson = Object.assign({}, settings);
-      // Sanitize diagnostics to exclude secrets
-      const diagnosticsJson = sanitizeDiagnostics(diagnostics);
-      const validationMetaJson = Object.assign({}, validationMeta);
-
-      // Write storage-kind-specific payload files to temp directory.
-      if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
-        const generationResultJson = Object.assign({}, generationResult);
-        await fsp.writeFile(path.join(tempDir, "generation-result.json"), JSON.stringify(generationResultJson, null, 2), "utf8");
-      } else if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
-        const generationResultJson = Object.assign({}, generationResult);
-        const syncJson = Object.assign({}, sync);
-        await fsp.writeFile(path.join(tempDir, "generation-result.json"), JSON.stringify(generationResultJson, null, 2), "utf8");
-        await fsp.writeFile(path.join(tempDir, "sync.json"), JSON.stringify(syncJson, null, 2), "utf8");
-        await fsp.writeFile(path.join(tempDir, "script.txt"), scriptText, "utf8");
-        await fsp.writeFile(path.join(tempDir, "audio.mp3"), audioBuffer);
-      }
-
-      await fsp.writeFile(path.join(tempDir, "metadata.json"), JSON.stringify(metadataJson, null, 2), "utf8");
-      await fsp.writeFile(path.join(tempDir, "settings.json"), JSON.stringify(settingsJson, null, 2), "utf8");
-      await fsp.writeFile(path.join(tempDir, "diagnostics.json"), JSON.stringify(diagnosticsJson, null, 2), "utf8");
-      await fsp.writeFile(path.join(tempDir, "validation-meta.json"), JSON.stringify(validationMetaJson, null, 2), "utf8");
+        requestId,
+        nowIso: now_iso,
+        generationResult,
+        sync,
+        scriptText,
+        audioBuffer,
+        settings,
+        diagnostics,
+        validationMeta,
+        preparedSourceInputs
+      });
 
       // Test hook: allow test to inject failure before rename
       if (onBeforeRename) {
@@ -825,7 +1286,6 @@ function createLibraryStore(options) {
       await renameWithRetry(tempDir, lessonDir);
 
       // Update index only after folder is successfully in place
-      const index = await readIndex();
       const lessonIndexEntry = storageKind === STORAGE_KINDS.EPISODE_PREVIEW
         ? buildIndexEntryForEpisodePreviewPackage({
             lessonId: validatedId,
@@ -847,13 +1307,17 @@ function createLibraryStore(options) {
             nowIso: now_iso
           });
 
-      index.lessons.push(lessonIndexEntry);
-      index.lastUpdatedAt = now_iso;
-      await writeIndex(index);
+      await withIndexLock(async () => {
+        const index = await readIndex();
+        index.lessons.push(lessonIndexEntry);
+        index.lastUpdatedAt = now_iso;
+        await writeIndex(index);
+      });
 
       return {
         lessonId: validatedId,
-        savedAt: now_iso
+        savedAt: now_iso,
+        hasSourceInputs: Boolean(preparedSourceInputs)
       };
     } catch (error) {
       // Cleanup: remove temp directory if it exists
@@ -872,45 +1336,58 @@ function createLibraryStore(options) {
     }
   }
 
+  // The folder holding an episode's active version. Listing is lenient: an
+  // unreadable pointer falls back to the episode folder itself.
+  async function resolveActivePackageDirForListing(lessonDir) {
+    try {
+      const versions = await readPackageVersions(lessonDir);
+      return resolveVersionDir(lessonDir, versions.activeVersionId);
+    } catch (_error) {
+      return lessonDir;
+    }
+  }
+
   async function listLessons() {
     try {
-      const index = await readIndex();
-      const active = [];
-      let indexChanged = false;
+      return await withIndexLock(async () => {
+        const index = await readIndex();
+        const active = [];
+        let indexChanged = false;
 
-      for (let i = 0; i < (index.lessons || []).length; i += 1) {
-        const entry = index.lessons[i];
-        if (entry && entry.deletedAt) {
-          continue;
+        for (let i = 0; i < (index.lessons || []).length; i += 1) {
+          const entry = index.lessons[i];
+          if (entry && entry.deletedAt) {
+            continue;
+          }
+
+          const lessonId = String(entry && entry.lessonId || "").trim();
+          const lessonDir = lessonId ? getLessonDir(lessonId) : null;
+          const enriched = lessonDir
+            ? await enrichIndexEntryStatsFromFiles(entry, await resolveActivePackageDirForListing(lessonDir))
+            : (() => {
+                const normalized = normalizeLibraryIndexEntry(entry);
+                return { entry: normalized, changed: hasNormalizedIndexEntryChanges(entry, normalized) };
+              })();
+
+          active.push(enriched.entry);
+          if (enriched.changed) {
+            index.lessons[i] = enriched.entry;
+            indexChanged = true;
+          }
         }
 
-        const lessonId = String(entry && entry.lessonId || "").trim();
-        const lessonDir = lessonId ? getLessonDir(lessonId) : null;
-        const enriched = lessonDir
-          ? await enrichIndexEntryStatsFromFiles(entry, lessonDir)
-          : (() => {
-              const normalized = normalizeLibraryIndexEntry(entry);
-              return { entry: normalized, changed: hasNormalizedIndexEntryChanges(entry, normalized) };
-            })();
-
-        active.push(enriched.entry);
-        if (enriched.changed) {
-          index.lessons[i] = enriched.entry;
-          indexChanged = true;
+        if (indexChanged) {
+          index.lastUpdatedAt = new Date(now()).toISOString();
+          await writeIndex(index);
         }
-      }
 
-      if (indexChanged) {
-        index.lastUpdatedAt = new Date(now()).toISOString();
-        await writeIndex(index);
-      }
-
-      active.sort((a, b) => {
-        const aTime = new Date(a.savedAt || a.createdAt || 0).getTime();
-        const bTime = new Date(b.savedAt || b.createdAt || 0).getTime();
-        return bTime - aTime; // newest first
+        active.sort((a, b) => {
+          const aTime = new Date(a.savedAt || a.createdAt || 0).getTime();
+          const bTime = new Date(b.savedAt || b.createdAt || 0).getTime();
+          return bTime - aTime; // newest first
+        });
+        return active;
       });
-      return active;
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
@@ -919,73 +1396,32 @@ function createLibraryStore(options) {
     }
   }
 
+  // The custom name a user gave an episode, or null. Best effort: playback must
+  // not fail because the index could not be read.
+  async function readCustomDisplayName(lessonId) {
+    try {
+      const index = await readIndex();
+      const entry = (index.lessons || []).find(candidate => candidate && candidate.lessonId === lessonId);
+      return hasCustomDisplayName(entry) ? String(entry.displayName).trim() : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
   async function readLesson(lessonId) {
     try {
       const validatedId = validateLessonId(lessonId);
       const lessonDir = getLessonDir(validatedId);
 
-      // Check if lesson exists
-      try {
-        await fsp.stat(lessonDir);
-      } catch (statError) {
-        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
-      }
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
 
-      const metadataContent = await fsp.readFile(path.join(lessonDir, "metadata.json"), "utf8");
-      const metadata = JSON.parse(metadataContent);
-      const storageKind = normalizeStorageKind(metadata);
-
-      if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
-        const [generationResultContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
-          fsp.readFile(path.join(lessonDir, "generation-result.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "settings.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "diagnostics.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "validation-meta.json"), "utf8")
-        ]);
-
-        return {
-          lessonId: validatedId,
-          storageKind,
-          formatVersion: EPISODE_FORMAT_VERSION,
-          episodeType: EPISODE_TYPE_PODCAST_DRILL,
-          generationResult: JSON.parse(generationResultContent),
-          metadata,
-          settings: JSON.parse(settingsContent),
-          diagnostics: JSON.parse(diagnosticsContent),
-          validationMeta: JSON.parse(validationMetaContent)
-        };
-      }
-
-      if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
-        const [generationResultContent, syncContent, scriptContent, audioBuffer, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
-          fsp.readFile(path.join(lessonDir, "generation-result.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "sync.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "script.txt"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "audio.mp3")),
-          fsp.readFile(path.join(lessonDir, "settings.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "diagnostics.json"), "utf8"),
-          fsp.readFile(path.join(lessonDir, "validation-meta.json"), "utf8")
-        ]);
-
-        return {
-          lessonId: validatedId,
-          storageKind,
-          formatVersion: EPISODE_FORMAT_VERSION,
-          episodeType: EPISODE_TYPE_PODCAST_DRILL,
-          generationResult: JSON.parse(generationResultContent),
-          sync: JSON.parse(syncContent),
-          scriptText: scriptContent,
-          audioBuffer,
-          audioByteLength: audioBuffer.length,
-          metadata,
-          settings: JSON.parse(settingsContent),
-          diagnostics: JSON.parse(diagnosticsContent),
-          validationMeta: JSON.parse(validationMetaContent)
-        };
-      }
-
-      // Unsupported or invalid storageKind
-      throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `Unsupported or invalid storageKind: ${storageKind}`);
+        const versions = await readPackageVersions(lessonDir);
+        const record = await readPackageRecord(validatedId, resolveVersionDir(lessonDir, versions.activeVersionId));
+        record.hasPreviousVersion = versions.previousVersionId !== null;
+        record.customDisplayName = await readCustomDisplayName(validatedId);
+        return record;
+      });
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
@@ -994,29 +1430,291 @@ function createLibraryStore(options) {
     }
   }
 
+  // Whether an episode exists (folder and index entry) and has a version retained
+  // for restore, without reading its content. Lets a caller fail early instead of
+  // generating content for an episode that cannot receive it.
+  async function getLessonVersionState(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+      await assertLessonDirExists(lessonDir, validatedId);
+
+      const index = await readIndex();
+      if (findIndexEntryPosition(index, validatedId) < 0) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+      }
+      const versions = await readPackageVersions(lessonDir);
+      return {
+        lessonId: validatedId,
+        hasPreviousVersion: versions.previousVersionId !== null
+      };
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to read lesson: ${error && error.message}`);
+    }
+  }
+
+  // Replace an episode's generated content in place. The complete new package is
+  // staged first; the episode switches to it in one step and only then is the
+  // version before the previous one removed. Any failure before the switch leaves
+  // the episode exactly as it was.
+  async function replaceLessonPackage(lessonId, input) {
+    try {
+      const storageKind = validatePackageInput(input);
+      const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+        const versionsBefore = await readPackageVersions(lessonDir);
+
+        const versionId = generateVersionId();
+        if (typeof versionId !== "string" || !VERSION_ID_PATTERN.test(versionId)) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_REPLACE_FAILED, "Generated version ID is invalid.");
+        }
+        const nowIso = new Date(now()).toISOString();
+        const versionsRoot = path.join(lessonDir, PACKAGE_VERSIONS_DIR);
+        const stagingDir = path.join(versionsRoot, `.staging-${versionId}`);
+        const versionDir = path.join(versionsRoot, versionId);
+        const packageValues = {
+          lessonId: validatedId,
+          storageKind,
+          requestId: input.requestId,
+          nowIso,
+          generationResult: input.generationResult,
+          sync: input.sync,
+          scriptText: input.scriptText,
+          audioBuffer: input.audioBuffer,
+          settings: input.settings,
+          diagnostics: input.diagnostics,
+          validationMeta: input.validationMeta,
+          preparedSourceInputs
+        };
+
+        try {
+          await fsp.mkdir(stagingDir, { recursive: true });
+          await writePackageFiles(stagingDir, packageValues);
+          // Test hook: allow test to inject failure once the new version is staged
+          if (onVersionStaged) {
+            await onVersionStaged(stagingDir, lessonDir);
+          }
+          await renameWithRetry(stagingDir, versionDir);
+        } catch (error) {
+          await fsp.rm(stagingDir, REMOVE_OPTIONS).catch(() => {});
+          await fsp.rm(versionDir, REMOVE_OPTIONS).catch(() => {});
+          await removeDirIfEmpty(versionsRoot);
+          throw error;
+        }
+
+        const versionsAfter = {
+          activeVersionId: versionId,
+          previousVersionId: versionsBefore.activeVersionId
+        };
+        let indexEntry;
+        try {
+          indexEntry = await switchActiveVersion(lessonDir, validatedId, versionsBefore, versionsAfter, packageValues);
+        } catch (error) {
+          // Discard the staged version unless the episode is somehow still on it.
+          const versionsNow = await readPackageVersions(lessonDir).catch(() => null);
+          if (versionsNow && versionsNow.activeVersionId !== versionId) {
+            await fsp.rm(versionDir, REMOVE_OPTIONS).catch(() => {});
+            await removeDirIfEmpty(versionsRoot);
+          }
+          throw error;
+        }
+
+        await removeUnreferencedVersions(lessonDir, versionsAfter);
+
+        return {
+          lessonId: validatedId,
+          savedAt: nowIso,
+          hasSourceInputs: Boolean(preparedSourceInputs),
+          hasPreviousVersion: true,
+          customDisplayName: hasCustomDisplayName(indexEntry) ? indexEntry.displayName : null
+        };
+      });
+    } catch (error) {
+      if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_REPLACE_FAILED, `Failed to replace lesson: ${error && error.message}`);
+    }
+  }
+
+  // Switch an episode back to its retained previous version: content and source
+  // inputs together, from disk, with nothing regenerated. The version being left
+  // becomes the retained one, so restoring again switches back.
+  async function restorePreviousLessonVersion(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+        const versionsBefore = await readPackageVersions(lessonDir);
+        if (versionsBefore.previousVersionId === null) {
+          throw createError(
+            LIBRARY_ERROR_CODES.PREVIOUS_VERSION_NOT_FOUND,
+            `Lesson ${validatedId} has no previous version to restore.`
+          );
+        }
+
+        // Read the retained version in full before switching, so an incomplete
+        // package can never become the active one.
+        const record = await readPackageRecord(
+          validatedId,
+          resolveVersionDir(lessonDir, versionsBefore.previousVersionId)
+        );
+        const nowIso = new Date(now()).toISOString();
+        const versionsAfter = {
+          activeVersionId: versionsBefore.previousVersionId,
+          previousVersionId: versionsBefore.activeVersionId
+        };
+        const indexEntry = await switchActiveVersion(lessonDir, validatedId, versionsBefore, versionsAfter, {
+          lessonId: validatedId,
+          storageKind: record.storageKind,
+          requestId: record.metadata && record.metadata.generationRequestId,
+          nowIso,
+          generationResult: record.generationResult,
+          sync: record.sync,
+          scriptText: record.scriptText,
+          audioBuffer: record.audioBuffer,
+          diagnostics: record.diagnostics,
+          validationMeta: record.validationMeta
+        });
+
+        return {
+          lessonId: validatedId,
+          savedAt: nowIso,
+          hasSourceInputs: record.hasSourceInputs,
+          hasPreviousVersion: true,
+          customDisplayName: hasCustomDisplayName(indexEntry) ? indexEntry.displayName : null
+        };
+      });
+    } catch (error) {
+      if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_RESTORE_FAILED, `Failed to restore lesson: ${error && error.message}`);
+    }
+  }
+
+  // Read the saved source inputs for one episode, on demand. Returns the request
+  // in the same shape it was generated from, with images rebuilt as data URLs in
+  // their original order. Episodes saved without source inputs raise
+  // SOURCE_INPUTS_NOT_FOUND; that is an expected state, not corruption.
+  async function readLessonSourceInputs(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+        const versions = await readPackageVersions(lessonDir);
+        return readSourceInputsFromPackage(validatedId, resolveVersionDir(lessonDir, versions.activeVersionId));
+      });
+    } catch (error) {
+      if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
+        throw error;
+      }
+      // Deliberately generic: a JSON parse error message can quote the saved text.
+      throw createError(
+        LIBRARY_ERROR_CODES.SOURCE_INPUTS_READ_FAILED,
+        "Failed to read saved source inputs."
+      );
+    }
+  }
+
+  async function readSourceInputsFromPackage(validatedId, packageDir) {
+    const sourceDir = path.join(packageDir, SOURCE_INPUTS_DIR);
+    let manifestContent;
+    try {
+      manifestContent = await fsp.readFile(path.join(sourceDir, SOURCE_INPUTS_MANIFEST_FILE), "utf8");
+    } catch (readError) {
+      if (readError && readError.code === "ENOENT") {
+        throw createError(
+          LIBRARY_ERROR_CODES.SOURCE_INPUTS_NOT_FOUND,
+          `Lesson ${validatedId} has no saved source inputs.`
+        );
+      }
+      throw readError;
+    }
+
+    const manifest = JSON.parse(manifestContent);
+    if (!isPlainObject(manifest)) {
+      throw new Error("manifest is not an object");
+    }
+    if (manifest.schemaVersion !== SOURCE_INPUTS_SCHEMA_VERSION) {
+      throw createError(
+        LIBRARY_ERROR_CODES.SOURCE_INPUTS_UNSUPPORTED_VERSION,
+        `Lesson ${validatedId} source inputs use an unsupported schema version.`
+      );
+    }
+
+    const manifestInput = manifest.input;
+    if (
+      !isPlainObject(manifestInput)
+      || typeof manifestInput.text !== "string"
+      || !Array.isArray(manifestInput.images)
+      || !isNonEmptyString(manifest.practiceFormat)
+      || !isNonEmptyString(manifest.practiceLength)
+    ) {
+      throw new Error("manifest is malformed");
+    }
+
+    const images = [];
+    for (const entry of manifestInput.images) {
+      if (
+        !isPlainObject(entry)
+        || !isNonEmptyString(entry.mimeType)
+        || typeof entry.fileName !== "string"
+        || !SOURCE_IMAGE_FILE_NAME_PATTERN.test(entry.fileName)
+      ) {
+        throw new Error("manifest image entry is malformed");
+      }
+      const imageBuffer = await fsp.readFile(path.join(sourceDir, entry.fileName));
+      images.push({
+        mimeType: entry.mimeType,
+        dataUrl: `data:${entry.mimeType};base64,${imageBuffer.toString("base64")}`
+      });
+    }
+
+    return {
+      lessonId: validatedId,
+      schemaVersion: manifest.schemaVersion,
+      input: {
+        text: manifestInput.text,
+        images
+      },
+      practiceFormat: manifest.practiceFormat,
+      practiceLength: manifest.practiceLength
+    };
+  }
+
   async function deleteLesson(lessonId) {
     try {
       const validatedId = validateLessonId(lessonId);
       const lessonDir = getLessonDir(validatedId);
 
-      // Check if lesson exists
-      try {
-        await fsp.stat(lessonDir);
-      } catch (statError) {
-        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
-      }
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
 
-      // Hard delete: remove folder and entry from index
-      const indexContent = await readIndex();
-      await fsp.rm(lessonDir, { recursive: true });
+        // Hard delete: remove the folder (every version and all saved source
+        // inputs with it) and the entry from the index.
+        await withIndexLock(async () => {
+          const indexContent = await readIndex();
+          await fsp.rm(lessonDir, { recursive: true, maxRetries: 4, retryDelay: 100 });
 
-      // Remove from index (hard delete)
-      const updatedLessons = (indexContent.lessons || []).filter(entry => entry.lessonId !== validatedId);
-      indexContent.lessons = updatedLessons;
-      indexContent.lastUpdatedAt = new Date(now()).toISOString();
-      await writeIndex(indexContent);
+          indexContent.lessons = (indexContent.lessons || []).filter(entry => entry.lessonId !== validatedId);
+          indexContent.lastUpdatedAt = new Date(now()).toISOString();
+          await writeIndex(indexContent);
+        });
 
-      return { lessonId: validatedId };
+        return { lessonId: validatedId };
+      });
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
@@ -1048,33 +1746,37 @@ function createLibraryStore(options) {
         }
       }
 
-      // Read index and find the lesson entry
-      const indexContent = await readIndex();
-      const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
-      
-      if (!lessonEntry) {
-        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
-      }
+      return await withLessonLock(validatedId, () => withIndexLock(async () => {
+        // Read index and find the lesson entry
+        const indexContent = await readIndex();
+        const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
 
-      // Apply updates
-      if ("displayName" in updates) {
-        lessonEntry.displayName = updates.displayName.trim();
-      }
-      if ("isFavorite" in updates) {
-        lessonEntry.isFavorite = updates.isFavorite;
-      }
-      
-      lessonEntry.savedAt = new Date(now()).toISOString();
-      indexContent.lastUpdatedAt = new Date(now()).toISOString();
-      
-      // Write updated index
-      await writeIndex(indexContent);
+        if (!lessonEntry) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+        }
 
-      return {
-        lessonId: validatedId,
-        displayName: lessonEntry.displayName,
-        isFavorite: lessonEntry.isFavorite
-      };
+        // Apply updates. A name set here is the user's own and is marked as such,
+        // so listing and regeneration never replace it with a generated one.
+        if ("displayName" in updates) {
+          lessonEntry.displayName = updates.displayName.trim();
+          lessonEntry.hasCustomDisplayName = true;
+        }
+        if ("isFavorite" in updates) {
+          lessonEntry.isFavorite = updates.isFavorite;
+        }
+
+        lessonEntry.savedAt = new Date(now()).toISOString();
+        indexContent.lastUpdatedAt = new Date(now()).toISOString();
+
+        // Write updated index
+        await writeIndex(indexContent);
+
+        return {
+          lessonId: validatedId,
+          displayName: lessonEntry.displayName,
+          isFavorite: lessonEntry.isFavorite
+        };
+      }));
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
@@ -1086,28 +1788,31 @@ function createLibraryStore(options) {
   async function incrementLessonPlayCount(lessonId) {
     try {
       const validatedId = validateLessonId(lessonId);
-      const indexContent = await readIndex();
-      const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
 
-      if (!lessonEntry) {
-        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
-      }
+      return await withLessonLock(validatedId, () => withIndexLock(async () => {
+        const indexContent = await readIndex();
+        const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
 
-      const normalized = normalizeLibraryIndexEntry(lessonEntry);
-      const nextPlayCount = Number(normalized.episodeStats.playCount || 0) + 1;
-      normalized.episodeStats.playCount = nextPlayCount;
+        if (!lessonEntry) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+        }
 
-      const targetIndex = (indexContent.lessons || []).findIndex(entry => entry.lessonId === validatedId);
-      if (targetIndex >= 0) {
-        indexContent.lessons[targetIndex] = normalized;
-      }
-      indexContent.lastUpdatedAt = new Date(now()).toISOString();
-      await writeIndex(indexContent);
+        const normalized = normalizeLibraryIndexEntry(lessonEntry);
+        const nextPlayCount = Number(normalized.episodeStats.playCount || 0) + 1;
+        normalized.episodeStats.playCount = nextPlayCount;
 
-      return {
-        lessonId: validatedId,
-        playCount: nextPlayCount
-      };
+        const targetIndex = (indexContent.lessons || []).findIndex(entry => entry.lessonId === validatedId);
+        if (targetIndex >= 0) {
+          indexContent.lessons[targetIndex] = normalized;
+        }
+        indexContent.lastUpdatedAt = new Date(now()).toISOString();
+        await writeIndex(indexContent);
+
+        return {
+          lessonId: validatedId,
+          playCount: nextPlayCount
+        };
+      }));
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
@@ -1118,8 +1823,12 @@ function createLibraryStore(options) {
 
   return {
     saveLessonPackage,
+    replaceLessonPackage,
+    restorePreviousLessonVersion,
+    getLessonVersionState,
     listLessons,
     readLesson,
+    readLessonSourceInputs,
     deleteLesson,
     updateLesson,
     incrementLessonPlayCount,
@@ -1131,5 +1840,6 @@ function createLibraryStore(options) {
 module.exports = {
   createLibraryStore,
   sanitizeDiagnostics,
-  LIBRARY_ERROR_CODES
+  LIBRARY_ERROR_CODES,
+  SOURCE_INPUTS_SCHEMA_VERSION
 };

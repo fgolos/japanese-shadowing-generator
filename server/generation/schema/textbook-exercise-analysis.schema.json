@@ -81,6 +81,7 @@
           "answerJa": { "type": "string", "minLength": 1 },
           "sectionId": { "type": "string", "minLength": 1 },
           "sourceIndex": { "type": "integer", "minimum": 1 },
+          "sourceImageIndex": { "type": "integer", "minimum": 1 },
           "provenance": {
             "type": "object",
             "additionalProperties": false,

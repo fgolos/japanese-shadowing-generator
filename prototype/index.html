@@ -111,6 +111,11 @@
       </header>
 
       <div class="generate-content">
+        <section id="reuseInputsNotice" class="reuse-inputs-notice" role="status" hidden>
+          <p id="reuseInputsSummary" class="reuse-inputs-summary"></p>
+          <ul id="reuseInputsLimitations" class="reuse-inputs-limitations" hidden></ul>
+        </section>
+
         <div id="universalTextField" class="form-group">
           <label for="universalTextInput" class="label">What would you like to practise?</label>
           <textarea id="universalTextInput" class="textarea" rows="7" placeholder="e.g.&#10;Practice ～といい for expressing hopes.&#10;Ordering coffee politely.&#10;買い物&#10;値段&#10;支払う&#10;Use the attached textbook exercise." aria-describedby="universalTextHelp"></textarea>
@@ -119,18 +124,18 @@
 
         <div id="universalImageField" class="form-group">
           <div class="reference-image-panel">
-            <label for="universalImageInput" class="label">Reference image</label>
+            <label for="universalImageInput" class="label">Reference images</label>
             <div id="universalImageDropZone" class="reference-drop-zone" tabindex="0" role="button" aria-describedby="universalImageHelp">
-              <strong>Drop or paste image</strong>
+              <strong>Drop or paste images</strong>
               <span>Or click to choose PNG, JPEG, or WebP.</span>
             </div>
-            <input id="universalImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="universalImageHelp" hidden>
-            <img id="universalImagePreview" class="reference-image-preview" alt="Reference image preview" hidden>
+            <input id="universalImageInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="universalImageHelp" multiple hidden>
+            <ol id="universalImageList" class="reference-image-list" aria-label="Attached reference images, in the order they are sent" hidden></ol>
             <div class="reference-image-actions">
-              <button id="universalImageSelectBtn" class="button compact" type="button">Upload image</button>
-              <button id="universalImageRemoveBtn" class="button compact" type="button">Remove</button>
+              <button id="universalImageSelectBtn" class="button compact" type="button">Upload images</button>
+              <button id="universalImageRemoveBtn" class="button compact" type="button">Remove all</button>
             </div>
-            <p id="universalImageHelp" class="help-text">Optional. Upload, paste, or drop one PNG, JPEG, or WebP image.</p>
+            <p id="universalImageHelp" class="help-text">Optional. Upload, paste, or drop up to 6 PNG, JPEG, or WebP images (4 MB each, 20 MB in total). They are sent in the order shown.</p>
           </div>
         </div>
 
@@ -159,7 +164,10 @@
           </div>
         </div>
 
-        <button id="generateBtn" class="button primary" type="button" disabled>Generate Episode</button>
+        <div class="generate-actions">
+          <button id="generateBtn" class="button primary" type="button" disabled>Generate Episode</button>
+          <button id="regenerateBtn" class="button" type="button" hidden disabled>Regenerate this episode</button>
+        </div>
 
         <section id="progressPanel" class="progress-panel-inline" hidden aria-live="polite">
           <div class="progress-inline-header">
@@ -192,6 +200,7 @@
         </div>
       </header>
       <p id="repairStatus" class="status" hidden></p>
+      <p id="episodeActionStatus" class="status episode-action-status" role="status" hidden></p>
 
       <div class="play-content">
         <p id="audioNotice" class="sample-note" hidden></p>
@@ -215,6 +224,8 @@
             <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Download script" title="Download script">⬇ TXT</a>
             <div class="episode-actions-group">
               <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Rename episode" title="Rename">✎ Rename</button>
+              <button id="episodeReuseInputsBtn" class="button compact" type="button" aria-label="Reuse this episode's inputs in the create form" title="Reuse inputs">Reuse inputs</button>
+              <button id="episodeRestorePreviousBtn" class="button compact" type="button" aria-label="Restore the previous version of this episode" title="Switch back to the version this episode had before it was regenerated" hidden>Restore previous version</button>
               <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Star episode" title="Favorite">☆</button>
               <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Delete episode" title="Delete">Delete</button>
             </div>
@@ -244,6 +255,18 @@
         <div class="modal-actions">
           <button id="deleteConfirmCancel" class="button" type="button">Cancel</button>
           <button id="deleteConfirmOk" class="button button-delete" type="button">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Regenerate Confirmation Modal -->
+    <div id="regenerateConfirmModal" class="modal-overlay" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="regenerateConfirmTitle">
+        <h3 id="regenerateConfirmTitle" class="modal-title">Regenerate this episode?</h3>
+        <p id="regenerateConfirmMessage" class="modal-message"></p>
+        <div class="modal-actions">
+          <button id="regenerateConfirmCancel" class="button" type="button">Cancel</button>
+          <button id="regenerateConfirmOk" class="button button-confirm" type="button">Regenerate</button>
         </div>
       </div>
     </div>

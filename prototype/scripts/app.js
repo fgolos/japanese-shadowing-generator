@@ -12,6 +12,14 @@
 
   const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
   const REFERENCE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+  // How many images the create form holds and how large they may be together.
+  // These match the AI planner's default input limits (6 images, 20 MiB), which
+  // reject a larger request outright. Anything that does not fit is reported to
+  // the user, never dropped silently.
+  const REFERENCE_IMAGE_MAX_COUNT = 6;
+  const REFERENCE_IMAGE_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+  const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
+  const DEFAULT_PRACTICE_LENGTH = "normal";
   const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
 
   function resolveResponseKind(normalizedResponse) {
@@ -22,20 +30,24 @@
   }
 
   // Universal episode request builder for POST /api/generate-episode.
-  // Produces the canonical universal request: free-form text plus zero or one
-  // browser image, an explicit-or-Auto practice format, and a content-volume
-  // practice length (short/normal/long). Practice length selects HOW MUCH unique
-  // content is generated; episode runtime is an observational consequence, not a
-  // target. No content-source category and no client-side Auto resolution are involved.
+  // Produces the canonical universal request: free-form text plus the browser's
+  // images in the order shown, an explicit-or-Auto practice format, and a
+  // content-volume practice length (short/normal/long). Practice length selects
+  // HOW MUCH unique content is generated; episode runtime is an observational
+  // consequence, not a target. No content-source category and no client-side Auto
+  // resolution are involved.
   function buildUniversalEpisodeRequestPayload(options) {
     const cfg = options && typeof options === "object" ? options : {};
     const trimmedText = String(cfg.text || "").trim();
     const practiceFormat = String(cfg.practiceFormat || PRACTICE_FORMATS.AUTO).trim() || PRACTICE_FORMATS.AUTO;
 
     const images = [];
-    if (cfg.image && typeof cfg.image === "object") {
-      const mimeType = String(cfg.image.mimeType || "").trim().toLowerCase();
-      const dataUrl = String(cfg.image.dataUrl || "").trim();
+    for (const image of Array.isArray(cfg.images) ? cfg.images : []) {
+      if (!image || typeof image !== "object") {
+        continue;
+      }
+      const mimeType = String(image.mimeType || "").trim().toLowerCase();
+      const dataUrl = String(image.dataUrl || "").trim();
       if (mimeType && dataUrl) {
         images.push({ mimeType, dataUrl });
       }
@@ -57,7 +69,7 @@
   }
 
   // Browser readiness for the universal request: at least non-empty trimmed text
-  // OR exactly one valid image. No source category and no format inference.
+  // OR at least one valid image. No source category and no format inference.
   function isUniversalEpisodeRequestReady(input) {
     const source = input && typeof input === "object" ? input : {};
     if (Boolean(source.isGenerating)) {
@@ -66,6 +78,175 @@
     const hasText = Boolean(String(source.text || "").trim());
     const hasImage = Boolean(source.hasImage);
     return hasText || hasImage;
+  }
+
+  // Map an episode's saved source inputs onto what the create form can hold.
+  // Anything the form cannot represent is described in `limitations` for the
+  // caller to display; nothing is left out without a message. The practice format
+  // is restored exactly as requested, so a saved "auto" stays Auto.
+  function buildReusedInputsFormModel(sourceInputs, options) {
+    const source = sourceInputs && typeof sourceInputs === "object" ? sourceInputs : {};
+    const input = source.input && typeof source.input === "object" ? source.input : {};
+    const cfg = options && typeof options === "object" ? options : {};
+    const availablePracticeFormats = Array.isArray(cfg.availablePracticeFormats) && cfg.availablePracticeFormats.length > 0
+      ? cfg.availablePracticeFormats
+      : Object.values(PRACTICE_FORMATS);
+    const limitations = [];
+
+    const savedImages = Array.isArray(input.images) ? input.images : [];
+    const savedImageCount = savedImages.length;
+    // Images are loaded in their saved order for as long as they fit the form's
+    // limits. Loading stops at the first one that does not, so the form always
+    // holds an unbroken leading run and the notice can name exactly what is left.
+    const images = [];
+    let totalBytes = 0;
+    let stopReason = "";
+    for (const savedImage of savedImages) {
+      const candidate = savedImage && typeof savedImage === "object" ? savedImage : {};
+      const mimeType = String(candidate.mimeType || "").trim().toLowerCase();
+      const dataUrl = String(candidate.dataUrl || "").trim();
+      const byteLength = estimateDataUrlByteLength(dataUrl);
+      if (!mimeType || !dataUrl) {
+        stopReason = "it could not be read";
+        break;
+      }
+      if (images.length >= REFERENCE_IMAGE_MAX_COUNT) {
+        stopReason = "this form holds at most " + REFERENCE_IMAGE_MAX_COUNT + " images";
+        break;
+      }
+      if (totalBytes + byteLength > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
+        stopReason = "this form holds at most " + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " of images in total";
+        break;
+      }
+      images.push({ mimeType, dataUrl, byteLength });
+      totalBytes += byteLength;
+    }
+
+    if (images.length < savedImageCount) {
+      const firstOmitted = images.length + 1;
+      const omittedLabel = firstOmitted === savedImageCount
+        ? "Image " + savedImageCount + " is"
+        : "Images " + firstOmitted + "\u2013" + savedImageCount + " are";
+      const loadedLabel = images.length === 0
+        ? "No images are loaded."
+        : (images.length === 1 ? "Only image 1 is loaded." : "Only images 1\u2013" + images.length + " are loaded.");
+      limitations.push(
+        "This episode was saved with " + savedImageCount + (savedImageCount === 1 ? " image" : " images")
+        + ", but " + stopReason + ". " + loadedLabel + " " + omittedLabel
+        + " not included here and will not be used if you generate from this form. "
+        + "Every saved image stays with the original episode unless you regenerate it."
+      );
+    }
+
+    const savedPracticeFormat = String(source.practiceFormat || "").trim();
+    let practiceFormat = PRACTICE_FORMATS.AUTO;
+    if (availablePracticeFormats.includes(savedPracticeFormat)) {
+      practiceFormat = savedPracticeFormat;
+    } else if (savedPracticeFormat) {
+      limitations.push(
+        "The saved practice format \"" + savedPracticeFormat + "\" is not available in this form, so Auto is selected instead."
+      );
+    }
+
+    const savedPracticeLength = String(source.practiceLength || "").trim();
+    let practiceLength = DEFAULT_PRACTICE_LENGTH;
+    if (PRACTICE_LENGTHS.includes(savedPracticeLength)) {
+      practiceLength = savedPracticeLength;
+    } else if (savedPracticeLength) {
+      limitations.push(
+        "The saved practice length \"" + savedPracticeLength + "\" is not available in this form, so Normal is selected instead."
+      );
+    }
+
+    return {
+      text: typeof input.text === "string" ? input.text : "",
+      images,
+      practiceFormat,
+      practiceLength,
+      savedImageCount,
+      limitations
+    };
+  }
+
+  // Decoded size of a base64 data URL, from its length alone (nothing is decoded).
+  function estimateDataUrlByteLength(dataUrl) {
+    const text = String(dataUrl || "");
+    const markerIndex = text.toLowerCase().indexOf("base64,");
+    if (markerIndex < 0) {
+      return 0;
+    }
+    const encoded = text.slice(markerIndex + "base64,".length);
+    if (!encoded) {
+      return 0;
+    }
+    const padding = encoded.endsWith("==") ? 2 : (encoded.endsWith("=") ? 1 : 0);
+    return Math.max(0, Math.floor((encoded.length * 3) / 4) - padding);
+  }
+
+  function formatByteCount(bytes) {
+    const megabytes = Number(bytes) / (1024 * 1024);
+    return (Number.isInteger(megabytes) ? String(megabytes) : megabytes.toFixed(1)) + " MB";
+  }
+
+  function describeReferenceImageLimits() {
+    return "Optional. Upload, paste, or drop up to " + REFERENCE_IMAGE_MAX_COUNT
+      + " PNG, JPEG, or WebP images (" + formatByteCount(REFERENCE_IMAGE_MAX_BYTES) + " each, "
+      + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " in total). They are sent in the order shown.";
+  }
+
+  // Plain-language explanations for generation failures the user can act on.
+  function describeKnownGenerationFailures(errorCodes) {
+    const codes = Array.isArray(errorCodes) ? errorCodes : [];
+    const explanations = [];
+    if (codes.includes("EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE")) {
+      explanations.push(
+        "The text and images together are larger than the planner accepts. Remove an image or shorten the text, then try again."
+      );
+    }
+    return explanations;
+  }
+
+  // Decide which newly offered image files can join the images already attached.
+  // Each candidate is judged in turn against the per-file rules and the form's
+  // count and total-size limits. Returns the indexes to add and, for every file
+  // that cannot be added, a message saying which file and why.
+  function planReferenceImageAdditions(existingImages, candidateFiles) {
+    const existing = Array.isArray(existingImages) ? existingImages : [];
+    const candidates = Array.isArray(candidateFiles) ? candidateFiles : [];
+    let count = existing.length;
+    let totalBytes = existing.reduce(function (sum, image) {
+      return sum + (Number(image && image.byteLength) || 0);
+    }, 0);
+    const acceptedIndexes = [];
+    const rejections = [];
+
+    candidates.forEach(function (file, index) {
+      const label = file && typeof file.name === "string" && file.name.trim()
+        ? "\u201c" + file.name.trim() + "\u201d"
+        : "Image " + (index + 1);
+      const validation = validateReferenceImageFile(file);
+      if (!validation.valid) {
+        rejections.push(label + " was not added. " + validation.message);
+        return;
+      }
+      if (count >= REFERENCE_IMAGE_MAX_COUNT) {
+        rejections.push(label + " was not added. At most " + REFERENCE_IMAGE_MAX_COUNT + " images can be attached.");
+        return;
+      }
+      const size = Number(file.size) || 0;
+      if (totalBytes + size > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
+        rejections.push(
+          label + " was not added. Attached images can total at most "
+          + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + "."
+        );
+        return;
+      }
+      acceptedIndexes.push(index);
+      count += 1;
+      totalBytes += size;
+    });
+
+    return { acceptedIndexes, rejections };
   }
 
   function resolveDownloadState(audioMeta, scriptMeta) {
@@ -681,47 +862,51 @@
     }
   }
 
-  function extractReferenceImageFileFromDataTransfer(dataTransfer) {
+  // Every image file in a drop or paste, in the order supplied. When nothing in
+  // it is an image, the first file is returned on its own so the caller can
+  // explain why it was not accepted.
+  function extractReferenceImageFilesFromDataTransfer(dataTransfer) {
     if (!dataTransfer || typeof dataTransfer !== "object") {
-      return null;
+      return [];
     }
 
-    const files = listFromArrayLike(dataTransfer.files);
-    const firstImageFile = files.find(function (file) {
-      return file && typeof file.type === "string" && file.type.toLowerCase().startsWith("image/");
-    });
-    if (firstImageFile) {
-      return firstImageFile;
-    }
+    const isImageFile = function (file) {
+      return Boolean(file) && typeof file.type === "string" && file.type.toLowerCase().startsWith("image/");
+    };
+
+    const files = listFromArrayLike(dataTransfer.files).filter(Boolean);
     if (files.length > 0) {
-      return files[0] || null;
+      const imageFiles = files.filter(isImageFile);
+      return imageFiles.length > 0 ? imageFiles : [files[0]];
     }
 
-    const items = listFromArrayLike(dataTransfer.items);
-    let fallbackFile = null;
-    for (const item of items) {
+    const itemFiles = [];
+    for (const item of listFromArrayLike(dataTransfer.items)) {
       if (!item || typeof item.getAsFile !== "function") {
         continue;
       }
       const file = item.getAsFile();
-      if (!file) {
-        continue;
-      }
-      if (!fallbackFile) {
-        fallbackFile = file;
-      }
-      if (typeof file.type === "string" && file.type.toLowerCase().startsWith("image/")) {
-        return file;
+      if (file) {
+        itemFiles.push(file);
       }
     }
-
-    return fallbackFile;
+    const imageItemFiles = itemFiles.filter(isImageFile);
+    if (imageItemFiles.length > 0) {
+      return imageItemFiles;
+    }
+    return itemFiles.length > 0 ? [itemFiles[0]] : [];
   }
 
   const appApi = {
     PRACTICE_FORMATS,
+    REFERENCE_IMAGE_MAX_COUNT,
+    REFERENCE_IMAGE_MAX_TOTAL_BYTES,
     buildUniversalEpisodeRequestPayload,
     isUniversalEpisodeRequestReady,
+    buildReusedInputsFormModel,
+    planReferenceImageAdditions,
+    describeReferenceImageLimits,
+    describeKnownGenerationFailures,
     resolveResponseKind,
     resolveDownloadState,
     sanitizeMp3DownloadNameBase,
@@ -740,7 +925,7 @@
     isLibraryLessonActive,
     isLibraryRowInteractiveTarget,
     validateReferenceImageFile,
-    extractReferenceImageFileFromDataTransfer
+    extractReferenceImageFilesFromDataTransfer
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -790,8 +975,18 @@
     pendingDeleteEpisodeIds: [],
     pendingDeleteEpisodeCount: 1,
     isRenamingEpisode: false,
-    referenceImage: null,
-    referenceImageError: "",
+    // Images attached to the create form, in the order they will be sent:
+    // { mimeType, dataUrl, byteLength, name }.
+    referenceImages: [],
+    // Whether the loaded episode has saved source inputs (fetched only on demand)
+    // and a previous version kept for restore.
+    sourceInputsAvailable: false,
+    previousVersionAvailable: false,
+    isLoadingSourceInputs: false,
+    isRestoringPreviousVersion: false,
+    // Set while the create form holds inputs reused from a saved episode:
+    // { lessonId, displayName, limitations, previousVersionAvailable }.
+    reuseSource: null,
     progressStartedAtMs: null,
     progressTimerId: null
   };
@@ -837,7 +1032,7 @@
     universalImageDropZone: document.getElementById("universalImageDropZone"),
     universalImageInput: document.getElementById("universalImageInput"),
     universalImageHelp: document.getElementById("universalImageHelp"),
-    universalImagePreview: document.getElementById("universalImagePreview"),
+    universalImageList: document.getElementById("universalImageList"),
     universalImageSelectBtn: document.getElementById("universalImageSelectBtn"),
     universalImageRemoveBtn: document.getElementById("universalImageRemoveBtn"),
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
@@ -845,6 +1040,9 @@
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
     practiceLengthSelect: document.getElementById("practiceLengthSelect"),
     generateBtn: document.getElementById("generateBtn"),
+    reuseInputsNotice: document.getElementById("reuseInputsNotice"),
+    reuseInputsSummary: document.getElementById("reuseInputsSummary"),
+    reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     bulkDownloadMp3Btn: document.getElementById("bulkDownloadMp3Btn"),
@@ -878,6 +1076,14 @@
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList"),
     episodeRenameBtn: document.getElementById("episodeRenameBtn"),
+    episodeReuseInputsBtn: document.getElementById("episodeReuseInputsBtn"),
+    episodeRestorePreviousBtn: document.getElementById("episodeRestorePreviousBtn"),
+    episodeActionStatus: document.getElementById("episodeActionStatus"),
+    regenerateBtn: document.getElementById("regenerateBtn"),
+    regenerateConfirmModal: document.getElementById("regenerateConfirmModal"),
+    regenerateConfirmMessage: document.getElementById("regenerateConfirmMessage"),
+    regenerateConfirmCancel: document.getElementById("regenerateConfirmCancel"),
+    regenerateConfirmOk: document.getElementById("regenerateConfirmOk"),
     episodeFavoriteBtn: document.getElementById("episodeFavoriteBtn"),
     episodeDeleteBtn: document.getElementById("episodeDeleteBtn"),
     deleteConfirmModal: document.getElementById("deleteConfirmModal"),
@@ -1095,6 +1301,11 @@
   }
 
   function openCreateEpisode(options) {
+    // "New" starts a fresh request. An in-flight generation keeps its form so a
+    // failure still leaves the edited inputs available to retry.
+    if (!state.isGenerating) {
+      endReuseInputsMode();
+    }
     const nextTopic = resolveCreateEpisodeTopic(options);
 
     resetLoadedLessonState();
@@ -1113,6 +1324,266 @@
 
   async function openEpisodeById(lessonId, options) {
     await loadLibraryLesson(lessonId, options);
+  }
+
+  const NO_SAVED_INPUTS_MESSAGE = "This episode has no saved inputs, so there is nothing to reuse. "
+    + "Episodes created before inputs were saved still play as normal.";
+  const SOURCE_INPUTS_LOAD_FAILED_MESSAGE = "Could not load this episode's saved inputs.";
+
+  function showEpisodeActionStatus(message) {
+    if (!dom.episodeActionStatus) {
+      return;
+    }
+    const text = String(message || "").trim();
+    dom.episodeActionStatus.textContent = text;
+    dom.episodeActionStatus.hidden = !text;
+  }
+
+  // The button stays clickable when nothing is saved so that it can explain why,
+  // instead of being a disabled control with no visible reason.
+  function setSourceInputsAvailability(available) {
+    state.sourceInputsAvailable = Boolean(available);
+    if (!dom.episodeReuseInputsBtn) {
+      return;
+    }
+    dom.episodeReuseInputsBtn.classList.toggle("is-unavailable", !state.sourceInputsAvailable);
+    dom.episodeReuseInputsBtn.setAttribute("aria-disabled", state.sourceInputsAvailable ? "false" : "true");
+    dom.episodeReuseInputsBtn.title = state.sourceInputsAvailable
+      ? "Open the create form with this episode's saved inputs"
+      : "This episode has no saved inputs to reuse";
+  }
+
+  // A previous version exists only after an episode has been regenerated, so the
+  // button is hidden until there is something to restore.
+  function setPreviousVersionAvailability(available) {
+    state.previousVersionAvailable = Boolean(available);
+    if (dom.episodeRestorePreviousBtn) {
+      dom.episodeRestorePreviousBtn.hidden = !state.previousVersionAvailable;
+    }
+  }
+
+  // Switch the loaded episode back to its retained previous version. The server
+  // restores content and saved inputs from disk; nothing is generated again.
+  async function restorePreviousVersionOfCurrentEpisode() {
+    if (state.isRestoringPreviousVersion) {
+      return;
+    }
+
+    if (state.isGenerating) {
+      showEpisodeActionStatus("An episode is being generated. Wait for it to finish before restoring a version.");
+      return;
+    }
+
+    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
+    if (!lessonId || !state.previousVersionAvailable) {
+      return;
+    }
+
+    state.isRestoringPreviousVersion = true;
+    showEpisodeActionStatus("Restoring the previous version...");
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/restore-previous", {
+        method: "POST"
+      });
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok") {
+        const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
+        if (errorCodes.includes("LIBRARY_PREVIOUS_VERSION_NOT_FOUND")) {
+          setPreviousVersionAvailability(false);
+        }
+        showEpisodeActionStatus(
+          "Could not restore the previous version. "
+          + (payload && payload.userMessage ? payload.userMessage : "Please try again.")
+          + " The episode is unchanged."
+        );
+        return;
+      }
+
+      // Show the restored content. Reloading resets the status line, so the
+      // confirmation is written afterwards.
+      await loadLibraryLesson(lessonId, { skipHistoryPush: true, autoplay: false, skipPlayCount: true });
+      if (state.currentLoadedLibraryLessonId === lessonId) {
+        showEpisodeActionStatus(
+          "Restored the previous version. The version you just left is kept: "
+          + "use \u201cRestore previous version\u201d again to switch back."
+        );
+      }
+      refreshLibraryLessons().catch(function () {
+        return null;
+      });
+    } catch (_error) {
+      showEpisodeActionStatus("Could not restore the previous version. Please try again. The episode is unchanged.");
+    } finally {
+      state.isRestoringPreviousVersion = false;
+    }
+  }
+
+  function listPracticeFormatOptionValues() {
+    const options = dom.practiceFormatSelect ? listFromArrayLike(dom.practiceFormatSelect.options) : [];
+    return options
+      .map(function (option) {
+        return String(option && option.value || "").trim();
+      })
+      .filter(Boolean);
+  }
+
+  function renderReuseInputsNotice() {
+    const reuse = state.reuseSource;
+    if (dom.reuseInputsNotice) {
+      dom.reuseInputsNotice.hidden = !reuse;
+    }
+    if (dom.reuseInputsSummary) {
+      // The episode name goes last so its own punctuation never runs into ours.
+      dom.reuseInputsSummary.textContent = reuse
+        ? "Reusing inputs from a saved episode. \u201cGenerate as new\u201d creates a separate episode and leaves the original unchanged. "
+          + "\u201cRegenerate this episode\u201d replaces the original\u2019s content and keeps the version it replaces for one restore."
+          + (reuse.displayName ? " Source episode: \u201c" + reuse.displayName + "\u201d" : "")
+        : "";
+    }
+    if (dom.reuseInputsLimitations) {
+      const limitations = reuse && Array.isArray(reuse.limitations) ? reuse.limitations : [];
+      dom.reuseInputsLimitations.innerHTML = "";
+      for (const limitation of limitations) {
+        const item = document.createElement("li");
+        item.textContent = limitation;
+        dom.reuseInputsLimitations.appendChild(item);
+      }
+      dom.reuseInputsLimitations.hidden = limitations.length === 0;
+    }
+  }
+
+  // Leaving reuse mode also clears the reused values, so the form never keeps
+  // another episode's inputs without the notice that explains them.
+  function endReuseInputsMode() {
+    if (!state.reuseSource) {
+      return;
+    }
+    state.reuseSource = null;
+    state.enteredTopic = "";
+    if (dom.universalTextInput) {
+      dom.universalTextInput.value = "";
+    }
+    if (dom.practiceFormatSelect) {
+      dom.practiceFormatSelect.value = PRACTICE_FORMATS.AUTO;
+    }
+    if (dom.practiceLengthSelect) {
+      dom.practiceLengthSelect.value = DEFAULT_PRACTICE_LENGTH;
+    }
+    clearReferenceImageState();
+    renderReuseInputsNotice();
+  }
+
+  // Open the existing create form prefilled with an episode's saved inputs. The
+  // source episode is only read here. From the form, "Generate as new" creates a
+  // separate episode; "Regenerate this episode" replaces the source episode's
+  // content, which is why reuseSource keeps its lessonId.
+  function openCreateEpisodeWithReusedInputs(sourceInputs, source) {
+    const model = buildReusedInputsFormModel(sourceInputs, {
+      availablePracticeFormats: listPracticeFormatOptionValues()
+    });
+
+    resetLoadedLessonState();
+    clearErrors();
+
+    state.enteredTopic = model.text;
+    if (dom.universalTextInput) {
+      dom.universalTextInput.value = model.text;
+    }
+    state.referenceImages = model.images.map(function (image) {
+      return { mimeType: image.mimeType, dataUrl: image.dataUrl, byteLength: image.byteLength, name: "" };
+    });
+    if (dom.universalImageInput) {
+      dom.universalImageInput.value = "";
+    }
+    if (dom.practiceFormatSelect) {
+      dom.practiceFormatSelect.value = model.practiceFormat;
+    }
+    if (dom.practiceLengthSelect) {
+      dom.practiceLengthSelect.value = model.practiceLength;
+    }
+    state.reuseSource = {
+      lessonId: source.lessonId,
+      displayName: source.displayName,
+      limitations: model.limitations,
+      previousVersionAvailable: Boolean(source.previousVersionAvailable)
+    };
+
+    applyRoute({
+      view: "create",
+      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
+    });
+
+    updateGenerationFormState();
+  }
+
+  // Fetch the loaded episode's saved inputs (only now, on demand) and open them
+  // in the create form.
+  async function reuseInputsFromCurrentEpisode() {
+    if (state.isLoadingSourceInputs) {
+      return;
+    }
+
+    if (state.isGenerating) {
+      showEpisodeActionStatus("An episode is being generated. Wait for it to finish before reusing inputs.");
+      return;
+    }
+
+    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
+    if (!lessonId || !state.sourceInputsAvailable) {
+      showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+      return;
+    }
+
+    const displayName = String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim();
+    // Captured now: opening the form resets what is known about the loaded episode.
+    const previousVersionAvailable = state.previousVersionAvailable;
+    state.isLoadingSourceInputs = true;
+    showEpisodeActionStatus("Loading saved inputs...");
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/source-inputs");
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      // The user moved on while the inputs were loading; leave their view alone.
+      const stillOnEpisode = state.currentLoadedLibraryLessonId === lessonId
+        && state.route && state.route.view === "episode";
+      if (!stillOnEpisode) {
+        showEpisodeActionStatus("");
+        return;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok" || !payload.sourceInputs) {
+        const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
+        if (errorCodes.includes("LIBRARY_SOURCE_INPUTS_NOT_FOUND")) {
+          setSourceInputsAvailability(false);
+          showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+          return;
+        }
+        showEpisodeActionStatus(
+          SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " "
+          + (payload && payload.userMessage ? payload.userMessage : "Please try again.")
+        );
+        return;
+      }
+
+      openCreateEpisodeWithReusedInputs(payload.sourceInputs, { lessonId, displayName, previousVersionAvailable });
+    } catch (_error) {
+      showEpisodeActionStatus(SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Please try again.");
+    } finally {
+      state.isLoadingSourceInputs = false;
+    }
   }
 
   function openGeneratedEpisode(normalizedResponse) {
@@ -1403,23 +1874,22 @@
       dom.universalImageDropZone.addEventListener("drop", async function (event) {
         event.preventDefault();
         dom.universalImageDropZone.classList.remove("is-drag-over");
-        const file = extractReferenceImageFileFromDataTransfer(event.dataTransfer);
-        await ingestReferenceImageFile(file, {
-          missingMessage: "Drop an image file onto the image area.",
-          invalidReadMessage: "Dropped image could not be read. Try another file."
+        await ingestReferenceImageFiles(extractReferenceImageFilesFromDataTransfer(event.dataTransfer), {
+          missingMessage: "Drop one or more image files onto the image area.",
+          invalidReadMessage: "A dropped image could not be read. Try another file."
         });
       });
     }
 
     if (dom.universalImageInput) {
       dom.universalImageInput.addEventListener("change", async function () {
-        const file = dom.universalImageInput.files && dom.universalImageInput.files[0]
-          ? dom.universalImageInput.files[0]
-          : null;
-        await ingestReferenceImageFile(file, {
+        const files = listFromArrayLike(dom.universalImageInput.files).filter(Boolean);
+        await ingestReferenceImageFiles(files, {
           missingMessage: "Please choose an image.",
-          invalidReadMessage: "Image could not be read. Try selecting another file."
+          invalidReadMessage: "An image could not be read. Try selecting another file."
         });
+        // Let the same file be chosen again after it has been removed.
+        dom.universalImageInput.value = "";
       });
     }
 
@@ -1428,14 +1898,14 @@
         if (!canIngestReferenceImage()) {
           return;
         }
-        const file = extractReferenceImageFileFromDataTransfer(event.clipboardData);
-        if (!file) {
+        const files = extractReferenceImageFilesFromDataTransfer(event.clipboardData);
+        if (files.length === 0) {
           return;
         }
         event.preventDefault();
-        await ingestReferenceImageFile(file, {
+        await ingestReferenceImageFiles(files, {
           missingMessage: "Paste an image from your clipboard into the Generate Episode view.",
-          invalidReadMessage: "Pasted image could not be read. Try copying it again."
+          invalidReadMessage: "A pasted image could not be read. Try copying it again."
         });
       });
     }
@@ -1527,6 +1997,40 @@
     if (dom.episodeRenameBtn) {
       dom.episodeRenameBtn.addEventListener("click", function () {
         startEpisodeRenameEdit();
+      });
+    }
+
+    if (dom.episodeReuseInputsBtn) {
+      dom.episodeReuseInputsBtn.addEventListener("click", async function () {
+        await reuseInputsFromCurrentEpisode();
+      });
+    }
+
+    if (dom.episodeRestorePreviousBtn) {
+      dom.episodeRestorePreviousBtn.addEventListener("click", async function () {
+        await restorePreviousVersionOfCurrentEpisode();
+      });
+    }
+
+    if (dom.regenerateBtn) {
+      dom.regenerateBtn.addEventListener("click", function () {
+        showRegenerateConfirmModal();
+      });
+    }
+
+    if (dom.regenerateConfirmCancel) {
+      dom.regenerateConfirmCancel.addEventListener("click", function () {
+        hideRegenerateConfirmModal();
+      });
+    }
+
+    if (dom.regenerateConfirmOk) {
+      dom.regenerateConfirmOk.addEventListener("click", async function () {
+        const lessonId = state.reuseSource ? state.reuseSource.lessonId : null;
+        hideRegenerateConfirmModal();
+        if (lessonId) {
+          await startGeneration({ regenerateLessonId: lessonId });
+        }
       });
     }
 
@@ -2450,6 +2954,8 @@
       resetLoadedLessonState();
       state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
+      // A name the user gave the episode takes the place of the generated title.
+      state.lesson.displayName = String(payload.customDisplayName || "").trim();
       const loadedLessonId = String(normalizedId || "").trim();
       const libraryEntry = (state.libraryLessons || []).find(function (entry) {
         return String(entry && entry.lessonId || "").trim() === loadedLessonId;
@@ -2461,7 +2967,12 @@
       state.scriptMeta = normalizedResponse.script;
       state.diagnostics = normalizedResponse.diagnostics;
       state.currentLoadedLibraryLessonId = normalizedId;
-      void incrementLibraryLessonPlayCount(normalizedId);
+      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
+      setPreviousVersionAvailability(payload.previousVersionAvailable === true);
+      // Reloading an episode after switching its version is not another play.
+      if (!(options && options.skipPlayCount === true)) {
+        void incrementLibraryLessonPlayCount(normalizedId);
+      }
 
       const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
       state.transcriptSections = transcriptModel.sections;
@@ -3103,6 +3614,9 @@
     state.responseKind = "legacy_lesson";
     state.diagnostics = null;
     state.currentLoadedLibraryLessonId = null;
+    setSourceInputsAvailability(false);
+    setPreviousVersionAvailability(false);
+    showEpisodeActionStatus("");
     state.manualScrollSuspendedByUser = false;
     state.isProgrammaticScroll = false;
     state.manualScrollIntent = false;
@@ -3405,29 +3919,97 @@
   }
 
   function clearReferenceImageState() {
-    state.referenceImage = null;
-    state.referenceImageError = "";
+    state.referenceImages = [];
     if (dom.universalImageInput) {
       dom.universalImageInput.value = "";
     }
     renderReferenceImageState();
   }
 
+  function buildReferenceImageItemButton(label, ariaLabel, disabled, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button compact";
+    button.textContent = label;
+    button.setAttribute("aria-label", ariaLabel);
+    button.disabled = Boolean(disabled);
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  // One numbered thumbnail per attached image, in sending order, each with its
+  // own controls to move it earlier or later or to remove it.
   function renderReferenceImageState() {
-    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
+    const images = state.referenceImages;
+    const total = images.length;
     if (dom.universalImageDropZone) {
       dom.universalImageDropZone.classList.remove("is-drag-over");
     }
-    if (dom.universalImagePreview) {
-      dom.universalImagePreview.hidden = !hasImage;
-      dom.universalImagePreview.src = hasImage ? state.referenceImage.dataUrl : "";
+    if (dom.universalImageList) {
+      dom.universalImageList.innerHTML = "";
+      images.forEach(function (image, index) {
+        const position = index + 1;
+        const item = document.createElement("li");
+        item.className = "reference-image-item";
+
+        const thumbnail = document.createElement("img");
+        thumbnail.className = "reference-image-thumb";
+        thumbnail.src = image.dataUrl;
+        thumbnail.alt = "Reference image " + position + " of " + total;
+        item.appendChild(thumbnail);
+
+        const label = document.createElement("span");
+        label.className = "reference-image-item-label";
+        label.textContent = "Image " + position + " of " + total;
+        item.appendChild(label);
+
+        const actions = document.createElement("div");
+        actions.className = "reference-image-item-actions";
+        actions.appendChild(buildReferenceImageItemButton(
+          "Earlier", "Move image " + position + " earlier", index === 0,
+          function () { moveReferenceImage(index, -1); }
+        ));
+        actions.appendChild(buildReferenceImageItemButton(
+          "Later", "Move image " + position + " later", index === total - 1,
+          function () { moveReferenceImage(index, 1); }
+        ));
+        actions.appendChild(buildReferenceImageItemButton(
+          "Remove", "Remove image " + position, false,
+          function () { removeReferenceImage(index); }
+        ));
+        item.appendChild(actions);
+
+        dom.universalImageList.appendChild(item);
+      });
+      dom.universalImageList.hidden = total === 0;
+    }
+    if (dom.universalImageHelp) {
+      dom.universalImageHelp.textContent = describeReferenceImageLimits();
     }
     if (dom.universalImageRemoveBtn) {
-      dom.universalImageRemoveBtn.disabled = !hasImage;
+      dom.universalImageRemoveBtn.disabled = total === 0;
     }
     if (dom.universalImageSelectBtn) {
       dom.universalImageSelectBtn.disabled = false;
     }
+  }
+
+  function removeReferenceImage(index) {
+    if (index < 0 || index >= state.referenceImages.length) {
+      return;
+    }
+    state.referenceImages.splice(index, 1);
+    updateGenerationFormState();
+  }
+
+  function moveReferenceImage(index, offset) {
+    const target = index + offset;
+    if (index < 0 || index >= state.referenceImages.length || target < 0 || target >= state.referenceImages.length) {
+      return;
+    }
+    const moved = state.referenceImages.splice(index, 1)[0];
+    state.referenceImages.splice(target, 0, moved);
+    updateGenerationFormState();
   }
 
   function updateGenerateButtonState() {
@@ -3435,18 +4017,24 @@
       return;
     }
 
-    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
     const ready = isUniversalEpisodeRequestReady({
       text,
-      hasImage,
+      hasImage: state.referenceImages.length > 0,
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
+    dom.generateBtn.textContent = state.reuseSource ? "Generate as new" : "Generate Episode";
+    // Replacing an episode is offered only while its inputs are being reused.
+    if (dom.regenerateBtn) {
+      dom.regenerateBtn.hidden = !state.reuseSource;
+      dom.regenerateBtn.disabled = !ready || !state.reuseSource;
+    }
   }
 
   function updateGenerationFormState() {
     renderReferenceImageState();
+    renderReuseInputsNotice();
     updateGenerateButtonState();
   }
 
@@ -3467,44 +4055,52 @@
     return { valid: true, mimeType };
   }
 
-  async function ingestReferenceImageFile(file, messages) {
+  // Add image files to the ones already attached. Images already in the form are
+  // never touched by a failed addition. Every file that is not added is named in
+  // the error list with the reason.
+  async function ingestReferenceImageFiles(files, messages) {
     if (!canIngestReferenceImage()) {
       return false;
     }
 
     const messageConfig = messages && typeof messages === "object" ? messages : {};
-    const validation = validateReferenceImageFile(file);
-    if (!validation.valid) {
-      state.referenceImage = null;
-      state.referenceImageError = validation.errorCode;
-      renderReferenceImageState();
-      updateGenerateButtonState();
-      const validationMessage = validation.errorCode === "REFERENCE_IMAGE_REQUIRED"
-        ? (messageConfig.missingMessage || validation.message)
-        : validation.message;
-      showErrors([validationMessage]);
+    const candidates = Array.isArray(files) ? files.filter(Boolean) : [];
+    if (candidates.length === 0) {
+      showErrors([messageConfig.missingMessage || "Please choose an image."]);
       return false;
     }
 
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      state.referenceImage = {
-        mimeType: validation.mimeType,
-        dataUrl
-      };
-      state.referenceImageError = "";
-      clearErrors();
-      renderReferenceImageState();
-      updateGenerateButtonState();
-      return true;
-    } catch (_error) {
-      state.referenceImage = null;
-      state.referenceImageError = "REFERENCE_IMAGE_INVALID";
-      renderReferenceImageState();
-      updateGenerateButtonState();
-      showErrors([messageConfig.invalidReadMessage || "Image could not be read. Try selecting another file."]);
+    const plan = planReferenceImageAdditions(state.referenceImages, candidates);
+    const problems = plan.rejections.slice();
+
+    for (const index of plan.acceptedIndexes) {
+      const file = candidates[index];
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        // Re-check at the moment of adding: another drop or paste may have
+        // filled the form while this file was being read.
+        if (state.referenceImages.length >= REFERENCE_IMAGE_MAX_COUNT) {
+          problems.push("At most " + REFERENCE_IMAGE_MAX_COUNT + " images can be attached.");
+          break;
+        }
+        state.referenceImages.push({
+          mimeType: String(file.type || "").trim().toLowerCase(),
+          dataUrl,
+          byteLength: Number(file.size) || estimateDataUrlByteLength(dataUrl),
+          name: typeof file.name === "string" ? file.name : ""
+        });
+      } catch (_error) {
+        problems.push(messageConfig.invalidReadMessage || "An image could not be read. Try selecting another file.");
+      }
+    }
+
+    updateGenerationFormState();
+    if (problems.length > 0) {
+      showErrors(problems);
       return false;
     }
+    clearErrors();
+    return true;
   }
 
   function readFileAsDataUrl(file) {
@@ -3520,21 +4116,22 @@
     });
   }
 
-  function getReferenceImagePayloadFromState() {
-    if (!state.referenceImage || !state.referenceImage.dataUrl) {
-      return null;
-    }
-
-    return {
-      mimeType: String(state.referenceImage.mimeType || "").trim().toLowerCase(),
-      dataUrl: String(state.referenceImage.dataUrl || "").trim()
-    };
+  function getReferenceImagesPayloadFromState() {
+    return state.referenceImages
+      .filter(function (image) {
+        return image && image.dataUrl;
+      })
+      .map(function (image) {
+        return {
+          mimeType: String(image.mimeType || "").trim().toLowerCase(),
+          dataUrl: String(image.dataUrl || "").trim()
+        };
+      });
   }
 
   function getSelectedPracticeLengthFromDom() {
-    const VALID_PRACTICE_LENGTHS = ["short", "normal", "long"];
     const raw = dom.practiceLengthSelect ? String(dom.practiceLengthSelect.value || "").trim() : "";
-    return VALID_PRACTICE_LENGTHS.includes(raw) ? raw : "normal";
+    return PRACTICE_LENGTHS.includes(raw) ? raw : DEFAULT_PRACTICE_LENGTH;
   }
 
   function getProgressStageLabel(stage) {
@@ -3705,14 +4302,23 @@
     }
   }
 
-  async function requestGenerationWithProgress(requestPayload) {
-    const response = await fetch("/api/generate-episode?streamProgress=1", {
+  // With regenerateLessonId the same request goes to that episode's regenerate
+  // route, which replaces its content instead of creating a new episode.
+  async function requestGenerationWithProgress(requestPayload, options) {
+    const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
+    const requestInit = {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
       body: JSON.stringify(requestPayload)
-    });
+    };
+    const response = regenerateLessonId
+      ? await fetch(
+        "/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1",
+        requestInit
+      )
+      : await fetch("/api/generate-episode?streamProgress=1", requestInit);
 
     const contentType = String(response.headers.get("content-type") || "").toLowerCase();
     if (!response.body || contentType.includes("application/json")) {
@@ -3773,13 +4379,44 @@
   }
 
   async function onGenerateClicked() {
+    await startGeneration({});
+  }
+
+  function showRegenerateConfirmModal() {
+    const reuse = state.reuseSource;
+    if (!reuse || state.isGenerating) {
+      return;
+    }
+    if (dom.regenerateConfirmMessage) {
+      dom.regenerateConfirmMessage.textContent = "This replaces the content of "
+        + (reuse.displayName ? "\u201c" + reuse.displayName + "\u201d" : "the original episode")
+        + " with a new version generated from this form. Its link, name, favorite status and creation date stay the same. "
+        + "The current version is kept so you can restore it once."
+        + (reuse.previousVersionAvailable
+          ? " The previous version saved for it earlier will be permanently removed."
+          : "");
+    }
+    if (dom.regenerateConfirmModal) {
+      dom.regenerateConfirmModal.hidden = false;
+    }
+  }
+
+  function hideRegenerateConfirmModal() {
+    if (dom.regenerateConfirmModal) {
+      dom.regenerateConfirmModal.hidden = true;
+    }
+  }
+
+  // Start generating from the form. With options.regenerateLessonId the result
+  // replaces that episode's content in place; otherwise it becomes a new episode.
+  async function startGeneration(options) {
     if (state.isGenerating) {
       return;
     }
 
+    const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
-    const hasImage = Boolean(state.referenceImage && state.referenceImage.dataUrl);
-    if (!text && !hasImage) {
+    if (!text && state.referenceImages.length === 0) {
       showErrors(["Enter some text or add an image before generating."]);
       return;
     }
@@ -3789,7 +4426,7 @@
     // that no synthetic topic is ever written into the textarea and read back.
     const requestPayload = buildUniversalEpisodeRequestPayload({
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
-      image: getReferenceImagePayloadFromState(),
+      images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
       practiceLength: getSelectedPracticeLengthFromDom()
     });
@@ -3803,20 +4440,27 @@
     dom.repairStatus.hidden = true;
     clearErrors();
 
-    await generateMilestone2Lesson(requestPayload);
+    await generateMilestone2Lesson(requestPayload, { regenerateLessonId });
   }
 
-  async function generateMilestone2Lesson(requestPayload) {
+  async function generateMilestone2Lesson(requestPayload, options) {
+    const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     try {
       resetLoadedLessonState();
 
-      const payload = await requestGenerationWithProgress(requestPayload);
+      const payload = await requestGenerationWithProgress(requestPayload, { regenerateLessonId });
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {
         const errorLines = [
           (payload && payload.userMessage) || "Could not generate a valid episode. Your input was preserved. Please retry."
         ];
+        if (regenerateLessonId) {
+          errorLines.push("The existing episode was not changed. Your edits are still in this form.");
+        }
+        for (const explanation of describeKnownGenerationFailures(payload && payload.errorCodes)) {
+          errorLines.push(explanation);
+        }
         if (payload && payload.orchestrationStage) {
           errorLines.push("Stage: " + String(payload.orchestrationStage));
         }
@@ -3862,6 +4506,14 @@
 
       state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
+      state.lesson.displayName = String(payload.customDisplayName || "").trim();
+      if (regenerateLessonId) {
+        // The regenerated episode keeps its favorite status.
+        const regeneratedEntry = (state.libraryLessons || []).find(function (entry) {
+          return String(entry && entry.lessonId || "").trim() === regenerateLessonId;
+        });
+        state.lesson.isFavorite = Boolean(regeneratedEntry && regeneratedEntry.isFavorite);
+      }
       state.sync = normalizedResponse.sync;
       state.syncInstances = buildSyncInstancesForCurrentLesson();
       state.audioMeta = normalizedResponse.audio;
@@ -3876,6 +4528,16 @@
       updateEpisodeFavoriteBtnState();
       dom.lessonView.hidden = false;
       openGeneratedEpisode(normalizedResponse);
+      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
+      setPreviousVersionAvailability(payload.previousVersionAvailable === true);
+      if (regenerateLessonId) {
+        if (state.reuseSource && state.reuseSource.lessonId === regenerateLessonId) {
+          state.reuseSource.previousVersionAvailable = payload.previousVersionAvailable === true;
+        }
+        showEpisodeActionStatus(
+          "Episode regenerated. The version it replaced is kept: use \u201cRestore previous version\u201d to switch back."
+        );
+      }
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);

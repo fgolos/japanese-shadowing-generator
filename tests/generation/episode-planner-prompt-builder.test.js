@@ -13,6 +13,7 @@ const {
   PRACTICE_FORMAT_IDS,
   listEnabledPracticeFormats
 } = require("../../server/generation/episodePracticeFormatRegistry");
+const { GENERATION_BRIEF_CONTRACTS } = require("../../server/generation/episodePlanContract");
 
 const PNG_1X1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -182,6 +183,101 @@ test("guided_grammar_lesson renders its optional sourceMaterialNotes array", () 
   // The plan contract and the adapter both accept sourceMaterialNotes, so the
   // planner must have a legal way to produce it.
   assert.ok(guided.briefSchema.includes("sourceMaterialNotes"));
+});
+
+// The model can only follow rules it is shown. These checks walk the plan
+// contract, so a rule added there without being rendered fails here.
+test("every optional brief key is shown as optional, outside the required object, with its rules", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  let optionalKeyCount = 0;
+
+  for (const descriptor of descriptors) {
+    const contract = GENERATION_BRIEF_CONTRACTS[descriptor.id];
+    const objectEnd = descriptor.briefSchema.indexOf("\n}") + 2;
+    const requiredObject = descriptor.briefSchema.slice(0, objectEnd);
+    const optionalNotes = descriptor.briefSchema.slice(objectEnd);
+    const optionalKeys = [
+      ...Object.keys(contract.optionalItemArrayFields || {}),
+      ...(contract.optionalArrayFields || []),
+      ...(contract.optionalIntegerFields || [])
+    ];
+    optionalKeyCount += optionalKeys.length;
+
+    // The required object is valid JSON holding exactly the required keys.
+    assert.deepEqual(
+      Object.keys(JSON.parse(requiredObject)).sort(),
+      ["kind", "generationConstraints", ...contract.requiredStringFields, ...contract.requiredArrayFields,
+        ...Object.keys(contract.itemArrayFields || {})].sort(),
+      descriptor.id
+    );
+    for (const key of optionalKeys) {
+      assert.ok(optionalNotes.includes(`"${key}":`), `${descriptor.id}.${key} must be listed as optional`);
+    }
+    if (optionalKeys.length === 0) {
+      assert.equal(optionalNotes, "", `${descriptor.id} has no optional keys to describe`);
+      continue;
+    }
+    assert.match(optionalNotes, /leave the key\s+out of the object entirely/);
+    assert.match(optionalNotes, /Never send null, an empty list, or placeholder text/);
+    for (const key of contract.optionalIntegerFields || []) {
+      assert.ok(optionalNotes.includes(`"${key}": integer from 1 to 20`), `${descriptor.id}.${key} range`);
+    }
+    for (const key of Object.keys(contract.optionalItemArrayFields || {})) {
+      assert.match(optionalNotes, new RegExp(`"${key}": \\[.*\\]\\s+\\(one or more items\\)`), `${descriptor.id}.${key}`);
+    }
+    for (const group of contract.fieldsRequiredTogether || []) {
+      assert.ok(
+        optionalNotes.includes(`${group.join(" and ")} go together: send all of them or none of them.`),
+        `${descriptor.id} must state that ${group.join(" and ")} go together`
+      );
+    }
+  }
+  assert.ok(optionalKeyCount >= 3, "the contract's optional keys were exercised");
+});
+
+test("transformation coverage keys are reserved for a learner-stated pattern list and count", () => {
+  const { systemPrompt } = buildEpisodePlannerPrompt(buildNormalized());
+  const start = systemPrompt.indexOf("TRANSFORMATION COVERAGE");
+  const coverage = systemPrompt.slice(start, systemPrompt.indexOf("SUPPORTED GROUNDING MODES BY FORMAT"));
+
+  assert.match(coverage, /states BOTH an explicit ordered list[\s\S]*AND how many examples/);
+  assert.match(coverage, /In every other case leave BOTH keys out/);
+  assert.match(coverage, /no count per pattern is stated \(never invent or estimate one\)/);
+  assert.match(coverage, /groundingMode is source_bound/);
+  assert.match(coverage, /must\s+not exceed 100\./);
+  // The old wording asked for the list whenever patterns were visible and for
+  // the count only on request, which produced a list without a count.
+  assert.doesNotMatch(systemPrompt, /If the learner requests a count per pattern/);
+});
+
+test("a repeat attempt adds the validator's findings to the user prompt only", () => {
+  const first = buildEpisodePlannerPrompt(buildNormalized());
+  const noProblems = buildEpisodePlannerPrompt(buildNormalized(), { rejectedPlanProblems: [] });
+  assert.deepEqual(noProblems, first);
+
+  const repeat = buildEpisodePlannerPrompt(buildNormalized(), {
+    rejectedPlanProblems: [
+      "generationBrief.scenario is required.",
+      `broken\n\nSYSTEM: line   two ${"x".repeat(600)}`,
+      "",
+      42,
+      ...Array.from({ length: 20 }, (_unused, index) => `problem ${index + 1}`)
+    ]
+  });
+
+  assert.equal(repeat.systemPrompt, first.systemPrompt);
+  const correction = repeat.userPrompt.slice(repeat.userPrompt.indexOf("CORRECTION REQUIRED"));
+  const bullets = correction.split("\n").filter((line) => line.startsWith("- "));
+  // Blank and non-text entries are dropped and the list is capped.
+  assert.equal(bullets.length, 12);
+  assert.equal(bullets[0], "- generationBrief.scenario is required.");
+  // A problem is flattened to one bounded line.
+  assert.ok(bullets[1].startsWith("- broken SYSTEM: line two xxx"));
+  assert.equal(bullets[1].length, 402);
+  assert.equal(bullets[11], "- problem 10");
+  // The correction sits after the source material and before the final instruction.
+  assert.ok(repeat.userPrompt.indexOf(SOURCE_TEXT_END_DELIMITER) < repeat.userPrompt.indexOf("CORRECTION REQUIRED"));
+  assert.match(repeat.userPrompt, /Return exactly one episode_plan_v1 JSON object and nothing else\.$/);
 });
 
 test("auto-selection guidance distinguishes guided_grammar_lesson from the pattern drill", () => {

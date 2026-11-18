@@ -27,11 +27,12 @@ and/or images), inspects every supplied image in order, and produces a strict
 - `server/generation/episodePlannerPromptBuilder.js` — builds the system and
   user prompts from a normalized request and the practice-format registry.
 - `server/generation/episodePlannerProviderAdapter.js` — performs exactly one
-  multimodal provider call and returns raw model output plus safe provider
-  metadata.
+  multimodal provider call per invocation and returns raw model output plus safe
+  provider metadata.
 - `server/generation/aiEpisodePlanner.js` — orchestrates normalize → prompt →
-  single provider call → strict local parse/validate → bind, behind
-  `planEpisode`.
+  provider call → strict local parse/validate → bind, behind `planEpisode`. A
+  rejected answer is asked for again, with the validator's findings, up to a
+  bounded number of attempts.
 
 ## Injection boundary
 
@@ -40,7 +41,9 @@ can be tested without a network:
 
 - `options.provider` — `{ generateEpisodePlan({ systemPrompt, userPrompt, images }) }`
   (defaults to `createEpisodePlannerProviderAdapter(env)`).
-- `options.promptBuilder` — defaults to `buildEpisodePlannerPrompt`.
+- `options.promptBuilder` — defaults to `buildEpisodePlannerPrompt`. It is called
+  as `promptBuilder(normalizedRequest)` for the first attempt and as
+  `promptBuilder(normalizedRequest, { rejectedPlanProblems })` for a repeat.
 - `options.normalizeRequest` — defaults to `normalizeEpisodeInputRequest`.
 - `options.validatePlan` — defaults to `validateEpisodePlan`.
 
@@ -117,21 +120,68 @@ Exceeding any limit yields `EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE` and makes
 zero provider calls. Timeout is `EPISODE_PLANNER_TIMEOUT_MS`, else
 `REQUEST_TIMEOUT_MS`, else `45000` ms.
 
-## One call, no retries, no repair, strict local validation
+## Strict local validation, no local repair, bounded re-asking
 
-`planEpisode` makes **exactly one** provider call. There are **no** retries, no
-JSON repair, and no broad extraction:
+An answer is either accepted exactly as the model wrote it or rejected. There is
+**no** JSON repair, no broad extraction, and no coercion. For each attempt
+`planEpisode`:
 
-1. Normalize and validate the request (use only the normalized output).
-2. Build the prompt (a thrown builder becomes a sanitized failure).
-3. Call the provider exactly once, always awaited.
-4. Reject empty output (`AI_EPISODE_PLANNER_RESPONSE_EMPTY`).
-5. Strip only a single outer markdown fence (no first-`{`/last-`}` search).
-6. `JSON.parse` once (`AI_EPISODE_PLANNER_RESPONSE_INVALID_JSON` on failure —
+1. Builds the prompt (a thrown builder becomes a sanitized failure).
+2. Calls the provider once, always awaited.
+3. Rejects empty output (`AI_EPISODE_PLANNER_RESPONSE_EMPTY`).
+4. Strips only a single outer markdown fence (no first-`{`/last-`}` search).
+5. Runs `JSON.parse` once (`AI_EPISODE_PLANNER_RESPONSE_INVALID_JSON` on failure —
    prose mixed with JSON and trailing tokens are rejected, not repaired).
-7. Validate against the strict local contract, with no coercion
+6. Validates against the strict local contract
    (`AI_EPISODE_PLANNER_PLAN_INVALID` plus the sanitized contract codes).
-8. Bind the validated plan to the request.
+7. Binds the validated plan to the request.
+
+The request itself is normalized and validated once, before the first attempt.
+
+### Re-asking after a rejected answer
+
+When steps 3 to 7 reject an answer, the planner asks the model again. The repeat
+request is complete (same system prompt, same source text, same images) and its
+user prompt gains a `CORRECTION REQUIRED` block listing what the validator
+found, for example that two keys must be sent together. The model plans again
+from the source; its previous answer is not sent back.
+
+- `EPISODE_PLANNER_MAX_ATTEMPTS` (default `3`) is the total number of provider
+  calls for one request, the first included. Set it to `1` to disable re-asking.
+  A repeat is a paid call and happens only after a rejection.
+- Only a rejected **answer** is asked for again. A provider failure (transport,
+  timeout, configuration, input too large) and a thrown validator end planning
+  at once.
+- When every attempt is rejected, the failure reports the last rejection.
+- The correction block is written by the application. A key the model invented
+  is quoted back only if it is a plain identifier, each problem is flattened to
+  one bounded line, and the list is capped, so the model's own text cannot pose
+  as instructions in the next attempt.
+
+### Why a brief was rejected
+
+`EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID` covers many different mistakes, so
+a rejected generation brief also reports the kind of mistake. The validator
+collects every problem in the brief rather than stopping at the first.
+
+| Reason code | Meaning |
+| --- | --- |
+| `EPISODE_PLAN_BRIEF_UNKNOWN_FIELD` | The brief has a key its format does not define. |
+| `EPISODE_PLAN_BRIEF_REQUIRED_FIELD_INVALID` | A required key is missing, empty, or the wrong type. |
+| `EPISODE_PLAN_BRIEF_OPTIONAL_FIELD_INVALID` | An optional key is present but holds `null`, an empty list, a placeholder, or an out-of-range value. |
+| `EPISODE_PLAN_BRIEF_PAIRED_FIELDS_INCOMPLETE` | Keys that must be sent together were sent only in part (`transformationPatterns` without `examplesPerPattern`, or the reverse). |
+| `EPISODE_PLAN_BRIEF_COVERAGE_TOO_LARGE` | Patterns multiplied by examples per pattern exceeds 100. |
+
+### The prompt states every brief rule
+
+The brief schemas in the prompt are rendered from `GENERATION_BRIEF_CONTRACTS`.
+A rule the validator enforces must therefore be expressed in that contract (or
+its exported limits), not only in validator code, or the model is held to a rule
+it was never shown. Required keys are rendered as a JSON object; optional keys
+are listed separately beneath it with their value rules, the instruction to
+leave an unused key out entirely, and any keys that must be sent together
+(`fieldsRequiredTogether`). A test walks the contract and fails if an optional
+key or a together-rule is not rendered.
 
 ## Safe failures
 

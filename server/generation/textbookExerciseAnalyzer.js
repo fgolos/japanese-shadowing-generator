@@ -118,7 +118,10 @@ function parseProviderAnalysisJson(rawOutput) {
   }
 }
 
-function buildDeterministicMockAnalysis(optionalInstruction) {
+// With several images the mock spreads its fixed items over them in order, so
+// mock runs exercise the same per-image provenance a real analysis reports.
+function buildDeterministicMockAnalysis(optionalInstruction, imageCount) {
+  const mockImageCount = Number.isInteger(imageCount) && imageCount > 1 ? imageCount : 1;
   const note = normalizeOptionalText(optionalInstruction);
   const objectiveDescription = note || "Practice useful Japanese sentence patterns based on learner-provided context.";
   const mockItems = [
@@ -234,7 +237,9 @@ function buildDeterministicMockAnalysis(optionalInstruction) {
     items: mockItems.map((item, index) => Object.assign({}, item, {
       sectionId: "section-1",
       sourceIndex: index + 1
-    })),
+    }, mockImageCount > 1
+      ? { sourceImageIndex: Math.floor((index * mockImageCount) / mockItems.length) + 1 }
+      : {})),
     ambiguities: [],
     diagnostics: note ? ["MOCK_TEXTBOOK_ANALYSIS", `LEARNER_NOTE:${note}`] : ["MOCK_TEXTBOOK_ANALYSIS"]
   };
@@ -299,7 +304,10 @@ function stampSyntheticProvenance(analysis, imageId) {
  *     sectionId must reference an existing section (no defaulting, no silent
  *     substitution with the first section);
  *   - sourceIndex values must be exactly 1..N in array order (no silent repair);
- *     missing, duplicate, reordered, or out-of-range indexes are rejected.
+ *     missing, duplicate, reordered, or out-of-range indexes are rejected;
+ *   - with several images every item must name the image it was read from
+ *     (sourceImageIndex, 1-based) and items must stay in image order. With one
+ *     image the field is optional but may not name any other image.
  * Provenance is stamped only after every check passes. Source text is never
  * altered, and the base64 image is never persisted.
  */
@@ -314,7 +322,7 @@ function isValidSectionObjective(objective) {
   return Boolean(description) && Boolean(fromForm) && Boolean(toForm) && mustPreserve.length > 0;
 }
 
-function validateAndStampImageProvenance(analysis, imageId) {
+function validateAndStampImageProvenance(analysis, imageCount) {
   if (!analysis || typeof analysis !== "object") {
     return { ok: false, diagnostics: ["analysis missing"] };
   }
@@ -355,8 +363,33 @@ function validateAndStampImageProvenance(analysis, imageId) {
   const sectionIds = new Set(sections.map((section) => section.id));
 
   const stampedItems = [];
+  let previousImageIndex = 1;
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index] || {};
+
+    const rawImageIndex = item.sourceImageIndex;
+    let imageIndex = 1;
+    if (imageCount > 1) {
+      if (!Number.isInteger(rawImageIndex) || rawImageIndex < 1 || rawImageIndex > imageCount) {
+        return {
+          ok: false,
+          diagnostics: [`item[${index}] sourceImageIndex must be an integer from 1 to ${imageCount}`]
+        };
+      }
+      if (rawImageIndex < previousImageIndex) {
+        return {
+          ok: false,
+          diagnostics: [`item[${index}] sourceImageIndex ${rawImageIndex} goes back to an earlier image`]
+        };
+      }
+      imageIndex = rawImageIndex;
+      previousImageIndex = rawImageIndex;
+    } else if (rawImageIndex !== undefined && rawImageIndex !== 1) {
+      return {
+        ok: false,
+        diagnostics: [`item[${index}] sourceImageIndex must be 1 when only one image is attached`]
+      };
+    }
 
     const rawSourceIndex = item.sourceIndex;
     if (!Number.isInteger(rawSourceIndex)) {
@@ -379,15 +412,19 @@ function validateAndStampImageProvenance(analysis, imageId) {
     }
     const sectionId = rawSectionId;
 
-    stampedItems.push(Object.assign({}, item, {
+    // sourceImageIndex is folded into provenance.imageId, so stamped items keep
+    // the same shape whether one image or several were analyzed.
+    const stampedItem = Object.assign({}, item, {
       sectionId,
       sourceIndex: index + 1,
       provenance: {
-        imageId,
+        imageId: `image-${imageIndex}`,
         sectionId,
         sourceIndex: index + 1
       }
-    }));
+    });
+    delete stampedItem.sourceImageIndex;
+    stampedItems.push(stampedItem);
   }
 
   return {
@@ -408,30 +445,18 @@ function createTextbookExerciseAnalyzer(env, options) {
   async function analyze(input) {
     const source = input && typeof input === "object" ? input : {};
 
-    // Source-bound integrity: exactly one source image is supported. Reject any
-    // conflicting input that represents more than one source image — both when
-    // `images` carries multiple entries and when a single `image` is combined
-    // with a non-empty `images` array. Fail explicitly rather than silently
-    // using only the first image.
+    // Source-bound integrity: every supplied image is analyzed, in order, as one
+    // worksheet. `image` is shorthand for a single image and comes first when it
+    // is combined with `images`. No image is ever silently dropped.
     const hasSingleImage = Boolean(source.image && typeof source.image === "object");
     const imagesArray = Array.isArray(source.images)
       ? source.images.filter((candidate) => candidate && typeof candidate === "object")
       : [];
-    const totalImageSources = (hasSingleImage ? 1 : 0) + imagesArray.length;
-    if (totalImageSources > 1) {
-      return {
-        ok: false,
-        errorCode: ERROR_CODES.TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED,
-        diagnostics: [`received ${totalImageSources} source images; exactly one is supported`]
-      };
-    }
-
-    const image = hasSingleImage
-      ? source.image
-      : (imagesArray.length === 1 ? imagesArray[0] : null);
+    const sourceImages = hasSingleImage ? [source.image].concat(imagesArray) : imagesArray;
+    const imageCount = sourceImages.length;
     const optionalInstruction = normalizeOptionalText(source.optionalInstruction);
 
-    if (!image) {
+    if (imageCount === 0) {
       if (optionalInstruction) {
         const analysis = stampSyntheticProvenance(
           buildDeterministicMockAnalysis(optionalInstruction),
@@ -446,29 +471,38 @@ function createTextbookExerciseAnalyzer(env, options) {
       return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_REQUIRED, diagnostics: [] };
     }
 
-    const imageMimeType = normalizeOptionalText(image.mimeType).toLowerCase();
-    if (!SUPPORTED_IMAGE_MIME_TYPES.has(imageMimeType)) {
-      return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_TYPE_UNSUPPORTED, diagnostics: [] };
-    }
-
-    const parsedDataUrl = parseDataUrlImage(image.dataUrl);
-    if (!parsedDataUrl) {
-      return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_INVALID, diagnostics: [] };
-    }
-
     const maxImageBytes = Number.isFinite(Number(source.maxImageBytes))
       ? Math.max(1, Math.round(Number(source.maxImageBytes)))
       : 4 * 1024 * 1024;
-    if (parsedDataUrl.buffer.length > maxImageBytes) {
-      return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_TOO_LARGE, diagnostics: [] };
+    const providerImages = [];
+    for (let index = 0; index < imageCount; index += 1) {
+      const image = sourceImages[index];
+      // Name the offending image only when there is more than one to tell apart.
+      const diagnostics = imageCount > 1 ? [`image ${index + 1} of ${imageCount}`] : [];
+
+      const mimeType = normalizeOptionalText(image.mimeType).toLowerCase();
+      if (!SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) {
+        return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_TYPE_UNSUPPORTED, diagnostics };
+      }
+
+      const parsedDataUrl = parseDataUrlImage(image.dataUrl);
+      if (!parsedDataUrl) {
+        return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_INVALID, diagnostics };
+      }
+
+      if (parsedDataUrl.buffer.length > maxImageBytes) {
+        return { ok: false, errorCode: ERROR_CODES.TEXTBOOK_IMAGE_TOO_LARGE, diagnostics };
+      }
+
+      providerImages.push({ dataUrl: String(image.dataUrl || ""), mimeType });
     }
 
     let analysis;
 
     if (mode === "mock" || !adapter || typeof adapter.generateTextbookExerciseAnalysis !== "function") {
-      analysis = buildDeterministicMockAnalysis(optionalInstruction);
+      analysis = buildDeterministicMockAnalysis(optionalInstruction, imageCount);
     } else {
-      const prompt = buildTextbookExerciseAnalysisPrompt({ optionalInstruction });
+      const prompt = buildTextbookExerciseAnalysisPrompt({ optionalInstruction, imageCount });
       const maxAttempts = Number.isFinite(Number(env && env.TEXTBOOK_ANALYSIS_MAX_ATTEMPTS))
         ? Math.max(1, Math.round(Number(env.TEXTBOOK_ANALYSIS_MAX_ATTEMPTS)))
         : 3;
@@ -479,8 +513,7 @@ function createTextbookExerciseAnalyzer(env, options) {
         try {
           providerResult = await adapter.generateTextbookExerciseAnalysis({
             prompt,
-            imageDataUrl: String(image.dataUrl || ""),
-            imageMimeType,
+            images: providerImages,
             input: {
               optionalInstruction
             }
@@ -564,9 +597,9 @@ function createTextbookExerciseAnalyzer(env, options) {
     }
 
     // Fail-closed provenance: the uploaded worksheet is the single source of
-    // truth, so section/source-index metadata is validated (never repaired)
-    // before provenance is stamped.
-    const stamped = validateAndStampImageProvenance(analysis, "image-1");
+    // truth, so section/source-index/image metadata is validated (never
+    // repaired) before provenance is stamped.
+    const stamped = validateAndStampImageProvenance(analysis, imageCount);
     if (!stamped.ok) {
       return {
         ok: false,
