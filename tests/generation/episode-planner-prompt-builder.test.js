@@ -171,3 +171,32 @@ test("the builder does not mutate its argument", () => {
   buildEpisodePlannerPrompt(normalized);
   assert.deepEqual(normalized, snapshot);
 });
+
+test("guided_grammar_lesson renders its optional sourceMaterialNotes array", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  const guided = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON);
+  assert.ok(guided, "guided_grammar_lesson is a selectable format");
+  assert.ok(guided.briefSchema.includes('"kind": "guided_grammar_lesson"'));
+  assert.ok(guided.briefSchema.includes("grammarFocus"));
+  assert.ok(guided.briefSchema.includes("lessonScopeSummary"));
+  // The plan contract and the adapter both accept sourceMaterialNotes, so the
+  // planner must have a legal way to produce it.
+  assert.ok(guided.briefSchema.includes("sourceMaterialNotes"));
+});
+
+test("auto-selection guidance distinguishes guided_grammar_lesson from the pattern drill", () => {
+  const descriptors = buildEnabledFormatPromptDescriptor();
+  const guided = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON);
+  const progressive = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL);
+
+  assert.ok(guided.selectionGuidance.includes("progressive_sentence_drill"));
+  assert.ok(progressive.selectionGuidance.includes("guided_grammar_lesson"));
+  assert.ok(guided.selectionGuidance.includes("sourceMaterialNotes"));
+  // The lesson topology is code-owned; planner constraints that restate it
+  // reach the semantic reviewer as requirements no content can satisfy.
+  assert.ok(guided.selectionGuidance.includes("never about the lesson format"));
+
+  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  const combined = `${prompt.systemPrompt}\n${prompt.userPrompt}`;
+  assert.ok(combined.includes("guided_grammar_lesson"));
+});

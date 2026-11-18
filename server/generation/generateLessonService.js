@@ -11,6 +11,7 @@ const { createPodcastDrillPass1Generator } = require("./podcastDrillPass1Generat
 const { createTextbookExerciseAnalyzer } = require("./textbookExerciseAnalyzer");
 const { createTextbookExerciseDrillGenerator } = require("./textbookExerciseDrillGenerator");
 const { createVocabularyDrillGenerator } = require("./vocabularyDrillGenerator");
+const { createGuidedGrammarLessonGenerator } = require("./guidedGrammarLessonGenerator");
 const { assemblePass2Episode } = require("./podcastDrillPass2Assembler");
 const { validateEpisodeV1 } = require("./episodeV1Contract");
 const { generatePodcastDrillAudioPackage } = require("./generatePodcastDrillAudioPackage");
@@ -52,6 +53,8 @@ function createGenerateLessonService(env, options) {
     || createTextbookExerciseDrillGenerator(env, { adapter });
   const vocabularyDrillGenerator = (options && options.vocabularyDrillGenerator)
     || createVocabularyDrillGenerator(env, { adapter });
+  const guidedGrammarLessonGenerator = (options && options.guidedGrammarLessonGenerator)
+    || createGuidedGrammarLessonGenerator(env, { adapter });
   const podcastDrillPass2Assembler = (options && options.podcastDrillPass2Assembler)
     || { assemblePass2Episode };
   const podcastDrillAudioGenerator = (options && options.podcastDrillAudioGenerator)
@@ -369,6 +372,132 @@ function createGenerateLessonService(env, options) {
             {
               pass1Diagnostics: ["TEXTBOOK_ANALYSIS_OK", ...(drillResult.diagnostics || [])],
               pass1Warnings: []
+            }
+          );
+        } catch (error) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            (error && error.code) || ERROR_CODES.PROVIDER_ERROR,
+            (error && error.stage) || "episode_scaffolding",
+            [String((error && error.message) || "Episode scaffolding failed")],
+            [],
+            []
+          );
+        }
+      }
+
+      if (generationInput.canonicalEpisodeType === "guided_grammar_lesson") {
+        await trackStage("generating_script");
+        const guidedResult = await guidedGrammarLessonGenerator.generate({
+          topic: requestedTopic,
+          grammarFocus: normalizeOptionalText(generationInput.grammarFocus)
+            || normalizeOptionalText(generationInput.learnerBoundary && generationInput.learnerBoundary.grammarFocus)
+            || requestedTopic,
+          learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
+            || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
+          learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
+          sourceMaterial: normalizeOptionalText(generationInput.sourceMaterial),
+          bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
+          targetDurationSec: resolvedTargetDurationSec,
+          practiceLength: resolvedPracticeLength
+        });
+
+        if (!guidedResult.ok) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            guidedResult.errorCode || ERROR_CODES.GUIDED_GRAMMAR_LESSON_GENERATION_INVALID,
+            guidedResult.stage || "guided_grammar_lesson_generation",
+            guidedResult.diagnostics || []
+          );
+        }
+
+        const guidedContractValidation = validateEpisodeV1(guidedResult.episode);
+        if (!guidedContractValidation.valid) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            ERROR_CODES.GUIDED_GRAMMAR_LESSON_GENERATION_INVALID,
+            "episode_contract",
+            guidedContractValidation.diagnostics || []
+          );
+        }
+
+        await trackStage("script_generated");
+
+        try {
+          await trackStage("composing_episode");
+          const scaffoldingResultRaw = await episodeComposer(
+            guidedResult.episode,
+            resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
+            { targetDurationSec: resolvedTargetDurationSec }
+          );
+          const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+          await trackStage("episode_composed");
+
+          if (artifactStore && typeof podcastDrillAudioGenerator === "function") {
+            try {
+              await trackStage("generating_audio");
+              const audioPackage = await podcastDrillAudioGenerator(scaffoldingResult, {
+                env,
+                speechMode: env.SPEECH_MODE,
+                speechProvider: env.SPEECH_PROVIDER,
+                ffmpegPath: env.FFMPEG_PATH,
+                ffprobePath: env.FFPROBE_PATH,
+                mp3Bitrate: env.MP3_BITRATE
+              });
+              await trackStage("audio_generated");
+
+              let artifactRecord;
+              await trackStage("saving_artifacts");
+              try {
+                artifactRecord = await artifactStore.writeArtifacts({
+                  requestId: baseMeta.requestId,
+                  mp3Buffer: audioPackage.audio.mp3Buffer,
+                  scriptBuffer: audioPackage.script.txtBuffer,
+                  lessonTitle: scaffoldingResult.episode.title
+                });
+              } catch (_error) {
+                await artifactStore.removeRequestArtifacts(baseMeta.requestId).catch(() => null);
+                return buildEpisodePodcastDrillRealFailurePayload(
+                  baseMeta,
+                  ERROR_CODES.ARTIFACT_WRITE_FAILED,
+                  "artifact_write",
+                  ["Failed to write audio artifacts"],
+                  [],
+                  []
+                );
+              }
+
+              return buildEpisodePodcastDrillRealSuccessPayloadWithAudio(
+                scaffoldingResult,
+                audioPackage,
+                artifactRecord,
+                baseMeta,
+                {
+                  pass1Diagnostics: guidedResult.diagnostics || [],
+                  pass1Warnings: guidedResult.warnings || [],
+                  guidedGrammarProfile: guidedResult.grammarProfile || null
+                }
+              );
+            } catch (audioError) {
+              const audioErrorCode = (audioError && audioError.code) || ERROR_CODES.PACKAGE_GENERATION_FAILED;
+              return buildEpisodePodcastDrillRealFailurePayload(
+                baseMeta,
+                audioErrorCode,
+                "audio_generation",
+                [String((audioError && audioError.message) || "Audio generation failed")],
+                [],
+                []
+              );
+            }
+          }
+
+          return buildEpisodePodcastDrillRealSuccessPayload(
+            scaffoldingResult,
+            baseMeta,
+            {
+              pass1Diagnostics: guidedResult.diagnostics || [],
+              pass1Warnings: guidedResult.warnings || [],
+              guidedGrammarProfile: guidedResult.grammarProfile || null
             }
           );
         } catch (error) {
@@ -941,7 +1070,8 @@ function createGenerateLessonService(env, options) {
           durationBudget,
           durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
-          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult),
+          ...buildGuidedGrammarProfileDiagnosticsField(payloadDetails)
         }
       },
       userMessage: "Podcast drill transcript generated successfully."
@@ -1024,7 +1154,8 @@ function createGenerateLessonService(env, options) {
           measuredDurationBudget,
           durationReview: { ...durationReview },
           ...buildGroundingDiagnosticsField(baseMeta),
-          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult)
+          ...buildRubyAnnotationDiagnosticsField(scaffoldingResult),
+          ...buildGuidedGrammarProfileDiagnosticsField(payloadDetails)
         }
       },
       audio: artifactRecord ? {
@@ -1238,6 +1369,17 @@ function buildGroundingDiagnosticsField(baseMeta) {
 // Surface the ruby annotation status counts when the annotator ran. Returns {}
 // when no ruby annotation summary is present so payloads stay unchanged for
 // formats/modes that skip ruby. Never echoes readings or original text.
+// Guided grammar lessons expose the validated grammar_profile_v1 artifact so the
+// analysis behind a lesson can be inspected and replayed. Other formats omit the
+// field entirely.
+function buildGuidedGrammarProfileDiagnosticsField(payloadDetails) {
+  const profile = payloadDetails && payloadDetails.guidedGrammarProfile;
+  if (!profile || typeof profile !== "object") {
+    return {};
+  }
+  return { guidedGrammarProfile: profile };
+}
+
 function buildRubyAnnotationDiagnosticsField(scaffoldingResult) {
   const summary = scaffoldingResult && scaffoldingResult.rubyAnnotation;
   if (!summary || typeof summary !== "object") {
@@ -1327,6 +1469,9 @@ function resolveCanonicalEpisodeType(input) {
     }
     if (normalized === "vocabulary_drill") {
       return "vocabulary_drill";
+    }
+    if (normalized === "guided_grammar_lesson") {
+      return "guided_grammar_lesson";
     }
     if (normalized === "textbook_exercise_drill_real") {
       return "transformation_drill";

@@ -6,7 +6,8 @@
     TRANSFORMATION_DRILL: "transformation_drill",
     PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
     DIALOGUE_PRACTICE: "dialogue_practice",
-    VOCABULARY_DRILL: "vocabulary_drill"
+    VOCABULARY_DRILL: "vocabulary_drill",
+    GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson"
   });
 
   const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -3832,7 +3833,13 @@
           && Array.isArray(payload.generationResult.diagnostics.details)
           ? payload.generationResult.diagnostics.details
           : [];
-        const combinedDiagnostics = validationDiagnostics.concat(generationDiagnostics)
+        const plannedFailureDiagnostics = payload
+          && payload.diagnostics
+          && Array.isArray(payload.diagnostics.validationErrors)
+          ? payload.diagnostics.validationErrors
+          : [];
+        const combinedDiagnostics = plannedFailureDiagnostics
+          .concat(validationDiagnostics, generationDiagnostics)
           .map(function (item) {
             return String(item || "").trim();
           })

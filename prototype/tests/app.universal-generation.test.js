@@ -118,7 +118,8 @@ test("universal builder forwards each explicit format unchanged with no client-s
     PRACTICE_FORMATS.DIALOGUE_PRACTICE,
     PRACTICE_FORMATS.VOCABULARY_DRILL,
     PRACTICE_FORMATS.TRANSFORMATION_DRILL,
-    PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL
+    PRACTICE_FORMATS.PROGRESSIVE_SENTENCE_DRILL,
+    PRACTICE_FORMATS.GUIDED_GRAMMAR_LESSON
   ];
 
   for (const format of formats) {
@@ -129,6 +130,19 @@ test("universal builder forwards each explicit format unchanged with no client-s
     });
     assert.equal(payload.practiceFormat, format);
   }
+});
+
+test("the guided grammar lesson is a selectable universal practice format", () => {
+  assert.equal(PRACTICE_FORMATS.GUIDED_GRAMMAR_LESSON, "guided_grammar_lesson");
+
+  const payload = buildUniversalEpisodeRequestPayload({
+    text: "\u0440\u0430\u0437\u043d\u0438\u0446\u0430 \u043c\u0435\u0436\u0434\u0443 \u0447\u0430\u0441\u0442\u0438\u0446\u0430\u043c\u0438",
+    practiceFormat: PRACTICE_FORMATS.GUIDED_GRAMMAR_LESSON,
+    targetDurationSec: 420
+  });
+
+  assert.equal(payload.practiceFormat, "guided_grammar_lesson");
+  assert.equal(Object.prototype.hasOwnProperty.call(payload, "topic"), false);
 });
 
 test("readiness: empty text and no image is not ready", () => {
@@ -151,6 +165,12 @@ test("browser generation posts to the universal /api/generate-episode endpoint",
   assert.match(source, /fetch\("\/api\/generate-episode\?streamProgress=1"/);
   // The active generation flow must not target the legacy lesson endpoint.
   assert.equal(source.includes("fetch(\"/api/generate-lesson?streamProgress=1\""), false);
+});
+
+test("planned generation failures display sanitized validation diagnostics", () => {
+  const source = readAppSource();
+  assert.match(source, /payload\.diagnostics\.validationErrors/);
+  assert.match(source, /plannedFailureDiagnostics/);
 });
 
 test("active generation flow uses the universal builder, not the legacy content-source builder", () => {

@@ -1,0 +1,516 @@
+"use strict";
+
+// Four golden guided-grammar-lesson fixtures.
+//
+// These are ARCHITECTURE fixtures, not production grammar packs. They exist to
+// prove that one generic contract pair and one deterministic builder can render
+// structurally different grammar topics:
+//
+//   1. contrast_set          - six modal constructions (the reference lesson)
+//   2. single_pattern        - one construction
+//   3. contextual_choice     - choosing between two particles by context
+//   4. transformation_system - an adjective conjugation family
+//
+// Production code must never import this file and must never contain literal
+// checks for these grammar names, Japanese strings, or target ids.
+
+function seg(language, text) {
+  return { language, text };
+}
+
+function drill(type, targetIds, promptSegments, answerSegments) {
+  return { type, targetIds, promptSegments, answerSegments };
+}
+
+// 1. Contrast set: six modal constructions (reference lesson).
+const CONTRAST_SET_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Шесть модальных конструкций",
+  focusKind: "contrast_set",
+  scopeRu: "Обязанность, разрешение, запрет и положительные или отрицательные советы",
+  targets: [
+    {
+      id: "target_1",
+      labelRu: "обязанность",
+      patternJa: "～なければなりません",
+      meaningRu: "надо сделать, иначе нельзя",
+      usageRu: "Говорим о том, что человек обязан сделать"
+    },
+    {
+      id: "target_2",
+      labelRu: "отсутствие обязанности",
+      patternJa: "～なくてもいいです",
+      meaningRu: "можно не делать",
+      usageRu: "Говорим, что действие не обязательно"
+    },
+    {
+      id: "target_3",
+      labelRu: "разрешение",
+      patternJa: "～てもいいです",
+      meaningRu: "можно делать",
+      usageRu: "Даём или просим разрешение"
+    },
+    {
+      id: "target_4",
+      labelRu: "запрет",
+      patternJa: "～てはいけません",
+      meaningRu: "делать нельзя",
+      usageRu: "Запрещаем действие"
+    },
+    {
+      id: "target_5",
+      labelRu: "совет выполнить действие",
+      patternJa: "～たほうがいいです",
+      meaningRu: "лучше сделать так",
+      usageRu: "Даём совет собеседнику"
+    },
+    {
+      id: "target_6",
+      labelRu: "совет избегать действия",
+      patternJa: "～ないほうがいいです",
+      meaningRu: "лучше не делать",
+      usageRu: "Советуем собеседнику избегать действия"
+    }
+  ],
+  relationships: [
+    {
+      kind: "contrast",
+      targetIds: ["target_1", "target_2"],
+      explanationRu: "Обязанность и её отсутствие отличаются только концовкой"
+    },
+    {
+      kind: "contrast",
+      targetIds: ["target_3", "target_4"],
+      explanationRu: "Разрешение и запрет строятся от одной и той же формы на て"
+    },
+    {
+      kind: "contrast",
+      targetIds: ["target_5", "target_6"],
+      explanationRu: "Положительный и отрицательный советы меняют направление рекомендации"
+    }
+  ],
+  commonErrors: [
+    {
+      descriptionRu: "Путать концовку запрета и концовку разрешения"
+    }
+  ],
+  recommendedDrillCapabilities: ["model", "classify", "compare", "produce"]
+};
+
+const CONTRAST_SET_CONTENT = {
+  schemaVersion: "guided_grammar_lesson_content_v1",
+  grammarProfile: CONTRAST_SET_PROFILE,
+  phases: {
+    warmup: {
+      drills: [
+        drill("model", ["target_1"], [seg("ja", "毎日学校に行かなければなりません。")], [seg("ru", "Надо каждый день ходить в школу.")]),
+        drill("model", ["target_2"], [seg("ja", "明日は学校に行かなくてもいいです。")], [seg("ru", "Завтра можно не идти в школу.")]),
+        drill("model", ["target_3"], [seg("ja", "図書館に行ってもいいです。")], [seg("ru", "Можно пойти в библиотеку.")]),
+        drill("model", ["target_4"], [seg("ja", "今日は公園に行ってはいけません。")], [seg("ru", "Сегодня нельзя идти в парк.")]),
+        drill("model", ["target_5"], [seg("ja", "早く病院に行ったほうがいいです。")], [seg("ru", "Лучше поскорее пойти в больницу.")]),
+        drill("model", ["target_6"], [seg("ja", "夜は一人で行かないほうがいいです。")], [seg("ru", "Ночью лучше не ходить одному.")])
+      ]
+    },
+    recognition: {
+      drills: [
+        drill("recognize", ["target_1"], [seg("ja", "六時に起きなければなりません。")], [seg("ru", "Нужно вставать в шесть часов.")]),
+        drill("recognize", ["target_4"], [seg("ja", "教室で食べてはいけません。")], [seg("ru", "В классе нельзя есть.")]),
+        drill("recognize", ["target_3"], [seg("ja", "この本を借りてもいいです。")], [seg("ru", "Эту книгу можно взять домой.")]),
+        drill("recognize", ["target_6"], [seg("ja", "夜は一人で歩かないほうがいいです。")], [seg("ru", "Ночью лучше не гулять одному.")]),
+        drill("recognize", ["target_2"], [seg("ja", "今日は来なくてもいいです。")], [seg("ru", "Сегодня можно не приходить.")]),
+        drill("recognize", ["target_5"], [seg("ja", "もう少し休んだほうがいいです。")], [seg("ru", "Лучше немного отдохнуть.")])
+      ]
+    },
+    production: {
+      drills: [
+        drill("produce", ["target_2"], [seg("ru", "Сегодня можно не работать.")], [seg("ja", "今日は働かなくてもいいです。")]),
+        drill("produce", ["target_5"], [seg("ru", "Лучше пойти к врачу.")], [seg("ja", "病院に行ったほうがいいです。")]),
+        drill("produce", ["target_1"], [seg("ru", "Надо написать письмо.")], [seg("ja", "手紙を書かなければなりません。")]),
+        drill("produce", ["target_3"], [seg("ru", "Можно войти.")], [seg("ja", "入ってもいいです。")]),
+        drill("produce", ["target_4"], [seg("ru", "Здесь нельзя фотографировать.")], [seg("ja", "ここで写真をとってはいけません。")]),
+        drill("produce", ["target_6"], [seg("ru", "Лучше не пить кофе на ночь.")], [seg("ja", "夜はコーヒーを飲まないほうがいいです。")])
+      ]
+    },
+    contrastOrVariation: {
+    matrices: [
+      {
+        lexicalCore: { kind: "verb", ja: "行く", stemJa: "行", ru: "идти" },
+        rows: [
+          { targetId: "target_1", ja: "図書館に行かなければなりません。", ru: "Надо идти в библиотеку." },
+          { targetId: "target_2", ja: "図書館に行かなくてもいいです。", ru: "Можно не идти в библиотеку." },
+          { targetId: "target_3", ja: "図書館に行ってもいいです。", ru: "Можно пойти в библиотеку." },
+          { targetId: "target_4", ja: "図書館に行ってはいけません。", ru: "В библиотеку идти нельзя." },
+          { targetId: "target_5", ja: "図書館に行ったほうがいいです。", ru: "Лучше пойти в библиотеку." },
+          { targetId: "target_6", ja: "図書館に行かないほうがいいです。", ru: "Лучше не идти в библиотеку." }
+        ]
+      },
+      {
+        lexicalCore: { kind: "verb", ja: "飲む", stemJa: "飲", ru: "пить" },
+        rows: [
+          { targetId: "target_1", ja: "薬を飲まなければなりません。", ru: "Надо пить лекарство." },
+          { targetId: "target_2", ja: "薬を飲まなくてもいいです。", ru: "Можно не пить лекарство." },
+          { targetId: "target_3", ja: "薬を飲んでもいいです。", ru: "Лекарство пить можно." },
+          { targetId: "target_4", ja: "薬を飲んではいけません。", ru: "Лекарство пить нельзя." },
+          { targetId: "target_5", ja: "薬を飲んだほうがいいです。", ru: "Лучше выпить лекарство." },
+          { targetId: "target_6", ja: "薬を飲まないほうがいいです。", ru: "Лучше не пить лекарство." }
+        ]
+      }
+    ]
+    },
+    quiz: {
+      drills: [
+        drill("classify", ["target_2"], [seg("ja", "明日は宿題をしなくてもいいです。")], [seg("ru", "Это отсутствие обязанности.")]),
+        drill("classify", ["target_4"], [seg("ja", "ここで走ってはいけません。")], [seg("ru", "Это запрет.")]),
+        drill("classify", ["target_5"], [seg("ja", "薬を飲んだほうがいいです。")], [seg("ru", "Это совет.")]),
+        drill("classify", ["target_6"], [seg("ja", "夜はコーヒーを飲まないほうがいいです。")], [seg("ru", "Это совет не делать.")]),
+        drill("classify", ["target_1"], [seg("ja", "毎日薬を飲まなければなりません。")], [seg("ru", "Это обязанность.")]),
+        drill("classify", ["target_3"], [seg("ja", "ここで食べてもいいです。")], [seg("ru", "Это разрешение.")])
+      ]
+    }
+  },
+  dialogue: {
+    titleRu: "В библиотеке",
+    lines: [
+      { speaker: "A", ja: "ここで飲み物を飲んでもいいですか。", ru: "Здесь можно пить напитки?", targetIds: ["target_3"] },
+      { speaker: "B", ja: "いいえ、ここで飲んではいけません。", ru: "Нет, здесь пить нельзя.", targetIds: ["target_4"] },
+      { speaker: "A", ja: "本を返さなければなりませんか。", ru: "Книгу надо вернуть?", targetIds: ["target_1"] },
+      { speaker: "B", ja: "今日は返さなくてもいいです。", ru: "Сегодня можно не возвращать.", targetIds: ["target_2"] },
+      { speaker: "A", ja: "この古い辞書は使わないほうがいいですか。", ru: "Этим старым словарём лучше не пользоваться?", targetIds: ["target_6"] },
+      { speaker: "B", ja: "はい、新しい辞書を使ったほうがいいですよ。", ru: "Да, лучше воспользоваться новым словарём.", targetIds: ["target_5"] }
+    ]
+  }
+};
+
+// 2. Single pattern: experience in the past.
+const SINGLE_PATTERN_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Опыт в прошлом",
+  focusKind: "single_pattern",
+  scopeRu: "Рассказ о том, что человек когда-либо делал или не делал",
+  targets: [
+    {
+      id: "experience",
+      labelRu: "опыт в прошлом",
+      patternJa: "～たことがあります",
+      meaningRu: "когда-то делал это",
+      usageRu: "Говорим о наличии или отсутствии опыта",
+      formationRu: "Прошедшая простая форма глагола плюс концовка опыта",
+      variationsJa: ["～たことがありません"]
+    }
+  ],
+  relationships: [
+    {
+      kind: "variation",
+      targetIds: ["experience"],
+      explanationRu: "Отрицание строится заменой концовки"
+    }
+  ],
+  recommendedDrillCapabilities: ["model", "recognize", "produce", "transform", "compare"]
+};
+
+const SINGLE_PATTERN_CONTENT = {
+  schemaVersion: "guided_grammar_lesson_content_v1",
+  grammarProfile: SINGLE_PATTERN_PROFILE,
+  phases: {
+    warmup: {
+      drills: [
+        drill("model", ["experience"], [seg("ja", "日本に行ったことがあります。")], [seg("ru", "Я бывал в Японии.")])
+      ]
+    },
+    recognition: {
+      drills: [
+        drill("recognize", ["experience"], [seg("ja", "富士山を見たことがあります。")], [seg("ru", "Я видел гору Фудзи.")]),
+        drill("recognize", ["experience"], [seg("ja", "着物を着たことがありません。")], [seg("ru", "Я никогда не надевал кимоно.")]),
+        drill("recognize", ["experience"], [seg("ja", "この映画を見たことがありますか。")], [seg("ru", "Ты смотрел этот фильм?")])
+      ]
+    },
+    production: {
+      drills: [
+        drill("produce", ["experience"], [seg("ru", "Я читал эту книгу.")], [seg("ja", "この本を読んだことがあります。")]),
+        drill("produce", ["experience"], [seg("ru", "Я никогда не был в Осаке.")], [seg("ja", "大阪に行ったことがありません。")]),
+        drill("produce", ["experience"], [seg("ru", "Я бывал в горячем источнике.")], [seg("ja", "温泉に入ったことがあります。")])
+      ]
+    },
+    contrastOrVariation: {
+      matrices: [
+        {
+          lexicalCore: { kind: "verb", ja: "読む", stemJa: "読", ru: "читать" },
+          rows: [
+            { targetId: "experience", ja: "日本の新聞を読んだことがあります。", ru: "Я читал японскую газету." }
+          ]
+        }
+      ],
+      drills: [
+        drill("transform", ["experience"], [seg("ru", "Скажи тот же смысл с отрицанием."), seg("ja", "すしを食べたことがあります。")], [seg("ja", "すしを食べたことがありません。")]),
+        drill("compare", ["experience"], [seg("ja", "京都に行ったことがあります。"), seg("ja", "京都に行ったことがありません。")], [seg("ru", "В первой фразе опыт есть, а во второй его нет.")])
+      ]
+    },
+    quiz: {
+      drills: [
+        drill("recognize", ["experience"], [seg("ja", "新幹線に乗ったことがありますか。")], [seg("ru", "Ты ездил на скоростном поезде?")]),
+        drill("recognize", ["experience"], [seg("ja", "日本のお茶を飲んだことがあります。")], [seg("ru", "Я пробовал японский чай.")])
+      ]
+    }
+  },
+  dialogue: {
+    titleRu: "Разговор о путешествиях",
+    lines: [
+      { speaker: "A", ja: "日本に行ったことがありますか。", ru: "Ты бывал в Японии?", targetIds: ["experience"] },
+      { speaker: "B", ja: "はい、二回行ったことがあります。", ru: "Да, я был там два раза.", targetIds: ["experience"] },
+      { speaker: "A", ja: "温泉に入ったことがありますか。", ru: "А в горячем источнике бывал?", targetIds: ["experience"] },
+      { speaker: "B", ja: "いいえ、まだ入ったことがありません。", ru: "Нет, пока ни разу.", targetIds: ["experience"] }
+    ]
+  }
+};
+
+// 3. Contextual choice: topic particle versus subject particle.
+const CONTEXTUAL_CHOICE_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Частицы は и が",
+  focusKind: "contextual_choice",
+  scopeRu: "Базовый выбор темы и подлежащего на начальном уровне",
+  targets: [
+    {
+      id: "topic",
+      labelRu: "тема",
+      patternJa: "Xは…",
+      meaningRu: "говорим о выбранной теме",
+      usageRu: "Тема уже известна или противопоставляется"
+    },
+    {
+      id: "subject",
+      labelRu: "новое подлежащее",
+      patternJa: "Xが…",
+      meaningRu: "выделяем или впервые называем участника",
+      usageRu: "Новый фокус или ответ на вопрос кто и что"
+    }
+  ],
+  relationships: [
+    {
+      kind: "contrast",
+      targetIds: ["topic", "subject"],
+      explanationRu: "Выбор зависит от информационного фокуса контекста"
+    }
+  ],
+  commonErrors: [
+    {
+      descriptionRu: "Механически менять частицу без учёта контекста"
+    }
+  ],
+  recommendedDrillCapabilities: ["model", "compare", "produce", "classify"]
+};
+
+const CONTEXTUAL_CHOICE_CONTENT = {
+  schemaVersion: "guided_grammar_lesson_content_v1",
+  grammarProfile: CONTEXTUAL_CHOICE_PROFILE,
+  phases: {
+    warmup: {
+      drills: [
+        drill("model", ["topic"], [seg("ja", "私は学生です。")], [seg("ru", "Что касается меня, я студент.")]),
+        drill("model", ["subject"], [seg("ja", "だれが学生ですか。")], [seg("ru", "Кто именно студент?")])
+      ]
+    },
+    recognition: {
+      drills: [
+        drill("recognize", ["topic"], [seg("ja", "田中さんは先生です。")], [seg("ru", "Господин Танака работает преподавателем.")]),
+        drill("recognize", ["subject"], [seg("ja", "山田さんが来ました。")], [seg("ru", "Пришёл именно господин Ямада.")]),
+        drill("recognize", ["topic"], [seg("ja", "この店は安いです。")], [seg("ru", "Что касается этого магазина, тут дёшево.")])
+      ]
+    },
+    production: {
+      drills: [
+        drill("produce", ["subject"], [seg("ru", "Кто пришёл?")], [seg("ja", "だれが来ましたか。")]),
+        drill("produce", ["topic"], [seg("ru", "Что касается кошки, она любит рыбу.")], [seg("ja", "ねこは魚が好きです。")]),
+        drill("produce", ["topic"], [seg("ru", "Что касается меня, я студент.")], [seg("ja", "私は学生です。")])
+      ]
+    },
+    contrastOrVariation: {
+      matrices: [
+        {
+          lexicalCore: {
+            kind: "sentence_frame",
+            ja: "田中さんが来ました",
+            stemJa: "来",
+            ru: "Танака пришёл"
+          },
+          rows: [
+            { targetId: "topic", ja: "田中さんは来ました。", ru: "Что касается Танаки, он пришёл." },
+            { targetId: "subject", ja: "田中さんが来ました。", ru: "Пришёл именно Танака." }
+          ]
+        }
+      ]
+    },
+    quiz: {
+      drills: [
+        drill("classify", ["topic"], [seg("ja", "その本はおもしろいです。")], [seg("ru", "Здесь книга служит известной темой.")]),
+        drill("classify", ["subject"], [seg("ja", "雨が降っています。")], [seg("ru", "Здесь новое подлежащее.")])
+      ]
+    }
+  },
+  dialogue: {
+    titleRu: "Знакомство",
+    lines: [
+      { speaker: "A", ja: "だれが学生ですか。", ru: "Кто студент?", targetIds: ["subject"] },
+      { speaker: "B", ja: "私が学生です。", ru: "Студент я.", targetIds: ["subject"] },
+      { speaker: "A", ja: "田中さんは先生ですか。", ru: "А господин Танака преподаватель?", targetIds: ["topic"] },
+      { speaker: "B", ja: "はい、田中さんは先生です。", ru: "Да, господин Танака преподаватель.", targetIds: ["topic"] }
+    ]
+  }
+};
+
+// 4. Transformation system: the conjugation family of one adjective class.
+const TRANSFORMATION_SYSTEM_PROFILE = {
+  schemaVersion: "grammar_profile_v1",
+  titleRu: "Спряжение прилагательных первого типа",
+  focusKind: "transformation_system",
+  scopeRu: "Утверждение, отрицание и прошедшее время у прилагательных первого типа",
+  targets: [
+    {
+      id: "plain",
+      labelRu: "утверждение",
+      patternJa: "～いです",
+      meaningRu: "является таким",
+      formationRu: "Словарная форма плюс вежливая связка"
+    },
+    {
+      id: "negative",
+      labelRu: "отрицание",
+      patternJa: "～くないです",
+      meaningRu: "не является таким",
+      formationRu: "Окончание меняется на концовку отрицания"
+    },
+    {
+      id: "past",
+      labelRu: "прошедшее время",
+      patternJa: "～かったです",
+      meaningRu: "был таким",
+      formationRu: "Окончание меняется на концовку прошедшего времени"
+    },
+    {
+      id: "past_negative",
+      labelRu: "прошедшее отрицание",
+      patternJa: "～くなかったです",
+      meaningRu: "не был таким",
+      formationRu: "Отрицательная основа плюс концовка прошедшего времени"
+    }
+  ],
+  relationships: [
+    {
+      kind: "transformation",
+      targetIds: ["plain", "negative", "past", "past_negative"],
+      explanationRu: "Все четыре формы строятся от одной и той же основы"
+    },
+    {
+      kind: "contrast",
+      targetIds: ["negative", "past_negative"],
+      explanationRu: "Отрицание в настоящем и в прошлом отличаются только концовкой"
+    }
+  ],
+  commonErrors: [
+    {
+      descriptionRu: "Присоединять связку прошедшего времени к неизменённому прилагательному"
+    }
+  ],
+  recommendedDrillCapabilities: ["model", "transform", "produce", "compare", "classify"]
+};
+
+const TRANSFORMATION_SYSTEM_CONTENT = {
+  schemaVersion: "guided_grammar_lesson_content_v1",
+  grammarProfile: TRANSFORMATION_SYSTEM_PROFILE,
+  phases: {
+    warmup: {
+      drills: [
+        drill("model", ["plain"], [seg("ja", "この店は高いです。")], [seg("ru", "Этот магазин дорогой.")]),
+        drill("model", ["negative"], [seg("ja", "この本は新しくないです。")], [seg("ru", "Эта книга не новая.")]),
+        drill("model", ["past"], [seg("ja", "昨日は寒かったです。")], [seg("ru", "Вчера было холодно.")]),
+        drill("model", ["past_negative"], [seg("ja", "旅行は高くなかったです。")], [seg("ru", "Поездка была не дорогой.")])
+      ]
+    },
+    recognition: {
+      drills: [
+        drill("recognize", ["past"], [seg("ja", "映画はおもしろかったです。")], [seg("ru", "Фильм оказался интересным.")]),
+        drill("recognize", ["negative"], [seg("ja", "この部屋は広くないです。")], [seg("ru", "Эта комната не просторная.")]),
+        drill("recognize", ["plain"], [seg("ja", "今日はとても暑いです。")], [seg("ru", "Сегодня очень жарко.")]),
+        drill("recognize", ["past_negative"], [seg("ja", "試験は難しくなかったです。")], [seg("ru", "Экзамен оказался не трудным.")])
+      ]
+    },
+    production: {
+      drills: [
+        drill("produce", ["negative"], [seg("ru", "Это недорого.")], [seg("ja", "安くないです。")]),
+        drill("produce", ["past"], [seg("ru", "Это было весело.")], [seg("ja", "楽しかったです。")]),
+        drill("produce", ["plain"], [seg("ru", "Этот словарь новый.")], [seg("ja", "この辞書は新しいです。")]),
+        drill("produce", ["past_negative"], [seg("ru", "Вчера было не холодно.")], [seg("ja", "昨日は寒くなかったです。")])
+      ]
+    },
+    contrastOrVariation: {
+      matrices: [
+        {
+          lexicalCore: { kind: "adjective", ja: "高い", stemJa: "高", ru: "дорогой" },
+          rows: [
+            { targetId: "plain", ja: "この店は高いです。", ru: "Этот магазин дорогой." },
+            { targetId: "negative", ja: "この店は高くないです。", ru: "Этот магазин не дорогой." },
+            { targetId: "past", ja: "この店は高かったです。", ru: "Этот магазин был дорогим." },
+            { targetId: "past_negative", ja: "この店は高くなかったです。", ru: "Этот магазин не был дорогим." }
+          ]
+        },
+        {
+          lexicalCore: { kind: "adjective", ja: "寒い", stemJa: "寒", ru: "холодный" },
+          rows: [
+            { targetId: "plain", ja: "昨日は寒いです。", ru: "Вчерашний день холодный." },
+            { targetId: "negative", ja: "昨日は寒くないです。", ru: "Вчерашний день не холодный." },
+            { targetId: "past", ja: "昨日は寒かったです。", ru: "Вчера было холодно." },
+            { targetId: "past_negative", ja: "昨日は寒くなかったです。", ru: "Вчера не было холодно." }
+          ]
+        }
+      ]
+    },
+    quiz: {
+      drills: [
+        drill("classify", ["past"], [seg("ja", "忙しかったです。")], [seg("ru", "Это прошедшее время.")]),
+        drill("classify", ["negative"], [seg("ja", "寒くないです。")], [seg("ru", "Это отрицание.")]),
+        drill("classify", ["plain"], [seg("ja", "新しいです。")], [seg("ru", "Это утверждение.")]),
+        drill("classify", ["past_negative"], [seg("ja", "難しくなかったです。")], [seg("ru", "Это прошедшее отрицание.")])
+      ]
+    }
+  },
+  dialogue: {
+    titleRu: "Разговор о поездке",
+    lines: [
+      { speaker: "A", ja: "旅行は楽しかったですか。", ru: "Поездка была приятной?", targetIds: ["past"] },
+      { speaker: "B", ja: "はい、とても楽しかったです。", ru: "Да, очень приятной.", targetIds: ["past"] },
+      { speaker: "A", ja: "ホテルは高かったですか。", ru: "Гостиница была дорогой?", targetIds: ["past"] },
+      { speaker: "B", ja: "いいえ、高くなかったです。", ru: "Нет, не дорогой.", targetIds: ["past_negative"] },
+      { speaker: "A", ja: "部屋は広いですか。", ru: "А комната просторная?", targetIds: ["plain"] },
+      { speaker: "B", ja: "広くないですが、きれいです。", ru: "Не просторная, но чистая.", targetIds: ["negative"] }
+    ]
+  }
+};
+
+const GUIDED_GRAMMAR_LESSON_FIXTURES = Object.freeze([
+  Object.freeze({ id: "contrast_set_reference", content: CONTRAST_SET_CONTENT }),
+  Object.freeze({ id: "single_pattern", content: SINGLE_PATTERN_CONTENT }),
+  Object.freeze({ id: "contextual_choice", content: CONTEXTUAL_CHOICE_CONTENT }),
+  Object.freeze({ id: "transformation_system", content: TRANSFORMATION_SYSTEM_CONTENT })
+]);
+
+function getGuidedGrammarLessonFixture(fixtureId) {
+  const fixture = GUIDED_GRAMMAR_LESSON_FIXTURES.find((entry) => entry.id === fixtureId);
+  if (!fixture) {
+    throw new Error(`Unknown guided grammar lesson fixture: ${fixtureId}`);
+  }
+  return fixture;
+}
+
+function cloneFixtureContent(fixtureId) {
+  return JSON.parse(JSON.stringify(getGuidedGrammarLessonFixture(fixtureId).content));
+}
+
+module.exports = {
+  GUIDED_GRAMMAR_LESSON_FIXTURES,
+  CONTRAST_SET_CONTENT,
+  SINGLE_PATTERN_CONTENT,
+  CONTEXTUAL_CHOICE_CONTENT,
+  TRANSFORMATION_SYSTEM_CONTENT,
+  getGuidedGrammarLessonFixture,
+  cloneFixtureContent
+};

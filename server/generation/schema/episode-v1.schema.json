@@ -24,7 +24,7 @@
     },
     "episode_type": {
       "type": "string",
-      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill", "vocabulary_drill"]
+      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill", "vocabulary_drill", "guided_grammar_lesson"]
     },
     "title": {
       "type": "string",
@@ -63,6 +63,9 @@
       "required": ["narrator_en", "speaker_male_ja", "speaker_female_ja"],
       "properties": {
         "narrator_en": {
+          "type": ["string", "null"]
+        },
+        "narrator_ru": {
           "type": ["string", "null"]
         },
         "speaker_male_ja": {
@@ -469,6 +472,167 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "guided_grammar_lesson"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 10,
+            "maxItems": 10,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_intro"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "guided_warmup"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "recognition_drill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "production_drill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "contrast_or_variation_drill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "dialogue_recognition"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "dialogue_repeat"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "dialogue_shadowing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "listening_quiz"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_outro"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -515,7 +679,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["narrator_en", "speaker_male_ja", "speaker_female_ja"]
+          "enum": ["narrator_en", "narrator_ru", "speaker_male_ja", "speaker_female_ja"]
         },
         "text": {
           "type": "string",

@@ -73,6 +73,10 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
       voice: "en-US-JennyNeural",
       locale: "en-US"
     },
+    narrator_ru: {
+      voice: "ru-RU-SvetlanaNeural",
+      locale: "ru-RU"
+    },
     speaker_male_ja: {
       voice: "ja-JP-KeitaNeural"
     },

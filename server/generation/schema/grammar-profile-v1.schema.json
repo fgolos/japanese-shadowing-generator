@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/grammar-profile-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "titleRu", "focusKind", "scopeRu", "targets"],
+  "properties": {
+    "schemaVersion": {
+      "const": "grammar_profile_v1"
+    },
+    "titleRu": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "focusKind": {
+      "type": "string",
+      "enum": [
+        "single_pattern",
+        "contrast_set",
+        "transformation_system",
+        "contextual_choice",
+        "mixed"
+      ]
+    },
+    "scopeRu": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 220
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/target"
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/relationship"
+      }
+    },
+    "commonErrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["descriptionRu"],
+        "properties": {
+          "descriptionRu": {
+            "type": "string",
+            "minLength": 1
+          },
+          "correctionRu": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "recommendedDrillCapabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/drillCapability"
+      }
+    },
+    "prerequisitesRu": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "sourceGroundingRefs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "drillCapability": {
+      "type": "string",
+      "enum": [
+        "model",
+        "recognize",
+        "produce",
+        "transform",
+        "compare",
+        "classify"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "labelRu", "patternJa", "meaningRu"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "labelRu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "patternJa": {
+          "type": "string",
+          "minLength": 1
+        },
+        "meaningRu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usageRu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formationRu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "variationsJa": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exceptionsRu": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sourceGroundingRef": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "targetIds", "explanationRu"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["contrast", "variation", "transformation", "prerequisite", "equivalence", "related"]
+        },
+        "targetIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "explanationRu": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

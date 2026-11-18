@@ -152,6 +152,18 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         learnerLevel: generatorInput.learnerLevel,
         topicPreferences: generatorInput.topicPreferences
       });
+    case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
+      return Object.assign(common, {
+        topic: generatorInput.topic,
+        grammarFocus: generatorInput.grammarFocus,
+        bannedConcepts: generatorInput.bannedConcepts
+      }, generatorInput.learnerLevel !== undefined ? { learnerLevel: generatorInput.learnerLevel } : {},
+      generatorInput.sourceMaterial !== undefined && generatorInput.sourceMaterial !== null
+        ? { sourceMaterial: generatorInput.sourceMaterial }
+        : {},
+      generatorInput.learnerBoundaryText !== undefined && generatorInput.learnerBoundaryText !== null
+        ? { learnerBoundaryText: generatorInput.learnerBoundaryText }
+        : {});
     case PRACTICE_FORMAT_IDS.VOCABULARY_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,

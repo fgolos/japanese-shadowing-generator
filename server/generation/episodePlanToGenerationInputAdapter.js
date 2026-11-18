@@ -150,6 +150,35 @@ function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
   };
 }
 
+// Guided grammar lesson input. The adapter forwards the planner's grammar focus
+// and scope verbatim; it never analyzes the grammar itself.
+function buildGuidedGrammarGeneratorInput(plan, settings, diagnostics) {
+  const brief = plan.generationBrief;
+  const sourceMaterialNotes = Array.isArray(brief.sourceMaterialNotes) ? brief.sourceMaterialNotes : [];
+  const sourceMaterial = sourceMaterialNotes
+    .concat(brief.generationConstraints.map((constraint) => `Constraint: ${constraint}`))
+    .join("\n");
+
+  diagnostics.appliedPlanFields.push(
+    "generationBrief.grammarFocus",
+    "generationBrief.lessonScopeSummary",
+    "generationBrief.generationConstraints"
+  );
+  if (sourceMaterialNotes.length > 0) {
+    diagnostics.appliedPlanFields.push("generationBrief.sourceMaterialNotes");
+  }
+
+  return {
+    kind: PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON,
+    topic: plan.interpretedGoal,
+    grammarFocus: brief.grammarFocus,
+    learnerLevel: settings.learnerLevel,
+    sourceMaterial: sourceMaterial || null,
+    learnerBoundaryText: brief.lessonScopeSummary,
+    bannedConcepts: []
+  };
+}
+
 function buildVocabularyGeneratorInput(plan, settings, diagnostics) {
   const brief = plan.generationBrief;
 
@@ -446,6 +475,9 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
       generatorInput = vocabularyResult.generatorInput;
       break;
     }
+    case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
+      generatorInput = buildGuidedGrammarGeneratorInput(plan, settings, diagnostics);
+      break;
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       generatorInput = buildTransformationGeneratorInput(plan, validatedRequest, diagnostics);
       break;
