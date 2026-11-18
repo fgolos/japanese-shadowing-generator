@@ -20,11 +20,16 @@ This harness is **evaluation-only**:
 
 Three independent layers of evidence — never collapsed into a single score:
 
-1. **Deterministic checks** (always run, free, offline). Structural and contract
-   guarantees: generation success, canonical formats/episode types, grounding
+1. **Deterministic checks** (always run, free, offline). These are
+   **structural**: they establish that an episode was generated, is well-formed
+   and plays. They do not establish that the Japanese is natural or that the
+   practice is useful; a `pass` means "worth listening to", not "good". The
+   report and the dashboard label them "structural checks" for that reason.
+   They cover generation success, canonical formats/episode types, grounding
    mode, planner confidence range, non-empty sections/script, non-zero audio,
    monotonic and well-ordered playback sync (`endMs >= speechEndMs >= startMs`),
-   library playback, required/forbidden strings, duration ratio, and a
+   library playback, required/forbidden strings, speaking windows, duration
+   ratio, and a
    **response privacy** check (no plans, normalized requests, prompts, or image
    data URLs leak into the public response). Every execution receives a result
    with one of these statuses:
@@ -46,6 +51,24 @@ Three independent layers of evidence — never collapsed into a single score:
 
    These are objective signals: a deterministic `fail` flags something to look
    at, but does **not** by itself mean you must reject the episode.
+
+   The same layer reports **speaking windows**: how many pauses ask the learner
+   to speak, counted by what they are asked to do there.
+
+   | Window | Meaning |
+   | --- | --- |
+   | say Japanese before the answer | A cue, a pause, then the Japanese model answer. The learner has to produce the Japanese unaided. |
+   | say the meaning | Japanese, a pause, then narration. The learner says what it meant. |
+   | repeat / shadow | The learner says Japanese they have just heard. |
+
+   The counts are read from the episode's steps (`interaction`,
+   `expectsLearnerResponse`, `pauseAfterMs`, and the role of the next step),
+   never from the practice format or the text. They appear in `report.html`,
+   the dashboard, `summary.csv` and each `deterministic-evaluation.json`. A
+   count is a fact about structure. Whether the pauses are well placed, long
+   enough, or useful is still a listening judgement. A repeat-and-shadow format
+   legitimately has no "say Japanese before the answer" windows, so a zero is
+   reported, not penalised, unless a case sets `minJapaneseProductionWindows`.
 
 2. **AI judge** (opt-in, paid). A rigorous Japanese-pedagogy reviewer scores
    eight dimensions (1–5) and lists concrete critical issues. The judge prompt
@@ -81,7 +104,41 @@ judge — deterministic, AI, and human evidence are reported separately.
 
 ## Corpus
 
-`corpus/phase6-baseline.json` (validated by `corpus/phase6-baseline.schema.json`)
+Corpora are validated by `corpus/phase6-baseline.schema.json` and the corpus
+loader. The schema checks a corpus's shape. The ids a corpus may name are owned
+by production code and are checked against it, not against a list copied into
+the evaluator:
+
+- `practiceFormat` is `auto` or any format enabled in
+  `server/generation/episodePracticeFormatRegistry.js`. A format enabled in the
+  app can be evaluated without touching the evaluator.
+- `expectations.allowedSelectedPracticeFormats` names enabled formats (never
+  `auto`), and `expectations.allowedGroundingModes` names the grounding modes of
+  `server/generation/episodePlanContract.js`.
+- The episode type expected for a selected format comes from
+  `FORMAT_TO_CANONICAL_EPISODE_TYPE` in
+  `server/generation/plannedGenerationInputContract.js`.
+
+Per-case expectations:
+
+| Expectation | Effect |
+| --- | --- |
+| `requiredStrings`, `forbiddenStrings` | Hard checks on the generated content. **Skipped when generation is mock**: mock generation returns canned content that ignores the request, so a mock run cannot satisfy or violate them. |
+| `minJapaneseProductionWindows` | Hard check that the episode has at least this many "say Japanese before the answer" windows. Structural, so it applies to mock runs too. |
+| `allowedSelectedPracticeFormats`, `allowedGroundingModes`, `durationRatio` | Warnings when the result falls outside them. |
+
+Two corpora are tracked:
+
+- `corpus/phase6-baseline.json`: the 24-case baseline described below. It has no
+  `guided_grammar_lesson` case.
+- `corpus/minna-lesson25-pilot.json`: four cases for one textbook lesson, two of
+  them guided grammar lessons. See
+  [docs/MINNA_LESSON25_PILOT.md](../docs/MINNA_LESSON25_PILOT.md) for how to run
+  and review it. Pass it with `--corpus`.
+
+### Baseline corpus
+
+`corpus/phase6-baseline.json`
 contains 24 curated cases, **all enabled by default**. Image-based episode
 generation is part of every standard baseline run. By input mode the enabled
 cases break down as:
@@ -236,7 +293,9 @@ npm run eval:recheck -- --run latest
 `recheck` reads each execution's stored `response.json`, `script.txt`,
 `audio.mp3`, and saved library response, recomputes the deterministic
 evaluation (turning any stored failed generation into a deterministic `fail`),
-updates `deterministicStatus`, and regenerates the reports. It makes **no**
+updates `deterministicStatus`, and regenerates the reports. It reads the run's
+generation mode from `manifest.json`, so content expectations are skipped for a
+mock run exactly as they were when it ran. It makes **no**
 network, AI, or speech calls and never touches `ai-review.json` or
 `human-review.json`.
 
@@ -336,7 +395,10 @@ npm run test:eval
 
 All evaluation tests are offline and make no network calls. The AI judge and
 provider tests inject a fake `fetch`; the runner tests perform a full
-mock-mode end-to-end run with no external services; the `recheck` tests
+mock-mode end-to-end run with no external services; the pilot test runs all
+four `minna-lesson25-pilot.json` cases through that same mock pipeline and
+checks that the prompts in the pilot guide still match the corpus; the `recheck`
+tests
 assert that recomputation touches no network and preserves stored reviews; and
 the image-fixture tests verify the committed synthetic PNG/SVG fixtures and the
 baseline's input-mode coverage (24 enabled = 18 text-only + 5 image-only + 1
