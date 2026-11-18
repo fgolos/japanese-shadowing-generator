@@ -91,6 +91,17 @@ const OBSERVED_MATERIAL_KEYS = MATERIAL_KEYS;
 // - requiredStringFields: must be present and non-empty strings.
 // - requiredArrayFields: must be present and arrays (contents unconstrained).
 // - generationConstraints is always required as an array of non-empty strings.
+// - fieldsRequiredTogether: groups of optional keys that are only meaningful as
+//   a set, so a brief must carry all keys of a group or none of them.
+//
+// The planner prompt renders its brief schemas from this object. Every rule the
+// validator enforces on a brief must therefore be expressed here (or in the
+// constants below), never only in validator code, or the model is asked to
+// satisfy a rule it was never told about.
+const BRIEF_OPTIONAL_INTEGER_MIN = 1;
+const BRIEF_OPTIONAL_INTEGER_MAX = 20;
+const TRANSFORMATION_COVERAGE_MAX_ITEMS = 100;
+
 const GENERATION_BRIEF_CONTRACTS = Object.freeze({
   transformation_drill: Object.freeze({
     requiredStringFields: Object.freeze([
@@ -108,7 +119,10 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
         validateItem: validateTransformationPattern
       })
     }),
-    optionalIntegerFields: Object.freeze(["examplesPerPattern"])
+    optionalIntegerFields: Object.freeze(["examplesPerPattern"]),
+    fieldsRequiredTogether: Object.freeze([
+      Object.freeze(["transformationPatterns", "examplesPerPattern"])
+    ])
   }),
   progressive_sentence_drill: Object.freeze({
     requiredStringFields: Object.freeze([
@@ -180,6 +194,27 @@ const EPISODE_PLAN_ERROR_CODES = Object.freeze({
   EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH: "EPISODE_PLAN_GENERATION_BRIEF_KIND_MISMATCH",
   EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID: "EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID"
 });
+
+// Why a generation brief was rejected. EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID
+// covers many different mistakes; these say which kind it was without echoing
+// anything the model wrote.
+const EPISODE_PLAN_BRIEF_REASON_CODES = Object.freeze({
+  UNKNOWN_FIELD: "EPISODE_PLAN_BRIEF_UNKNOWN_FIELD",
+  REQUIRED_FIELD_INVALID: "EPISODE_PLAN_BRIEF_REQUIRED_FIELD_INVALID",
+  OPTIONAL_FIELD_INVALID: "EPISODE_PLAN_BRIEF_OPTIONAL_FIELD_INVALID",
+  PAIRED_FIELDS_INCOMPLETE: "EPISODE_PLAN_BRIEF_PAIRED_FIELDS_INCOMPLETE",
+  COVERAGE_TOO_LARGE: "EPISODE_PLAN_BRIEF_COVERAGE_TOO_LARGE"
+});
+
+// Field names written by the model are untrusted. A name is quoted back only
+// when it is a plain identifier; anything else is described, not repeated.
+const SAFE_FIELD_NAME_PATTERN = /^[A-Za-z0-9_]{1,60}$/;
+
+function describeFieldName(name) {
+  return typeof name === "string" && SAFE_FIELD_NAME_PATTERN.test(name)
+    ? `"${name}"`
+    : "(a key that is not a plain identifier)";
+}
 
 function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -277,15 +312,26 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     ...optionalItemArrayFieldNames,
     ...optionalIntegerFields
   ]);
-  for (const key of Object.keys(brief)) {
-    if (!allowedKeys.has(key)) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
-    }
+  // Every problem is collected rather than stopping at the first, so a rejected
+  // brief can be corrected in one pass. Messages name contract fields only.
+  const problems = [];
+  const report = (code, message) => problems.push({ code, message });
+  const has = (field) => Object.prototype.hasOwnProperty.call(brief, field);
+  const describeItemShape = (spec) => `{ ${Object.keys((spec && spec.itemSchemaHint) || {}).join(", ")} }`;
+  const REASON = EPISODE_PLAN_BRIEF_REASON_CODES;
+
+  const unknownKeys = Object.keys(brief).filter((key) => !allowedKeys.has(key));
+  if (unknownKeys.length > 0) {
+    report(
+      REASON.UNKNOWN_FIELD,
+      `generationBrief has unsupported key(s): ${unknownKeys.map(describeFieldName).join(", ")}. `
+        + `A ${selectedPracticeFormat} brief may contain only: ${Array.from(allowedKeys).join(", ")}.`
+    );
   }
 
   for (const field of contract.requiredStringFields) {
     if (!isNonEmptyString(brief[field])) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+      report(REASON.REQUIRED_FIELD_INVALID, `generationBrief.${field} is required and must be a non-empty string.`);
     }
   }
 
@@ -294,15 +340,22 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
   // rejected structurally.
   for (const field of contract.requiredArrayFields) {
     if (!isArrayOfNonEmptyStrings(brief[field])) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+      report(
+        REASON.REQUIRED_FIELD_INVALID,
+        `generationBrief.${field} is required and must be an array of non-empty strings.`
+      );
     }
   }
 
   // Optional brief arrays remain valid when absent, but when present must contain
   // only non-empty strings.
   for (const field of optionalArrayFields) {
-    if (Object.prototype.hasOwnProperty.call(brief, field) && !isArrayOfNonEmptyStrings(brief[field])) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    if (has(field) && !isArrayOfNonEmptyStrings(brief[field])) {
+      report(
+        REASON.OPTIONAL_FIELD_INVALID,
+        `generationBrief.${field} is optional. When present it must be an array of non-empty strings; `
+          + "leave the key out instead of sending null."
+      );
     }
   }
 
@@ -311,45 +364,88 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
   // array is valid (no supplied items). Order is preserved and never reordered.
   for (const field of itemArrayFieldNames) {
     const value = brief[field];
-    if (!Array.isArray(value)) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
-    }
     const validateItem = itemArrayFields[field] && itemArrayFields[field].validateItem;
-    if (typeof validateItem === "function" && !value.every((element) => validateItem(element))) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    if (!Array.isArray(value)) {
+      report(REASON.REQUIRED_FIELD_INVALID, `generationBrief.${field} is required and must be an array (it may be empty).`);
+    } else if (typeof validateItem === "function" && !value.every((element) => validateItem(element))) {
+      report(
+        REASON.REQUIRED_FIELD_INVALID,
+        `Every element of generationBrief.${field} must be an object with exactly the keys `
+          + `${describeItemShape(itemArrayFields[field])} and valid values.`
+      );
     }
   }
 
   for (const field of optionalItemArrayFieldNames) {
-    if (!Object.prototype.hasOwnProperty.call(brief, field)) {
+    if (!has(field)) {
       continue;
     }
     const value = brief[field];
     const validateItem = optionalItemArrayFields[field] && optionalItemArrayFields[field].validateItem;
-    if (!Array.isArray(value) || value.length === 0
-      || (typeof validateItem === "function" && !value.every((element) => validateItem(element)))) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    if (!Array.isArray(value) || value.length === 0) {
+      report(
+        REASON.OPTIONAL_FIELD_INVALID,
+        `generationBrief.${field} is optional. When present it must be a non-empty array; `
+          + "leave the key out instead of sending null or an empty list."
+      );
+    } else if (typeof validateItem === "function" && !value.every((element) => validateItem(element))) {
+      report(
+        REASON.OPTIONAL_FIELD_INVALID,
+        `Every element of generationBrief.${field} must be an object with exactly the keys `
+          + `${describeItemShape(optionalItemArrayFields[field])} and non-empty string values.`
+      );
     }
   }
 
   for (const field of optionalIntegerFields) {
-    if (Object.prototype.hasOwnProperty.call(brief, field)
-      && (!Number.isInteger(brief[field]) || brief[field] < 1 || brief[field] > 20)) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    if (has(field)
+      && (!Number.isInteger(brief[field])
+        || brief[field] < BRIEF_OPTIONAL_INTEGER_MIN
+        || brief[field] > BRIEF_OPTIONAL_INTEGER_MAX)) {
+      report(
+        REASON.OPTIONAL_FIELD_INVALID,
+        `generationBrief.${field} is optional. When present it must be an integer from `
+          + `${BRIEF_OPTIONAL_INTEGER_MIN} to ${BRIEF_OPTIONAL_INTEGER_MAX}; `
+          + "leave the key out instead of sending null or text."
+      );
     }
   }
 
-  if (selectedPracticeFormat === "transformation_drill") {
-    const hasPatterns = Object.prototype.hasOwnProperty.call(brief, "transformationPatterns");
-    const hasExamplesPerPattern = Object.prototype.hasOwnProperty.call(brief, "examplesPerPattern");
-    if (hasPatterns !== hasExamplesPerPattern
-      || (hasPatterns && brief.transformationPatterns.length * brief.examplesPerPattern > 100)) {
-      return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+  for (const group of contract.fieldsRequiredTogether || []) {
+    const present = group.filter(has);
+    if (present.length > 0 && present.length < group.length) {
+      report(
+        REASON.PAIRED_FIELDS_INCOMPLETE,
+        `generationBrief keys ${group.join(" and ")} must be sent together or all left out; `
+          + `only ${present.join(", ")} was sent. Leave them all out unless the rules for these keys are fully met.`
+      );
     }
+  }
+
+  if (selectedPracticeFormat === "transformation_drill"
+    && Array.isArray(brief.transformationPatterns)
+    && Number.isInteger(brief.examplesPerPattern)
+    && brief.transformationPatterns.length * brief.examplesPerPattern > TRANSFORMATION_COVERAGE_MAX_ITEMS) {
+    report(
+      REASON.COVERAGE_TOO_LARGE,
+      "generationBrief.transformationPatterns count multiplied by generationBrief.examplesPerPattern "
+        + `must not exceed ${TRANSFORMATION_COVERAGE_MAX_ITEMS}.`
+    );
   }
 
   if (!isArrayOfNonEmptyStrings(brief.generationConstraints)) {
-    return { ok: false, errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID };
+    report(
+      REASON.REQUIRED_FIELD_INVALID,
+      "generationBrief.generationConstraints is required and must be an array of non-empty strings."
+    );
+  }
+
+  if (problems.length > 0) {
+    return {
+      ok: false,
+      errorCode: EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID,
+      problems
+    };
   }
 
   return { ok: true };
@@ -360,6 +456,8 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
 // Returns:
 //   { ok: true, plan }
 //   { ok: false, errorCodes: [...], userMessage }
+// A rejected generation brief also carries `reasonCodes` (which kinds of
+// mistake) and `problems` (one sentence per mistake, naming contract fields).
 function validateEpisodePlan(plan) {
   if (!isPlainObject(plan)) {
     return {
@@ -393,7 +491,7 @@ function validateEpisodePlan(plan) {
       return {
         ok: false,
         errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_UNKNOWN_FIELD],
-        userMessage: `Episode plan has an unsupported field: ${key}.`
+        userMessage: `Episode plan has an unsupported top-level field: ${describeFieldName(key)}.`
       };
     }
   }
@@ -515,11 +613,16 @@ function validateEpisodePlan(plan) {
       : briefResult.errorCode === EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID
         ? "Episode plan generationBrief is missing or has invalid required fields."
         : "Episode plan generationBrief must be a format-specific object.";
-    return {
+    return Object.assign({
       ok: false,
       errorCodes: [briefResult.errorCode],
       userMessage
-    };
+    }, Array.isArray(briefResult.problems)
+      ? {
+        reasonCodes: Array.from(new Set(briefResult.problems.map((problem) => problem.code))),
+        problems: briefResult.problems.map((problem) => problem.message)
+      }
+      : {});
   }
 
   return { ok: true, plan };
@@ -534,7 +637,11 @@ module.exports = {
   MATERIAL_KEYS,
   OBSERVED_MATERIAL_KEYS,
   GENERATION_BRIEF_CONTRACTS,
+  BRIEF_OPTIONAL_INTEGER_MIN,
+  BRIEF_OPTIONAL_INTEGER_MAX,
+  TRANSFORMATION_COVERAGE_MAX_ITEMS,
   EPISODE_PLAN_ERROR_CODES,
+  EPISODE_PLAN_BRIEF_REASON_CODES,
   validateGenerationBrief,
   validateEpisodePlan
 };

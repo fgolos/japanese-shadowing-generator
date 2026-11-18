@@ -5,6 +5,7 @@ const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
   EPISODE_PLAN_ERROR_CODES,
+  EPISODE_PLAN_BRIEF_REASON_CODES,
   validateEpisodePlan
 } = require("../../server/generation/episodePlanContract");
 const { PRACTICE_FORMAT_IDS } = require("../../server/generation/episodePracticeFormatRegistry");
@@ -235,6 +236,84 @@ test("brief generationConstraints with non-string entry is rejected", () => {
   const result = validateEpisodePlan(plan);
   assert.equal(result.ok, false);
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+});
+
+// --- optional transformation coverage keys ---
+
+function transformationPlan(briefChanges) {
+  const plan = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL });
+  Object.assign(plan.generationBrief, briefChanges);
+  return plan;
+}
+
+const ONE_PATTERN = [{ sourceForm: "polite", targetForm: "plain" }];
+
+test("transformation patterns and their count are accepted together", () => {
+  const result = validateEpisodePlan(transformationPlan({ transformationPatterns: ONE_PATTERN, examplesPerPattern: 3 }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("a transformation pattern list without a count, or a count without a list, says which key is missing", () => {
+  const { PAIRED_FIELDS_INCOMPLETE } = EPISODE_PLAN_BRIEF_REASON_CODES;
+
+  const patternsOnly = validateEpisodePlan(transformationPlan({ transformationPatterns: ONE_PATTERN }));
+  assert.equal(patternsOnly.ok, false);
+  assert.deepEqual(patternsOnly.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+  assert.deepEqual(patternsOnly.reasonCodes, [PAIRED_FIELDS_INCOMPLETE]);
+  assert.equal(patternsOnly.problems.length, 1);
+  assert.match(patternsOnly.problems[0], /only transformationPatterns was sent/);
+
+  const countOnly = validateEpisodePlan(transformationPlan({ examplesPerPattern: 3 }));
+  assert.equal(countOnly.ok, false);
+  assert.deepEqual(countOnly.reasonCodes, [PAIRED_FIELDS_INCOMPLETE]);
+  assert.match(countOnly.problems[0], /only examplesPerPattern was sent/);
+});
+
+test("placeholder values for optional brief keys are rejected with the key named", () => {
+  const { OPTIONAL_FIELD_INVALID } = EPISODE_PLAN_BRIEF_REASON_CODES;
+  const cases = [
+    [{ transformationPatterns: [], examplesPerPattern: 3 }, /generationBrief\.transformationPatterns is optional/],
+    [{ transformationPatterns: ONE_PATTERN, examplesPerPattern: null }, /generationBrief\.examplesPerPattern is optional/],
+    [{ transformationPatterns: ONE_PATTERN, examplesPerPattern: "optional integer" }, /an integer from 1 to 20/],
+    [{ transformationPatterns: ONE_PATTERN, examplesPerPattern: 21 }, /an integer from 1 to 20/],
+    [{ transformationPatterns: [{ sourceForm: "polite" }], examplesPerPattern: 3 }, /exactly the keys \{ sourceForm, targetForm \}/]
+  ];
+  for (const [briefChanges, expected] of cases) {
+    const result = validateEpisodePlan(transformationPlan(briefChanges));
+    assert.equal(result.ok, false, JSON.stringify(briefChanges));
+    assert.deepEqual(result.reasonCodes, [OPTIONAL_FIELD_INVALID], JSON.stringify(briefChanges));
+    assert.match(result.problems.join("\n"), expected);
+  }
+});
+
+test("transformation coverage above one hundred items is rejected", () => {
+  const patterns = Array.from({ length: 6 }, (_unused, index) => ({ sourceForm: `a${index}`, targetForm: `b${index}` }));
+  const result = validateEpisodePlan(transformationPlan({ transformationPatterns: patterns, examplesPerPattern: 20 }));
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.reasonCodes, [EPISODE_PLAN_BRIEF_REASON_CODES.COVERAGE_TOO_LARGE]);
+});
+
+test("every problem in a brief is reported at once, and a key the model wrote is repeated only if it is a plain identifier", () => {
+  const plan = transformationPlan({ transformationPatterns: ONE_PATTERN, extraNote: "x" });
+  plan.generationBrief["not a\nplain key"] = "x";
+  delete plan.generationBrief.learningTarget;
+  plan.generationBrief.generationConstraints = "keep it natural";
+
+  const result = validateEpisodePlan(plan);
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_GENERATION_BRIEF_FIELD_INVALID]);
+  assert.deepEqual(result.reasonCodes, [
+    EPISODE_PLAN_BRIEF_REASON_CODES.UNKNOWN_FIELD,
+    EPISODE_PLAN_BRIEF_REASON_CODES.REQUIRED_FIELD_INVALID,
+    EPISODE_PLAN_BRIEF_REASON_CODES.PAIRED_FIELDS_INCOMPLETE
+  ]);
+  assert.equal(result.problems.length, 4);
+  assert.match(result.problems[0], /unsupported key\(s\): "extraNote", \(a key that is not a plain identifier\)/);
+  assert.match(result.problems[1], /generationBrief\.learningTarget is required/);
+  assert.match(result.problems[2], /must be sent together/);
+  assert.match(result.problems[3], /generationBrief\.generationConstraints is required/);
+  assert.ok(!result.problems.join("\n").includes("plain key"));
 });
 
 test("explicit requested format mismatch is always rejected", () => {

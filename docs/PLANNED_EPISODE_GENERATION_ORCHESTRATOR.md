@@ -49,7 +49,9 @@ universal request
 Each stage is entered in order and the pipeline **stops on the first failure**.
 The planner is **always awaited**, so a future asynchronous real planner is a
 drop-in replacement. `planner.planEpisode` and `executor.execute` are each
-invoked **at most once**; there are **no retries** anywhere.
+invoked **at most once**; the orchestrator itself never retries a stage. (The AI
+planner may ask its model again inside that single `planEpisode` call when an
+answer fails validation; see `AI_EPISODE_PLANNER.md`.)
 
 ## Dependency injection
 
