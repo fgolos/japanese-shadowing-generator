@@ -92,7 +92,8 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /production: .*Allowed primitives: produce\./);
   assert.match(prompt, /recognition\/recognize: promptSegments are exactly ja; answerSegments are exactly ru\./);
   assert.match(prompt, /production\/produce: promptSegments are exactly ru; answerSegments are exactly ja\./);
-  assert.match(prompt, /quiz: .*Listening-only final test/);
+  assert.match(prompt, /quiz: .*Listening-only final test, same action as recognition/);
+  assert.match(prompt, /quiz: .*Allowed primitives: recognize\./);
   assert.match(prompt, /Produce exactly 12 recognition drills, 12 production/);
   assert.match(prompt, /drills, 12 quiz drills and 12 dialogue lines/);
   assert.match(prompt, /Produce exactly 6 warmup drills/);
@@ -104,7 +105,7 @@ test("the content prompt only offers allow-listed primitives per phase", () => {
   assert.match(prompt, /Never use blanks, underscores, arrows, slashes, option/);
   assert.match(prompt, /Every contrast matrix declares ONE lexical core/);
   assert.match(prompt, /shared scene or topic word with different predicates is NOT a lexical core/);
-  assert.match(prompt, /complete contextual Russian meaning of the Japanese/);
+  assert.match(prompt.replace(/\s+/g, " "), /complete contextual Russian meaning of the Japanese/);
   assert.equal(prompt.includes("sharedAnchor"), false);
 });
 

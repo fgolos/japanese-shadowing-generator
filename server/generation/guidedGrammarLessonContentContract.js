@@ -42,11 +42,18 @@ const LESSON_PHASES = Object.freeze([
 const PHASE_ALLOWED_PRIMITIVES = Object.freeze({
   warmup: Object.freeze(["model"]),
   // Recognition is Japanese -> full Russian meaning. Sorting a sentence into a
-  // category is a different learner action, so it belongs to the final quiz.
+  // category is a different learner action, so it does not belong here.
   recognition: Object.freeze(["recognize"]),
   production: Object.freeze(["produce"]),
   contrastOrVariation: Object.freeze(["compare", "transform", "classify"]),
-  quiz: Object.freeze(["recognize", "classify", "compare"])
+  // The final quiz asks for the MEANING of what the learner hears, in the
+  // spoken instruction (NARRATION.quizIntro) and therefore in every reveal. It
+  // allows only `recognize`, so no item can switch to naming a grammatical
+  // category or comparing two forms without the instruction saying so. The
+  // earlier quiz allowed `classify` and `compare` and revealed bare labels such
+  // as "even if" after an instruction that asked for the meaning. A
+  // classification exercise would need its own spoken instruction and section.
+  quiz: Object.freeze(["recognize"])
 });
 
 // Deterministic language direction per exercise primitive.
@@ -79,20 +86,23 @@ const PRIMITIVE_SEGMENT_SHAPES = Object.freeze({
 
 // Phase-level direction, applied on top of the primitive table.
 //
-// The recognition phase always exposes Japanese and reveals the Russian
-// meaning. The production phase always prompts from a Russian meaning, context
-// or cue and reveals the Japanese the learner was meant to say. The quiz phase
-// carries no extra rule: each quiz item must simply match the declared learner
-// action of its own primitive.
+// The recognition phase and the final quiz always expose Japanese and reveal the
+// Russian meaning. The production phase always prompts from a Russian meaning,
+// context or cue and reveals the Japanese the learner was meant to say.
 const PHASE_LANGUAGE_DIRECTION = Object.freeze({
   recognition: Object.freeze({ prompt: "ja", answer: "ru" }),
-  production: Object.freeze({ prompt: "ru", answer: "ja" })
+  production: Object.freeze({ prompt: "ru", answer: "ja" }),
+  quiz: Object.freeze({ prompt: "ja", answer: "ru" })
 });
+
+// The phases whose spoken instruction asks for the meaning of a Japanese
+// sentence. Every reveal in them must be that meaning, not a label.
+const MEANING_REVEAL_PHASES = Object.freeze(["recognition", "quiz"]);
 
 // The phases whose coverage of every selected target is individually required.
 const COVERED_PHASES = Object.freeze(["recognition", "production", "contrastOrVariation", "quiz"]);
 
-// A recognition reveal must be a contextual Russian meaning, not a bare
+// A meaning reveal must be a contextual Russian meaning, not a bare
 // grammatical label. Both rules below are generic: the second one reads the
 // labels out of the supplied profile instead of knowing any Russian wording.
 const MIN_RECOGNITION_MEANING_WORDS = 3;
@@ -199,10 +209,10 @@ function countWords(normalized) {
   return normalized ? normalized.split(" ").length : 0;
 }
 
-// Reject a recognition reveal that only names the grammar instead of saying
+// Reject a reveal (recognition or final quiz) that only names the grammar instead of saying
 // what the Japanese sentence means. Nothing here knows a specific label: the
 // comparison set is built from the validated profile at runtime.
-function checkRecognitionMeaning(drill, profile, pointer, diagnostics) {
+function checkMeaningReveal(drill, profile, pointer, diagnostics) {
   const reveal = (Array.isArray(drill.answerSegments) ? drill.answerSegments : [])
     .filter((segment) => segment && segment.language === "ru")
     .map((segment) => segment.text)
@@ -224,7 +234,11 @@ function checkRecognitionMeaning(drill, profile, pointer, diagnostics) {
       continue;
     }
     const labelWords = countWords(normalizedLabel);
-    if (normalized.includes(normalizedLabel) && revealWords <= labelWords + LABEL_RESTATEMENT_SLACK_WORDS) {
+    // A reveal that contains the label (plus little else) restates it, and so does one that is
+    // only a fragment of it ("если или когда" for the label "если или когда сделать").
+    const restatesLabel = normalized.includes(normalizedLabel) && revealWords <= labelWords + LABEL_RESTATEMENT_SLACK_WORDS;
+    const isLabelFragment = normalizedLabel.includes(normalized);
+    if (restatesLabel || isLabelFragment) {
       diagnostics.push(`${pointer}/answerSegments must reveal the full Russian meaning of the sentence, not restate the target label`);
       return;
     }
@@ -524,8 +538,8 @@ function validateGuidedGrammarLessonContent(content) {
       checkSegments(drill.promptSegments, `${pointer}/promptSegments`, diagnostics);
       checkSegments(drill.answerSegments, `${pointer}/answerSegments`, diagnostics);
       checkLanguageDirection(drill, phase, pointer, diagnostics);
-      if (phase === "recognition") {
-        checkRecognitionMeaning(drill, content.grammarProfile, pointer, diagnostics);
+      if (MEANING_REVEAL_PHASES.includes(phase)) {
+        checkMeaningReveal(drill, content.grammarProfile, pointer, diagnostics);
       }
 
       const promptKey = drillPromptKey(drill);

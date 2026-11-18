@@ -53,7 +53,15 @@ const SECTION_ORDER = Object.freeze([
 ]);
 
 const NARRATOR_ROLE = "narrator_ru";
-const JAPANESE_ROLES = Object.freeze(["speaker_female_ja", "speaker_male_ja"]);
+// Every Japanese line of every exercise (warm-up, recognition, production,
+// contrast matrices, quiz) is spoken by this one voice. Choosing the voice from
+// an index or from the target made the voice predict the grammatical answer:
+// with targets alternating in order, one voice always said the conditional and
+// the other always said the concessive, so a learner could answer from the voice
+// alone. A single voice cannot leak anything, needs no randomness, and keeps
+// episodes reproducible. Only the dialogue uses two voices, because there the
+// speaker is part of the scene (see DIALOGUE_SPEAKER_ROLES).
+const DRILL_JAPANESE_ROLE = "speaker_female_ja";
 // Dialogue speakers always use distinct Japanese voices.
 const DIALOGUE_SPEAKER_ROLES = Object.freeze({
   A: "speaker_female_ja",
@@ -130,7 +138,6 @@ function narratorStep(id, text, pauseAfterMs) {
 function renderDrill(drill, options) {
   const settings = options && typeof options === "object" ? options : {};
   const idBase = settings.idBase;
-  const japaneseRole = settings.japaneseRole;
   const expectsResponse = settings.expectsResponse !== false;
   const responseMs = expectsResponse ? resolveDrillResponseMs(drill, { recognitionMs: settings.recognitionMs }) : 0;
   const steps = [];
@@ -142,7 +149,7 @@ function renderDrill(drill, options) {
     const pauseAfterMs = isLast && expectsResponse ? responseMs : EXPLANATORY_GAP_MS;
     steps.push(buildStep({
       id: `${idBase}-prompt-${index + 1}`,
-      role: isJapanese ? japaneseRole : NARRATOR_ROLE,
+      role: isJapanese ? DRILL_JAPANESE_ROLE : NARRATOR_ROLE,
       text: isJapanese ? normalizeText(segment.text) : sentence(segment.text),
       pauseAfterMs,
       synthesisSpeed: isJapanese ? SYNTHESIS_SPEEDS.japaneseDrill : SYNTHESIS_SPEEDS.narratorRu,
@@ -160,7 +167,7 @@ function renderDrill(drill, options) {
     const isJapanese = segment.language === "ja";
     steps.push(buildStep({
       id: `${idBase}-answer-${index + 1}`,
-      role: isJapanese ? japaneseRole : NARRATOR_ROLE,
+      role: isJapanese ? DRILL_JAPANESE_ROLE : NARRATOR_ROLE,
       text: isJapanese ? normalizeText(segment.text) : sentence(segment.text),
       pauseAfterMs: EXPLANATORY_GAP_MS,
       synthesisSpeed: isJapanese ? SYNTHESIS_SPEEDS.japaneseDrill : SYNTHESIS_SPEEDS.narratorRu,
@@ -172,10 +179,6 @@ function renderDrill(drill, options) {
   return steps;
 }
 
-function japaneseRoleForIndex(index) {
-  return JAPANESE_ROLES[index % JAPANESE_ROLES.length];
-}
-
 function renderDrillSection(sectionId, prefix, introText, drills, options) {
   const settings = options && typeof options === "object" ? options : {};
   const steps = [narratorStep(`${prefix}-intro`, introText, EXPLANATORY_GAP_MS)];
@@ -183,7 +186,6 @@ function renderDrillSection(sectionId, prefix, introText, drills, options) {
   drills.forEach((drill, index) => {
     const drillSteps = renderDrill(drill, {
       idBase: `${prefix}-item-${index + 1}`,
-      japaneseRole: japaneseRoleForIndex(index),
       expectsResponse: settings.expectsResponse,
       recognitionMs: settings.recognitionMs
     });
@@ -202,7 +204,7 @@ function buildMatrixSteps(prefix, matrix, profile) {
     narratorStep(`${prefix}-core-intro`, NARRATION.matrixCoreIntro, EXPLANATORY_GAP_MS),
     buildStep({
       id: `${prefix}-core-ja`,
-      role: JAPANESE_ROLES[0],
+      role: DRILL_JAPANESE_ROLE,
       text: normalizeText(core.ja),
       pauseAfterMs: EXPLANATORY_GAP_MS,
       synthesisSpeed: SYNTHESIS_SPEEDS.japaneseDrill
@@ -218,7 +220,7 @@ function buildMatrixSteps(prefix, matrix, profile) {
     }
     steps.push(buildStep({
       id: `${rowPrefix}-ja`,
-      role: japaneseRoleForIndex(index),
+      role: DRILL_JAPANESE_ROLE,
       text: normalizeText(row.ja),
       pauseAfterMs: resolveDialogueRepeatMs(row.ja),
       synthesisSpeed: SYNTHESIS_SPEEDS.japaneseDrill,
@@ -242,7 +244,6 @@ function buildContrastSection(matrices, profile, drills) {
   drills.forEach((drill, index) => {
     steps.push(...renderDrill(drill, {
       idBase: `ggl-con-item-${index + 1}`,
-      japaneseRole: japaneseRoleForIndex(index),
       recognitionMs: RECOGNITION_RESPONSE_MS
     }));
   });
@@ -269,7 +270,6 @@ function buildWarmupSection(profile, drills, replayMatrix) {
   const emitDrill = (drill) => {
     steps.push(...renderDrill(drill, {
       idBase: `ggl-warmup-item-${drillIndex + 1}`,
-      japaneseRole: japaneseRoleForIndex(drillIndex),
       expectsResponse: false
     }));
     drillIndex += 1;
@@ -301,14 +301,14 @@ function buildWarmupSection(profile, drills, replayMatrix) {
   // replay is derived here from the Japanese already present in the warmup.
   if (replayMatrix) {
     const replayLines = steps
-      .filter((step) => JAPANESE_ROLES.includes(step.role))
+      .filter((step) => step.role === DRILL_JAPANESE_ROLE)
       .map((step) => step.text);
     if (replayLines.length > 0) {
       steps.push(narratorStep("ggl-warmup-replay-intro", NARRATION.warmupReplayIntro, EXPLANATORY_GAP_MS));
       replayLines.forEach((text, index) => {
         steps.push(buildStep({
           id: `ggl-warmup-replay-${index + 1}`,
-          role: japaneseRoleForIndex(index),
+          role: DRILL_JAPANESE_ROLE,
           text,
           pauseAfterMs: EXPLANATORY_GAP_MS,
           synthesisSpeed: SYNTHESIS_SPEEDS.japaneseWarmupReplay
@@ -483,6 +483,7 @@ module.exports = {
   EPISODE_TYPE,
   SECTION_ORDER,
   NARRATION,
+  DRILL_JAPANESE_ROLE,
   DIALOGUE_SPEAKER_ROLES,
   buildGuidedGrammarLessonEpisode
 };

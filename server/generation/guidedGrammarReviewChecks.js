@@ -25,6 +25,7 @@ const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
   "targetAttributionCorrect",
   "phasePurposeRespected",
   "recognitionRevealsFullMeaning",
+  "quizRevealsFullMeaning",
   "contrastMatrixSharesLexicalCore",
   "handsFreeAudible",
   "spokenLanguagePure",
@@ -45,6 +46,20 @@ const GUIDED_GRAMMAR_REVIEW_CHECKS = Object.freeze([
 // targetAttributionCorrect used to be undefined in the prompt, which left the
 // reviewer to guess what it meant.
 const GUIDED_GRAMMAR_CHECK_DEFINITIONS = Object.freeze({
+  // The spoken instruction for recognition and for the final quiz both ask the
+  // learner to say what a Japanese sentence means, so both reveals must be that
+  // meaning. A label such as "even if" after that instruction is a task mismatch.
+  recognitionRevealsFullMeaning:
+    "every recognition reveal states what the Japanese sentence actually means in Russian, as a "
+    + "natural translation of that sentence. A bare grammatical category name, or the target's "
+    + "label or meaning on its own, is not a meaning. Any natural translation is acceptable; it "
+    + "need not match one wording.",
+  quizRevealsFullMeaning:
+    "the spoken instruction of the final quiz asks the learner to say the meaning of the Japanese "
+    + "sentence, so every quiz reveal must be the natural Russian translation of that sentence, "
+    + "exactly as in recognition. A bare grammatical label or category (for example the name of "
+    + "the form) is not a meaning, and no item may ask for a different task such as naming the "
+    + "form or comparing forms. Any natural translation is acceptable.",
   targetAttributionCorrect:
     "every drill, matrix row and dialogue line lists, in targetIds, only targets whose grammar its "
     + "Japanese really uses, and a row is filed under the target whose pattern it realizes. "

@@ -256,15 +256,14 @@ test("the final quiz is listening-only and rejects production primitives", () =>
   assert.equal(result.valid, false);
   assert.ok(result.diagnostics.some((line) => line.includes("produce is not an allowed primitive for phase quiz")));
 
-  const classifyContent = cloneFixtureContent("contrast_set_reference");
-  const classifyIndex = classifyContent.phases.quiz.drills.findIndex((drill) => drill.type === "classify");
-  assert.ok(classifyIndex >= 0);
-  classifyContent.phases.quiz.drills[classifyIndex].answerSegments = [
-    { language: "ja", text: "\u3053\u308c\u306f\u7981\u6b62\u3067\u3059\u3002" }
-  ];
-  const classifyResult = validateGuidedGrammarLessonContent(classifyContent);
-  assert.equal(classifyResult.valid, false);
-  assert.ok(classifyResult.diagnostics.some((line) => line.includes(`/phases/quiz/drills/${classifyIndex}/answerSegments must contain exactly ru`)));
+  // The quiz is meaning-only: classify and compare would reveal labels, not translations.
+  for (const type of ["classify", "compare"]) {
+    const retyped = cloneFixtureContent("contrast_set_reference");
+    retyped.phases.quiz.drills[0].type = type;
+    const retypedResult = validateGuidedGrammarLessonContent(retyped);
+    assert.equal(retypedResult.valid, false, type);
+    assert.ok(retypedResult.diagnostics.some((line) => line.includes(`${type} is not an allowed primitive for phase quiz`)), type);
+  }
 });
 
 test("every selected target is covered by every practice phase", () => {
@@ -413,12 +412,14 @@ test("a recognition drill may not classify instead of translating", () => {
   assert.ok(result.diagnostics.some((line) => line.includes("is not an allowed primitive for phase recognition")));
 });
 
-test("short category labels stay legal in the final quiz", () => {
+test("a bare category label is no longer legal in the final quiz", () => {
   const content = cloneFixtureContent("contrast_set_reference");
   const drill = content.phases.quiz.drills[0];
   const target = content.grammarProfile.targets.find((entry) => entry.id === drill.targetIds[0]);
   drill.answerSegments = [{ language: "ru", text: `\u042d\u0442\u043e ${target.labelRu}.` }];
-  assert.equal(validateGuidedGrammarLessonContent(content).valid, true);
+  const result = validateGuidedGrammarLessonContent(content);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("/phases/quiz/drills/0/answerSegments must reveal the full Russian meaning")));
 });
 
 test("a target that disappears from one covered phase is rejected", () => {

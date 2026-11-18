@@ -28,7 +28,7 @@ const PHASE_PURPOSES = Object.freeze({
   production: "Hear one Russian cue, produce Japanese during the pause, then hear one Japanese answer.",
   contrastOrVariation:
     "Pass one shared lexical core through the targets that fit it as a contrast matrix; targets that cannot share a core are grouped into separate matrices.",
-  quiz: "Listening-only final test: hear Japanese and reveal one short Russian meaning or label."
+  quiz: "Listening-only final test, same action as recognition: hear Japanese, answer during the pause, then hear the FULL Russian meaning of that sentence."
 });
 
 function renderLanguageDirectionRules() {
@@ -146,9 +146,11 @@ function buildGuidedGrammarContentPrompt(input) {
     ...renderContrastMatrixCountRule(budget),
     "- Cover every declared target in a balanced way across recognition, production,",
     "  quiz and the dialogue; the contrast matrices together cover them too.",
-    "- In recognition, the reveal is the complete contextual Russian meaning of the Japanese",
-    "  sentence the learner just heard. Naming the grammatical category instead of translating",
-    "  the sentence is rejected. Short category labels belong to the quiz phase only.",
+    "- In recognition and in the final quiz, the reveal is the complete contextual Russian meaning",
+    "  of the Japanese sentence the learner just heard, because the spoken instruction for both",
+    "  asks the learner to say what the sentence means. Naming the grammatical category or the",
+    "  target (for example the target's label or meaning) instead of translating the sentence is",
+    "  rejected in both phases. Any natural translation is accepted; it need not match one wording.",
     "- promptSegments hold what the learner hears before answering; answerSegments hold the",
     "  reveal. Keep both short enough to follow without a screen.",
     "- The Russian and the Japanese of every drill, matrix row and dialogue line are direct",
