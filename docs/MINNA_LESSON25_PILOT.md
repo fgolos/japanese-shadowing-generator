@@ -284,6 +284,55 @@ In the browser form, choose **Practice length: Long** if you want three contrast
 matrices, for example one per word class; Normal uses two. The evaluation corpus
 always runs at Normal.
 
+### Verifying the voice and quiz fixes in the next real episode (Issue #11)
+
+The first successful real episode (`minna25-guided-retest`) had two defects that
+passed every automatic check: all ～たら examples were spoken by the female voice
+and all ～ても/～でも examples by the male voice (so the voice gave the answer
+away), and the final quiz asked "what does it mean?" but revealed labels such as
+`если или когда`. Both are fixed in code and covered by offline tests, but only a
+new real episode shows it. `script.txt` is written next to every execution, so
+the check is free to run on any episode, including the old one.
+
+Before (the old episode, expected to fail):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+node scripts/check-script-voices.js evaluation/runs/minna25-guided-retest/executions/guided-tara-temo-formation__r01/script.txt
+```
+
+It lists two Japanese voices in every exercise section and quiz reveals such as
+`если или когда.`, `даже если.`, `условие и уступка.`, and exits with 1.
+
+After (new run, same case; this is the paid command from the section above with a
+new run id):
+
+```powershell
+$env:GUIDED_GRAMMAR_TRACE = '1'; npm run eval:run -- --run-id minna25-guided-retest2 --corpus evaluation/corpus/minna-lesson25-pilot.json --case guided-tara-temo-formation --planner ai --generation real --speech real --allow-paid-calls
+node scripts/check-script-voices.js evaluation/runs/minna25-guided-retest2/executions/guided-tara-temo-formation__r01/script.txt
+```
+
+Expected: every exercise section (Разогрев, Японский — русский, Русский —
+японский, Контраст и варианты, Финальная проверка на слух) shows exactly one
+Japanese voice (`ЯП, женский голос`), every quiz reveal is a sentence-length
+translation, and the exit code is 0. Dialogue sections are not in that list; they
+keep two voices.
+
+Then listen, because the script only proves what was requested, not what was
+synthesised:
+
+1. In the recognition and production drills, check that you can no longer tell
+   which pattern is coming from the voice alone. A male voice must appear only in
+   the dialogue.
+2. In the final check, answer each Japanese sentence's meaning aloud and confirm
+   the reveal is that meaning.
+3. If the lesson was rejected instead, `npm run trace:guided` shows whether the
+   reviewer's new `quizRevealsFullMeaning` check was the one that failed.
+
+The script check is deliberately a heuristic (a reveal under three words, or one
+starting with a lowercase letter, is flagged as label-like). A natural lowercase
+translation would be a false alarm; read the flagged line before deciding.
+
 ## Review sheet
 
 Copy this section into a new file, for example

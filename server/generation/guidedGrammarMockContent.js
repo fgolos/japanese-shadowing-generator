@@ -112,7 +112,7 @@ function buildMockLessonContent(profile) {
   }];
 
   const quiz = targets.map((target, index) => ({
-    type: "classify",
+    type: "recognize",
     targetIds: [target.id],
     promptSegments: [segment("ja", `${exampleFor(index)}`)],
     answerSegments: [segment("ru", meaningFor(index))]

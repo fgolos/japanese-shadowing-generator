@@ -255,11 +255,14 @@ Additional semantic validation:
 - the warmup contains exactly one model row per target;
 - every profile target is practised in *each* of `recognition`, `production`,
   `contrastOrVariation`, `quiz`, and in the dialogue;
-- recognition is Japanese to full Russian meaning: the only allowed primitive
-  is `recognize`, and the Russian reveal must state what the sentence means
-  rather than name the grammatical category. A reveal that is too short, or that
-  merely restates a profile label, is rejected. Short category labels remain
-  legal in the final quiz, which also allows `classify` and `compare`;
+- recognition and the final quiz are both Japanese to full Russian meaning: the
+  only allowed primitive in each is `recognize`, and the Russian reveal must
+  state what the sentence means rather than name the grammatical category. A
+  reveal that is too short, that restates a profile label or meaning, or that is
+  only a fragment of one, is rejected. The spoken quiz instruction asks what the
+  sentence means, so the quiz cannot reveal a label; `classify` and `compare`
+  are not allowed there. If classification practice is wanted later it needs its
+  own section with its own spoken instruction, not a reused quiz;
 - exercise language direction is an exact audible shape, not a minimum.
   Recognition and quiz items are Japanese-only prompts followed by one Russian
   reveal. Production is one Russian cue followed by one Japanese reveal.
@@ -307,7 +310,7 @@ Every guided grammar episode has exactly these 10 sections, in this order:
 | 5 | `dialogue_recognition` | One line at a time: JA -> comprehension pause -> RU. |
 | 6 | `dialogue_repeat` | Same lines, same order: JA -> repetition pause. No Russian translations. |
 | 7 | `dialogue_shadowing` | Same dialogue once, continuous, alternating Japanese voices. |
-| 8 | `listening_quiz` | Japanese listening-only test with a short Russian reveal. |
+| 8 | `listening_quiz` | Japanese listening-only test: hear a sentence, say what it means, hear the full Russian meaning. Same action as recognition. |
 | 9 | `brief_outro` | Russian recap and closing. |
 
 The three dialogue passes are deterministic projections of one semantic
@@ -373,8 +376,16 @@ response window, so the existing global response cue behaviour is unchanged.
   (`ru-RU-SvetlanaNeural`, locale `ru-RU`). Russian is never routed through
   `narrator_en`.
 - Dialogue speakers A and B use two distinct Japanese voices
-  (`speaker_female_ja` / `speaker_male_ja`); drill Japanese uses a
-  deterministic Japanese voice.
+  (`speaker_female_ja` / `speaker_male_ja`) in all three dialogue passes, because
+  the speaker is part of the scene.
+- **Every Japanese line outside the dialogue uses one voice**
+  (`DRILL_JAPANESE_ROLE`, `speaker_female_ja`): warm-up and its replay,
+  recognition, production, contrast matrices and the quiz. Voice never depends
+  on which target a sentence practises or on its position. Alternating voices
+  there once made the speaker a perfect predictor of the grammar target (all
+  ～たら examples female, all ～ても/～でも examples male), so the learner could
+  answer from the voice instead of the grammar. The cost is less voice variety in
+  drills; it is deliberate and has no randomness to reproduce.
 - No spoken segment in this format uses English text or `narrator_en`.
 - `narrator_ru` is optional in `speakerMap` for all existing episode types, so
   previously stored episodes remain valid.
