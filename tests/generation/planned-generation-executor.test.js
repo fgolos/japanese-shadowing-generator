@@ -250,12 +250,11 @@ test("buildGenerationServiceInput maps a single transformation image", () => {
   const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL);
   const input = buildGenerationServiceInput(planned);
   assert.equal(input.canonicalEpisodeType, "transformation_drill");
-  assert.deepEqual(input.image, IMAGE_A);
+  assert.deepEqual(input.images, [IMAGE_A]);
   assert.equal(input.optionalInstruction, "Transform each sentence.");
-  assert.ok(!Object.prototype.hasOwnProperty.call(input, "images"), "must not forward images[]");
 });
 
-// --- transformation image-count execution constraint ---
+// --- transformation image forwarding ---
 
 test("transformation with zero images runs the instruction-only path and calls the service", async () => {
   const service = recordingService();
@@ -270,6 +269,8 @@ test("transformation with zero images runs the instruction-only path and calls t
   // path from optionalInstruction.
   assert.ok(!Object.prototype.hasOwnProperty.call(service.calls[0].input, "image"),
     "zero-image transformation must not forward an image object");
+  assert.ok(!Object.prototype.hasOwnProperty.call(service.calls[0].input, "images"),
+    "zero-image transformation must not forward an images array");
   assert.equal(service.calls[0].input.optionalInstruction, "Transform each sentence.");
 });
 
@@ -282,19 +283,19 @@ test("transformation with one image forwards exactly that image", async () => {
   const result = await executor.execute(planned);
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(service.calls.length, 1);
-  assert.deepEqual(service.calls[0].input.image, IMAGE_B);
+  assert.deepEqual(service.calls[0].input.images, [IMAGE_B]);
 });
 
-test("transformation with multiple images fails and the service is not called", async () => {
+test("transformation with multiple images forwards every image in order", async () => {
   const service = recordingService();
   const executor = createPlannedGenerationExecutor({ generationService: service });
   const planned = buildPlannedInput(PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, {
-    generatorInput: { images: [IMAGE_A, IMAGE_B] }
+    generatorInput: { images: [IMAGE_B, IMAGE_A] }
   });
   const result = await executor.execute(planned);
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCodes[0], PLANNED_EXECUTION_ERROR_CODES.PLANNED_EXECUTION_MULTIPLE_IMAGES_UNSUPPORTED);
-  assert.equal(service.calls.length, 0);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(service.calls.length, 1);
+  assert.deepEqual(service.calls[0].input.images, [IMAGE_B, IMAGE_A]);
 });
 
 // --- result normalization ---

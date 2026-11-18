@@ -90,17 +90,16 @@ test("the baseline corpus has the exact standard input-mode coverage", () => {
   assert.equal(counts.text_plus_image, 1);
 });
 
-test("every enabled transformation_drill case has exactly one source image", () => {
+test("every enabled transformation_drill case has a source image", () => {
   const loaded = loadCorpus(BASELINE_CORPUS);
   assert.equal(loaded.ok, true);
   const normalizedCases = loaded.corpus.cases.map((c) => normalizeCase(loaded.corpus, c));
   for (const normalized of normalizedCases) {
     if (!normalized.enabled) continue;
     if (normalized.practiceFormat !== "transformation_drill") continue;
-    assert.equal(
-      normalized.imagePaths.length,
-      1,
-      `transformation_drill ${normalized.id} must have exactly one image`
+    assert.ok(
+      normalized.imagePaths.length >= 1,
+      `transformation_drill ${normalized.id} must have at least one image`
     );
   }
 });

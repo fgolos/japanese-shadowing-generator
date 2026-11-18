@@ -100,17 +100,16 @@ All six image-bearing cases use the committed synthetic fixtures under
 so a stock clone exercises image coverage with **no private assets and no extra
 setup**.
 
-### Transformation Drill requires exactly one image
+### Transformation Drill cases need a source image
 
-The finalized **Transformation Drill** generator operates on a single source
-worksheet image. An explicit, enabled `transformation_drill` case must therefore
-supply **exactly one** `imagePath`:
-
-- a text-only `transformation_drill` case is rejected at dry-run, and
-- a `transformation_drill` case with two or more images is rejected at dry-run.
+An explicit, enabled `transformation_drill` case must supply **at least one**
+`imagePath`, so the corpus exercises the source-bound worksheet path. A
+text-only `transformation_drill` case is rejected at dry-run. Several images are
+allowed, as for every other practice format: the generator reads them, in
+order, as one worksheet.
 
 Use `auto` (or a planner-only case) for text-driven transformation practice.
-Every explicit `transformation_drill` in the baseline points at exactly one
+Every explicit `transformation_drill` in the baseline currently points at one
 synthetic worksheet fixture.
 
 ### Synthetic image fixtures

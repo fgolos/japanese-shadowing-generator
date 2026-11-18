@@ -281,22 +281,129 @@ test("a section without a valid objective fails closed", async () => {
   assert.ok(result.diagnostics.some((d) => /objective/.test(d)));
 });
 
-// Requirement 1 (conflicting images)
+// Requirement 1 (several images)
 
-test("conflicting image + images inputs fail explicitly", async () => {
-  const analyzer = createTextbookExerciseAnalyzer({ GENERATION_MODE: "mock" });
-  const result = await analyzer.analyze({ image: buildImage(), images: [buildImage()] });
+function imageOf(seed, mimeType) {
+  const type = mimeType || "image/png";
+  return { mimeType: type, dataUrl: `data:${type};base64,${seed}` };
+}
 
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED");
+// An analyzer that records every provider request and answers with the supplied
+// analysis object.
+function recordingAnalyzer(analysisObject) {
+  const requests = [];
+  const analyzer = createTextbookExerciseAnalyzer(
+    { GENERATION_MODE: "real" },
+    {
+      adapter: {
+        generateTextbookExerciseAnalysis: async (request) => {
+          requests.push(request);
+          return { rawOutput: JSON.stringify(analysisObject) };
+        }
+      }
+    }
+  );
+  return { analyzer, requests };
+}
+
+test("several images are analyzed together in order and every item is bound to its image", async () => {
+  const { analyzer, requests } = recordingAnalyzer(buildAnalysis({
+    sections: [
+      { id: "section-1", objective: objective("polite", "plain") },
+      { id: "section-2", objective: objective("present", "past") }
+    ],
+    items: [
+      item("a", 1, { sourceImageIndex: 1 }),
+      // section-1 continues onto the second image.
+      item("b", 2, { sourceImageIndex: 2 }),
+      item("c", 3, { sourceImageIndex: 2, sectionId: "section-2" }),
+      // The second image may contribute nothing after this; the third does.
+      item("d", 4, { sourceImageIndex: 3, sectionId: "section-2" })
+    ]
+  }));
+  const first = imageOf("AAAA");
+  const second = imageOf("BBBB", "image/jpeg");
+  const third = imageOf("CCCC", "image/webp");
+
+  // `image` is the single-image shorthand and comes first when both are given.
+  const result = await analyzer.analyze({ image: first, images: [second, third] });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(requests.length, 1, "all images go to the provider in ONE request");
+  assert.deepEqual(requests[0].images, [first, second, third]);
+  assert.match(requests[0].prompt, /Analyze the 3 uploaded Japanese textbook exercise screenshots/);
+  assert.match(requests[0].prompt, /"sourceImageIndex": 1,/);
+
+  assert.deepEqual(
+    result.analysis.items.map((it) => it.provenance.imageId),
+    ["image-1", "image-2", "image-2", "image-3"]
+  );
+  assert.deepEqual(result.analysis.items.map((it) => it.sourceIndex), [1, 2, 3, 4]);
+  // The index is folded into provenance, so items keep their single-image shape.
+  assert.ok(result.analysis.items.every((it) => !("sourceImageIndex" in it)));
+  // The result satisfies the same downstream source-bound contracts.
+  assert.equal(validateSourceBoundSections(result.analysis).ok, true);
+  assert.equal(validateSourceBoundDrillItems(result.analysis.items).ok, true);
+  // No image payload is kept in the analysis.
+  assert.ok(!/AAAA|BBBB|CCCC/.test(JSON.stringify(result.analysis)));
 });
 
-test("multiple images in the images array fail explicitly", async () => {
-  const analyzer = createTextbookExerciseAnalyzer({ GENERATION_MODE: "mock" });
-  const result = await analyzer.analyze({ images: [buildImage(), buildImage()] });
+test("a single image keeps the single-image prompt and is always image-1", async () => {
+  const { analyzer, requests } = recordingAnalyzer(buildAnalysis({
+    items: [item("a", 1), item("b", 2, { sourceImageIndex: 1 })]
+  }));
+  const only = imageOf("AAAA");
+
+  const result = await analyzer.analyze({ images: [only] });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(requests[0].images, [only]);
+  assert.match(requests[0].prompt, /^Analyze the uploaded Japanese textbook exercise screenshot\.\n/);
+  assert.doesNotMatch(requests[0].prompt, /sourceImageIndex/);
+  assert.deepEqual(result.analysis.items.map((it) => it.provenance.imageId), ["image-1", "image-1"]);
+  assert.ok(result.analysis.items.every((it) => !("sourceImageIndex" in it)));
+});
+
+test("multi-image items without a trustworthy image index fail closed", async () => {
+  const cases = [
+    { name: "missing", items: [item("a", 1, { sourceImageIndex: 1 }), item("b", 2)], expected: /item\[1\] sourceImageIndex must be an integer from 1 to 2/ },
+    { name: "beyond the last image", items: [item("a", 1, { sourceImageIndex: 3 })], expected: /item\[0\] sourceImageIndex must be an integer from 1 to 2/ },
+    { name: "back to an earlier image", items: [item("a", 1, { sourceImageIndex: 2 }), item("b", 2, { sourceImageIndex: 1 })], expected: /item\[1\] sourceImageIndex 1 goes back to an earlier image/ }
+  ];
+
+  for (const failureCase of cases) {
+    const analyzer = analyzerReturning(buildAnalysis({ items: failureCase.items }));
+    const result = await analyzer.analyze({ images: [imageOf("AAAA"), imageOf("BBBB")] });
+
+    assert.equal(result.ok, false, failureCase.name);
+    assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION", failureCase.name);
+    assert.match(result.diagnostics.join("\n"), failureCase.expected, failureCase.name);
+  }
+});
+
+test("a single-image item attributed to another image fails closed", async () => {
+  const analyzer = analyzerReturning(buildAnalysis({ items: [item("a", 1, { sourceImageIndex: 2 })] }));
+  const result = await analyzer.analyze({ image: buildImage() });
 
   assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED");
+  assert.equal(result.errorCode, "TEXTBOOK_SOURCE_BINDING_VIOLATION");
+});
+
+test("one unusable image among several is named and nothing is sent to the provider", async () => {
+  const { analyzer, requests } = recordingAnalyzer(buildAnalysis({ items: [item("a", 1, { sourceImageIndex: 1 })] }));
+
+  const unsupported = await analyzer.analyze({ images: [imageOf("AAAA"), imageOf("BBBB", "image/gif")] });
+  assert.equal(unsupported.errorCode, "TEXTBOOK_IMAGE_TYPE_UNSUPPORTED");
+  assert.deepEqual(unsupported.diagnostics, ["image 2 of 2"]);
+
+  const tooLarge = await analyzer.analyze({
+    images: [imageOf("AAAA"), imageOf("AAAA"), imageOf("A".repeat(200))],
+    maxImageBytes: 8
+  });
+  assert.equal(tooLarge.errorCode, "TEXTBOOK_IMAGE_TOO_LARGE");
+  assert.deepEqual(tooLarge.diagnostics, ["image 3 of 3"]);
+
+  assert.equal(requests.length, 0);
 });
 
 // ===========================================================================

@@ -145,13 +145,20 @@ function createProviderAdapter(env) {
   async function generateTextbookExerciseAnalysis(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
-    const imageDataUrl = String(source.imageDataUrl || "").trim();
-    const imageMimeType = String(source.imageMimeType || "").trim().toLowerCase();
+    // `images` is the ordered list of worksheet images. The single
+    // imageDataUrl/imageMimeType pair is still accepted as a one-image request.
+    const requestImages = Array.isArray(source.images) && source.images.length > 0
+      ? source.images
+      : [{ dataUrl: source.imageDataUrl, mimeType: source.imageMimeType }];
+    const images = requestImages.map((image) => ({
+      dataUrl: String((image && image.dataUrl) || "").trim(),
+      mimeType: String((image && image.mimeType) || "").trim().toLowerCase()
+    }));
     const input = source.input && typeof source.input === "object" ? source.input : {};
     const requestedTopic = getRequestedTopic(input);
 
-    if (!imageDataUrl || !imageMimeType) {
-      const error = new Error("Textbook analysis requires imageDataUrl and imageMimeType.");
+    if (images.some((image) => !image.dataUrl || !image.mimeType)) {
+      const error = new Error("Textbook analysis requires a data URL and MIME type for every image.");
       error.code = ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR;
       throw error;
     }
@@ -280,8 +287,7 @@ function createProviderAdapter(env) {
       promptKind: "textbook_exercise_analysis",
       requestedTopic,
       multimodal: {
-        imageDataUrl,
-        imageMimeType
+        imageDataUrls: images.map((image) => image.dataUrl)
       }
     });
   }
@@ -565,7 +571,7 @@ async function callRealProvider({ env, prompt, diagnostics, promptKind, requeste
     });
   }
 
-  if (multimodal && multimodal.imageDataUrl) {
+  if (multimodal && Array.isArray(multimodal.imageDataUrls) && multimodal.imageDataUrls.length > 0) {
     const error = new Error("Current provider does not support textbook image analysis.");
     error.code = ERROR_CODES.TEXTBOOK_ANALYSIS_PROVIDER_ERROR;
     throw error;
@@ -690,7 +696,12 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
 
   try {
     const isResponsesApi = isAzureResponsesUrl(url);
-    const hasImage = Boolean(multimodal && typeof multimodal.imageDataUrl === "string" && multimodal.imageDataUrl.trim());
+    // Images follow the prompt in the order supplied, so "image 1" in the prompt
+    // is the first image part.
+    const imageDataUrls = multimodal && Array.isArray(multimodal.imageDataUrls)
+      ? multimodal.imageDataUrls.map((dataUrl) => String(dataUrl || "")).filter((dataUrl) => dataUrl.trim())
+      : [];
+    const hasImage = imageDataUrls.length > 0;
     const requestBody = isResponsesApi
       ? {
         model: deployment,
@@ -699,10 +710,9 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
           {
             role: "user",
             content: hasImage
-              ? [
-                { type: "input_text", text: prompt },
-                { type: "input_image", image_url: String(multimodal.imageDataUrl || "") }
-              ]
+              ? [{ type: "input_text", text: prompt }].concat(
+                imageDataUrls.map((dataUrl) => ({ type: "input_image", image_url: dataUrl }))
+              )
               : [{ type: "input_text", text: prompt }]
           }
         ]
@@ -713,15 +723,9 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
           {
             role: "user",
             content: hasImage
-              ? [
-                { type: "text", text: prompt },
-                {
-                  type: "image_url",
-                  image_url: {
-                    url: String(multimodal.imageDataUrl || "")
-                  }
-                }
-              ]
+              ? [{ type: "text", text: prompt }].concat(
+                imageDataUrls.map((dataUrl) => ({ type: "image_url", image_url: { url: dataUrl } }))
+              )
               : prompt
           }
         ],

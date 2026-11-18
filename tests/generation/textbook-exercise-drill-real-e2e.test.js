@@ -514,3 +514,55 @@ test("textbook drill real mode tracks generation stages", async () => {
   assert.ok(stages.includes("composing_episode"));
   assert.ok(stages.includes("episode_composed"));
 });
+
+test("textbook drill real mode builds one episode from a worksheet spread over several images", async () => {
+  const analysisRequests = [];
+  const twoPageAnalysis = buildMockAnalysis();
+  // The first five items were read from the first image, the rest from the second.
+  twoPageAnalysis.items = twoPageAnalysis.items.map((item, index) => Object.assign({}, item, {
+    sourceImageIndex: index < 5 ? 1 : 2
+  }));
+  const service = createGenerateLessonService(
+    {
+      GENERATION_MODE: "real",
+      TEXTBOOK_ANALYSIS_MIN_CONFIDENCE: 0.65,
+      TEXTBOOK_IMAGE_MAX_BYTES: 4 * 1024 * 1024
+    },
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
+      adapter: {
+        mode: "real",
+        generateTextbookExerciseAnalysis: async (request) => {
+          analysisRequests.push(request);
+          return { rawOutput: JSON.stringify(twoPageAnalysis) };
+        },
+        reviewTransformationDrill: async (input) => ({
+          rawOutput: JSON.stringify(buildMockReviewAllValid(input.items || []))
+        })
+      }
+    }
+  );
+  const pageOne = buildImage("data:image/png;base64,AAAA", "image/png");
+  const pageTwo = buildImage("data:image/jpeg;base64,BBBB", "image/jpeg");
+
+  const res = await service.generateLesson({
+    topic: "textbook exercise",
+    images: [pageOne, pageTwo],
+    canonicalEpisodeType: "transformation_drill",
+    settings: {
+      targetDurationSec: 180
+    }
+  });
+
+  assert.equal(res.status, "ok", JSON.stringify(res.errorCodes));
+  // Both pages go to the analysis provider together, in order.
+  assert.equal(analysisRequests.length, 1);
+  assert.deepEqual(analysisRequests[0].images, [pageOne, pageTwo]);
+  // Every item from both pages is practised, verbatim and in source order.
+  const practiceSection = res.generationResult.episode.sections.find((section) => section.type === "transformation_practice");
+  assert.deepEqual(
+    practiceSection.steps.filter((step) => step.interaction === "answer").map((step) => step.text),
+    twoPageAnalysis.items.map((item) => item.sourcePromptJa)
+  );
+});

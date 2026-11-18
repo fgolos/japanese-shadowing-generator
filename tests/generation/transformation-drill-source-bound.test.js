@@ -111,12 +111,17 @@ test("analyzer stamps deterministic source provenance and sections", async () =>
   });
 });
 
-test("analyzer fails explicitly on multiple images instead of using the first", async () => {
+test("analyzer analyzes every image instead of using only the first", async () => {
   const analyzer = createTextbookExerciseAnalyzer({ GENERATION_MODE: "mock" });
   const result = await analyzer.analyze({ images: [buildImage(), buildImage()] });
 
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "TEXTBOOK_MULTIPLE_IMAGES_UNSUPPORTED");
+  assert.equal(result.ok, true);
+  const imageIds = result.analysis.items.map((item) => item.provenance.imageId);
+  assert.deepEqual([...new Set(imageIds)], ["image-1", "image-2"]);
+  // Items stay in image order, and the multi-image analysis still satisfies the
+  // same source-bound item rules as a single-image one.
+  assert.deepEqual(imageIds, imageIds.slice().sort());
+  assert.equal(validateSourceBoundDrillItems(result.analysis.items).ok, true);
 });
 
 test("analyzer accepts a single-element images array", async () => {
