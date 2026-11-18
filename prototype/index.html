@@ -111,6 +111,11 @@
       </header>
 
       <div class="generate-content">
+        <section id="reuseInputsNotice" class="reuse-inputs-notice" role="status" hidden>
+          <p id="reuseInputsSummary" class="reuse-inputs-summary"></p>
+          <ul id="reuseInputsLimitations" class="reuse-inputs-limitations" hidden></ul>
+        </section>
+
         <div id="universalTextField" class="form-group">
           <label for="universalTextInput" class="label">What would you like to practise?</label>
           <textarea id="universalTextInput" class="textarea" rows="7" placeholder="e.g.&#10;Practice ～といい for expressing hopes.&#10;Ordering coffee politely.&#10;買い物&#10;値段&#10;支払う&#10;Use the attached textbook exercise." aria-describedby="universalTextHelp"></textarea>
@@ -192,6 +197,7 @@
         </div>
       </header>
       <p id="repairStatus" class="status" hidden></p>
+      <p id="episodeActionStatus" class="status episode-action-status" role="status" hidden></p>
 
       <div class="play-content">
         <p id="audioNotice" class="sample-note" hidden></p>
@@ -215,6 +221,7 @@
             <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Download script" title="Download script">⬇ TXT</a>
             <div class="episode-actions-group">
               <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Rename episode" title="Rename">✎ Rename</button>
+              <button id="episodeReuseInputsBtn" class="button compact" type="button" aria-label="Reuse this episode's inputs in the create form" title="Reuse inputs">Reuse inputs</button>
               <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Star episode" title="Favorite">☆</button>
               <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Delete episode" title="Delete">Delete</button>
             </div>

@@ -12,6 +12,12 @@
 
   const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
   const REFERENCE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+  // The create form edits a single reference image. Saved requests keep every
+  // image, so reusing one that has more is reported to the user, never trimmed
+  // silently.
+  const EDITOR_MAX_REFERENCE_IMAGES = 1;
+  const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
+  const DEFAULT_PRACTICE_LENGTH = "normal";
   const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
 
   function resolveResponseKind(normalizedResponse) {
@@ -66,6 +72,75 @@
     const hasText = Boolean(String(source.text || "").trim());
     const hasImage = Boolean(source.hasImage);
     return hasText || hasImage;
+  }
+
+  // Map an episode's saved source inputs onto what the create form can hold.
+  // Anything the form cannot represent is described in `limitations` for the
+  // caller to display; nothing is left out without a message. The practice format
+  // is restored exactly as requested, so a saved "auto" stays Auto.
+  function buildReusedInputsFormModel(sourceInputs, options) {
+    const source = sourceInputs && typeof sourceInputs === "object" ? sourceInputs : {};
+    const input = source.input && typeof source.input === "object" ? source.input : {};
+    const cfg = options && typeof options === "object" ? options : {};
+    const availablePracticeFormats = Array.isArray(cfg.availablePracticeFormats) && cfg.availablePracticeFormats.length > 0
+      ? cfg.availablePracticeFormats
+      : Object.values(PRACTICE_FORMATS);
+    const limitations = [];
+
+    const savedImages = Array.isArray(input.images) ? input.images : [];
+    const savedImageCount = savedImages.length;
+    let image = null;
+    if (savedImageCount > 0) {
+      const first = savedImages[0] && typeof savedImages[0] === "object" ? savedImages[0] : {};
+      const mimeType = String(first.mimeType || "").trim().toLowerCase();
+      const dataUrl = String(first.dataUrl || "").trim();
+      if (mimeType && dataUrl) {
+        image = { mimeType, dataUrl };
+      } else {
+        limitations.push("The saved image could not be loaded into this form.");
+      }
+    }
+
+    if (savedImageCount > EDITOR_MAX_REFERENCE_IMAGES) {
+      const firstOmitted = EDITOR_MAX_REFERENCE_IMAGES + 1;
+      const omittedLabel = firstOmitted === savedImageCount
+        ? "Image " + savedImageCount + " is"
+        : "Images " + firstOmitted + "\u2013" + savedImageCount + " are";
+      limitations.push(
+        "This episode was saved with " + savedImageCount + " images, but this form supports only one for now. "
+        + "Only image 1 is loaded. " + omittedLabel + " not included here and will not be used if you generate from this form. "
+        + "All " + savedImageCount + " images stay saved with the original episode."
+      );
+    }
+
+    const savedPracticeFormat = String(source.practiceFormat || "").trim();
+    let practiceFormat = PRACTICE_FORMATS.AUTO;
+    if (availablePracticeFormats.includes(savedPracticeFormat)) {
+      practiceFormat = savedPracticeFormat;
+    } else if (savedPracticeFormat) {
+      limitations.push(
+        "The saved practice format \"" + savedPracticeFormat + "\" is not available in this form, so Auto is selected instead."
+      );
+    }
+
+    const savedPracticeLength = String(source.practiceLength || "").trim();
+    let practiceLength = DEFAULT_PRACTICE_LENGTH;
+    if (PRACTICE_LENGTHS.includes(savedPracticeLength)) {
+      practiceLength = savedPracticeLength;
+    } else if (savedPracticeLength) {
+      limitations.push(
+        "The saved practice length \"" + savedPracticeLength + "\" is not available in this form, so Normal is selected instead."
+      );
+    }
+
+    return {
+      text: typeof input.text === "string" ? input.text : "",
+      image,
+      practiceFormat,
+      practiceLength,
+      savedImageCount,
+      limitations
+    };
   }
 
   function resolveDownloadState(audioMeta, scriptMeta) {
@@ -722,6 +797,7 @@
     PRACTICE_FORMATS,
     buildUniversalEpisodeRequestPayload,
     isUniversalEpisodeRequestReady,
+    buildReusedInputsFormModel,
     resolveResponseKind,
     resolveDownloadState,
     sanitizeMp3DownloadNameBase,
@@ -792,6 +868,12 @@
     isRenamingEpisode: false,
     referenceImage: null,
     referenceImageError: "",
+    // Whether the loaded episode has saved source inputs (fetched only on demand).
+    sourceInputsAvailable: false,
+    isLoadingSourceInputs: false,
+    // Set while the create form holds inputs reused from a saved episode:
+    // { lessonId, displayName, limitations }.
+    reuseSource: null,
     progressStartedAtMs: null,
     progressTimerId: null
   };
@@ -845,6 +927,9 @@
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
     practiceLengthSelect: document.getElementById("practiceLengthSelect"),
     generateBtn: document.getElementById("generateBtn"),
+    reuseInputsNotice: document.getElementById("reuseInputsNotice"),
+    reuseInputsSummary: document.getElementById("reuseInputsSummary"),
+    reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     bulkDownloadMp3Btn: document.getElementById("bulkDownloadMp3Btn"),
@@ -878,6 +963,8 @@
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList"),
     episodeRenameBtn: document.getElementById("episodeRenameBtn"),
+    episodeReuseInputsBtn: document.getElementById("episodeReuseInputsBtn"),
+    episodeActionStatus: document.getElementById("episodeActionStatus"),
     episodeFavoriteBtn: document.getElementById("episodeFavoriteBtn"),
     episodeDeleteBtn: document.getElementById("episodeDeleteBtn"),
     deleteConfirmModal: document.getElementById("deleteConfirmModal"),
@@ -1095,6 +1182,11 @@
   }
 
   function openCreateEpisode(options) {
+    // "New" starts a fresh request. An in-flight generation keeps its form so a
+    // failure still leaves the edited inputs available to retry.
+    if (!state.isGenerating) {
+      endReuseInputsMode();
+    }
     const nextTopic = resolveCreateEpisodeTopic(options);
 
     resetLoadedLessonState();
@@ -1113,6 +1205,189 @@
 
   async function openEpisodeById(lessonId, options) {
     await loadLibraryLesson(lessonId, options);
+  }
+
+  const NO_SAVED_INPUTS_MESSAGE = "This episode has no saved inputs, so there is nothing to reuse. "
+    + "Episodes created before inputs were saved still play as normal.";
+  const SOURCE_INPUTS_LOAD_FAILED_MESSAGE = "Could not load this episode's saved inputs.";
+
+  function showEpisodeActionStatus(message) {
+    if (!dom.episodeActionStatus) {
+      return;
+    }
+    const text = String(message || "").trim();
+    dom.episodeActionStatus.textContent = text;
+    dom.episodeActionStatus.hidden = !text;
+  }
+
+  // The button stays clickable when nothing is saved so that it can explain why,
+  // instead of being a disabled control with no visible reason.
+  function setSourceInputsAvailability(available) {
+    state.sourceInputsAvailable = Boolean(available);
+    if (!dom.episodeReuseInputsBtn) {
+      return;
+    }
+    dom.episodeReuseInputsBtn.classList.toggle("is-unavailable", !state.sourceInputsAvailable);
+    dom.episodeReuseInputsBtn.setAttribute("aria-disabled", state.sourceInputsAvailable ? "false" : "true");
+    dom.episodeReuseInputsBtn.title = state.sourceInputsAvailable
+      ? "Open the create form with this episode's saved inputs"
+      : "This episode has no saved inputs to reuse";
+  }
+
+  function listPracticeFormatOptionValues() {
+    const options = dom.practiceFormatSelect ? listFromArrayLike(dom.practiceFormatSelect.options) : [];
+    return options
+      .map(function (option) {
+        return String(option && option.value || "").trim();
+      })
+      .filter(Boolean);
+  }
+
+  function renderReuseInputsNotice() {
+    const reuse = state.reuseSource;
+    if (dom.reuseInputsNotice) {
+      dom.reuseInputsNotice.hidden = !reuse;
+    }
+    if (dom.reuseInputsSummary) {
+      // The episode name goes last so its own punctuation never runs into ours.
+      dom.reuseInputsSummary.textContent = reuse
+        ? "Reusing inputs from a saved episode. \u201cGenerate as new\u201d creates a separate episode and leaves the original unchanged."
+          + (reuse.displayName ? " Source episode: \u201c" + reuse.displayName + "\u201d" : "")
+        : "";
+    }
+    if (dom.reuseInputsLimitations) {
+      const limitations = reuse && Array.isArray(reuse.limitations) ? reuse.limitations : [];
+      dom.reuseInputsLimitations.innerHTML = "";
+      for (const limitation of limitations) {
+        const item = document.createElement("li");
+        item.textContent = limitation;
+        dom.reuseInputsLimitations.appendChild(item);
+      }
+      dom.reuseInputsLimitations.hidden = limitations.length === 0;
+    }
+  }
+
+  // Leaving reuse mode also clears the reused values, so the form never keeps
+  // another episode's inputs without the notice that explains them.
+  function endReuseInputsMode() {
+    if (!state.reuseSource) {
+      return;
+    }
+    state.reuseSource = null;
+    state.enteredTopic = "";
+    if (dom.universalTextInput) {
+      dom.universalTextInput.value = "";
+    }
+    if (dom.practiceFormatSelect) {
+      dom.practiceFormatSelect.value = PRACTICE_FORMATS.AUTO;
+    }
+    if (dom.practiceLengthSelect) {
+      dom.practiceLengthSelect.value = DEFAULT_PRACTICE_LENGTH;
+    }
+    clearReferenceImageState();
+    renderReuseInputsNotice();
+  }
+
+  // Open the existing create form prefilled with an episode's saved inputs. The
+  // source episode is only read; generating from this form always creates a new
+  // episode. reuseSource keeps the source lessonId for the in-place regeneration
+  // planned as a follow-up.
+  function openCreateEpisodeWithReusedInputs(sourceInputs, source) {
+    const model = buildReusedInputsFormModel(sourceInputs, {
+      availablePracticeFormats: listPracticeFormatOptionValues()
+    });
+
+    resetLoadedLessonState();
+    clearErrors();
+
+    state.enteredTopic = model.text;
+    if (dom.universalTextInput) {
+      dom.universalTextInput.value = model.text;
+    }
+    state.referenceImage = model.image;
+    state.referenceImageError = "";
+    if (dom.universalImageInput) {
+      dom.universalImageInput.value = "";
+    }
+    if (dom.practiceFormatSelect) {
+      dom.practiceFormatSelect.value = model.practiceFormat;
+    }
+    if (dom.practiceLengthSelect) {
+      dom.practiceLengthSelect.value = model.practiceLength;
+    }
+    state.reuseSource = {
+      lessonId: source.lessonId,
+      displayName: source.displayName,
+      limitations: model.limitations
+    };
+
+    applyRoute({
+      view: "create",
+      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
+    });
+
+    updateGenerationFormState();
+  }
+
+  // Fetch the loaded episode's saved inputs (only now, on demand) and open them
+  // in the create form.
+  async function reuseInputsFromCurrentEpisode() {
+    if (state.isLoadingSourceInputs) {
+      return;
+    }
+
+    if (state.isGenerating) {
+      showEpisodeActionStatus("An episode is being generated. Wait for it to finish before reusing inputs.");
+      return;
+    }
+
+    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
+    if (!lessonId || !state.sourceInputsAvailable) {
+      showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+      return;
+    }
+
+    const displayName = String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim();
+    state.isLoadingSourceInputs = true;
+    showEpisodeActionStatus("Loading saved inputs...");
+
+    try {
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/source-inputs");
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+
+      // The user moved on while the inputs were loading; leave their view alone.
+      const stillOnEpisode = state.currentLoadedLibraryLessonId === lessonId
+        && state.route && state.route.view === "episode";
+      if (!stillOnEpisode) {
+        showEpisodeActionStatus("");
+        return;
+      }
+
+      if (!response.ok || !payload || payload.status !== "ok" || !payload.sourceInputs) {
+        const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
+        if (errorCodes.includes("LIBRARY_SOURCE_INPUTS_NOT_FOUND")) {
+          setSourceInputsAvailability(false);
+          showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+          return;
+        }
+        showEpisodeActionStatus(
+          SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " "
+          + (payload && payload.userMessage ? payload.userMessage : "Please try again.")
+        );
+        return;
+      }
+
+      openCreateEpisodeWithReusedInputs(payload.sourceInputs, { lessonId, displayName });
+    } catch (_error) {
+      showEpisodeActionStatus(SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Please try again.");
+    } finally {
+      state.isLoadingSourceInputs = false;
+    }
   }
 
   function openGeneratedEpisode(normalizedResponse) {
@@ -1527,6 +1802,12 @@
     if (dom.episodeRenameBtn) {
       dom.episodeRenameBtn.addEventListener("click", function () {
         startEpisodeRenameEdit();
+      });
+    }
+
+    if (dom.episodeReuseInputsBtn) {
+      dom.episodeReuseInputsBtn.addEventListener("click", async function () {
+        await reuseInputsFromCurrentEpisode();
       });
     }
 
@@ -2461,6 +2742,7 @@
       state.scriptMeta = normalizedResponse.script;
       state.diagnostics = normalizedResponse.diagnostics;
       state.currentLoadedLibraryLessonId = normalizedId;
+      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
       void incrementLibraryLessonPlayCount(normalizedId);
 
       const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
@@ -3103,6 +3385,8 @@
     state.responseKind = "legacy_lesson";
     state.diagnostics = null;
     state.currentLoadedLibraryLessonId = null;
+    setSourceInputsAvailability(false);
+    showEpisodeActionStatus("");
     state.manualScrollSuspendedByUser = false;
     state.isProgrammaticScroll = false;
     state.manualScrollIntent = false;
@@ -3443,10 +3727,12 @@
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
+    dom.generateBtn.textContent = state.reuseSource ? "Generate as new" : "Generate Episode";
   }
 
   function updateGenerationFormState() {
     renderReferenceImageState();
+    renderReuseInputsNotice();
     updateGenerateButtonState();
   }
 
@@ -3532,9 +3818,8 @@
   }
 
   function getSelectedPracticeLengthFromDom() {
-    const VALID_PRACTICE_LENGTHS = ["short", "normal", "long"];
     const raw = dom.practiceLengthSelect ? String(dom.practiceLengthSelect.value || "").trim() : "";
-    return VALID_PRACTICE_LENGTHS.includes(raw) ? raw : "normal";
+    return PRACTICE_LENGTHS.includes(raw) ? raw : DEFAULT_PRACTICE_LENGTH;
   }
 
   function getProgressStageLabel(stage) {
@@ -3876,6 +4161,7 @@
       updateEpisodeFavoriteBtnState();
       dom.lessonView.hidden = false;
       openGeneratedEpisode(normalizedResponse);
+      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
 
       showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
       renderDeveloperReviewPanel(normalizedResponse);

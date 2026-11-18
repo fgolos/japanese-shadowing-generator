@@ -105,12 +105,42 @@ Azure usage requirements:
   `LEGACY_GENERATION_ENDPOINT_REMOVED`. Use `/api/generate-episode`.)
 - `GET /artifacts/:requestId/lesson.mp3`
 - `GET /artifacts/:requestId/lesson.txt`
+- `GET /api/library/lessons` (saved episodes; never includes source inputs)
+- `GET /api/library/lessons/:lessonId` (playback; reports only
+  `sourceInputsAvailable`)
+- `GET /api/library/lessons/:lessonId/source-inputs` (the saved request an
+  episode was generated from, fetched on demand; `404` with
+  `LIBRARY_SOURCE_INPUTS_NOT_FOUND` for episodes saved without inputs)
+- `PATCH` / `DELETE /api/library/lessons/:lessonId`,
+  `POST /api/library/lessons/:lessonId/play`
 
 The browser **Generate Episode** view drives the universal endpoint with a single
 free-form "What would you like to practise?" field plus an optional single
 reference image. The HTTP API accepts multiple images; the browser is limited to
 one. Successful episodes are saved to the library with audio and artifacts. See
 `docs/PHASE_4_REAL_END_TO_END_TEST.md` for a full real end-to-end walkthrough.
+
+### Saved episode inputs
+
+Each episode saved through `/api/generate-episode` keeps the validated request it
+was generated from: the text, the original images in order, the requested
+practice format (a request for Auto is saved as `auto`, not as the format Auto
+chose), and the practice length. They are stored as an optional, versioned part
+of the episode package and are removed when the episode is deleted:
+
+```text
+runtime/library/<lessonId>/source-inputs/manifest.json   (schemaVersion 1)
+runtime/library/<lessonId>/source-inputs/image-001.png   (one file per image)
+```
+
+On an episode page, **Reuse inputs** opens the create form with those inputs
+restored. **Generate as new** creates a separate episode and leaves the original
+unchanged; if generation fails, the edited form stays as it was for a retry.
+Episodes saved before this existed have no `source-inputs` folder: they still
+play, and Reuse inputs explains that nothing was saved. The form still edits one
+image, so reusing a request saved with more images loads the first and states
+which images are not included. In-place regeneration is not implemented yet
+(see BL-05 in `docs/PRODUCT_BACKLOG.md`).
 
 Artifacts are stored in local ephemeral storage (`runtime/artifacts` by default) and cleaned up by TTL.
 

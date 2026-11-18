@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 
 // Library-specific error codes
 const LIBRARY_ERROR_CODES = {
@@ -16,8 +17,34 @@ const LIBRARY_ERROR_CODES = {
   LESSON_READ_FAILED: "LIBRARY_LESSON_READ_FAILED",
   LESSON_DELETE_FAILED: "LIBRARY_LESSON_DELETE_FAILED",
   LESSON_UPDATE_FAILED: "LIBRARY_LESSON_UPDATE_FAILED",
-  PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED"
+  PATH_TRAVERSAL_DETECTED: "LIBRARY_PATH_TRAVERSAL_DETECTED",
+  SOURCE_INPUTS_NOT_FOUND: "LIBRARY_SOURCE_INPUTS_NOT_FOUND",
+  SOURCE_INPUTS_UNSUPPORTED_VERSION: "LIBRARY_SOURCE_INPUTS_UNSUPPORTED_VERSION",
+  SOURCE_INPUTS_READ_FAILED: "LIBRARY_SOURCE_INPUTS_READ_FAILED"
 };
+
+// Saved source inputs are an OPTIONAL part of an episode package: the request the
+// episode was generated from (text, original images in order, the REQUESTED
+// practice format, and practice length). They live in their own folder so that
+// listing and playback never read them, and so that packages saved before this
+// existed remain valid without one.
+//
+//   <lessonId>/source-inputs/manifest.json
+//   <lessonId>/source-inputs/image-001.png
+//
+// Bump the schema version when the manifest layout changes incompatibly.
+const SOURCE_INPUTS_SCHEMA_VERSION = 1;
+const SOURCE_INPUTS_DIR = "source-inputs";
+const SOURCE_INPUTS_MANIFEST_FILE = "manifest.json";
+const SOURCE_IMAGE_EXTENSION_BY_MIME_TYPE = Object.freeze({
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp"
+});
+const SOURCE_IMAGE_FALLBACK_EXTENSION = ".img";
+// Image file names are read back from the manifest, so they are re-checked
+// against this pattern before being joined onto a path.
+const SOURCE_IMAGE_FILE_NAME_PATTERN = /^image-\d{3,}\.[a-z0-9]{1,8}$/;
 
 const STORAGE_KINDS = {
   EPISODE_PREVIEW: "episode_scaffold_preview",
@@ -279,6 +306,99 @@ function validateEpisodeRealPackageInput(input) {
 
   if (typeof requestId !== "string" || !requestId.trim()) {
     throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Input must include a non-empty requestId.");
+  }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+// Convert a validated generation request into the on-disk source-inputs layout:
+// a small manifest plus one binary file per image, in request order. Returns null
+// when no source inputs were supplied. Error messages never include input content.
+function prepareSourceInputsForStorage(sourceInputs) {
+  if (typeof sourceInputs === "undefined" || sourceInputs === null) {
+    return null;
+  }
+
+  const invalid = (message) => createError(LIBRARY_ERROR_CODES.INVALID_INPUT, message);
+
+  if (!isPlainObject(sourceInputs) || !isPlainObject(sourceInputs.input)) {
+    throw invalid("sourceInputs must be an object with an input object.");
+  }
+
+  const { text, images } = sourceInputs.input;
+  if (typeof text !== "string") {
+    throw invalid("sourceInputs.input.text must be a string.");
+  }
+  if (!Array.isArray(images)) {
+    throw invalid("sourceInputs.input.images must be an array.");
+  }
+  if (!isNonEmptyString(sourceInputs.practiceFormat)) {
+    throw invalid("sourceInputs.practiceFormat must be a non-empty string.");
+  }
+  if (!isNonEmptyString(sourceInputs.practiceLength)) {
+    throw invalid("sourceInputs.practiceLength must be a non-empty string.");
+  }
+  if (!text && images.length === 0) {
+    throw invalid("sourceInputs must include text or at least one image.");
+  }
+
+  const imageFiles = images.map((image, index) => {
+    if (!isStructurallyValidNormalizedImage(image)) {
+      throw invalid(`sourceInputs.input.images[${index}] is not a valid image.`);
+    }
+    const mimeType = image.mimeType.trim().toLowerCase();
+    const dataUrl = image.dataUrl.trim();
+    const extension = SOURCE_IMAGE_EXTENSION_BY_MIME_TYPE[mimeType] || SOURCE_IMAGE_FALLBACK_EXTENSION;
+    return {
+      fileName: `image-${String(index + 1).padStart(3, "0")}${extension}`,
+      mimeType,
+      buffer: Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64")
+    };
+  });
+
+  return {
+    manifest: {
+      schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION,
+      input: {
+        text,
+        images: imageFiles.map((imageFile) => ({
+          fileName: imageFile.fileName,
+          mimeType: imageFile.mimeType,
+          byteLength: imageFile.buffer.length
+        }))
+      },
+      practiceFormat: sourceInputs.practiceFormat,
+      practiceLength: sourceInputs.practiceLength
+    },
+    imageFiles
+  };
+}
+
+async function writeSourceInputsFiles(packageDir, preparedSourceInputs) {
+  const sourceDir = path.join(packageDir, SOURCE_INPUTS_DIR);
+  await fsp.mkdir(sourceDir, { recursive: true });
+  for (const imageFile of preparedSourceInputs.imageFiles) {
+    await fsp.writeFile(path.join(sourceDir, imageFile.fileName), imageFile.buffer);
+  }
+  await fsp.writeFile(
+    path.join(sourceDir, SOURCE_INPUTS_MANIFEST_FILE),
+    JSON.stringify(preparedSourceInputs.manifest, null, 2),
+    "utf8"
+  );
+}
+
+async function hasSourceInputsManifest(lessonDir) {
+  try {
+    const info = await fsp.stat(path.join(lessonDir, SOURCE_INPUTS_DIR, SOURCE_INPUTS_MANIFEST_FILE));
+    return info.isFile();
+  } catch (_error) {
+    return false;
   }
 }
 
@@ -713,6 +833,7 @@ function createLibraryStore(options) {
 
   async function saveLessonPackage(input) {
     const storageKind = validatePackageInput(input);
+    const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
 
     const {
       sync,
@@ -816,6 +937,12 @@ function createLibraryStore(options) {
       await fsp.writeFile(path.join(tempDir, "diagnostics.json"), JSON.stringify(diagnosticsJson, null, 2), "utf8");
       await fsp.writeFile(path.join(tempDir, "validation-meta.json"), JSON.stringify(validationMetaJson, null, 2), "utf8");
 
+      // Source inputs are staged in the same temp directory, so they become
+      // visible together with the rest of the package or not at all.
+      if (preparedSourceInputs) {
+        await writeSourceInputsFiles(tempDir, preparedSourceInputs);
+      }
+
       // Test hook: allow test to inject failure before rename
       if (onBeforeRename) {
         await onBeforeRename(tempDir, lessonDir);
@@ -853,7 +980,8 @@ function createLibraryStore(options) {
 
       return {
         lessonId: validatedId,
-        savedAt: now_iso
+        savedAt: now_iso,
+        hasSourceInputs: Boolean(preparedSourceInputs)
       };
     } catch (error) {
       // Cleanup: remove temp directory if it exists
@@ -934,6 +1062,8 @@ function createLibraryStore(options) {
       const metadataContent = await fsp.readFile(path.join(lessonDir, "metadata.json"), "utf8");
       const metadata = JSON.parse(metadataContent);
       const storageKind = normalizeStorageKind(metadata);
+      // Availability only: the source inputs themselves are never read here.
+      const hasSourceInputs = await hasSourceInputsManifest(lessonDir);
 
       if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
         const [generationResultContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
@@ -952,7 +1082,8 @@ function createLibraryStore(options) {
           metadata,
           settings: JSON.parse(settingsContent),
           diagnostics: JSON.parse(diagnosticsContent),
-          validationMeta: JSON.parse(validationMetaContent)
+          validationMeta: JSON.parse(validationMetaContent),
+          hasSourceInputs
         };
       }
 
@@ -980,7 +1111,8 @@ function createLibraryStore(options) {
           metadata,
           settings: JSON.parse(settingsContent),
           diagnostics: JSON.parse(diagnosticsContent),
-          validationMeta: JSON.parse(validationMetaContent)
+          validationMeta: JSON.parse(validationMetaContent),
+          hasSourceInputs
         };
       }
 
@@ -991,6 +1123,96 @@ function createLibraryStore(options) {
         throw error;
       }
       throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to read lesson: ${error && error.message}`);
+    }
+  }
+
+  // Read the saved source inputs for one episode, on demand. Returns the request
+  // in the same shape it was generated from, with images rebuilt as data URLs in
+  // their original order. Episodes saved without source inputs raise
+  // SOURCE_INPUTS_NOT_FOUND; that is an expected state, not corruption.
+  async function readLessonSourceInputs(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      try {
+        await fsp.stat(lessonDir);
+      } catch (statError) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_NOT_FOUND, `Lesson ${validatedId} not found.`);
+      }
+
+      const sourceDir = path.join(lessonDir, SOURCE_INPUTS_DIR);
+      let manifestContent;
+      try {
+        manifestContent = await fsp.readFile(path.join(sourceDir, SOURCE_INPUTS_MANIFEST_FILE), "utf8");
+      } catch (readError) {
+        if (readError && readError.code === "ENOENT") {
+          throw createError(
+            LIBRARY_ERROR_CODES.SOURCE_INPUTS_NOT_FOUND,
+            `Lesson ${validatedId} has no saved source inputs.`
+          );
+        }
+        throw readError;
+      }
+
+      const manifest = JSON.parse(manifestContent);
+      if (!isPlainObject(manifest)) {
+        throw new Error("manifest is not an object");
+      }
+      if (manifest.schemaVersion !== SOURCE_INPUTS_SCHEMA_VERSION) {
+        throw createError(
+          LIBRARY_ERROR_CODES.SOURCE_INPUTS_UNSUPPORTED_VERSION,
+          `Lesson ${validatedId} source inputs use an unsupported schema version.`
+        );
+      }
+
+      const manifestInput = manifest.input;
+      if (
+        !isPlainObject(manifestInput)
+        || typeof manifestInput.text !== "string"
+        || !Array.isArray(manifestInput.images)
+        || !isNonEmptyString(manifest.practiceFormat)
+        || !isNonEmptyString(manifest.practiceLength)
+      ) {
+        throw new Error("manifest is malformed");
+      }
+
+      const images = [];
+      for (const entry of manifestInput.images) {
+        if (
+          !isPlainObject(entry)
+          || !isNonEmptyString(entry.mimeType)
+          || typeof entry.fileName !== "string"
+          || !SOURCE_IMAGE_FILE_NAME_PATTERN.test(entry.fileName)
+        ) {
+          throw new Error("manifest image entry is malformed");
+        }
+        const imageBuffer = await fsp.readFile(path.join(sourceDir, entry.fileName));
+        images.push({
+          mimeType: entry.mimeType,
+          dataUrl: `data:${entry.mimeType};base64,${imageBuffer.toString("base64")}`
+        });
+      }
+
+      return {
+        lessonId: validatedId,
+        schemaVersion: manifest.schemaVersion,
+        input: {
+          text: manifestInput.text,
+          images
+        },
+        practiceFormat: manifest.practiceFormat,
+        practiceLength: manifest.practiceLength
+      };
+    } catch (error) {
+      if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
+        throw error;
+      }
+      // Deliberately generic: a JSON parse error message can quote the saved text.
+      throw createError(
+        LIBRARY_ERROR_CODES.SOURCE_INPUTS_READ_FAILED,
+        "Failed to read saved source inputs."
+      );
     }
   }
 
@@ -1120,6 +1342,7 @@ function createLibraryStore(options) {
     saveLessonPackage,
     listLessons,
     readLesson,
+    readLessonSourceInputs,
     deleteLesson,
     updateLesson,
     incrementLessonPlayCount,
@@ -1131,5 +1354,6 @@ function createLibraryStore(options) {
 module.exports = {
   createLibraryStore,
   sanitizeDiagnostics,
-  LIBRARY_ERROR_CODES
+  LIBRARY_ERROR_CODES,
+  SOURCE_INPUTS_SCHEMA_VERSION
 };

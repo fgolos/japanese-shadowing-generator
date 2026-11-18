@@ -1338,6 +1338,45 @@ body {
   font-size: inherit;
 }
 
+/* Reuse inputs: stays clickable when nothing is saved so it can explain why. */
+.episode-actions-group .button.is-unavailable {
+  opacity: 0.55;
+}
+
+.episode-action-status {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f6f9ff;
+  color: var(--text);
+}
+
+/* Create view notice shown while editing inputs reused from a saved episode */
+.reuse-inputs-notice {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #c9dcf5;
+  border-radius: 8px;
+  background: #f1f7ff;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.reuse-inputs-summary {
+  margin: 0;
+}
+
+.reuse-inputs-limitations {
+  margin: 0.45rem 0 0;
+  padding: 0.45rem 0.6rem 0.45rem 1.6rem;
+  border: 1px solid var(--active-border);
+  border-radius: 6px;
+  background: var(--active-bg);
+}
+
+.reuse-inputs-limitations li + li {
+  margin-top: 0.3rem;
+}
+
 /* Jump buttons consistent width */
 #jumpBackBtn,
 #jumpForwardBtn {

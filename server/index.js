@@ -12,6 +12,7 @@ const {
   DEFAULT_SCRIPT_FALLBACK_NAME
 } = require("./generation/artifactStore");
 const { createLibraryStore } = require("./generation/libraryStore");
+const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { ERROR_CODES } = require("./generation/constants");
 const {
   resolveEpisodePlannerMode,
@@ -177,6 +178,12 @@ function createAppServer(options) {
         requestId: payload.requestId || (episodeResult && episodeResult.requestId) || ""
       };
 
+      // Optional: the validated request this episode was generated from. Absent
+      // for callers that have no universal request to save.
+      if (args.sourceInputs) {
+        baseLibraryInput.sourceInputs = args.sourceInputs;
+      }
+
       const canPersistEpisodeRealMedia = episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
         && payload.audio
         && payload.script
@@ -217,9 +224,10 @@ function createAppServer(options) {
 
   // Convert an orchestrator result into the universal route's playable response.
   // Success is presented through the SAME episode-preview presentation the legacy
-  // route uses, then persisted to the library. Failures are mapped to safe HTTP
-  // responses. Returns { httpStatus, payload }.
-  const finalizeUniversalEpisodeResult = async (orchestratorResult) => {
+  // route uses, then persisted to the library together with the validated request
+  // it was generated from. Failures are mapped to safe HTTP responses and save
+  // nothing. Returns { httpStatus, payload }.
+  const finalizeUniversalEpisodeResult = async (orchestratorResult, requestBody) => {
     if (orchestratorResult && orchestratorResult.ok) {
       const payload = buildEpisodePreviewPayload(orchestratorResult.generationResult, {
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
@@ -237,7 +245,8 @@ function createAppServer(options) {
         payload,
         episodeResult: orchestratorResult.generationResult,
         settings,
-        episodeGenerationMode: EPISODE_GENERATION_MODE_REAL
+        episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
+        sourceInputs: buildSourceInputsForLibrary(requestBody)
       });
 
       // Expose only the safe saved lesson identifier so the browser can route to
@@ -247,6 +256,8 @@ function createAppServer(options) {
         : "";
       if (savedLessonId) {
         payload.lessonId = savedLessonId;
+        // Availability flag only; the inputs themselves are fetched on demand.
+        payload.sourceInputsAvailable = saveResult.hasSourceInputs === true;
       }
 
       return { httpStatus: 200, payload };
@@ -346,7 +357,8 @@ function createAppServer(options) {
               metadata: record.metadata,
               settings: record.settings,
               diagnostics: record.diagnostics,
-              validationMeta: record.validationMeta
+              validationMeta: record.validationMeta,
+              sourceInputsAvailable: record.hasSourceInputs === true
             });
             return;
           }
@@ -368,7 +380,8 @@ function createAppServer(options) {
               metadata: record.metadata,
               settings: record.settings,
               diagnostics: record.diagnostics,
-              validationMeta: record.validationMeta
+              validationMeta: record.validationMeta,
+              sourceInputsAvailable: record.hasSourceInputs === true
             });
             return;
           }
@@ -474,6 +487,43 @@ function createAppServer(options) {
             lessonId: result.lessonId,
             displayName: result.displayName,
             isFavorite: result.isFavorite
+          });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      const lessonSourceInputsPathMatch = /^\/api\/library\/lessons\/([^/]+)\/source-inputs$/.exec(url.pathname);
+      if (lessonSourceInputsPathMatch && req.method === "GET") {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonSourceInputsPathMatch[1]);
+        } catch (_error) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
+            userMessage: "Lesson ID is invalid."
+          });
+          return;
+        }
+
+        // The only route that returns saved source inputs. Listing and playback
+        // responses never include them, and nothing here is logged.
+        try {
+          const sourceInputs = await libraryStore.readLessonSourceInputs(lessonId);
+          sendJson(res, 200, {
+            status: "ok",
+            lessonId: sourceInputs.lessonId,
+            sourceInputs: {
+              schemaVersion: sourceInputs.schemaVersion,
+              input: sourceInputs.input,
+              practiceFormat: sourceInputs.practiceFormat,
+              practiceLength: sourceInputs.practiceLength
+            }
           });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
@@ -601,7 +651,7 @@ function createAppServer(options) {
               }
             });
 
-            const finalized = await finalizeUniversalEpisodeResult(orchestratorResult);
+            const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body);
             writeNdjsonEvent({ type: "result", payload: finalized.payload });
           } catch (_error) {
             writeNdjsonEvent({
@@ -632,7 +682,7 @@ function createAppServer(options) {
           return;
         }
 
-        const finalized = await finalizeUniversalEpisodeResult(orchestratorResult);
+        const finalized = await finalizeUniversalEpisodeResult(orchestratorResult, body);
         sendJson(res, finalized.httpStatus, finalized.payload);
         return;
       }
@@ -693,6 +743,28 @@ function sendLibraryApiError(res, error) {
     return true;
   }
 
+  if (code === "LIBRARY_SOURCE_INPUTS_NOT_FOUND") {
+    sendJson(res, 404, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "This episode has no saved inputs.",
+      errorMessage
+    });
+    return true;
+  }
+
+  if (code === "LIBRARY_SOURCE_INPUTS_UNSUPPORTED_VERSION") {
+    sendJson(res, 500, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "This episode's saved inputs use a format this version cannot read.",
+      errorMessage
+    });
+    return true;
+  }
+
   if (
     code === "LIBRARY_INVALID_LESSON_ID"
     || code === "LIBRARY_PATH_TRAVERSAL_DETECTED"
@@ -723,6 +795,34 @@ function normalizeOptionalString(value) {
     return "";
   }
   return value.trim();
+}
+
+// Derive the source inputs to save with a generated episode from the request body
+// the route already holds. The orchestrator deliberately never returns the request
+// it validated, so the same contract is applied here instead. practiceFormat is the
+// REQUESTED format ("auto" stays "auto"), never the format Auto resolved to.
+// Returns null when the body does not satisfy the contract; the episode is then
+// saved without source inputs.
+function buildSourceInputsForLibrary(requestBody) {
+  let normalization;
+  try {
+    normalization = normalizeEpisodeInputRequest(requestBody);
+  } catch (_error) {
+    return null;
+  }
+  if (!normalization || !normalization.ok) {
+    return null;
+  }
+
+  const request = normalization.normalizedRequest;
+  return {
+    input: {
+      text: request.input.text,
+      images: request.input.images
+    },
+    practiceFormat: request.practiceFormat,
+    practiceLength: request.practiceLength
+  };
 }
 
 function buildEpisodePreviewPayload(result, options) {

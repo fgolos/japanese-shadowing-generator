@@ -1,0 +1,134 @@
+"use strict";
+
+// Test support: the real HTTP server wired to the complete OFFLINE pipeline (mock
+// planner, mock generation, mock speech) over caller-supplied temp folders. It
+// makes no network or paid AI call and never touches the repository's runtime/
+// folders. Starting a second server over the same base directory behaves like a
+// process restart: every store and service is rebuilt and only the files remain.
+
+const crypto = require("node:crypto");
+const fsp = require("node:fs/promises");
+const path = require("node:path");
+
+const { createAppServer } = require("../../../server/index");
+const { createGenerateLessonService } = require("../../../server/generation/generateLessonService");
+const { createArtifactStore } = require("../../../server/generation/artifactStore");
+const { createLibraryStore } = require("../../../server/generation/libraryStore");
+const { createConfiguredPlannedEpisodeRuntime } = require("../../../server/generation/plannedEpisodeRuntime");
+const { createMockEpisodePlanner } = require("../../../server/generation/mockEpisodePlanner");
+const { generatePodcastDrillAudioPackage } = require("../../../server/generation/generatePodcastDrillAudioPackage");
+
+const EPISODE_SYNTHESIS_OPTIONS = {
+  defaults: { locale: "ja-JP", outputFormat: "riff-24khz-16bit-mono-pcm", synthesisSettingsVersion: 1 },
+  roleVoiceMap: {
+    narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
+    speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
+    speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
+  }
+};
+
+// The mock planner, with a switch that makes the next planning call fail so a
+// test can simulate a failed generation deterministically.
+function createControllableMockPlanner() {
+  const mockPlanner = createMockEpisodePlanner();
+  const control = { failNextCall: false };
+  return {
+    control,
+    planEpisode(normalizedRequest, planOptions) {
+      if (control.failNextCall) {
+        control.failNextCall = false;
+        return {
+          ok: false,
+          errorCodes: ["TEST_SIMULATED_PLANNER_FAILURE"],
+          userMessage: "Simulated planning failure."
+        };
+      }
+      return mockPlanner.planEpisode(normalizedRequest, planOptions);
+    }
+  };
+}
+
+async function startMockEpisodeServer(baseDir) {
+  const libraryRoot = path.join(baseDir, "library");
+  const artifactStore = createArtifactStore({ artifactRoot: path.join(baseDir, "artifacts") });
+  const libraryStore = createLibraryStore({ libraryRoot });
+  const generationService = createGenerateLessonService(
+    { GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    {
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: EPISODE_SYNTHESIS_OPTIONS,
+      artifactStore,
+      podcastDrillAudioGenerator: generatePodcastDrillAudioPackage
+    }
+  );
+  const planner = createControllableMockPlanner();
+  const runtime = createConfiguredPlannedEpisodeRuntime({
+    env: { EPISODE_PLANNER_MODE: "mock" },
+    generationService,
+    planner
+  });
+
+  const server = createAppServer({
+    episodeGenerationService: generationService,
+    artifactStore,
+    libraryStore,
+    plannedEpisodeRuntime: runtime
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+
+  return {
+    port,
+    baseUrl: `http://127.0.0.1:${port}`,
+    libraryRoot,
+    libraryStore,
+    planner: planner.control,
+    close() {
+      return new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    }
+  };
+}
+
+async function requestJson(baseUrl, method, route, body) {
+  const response = await fetch(baseUrl + route, {
+    method,
+    headers: typeof body === "undefined" ? {} : { "Content-Type": "application/json" },
+    body: typeof body === "undefined" ? undefined : JSON.stringify(body)
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch (_error) {
+    payload = null;
+  }
+  return { status: response.status, text, payload };
+}
+
+// Content hash of every file under a directory, keyed by relative path. Two equal
+// snapshots mean no file was added, removed, or changed.
+async function snapshotDirectory(directory) {
+  const snapshot = {};
+  const relativePaths = await fsp.readdir(directory, { recursive: true });
+  for (const relativePath of relativePaths) {
+    const filePath = path.join(directory, relativePath);
+    if (!(await fsp.stat(filePath)).isFile()) {
+      continue;
+    }
+    snapshot[relativePath.split(path.sep).join("/")] = crypto
+      .createHash("sha256")
+      .update(await fsp.readFile(filePath))
+      .digest("hex");
+  }
+  return snapshot;
+}
+
+module.exports = {
+  startMockEpisodeServer,
+  requestJson,
+  snapshotDirectory
+};

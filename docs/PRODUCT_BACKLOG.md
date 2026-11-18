@@ -101,24 +101,45 @@ Evidence: [library UI](../prototype/index.html) and
 
 ### BL-05 - Save original inputs for editing and regeneration
 
-**Status:** Not implemented as a complete user workflow.
+**Status:** Checkpoint 1 implemented and covered by automated tests on
+2026-11-18 (save inputs, Reuse inputs, Generate as new). Checkpoint 2
+(regenerate in place with one-step restore) is not implemented. Tracked in
+[#5](https://github.com/fgolos/japanese-shadowing-generator/issues/5).
 
-Library packages save generated content, settings, media where available, and
-validation metadata. The universal save path does not persist the original
-text-and-image request as an editable source record. Renaming an episode is not
-the same as editing its inputs.
+Implemented:
 
-- Retain the supplied text, original images and their order, requested practice
-  format (including Auto), and practice length.
-- Reopen those inputs in the create/edit screen and regenerate from changes.
-- Keep the requested format distinct from the format selected by Auto.
-- Decide whether regeneration creates a new episode, a revision, or replaces
-  the existing one, and how source-image retention/deletion should work.
-- Handle older episodes without saved inputs explicitly.
+- The universal save path stores the validated request with the episode as an
+  optional, versioned `source-inputs` folder: text, original images in order,
+  requested practice format (Auto stays `auto`, distinct from the format Auto
+  selected), and practice length. Deleting the episode removes it.
+- Source inputs are fetched only on demand
+  (`GET /api/library/lessons/:lessonId/source-inputs`). Library listings and
+  playback responses do not include them; playback reports only whether they
+  exist.
+- **Reuse inputs** on an episode opens the create form with the inputs restored.
+  **Generate as new** creates a separate episode and leaves the original
+  unchanged; a failed generation leaves the edited form in place.
+- Episodes without saved inputs still play, and Reuse inputs says that nothing
+  was saved.
+- The create form still edits one image. A saved request with more images loads
+  the first and states which images are not included (multi-image editing is
+  BL-03).
+
+Still open (checkpoint 2):
+
+- An explicit **Regenerate this episode** action that replaces generated content
+  under the same episode ID, preserving its URL, custom name, favorite status,
+  and creation date, without adding a library entry.
+- Stage the complete replacement before switching the active version, so a
+  failure leaves the old version playable and readers never see a mix.
+- Retain only the immediately previous version and expose **Restore previous
+  version** without another AI call.
 
 Evidence: [universal result persistence](../server/index.js)
-(`finalizeUniversalEpisodeResult`, `persistEpisodeToLibrary`) and
-[package storage](../server/generation/libraryStore.js) (`saveLessonPackage`).
+(`finalizeUniversalEpisodeResult`, `buildSourceInputsForLibrary`),
+[package storage](../server/generation/libraryStore.js) (`saveLessonPackage`,
+`readLessonSourceInputs`), and [reuse UI](../prototype/scripts/app.js)
+(`reuseInputsFromCurrentEpisode`, `buildReusedInputsFormModel`).
 
 ### BL-06 - Audit remaining semantic heuristics and codify the genericity rule
 
