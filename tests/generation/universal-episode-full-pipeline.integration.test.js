@@ -33,6 +33,7 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   defaults: { locale: "ja-JP", outputFormat: "riff-24khz-16bit-mono-pcm", synthesisSettingsVersion: 1 },
   roleVoiceMap: {
     narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
     speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
     speaker_female_ja: { voice: "ja-JP-NanamiNeural" },
     narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" }
@@ -65,7 +66,7 @@ const PROGRESSIVE_WISH_PREDICATES = [
 
 function buildProgressivePass1Adapter() {
   const sentencePairs = PROGRESSIVE_WISH_PREDICATES.slice(0, 8).map((predicate, index) => ({
-    englishMeaning: `I hope item ${index + 1} goes well.`,
+    russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
     japaneseSentence: `${predicate}といいですね。`,
     targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -99,7 +100,7 @@ function buildProgressivePass1Adapter() {
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null

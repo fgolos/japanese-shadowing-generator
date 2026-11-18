@@ -1,12 +1,23 @@
 "use strict";
 
-const { buildBilingualBoundarySection } = require("./bilingualBoundarySectionBuilder");
 const { resolveDrillContentCount, normalizePracticeLength } = require("./drillCoreProfiles");
 
 const EPISODE_TYPE = "progressive_grammar_drill";
 const SECTION_ORDER = ["brief_intro", "progressive_sentences", "brief_outro"];
 const MIN_PAUSE_MS = 2500;
 const MAX_PAUSE_MS = 10000;
+// Owner feedback: the repeat window was a little short. The repeat pause is the
+// base pause scaled by REPEAT_PAUSE_SCALE (previously 1.1, now 1.1 x 1.2 = +20%),
+// and its cap rises by the same 20% so the longest sentences get the increase too.
+// The shadow pause is deliberately unchanged.
+const REPEAT_PAUSE_SCALE = 1.32;
+const MAX_REPEAT_PAUSE_MS = 12000;
+const SHADOW_PAUSE_SCALE = 0.95;
+
+// One short Russian sentence each, spoken by the Russian narrator. The outro is
+// optional by design; it stays as a single brief closing line.
+const INTRO_TEXT_RU = "Слушай смысл по-русски, затем повторяй японское предложение: сначала медленно, потом в обычном темпе.";
+const OUTRO_TEXT_RU = "На сегодня всё.";
 
 function normalizeOptionalText(value) {
   if (typeof value !== "string") {
@@ -41,20 +52,6 @@ function normalizeTopicPreferences(value) {
   }
 
   return normalized;
-}
-
-function buildJapaneseGrammarCue(grammarTarget, fallbackSentence, sentencePairs) {
-  // The Japanese intro/outro cue is ALWAYS the deterministic neutral form
-  // "この文型". It is never derived from the reviewed evidence spans, the raw
-  // planner objective, the grammarTarget prose, or any sentence fragment.
-  //
-  // Evidence spans remain authoritative for VALIDATION and provenance only.
-  // They cannot be safely spliced into Japanese prose before "を使って": a span
-  // is frequently an inflected realization (for example "読んでしまった"), and
-  // "読んでしまったを使って" is ungrammatical. Until a future contract supplies a
-  // separately reviewed, display-safe grammar label, no span or fragment is ever
-  // placed into the spoken cue; a label is never heuristically derived here.
-  return "この文型";
 }
 
 function normalizeProgressiveGrammarDrillInput(input) {
@@ -103,19 +100,19 @@ function buildSentenceSeed() {
   // supplied. It does not depend on any specific grammar target.
   return [
     {
-      meaning: "I study in the morning and exercise in the evening.",
+      meaning: "Утром я занимаюсь, а вечером делаю зарядку.",
       sentence: "朝は勉強して、夜は運動します。"
     },
     {
-      meaning: "On weekdays, I go to work and cook at home.",
+      meaning: "В будни я хожу на работу, а дома готовлю.",
       sentence: "平日は仕事に行って、家で料理します。"
     },
     {
-      meaning: "After dinner, I read a book and relax.",
+      meaning: "После ужина я читаю книгу и отдыхаю.",
       sentence: "夕食のあとで本を読んで、ゆっくりします。"
     },
     {
-      meaning: "On holidays, I travel and meet friends.",
+      meaning: "В выходные я путешествую и встречаюсь с друзьями.",
       sentence: "休みの日は旅行して、友だちに会います。"
     }
   ];
@@ -152,13 +149,38 @@ function expandSentencePairsToCount(pairs, count) {
   return deduped.slice(0, targetCount);
 }
 
-function clampPauseMs(value) {
-  return Math.max(MIN_PAUSE_MS, Math.min(MAX_PAUSE_MS, Math.round(Number(value) || 0)));
+function clampPauseMs(value, maxMs = MAX_PAUSE_MS) {
+  return Math.max(MIN_PAUSE_MS, Math.min(maxMs, Math.round(Number(value) || 0)));
 }
 
-function describeGrammarTargetInEnglish() {
-  // Grammar-agnostic: the cue never names or special-cases a construction.
-  return "using the target grammar naturally";
+// The window for repeating the slower Japanese sentence. It keeps the sentence-length
+// scaling of the base pause and only changes the scale and the cap.
+function calculateProgressiveRepeatPauseMs(japaneseSentence, estimatedSpeechDurationMs) {
+  const basePauseMs = clampPauseMs(calculateProgressivePauseMs(japaneseSentence, estimatedSpeechDurationMs));
+  return clampPauseMs(basePauseMs * REPEAT_PAUSE_SCALE, MAX_REPEAT_PAUSE_MS);
+}
+
+function buildBoundarySection(sectionId, sectionType, idPrefix, text) {
+  return {
+    id: sectionId,
+    type: sectionType,
+    steps: [
+      {
+        id: `${idPrefix}-step-1-ru`,
+        role: "narrator_ru",
+        text,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 1,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      }
+    ]
+  };
 }
 
 function buildProgressiveGrammarDrillEpisode(input) {
@@ -166,22 +188,19 @@ function buildProgressiveGrammarDrillEpisode(input) {
   const sentenceSeed = normalizeSentencePairs(normalized.sentencePairs) || buildSentenceSeed(normalized);
   const sentenceCount = resolveDrillContentCount("progressive", normalized.practiceLength);
   const selected = expandSentencePairsToCount(sentenceSeed, sentenceCount, normalized);
-  const setupGrammarCue = buildJapaneseGrammarCue(normalized.grammarTarget, selected[0] && selected[0].sentence, selected);
-  const grammarDescriptionEn = describeGrammarTargetInEnglish(normalized.grammarTarget);
 
   const sentenceSteps = [];
   for (let index = 0; index < selected.length; index += 1) {
     const entry = selected[index];
     const sentenceId = index + 1;
     const japaneseRole = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
-    const basePauseMs = calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
-    const scaledPauseMs = clampPauseMs(basePauseMs);
-    const repeatPauseMs = clampPauseMs(scaledPauseMs * 1.1);
-    const shadowPauseMs = clampPauseMs(scaledPauseMs * 0.95);
+    const basePauseMs = clampPauseMs(calculateProgressivePauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs));
+    const repeatPauseMs = calculateProgressiveRepeatPauseMs(entry.sentence, entry.estimatedJapaneseSpeechDurationMs);
+    const shadowPauseMs = clampPauseMs(basePauseMs * SHADOW_PAUSE_SCALE);
 
     sentenceSteps.push({
-      id: `ps-step-${sentenceId}-en`,
-      role: "narrator_en",
+      id: `ps-step-${sentenceId}-ru`,
+      role: "narrator_ru",
       text: entry.meaning,
       speechText: null,
       pronunciation_kana: null,
@@ -243,35 +262,18 @@ function buildProgressiveGrammarDrillEpisode(input) {
     },
     speakerMap: {
       narrator_en: null,
+      narrator_ru: null,
       speaker_male_ja: null,
       speaker_female_ja: null
     },
     sections: [
-      {
-        ...buildBilingualBoundarySection({
-          sectionId: "sec-1",
-          sectionType: "brief_intro",
-          idPrefix: "bi",
-          englishText: `Today we will practise ${grammarDescriptionEn} by moving from short sentences to longer ones. Listen to the English cue first, then shadow each Japanese sentence in two passes.`,
-          japaneseText: `今日は${setupGrammarCue}を使って、短い文から長い文まで段階的に練習します。英語の意味を聞いてから、日本語をゆっくりと自然な速さの二回でシャドーイングしましょう。`,
-          japaneseRole: "speaker_female_ja"
-        })
-      },
+      buildBoundarySection("sec-1", "brief_intro", "bi", INTRO_TEXT_RU),
       {
         id: "sec-2",
         type: "progressive_sentences",
         steps: sentenceSteps
       },
-      {
-        ...buildBilingualBoundarySection({
-          sectionId: "sec-3",
-          sectionType: "brief_outro",
-          idPrefix: "bo",
-          englishText: `You practised ${grammarDescriptionEn} through progressively longer sentences. Keep going, and this pattern will become automatic in real conversation.`,
-          japaneseText: `今日は${setupGrammarCue}を使って、短い文から長い文まで練習しました。この調子で続ければ、会話でも自然に使えるようになります。おつかれさまでした。`,
-          japaneseRole: "speaker_male_ja"
-        })
-      }
+      buildBoundarySection("sec-3", "brief_outro", "bo", OUTRO_TEXT_RU)
     ],
     generationWarnings: []
   };
@@ -287,7 +289,7 @@ function normalizeSentencePairs(value) {
     if (!item || typeof item !== "object") {
       continue;
     }
-    const meaning = String(item.englishMeaning || "").trim();
+    const meaning = String(item.russianMeaning || "").trim();
     const sentence = String(item.japaneseSentence || "").trim();
     if (!meaning || !sentence) {
       continue;
@@ -312,8 +314,12 @@ module.exports = {
   SECTION_ORDER,
   MIN_PAUSE_MS,
   MAX_PAUSE_MS,
+  REPEAT_PAUSE_SCALE,
+  MAX_REPEAT_PAUSE_MS,
+  INTRO_TEXT_RU,
+  OUTRO_TEXT_RU,
   normalizeProgressiveGrammarDrillInput,
   calculateProgressivePauseMs,
-  buildJapaneseGrammarCue,
+  calculateProgressiveRepeatPauseMs,
   buildProgressiveGrammarDrillEpisode
 };

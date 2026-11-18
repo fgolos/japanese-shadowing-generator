@@ -15,6 +15,10 @@ test("podcast-drill real transcript-only generation works when no audio generato
         voice: "en-US-JennyNeural",
         locale: "en-US"
       },
+      narrator_ru: {
+        voice: "ru-RU-SvetlanaNeural",
+        locale: "ru-RU"
+      },
       speaker_male_ja: {
         voice: "ja-JP-KeitaNeural"
       },
@@ -58,6 +62,10 @@ test("service progressive real flow accepts the stable core pair count and budge
         voice: "en-US-JennyNeural",
         locale: "en-US"
       },
+      narrator_ru: {
+        voice: "ru-RU-SvetlanaNeural",
+        locale: "ru-RU"
+      },
       speaker_male_ja: {
         voice: "ja-JP-KeitaNeural"
       },
@@ -88,7 +96,7 @@ test("service progressive real flow accepts the stable core pair count and budge
   ];
 
   const sentencePairs = wishPredicates.slice(0, 8).map((predicate, index) => ({
-    englishMeaning: `I hope item ${index + 1} goes well.`,
+    russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
     japaneseSentence: `${predicate}といいですね。`,
     targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -112,7 +120,7 @@ test("service progressive real flow accepts the stable core pair count and budge
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null
@@ -169,6 +177,10 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
         voice: "en-US-JennyNeural",
         locale: "en-US"
       },
+      narrator_ru: {
+        voice: "ru-RU-SvetlanaNeural",
+        locale: "ru-RU"
+      },
       speaker_male_ja: {
         voice: "ja-JP-KeitaNeural"
       },
@@ -198,7 +210,7 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
   ];
 
   const sentencePairs = wishPredicates.map((predicate, index) => ({
-    englishMeaning: `I hope item ${index + 1} goes well.`,
+    russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
     japaneseSentence: `${predicate}といいですね。`,
     targetEvidenceSpansJa: ["といい"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -222,7 +234,7 @@ test("service progressive real flow fails when provider returns 16 pairs for 7-m
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null

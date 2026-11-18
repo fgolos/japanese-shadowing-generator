@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 (function (globalScope) {
   const PRACTICE_FORMATS = Object.freeze({
@@ -355,6 +355,7 @@
       speaker_female_ja: "Female speaker",
       speaker_male_ja: "Male speaker",
       narrator_en: "Narrator",
+      narrator_ru: "Narrator",
       narrator_ja: "Narrator"
     };
 
@@ -377,6 +378,7 @@
         speaker_female_ja: "F",
         speaker_male_ja: "M",
         narrator_en: "EN",
+        narrator_ru: "RU",
         narrator_ja: "日"
       };
 

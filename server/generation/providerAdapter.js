@@ -358,7 +358,7 @@ function createProviderAdapter(env) {
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null

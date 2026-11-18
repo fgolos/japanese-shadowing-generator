@@ -13,19 +13,20 @@ const {
 } = require("../../server/generation/episodeV1Contract");
 
 function buildStep(id, role, text, overrides) {
+  const isNarrator = role === "narrator_en" || role === "narrator_ru";
   return {
     id,
     role,
     text,
     speechText: null,
-    pronunciation_kana: role === "narrator_en" ? null : "てすと",
+    pronunciation_kana: isNarrator ? null : "てすと",
     chunkType: "sentence",
     repeatCount: 1,
-    pauseAfterMs: role === "narrator_en" ? 0 : 1000,
-    synthesisSpeed: role === "narrator_en" ? 0.98 : 0.95,
-    interaction: role === "narrator_en" ? "listen" : "repeat",
-    expectsLearnerResponse: role !== "narrator_en",
-    pausePromptLabel: role === "narrator_en" ? null : "repeat",
+    pauseAfterMs: isNarrator ? 0 : 1000,
+    synthesisSpeed: isNarrator ? 0.98 : 0.95,
+    interaction: isNarrator ? "listen" : "repeat",
+    expectsLearnerResponse: !isNarrator,
+    pausePromptLabel: isNarrator ? null : "repeat",
     ...(overrides || {})
   };
 }
@@ -43,6 +44,7 @@ function buildValidProgressiveEpisode(overrides) {
     },
     speakerMap: {
       narrator_en: null,
+      narrator_ru: null,
       speaker_male_ja: null,
       speaker_female_ja: null
     },
@@ -51,20 +53,14 @@ function buildValidProgressiveEpisode(overrides) {
         id: "sec-1",
         type: "brief_intro",
         steps: [
-          buildStep("bi-step-1-en", "narrator_en", "Today we will practise listing multiple actions naturally."),
-          buildStep("bi-step-1-ja", "speaker_female_ja", "今日は〜たり〜たりするを使って練習します。", {
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98
-          })
+          buildStep("bi-step-1-ru", "narrator_ru", "Слушай смысл по-русски, затем повторяй японское предложение.")
         ]
       },
       {
         id: "sec-2",
         type: "progressive_sentences",
         steps: [
-          buildStep("ps-step-1-en", "narrator_en", "On weekends, I watch movies and read books."),
+          buildStep("ps-step-1-ru", "narrator_ru", "По выходным я смотрю фильмы и читаю книги."),
           buildStep("ps-step-1-ja-clear", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。", {
             interaction: "repeat",
             expectsLearnerResponse: true,
@@ -85,13 +81,7 @@ function buildValidProgressiveEpisode(overrides) {
         id: "sec-3",
         type: "brief_outro",
         steps: [
-          buildStep("bo-step-1-en", "narrator_en", "Great work. You practised this target in progressively longer sentences."),
-          buildStep("bo-step-1-ja", "speaker_male_ja", "短い文から長い文まで練習できました。おつかれさまでした。", {
-            interaction: "listen",
-            expectsLearnerResponse: false,
-            pauseAfterMs: 0,
-            synthesisSpeed: 0.98
-          })
+          buildStep("bo-step-1-ru", "narrator_ru", "На сегодня всё.")
         ]
       }
     ],
@@ -766,18 +756,31 @@ test("progressive_grammar_drill required section order is enforced", () => {
   assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/type")));
 });
 
-test("progressive intro and outro must be bilingual and role-separated", () => {
+test("progressive intro and outro must be a single Russian-only narrator step", () => {
   const episode = buildValidProgressiveEpisode();
-  episode.sections[0].steps[0].text = "Today we practise. 〜たり〜たりする";
-  episode.sections[2].steps[1].text = "Great job";
+  episode.sections[0].steps[0].text = "Слушай и повторяй. 〜たり〜たりする";
+  episode.sections[2].steps[0].text = "Great job";
 
   const result = validateEpisodeV1(episode);
   assert.equal(result.valid, false);
-  assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/steps/0")));
-  assert.ok(result.diagnostics.some((line) => line.includes("/sections/2/steps/1")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/0/steps/0/text must be Russian narrator text only")));
+  assert.ok(result.diagnostics.some((line) => line.includes("/sections/2/steps/0/text must be Russian narrator text only")));
+
+  const bilingual = buildValidProgressiveEpisode();
+  bilingual.sections[0].steps.push(buildStep("bi-step-1-ja", "speaker_female_ja", "今日は練習します。"));
+  assert.ok(validateEpisodeV1(bilingual).diagnostics.some((line) => line.includes("exactly 1 Russian narrator step")));
 });
 
-test("progressive practice enforces EN cue + JA clear + JA natural", () => {
+test("other formats still require their English-narrator boundaries", () => {
+  const transformation = buildValidTextbookEpisode();
+  transformation.sections[0].steps[0].role = "narrator_ru";
+  transformation.sections[0].steps[0].text = "Сегодня мы тренируем преобразование.";
+  const result = validateEpisodeV1(transformation);
+  assert.equal(result.valid, false);
+  assert.ok(result.diagnostics.some((line) => line.includes("English narrator text only")), result.diagnostics.join(" | "));
+});
+
+test("progressive practice enforces RU cue + JA clear + JA natural", () => {
   const episode = buildValidProgressiveEpisode();
   episode.sections[1].steps[1].text = "週末は映画を見ます。";
 
@@ -818,7 +821,7 @@ test("progressive practice requires grammar target in every Japanese sentence", 
   assert.ok(result.diagnostics.some((line) => line.includes("must contain the approved grammar evidence span")));
 });
 
-test("progressive practice rejects duplicate English-Japanese sentence pairs", () => {
+test("progressive practice rejects duplicate Russian-Japanese sentence pairs", () => {
   const episode = buildValidProgressiveEpisode({
     sections: [
       buildValidProgressiveEpisode().sections[0],
@@ -826,14 +829,14 @@ test("progressive practice rejects duplicate English-Japanese sentence pairs", (
         id: "sec-2",
         type: "progressive_sentences",
         steps: [
-          buildStep("ps-1-en", "narrator_en", "On weekends, I watch movies and read books."),
+          buildStep("ps-1-ru", "narrator_ru", "По выходным я смотрю фильмы и читаю книги."),
           buildStep("ps-1-ja-clear", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。", {
             interaction: "repeat", expectsLearnerResponse: true, pauseAfterMs: 2000, synthesisSpeed: 0.9
           }),
           buildStep("ps-1-ja-natural", "speaker_male_ja", "週末は映画を見たり、本を読んだりします。", {
             interaction: "shadow", expectsLearnerResponse: true, pauseAfterMs: 1800, synthesisSpeed: 1
           }),
-          buildStep("ps-2-en", "narrator_en", "On weekends, I watch movies and read books."),
+          buildStep("ps-2-ru", "narrator_ru", "По выходным я смотрю фильмы и читаю книги."),
           buildStep("ps-2-ja-clear", "speaker_female_ja", "週末は映画を見たり、本を読んだりします。", {
             interaction: "repeat", expectsLearnerResponse: true, pauseAfterMs: 2200, synthesisSpeed: 0.9
           }),

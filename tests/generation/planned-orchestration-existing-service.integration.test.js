@@ -17,6 +17,7 @@ const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
   },
   roleVoiceMap: {
     narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
     speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
     speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
   }
@@ -92,28 +93,28 @@ for (const format of OFFLINE_DRIVEABLE_FORMATS) {
 // a 420-second target) form a genuine short→long progression and contain no
 // meta-language, so the generator accepts them.
 const PROGRESSIVE_TARI_PAIRS = [
-  { englishMeaning: "In the morning, I run and sing.", japaneseSentence: "朝は走ったり、歌ったりします。" },
-  { englishMeaning: "At noon, I rest and chat.", japaneseSentence: "昼は休んだり、話したりします。" },
-  { englishMeaning: "At night, I read and write.", japaneseSentence: "夜は読んだり、書いたりします。" },
-  { englishMeaning: "At home, I sing and dance.", japaneseSentence: "家で歌ったり、踊ったりします。" },
-  { englishMeaning: "In the park, I walk and sit.", japaneseSentence: "公園で歩いたり、座ったりします。" },
-  { englishMeaning: "On weekends, I go shopping and eat lunch at a shop.", japaneseSentence: "週末は買い物をしたり、店で昼ごはんを食べたりします。" },
-  { englishMeaning: "On my days off, I tidy my room and wash clothes.", japaneseSentence: "休みの日は部屋を片づけたり、服を洗ったりします。" },
-  { englishMeaning: "In the morning, I take walks in the park and take photos.", japaneseSentence: "午前中は公園で散歩をしたり、写真をとったりします。" },
-  { englishMeaning: "In the evening, I cook in the kitchen and listen to music.", japaneseSentence: "夕方は台所で料理をしたり、音楽を聞いたりします。" },
-  { englishMeaning: "Today, I write letters to friends and send packages.", japaneseSentence: "今日は友だちに手紙を書いたり、荷物を送ったりします。" },
-  { englishMeaning: "Tomorrow, I will get up early and do light exercise.", japaneseSentence: "明日は朝早く起きたり、軽い運動をしたりします。" },
-  { englishMeaning: "During the long weekend, I travel by train and swim in the sea.", japaneseSentence: "連休は電車で旅行に行ったり、海で泳いだりします。" },
-  { englishMeaning: "When I have time, I cook, take photos, and invite friends over.", japaneseSentence: "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。" },
-  { englishMeaning: "When I'm tired, I drink warm tea, listen to music I like, and rest a little.", japaneseSentence: "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。" },
-  { englishMeaning: "When the weather is nice, I walk in a nearby park, read a book on a bench, and gaze at the sky.", japaneseSentence: "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。" },
-  { englishMeaning: "When I have spare time on weekends, I clean the house, cook, and go shopping.", japaneseSentence: "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。" },
-  { englishMeaning: "After school, I chat with friends, do homework, and make dinner.", japaneseSentence: "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。" }
+  { russianMeaning: "По утрам я то бегаю, то пою.", japaneseSentence: "朝は走ったり、歌ったりします。" },
+  { russianMeaning: "В обед я отдыхаю и болтаю.", japaneseSentence: "昼は休んだり、話したりします。" },
+  { russianMeaning: "Вечером я то читаю, то пишу.", japaneseSentence: "夜は読んだり、書いたりします。" },
+  { russianMeaning: "Дома я то пою, то танцую.", japaneseSentence: "家で歌ったり、踊ったりします。" },
+  { russianMeaning: "В парке я то гуляю, то сижу.", japaneseSentence: "公園で歩いたり、座ったりします。" },
+  { russianMeaning: "По выходным я хожу за покупками и обедаю в каком-нибудь заведении.", japaneseSentence: "週末は買い物をしたり、店で昼ごはんを食べたりします。" },
+  { russianMeaning: "В выходные я прибираюсь в комнате и стираю одежду.", japaneseSentence: "休みの日は部屋を片づけたり、服を洗ったりします。" },
+  { russianMeaning: "Утром я гуляю в парке и фотографирую.", japaneseSentence: "午前中は公園で散歩をしたり、写真をとったりします。" },
+  { russianMeaning: "Вечером я готовлю на кухне и слушаю музыку.", japaneseSentence: "夕方は台所で料理をしたり、音楽を聞いたりします。" },
+  { russianMeaning: "Сегодня я пишу друзьям письма и отправляю посылки.", japaneseSentence: "今日は友だちに手紙を書いたり、荷物を送ったりします。" },
+  { russianMeaning: "Завтра я рано встаю и делаю лёгкую зарядку.", japaneseSentence: "明日は朝早く起きたり、軽い運動をしたりします。" },
+  { russianMeaning: "В длинные выходные я езжу в путешествия на поезде и плаваю в море.", japaneseSentence: "連休は電車で旅行に行ったり、海で泳いだりします。" },
+  { russianMeaning: "Когда есть время, я готовлю, фотографирую и приглашаю друзей домой.", japaneseSentence: "時間があるときは、料理をしたり、写真をとったり、友だちを家に呼んだりします。" },
+  { russianMeaning: "Когда я устал, я пью горячий чай, слушаю любимую музыку и немного отдыхаю.", japaneseSentence: "疲れたときは、温かいお茶を飲んだり、好きな音楽を聞いたり、少し体を休めたりします。" },
+  { russianMeaning: "В хорошую погоду я гуляю по ближайшему парку, читаю книгу на скамейке и смотрю на небо.", japaneseSentence: "天気がいいときは、近くの公園を歩いたり、ベンチで本を読んだり、空をながめたりします。" },
+  { russianMeaning: "Когда в выходные есть время, я убираю дом, готовлю и хожу за покупками.", japaneseSentence: "週末に余裕があるときは、家を掃除したり、料理を作ったり、買い物に行ったりします。" },
+  { russianMeaning: "После школы я болтаю с друзьями, делаю уроки и готовлю ужин.", japaneseSentence: "学校が終わったあとで、友だちと話したり、宿題をしたり、夕ごはんを作ったりします。" }
 ];
 
 function buildProgressivePass1Adapter() {
   const sentencePairs = PROGRESSIVE_TARI_PAIRS.slice(0, 8).map((pair, index) => ({
-    englishMeaning: pair.englishMeaning,
+    russianMeaning: pair.russianMeaning,
     japaneseSentence: pair.japaneseSentence,
     targetEvidenceSpansJa: ["たり"],
     estimatedJapaneseSpeechDurationMs: 2500 + index
@@ -132,7 +133,7 @@ function buildProgressivePass1Adapter() {
           evidenceSpansAccurate: true,
           requestedVariantOrNuancePreserved: true,
           naturalJapanese: true,
-          englishMeaningAligned: true,
+          russianMeaningAligned: true,
           learnerLevelAppropriate: true
         },
         reason: null

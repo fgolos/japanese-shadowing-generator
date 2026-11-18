@@ -28,7 +28,7 @@ function buildValidPairs(count) {
     const prefix = GENERIC_PREFIXES[index % GENERIC_PREFIXES.length];
     const japaneseSentence = `${prefix}本を読みます。`;
     pairs.push({
-      englishMeaning: `I read a book (line ${index + 1}).`,
+      russianMeaning: `Я читаю книгу (строка ${index + 1}).`,
       japaneseSentence,
       targetEvidenceSpansJa: ["本を読み"],
       estimatedJapaneseSpeechDurationMs: 2000 + (index * 100)
@@ -55,7 +55,7 @@ function allValidReview(item) {
       evidenceSpansAccurate: true,
       requestedVariantOrNuancePreserved: true,
       naturalJapanese: true,
-      englishMeaningAligned: true,
+      russianMeaningAligned: true,
       learnerLevelAppropriate: true
     },
     reason: null
@@ -71,7 +71,7 @@ function grammarNotUsedReview(item) {
       evidenceSpansAccurate: true,
       requestedVariantOrNuancePreserved: true,
       naturalJapanese: true,
-      englishMeaningAligned: true,
+      russianMeaningAligned: true,
       learnerLevelAppropriate: true
     },
     reason: "requested grammar target is not actually used in this sentence"
@@ -91,9 +91,9 @@ test("progressive pass1 prompt keeps translation/meta rules and documents eviden
     topicPreferences: ["weekend routine"]
   });
 
-  assert.ok(prompt.includes("direct English meaning/translation"));
+  assert.ok(prompt.includes("direct, natural Russian meaning/translation"));
   assert.ok(prompt.includes("not instructions"));
-  assert.ok(prompt.includes("Let's start"));
+  assert.ok(prompt.includes("Начнём"));
   assert.ok(prompt.includes("about grammar labels or study meta language"));
   assert.ok(prompt.includes("Complexity stages are mandatory by index"));
   // Evidence-span contract (PART A.6)
@@ -223,10 +223,10 @@ test("validateOutput accepts inflected and discontinuous evidence spans without 
   // depend on substring-matching the display target.
   const result = generator.validateOutput(JSON.stringify({
     sentencePairs: [
-      { englishMeaning: "On weekends I watch movies and read books.", japaneseSentence: "週末は映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["見たり", "読んだり"] },
-      { englishMeaning: "I rested and chatted.", japaneseSentence: "少し休んだり、話したりしました。", targetEvidenceSpansJa: ["休んだり", "話したり"] },
-      { englishMeaning: "I cooked and cleaned.", japaneseSentence: "料理を作ったり、部屋を片づけたりした。", targetEvidenceSpansJa: ["作ったり", "片づけたり"] },
-      { englishMeaning: "On holidays I travel and meet friends and relax.", japaneseSentence: "休みの日は旅行に行ったり、友だちに会ったり、家でゆっくりしたりします。", targetEvidenceSpansJa: ["行ったり", "会ったり", "したり"] }
+      { russianMeaning: "По выходным я смотрю фильмы и читаю книги.", japaneseSentence: "週末は映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["見たり", "読んだり"] },
+      { russianMeaning: "Я немного отдыхал и болтал.", japaneseSentence: "少し休んだり、話したりしました。", targetEvidenceSpansJa: ["休んだり", "話したり"] },
+      { russianMeaning: "Я готовил и убирал.", japaneseSentence: "料理を作ったり、部屋を片づけたりした。", targetEvidenceSpansJa: ["作ったり", "片づけたり"] },
+      { russianMeaning: "В выходные я путешествую, встречаюсь с друзьями и отдыхаю дома.", japaneseSentence: "休みの日は旅行に行ったり、友だちに会ったり、家でゆっくりしたりします。", targetEvidenceSpansJa: ["行ったり", "会ったり", "したり"] }
     ]
   }), 4, "～たり～たりする (display form, not matched literally)");
   assert.equal(result.valid, true, JSON.stringify(result));
@@ -245,10 +245,10 @@ test("validateOutput fails deterministically when evidence spans are out of orde
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
   const result = generator.validateOutput(JSON.stringify({
     sentencePairs: [
-      { englishMeaning: "Valid.", japaneseSentence: "映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["見たり", "読んだり"] },
-      { englishMeaning: "Out of order.", japaneseSentence: "映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["読んだり", "見たり"] },
-      { englishMeaning: "Valid two.", japaneseSentence: "歩いたり、座ったりした。", targetEvidenceSpansJa: ["歩いたり", "座ったり"] },
-      { englishMeaning: "Valid three.", japaneseSentence: "飲んだり、食べたりした。", targetEvidenceSpansJa: ["飲んだり", "食べたり"] }
+      { russianMeaning: "Я смотрю фильм и читаю книгу.", japaneseSentence: "映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["見たり", "読んだり"] },
+      { russianMeaning: "Я смотрел фильм и читал книгу.", japaneseSentence: "映画を見たり、本を読んだりします。", targetEvidenceSpansJa: ["読んだり", "見たり"] },
+      { russianMeaning: "Я ходил и сидел.", japaneseSentence: "歩いたり、座ったりした。", targetEvidenceSpansJa: ["歩いたり", "座ったり"] },
+      { russianMeaning: "Я пил и ел.", japaneseSentence: "飲んだり、食べたりした。", targetEvidenceSpansJa: ["飲んだり", "食べたり"] }
     ]
   }), 4, "invented");
   assert.equal(result.valid, false);
@@ -274,15 +274,49 @@ test("validateOutput rejects duplicate sentences", () => {
   assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_DUPLICATE_PAIR");
 });
 
+test("validateOutput requires the meaning to be Russian, not English, Japanese or narration", () => {
+  const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
+  const cases = [
+    ["I read a book in the morning.", "meaning_not_russian"],
+    ["朝に本を読みます。", "meaning_not_russian"],
+    ["Утром я читаю 本.", "meaning_contains_japanese"],
+    ["Теперь соедини эти фразы.", "meaning_is_instruction"]
+  ];
+  for (const [meaning] of cases) {
+    const pairs = buildValidPairs(4);
+    pairs[2].russianMeaning = meaning;
+    const result = generator.validateOutput(JSON.stringify({ sentencePairs: pairs }), 4, "invented");
+    assert.equal(result.valid, false, meaning);
+    assert.equal(result.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_MEANING", meaning);
+  }
+
+  // The retired English field is not read, so an old-shape response is rejected too.
+  const legacy = buildValidPairs(4).map(({ russianMeaning, ...rest }) => ({ ...rest, englishMeaning: "I read a book." }));
+  const legacyResult = generator.validateOutput(JSON.stringify({ sentencePairs: legacy }), 4, "invented");
+  assert.equal(legacyResult.valid, false);
+  assert.equal(legacyResult.errorCode, "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INVALID_PAIR");
+});
+
+test("the prompt asks for russianMeaning and no longer asks for English", () => {
+  const prompt = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "invented",
+    learnerLevel: "genki_16"
+  });
+  assert.ok(prompt.includes("russianMeaning"));
+  assert.equal(prompt.includes("englishMeaning"), false);
+  assert.equal(/English meaning|English only|English text/.test(prompt), false);
+});
+
 test("validateOutput treats weak progression as a warning, never a hard rejection", () => {
   const generator = createProgressiveGrammarDrillPass1Generator({ GENERATION_MODE: "mock" });
   // All sentences identical length / flat: must still be valid (warning only).
   const result = generator.validateOutput(JSON.stringify({
     sentencePairs: [
-      { englishMeaning: "A.", japaneseSentence: "朝に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
-      { englishMeaning: "B.", japaneseSentence: "昼に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
-      { englishMeaning: "C.", japaneseSentence: "夜に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
-      { englishMeaning: "D.", japaneseSentence: "夕方に本を読みます。", targetEvidenceSpansJa: ["本を読み"] }
+      { russianMeaning: "Утром я читаю книгу.", japaneseSentence: "朝に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
+      { russianMeaning: "Днём я читаю книгу.", japaneseSentence: "昼に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
+      { russianMeaning: "Ночью я читаю книгу.", japaneseSentence: "夜に本を読みます。", targetEvidenceSpansJa: ["本を読み"] },
+      { russianMeaning: "Вечером я читаю книгу.", japaneseSentence: "夕方に本を読みます。", targetEvidenceSpansJa: ["本を読み"] }
     ]
   }), 4, "invented");
   assert.equal(result.valid, true, JSON.stringify(result));
@@ -474,6 +508,8 @@ test("mock generation yields valid evidence-bearing pairs for an arbitrary inven
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.pass1Result.sentencePairs.length, 8);
   for (const pair of result.pass1Result.sentencePairs) {
+    assert.match(pair.russianMeaning, /[а-яё]/i);
+    assert.equal("englishMeaning" in pair, false);
     assert.ok(Array.isArray(pair.targetEvidenceSpansJa) && pair.targetEvidenceSpansJa.length >= 1);
     for (const span of pair.targetEvidenceSpansJa) {
       assert.ok(pair.japaneseSentence.includes(span));

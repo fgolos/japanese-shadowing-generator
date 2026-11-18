@@ -27,6 +27,29 @@ function detectJapaneseMetaLanguage(value) {
   return null;
 }
 
+// Russian spoken meaning cues must be a direct translation, never narration about
+// the drill. These mirror the instruction phrases the prompt forbids.
+const RUSSIAN_INSTRUCTION_RE = /(начн[её]м|теперь добавим|теперь соедини|используй ту же|последняя фраза)/iu;
+const CYRILLIC_RE = /[\u0400-\u04FF]/u;
+const JAPANESE_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/u;
+
+// Returns a problem code for a Russian meaning cue, or null when it is acceptable.
+// Structural only: whether it translates the sentence faithfully is the reviewer's job.
+function detectRussianMeaningProblem(value) {
+  const text = normalizeSentence(value);
+  if (!CYRILLIC_RE.test(text)) {
+    return "meaning_not_russian";
+  }
+  if (JAPANESE_RE.test(text)) {
+    return "meaning_contains_japanese";
+  }
+  if (RUSSIAN_INSTRUCTION_RE.test(text)) {
+    return "meaning_is_instruction";
+  }
+  return null;
+}
+
 module.exports = {
-  detectJapaneseMetaLanguage
+  detectJapaneseMetaLanguage,
+  detectRussianMeaningProblem
 };
