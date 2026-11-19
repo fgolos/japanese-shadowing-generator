@@ -424,7 +424,7 @@ test("typed free text stays available, belongs to its lesson, and a stale copy i
     // Typing the same text again for the new lesson is refused.
     page.type("studyContextFocusInput", "my own note / another");
     page.click("studyContextSaveBtn");
-    await waitFor(() => /previous lesson's/.test(page.error()), "the server refusal");
+    await waitFor(() => /Нельзя переносить старую дополнительную тему/.test(page.error()), "the server refusal");
     assert.equal((await page.savedContext()).studyContext.currentLesson, 25, "nothing was saved");
   });
 });
