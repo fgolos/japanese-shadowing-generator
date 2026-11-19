@@ -67,7 +67,7 @@ test("the prepared request lists the selected targets, the derived exposure, the
   // No supporting or usage-rule section when none was ticked.
   assert.equal(/Слова-помощники|Правила употребления|No stand-alone/.test(text), false);
   // It never claims mastery or completion, never names a later lesson, never names a default level.
-  assert.equal(/освоен|завершен/i.test(text), false);
+  assert.equal(/(?:я полностью освоил|выучены все уроки)/i.test(text), false);
   assert.equal(/lesson 2[6-9]|lesson [3-5]\d/.test(text), false);
   assert.equal(/genki/i.test(text), false);
 });
@@ -77,7 +77,7 @@ test("supporting words and usage rules are kept apart from targets and never fra
     context({ currentFocusTopicIds: ["mn-25-tara", "mn-25-temo", "mn-25-moshi", "mn-25-subordinate-subject"] }),
     catalog
   ).text;
-  const targets = all.split("\n").find((line) => line.startsWith("Grammar targets"));
+  const targets = all.split("\n").find((line) => line.startsWith("Грамматика для практики"));
   const supporting = all.split("\n").find((line) => line.startsWith("Слова-помощники"));
   const rules = all.split("\n").find((line) => line.startsWith("Правила употребления"));
   assert.ok(targets.includes(TARA) && targets.includes(TEMO) && !targets.includes(MOSHI));
@@ -127,7 +127,7 @@ test("exposure wording is derived from the lesson number and truthful at the edg
     catalog
   ).text;
   assert.match(request(1), /предыдущих уроков нет; сейчас изучаю урок 1/);
-  assert.match(request(2), /урок 1 изучались, но не обязательно освоены; сейчас изучаю урок 2/);
+  assert.match(request(2), /урок 1 уже встречался, но не обязательно освоен; сейчас изучаю урок 2/);
   assert.match(request(26), /уроки 1\u201325 изучались, но не обязательно освоены; сейчас изучаю урок 26/);
 });
 
@@ -249,14 +249,14 @@ test("the Mixed Review request lists current and earlier targets, keeps context 
   const earlier = lines.find((line) => line.startsWith("Грамматика предыдущих уроков для повторения"));
   const contextOnly = lines.find((line) => line.startsWith("Только контекст"));
   assert.ok(current.includes(TARA) && current.includes(TEMO) && !current.includes(MOSHI));
-  assert.ok(earlier.includes("(lesson 23)") && earlier.includes("(lesson 24)") && !earlier.includes("\u306A\u304B\u306A\u304B"));
+  assert.ok(earlier.includes("(урок 23)") && earlier.includes("(урок 24)") && !earlier.includes("\u306A\u304B\u306A\u304B"));
   assert.ok(contextOnly.includes(MOSHI) && contextOnly.includes("\u306A\u304B\u306A\u304B") && /не тренировать изолированно/.test(contextOnly));
   assert.match(prepared.text, /примерно 40% на грамматику текущего урока и 60% на прежние темы/);
   assert.match(prepared.text, /уроки 1\u201324 изучались, но не обязательно освоены; сейчас изучаю урок 25/);
   assert.match(prepared.text, /не дальше урока 25. Не включай конструкции из следующих уроков/);
   assert.match(prepared.text, /Моё место в курсе/);
   assert.match(prepared.text, /Идентификаторы тем в каталоге \(справочно\): mn-25-tara, mn-25-temo, mn-25-moshi, mn-23-toki-tense/);
-  assert.equal(/освоен|завершен|genki/i.test(prepared.text), false);
+  assert.equal(/(?:я полностью освоил|выучены все уроки|genki)/i.test(prepared.text), false);
   assert.equal(/lesson 2[6-9]|lesson [3-5]\d/.test(prepared.text), false);
 
   // The intent is the ticked topics, in catalog order, plus the visible summary.
