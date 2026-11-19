@@ -16,7 +16,8 @@
 const {
   AUTO_PRACTICE_FORMAT,
   isKnownPracticeFormat,
-  isEnabledPracticeFormat
+  isEnabledPracticeFormat,
+  isAutoSelectableFormat
 } = require("./episodePracticeFormatRegistry");
 
 const EPISODE_PLAN_SCHEMA_VERSION = "episode_plan_v1";
@@ -554,6 +555,16 @@ function validateEpisodePlan(plan) {
       errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SELECTED_FORMAT_DISABLED],
       userMessage: "Episode plan selected a practice format that is not enabled."
     };
+  }
+
+  // Auto may select ONLY one of the four learner-approved formats. Explicit
+  // legacy format IDs remain supported by the developer-facing API.
+  if (requestedPracticeFormat === AUTO_PRACTICE_FORMAT
+    && !isAutoSelectableFormat(selectedPracticeFormat)) {
+    return reject(
+      EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SELECTED_FORMAT_DISABLED,
+      "Automatic planner selected a retired format."
+    );
   }
 
   // An explicitly requested format must always remain selected. There is no
