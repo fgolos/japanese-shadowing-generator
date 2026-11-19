@@ -354,3 +354,50 @@ test("keyboard focus stays on the mini-player button and survives Next, and the 
     assert.equal(Number(seek.value), Math.floor(page.app.player.getState().position));
   });
 });
+test("the lesson tab lists the tightest fit first while the Mixed Review tab leads with the Mixed Review episode", async () => {
+  await withPreview(async (page) => {
+    const firstExact = () => page.main().querySelector(".match-group article h3").textContent;
+    await page.go("#/practice/lesson");
+    assert.equal(firstExact(), "Говорю сам: ～たら и ～ても");
+    await page.go("#/practice/review");
+    assert.equal(firstExact(), "Повторение: уроки 23–25");
+  });
+});
+
+test("an open dialog traps Tab and Shift+Tab, closes on Escape and returns focus to the opener", async () => {
+  await withPreview(async (page) => {
+    const key = (key, options) => {
+      const event = new page.document.defaultView.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+      page.document.activeElement.dispatchEvent(event);
+      return event;
+    };
+    await page.go("#/practice/lesson");
+    page.device("desktop");
+    const opener = page.main().querySelector('[data-action="generate"]');
+    opener.focus();
+    opener.click();
+
+    const sheet = page.document.querySelector(".sheet");
+    assert.ok(sheet && sheet.contains(page.document.activeElement) || page.document.activeElement === sheet, "focus moves into the dialog");
+
+    const focusable = [...sheet.querySelectorAll("button, a[href], input, select, [tabindex]:not([tabindex='-1'])")];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    last.focus();
+    assert.equal(key("Tab").defaultPrevented, true);
+    assert.equal(page.document.activeElement, first, "Tab from the last control wraps to the first");
+
+    assert.equal(key("Tab", { shiftKey: true }).defaultPrevented, true);
+    assert.equal(page.document.activeElement, last, "Shift+Tab from the first control wraps to the last");
+
+    // Focus that escaped to the page behind is pulled back in.
+    opener.focus();
+    key("Tab");
+    assert.ok(sheet.contains(page.document.activeElement), "Tab cannot reach the background");
+
+    key("Escape");
+    assert.equal(page.document.querySelector(".sheet"), null, "Escape closes the dialog");
+    assert.equal(page.document.activeElement, opener, "focus returns to the control that opened it");
+  });
+});

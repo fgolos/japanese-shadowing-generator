@@ -754,6 +754,7 @@
 
   function openSheet(title, bodyHtml) {
     ui.sheetReturnFocus = doc.activeElement;
+    ui.sheetReturnSelector = focusSelector();
     sheetRoot.innerHTML = "<div class=\"sheet-backdrop\" data-action=\"sheet-close\"></div>"
       + "<div class=\"sheet\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"sheet-h\" tabindex=\"-1\">"
       + "<h2 id=\"sheet-h\">" + esc(title) + "</h2>" + bodyHtml
@@ -765,9 +766,42 @@
   function closeSheet() {
     sheetRoot.innerHTML = "";
     const back = ui.sheetReturnFocus;
+    const selector = ui.sheetReturnSelector;
     ui.sheetReturnFocus = null;
+    ui.sheetReturnSelector = null;
     if (back && back.focus && doc.contains(back)) {
       back.focus();
+    } else {
+      restoreFocus(selector);
+    }
+  }
+
+  // Keeps Tab and Shift+Tab inside the open dialog (aria-modal alone does not do this).
+  function trapSheetFocus(event) {
+    const sheet = $(".sheet", sheetRoot);
+    if (!sheet) {
+      return;
+    }
+    const items = Array.prototype.slice.call(
+      sheet.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex=\"-1\"])")
+    );
+    if (items.length === 0) {
+      event.preventDefault();
+      sheet.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = doc.activeElement;
+    if (!sheet.contains(active) || active === sheet) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 
@@ -997,6 +1031,8 @@
   doc.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && sheetRoot.firstChild) {
       closeSheet();
+    } else if (event.key === "Tab" && sheetRoot.firstChild) {
+      trapSheetFocus(event);
     }
   });
 

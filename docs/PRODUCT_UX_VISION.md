@@ -83,8 +83,9 @@ Only grammar topics of kind `target` count. `supporting` words (such as もし) 
 - **Partial**: it covers at least one but not all (the card says "Покрыто 1 из 2. Нет: ～ても.").
 - **None**: it covers none and is not shown.
 
-Exact results list a Mixed Review episode first, then the tightest fit (fewest extra
-targets), then the newest. Partial results are ordered by coverage, then newest.
+Exact results list the tightest fit first (fewest unrelated extra targets), then the newest.
+Only the Mixed Review tab puts a Mixed Review episode ahead of that. Partial results are
+ordered by coverage, then newest, and are never mixed in with exact ones.
 
 Important: the demo episodes carry topic ids directly. **The real library does not index
 episodes by catalog topic yet.** That indexing is a stage 2 task (see the roadmap).

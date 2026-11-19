@@ -112,8 +112,9 @@
       const entry = { episode, covered, missing, extras };
       (missing.length === 0 ? exact : partial).push(entry);
     }
-    // Exact: a Mixed Review first when this is a review, then the tightest fit.
-    exact.sort((a, b) => (Number(Boolean(b.episode.mixed)) - Number(Boolean(a.episode.mixed)))
+    // Exact: the tightest fit (fewest unrelated extra targets) first. Only the Mixed Review
+    // workflow (options.preferMixed) puts a Mixed Review episode ahead of that.
+    exact.sort((a, b) => (settings.preferMixed ? Number(Boolean(b.episode.mixed)) - Number(Boolean(a.episode.mixed)) : 0)
       || a.extras.length - b.extras.length
       || byRecency(a.episode, b.episode));
     partial.sort((a, b) => (b.covered.length / selectedTargets.length) - (a.covered.length / selectedTargets.length)
@@ -130,7 +131,7 @@
         : (currentTargets.length === 0 ? "current" : "review");
       return { needs, exact: [], partial: [], selectedTargets: [...currentTargets, ...reviewTargets] };
     }
-    return matchByTopics([...currentTargets, ...reviewTargets], episodes, topicsById, options);
+    return matchByTopics([...currentTargets, ...reviewTargets], episodes, topicsById, { ...options, preferMixed: true });
   }
 
   function matchDialogues(scenarioId, episodes) {

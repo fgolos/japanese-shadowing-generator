@@ -63,7 +63,7 @@ test("demo fixtures include the cases the prototype must show", () => {
 test("matching: exact needs every chosen target, partial needs at least one, none is not shown", () => {
   const result = Logic.matchByTopics(["mn-25-tara", "mn-25-temo"], Data.EPISODES, Data.topicsById);
   assert.equal(result.needs, null);
-  assert.deepEqual(ids(result.exact), ["e-25-mixed-1", "e-25-speak-1"]);
+  assert.deepEqual(ids(result.exact), ["e-25-speak-1", "e-25-mixed-1"]);
   assert.deepEqual(ids(result.partial), ["e-25-grammar-tara", "e-25-grammar-temo", "e-25-shadow-tara"]);
   const partial = result.partial.find((entry) => entry.episode.id === "e-25-grammar-tara");
   assert.deepEqual(partial.covered, ["mn-25-tara"]);
@@ -72,10 +72,25 @@ test("matching: exact needs every chosen target, partial needs at least one, non
   assert.ok(!shown.has("e-21-shadow"), "an episode covering none of the chosen targets is not shown");
 });
 
-test("matching: exact results put a Mixed Review first, then the tightest fit", () => {
+test("ordinary lesson matching ranks the tightest fit first, even above a Mixed Review episode", () => {
   const result = Logic.matchByTopics(["mn-25-tara", "mn-25-temo"], Data.EPISODES, Data.topicsById);
-  assert.equal(result.exact[0].episode.id, "e-25-mixed-1");
-  assert.equal(result.exact[1].extras.length, 0);
+  assert.deepEqual(ids(result.exact), ["e-25-speak-1", "e-25-mixed-1"]);
+  assert.equal(result.exact[0].extras.length, 0);
+  assert.equal(result.exact[1].extras.length, 3, "the Mixed Review episode carries unrelated extra targets");
+  // Exact and partial stay separate: ranking never promotes a partial match.
+  assert.ok(result.exact.every((entry) => entry.missing.length === 0));
+  assert.ok(result.partial.every((entry) => entry.missing.length > 0));
+});
+
+test("the Mixed Review workflow prefers Mixed Review episodes among exact matches", () => {
+  const current = ["mn-25-tara"];
+  const review = ["mn-25-temo"];
+  const ordinary = Logic.matchByTopics([...current, ...review], Data.EPISODES, Data.topicsById);
+  const mixed = Logic.matchMixedReview(current, review, Data.EPISODES, Data.topicsById);
+  assert.equal(ordinary.exact[0].episode.id, "e-25-speak-1");
+  assert.equal(mixed.exact[0].episode.id, "e-25-mixed-1");
+  assert.deepEqual(new Set(ids(mixed.exact)), new Set(ids(ordinary.exact)), "same matches, only the order differs");
+  assert.deepEqual(ids(mixed.partial), ids(ordinary.partial));
 });
 
 test("matching counts grammar targets only: supporting words and usage rules never match on their own", () => {
