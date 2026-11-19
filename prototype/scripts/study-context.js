@@ -437,6 +437,15 @@
       el.status.hidden = !message;
     }
 
+    function displayError(error) {
+      const code = error && error.errorCode;
+      if (code === "STUDY_CONTEXT_CORRUPT") return "Сохранённый учебный контекст повреждён или недоступен.";
+      if (code === "STUDY_CONTEXT_FOCUS_UNCHANGED_FOR_NEW_LESSON") return "Нельзя переносить старую дополнительную тему в новый урок без подтверждения. Выберите тему заново.";
+      if (code === "STUDY_CONTEXT_INVALID") return "Некорректные параметры учебного контекста. Проверьте номер урока и выбранные темы.";
+      if (code === "STUDY_CONTEXT_WRITE_FAILED") return "Не удалось сохранить учебный контекст. Проверьте доступ к файлу.";
+      return "Не удалось получить или сохранить учебный контекст. Проверьте соединение с сервером.";
+    }
+
     function setError(message) {
       el.error.textContent = message || "";
       el.error.hidden = !message;
@@ -516,7 +525,7 @@
         state.loaded = true;
         state.recoverable = error.errorCode === "STUDY_CONTEXT_CORRUPT";
         render();
-        setError(error.message + (state.recoverable ? " Нажмите «Изменить» и «Сохранить», чтобы восстановить настройки. Копия повреждённого файла сохранена." : ""));
+        setError(displayError(error) + (state.recoverable ? " Нажмите «Изменить» и «Сохранить», чтобы восстановить настройки. Копия повреждённого файла сохранена." : ""));
       }
       if (catalogFailed) {
         setError(MESSAGES.catalogUnavailable);
@@ -753,7 +762,7 @@
         setError("");
         setStatus(hasSelection(payload.studyContext, state.catalog) ? MESSAGES.saved : MESSAGES.saved + " " + MESSAGES.focusRequired);
       } catch (error) {
-        setError(error.message);
+        setError(displayError(error));
       } finally {
         state.saving = false;
         el.saveBtn.disabled = false;
