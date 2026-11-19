@@ -55,19 +55,19 @@ test("the prepared request lists the selected targets, the derived exposure, the
   const result = StudyContext.buildPracticeRequest(context(), catalog);
   assert.equal(result.ok, true);
   const text = result.text;
-  assert.match(text, /lesson 25/);
-  assert.ok(text.includes(`Grammar targets to practise: ${TARA} (`));
+  assert.match(text, /урок 25/);
+  assert.ok(text.includes(`Грамматика для практики: ${TARA} (`));
   assert.ok(text.includes(`${TEMO} (`));
-  assert.match(text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
-  assert.match(text, /lessons up to 25 only, and do not use structures from later lessons/);
-  assert.match(text, /my own report, not a textbook excerpt/);
-  assert.match(text, /Russian for meanings, cues and explanations/);
-  assert.match(text, /Goal: speak and understand/);
-  assert.match(text, /Catalog topic ids \(reference\): mn-25-tara, mn-25-temo\./);
+  assert.match(text, /уроки 1\u201324 изучались, но не обязательно освоены; сейчас изучаю урок 25/);
+  assert.match(text, /не дальше урока 25. Не включай конструкции из следующих уроков/);
+  assert.match(text, /Моё место в курсе/);
+  assert.match(text, /Переводы, подсказки и пояснения должны быть на русском/);
+  assert.match(text, /Цель: свободно использовать/);
+  assert.match(text, /Идентификаторы тем в каталоге \(справочно\): mn-25-tara, mn-25-temo\./);
   // No supporting or usage-rule section when none was ticked.
-  assert.equal(/Supporting words|Usage rules|No stand-alone/.test(text), false);
+  assert.equal(/Слова-помощники|Правила употребления|No stand-alone/.test(text), false);
   // It never claims mastery or completion, never names a later lesson, never names a default level.
-  assert.equal(/master(?!ed\b)|completed|finished/i.test(text), false);
+  assert.equal(/освоен|завершен/i.test(text), false);
   assert.equal(/lesson 2[6-9]|lesson [3-5]\d/.test(text), false);
   assert.equal(/genki/i.test(text), false);
 });
@@ -78,17 +78,17 @@ test("supporting words and usage rules are kept apart from targets and never fra
     catalog
   ).text;
   const targets = all.split("\n").find((line) => line.startsWith("Grammar targets"));
-  const supporting = all.split("\n").find((line) => line.startsWith("Supporting words"));
-  const rules = all.split("\n").find((line) => line.startsWith("Usage rules"));
+  const supporting = all.split("\n").find((line) => line.startsWith("Слова-помощники"));
+  const rules = all.split("\n").find((line) => line.startsWith("Правила употребления"));
   assert.ok(targets.includes(TARA) && targets.includes(TEMO) && !targets.includes(MOSHI));
-  assert.ok(supporting.includes(MOSHI) && /never make them a stand-alone drill/.test(supporting));
-  assert.ok(rules && /do not drill them as isolated items/.test(rules));
+  assert.ok(supporting.includes(MOSHI) && /не тренировать отдельно/.test(supporting));
+  assert.ok(rules && /не тренировать отдельно/.test(rules));
 
   // Selecting only a supporting word still prepares a request, and says so plainly.
   const alone = StudyContext.buildPracticeRequest(context({ currentFocusTopicIds: ["mn-25-moshi"] }), catalog).text;
-  assert.equal(alone.includes("Grammar targets to practise"), false);
+  assert.equal(alone.includes("Грамматика для практики"), false);
   assert.ok(alone.includes(MOSHI));
-  assert.match(alone, /No stand-alone grammar target is selected/);
+  assert.match(alone, /Нет выбранной самостоятельной грамматической конструкции/);
 });
 
 test("the pedagogical kind comes from the catalog data, never from guessing at the text", () => {
@@ -103,8 +103,8 @@ test("the pedagogical kind comes from the catalog data, never from guessing at t
     context({ currentLesson: 1, currentFocusTopicIds: ["mn-1-x"] }),
     custom
   ).text;
-  assert.ok(text.includes(`Grammar targets to practise: ${MOSHI}`), "a topic the data calls a target is a target");
-  assert.equal(text.includes("Supporting words"), false);
+  assert.ok(text.includes(`Грамматика для практики: ${MOSHI}`), "a topic the data calls a target is a target");
+  assert.equal(text.includes("Слова-помощники"), false);
 });
 
 test("typed free text is passed through as the learner's own focus and nothing is added for it", () => {
@@ -115,9 +115,9 @@ test("typed free text is passed through as the learner's own focus and nothing i
       catalog
     ).text;
     assert.deepEqual(text.match(japanese) || [], [], `lesson ${lesson} must not add Japanese grammar`);
-    assert.ok(text.includes("Other focus I typed myself: learner typed focus."));
-    assert.ok(text.includes(`lessons up to ${lesson} only`));
-    assert.equal(text.includes("Catalog topic ids"), false);
+    assert.ok(text.includes("Мои дополнительные темы: learner typed focus."));
+    assert.ok(text.includes(`не дальше урока ${lesson}`));
+    assert.equal(text.includes("Идентификаторы тем в каталоге"), false);
   }
 });
 
@@ -126,9 +126,9 @@ test("exposure wording is derived from the lesson number and truthful at the edg
     context({ currentLesson: lesson, currentFocusTopicIds: [], legacyFocusText: ["x"] }),
     catalog
   ).text;
-  assert.match(request(1), /no earlier lessons; currently studying lesson 1/);
-  assert.match(request(2), /lesson 1 encountered, not necessarily mastered; currently studying lesson 2/);
-  assert.match(request(26), /lessons 1\u201325 encountered, not necessarily mastered; currently studying lesson 26/);
+  assert.match(request(1), /предыдущих уроков нет; сейчас изучаю урок 1/);
+  assert.match(request(2), /урок 1 изучались, но не обязательно освоены; сейчас изучаю урок 2/);
+  assert.match(request(26), /уроки 1\u201325 изучались, но не обязательно освоены; сейчас изучаю урок 26/);
 });
 
 test("without a usable selection there is no request: the lesson shortcut asks for one", () => {
@@ -185,7 +185,7 @@ test("repeated preparation never stacks the request twice", () => {
     }
   }
   assert.equal(text, prepared);
-  assert.equal(text.split("Practice my current").length - 1, 1);
+  assert.equal(text.split("Практика по").length - 1, 1);
 });
 
 test("picker search matches labels, aliases, ids and the lesson number, and matches everything when empty", () => {
@@ -215,24 +215,24 @@ test("Mixed Review needs a standalone target on each side, and says exactly what
   const state = (overrides) => StudyContext.mixedReviewState(context(overrides), catalog);
   assert.equal(state(MIXED_CONTEXT).ok, true);
 
-  // Seed-like selection: current topics but nothing from earlier lessons.
+  // Seed-like selection: current topics but nothing from предыдущих уроковs.
   const noReview = state({ reviewTopicIds: [] });
   assert.equal(noReview.ok, false);
   assert.equal(noReview.reason, "review_target_required");
-  assert.match(noReview.message, /grammar target ticked from an earlier lesson/);
+  assert.match(noReview.message, /конструкцию из предыдущих уроков/);
 
   const noCurrent = state({ ...MIXED_CONTEXT, currentFocusTopicIds: [] });
   assert.equal(noCurrent.reason, "current_target_required");
-  assert.match(noCurrent.message, /target ticked in lesson 25/);
+  assert.match(noCurrent.message, /конструкцию из урока 25/);
 
   const neither = state({ currentFocusTopicIds: [], reviewTopicIds: [] });
   assert.equal(neither.reason, "targets_required");
 
-  // Supporting words and usage rules are not standalone targets.
+  // Слова-помощники and usage rules are not standalone targets.
   assert.equal(state({ ...MIXED_CONTEXT, currentFocusTopicIds: ["mn-25-moshi", "mn-25-subordinate-subject"] }).reason, "current_target_required");
   const onlyContextEarlier = state({ ...MIXED_CONTEXT, reviewTopicIds: ["mn-18-nakanaka", "mn-20-polite-vs-plain"] });
   assert.equal(onlyContextEarlier.reason, "review_target_required");
-  assert.match(onlyContextEarlier.message, /supporting words and usage rules do not count/);
+  assert.match(onlyContextEarlier.message, /Слова-помощники и правила не считаются/);
 
   assert.equal(StudyContext.mixedReviewState(null, catalog).ok, false);
 });
@@ -245,29 +245,29 @@ test("the Mixed Review request lists current and earlier targets, keeps context 
   }), catalog);
   assert.equal(prepared.ok, true);
   const lines = prepared.text.split("\n");
-  const current = lines.find((line) => line.startsWith("Current lesson 25 grammar targets"));
-  const earlier = lines.find((line) => line.startsWith("Earlier grammar targets to review"));
-  const contextOnly = lines.find((line) => line.startsWith("Context only"));
+  const current = lines.find((line) => line.startsWith("Грамматика текущего урока 25"));
+  const earlier = lines.find((line) => line.startsWith("Грамматика предыдущих уроков для повторения"));
+  const contextOnly = lines.find((line) => line.startsWith("Только контекст"));
   assert.ok(current.includes(TARA) && current.includes(TEMO) && !current.includes(MOSHI));
   assert.ok(earlier.includes("(lesson 23)") && earlier.includes("(lesson 24)") && !earlier.includes("\u306A\u304B\u306A\u304B"));
-  assert.ok(contextOnly.includes(MOSHI) && contextOnly.includes("\u306A\u304B\u306A\u304B") && /never as stand-alone exercises/.test(contextOnly));
-  assert.match(prepared.text, /about 40% of the items on the current lesson's targets and about 60% on the earlier targets, in an unpredictable order/);
-  assert.match(prepared.text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
-  assert.match(prepared.text, /lessons up to 25 only, and do not use structures from later lessons/);
-  assert.match(prepared.text, /my own report, not a textbook excerpt/);
-  assert.match(prepared.text, /Catalog topic ids \(reference\): mn-25-tara, mn-25-temo, mn-25-moshi, mn-23-toki-tense/);
-  assert.equal(/master(?!ed\b)|completed|finished|genki/i.test(prepared.text), false);
+  assert.ok(contextOnly.includes(MOSHI) && contextOnly.includes("\u306A\u304B\u306A\u304B") && /не тренировать изолированно/.test(contextOnly));
+  assert.match(prepared.text, /примерно 40% на грамматику текущего урока и 60% на прежние темы/);
+  assert.match(prepared.text, /уроки 1\u201324 изучались, но не обязательно освоены; сейчас изучаю урок 25/);
+  assert.match(prepared.text, /не дальше урока 25. Не включай конструкции из следующих уроков/);
+  assert.match(prepared.text, /Моё место в курсе/);
+  assert.match(prepared.text, /Идентификаторы тем в каталоге \(справочно\): mn-25-tara, mn-25-temo, mn-25-moshi, mn-23-toki-tense/);
+  assert.equal(/освоен|завершен|genki/i.test(prepared.text), false);
   assert.equal(/lesson 2[6-9]|lesson [3-5]\d/.test(prepared.text), false);
 
   // The intent is the ticked topics, in catalog order, plus the visible summary.
   assert.deepEqual(prepared.intent.currentTopicIds, ["mn-25-tara", "mn-25-temo", "mn-25-moshi"]);
   assert.deepEqual(prepared.intent.reviewTopicIds, [...MIXED_CONTEXT.reviewTopicIds, "mn-18-nakanaka"]);
-  assert.ok(prepared.intent.summary.startsWith("Mixed Review will be generated from your saved topics. Current lesson: "));
+  assert.ok(prepared.intent.summary.startsWith("Смешанное повторение по сохранённым темам. Текущий урок: "));
   assert.ok(prepared.intent.summary.includes(TARA) && prepared.intent.summary.includes(TEMO));
-  assert.match(prepared.intent.summary, /\[L23\]/);
-  assert.match(prepared.intent.summary, /\(supporting word, context only\)/);
-  assert.match(prepared.intent.summary, /4 items on the current lesson and 6 on earlier topics/);
-  assert.match(prepared.intent.summary, /random selection/);
+  assert.match(prepared.intent.summary, /\[урок 23\]/);
+  assert.match(prepared.intent.summary, /\(слово-помощник, только для контекста\)/);
+  assert.match(prepared.intent.summary, /4 упражнения на текущий урок и 6 на предыдущую грамматику/);
+  assert.match(prepared.intent.summary, /выбирается случайная часть/);
 });
 
 test("the Mixed Review request refuses without eligible targets, and invents no grammar", () => {
@@ -311,7 +311,7 @@ test("planFormUpdate in mixed mode fills, refreshes and keeps like the practice 
   // Not eligible: refused with the explanation.
   const refused = plan({ context: context({ reviewTopicIds: [] }), text: "" });
   assert.equal(refused.action, "refused");
-  assert.match(refused.message, /earlier lesson/);
+  assert.match(refused.message, /предыдущих уроков/);
 
   // The practice mode is unchanged: it never carries an intent.
   const practicePlan = StudyContext.planFormUpdate({ catalogIndex: catalog, context: mixedContext, text: "" });
@@ -323,7 +323,7 @@ test("topic ids restored from a saved episode are described from the catalog, or
     currentTopicIds: MIXED_CONTEXT.currentFocusTopicIds,
     reviewTopicIds: MIXED_CONTEXT.reviewTopicIds
   }, catalog);
-  assert.match(summary, /Current lesson: .*Earlier lessons: /);
+  assert.match(summary, /Текущий урок: .*Предыдущие уроки: /);
   assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: ["mn-25-tara"], reviewTopicIds: ["mn-99-nope"] }, catalog), null);
   assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: "x", reviewTopicIds: [] }, catalog), null);
   assert.equal(StudyContext.describeMixedReviewIds(null, catalog), null);
