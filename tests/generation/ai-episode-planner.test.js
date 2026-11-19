@@ -8,7 +8,7 @@ const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES
 } = require("../../server/generation/episodePlanContract");
-const { PRACTICE_FORMAT_IDS, AUTO_PRACTICE_FORMAT } = require("../../server/generation/episodePracticeFormatRegistry");
+const { PRACTICE_FORMAT_IDS, AUTO_PRACTICE_FORMAT, isAutoSelectableFormat } = require("../../server/generation/episodePracticeFormatRegistry");
 
 function buildBrief(format) {
   switch (format) {
@@ -120,15 +120,21 @@ for (const format of FINALIZED_FORMATS) {
     assert.equal(provider.callCount, 1);
   });
 
-  test(`valid auto request selecting ${format} succeeds`, async () => {
+  test(`auto request selecting ${format} follows learner-approved policy`, async () => {
     const plan = buildValidPlan({ requestedPracticeFormat: AUTO_PRACTICE_FORMAT, selectedPracticeFormat: format });
     const provider = succeedWith(plan);
     const planner = createAiEpisodePlanner({}, { provider });
     const result = await planner.planEpisode(buildRequest({ practiceFormat: AUTO_PRACTICE_FORMAT }));
 
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(result.plan.requestedPracticeFormat, AUTO_PRACTICE_FORMAT);
-    assert.equal(result.plan.selectedPracticeFormat, format);
+    if (isAutoSelectableFormat(format)) {
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.plan.requestedPracticeFormat, AUTO_PRACTICE_FORMAT);
+      assert.equal(result.plan.selectedPracticeFormat, format);
+    } else {
+      // Explicit legacy requests still work; AI Auto may not select retired formats.
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.ok(result.errorCodes.includes(AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID));
+    }
   });
 }
 
@@ -296,12 +302,17 @@ function answersInTurn(answers) {
 }
 
 test("a rejected plan is asked for again with the validator's findings, and the corrected plan is accepted", async () => {
-  const corrected = buildValidPlan({ selectedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL });
-  const { provider, prompts } = answersInTurn([buildPlanWithPatternsButNoCount(), corrected]);
+  const corrected = buildValidPlan({
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+    selectedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+  });
+  const invalid = buildPlanWithPatternsButNoCount();
+  invalid.requestedPracticeFormat = PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL;
+  const { provider, prompts } = answersInTurn([invalid, corrected]);
   const planner = createAiEpisodePlanner({}, { provider });
   const image = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
 
-  const result = await planner.planEpisode(buildRequest({ input: { text: "worksheet", images: [image] } }));
+  const result = await planner.planEpisode(buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL, input: { text: "worksheet", images: [image] } }));
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(result.plan, corrected);
