@@ -599,7 +599,7 @@ test("a prepared request goes through the existing generate route, and a saved e
     assert.equal(moved.status, 200);
     const after = (await request(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}/source-inputs`)).body;
     assert.deepEqual(after.sourceInputs, before.sourceInputs);
-    assert.match(after.sourceInputs.input.text, /lesson 25/);
+    assert.match(after.sourceInputs.input.text, /урок 25/);
   });
 });
 
