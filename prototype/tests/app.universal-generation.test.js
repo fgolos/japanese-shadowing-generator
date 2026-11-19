@@ -224,10 +224,10 @@ test("progress labels include the six orchestration stages and the generation st
   assert.ok(source.includes("generating_audio:"));
 });
 
-test("runtime badge renders planner, generation, and speech combinations", () => {
+test("runtime badge presents the unified app mode in Russian", () => {
   const source = readAppSource();
   assert.ok(source.includes("Демо"));
-  assert.ok(source.includes("AI planner"));
+  assert.ok(source.includes("payload.appMode"));
   assert.ok(source.includes("без платных запросов"));
   assert.ok(source.includes("Рабочий режим"));
   assert.ok(source.includes("тестовые тоны"));
