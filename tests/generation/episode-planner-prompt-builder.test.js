@@ -11,7 +11,8 @@ const {
 const {
   AUTO_PRACTICE_FORMAT,
   PRACTICE_FORMAT_IDS,
-  listEnabledPracticeFormats
+  listEnabledPracticeFormats,
+  listAutoSelectablePracticeFormats
 } = require("../../server/generation/episodePracticeFormatRegistry");
 const { GENERATION_BRIEF_CONTRACTS } = require("../../server/generation/episodePlanContract");
 
@@ -39,10 +40,16 @@ test("only enabled registry formats are presented as selectable", () => {
   const enabledIds = listEnabledPracticeFormats().map((entry) => entry.id);
   assert.deepEqual(descriptors.map((d) => d.id), enabledIds);
 
+  const autoIds = listAutoSelectablePracticeFormats().map((entry) => entry.id);
+  assert.equal(autoIds.length, 4);
+  const autoDescriptors = buildEnabledFormatPromptDescriptor({ autoSelection: true });
+  assert.deepEqual(autoDescriptors.map((d) => d.id), autoIds);
   const prompt = buildEpisodePlannerPrompt(buildNormalized());
-  for (const id of enabledIds) {
-    assert.ok(prompt.systemPrompt.includes(id), `selectable format ${id} must be present`);
+  for (const id of autoIds) {
+    assert.ok(prompt.systemPrompt.includes(`"kind": "${id}"`), `Auto format ${id} must be described`);
   }
+  assert.doesNotMatch(prompt.systemPrompt, /"kind": "transformation_drill"/);
+  assert.doesNotMatch(prompt.systemPrompt, /"kind": "vocabulary_drill"/);
 });
 
 test("reserved_future_format is never presented as selectable", () => {
@@ -107,7 +114,7 @@ test("data URLs never appear in either prompt string", () => {
 });
 
 test("all four enabled brief schemas are described", () => {
-  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  const prompt = buildEnabledFormatPromptDescriptor().map((d) => d.briefSchema).join("\n");
   const requiredBriefFields = [
     // transformation_drill
     "learningTarget", "transformationDimension",
@@ -119,15 +126,15 @@ test("all four enabled brief schemas are described", () => {
     "vocabularySelectionObjective", "suppliedVocabularyItems", "topicOrSourceScope"
   ];
   for (const field of requiredBriefFields) {
-    assert.ok(prompt.systemPrompt.includes(field), `brief field ${field} must be described`);
+    assert.ok(prompt.includes(field), `brief field ${field} must be described`);
   }
   for (const id of Object.values(PRACTICE_FORMAT_IDS)) {
-    assert.ok(prompt.systemPrompt.includes(`"kind": "${id}"`), `brief kind for ${id} must be described`);
+    assert.ok(prompt.includes(`"kind": "${id}"`), `brief kind for ${id} must be described`);
   }
 });
 
 test("vocabulary brief schema renders the structured per-item shape and mode semantics", () => {
-  const prompt = buildEpisodePlannerPrompt(buildNormalized());
+  const prompt = buildEpisodePlannerPrompt(buildNormalized({ practiceFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL }));
   // The renderer must actually emit the structured item schema, not just the field name.
   assert.ok(prompt.systemPrompt.includes('"value"'));
   assert.ok(prompt.systemPrompt.includes('"mode"'));
