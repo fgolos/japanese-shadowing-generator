@@ -39,7 +39,7 @@ test("the card summary shows course, lesson, status, selected topics and the rev
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [] }), catalog),
-    "Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 no topics selected"
+    "Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 темы не выбраны"
   );
 });
 
