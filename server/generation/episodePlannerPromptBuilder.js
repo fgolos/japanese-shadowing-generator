@@ -19,7 +19,8 @@
 
 const {
   AUTO_PRACTICE_FORMAT,
-  listEnabledPracticeFormats
+  listEnabledPracticeFormats,
+  listAutoSelectablePracticeFormats
 } = require("./episodePracticeFormatRegistry");
 const {
   EPISODE_PLAN_SCHEMA_VERSION,
@@ -169,8 +170,11 @@ function renderBriefSchema(formatId) {
 
 // Build a structured descriptor of every enabled, selectable format. The list is
 // read from the registry; this module never enumerates formats independently.
-function buildEnabledFormatPromptDescriptor() {
-  return listEnabledPracticeFormats().map((entry) => ({
+function buildEnabledFormatPromptDescriptor(options) {
+  const formats = options && options.autoSelection
+    ? listAutoSelectablePracticeFormats()
+    : listEnabledPracticeFormats();
+  return formats.map((entry) => ({
     id: entry.id,
     name: entry.name,
     purpose: entry.purpose,
@@ -471,7 +475,9 @@ function buildUserPrompt(normalizedRequest, options) {
 // separately. options.rejectedPlanProblems (an array of validator sentences)
 // turns the user prompt into a correction request for a repeat attempt.
 function buildEpisodePlannerPrompt(normalizedRequest, options) {
-  const descriptors = buildEnabledFormatPromptDescriptor();
+  const descriptors = buildEnabledFormatPromptDescriptor({
+    autoSelection: !normalizedRequest || normalizedRequest.practiceFormat === AUTO_PRACTICE_FORMAT
+  });
   return {
     promptVersion: EPISODE_PLANNER_PROMPT_VERSION,
     systemPrompt: buildSystemPrompt(descriptors),
