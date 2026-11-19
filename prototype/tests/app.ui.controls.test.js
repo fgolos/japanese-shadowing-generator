@@ -16,9 +16,9 @@ test("universal text, image, and practice format controls are visible", () => {
   assert.ok(html.includes("id=\"universalTextInput\""));
   assert.ok(html.includes("id=\"universalImageInput\""));
   assert.ok(html.includes("id=\"practiceFormatSelect\""));
-  assert.ok(html.includes("What would you like to practise?"));
-  assert.ok(html.includes("Practice format"));
-  assert.ok(html.includes("Generate Episode"));
+  assert.ok(html.includes("Что будем практиковать?"));
+  assert.ok(html.includes("Способ практики"));
+  assert.ok(html.includes("Создать занятие"));
   // The legacy content-source selector must be gone from the universal form.
   assert.equal(html.includes("id=\"contentSourceSelect\""), false);
 });
@@ -27,13 +27,13 @@ test("practice length selector exposes short, normal, and long options with norm
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"practiceLengthSelect\""));
-  assert.ok(html.includes("Practice length"));
+  assert.ok(html.includes("Объём занятия"));
   assert.ok(html.includes("value=\"short\""));
   assert.ok(html.includes("value=\"normal\" selected"));
   assert.ok(html.includes("value=\"long\""));
-  assert.ok(html.includes(">Short<"));
-  assert.ok(html.includes(">Normal<"));
-  assert.ok(html.includes(">Long<"));
+  assert.ok(html.includes(">Короткое<"));
+  assert.ok(html.includes(">Обычное<"));
+  assert.ok(html.includes(">Длинное<"));
   // The retired minute-duration selector must be gone.
   assert.equal(html.includes("id=\"durationSelect\""), false);
 });
@@ -64,18 +64,18 @@ test("auto is the default practice format and content-source controls are remove
   assert.equal(html.includes("value=\"free_topic\""), false);
   assert.equal(html.includes("value=\"manual_vocabulary_list\""), false);
   assert.ok(html.includes("value=\"auto\" selected"));
-  assert.ok(html.includes("value=\"transformation_drill\""));
+  assert.equal(html.includes("value=\"transformation_drill\""), false);
   assert.ok(html.includes("value=\"progressive_sentence_drill\""));
   assert.ok(html.includes("value=\"dialogue_practice\""));
-  assert.ok(html.includes("value=\"vocabulary_drill\""));
+  assert.equal(html.includes("value=\"vocabulary_drill\""), false);
   assert.ok(html.includes("value=\"guided_grammar_lesson\""));
   assert.ok(html.includes("value=\"active_production_drill\""));
-  assert.ok(html.includes("Saved episodes"));
+  assert.ok(html.includes("Сохранённые занятия"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
   assert.ok(html.includes("id=\"progressPanel\""));
-  assert.ok(html.includes("Generation in progress"));
+  assert.ok(html.includes("Занятие создаётся"));
   assert.ok(html.includes("id=\"progressElapsedTimer\""));
   assert.ok(html.includes("id=\"progressMilestoneLog\""));
 });
@@ -88,7 +88,7 @@ test("the universal reference image control accepts several images", () => {
   assert.ok(html.includes("id=\"universalImageList\""));
   assert.ok(html.includes("id=\"universalImageSelectBtn\""));
   assert.ok(html.includes("id=\"universalImageRemoveBtn\""));
-  assert.ok(html.includes("Reference images"));
+  assert.ok(html.includes("Изображения из учебника"));
   assert.match(html, /<input id="universalImageInput"[^>]*accept="image\/png,image\/jpeg,image\/webp"[^>]*\smultiple[\s>]/);
   // The limits are stated up front, in the same words the form uses at runtime.
   assert.ok(html.includes(describeReferenceImageLimits()));
@@ -108,7 +108,7 @@ test("legacy manual grammar, vocabulary, and free topic controls are removed", (
   assert.equal(html.includes("id=\"topicInput\""), false);
 });
 
-test("only Auto and the six supported practice formats are listed", () => {
+test("only Auto and the four approved practice formats are listed", () => {
   const html = readIndexHtml();
 
   assert.match(html, /value="auto" selected/);
@@ -130,7 +130,7 @@ test("playback controls use compact speed button", () => {
 
   assert.ok(html.includes("id=\"speedBtn\""));
   assert.ok(html.includes("id=\"autoplayToggle\""));
-  assert.ok(html.includes(">Autoplay<"));
+  assert.ok(html.includes(">Автовоспроизведение<"));
   assert.equal(html.includes("id=\"speedSelect\""), false);
 });
 
@@ -145,7 +145,7 @@ test("library footer exposes bulk MP3 download action", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"bulkDownloadMp3Btn\""));
-  assert.ok(html.includes(">Download MP3<"));
+  assert.ok(html.includes(">Скачать MP3<"));
 });
 
 test("create and episode headers expose Episodes list actions", () => {
@@ -153,14 +153,14 @@ test("create and episode headers expose Episodes list actions", () => {
 
   assert.ok(html.includes("id=\"backToLibraryFromGenBtn\""));
   assert.ok(html.includes("id=\"backToLibraryFromPlayBtn\""));
-  assert.ok(html.includes(">Episodes<"));
+  assert.ok(html.includes(">Занятия<"));
 });
 
 test("progressive sentence drill option is visible", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("value=\"progressive_sentence_drill\""));
-  assert.ok(html.includes(">Progressive Sentence Drill<"));
+  assert.ok(html.includes(">Слушаю и повторяю<"));
 });
 
 test("removed settings controls are not exposed", () => {
