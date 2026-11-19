@@ -153,10 +153,10 @@
         ? "Изображения не загружены."
         : (images.length === 1 ? "Загружено только первое изображение." : "Загружены только изображения 1\u2013" + images.length + " are loaded.");
       limitations.push(
-        "This episode was saved with " + savedImageCount + (savedImageCount === 1 ? " image" : " images")
-        + ", but " + stopReason + ". " + loadedLabel + " " + omittedLabel
-        + " not included here and will not be used if you generate from this form. "
-        + "Every saved image stays with исходного занятия unless you regenerate it."
+        "Занятие было сохранено с " + savedImageCount + (savedImageCount === 1 ? " изображением" : " изображениями")
+        + ", но " + stopReason + ". " + loadedLabel + " " + omittedLabel
+        + " не включены в эту форму и не попадут в новое занятие. "
+        + "Все исходные изображения сохраняются с оригинальным занятием до создания новой версии."
       );
     }
 
@@ -166,7 +166,7 @@
       practiceFormat = savedPracticeFormat;
     } else if (savedPracticeFormat) {
       limitations.push(
-        "The saved practice format \"" + savedPracticeFormat + "\" is not available in this form, so Auto is selected instead."
+        "Сохранённый формат \"" + savedPracticeFormat + "\" сейчас недоступен, поэтому выбран автоматический подбор."
       );
     }
 
@@ -176,7 +176,7 @@
       practiceLength = savedPracticeLength;
     } else if (savedPracticeLength) {
       limitations.push(
-        "The saved practice length \"" + savedPracticeLength + "\" is not available in this form, so Normal is selected instead."
+        "Сохранённая длительность \"" + savedPracticeLength + "\" сейчас недоступна, поэтому выбрано обычное занятие."
       );
     }
 
@@ -694,7 +694,7 @@
       entries.push("Interaction: " + interaction);
     }
     if (Number.isFinite(repeatCount) && repeatCount > 1) {
-      entries.push("Repeat count: x" + repeatCount);
+      entries.push("Повторений: ×" + repeatCount);
     }
 
     const pauseEntries = [];
@@ -1796,7 +1796,7 @@
     if (dom.autoplayToggle) {
       dom.autoplayToggle.checked = enabled;
       dom.autoplayToggle.setAttribute("aria-label", enabled ? "Автовоспроизведение включено" : "Автовоспроизведение выключено");
-      dom.autoplayToggle.title = enabled ? "Autoplay is on" : "Autoplay is off";
+      dom.autoplayToggle.title = enabled ? "Автовоспроизведение включено" : "Автовоспроизведение выключено";
     }
   }
 
@@ -1807,7 +1807,7 @@
     if (dom.speedBtn) {
       const text = formatPlaybackRate(safeRate);
       dom.speedBtn.textContent = text;
-      dom.speedBtn.title = "Скорость воспроизведения: " + text + " (click to change)";
+      dom.speedBtn.title = "Скорость воспроизведения: " + text + " (нажмите для изменения)";
       dom.speedBtn.setAttribute("aria-label", "Скорость воспроизведения " + text + ". Нажмите, чтобы изменить");
     }
   }
@@ -3270,7 +3270,7 @@
       state.librarySelectedLessonIds.delete(normalizedId);
       await refreshLibraryLessons();
       if (state.currentLoadedLibraryLessonId === normalizedId) {
-        setLibraryStatus("Занятие удалено of библиотеки. Открытое занятие останется на экране до перехода.");
+        setLibraryStatus("Занятие удалено из библиотеки. Открытое занятие останется на экране до перехода.");
       }
     } catch (_error) {
       showErrors(["Не удалось удалить занятие."]);
@@ -4086,7 +4086,7 @@
   function showRepairStatus(validationMeta, diagnostics) {
     const details = [];
     if (validationMeta && validationMeta.repairApplied) {
-      details.push("Repair was applied once before finalizing this episode.");
+      details.push("Перед сохранением занятия была выполнена корректировка.");
     }
 
     if (details.length === 0) {
@@ -4102,9 +4102,9 @@
   function showPhase6MissingFieldsError(normalizedResponse) {
     const fields = normalizedResponse.missingAudioFields.concat(normalizedResponse.missingSyncFields);
     showErrors([
-      "Episode script was generated, but required audio playback metadata is incomplete.",
-      "Missing fields: " + fields.join(", "),
-      "Try generating again."
+      "Сценарий создан, но для воспроизведения аудио не хватает данных.",
+      "Отсутствуют поля: " + fields.join(", "),
+      "Попробуйте создать занятие ещё раз."
     ]);
   }
 
@@ -4162,7 +4162,7 @@
 
         const label = document.createElement("span");
         label.className = "reference-image-item-label";
-        label.textContent = "Image " + position + " of " + total;
+        label.textContent = "Изображение " + position + " из " + total;
         item.appendChild(label);
 
         const actions = document.createElement("div");
@@ -4226,7 +4226,7 @@
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
-    dom.generateBtn.textContent = state.reuseSource ? "Generate as new" : "Generate Episode";
+    dom.generateBtn.textContent = state.reuseSource ? "Создать как новое" : "Создать занятие";
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
       dom.regenerateBtn.hidden = !state.reuseSource;
@@ -4590,7 +4590,7 @@
       return;
     }
     if (dom.regenerateConfirmMessage) {
-      dom.regenerateConfirmMessage.textContent = "This replaces the content of "
+      dom.regenerateConfirmMessage.textContent = "Будет заменено содержимое "
         + (reuse.displayName ? "\u201c" + reuse.displayName + "»" : "исходного занятия")
         + " новой версией по текущему запросу. Ссылка, название, избранное и дата создания сохранятся. "
         + "Текущая версия сохранится для одного восстановления."
@@ -4739,7 +4739,7 @@
           state.reuseSource.previousVersionAvailable = payload.previousVersionAvailable === true;
         }
         showEpisodeActionStatus(
-          "Episode regenerated. The version it replaced is kept: use \u201cRestore previous version» to switch back."
+          "Новая версия создана. Предыдущая сохранена: нажмите «Восстановить предыдущую версию», чтобы вернуться."
         );
       }
 
