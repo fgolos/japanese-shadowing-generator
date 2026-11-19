@@ -83,8 +83,8 @@ test("more saved images than the form holds are reported, not dropped silently",
   assert.equal(model.limitations.length, 1);
   assert.match(model.limitations[0], /saved with 8 images/);
   assert.match(model.limitations[0], /holds at most 6 images/);
-  assert.match(model.limitations[0], /Only images 1\u20136 are loaded/);
-  assert.match(model.limitations[0], /Images 7\u20138 are not included/);
+  assert.match(model.limitations[0], /Загружены только изображения 1\u20136/);
+  assert.match(model.limitations[0], /Изображения 7\u20138 не добавлены/);
 });
 
 test("saved images over the total size limit are reported from the first that does not fit", () => {
@@ -98,8 +98,8 @@ test("saved images over the total size limit are reported from the first that do
   assert.equal(model.limitations.length, 1);
   assert.match(model.limitations[0], /saved with 4 images/);
   assert.match(model.limitations[0], /at most 20 MB of images in total/);
-  assert.match(model.limitations[0], /Only images 1\u20132 are loaded/);
-  assert.match(model.limitations[0], /Images 3\u20134 are not included/);
+  assert.match(model.limitations[0], /Загружены только изображения 1\u20132/);
+  assert.match(model.limitations[0], /Изображения 3\u20134 не добавлены/);
 });
 
 test("a saved format or length the form cannot select falls back with an explicit notice", () => {
@@ -111,8 +111,8 @@ test("a saved format or length the form cannot select falls back with an explici
   assert.equal(model.practiceFormat, "auto");
   assert.equal(model.practiceLength, "normal");
   assert.equal(model.limitations.length, 2);
-  assert.match(model.limitations[0], /"retired_format" is not available in this form, so Auto is selected/);
-  assert.match(model.limitations[1], /"epic" is not available in this form, so Normal is selected/);
+  assert.match(model.limitations[0], /"retired_format" сейчас недоступен, поэтому выбран автоматический подбор/);
+  assert.match(model.limitations[1], /"epic" сейчас недоступна, поэтому выбрано обычное занятие/);
 });
 
 test("new image files are added until a limit is reached, and every rejection names the file and the reason", () => {
