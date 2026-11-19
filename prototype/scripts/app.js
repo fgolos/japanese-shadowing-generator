@@ -77,6 +77,16 @@
       };
     }
 
+    // The explicit library tags of an ordinary current-lesson request (catalog ids). A
+    // Mixed Review carries its own ids, so the two are never sent together.
+    const study = cfg.studySelection && typeof cfg.studySelection === "object" ? cfg.studySelection : null;
+    if (study && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
+      payload.studySelection = {
+        lessonNumber: study.lessonNumber,
+        topicIds: study.topicIds.slice()
+      };
+    }
+
     return payload;
   }
 
@@ -182,6 +192,12 @@
         && Array.isArray(source.mixedReview.currentTopicIds) && Array.isArray(source.mixedReview.reviewTopicIds)
         && practiceFormat === PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL
         ? { mixedReview: { currentTopicIds: source.mixedReview.currentTopicIds.slice(), reviewTopicIds: source.mixedReview.reviewTopicIds.slice() } }
+        : {}),
+      // The saved library tags of an ordinary current-lesson request, restored as is.
+      ...(source.studySelection && typeof source.studySelection === "object"
+        && Number.isInteger(source.studySelection.lessonNumber) && Array.isArray(source.studySelection.topicIds)
+        && !source.mixedReview
+        ? { studySelection: { lessonNumber: source.studySelection.lessonNumber, topicIds: source.studySelection.topicIds.slice() } }
         : {}),
       limitations
     };
@@ -1011,6 +1027,7 @@
     // Explicit Mixed Review intent prepared by the Study Context card (or restored
     // from a saved episode): { currentTopicIds, reviewTopicIds, summary } or null.
     mixedReview: null,
+    studySelection: null,
     progressStartedAtMs: null,
     progressTimerId: null
   };
@@ -1068,6 +1085,9 @@
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
     mixedReviewSummary: document.getElementById("mixedReviewSummary"),
     mixedReviewRemoveBtn: document.getElementById("mixedReviewRemoveBtn"),
+    studySelectionNotice: document.getElementById("studySelectionNotice"),
+    studySelectionSummary: document.getElementById("studySelectionSummary"),
+    studySelectionRemoveBtn: document.getElementById("studySelectionRemoveBtn"),
     reuseInputsSummary: document.getElementById("reuseInputsSummary"),
     reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
@@ -1510,6 +1530,31 @@
     renderMixedReviewNotice();
   }
 
+  // The explicit library tags (lesson and catalog topic ids) of an ordinary current-lesson
+  // request are shown under the form so the learner knows what will be saved with the
+  // episode. They are independent of the request text: editing the text does not change
+  // them, and Remove drops them. A Mixed Review carries its own ids instead.
+  function renderStudySelectionNotice() {
+    const selection = state.studySelection;
+    if (dom.studySelectionNotice) {
+      dom.studySelectionNotice.hidden = !selection;
+    }
+    if (dom.studySelectionSummary) {
+      dom.studySelectionSummary.textContent = selection ? selection.summary : "";
+    }
+  }
+
+  function setStudySelection(selection) {
+    state.studySelection = selection && Number.isInteger(selection.lessonNumber) && Array.isArray(selection.topicIds)
+      ? {
+        lessonNumber: selection.lessonNumber,
+        topicIds: selection.topicIds.slice(),
+        summary: String(selection.summary || "")
+      }
+      : null;
+    renderStudySelectionNotice();
+  }
+
   // Leaving reuse mode also clears the reused values, so the form never keeps
   // another episode's inputs without the notice that explains them.
   function endReuseInputsMode() {
@@ -1518,6 +1563,7 @@
     }
     state.reuseSource = null;
     setMixedReviewIntent(null);
+    setStudySelection(null);
     state.enteredTopic = "";
     if (dom.universalTextInput) {
       dom.universalTextInput.value = "";
@@ -1571,6 +1617,7 @@
     // Review. If the catalog cannot describe the saved ids, say so and fall back to
     // the saved text as an ordinary Active Production request.
     setMixedReviewIntent(null);
+    setStudySelection(null);
     if (model.mixedReview) {
       const summary = studyContextController && studyContextController.describeMixedReview
         ? studyContextController.describeMixedReview(model.mixedReview)
@@ -1584,6 +1631,25 @@
       } else {
         state.reuseSource.limitations = state.reuseSource.limitations.concat(
           "This episode was a Mixed Review, but its saved topics could not be matched to the catalog. The text is reused as an ordinary Active Production request."
+        );
+      }
+    }
+
+    // The saved library tags of an ordinary lesson request are restored too, so a new
+    // version keeps being found by the same topics unless the learner removes them.
+    if (model.studySelection) {
+      const tagSummary = studyContextController && studyContextController.describeStudySelection
+        ? studyContextController.describeStudySelection(model.studySelection)
+        : null;
+      if (tagSummary) {
+        setStudySelection({
+          lessonNumber: model.studySelection.lessonNumber,
+          topicIds: model.studySelection.topicIds,
+          summary: tagSummary
+        });
+      } else {
+        state.reuseSource.limitations = state.reuseSource.limitations.concat(
+          "This episode had library tags, but its saved topics could not be matched to the catalog, so the new version will be saved without them."
         );
       }
     }
@@ -1827,7 +1893,8 @@
         },
         isBusy: function () { return state.isGenerating; },
         isReusing: function () { return Boolean(state.reuseSource); },
-        setMixedReview: setMixedReviewIntent
+        setMixedReview: setMixedReviewIntent,
+        setStudySelection: setStudySelection
       }
     });
     studyContextController = controller;
@@ -1951,6 +2018,12 @@
     if (dom.mixedReviewRemoveBtn) {
       dom.mixedReviewRemoveBtn.addEventListener("click", function () {
         setMixedReviewIntent(null);
+      });
+    }
+
+    if (dom.studySelectionRemoveBtn) {
+      dom.studySelectionRemoveBtn.addEventListener("click", function () {
+        setStudySelection(null);
       });
     }
 
@@ -4553,7 +4626,8 @@
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
       practiceLength: getSelectedPracticeLengthFromDom(),
-      mixedReview: state.mixedReview
+      mixedReview: state.mixedReview,
+      studySelection: state.studySelection
     });
 
     state.enteredTopic = text;

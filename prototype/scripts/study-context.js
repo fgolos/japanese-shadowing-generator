@@ -106,11 +106,49 @@
     return topic.hint ? label + " \u2014 " + topic.hint : label;
   }
 
+  // The explicit library tags for an ordinary current-lesson request: the lesson and the
+  // catalog ids ticked for it, plus the visible line that says so. Null when no
+  // standalone grammar target is ticked (supporting words and usage rules alone say
+  // nothing about what is practised), so nothing is tagged by guesswork.
+  function buildStudySelection(context, catalogIndex) {
+    if (!context || !catalogIndex) {
+      return null;
+    }
+    const lesson = context.currentLesson;
+    const topics = selectedTopics(context, catalogIndex).filter(function (topic) { return topic.lessonNumber === lesson; });
+    if (!topics.some(function (topic) { return topic.kind === "target"; })) {
+      return null;
+    }
+    const heading = function (topic) {
+      return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "supporting word" : "usage rule") + ", context only)");
+    };
+    return {
+      lessonNumber: lesson,
+      topicIds: topics.map(function (topic) { return topic.id; }),
+      summary: "Library tags (the topics you requested): lesson " + lesson + " \u2014 " + topics.map(heading).join(", ")
+        + ". Editing the request text below does not change these tags. Remove them to save the episode without grammar tags."
+    };
+  }
+
+  // Rebuild the visible summary for a selection restored from a saved episode, or null
+  // when the catalog cannot describe it.
+  function describeStudySelection(selection, catalogIndex) {
+    if (!selection || !Array.isArray(selection.topicIds) || !catalogIndex) {
+      return null;
+    }
+    const topics = selection.topicIds.map(function (id) { return catalogIndex.getTopic(id); });
+    if (topics.some(function (topic) { return !topic; })) {
+      return null;
+    }
+    const rebuilt = buildStudySelection({ currentLesson: selection.lessonNumber, currentFocusTopicIds: selection.topicIds }, catalogIndex);
+    return rebuilt ? rebuilt.summary : null;
+  }
+
   // The request text for the existing form. Format-neutral on purpose, so switching
   // the practice format never needs the text to change. Targets, supporting words
   // and usage rules are listed separately so that a supporting word or a usage rule
-  // is never turned into a stand-alone drill. Returns { ok: true, text } or
-  // { ok: false, reason: "focus_required" }.
+  // is never turned into a stand-alone drill. Returns { ok: true, text, studySelection }
+  // (studySelection may be null) or { ok: false, reason: "focus_required" }.
   function buildPracticeRequest(context, catalogIndex) {
     if (!context || !hasSelection(context, catalogIndex)) {
       return { ok: false, reason: "focus_required" };
@@ -152,7 +190,7 @@
     if (topics.length > 0) {
       lines.push("Catalog topic ids (reference): " + topics.map(function (topic) { return topic.id; }).join(", ") + ".");
     }
-    return { ok: true, text: lines.join("\n") };
+    return { ok: true, text: lines.join("\n"), studySelection: buildStudySelection(context, catalogIndex) };
   }
 
   // Decide what "Practice current lesson" / "Mixed Review" does to the form. The
@@ -172,7 +210,7 @@
     if (!request.ok) {
       return { action: "refused", reason: request.reason, ...(request.message ? { message: request.message } : {}) };
     }
-    const intent = mixedMode ? { intent: request.intent } : {};
+    const intent = mixedMode ? { intent: request.intent } : { studySelection: request.studySelection };
     const text = String(source.text || "");
     if (text.trim() === "") {
       return { action: "fill", text: request.text, setFormat: true, ...intent };
@@ -333,6 +371,7 @@
     mixedFilled: "Mixed Review request prepared below. The topics it will use are listed above the request box. Edit the text if you like, then press Generate Episode. Nothing has been generated yet.",
     mixedRefreshed: "Mixed Review request updated. Nothing has been generated yet.",
     mixedUnchanged: "The Mixed Review request is already prepared.",
+    notTagged: "No library tags will be saved, because no standalone grammar target is ticked for this lesson (supporting words and usage rules alone do not count).",
     migrated: "Your saved study context was upgraded: \"lessons encountered\" is now derived from the current lesson, and your typed focus was kept (exact matches became topics). Press Edit and Save to store it."
   });
 
@@ -761,12 +800,21 @@
           form.setLength(DEFAULT_PRACTICE_LENGTH);
         }
       };
+      // The explicit library tags travel with the request, next to the editable text.
+      // A Mixed Review carries its own topic ids instead, so it clears these.
+      const setTags = function (selection) {
+        if (typeof form.setStudySelection === "function") { form.setStudySelection(selection || null); }
+      };
+      const tagNote = function (message) {
+        return !mixedMode && !plan.studySelection ? message + " " + MESSAGES.notTagged : message;
+      };
       if (plan.action === "unchanged") {
         if (mixedMode) {
           ensureMixedFormat(false);
           if (typeof form.setMixedReview === "function") { form.setMixedReview(plan.intent); }
         }
-        setStatus(mixedMode ? MESSAGES.mixedUnchanged : MESSAGES.unchanged);
+        setTags(mixedMode ? null : plan.studySelection);
+        setStatus(tagNote(mixedMode ? MESSAGES.mixedUnchanged : MESSAGES.unchanged));
         return;
       }
       const wasEmpty = String(form.getText() || "").trim() === "";
@@ -782,9 +830,10 @@
         }
         if (typeof form.setMixedReview === "function") { form.setMixedReview(null); }
       }
-      setStatus(mixedMode
+      setTags(mixedMode ? null : plan.studySelection);
+      setStatus(tagNote(mixedMode
         ? (wasEmpty ? MESSAGES.mixedFilled : MESSAGES.mixedRefreshed)
-        : (wasEmpty ? MESSAGES.filled : MESSAGES.refreshed));
+        : (wasEmpty ? MESSAGES.filled : MESSAGES.refreshed)));
     }
 
     function practiceCurrentLesson() { prepareRequest("practice"); }
@@ -810,7 +859,9 @@
       practiceCurrentLesson: practiceCurrentLesson,
       practiceMixedReview: practiceMixedReview,
       // The visible summary for topic ids restored from a saved episode, or null.
-      describeMixedReview: function (ids) { return describeMixedReviewIds(ids, state.catalog); }
+      describeMixedReview: function (ids) { return describeMixedReviewIds(ids, state.catalog); },
+      // The visible summary for a study selection restored from a saved episode, or null.
+      describeStudySelection: function (selection) { return describeStudySelection(selection, state.catalog); }
     };
   }
 
@@ -823,6 +874,8 @@
     indexCatalog: indexCatalog,
     describeStudyContext: describeStudyContext,
     buildPracticeRequest: buildPracticeRequest,
+    buildStudySelection: buildStudySelection,
+    describeStudySelection: describeStudySelection,
     mixedReviewState: mixedReviewState,
     buildMixedReviewRequest: buildMixedReviewRequest,
     describeMixedReviewIds: describeMixedReviewIds,

@@ -466,8 +466,11 @@ test("only an explicit Generate click sends a request, with the existing contrac
     assert.deepEqual(body.input.images, []);
     assert.equal(body.practiceFormat, "active_production_drill");
     assert.equal(body.practiceLength, "normal");
-    const allowed = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec"]);
+    const allowed = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "studySelection"]);
     assert.deepEqual(Object.keys(body).filter((key) => !allowed.has(key)), [], "no new request fields");
+    // The only new field is the explicit catalog selection the learner ticked, shown in a visible notice.
+    assert.deepEqual(body.studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo", "mn-25-moshi"] });
+    assert.equal(page.byId("studySelectionNotice").hidden, false);
     assert.equal(page.generateCalls().length, 1);
 
     // The saved episode keeps this exact snapshot.
@@ -478,6 +481,8 @@ test("only an explicit Generate click sends a request, with the existing contrac
     const source = await (await fetch(`${page.origin}/api/library/lessons/${encodeURIComponent(lesson.lessonId)}/source-inputs`)).json();
     assert.equal(source.sourceInputs.input.text, text);
     assert.equal(source.sourceInputs.practiceFormat, "active_production_drill");
+    assert.deepEqual(source.sourceInputs.studySelection, body.studySelection);
+    assert.equal(lesson.study.intent, "current_lesson");
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
 });
@@ -830,4 +835,162 @@ test("the request builder sends mixedReview only with an Active Production Drill
   assert.deepEqual(model("active_production_drill", MIXED_INTENT).mixedReview, MIXED_INTENT);
   assert.equal("mixedReview" in model("active_production_drill"), false, "ordinary episodes keep the model unchanged");
   assert.equal("mixedReview" in model("dialogue_practice", MIXED_INTENT), false);
+});
+// ---------------------------------------------------------------------------
+// Real library metadata (issue #32): picker -> request -> saved library record -> search
+// ---------------------------------------------------------------------------
+
+async function waitForSavedCount(page, count) {
+  return waitFor(async () => {
+    const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+    return lessons.length === count ? lessons : null;
+  }, `${count} saved episode(s)`, 20000);
+}
+
+const searchLibrary = async (page, query) => (await fetch(`${page.origin}/api/library/episodes?${query}`)).json();
+
+test("an ordinary lesson-25 request saves its explicit tags, and the lean library finds it by exact and partial topic match", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    assert.equal(page.byId("studySelectionNotice").hidden, false);
+    assert.match(page.byId("studySelectionSummary").textContent, /does not change these tags/);
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
+    await waitForSavedCount(page, 1);
+
+    const both = await searchLibrary(page, "topics=mn-25-tara,mn-25-temo");
+    assert.equal(both.exact.length, 1, "the two requested topics match exactly");
+    const record = both.exact[0].episode;
+    assert.equal(record.lessonNumber, 25);
+    assert.equal(record.intent, "current_lesson");
+    assert.equal(record.goal, "speak");
+    assert.deepEqual(record.requestedTopicIds, ["mn-25-tara", "mn-25-temo"]);
+    assert.deepEqual(record.coverage, { basis: "requested", verified: false });
+    assert.equal(record.audio, undefined, "no audio payload in a lean record");
+    assert.equal(record.script, undefined);
+
+    // One topic chosen: the episode covers it (plus an extra). A third, unrelated topic: partial.
+    assert.equal((await searchLibrary(page, "topics=mn-25-tara")).exact.length, 1);
+    const wider = await searchLibrary(page, "topics=mn-25-tara,mn-24-kuremasu");
+    assert.equal(wider.exact.length, 0);
+    assert.deepEqual(wider.partial[0].missingTopicIds, ["mn-24-kuremasu"]);
+    // An unrelated topic does not match at all.
+    const other = await searchLibrary(page, "topics=mn-24-kuremasu");
+    assert.deepEqual([other.exact.length, other.partial.length], [0, 0]);
+  });
+});
+
+test("only tara requested: searching tara and temo together is a partial match, never exact", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    page.click("generateBtn");
+    await waitForSavedCount(page, 1);
+    const result = await searchLibrary(page, "topics=mn-25-tara,mn-25-temo");
+    assert.equal(result.exact.length, 0);
+    assert.deepEqual(result.partial[0].coveredTopicIds, ["mn-25-tara"]);
+    assert.deepEqual(result.partial[0].missingTopicIds, ["mn-25-temo"]);
+  }, { savedContext: v2({ currentFocusTopicIds: ["mn-25-tara"] }) });
+});
+
+test("removing the library tags saves an untagged episode that is never found by grammar", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    page.click("studySelectionRemoveBtn");
+    assert.equal(page.byId("studySelectionNotice").hidden, true);
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    assert.equal("studySelection" in JSON.parse(call.body), false);
+    await waitForSavedCount(page, 1);
+
+    const result = await searchLibrary(page, "topics=mn-25-tara");
+    assert.deepEqual([result.exact.length, result.partial.length], [0, 0], "the request text mentions tara, but no tag was chosen");
+    const all = await searchLibrary(page, "");
+    assert.equal(all.episodes.length, 1);
+    assert.equal(all.episodes[0].intent, "custom");
+    assert.deepEqual(all.episodes[0].requestedTopicIds, []);
+  });
+});
+
+test("a Mixed Review saves its explicit ids and is found by a Mixed Review search without claiming coverage", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    assert.equal("studySelection" in JSON.parse(call.body), false, "mixedReview is the only source");
+    await waitForSavedCount(page, 1);
+
+    const query = `current=${MIXED_INTENT.currentTopicIds.join(",")}&review=${MIXED_INTENT.reviewTopicIds.join(",")}`;
+    const result = await searchLibrary(page, query);
+    assert.equal(result.exact.length, 1);
+    const record = result.exact[0].episode;
+    assert.equal(record.intent, "mixed_review");
+    assert.equal(record.lessonNumber, 25);
+    assert.deepEqual(record.currentTopicIds, MIXED_INTENT.currentTopicIds);
+    assert.deepEqual(record.reviewTopicIds, MIXED_INTENT.reviewTopicIds);
+    assert.equal(record.coverage.verified, false);
+    assert.equal(record.coverage.note, "mixed_review_samples_review_topics");
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("Reuse inputs restores the library tags, and generating again keeps them on the new episode", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    page.click("generateBtn");
+    await waitForSavedCount(page, 1);
+    const reuse = await waitFor(() => {
+      const button = page.byId("episodeReuseInputsBtn");
+      return button && !button.hidden && button.getAttribute("aria-disabled") !== "true" ? button : null;
+    }, "the Reuse inputs button", 20000);
+    reuse.click();
+    await waitFor(() => !page.byId("reuseInputsNotice").hidden, "the reuse notice", 20000);
+    assert.equal(page.byId("studySelectionNotice").hidden, false, "the saved tags are visible again");
+
+    page.click("generateBtn");
+    const second = await waitFor(() => page.generateCalls()[1], "the second generate request", 20000);
+    assert.deepEqual(JSON.parse(second.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
+    await waitForSavedCount(page, 2);
+    assert.equal((await searchLibrary(page, "topics=mn-25-tara,mn-25-temo")).exact.length, 2);
+  });
+});
+
+test("the server refuses contradictory or invalid selections before any generation starts", async () => {
+  await withPage(async (page) => {
+    const post = async (extra) => {
+      const response = await fetch(`${page.origin}/api/generate-episode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: { text: "x", images: [] }, practiceFormat: "active_production_drill", ...extra })
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const contradictory = await post({
+      studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara"] },
+      mixedReview: MIXED_INTENT
+    });
+    assert.equal(contradictory.status, 400);
+    assert.ok(contradictory.body.errorCodes.includes("EPISODE_INPUT_STUDY_SELECTION_INVALID"));
+
+    for (const studySelection of [
+      { lessonNumber: 25, topicIds: ["mn-24-kuremasu"] },
+      { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-tara"] },
+      { lessonNumber: 25, topicIds: ["mn-25-moshi"] },
+      { lessonNumber: 99, topicIds: ["mn-25-tara"] },
+      { lessonNumber: 25, topicIds: ["mn-25-nope"] }
+    ]) {
+      const result = await post({ studySelection });
+      assert.equal(result.status, 400, JSON.stringify(studySelection));
+      assert.ok(result.body.errorCodes.includes("EPISODE_INPUT_STUDY_SELECTION_INVALID"), JSON.stringify(studySelection));
+    }
+    assert.equal((await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length, 0, "nothing was saved");
+  });
+});
+
+test("a malformed library search is rejected, never guessed", async () => {
+  await withPage(async (page) => {
+    for (const query of ["topics=mn-99-nope", "topics=mn-25-tara,mn-25-tara", "goal=poetry", "topics=mn-25-tara&current=mn-25-tara", "current=mn-25-tara&review=mn-26-x"]) {
+      const response = await fetch(`${page.origin}/api/library/episodes?${query}`);
+      assert.equal(response.status, 400, query);
+    }
+  });
 });

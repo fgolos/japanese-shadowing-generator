@@ -20,6 +20,8 @@
 //     targetDurationSec: 300,
 //     mixedReview: { currentTopicIds: [...], reviewTopicIds: [...] }  // optional, explicit,
 //                  // catalog topic ids only; requires practiceFormat "active_production_drill"
+//     studySelection: { lessonNumber: 25, topicIds: [...] }  // optional, explicit, catalog ids
+//                  // of ONE lesson (>= 1 grammar target); metadata only, see studySelection.js
 //   }
 //
 // IMPORTANT: This module performs structural validation only. It does NOT
@@ -34,6 +36,7 @@ const {
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
 const { resolveMixedReviewSelection, toIntentIds } = require("./mixedReviewPlan");
+const { resolveStudySelection, checkStudySelectionAgreesWithMixedReview } = require("./studySelection");
 const { TARGET_DURATION_BANDS, DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 const {
   PRACTICE_LENGTHS,
@@ -58,7 +61,7 @@ const DEFAULT_TARGET_DURATION_SEC = DEFAULT_GENERATION_SETTINGS.targetDurationSe
 // is retained ONLY as temporary legacy compatibility input (mapped to a
 // practiceLength); it is never interpreted as a duration target downstream.
 const ALLOWED_PRACTICE_LENGTHS = PRACTICE_LENGTHS;
-const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview"]);
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview", "studySelection"]);
 const ALLOWED_INPUT_KEYS = new Set(["text", "images"]);
 const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
 
@@ -76,7 +79,8 @@ const EPISODE_INPUT_ERROR_CODES = Object.freeze({
   EPISODE_INPUT_PRACTICE_FORMAT_DISABLED: "EPISODE_INPUT_PRACTICE_FORMAT_DISABLED",
   EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID",
   EPISODE_INPUT_PRACTICE_LENGTH_INVALID: "EPISODE_INPUT_PRACTICE_LENGTH_INVALID",
-  EPISODE_INPUT_MIXED_REVIEW_INVALID: "EPISODE_INPUT_MIXED_REVIEW_INVALID"
+  EPISODE_INPUT_MIXED_REVIEW_INVALID: "EPISODE_INPUT_MIXED_REVIEW_INVALID",
+  EPISODE_INPUT_STUDY_SELECTION_INVALID: "EPISODE_INPUT_STUDY_SELECTION_INVALID"
 });
 
 function reject(errorCode, userMessage) {
@@ -382,6 +386,7 @@ function normalizeEpisodeInputRequest(request) {
   // against the catalog here and is never derived from the text. It only applies to
   // an explicitly requested Active Production Drill.
   let mixedReview = null;
+  let mixedSelection = null;
   if (typeof request.mixedReview !== "undefined") {
     if (practiceFormatResult.practiceFormat !== PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL) {
       return reject(
@@ -393,7 +398,28 @@ function normalizeEpisodeInputRequest(request) {
     if (!resolution.ok) {
       return reject(EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_MIXED_REVIEW_INVALID, resolution.message);
     }
-    mixedReview = toIntentIds(resolution.selection);
+    mixedSelection = resolution.selection;
+    mixedReview = toIntentIds(mixedSelection);
+  }
+
+  // Optional explicit study selection for ordinary current-lesson practice: catalog
+  // ids only, stored with the episode so the library can find it by grammar. It never
+  // reaches the generators, is never derived from the text, and cannot contradict a
+  // Mixed Review: that field stays the single source of truth for a mixed episode.
+  let studySelection = null;
+  if (typeof request.studySelection !== "undefined") {
+    const resolution = resolveStudySelection(request.studySelection);
+    if (!resolution.ok) {
+      return reject(EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_STUDY_SELECTION_INVALID, resolution.message);
+    }
+    if (mixedSelection) {
+      const agreement = checkStudySelectionAgreesWithMixedReview(resolution.selection, mixedSelection);
+      if (!agreement.ok) {
+        return reject(EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_STUDY_SELECTION_INVALID, agreement.message);
+      }
+    } else {
+      studySelection = resolution.selection;
+    }
   }
 
   return {
@@ -409,7 +435,8 @@ function normalizeEpisodeInputRequest(request) {
       // that have not yet been migrated; downstream content selection uses
       // practiceLength, never this value as a duration target.
       targetDurationSec: targetDurationResult.targetDurationSec,
-      ...(mixedReview ? { mixedReview } : {})
+      ...(mixedReview ? { mixedReview } : {}),
+      ...(studySelection ? { studySelection } : {})
     }
   };
 }

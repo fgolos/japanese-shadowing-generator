@@ -134,8 +134,11 @@ not textbook text.
 2. **Russian-first production UI** on top of the current local app. Keep the four formats.
    Add a mock/live preset so the daily path never needs technical terms. Reuse the
    components proven here.
-3. **Topic-indexed local library.** Record the catalog topic ids each episode targets,
-   search before generating, track progress and a queue, and an accepted/draft state.
+3. **Topic-indexed local library** (started in Issue #32, see
+   [REAL_LIBRARY_METADATA.md](REAL_LIBRARY_METADATA.md): requested topic ids saved per episode,
+   a lean search API with exact/partial matching, an explicit reset of the old library).
+   Still to come: search before generating in the UI, progress and a queue, and an
+   accepted/draft state.
 4. **Cloud listening.** A private Vercel site with Supabase storage that receives only
    approved (accepted) episodes, never automatic uploads of drafts. A mobile PWA for the
    iPhone.

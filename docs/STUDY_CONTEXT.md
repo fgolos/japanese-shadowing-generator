@@ -185,7 +185,7 @@ The routes never touch the library and never start a generation.
 
 ## How the scope reaches planning and generation
 
-For **Practice current lesson** no request field was added: the scope is visible text in the existing `input.text`.
+For **Practice current lesson** no field reaches planning or generation: the scope is visible text in the existing `input.text`. The ticked catalog ids additionally travel as an optional `studySelection` request field that is **metadata only**: it is validated and saved with the episode so the library can find it by grammar, and it never reaches the planner or generators. See [REAL_LIBRARY_METADATA.md](REAL_LIBRARY_METADATA.md).
 
 1. The planner prompt has a generic **LEARNER SCOPE** rule: when a request states
    the course, lesson or level the learner is studying, copy it faithfully into
