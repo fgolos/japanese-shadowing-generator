@@ -744,7 +744,7 @@
       setError("");
       const lesson = editorLesson();
       if (lesson === null) {
-        setError( "Номер урока должен быть целым числом от " + MIN_LESSON + " to " + MAX_LESSON + ".");
+        setError( "Номер урока должен быть целым числом от " + MIN_LESSON + " до " + MAX_LESSON + ".");
         return;
       }
       const selection = effectiveSelection();
