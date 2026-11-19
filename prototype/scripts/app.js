@@ -1979,7 +1979,7 @@
       } else if (mode === "mock") {
         dom.runtimeModeBadge.textContent = "Демо · без платных запросов · аудио — тестовые тоны";
       } else {
-        dom.runtimeModeBadge.textContent = "Режим разработчика · смешанные настройки";
+        dom.runtimeModeBadge.textContent = "Отладка · смешанные настройки";
       }
       dom.runtimeModeBadge.hidden = false;
     } catch (_error) {
