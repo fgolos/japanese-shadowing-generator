@@ -31,7 +31,7 @@ function context(overrides) {
 test("the card summary shows course, lesson, status, selected topics and the review count", () => {
   assert.equal(
     StudyContext.describeStudyContext(context(), catalog),
-    `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}, ${TEMO}`
+    `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, ${TEMO}`
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [], legacyFocusText: ["my own"], reviewTopicIds: ["mn-3-1"] }), catalog),
@@ -59,7 +59,7 @@ test("the prepared request lists the selected targets, the derived exposure, the
   assert.ok(text.includes(`Грамматика для практики: ${TARA} (`));
   assert.ok(text.includes(`${TEMO} (`));
   assert.match(text, /уроки 1\u201324 изучались, но не обязательно освоены; сейчас изучаю урок 25/);
-  assert.match(text, /не дальше урока 25. Не включай конструкции из следующих уроков/);
+  assert.match(text, /не дальше урока 25. Не используй конструкции из последующих уроков/);
   assert.match(text, /Моё место в курсе/);
   assert.match(text, /Переводы, подсказки и пояснения должны быть на русском/);
   assert.match(text, /Цель: свободно использовать/);
