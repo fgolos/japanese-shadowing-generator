@@ -13,7 +13,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { buildPracticeRequest } = require("../../prototype/scripts/study-context.js");
+const { buildPracticeRequest, indexCatalog } = require("../../prototype/scripts/study-context.js");
 const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
 const { adaptEpisodePlanToGenerationInput } = require("../../server/generation/episodePlanToGenerationInputAdapter");
 const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");
@@ -53,9 +53,10 @@ const SYNTHESIS = Object.freeze({
 const prepared = buildPracticeRequest({
   currentLesson: 25,
   currentLessonStatus: "studying",
-  encounteredThrough: 24,
-  currentGrammarFocus: [TARA, TEMO]
-}).text;
+  currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"],
+  reviewTopicIds: [],
+  legacyFocusText: []
+}, indexCatalog(require("../../server/data/minna-catalog.json"))).text;
 
 function emptyMaterial() {
   return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };

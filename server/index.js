@@ -13,6 +13,7 @@ const {
 } = require("./generation/artifactStore");
 const { createLibraryStore } = require("./generation/libraryStore");
 const { createStudyContextStore, STUDY_CONTEXT_ERROR_CODES } = require("./studyContextStore");
+const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { ERROR_CODES } = require("./generation/constants");
 const {
@@ -120,10 +121,14 @@ function createAppServer(options) {
   const libraryStore = (options && options.libraryStore) || createLibraryStore({
     repoRoot: path.join(__dirname, "..")
   });
+  // Read-only Minna grammar catalog (server/data/minna-catalog.json). The Study
+  // Context references its topic ids; the UI reads it from /api/minna-catalog.
+  const minnaCatalog = (options && options.minnaCatalog) || getMinnaCatalog();
   // Local Study Context (runtime/study-context.json). Independent of the library:
   // saved episodes keep their own input snapshot and never read this.
   const studyContextStore = (options && options.studyContextStore) || createStudyContextStore({
-    repoRoot: path.join(__dirname, "..")
+    repoRoot: path.join(__dirname, ".."),
+    catalog: minnaCatalog
   });
 
   // --- Phase 4: planned (universal) episode runtime composition ---
@@ -351,6 +356,11 @@ function createAppServer(options) {
 
       if (url.pathname === "/api/study-context" && (req.method === "GET" || req.method === "PUT")) {
         await handleStudyContextRequest(req, res, studyContextStore);
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/minna-catalog") {
+        sendJson(res, 200, { status: "ok", catalog: minnaCatalog.catalog });
         return;
       }
 

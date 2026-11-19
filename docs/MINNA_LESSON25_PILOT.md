@@ -158,7 +158,7 @@ sentences with subordinate clauses.
 
 This describes the situation when the pilot was written. Since Study Context v1
 (issue #23) a stated scope can replace the label for Guided and Progressive when
-the planner declares `learnerScope`; see `docs/STUDY_CONTEXT_V1.md`. Whether the
+the planner declares `learnerScope`; see `docs/STUDY_CONTEXT.md`. Whether the
 planner does so in a real run, and whether the model then keeps to the scope, still
 needs real output and your ears. Check the trace or the saved episode: a scope shows
 as `Scope: ...` in a Progressive episode's learner boundary instead of
