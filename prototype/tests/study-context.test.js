@@ -35,7 +35,7 @@ test("the card summary shows course, lesson, status, selected topics and the rev
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [], legacyFocusText: ["my own"], reviewTopicIds: ["mn-3-1"] }), catalog),
-    "Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 my own \u00B7 Review: 1 topic"
+    "Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 my own \u00B7 Для повторения: 1"
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [] }), catalog),
