@@ -15,8 +15,10 @@ The current checkpoint is a four-episode pilot for one textbook lesson. See
 the offline and paid commands, and the review sheet.
 
 The Generate Episode page also has a small **Study Context** card that remembers
-your Minna no Nihongo lesson and grammar focus and prepares an editable request
-from them. See [docs/STUDY_CONTEXT_V1.md](docs/STUDY_CONTEXT_V1.md).
+your Minna no Nihongo lesson, lets you tick the grammar topics the textbook lists
+for it (a read-only catalog of lessons 1-50), and prepares an editable request from
+them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
+[docs/MINNA_CATALOG.md](docs/MINNA_CATALOG.md).
 
 The project supports:
 

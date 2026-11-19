@@ -1,0 +1,3099 @@
+{
+  "schemaVersion": 1,
+  "course": "minna_no_nihongo_2nd",
+  "catalogVersion": "2026-11-19",
+  "description": "Grammar topics the textbook introduces per lesson. It records what the book lists, not mastery or proficiency.",
+  "transcription": {
+    "method": "Read visually from scanned pages of the Russian grammar notes (table of contents, 'IV. Грамматика' list of each lesson). The scans are not part of this repository.",
+    "reviewedByOwner": false,
+    "kindIsEditorial": true,
+    "labelsAreOriginalParaphrases": true
+  },
+  "sources": [
+    {
+      "id": "mnn1-notes-ru-2014",
+      "title": "Minna no Nihongo, Elementary I, 2nd ed.: Translation & Grammar Notes (Russian), 2nd revised ed. 2014",
+      "lessonRange": [
+        1,
+        25
+      ]
+    },
+    {
+      "id": "mnn2-notes-ru-2017",
+      "title": "Minna no Nihongo, Elementary II, 2nd ed.: Translation & Grammar Notes (Russian), 2nd revised ed. 2017",
+      "lessonRange": [
+        26,
+        50
+      ]
+    }
+  ],
+  "lessons": [
+    {
+      "lessonNumber": 1,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 10
+      },
+      "topics": [
+        {
+          "id": "mn-1-wa-desu",
+          "ja": "N1は N2です",
+          "ru": "Именное сказуемое: N1 は N2 です",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-1-janai",
+          "ja": "N1は N2じゃ(では)ありません",
+          "ru": "Отрицание именного сказуемого",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-1-desu-ka",
+          "ja": "N1は N2ですか",
+          "ru": "Вопросительное предложение с か",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-1-mo",
+          "ja": "N も",
+          "ru": "Частица も («тоже»)",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-1-no",
+          "ja": "N1の N2",
+          "ru": "Определение с の: N1 の N2",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-1-san",
+          "ja": "～さん",
+          "ru": "Суффикс вежливости ～さん",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 2,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 16
+      },
+      "topics": [
+        {
+          "id": "mn-2-kore-sore-are",
+          "ja": "これ／それ／あれ",
+          "ru": "Указательные местоимения これ／それ／あれ",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-kono-sono-ano",
+          "ja": "この N／その N／あの N",
+          "ru": "Указательные слова この／その／あの + существительное",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-sou-desu",
+          "ja": "そうです",
+          "ru": "Ответ そうです",
+          "kind": "supporting",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-ka-ka",
+          "ja": "～か、～か",
+          "ru": "Вопрос с выбором «～か、～か»",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-no",
+          "ja": "N1の N2",
+          "ru": "Определение с の: N1 の N2",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-no-pronoun",
+          "ja": "частица の вместо существительного",
+          "ru": "Частица の вместо существительного",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-o-prefix",
+          "ja": "お～",
+          "ru": "Префикс вежливости お～",
+          "kind": "supporting",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-2-sou-desu-ka",
+          "ja": "そうですか",
+          "ru": "Ответная фраза そうですか",
+          "kind": "supporting",
+          "tocItems": [
+            8
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 3,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 22
+      },
+      "topics": [
+        {
+          "id": "mn-3-koko-soko",
+          "ja": "ここ／そこ／あそこ／こちら／そちら／あちら",
+          "ru": "Указательные слова места: ここ／そこ／あそこ／こちら／そちら／あちら",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-3-wa-basho-desu",
+          "ja": "N は 場所です",
+          "ru": "Местонахождение: N は МЕСТО です",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-3-doko-dochira",
+          "ja": "どこ／どちら",
+          "ru": "Вопросительные слова どこ／どちら",
+          "kind": "supporting",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-3-no",
+          "ja": "N1の N2",
+          "ru": "Определение с の: N1 の N2",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-3-ko-so-a-do",
+          "ja": "こ／そ／あ／ど",
+          "ru": "Система указательных слов с общими основами こ／そ／あ／ど",
+          "kind": "usage_rule",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-3-o-prefix",
+          "ja": "お～",
+          "ru": "Префикс вежливости お～",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 4,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 28
+      },
+      "topics": [
+        {
+          "id": "mn-4-ima-ji-fun",
+          "ja": "今 ―時―分です",
+          "ru": "Время: 今 ―時―分です",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-4-masu-forms",
+          "ja": "V ます／ません／ました／ませんでした",
+          "ru": "Формы глагола V ます／ません／ました／ませんでした",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-4-ni-time",
+          "ja": "N(время)に V",
+          "ru": "Время действия с に: N(время)に V",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-4-kara-made",
+          "ja": "N1から N2まで",
+          "ru": "Начало и конец: N1 から N2 まで",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-4-to-and",
+          "ja": "N1と N2",
+          "ru": "Перечисление с と: N1 と N2",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-4-ne",
+          "ja": "～ね",
+          "ru": "Частица ～ね",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 5,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 34
+      },
+      "topics": [
+        {
+          "id": "mn-5-e-iku",
+          "ja": "N(место)へ 行きます／来ます／帰ります",
+          "ru": "Направление с へ: N(место)へ 行きます／来ます／帰ります",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-doko-mo",
+          "ja": "どこ[へ]も 行きません／行きませんでした",
+          "ru": "Отрицание с どこ[へ]も",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-de-vehicle",
+          "ja": "N(транспорт)で 行きます／来ます／帰ります",
+          "ru": "Средство передвижения с で",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-to-with",
+          "ja": "N(одушевлённое)と V",
+          "ru": "Совместное действие: N(одушевлённое)と V",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-itsu",
+          "ja": "いつ",
+          "ru": "Вопросительное слово いつ",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-yo",
+          "ja": "～よ",
+          "ru": "Частица ～よ",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-5-sou-desu-ne",
+          "ja": "そうですね",
+          "ru": "Ответная фраза そうですね",
+          "kind": "supporting",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 6,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 40
+      },
+      "topics": [
+        {
+          "id": "mn-6-wo-transitive",
+          "ja": "N を V(переходный)",
+          "ru": "Прямое дополнение с を: N を V(переходный)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-wo-shimasu",
+          "ja": "N を します",
+          "ru": "N を します",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-nani-wo-shimasu-ka",
+          "ja": "何を しますか",
+          "ru": "Вопрос 何を しますか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-nan-nani",
+          "ja": "なん и なに",
+          "ru": "Различие なん и なに",
+          "kind": "usage_rule",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-de-place",
+          "ja": "N(место)で V",
+          "ru": "Место действия с で: N(место)で V",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-masen-ka",
+          "ja": "V ませんか",
+          "ru": "Приглашение V ませんか",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-mashou",
+          "ja": "V ましょう",
+          "ru": "Предложение V ましょう",
+          "kind": "target",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-6-ka",
+          "ja": "～か",
+          "ru": "Пункт «～か» (по оглавлению урока 6)",
+          "kind": "supporting",
+          "tocItems": [
+            8
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 7,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 46
+      },
+      "topics": [
+        {
+          "id": "mn-7-de-tool",
+          "ja": "N(орудие/инструмент/средство)で V",
+          "ru": "Орудие, инструмент или средство с で",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-7-go-de-nan-desu-ka",
+          "ja": "«Слово / предложение» は ～語で 何ですか",
+          "ru": "Вопрос о том, как сказать на языке: ～語で 何ですか",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-7-ni-ageru",
+          "ja": "N1(человек)に N2を あげます и др.",
+          "ru": "Передача: N1(человек)に N2を あげます и др.",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-7-ni-morau",
+          "ja": "N1(человек)に N2を もらいます и др.",
+          "ru": "Получение: N1(человек)に N2を もらいます и др.",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-7-mou-mashita",
+          "ja": "もう V ました",
+          "ru": "もう V ました",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-7-particle-omission",
+          "ru": "Опущение частиц",
+          "kind": "usage_rule",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 8,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 52
+      },
+      "topics": [
+        {
+          "id": "mn-8-adjectives",
+          "ru": "Прилагательные: общие сведения",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-adj-desu",
+          "ja": "N は な-прил[な]です／N は い-прил(～い)です",
+          "ru": "N は な-прил[な]です／N は い-прил(～い)です",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-adj-noun",
+          "ja": "な-прил[な] N／い-прил(～い) N",
+          "ru": "Определение: な-прил[な] N／い-прил(～い) N",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-ga",
+          "ja": "～が、～",
+          "ru": "Союз が: ～が、～",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-totemo-amari",
+          "ja": "とても／あまり",
+          "ru": "Наречия とても／あまり",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-dou-desu-ka",
+          "ja": "N は どうですか",
+          "ru": "Вопрос N は どうですか",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-donna",
+          "ja": "N1は どんな N2ですか",
+          "ru": "Вопрос N1 は どんな N2 ですか",
+          "kind": "target",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-8-sou-desu-ne",
+          "ja": "そうですね",
+          "ru": "Ответная фраза そうですね",
+          "kind": "supporting",
+          "tocItems": [
+            8
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 9,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 58
+      },
+      "topics": [
+        {
+          "id": "mn-9-ga-arimasu-suki",
+          "ja": "N が あります／わかります; N が 好きです／嫌いです／上手です／下手です",
+          "ru": "Объект с が: あります／わかります, 好きです／嫌いです／上手です／下手です",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-9-donna",
+          "ja": "どんな N",
+          "ru": "Вопросительное слово どんな + существительное",
+          "kind": "supporting",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-9-degree-adverbs",
+          "ja": "よく／だいたい／たくさん／少し／あまり／全然",
+          "ru": "Наречия степени и частоты よく／だいたい／たくさん／少し／あまり／全然",
+          "kind": "supporting",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-9-kara-reason",
+          "ja": "～から、～",
+          "ru": "Причина с から: ～から、～",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-9-doushite",
+          "ja": "どうして",
+          "ru": "Вопросительное слово どうして",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 10,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 64
+      },
+      "topics": [
+        {
+          "id": "mn-10-ga-arimasu-imasu",
+          "ja": "N が あります／います",
+          "ru": "Существование: N が あります／います",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-10-basho-ni-ga-arimasu",
+          "ja": "МЕСТО に N が あります／います",
+          "ru": "Место существования: МЕСТО に N が あります／います",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-10-wa-basho-ni-arimasu",
+          "ja": "N は МЕСТО に あります／います",
+          "ru": "N は МЕСТО に あります／います",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-10-no-position",
+          "ja": "N1(предмет/человек/место)の N2(расположение)",
+          "ru": "Положение: N1 の N2(расположение)",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-10-ya",
+          "ja": "N1や N2",
+          "ru": "Неполное перечисление с や: N1 や N2",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-10-asia-store",
+          "ja": "アジアストアですか",
+          "ru": "Пункт «アジアストアですか» (уточняющий вопрос)",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 11,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 70
+      },
+      "topics": [
+        {
+          "id": "mn-11-quantity-expressions",
+          "ru": "Выражения количества",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-11-quantity-usage",
+          "ru": "Использование выражений количества",
+          "kind": "usage_rule",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-11-kai-ni",
+          "ja": "Выражение количества(период)に ―回 V",
+          "ru": "Частота: период に ―回 V",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-11-dake",
+          "ja": "Выражение количества だけ／N だけ",
+          "ru": "だけ: Выражение количества だけ／N だけ",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 12,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 76
+      },
+      "topics": [
+        {
+          "id": "mn-12-past-noun-na-adj",
+          "ja": "Выражение времени + утверждение/отрицание (N и な-прил)",
+          "ru": "Прошедшее время именного сказуемого (N и な-прил)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-12-past-i-adj",
+          "ja": "Выражение времени + утверждение/отрицание (い-прил)",
+          "ru": "Прошедшее время い-прилагательных",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-12-yori",
+          "ja": "N1は N2より ПРИЛ です",
+          "ru": "Сравнение с より: N1 は N2 より ПРИЛ です",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-12-dochira-ga",
+          "ja": "N1と N2と どちらが ПРИЛ ですか",
+          "ru": "Сравнение двух: どちらが ПРИЛ ですか … N1／N2の ほうが ПРИЛ です",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-12-ichiban",
+          "ja": "N1[の 中]で 何／どこ／だれ／いつが いちばん ПРИЛ ですか",
+          "ru": "Превосходная степень с いちばん",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-12-adj-no",
+          "ja": "ПРИЛ の",
+          "ru": "ПРИЛ の (частица の вместо существительного)",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 13,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 82
+      },
+      "topics": [
+        {
+          "id": "mn-13-ga-hoshii",
+          "ja": "N が 欲しいです",
+          "ru": "Желание иметь: N が 欲しいです",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-13-tai",
+          "ja": "V ます-форма たいです",
+          "ru": "Желание действия: V ます-форма たいです",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-13-ni-purpose",
+          "ja": "N(место)へ {V ます-форма／N} に 行きます／来ます／帰ります",
+          "ru": "Цель движения с に",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-13-doko-ka-nani-ka",
+          "ja": "どこか／何か",
+          "ru": "Неопределённые слова どこか／何か",
+          "kind": "supporting",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-13-go-prefix",
+          "ja": "ご～",
+          "ru": "Префикс вежливости ご～",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 14,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 88
+      },
+      "topics": [
+        {
+          "id": "mn-14-verb-groups",
+          "ru": "Группы глаголов",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-te-form",
+          "ja": "V て-форма",
+          "ru": "Образование て-формы глагола",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-te-kudasai",
+          "ja": "V て-форма ください",
+          "ru": "Просьба: V て-форма ください",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-te-imasu-progressive",
+          "ja": "V て-форма います",
+          "ru": "Действие в процессе: V て-форма います",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-mashouka",
+          "ja": "V ます-форма ましょうか",
+          "ru": "Предложение помощи: V ます-форма ましょうか",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-ga-v",
+          "ja": "N が V",
+          "ru": "Подлежащее с が: N が V",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-14-sumimasen-ga",
+          "ja": "すみませんが",
+          "ru": "Вводное выражение すみませんが",
+          "kind": "supporting",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 15,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 94
+      },
+      "topics": [
+        {
+          "id": "mn-15-te-mo-ii",
+          "ja": "V て-форма も いいですか",
+          "ru": "Разрешение: V て-форма も いいですか",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-15-te-wa-ikemasen",
+          "ja": "V て-форма は いけません",
+          "ru": "Запрет: V て-форма は いけません",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-15-te-imasu-state",
+          "ja": "V て-форма います",
+          "ru": "Состояние или привычка: V て-форма います",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-15-ni-v",
+          "ja": "N に V",
+          "ru": "N に V",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-15-ni-wo-v",
+          "ja": "N1に N2を V",
+          "ru": "N1 に N2 を V",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 16,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 100
+      },
+      "topics": [
+        {
+          "id": "mn-16-joining-sentences",
+          "ru": "Соединение двух и более предложений в одно",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-16-te-kara",
+          "ja": "V1 て-форма から、V2",
+          "ru": "Последовательность: V1 て-форма から、V2",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-16-wa-ga-adj",
+          "ja": "N1は N2が ПРИЛ",
+          "ru": "N1 は N2 が ПРИЛ",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-16-wo-v",
+          "ja": "N を V",
+          "ru": "N を V (с движением: 出ます／降ります)",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-16-douyatte",
+          "ja": "どうやって",
+          "ru": "Вопросительное слово どうやって",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-16-dore-dono",
+          "ja": "どれ／どの N",
+          "ru": "Вопросительные слова どれ／どの N",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 17,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 106
+      },
+      "topics": [
+        {
+          "id": "mn-17-nai-form",
+          "ja": "V ない-форма",
+          "ru": "Образование ない-формы глагола",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-17-naide-kudasai",
+          "ja": "V ない-форма ないで ください",
+          "ru": "Просьба не делать: V ない-форма ないで ください",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-17-nakereba-narimasen",
+          "ja": "V ない-форма なければ なりません",
+          "ru": "Долженствование: V ない-форма なければ なりません",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-17-nakutemo-ii",
+          "ja": "V ない-форма なくても いいです",
+          "ru": "Отсутствие необходимости: V ない-форма なくても いいです",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-17-wo-to-wa",
+          "ru": "Выделение прямого дополнения как темы (は вместо を)",
+          "kind": "usage_rule",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-17-made-ni",
+          "ja": "N(время)までに V",
+          "ru": "Крайний срок: N(время)までに V",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 18,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 112
+      },
+      "topics": [
+        {
+          "id": "mn-18-dictionary-form",
+          "ru": "Словарная форма глагола",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-18-koto-ga-dekimasu",
+          "ja": "N／V-словарная форма こと が できます",
+          "ru": "Возможность: N／V-словарная форма こと が できます",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-18-shumi-wa",
+          "ja": "わたしの 趣味は N／V-словарная форма こと です",
+          "ru": "Хобби: わたしの 趣味は {N／V-словарная форма こと}です",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-18-mae-ni",
+          "ja": "V1-словарная форма／N の／числительное(период) まえに、V2",
+          "ru": "«Прежде чем»: まえに",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-18-nakanaka",
+          "ja": "なかなか",
+          "ru": "Наречие なかなか",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-18-zehi",
+          "ja": "ぜひ",
+          "ru": "Наречие ぜひ",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 19,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 118
+      },
+      "topics": [
+        {
+          "id": "mn-19-ta-form",
+          "ja": "V た-форма",
+          "ru": "Образование た-формы глагола",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-19-koto-ga-arimasu",
+          "ja": "V た-форма ことが あります",
+          "ru": "Опыт: V た-форма ことが あります",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-19-tari-tari",
+          "ja": "V1 た-форма り、V2 た-форма り します",
+          "ru": "Перечисление действий: V1 たり、V2 たり します",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-19-naru",
+          "ja": "い-прил(～く)／な-прил[な]→～に／N に なります",
+          "ru": "Изменение состояния: ПРИЛ／N なります",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 20,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 124
+      },
+      "topics": [
+        {
+          "id": "mn-20-polite-vs-plain",
+          "ru": "Вежливый и нейтральный стили речи",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-20-style-usage",
+          "ru": "Когда используются вежливый и нейтральный стили",
+          "kind": "usage_rule",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-20-plain-spoken",
+          "ru": "Нейтральный стиль в устной речи",
+          "kind": "usage_rule",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 21,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 22,
+        "lessonStartPrintedPage": 130
+      },
+      "topics": [
+        {
+          "id": "mn-21-to-omoimasu",
+          "ja": "нейтральная форма と 思います",
+          "ru": "Мнение: нейтральная форма と 思います",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-to-iimasu",
+          "ja": "ПРЕДЛ／нейтральная форма と 言います",
+          "ru": "Прямая и косвенная речь: と 言います",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-deshou",
+          "ja": "нейтральная форма でしょう?",
+          "ru": "Уточнение с でしょう?",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-de-event",
+          "ja": "N1(место)で N2が あります",
+          "ru": "N1(место)で N2 が あります (событие)",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-de-situation",
+          "ja": "N(ситуация)で",
+          "ru": "N(ситуация)で",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-demo",
+          "ja": "N でも V",
+          "ru": "N でも V",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-21-nai-to",
+          "ja": "V ない-форма ないと……",
+          "ru": "V ない-форма ないと……",
+          "kind": "target",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 22,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 22,
+        "lessonStartPrintedPage": 136
+      },
+      "topics": [
+        {
+          "id": "mn-22-noun-modifier",
+          "ru": "Определение к существительному (придаточное определительное)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-22-jikan-yakusoku-youji",
+          "ja": "V-словарная форма 時間／約束／用事",
+          "ru": "V-словарная форма 時間／約束／用事",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-22-mashouka",
+          "ja": "V ます-форма ましょうか",
+          "ru": "V ます-форма ましょうか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 23,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 22,
+        "lessonStartPrintedPage": 142
+      },
+      "topics": [
+        {
+          "id": "mn-23-toki-noun-adj",
+          "ja": "V-словарная форма／V ない／い-прил／な-прил な／N の とき、～",
+          "ru": "Придаточное времени とき: разные формы",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-23-toki-tense",
+          "ja": "V-словарная форма／V た-форма とき、～",
+          "ru": "とき с V-словарной формой и V た-формой",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-23-to-conditional",
+          "ja": "V-словарная форма と、～",
+          "ru": "V-словарная форма と、～ (главное предложение)",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-23-ga-adj",
+          "ja": "N が ПРИЛ",
+          "ru": "N が ПРИЛ",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-23-wo-motion",
+          "ja": "N を V движения",
+          "ru": "N を V движения",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 24,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 23,
+        "lessonStartPrintedPage": 148
+      },
+      "topics": [
+        {
+          "id": "mn-24-kuremasu",
+          "ja": "くれます",
+          "ru": "Получение от другого: くれます",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-24-te-form-give-receive",
+          "ja": "V て-форма {あげます／もらいます／くれます}",
+          "ru": "Услуга: V て-форма あげます／もらいます／くれます",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-24-wa-ga-v",
+          "ja": "N1は N2が V",
+          "ru": "N1 は N2 が V",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 25,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn1-notes-ru-2014",
+        "contentsPdfPage": 23,
+        "lessonStartPrintedPage": 154
+      },
+      "topics": [
+        {
+          "id": "mn-25-tara",
+          "ja": "～たら",
+          "ru": "Условие и последовательность с ～たら",
+          "kind": "target",
+          "tocItems": [
+            1,
+            2
+          ],
+          "verification": "grammar_page",
+          "grammarPdfPage": 181,
+          "aliases": [
+            "～たら",
+            "たら"
+          ]
+        },
+        {
+          "id": "mn-25-temo",
+          "ja": "～ても",
+          "ru": "Уступка с ～ても",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "grammar_page",
+          "grammarPdfPage": 182,
+          "aliases": [
+            "～ても",
+            "ても"
+          ]
+        },
+        {
+          "id": "mn-25-moshi",
+          "ja": "もし",
+          "ru": "Слово もし («если»), используется с подходящим условием",
+          "kind": "supporting",
+          "tocItems": [
+            4
+          ],
+          "verification": "grammar_page",
+          "grammarPdfPage": 182,
+          "hint": "Слово-рамка перед придаточным условия 〜たら: используется с подходящим условием, а не как отдельное упражнение на спряжение.",
+          "relatedTopicIds": [
+            "mn-25-tara"
+          ],
+          "aliases": [
+            "もし"
+          ]
+        },
+        {
+          "id": "mn-25-subordinate-subject",
+          "ru": "Подлежащее в придаточных предложениях",
+          "kind": "usage_rule",
+          "tocItems": [
+            5
+          ],
+          "verification": "grammar_page",
+          "grammarPdfPage": 182,
+          "hint": "Нужен контекст сложного предложения; не считается отдельным словом для упражнения.",
+          "relatedTopicIds": [
+            "mn-25-tara",
+            "mn-25-temo"
+          ]
+        }
+      ]
+    },
+    {
+      "lessonNumber": 26,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 15,
+        "lessonStartPrintedPage": 8
+      },
+      "topics": [
+        {
+          "id": "mn-26-n-desu",
+          "ja": "V／い-прил／な-прил～な／N～な (нейтральная форма) んです",
+          "ru": "Пояснение и причина с んです",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-26-te-itadakemasenka",
+          "ja": "V て-форма いただけませんか",
+          "ru": "Вежливая просьба: V て-форма いただけませんか",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-26-question-word-tara-iidesuka",
+          "ja": "Вопросительное слово V た-форма ら いいですか",
+          "ru": "Просьба о совете: …V た-форма ら いいですか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-26-wa-suki-jouzu-arimasu",
+          "ja": "N(дополнение)は 好きです／嫌いです／上手です／下手です／あります など",
+          "ru": "N(дополнение) は + 好きです／嫌いです／上手です／下手です／あります и т. д.",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 27,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 15,
+        "lessonStartPrintedPage": 14
+      },
+      "topics": [
+        {
+          "id": "mn-27-potential-verbs",
+          "ru": "Потенциальный залог глаголов",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-potential-sentences",
+          "ru": "Предложения с глаголами в потенциальном залоге",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-mieru-kikoeru",
+          "ja": "見えます и 聞こえます",
+          "ru": "見えます и 聞こえます",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-dekimasu",
+          "ja": "できます",
+          "ru": "できます",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-shika",
+          "ja": "しか",
+          "ru": "しか",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-wa-contrast",
+          "ja": "N は (противопоставление)",
+          "ru": "は для противопоставления",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-27-wa-after-particles",
+          "ja": "「は」после слов, оформленных другими частицами",
+          "ru": "「は」 после слов, оформленных другими частицами",
+          "kind": "usage_rule",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 28,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 20
+      },
+      "topics": [
+        {
+          "id": "mn-28-nagara",
+          "ja": "V1 ます-форма ながら V2",
+          "ru": "Одновременные действия: V1 ます-форма ながら V2",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-28-te-imasu-habit",
+          "ja": "V て-форма います",
+          "ru": "V て-форма います (повторяющееся действие)",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-28-shi-shi",
+          "ja": "нейтральная форма し、нейтральная форма し、～",
+          "ru": "Перечисление причин: ～し、～し、～",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-28-sorede",
+          "ja": "それで",
+          "ru": "Союз それで",
+          "kind": "supporting",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-28-toki-particle",
+          "ja": "～とき＋частица",
+          "ru": "～とき + частица",
+          "kind": "usage_rule",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 29,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 26
+      },
+      "topics": [
+        {
+          "id": "mn-29-te-imasu",
+          "ja": "V て-форма います",
+          "ru": "V て-форма います (состояние)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-29-te-shimaimashita",
+          "ja": "V て-форма しまいました／しまいます",
+          "ru": "V て-форма しまいました／しまいます",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-29-ni-ikimasu",
+          "ja": "N(место)に 行きます／来ます／帰ります",
+          "ru": "N(место)に 行きます／来ます／帰ります",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-29-sore-sono-sou",
+          "ja": "それ／その／そう",
+          "ru": "Указательные слова それ／その／そう",
+          "kind": "supporting",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-29-arimashita",
+          "ja": "ありました",
+          "ru": "ありました",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-29-dokoka-de-ni",
+          "ja": "どこかで／どこかに",
+          "ru": "どこかで／どこかに",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 30,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 32
+      },
+      "topics": [
+        {
+          "id": "mn-30-te-arimasu",
+          "ja": "V て-форма あります",
+          "ru": "V て-форма あります",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-30-te-okimasu",
+          "ja": "V て-форма おきます",
+          "ru": "V て-форма おきます",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-30-mada-affirmative",
+          "ja": "まだ + утвердительная форма",
+          "ru": "まだ + утвердительная форма",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-30-toka",
+          "ja": "とか",
+          "ru": "とか",
+          "kind": "supporting",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-30-case-particle-mo",
+          "ja": "падежные частицы + も",
+          "ru": "Падежные частицы + も",
+          "kind": "usage_rule",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 31,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 16,
+        "lessonStartPrintedPage": 38
+      },
+      "topics": [
+        {
+          "id": "mn-31-volitional",
+          "ru": "Волевая форма (желательное наклонение)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-31-volitional-usage",
+          "ru": "Употребление волевой формы",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-31-tsumori-desu",
+          "ja": "V-словарная форма／V ない-форма ない つもりです",
+          "ru": "Намерение: つもりです",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-31-yotei-desu",
+          "ja": "V-словарная форма／N の 予定です",
+          "ru": "План: 予定です",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-31-mada-te-imasen",
+          "ja": "まだ V て-форма いません",
+          "ru": "まだ V て-форма いません",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-31-kaerimasu-kaeri",
+          "ja": "帰ります − 帰り",
+          "ru": "Отглагольное существительное (帰ります − 帰り)",
+          "kind": "usage_rule",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 32,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 44
+      },
+      "topics": [
+        {
+          "id": "mn-32-hou-ga-ii",
+          "ja": "V た-форма／V ない-форма ない ほうが いいです",
+          "ru": "Совет: V た／V ない ほうが いいです",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-32-deshou",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) でしょう",
+          "ru": "Предположение с でしょう",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-32-kamoshiremasen",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) かも しれません",
+          "ru": "Возможность: かも しれません",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-32-mashou",
+          "ja": "V ます-форма ましょう",
+          "ru": "V ます-форма ましょう",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-32-quantity-de",
+          "ja": "количественное числительное で",
+          "ru": "Количественное числительное + で",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-32-nanika-shinpai-na-koto",
+          "ja": "何か 心配な こと",
+          "ru": "何か 心配な こと",
+          "kind": "supporting",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 33,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 50
+      },
+      "topics": [
+        {
+          "id": "mn-33-imperative-prohibitive",
+          "ru": "Повелительное наклонение и запретительная форма глаголов",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-33-imperative-usage",
+          "ru": "Употребление повелительного наклонения и запретительной формы",
+          "kind": "usage_rule",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-33-to-kaite-arimasu",
+          "ja": "～と 書いて あります／～と 読みます",
+          "ru": "～と 書いて あります／～と 読みます",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-33-x-wa-y-to-iu-imi",
+          "ja": "X は Y と いう 意味です",
+          "ru": "X は Y と いう 意味です",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-33-to-itte-imashita",
+          "ja": "「ПРЕДЛ」／нейтральная форма と 言って いました",
+          "ru": "Передача чужих слов: と 言って いました",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-33-to-tsutaete",
+          "ja": "「ПРЕДЛ」／нейтральная форма と 伝えて いただけませんか",
+          "ru": "Просьба передать: と 伝えて いただけませんか",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 34,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 17,
+        "lessonStartPrintedPage": 56
+      },
+      "topics": [
+        {
+          "id": "mn-34-toori-ni",
+          "ja": "V1 た-форма／N の とおりに、V2",
+          "ru": "«Так, как»: とおりに、V2",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-34-ato-de",
+          "ja": "V1 た-форма／N の あとで、V2",
+          "ru": "«После»: あとで、V2",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-34-te-naide",
+          "ja": "V1 て-форма／V1 ない-форма ないで V2",
+          "ru": "Способ действия: V1 て／ないで V2",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 35,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 62
+      },
+      "topics": [
+        {
+          "id": "mn-35-conditional-formation",
+          "ru": "Образование условной формы",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-35-conditional-ba",
+          "ru": "Условная форма (～ば)、～",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-35-question-word-ba-iidesuka",
+          "ja": "вопросительное слово V условная форма いいですか",
+          "ru": "Вопросительное слово + V условная форма いいですか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-35-nara",
+          "ja": "N なら、～",
+          "ru": "N なら、～",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-35-wa-arimasenka",
+          "ja": "～は ありませんか",
+          "ru": "Отрицательный вопрос: ～は ありませんか",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 36,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 68
+      },
+      "topics": [
+        {
+          "id": "mn-36-you-ni",
+          "ja": "V1 словарная форма／V1 ない-форма ない ように、V2",
+          "ru": "Цель: ように、V2",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-36-you-ni-naru",
+          "ja": "V словарная форма ように なります",
+          "ru": "Изменение: ように なります",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-36-you-ni-suru",
+          "ja": "V словарная форма／V ない-форма ない ように します",
+          "ru": "Старание: ように します",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-36-adj-adverb",
+          "ja": "早い→早く; 上手な→上手に",
+          "ru": "Наречие от прилагательного: 早い→早く, 上手な→上手に",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 37,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 18,
+        "lessonStartPrintedPage": 74
+      },
+      "topics": [
+        {
+          "id": "mn-37-passive-verbs",
+          "ru": "Страдательный залог глаголов",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-passive-ni",
+          "ja": "N1(лицо1)は N2(лицо2)に V страдательный залог",
+          "ru": "N1 は N2 に V (страдательный залог)",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-passive-ni-wo",
+          "ja": "N1(лицо1)は N2(лицо2)に N3を V страдательный залог",
+          "ru": "N1 は N2 に N3 を V (страдательный залог)",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-passive-thing",
+          "ja": "N(вещь/обстоятельство)が／は V страдательный залог",
+          "ru": "Страдательный залог с неодушевлённым подлежащим",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-kara-de-tsukurimasu",
+          "ja": "N から／N で つくります",
+          "ru": "N から／N で つくります",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-no",
+          "ja": "N1の N2",
+          "ru": "N1 の N2",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-37-kono-sono-ano-location",
+          "ja": "この／その／あの N(местоположение)",
+          "ru": "この／その／あの N (местоположение)",
+          "kind": "supporting",
+          "tocItems": [
+            7
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 38,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 80
+      },
+      "topics": [
+        {
+          "id": "mn-38-nominalization-no",
+          "ja": "субстантивация с помощью частицы の",
+          "ru": "Субстантивация с помощью の",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-38-no-wa-adj",
+          "ja": "V-словарная форма の は ПРИЛ です",
+          "ru": "V-словарная форма のは ПРИЛ です",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-38-no-ga-adj",
+          "ja": "V-словарная форма の が ПРИЛ です",
+          "ru": "V-словарная форма のが ПРИЛ です",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-38-no-wo-wasuremashita",
+          "ja": "V-словарная форма の を 忘れました",
+          "ru": "V-словарная форма のを 忘れました",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-38-no-wo-shitte-imasu-ka",
+          "ja": "V нейтральная форма の を 知って いますか",
+          "ru": "V нейтральная форма のを 知っていますか",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-38-no-wa-n2-desu",
+          "ja": "V／い-прил／な-прил／N1 нейтральная форма の は N2 です",
+          "ru": "…のは N2 です",
+          "kind": "target",
+          "tocItems": [
+            6
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 39,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 86
+      },
+      "topics": [
+        {
+          "id": "mn-39-te-reason",
+          "ja": "～て(で)、～",
+          "ru": "Причина с ～て(で)、～",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-39-node",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) ので、～",
+          "ru": "Причина с ので、～",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-39-tochuu-de",
+          "ja": "途中で",
+          "ru": "途中で",
+          "kind": "supporting",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 40,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 19,
+        "lessonStartPrintedPage": 92
+      },
+      "topics": [
+        {
+          "id": "mn-40-ka-embedded",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) か、～",
+          "ru": "Вопросительное придаточное с か、～",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-40-ka-dou-ka",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) か どうか、～",
+          "ru": "か どうか、～",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-40-te-mimasu",
+          "ja": "V て-форма みます",
+          "ru": "V て-форма みます",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-40-adj-sa",
+          "ja": "い-прил(～い)→～さ",
+          "ru": "Существительное от い-прилагательного: ～さ",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-40-deshou-ka",
+          "ja": "～でしょうか",
+          "ru": "～でしょうか",
+          "kind": "supporting",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 41,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 98
+      },
+      "topics": [
+        {
+          "id": "mn-41-giving-receiving-things",
+          "ru": "Выражения направленности при преподнесении и получении",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-41-giving-receiving-actions",
+          "ru": "Выражения направленности действий",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-41-te-kudasaimasenka",
+          "ja": "V て-форма くださいませんか",
+          "ru": "V て-форма くださいませんか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-41-ni-v",
+          "ja": "N に V",
+          "ru": "N に V",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 42,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 104
+      },
+      "topics": [
+        {
+          "id": "mn-42-tame-ni",
+          "ja": "V-словарная форма／N の ために、～",
+          "ru": "Цель: ために、～",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-42-no-ni",
+          "ja": "V-словарная форма の／N に ～",
+          "ru": "V-словарная форма の に ～",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-42-quantity-wa-mo",
+          "ja": "выражение количества は／も",
+          "ru": "Выражение количества は／も",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-42-ni-yotte",
+          "ja": "～に よって",
+          "ru": "～に よって",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 43,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 110
+      },
+      "topics": [
+        {
+          "id": "mn-43-sou-desu-appearance",
+          "ja": "～そうです",
+          "ru": "～そうです (внешний вид, предположение)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-43-te-kimasu",
+          "ja": "V て-форма 来ます",
+          "ru": "V て-форма 来ます",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-43-te-kuremasenka",
+          "ja": "V て-форма くれませんか",
+          "ru": "V て-форма くれませんか",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 44,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 20,
+        "lessonStartPrintedPage": 116
+      },
+      "topics": [
+        {
+          "id": "mn-44-sugimasu",
+          "ja": "V ます-форма／い-прил(～い)／な-прил[な] すぎます",
+          "ru": "Излишняя степень: すぎます",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-44-yasui-nikui",
+          "ja": "V ます-форма やすいです／にくいです",
+          "ru": "やすいです／にくいです",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-44-ni-suru-change",
+          "ja": "N1を い-прил～く／な-прил～に／N2に します",
+          "ru": "Изменение состояния: ～く／～に／N に します",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-44-ni-suru-choice",
+          "ja": "N に します",
+          "ru": "Выбор: N に します",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 45,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 122
+      },
+      "topics": [
+        {
+          "id": "mn-45-baai-wa",
+          "ja": "V-словарная форма／V ない／V た／い-прил(～い)／な-прил な／N の 場合は、～",
+          "ru": "«В случае, если»: 場合は、～",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-45-noni",
+          "ja": "V／い-прил／な-прил／N (нейтральная форма) のに、～",
+          "ru": "Противопоставление с のに、～",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 46,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 128
+      },
+      "topics": [
+        {
+          "id": "mn-46-tokoro-desu",
+          "ja": "V-словарная форма／V て-форма いる／V た-форма ところです",
+          "ru": "Момент действия: ところです",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-46-bakari-desu",
+          "ja": "V た-форма ばかりです",
+          "ru": "Только что: V た-форма ばかりです",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-46-hazu-desu",
+          "ja": "V／い-прил／な-прил な／N の はずです",
+          "ru": "Уверенность: はずです",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 47,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 134
+      },
+      "topics": [
+        {
+          "id": "mn-47-sou-desu-hearsay",
+          "ja": "нейтральная форма そうです",
+          "ru": "Слух, чужие слова: нейтральная форма そうです",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-47-you-desu",
+          "ja": "V／い-прил／な-прил／N нейтральная форма ようです",
+          "ru": "Предположение по признакам: ようです",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-47-koe-oto-nioi-aji",
+          "ja": "声／音／におい／味が します",
+          "ru": "声／音／におい／味が します",
+          "kind": "target",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 48,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 21,
+        "lessonStartPrintedPage": 140
+      },
+      "topics": [
+        {
+          "id": "mn-48-causative-verbs",
+          "ru": "Побудительный залог глаголов",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-48-causative-sentences",
+          "ru": "Предложения с глаголами в побудительном залоге",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-48-causative-usage",
+          "ru": "Использование побудительного залога",
+          "kind": "usage_rule",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-48-causative-te-itadakemasenka",
+          "ja": "V в побудительном залоге て-форма いただけませんか",
+          "ru": "Просьба о разрешении: V (побудительный залог) て-форма いただけませんか",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 49,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 22,
+        "lessonStartPrintedPage": 146
+      },
+      "topics": [
+        {
+          "id": "mn-49-keigo",
+          "ja": "敬語 (выражения учтивости)",
+          "ru": "Выражения учтивости 敬語",
+          "kind": "usage_rule",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-49-sonkeigo",
+          "ja": "尊敬語 (почтительные выражения)",
+          "ru": "Почтительные выражения 尊敬語",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-49-keigo-style",
+          "ru": "Выражения учтивости и стиль речи",
+          "kind": "usage_rule",
+          "tocItems": [
+            3
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-49-mashite",
+          "ja": "～まして",
+          "ru": "～まして",
+          "kind": "target",
+          "tocItems": [
+            4
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-49-masu-node",
+          "ja": "～ますので",
+          "ru": "～ますので",
+          "kind": "target",
+          "tocItems": [
+            5
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    },
+    {
+      "lessonNumber": 50,
+      "status": "verified",
+      "source": {
+        "sourceId": "mnn2-notes-ru-2017",
+        "contentsPdfPage": 22,
+        "lessonStartPrintedPage": 152
+      },
+      "topics": [
+        {
+          "id": "mn-50-kenjougo-1",
+          "ja": "謙譲語I (скромные выражения) глаголы",
+          "ru": "Скромные выражения 謙譲語 I (глаголы)",
+          "kind": "target",
+          "tocItems": [
+            1
+          ],
+          "verification": "contents_listing"
+        },
+        {
+          "id": "mn-50-kenjougo-2",
+          "ja": "謙譲語II (скромные выражения) глаголы",
+          "ru": "Скромные выражения 謙譲語 II (глаголы)",
+          "kind": "target",
+          "tocItems": [
+            2
+          ],
+          "verification": "contents_listing"
+        }
+      ]
+    }
+  ]
+}

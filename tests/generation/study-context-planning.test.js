@@ -6,12 +6,12 @@
 // planner is told to carry it into the brief, the request stays topic-inspired, and
 // a brief that carries it reaches every format's generator input. They cannot prove
 // that a real planner or model obeys the scope; that still needs human inspection
-// (see docs/STUDY_CONTEXT_V1.md).
+// (see docs/STUDY_CONTEXT.md).
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { buildPracticeRequest } = require("../../prototype/scripts/study-context.js");
+const { buildPracticeRequest, indexCatalog } = require("../../prototype/scripts/study-context.js");
 const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
 const {
   buildEpisodePlannerPrompt,
@@ -27,13 +27,15 @@ const { getSupportedGroundingModes } = require("../../server/generation/groundin
 const TARA = "\uFF5E\u305F\u3089";
 const TEMO = "\uFF5E\u3066\u3082";
 
+const catalog = indexCatalog(require("../../server/data/minna-catalog.json"));
 const context = {
   currentLesson: 25,
   currentLessonStatus: "studying",
-  encounteredThrough: 24,
-  currentGrammarFocus: [TARA, TEMO]
+  currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"],
+  reviewTopicIds: [],
+  legacyFocusText: []
 };
-const prepared = buildPracticeRequest(context).text;
+const prepared = buildPracticeRequest(context, catalog).text;
 const SCOPE = "Minna no Nihongo 2nd edition: lessons 1-24 encountered, studying lesson 25; no grammar from later lessons";
 
 const FORMATS = [
@@ -64,6 +66,26 @@ test("every format accepts the prepared request through the existing strict cont
     studyContext: { currentLesson: 25 }
   });
   assert.equal(widened.ok, false);
+});
+
+test("the largest request the picker can build for any lesson still passes the existing input contract", () => {
+  const data = require("../../server/data/minna-catalog.json");
+  for (const lesson of data.lessons) {
+    const built = buildPracticeRequest({
+      currentLesson: lesson.lessonNumber,
+      currentLessonStatus: "studying",
+      currentFocusTopicIds: lesson.topics.map((topic) => topic.id),
+      reviewTopicIds: [],
+      legacyFocusText: ["a typed focus"]
+    }, catalog);
+    assert.equal(built.ok, true, `lesson ${lesson.lessonNumber}`);
+    const result = normalizeEpisodeInputRequest({
+      input: { text: built.text, images: [] },
+      practiceFormat: "active_production_drill",
+      practiceLength: "normal"
+    });
+    assert.equal(result.ok, true, `lesson ${lesson.lessonNumber}: ${JSON.stringify(result)}`);
+  }
 });
 
 test("the planner receives the prepared scope verbatim as untrusted learner text, after a rule to carry it into the brief", () => {

@@ -128,6 +128,30 @@ phrasing is never a failure, and the cue must not be so narrow that only one
 wording fits. The Russian register (ты or вы) follows the speakers'
 relationship, not the Japanese verb form.
 
+**Command and request cues.** A bare Russian command as a cue ("Позвони мне.")
+does not say whether the learner should give a polite request or a blunt order,
+so the generator is told to phrase it as an instruction naming the act and the
+person ("Попроси друга позвонить тебе, когда он придёт домой."). The Japanese model
+is then the request itself (`家に帰ったら、電話してください。`), not a report that
+someone asked, and the reviewer is told so: a cue that starts with "Скажи / Попроси /
+Предложи / Спроси" describes what to say, and the model need not contain "ask". The
+reviewer accepts a polite request such as `〜てください` for an imperative or
+request cue (plain command forms are taught late).
+
+**Implicit pronouns.** Japanese leaves "me", "you", "him" and "my" implicit, and
+idioms such as `よろしく伝えてください` already mean "give my regards", so the
+reviewer must not reject a model merely because such an element is not spelled
+out, and the generator must not put such elements in the cue. Real differences
+still fail: a different event, condition, tense or polarity, a missing or added
+fact, or a model clearly ruder or more polite than the situation needs.
+
+These came from two real failed runs (traces `active-production-20261119-101450-oinx`
+and `active-production-20261119-102841-q19x`), where correct models were rejected for
+the polite-request, omitted-pronoun and "does not say ask" reasons above. Repair
+prompts still carry only code-written hints, never reviewer prose; the hint for
+`modelRealizesCueMeaning` now also says that the model is the request itself and
+that the cue may be rewritten.
+
 Episode contract (also enforced on the assembled episode): fixed section order;
 strict cue/model pairs; cue is `narrator_ru`, an `answer` step expecting a
 response, with a 5 to 10 s window; model is a Japanese role, a `repeat` step
