@@ -200,3 +200,145 @@ test("picker search matches labels, aliases, ids and the lesson number, and matc
   assert.equal(StudyContext.topicMatchesSearch(koto, 19, "\u3053\u3068\u304C\u3042\u308A\u307E\u3059"), true);
   assert.equal(StudyContext.topicMatchesSearch(koto, 19, "\u3053\u3068\u304C \u3042\u308A\u307E\u3059"), true);
 });
+
+// ---------------------------------------------------------------------------
+// Mixed Review (issue #25): eligibility, the prepared request and the explicit intent
+// ---------------------------------------------------------------------------
+
+const MIXED_CONTEXT = {
+  currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"],
+  reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional", "mn-24-te-form-give-receive"]
+};
+
+test("Mixed Review needs a standalone target on each side, and says exactly what is missing", () => {
+  const state = (overrides) => StudyContext.mixedReviewState(context(overrides), catalog);
+  assert.equal(state(MIXED_CONTEXT).ok, true);
+
+  // Seed-like selection: current topics but nothing from earlier lessons.
+  const noReview = state({ reviewTopicIds: [] });
+  assert.equal(noReview.ok, false);
+  assert.equal(noReview.reason, "review_target_required");
+  assert.match(noReview.message, /grammar target ticked from an earlier lesson/);
+
+  const noCurrent = state({ ...MIXED_CONTEXT, currentFocusTopicIds: [] });
+  assert.equal(noCurrent.reason, "current_target_required");
+  assert.match(noCurrent.message, /target ticked in lesson 25/);
+
+  const neither = state({ currentFocusTopicIds: [], reviewTopicIds: [] });
+  assert.equal(neither.reason, "targets_required");
+
+  // Supporting words and usage rules are not standalone targets.
+  assert.equal(state({ ...MIXED_CONTEXT, currentFocusTopicIds: ["mn-25-moshi", "mn-25-subordinate-subject"] }).reason, "current_target_required");
+  const onlyContextEarlier = state({ ...MIXED_CONTEXT, reviewTopicIds: ["mn-18-nakanaka", "mn-20-polite-vs-plain"] });
+  assert.equal(onlyContextEarlier.reason, "review_target_required");
+  assert.match(onlyContextEarlier.message, /supporting words and usage rules do not count/);
+
+  assert.equal(StudyContext.mixedReviewState(null, catalog).ok, false);
+});
+
+test("the Mixed Review request lists current and earlier targets, keeps context topics apart and carries the explicit intent", () => {
+  const prepared = StudyContext.buildMixedReviewRequest(context({
+    ...MIXED_CONTEXT,
+    currentFocusTopicIds: ["mn-25-tara", "mn-25-temo", "mn-25-moshi"],
+    reviewTopicIds: [...MIXED_CONTEXT.reviewTopicIds, "mn-18-nakanaka"]
+  }), catalog);
+  assert.equal(prepared.ok, true);
+  const lines = prepared.text.split("\n");
+  const current = lines.find((line) => line.startsWith("Current lesson 25 grammar targets"));
+  const earlier = lines.find((line) => line.startsWith("Earlier grammar targets to review"));
+  const contextOnly = lines.find((line) => line.startsWith("Context only"));
+  assert.ok(current.includes(TARA) && current.includes(TEMO) && !current.includes(MOSHI));
+  assert.ok(earlier.includes("(lesson 23)") && earlier.includes("(lesson 24)") && !earlier.includes("\u306A\u304B\u306A\u304B"));
+  assert.ok(contextOnly.includes(MOSHI) && contextOnly.includes("\u306A\u304B\u306A\u304B") && /never as stand-alone exercises/.test(contextOnly));
+  assert.match(prepared.text, /about 40% of the items on the current lesson's targets and about 60% on the earlier targets, in an unpredictable order/);
+  assert.match(prepared.text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
+  assert.match(prepared.text, /lessons up to 25 only, and do not use structures from later lessons/);
+  assert.match(prepared.text, /my own report, not a textbook excerpt/);
+  assert.match(prepared.text, /Catalog topic ids \(reference\): mn-25-tara, mn-25-temo, mn-25-moshi, mn-23-toki-tense/);
+  assert.equal(/master(?!ed\b)|completed|finished|genki/i.test(prepared.text), false);
+  assert.equal(/lesson 2[6-9]|lesson [3-5]\d/.test(prepared.text), false);
+
+  // The intent is the ticked topics, in catalog order, plus the visible summary.
+  assert.deepEqual(prepared.intent.currentTopicIds, ["mn-25-tara", "mn-25-temo", "mn-25-moshi"]);
+  assert.deepEqual(prepared.intent.reviewTopicIds, [...MIXED_CONTEXT.reviewTopicIds, "mn-18-nakanaka"]);
+  assert.ok(prepared.intent.summary.startsWith("Mixed Review will be generated from your saved topics. Current lesson: "));
+  assert.ok(prepared.intent.summary.includes(TARA) && prepared.intent.summary.includes(TEMO));
+  assert.match(prepared.intent.summary, /\[L23\]/);
+  assert.match(prepared.intent.summary, /\(supporting word, context only\)/);
+  assert.match(prepared.intent.summary, /4 items on the current lesson and 6 on earlier topics/);
+  assert.match(prepared.intent.summary, /random selection/);
+});
+
+test("the Mixed Review request refuses without eligible targets, and invents no grammar", () => {
+  const refused = StudyContext.buildMixedReviewRequest(context({ reviewTopicIds: [] }), catalog);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "review_target_required");
+  const japanese = /[\u3040-\u30FF\u4E00-\u9FFF\uFF5E]/g;
+  const text = StudyContext.buildMixedReviewRequest(context({
+    currentFocusTopicIds: ["mn-25-tara"],
+    reviewTopicIds: ["mn-3-koko-soko"]
+  }), catalog).text;
+  // Only catalog headings appear; no sentence or explanation is made up.
+  assert.ok((text.match(japanese) || []).length > 0);
+  assert.equal(/\u3002/.test(text), false, "no Japanese sentences");
+});
+
+test("planFormUpdate in mixed mode fills, refreshes and keeps like the practice shortcut, and carries the intent", () => {
+  const mixedContext = context(MIXED_CONTEXT);
+  const plan = (overrides) => StudyContext.planFormUpdate({ mode: "mixed", catalogIndex: catalog, context: mixedContext, ...overrides });
+  const mixed = StudyContext.buildMixedReviewRequest(mixedContext, catalog);
+
+  const fill = plan({ text: "" });
+  assert.equal(fill.action, "fill");
+  assert.equal(fill.setFormat, true);
+  assert.equal(fill.text, mixed.text);
+  assert.deepEqual(fill.intent, mixed.intent);
+
+  assert.deepEqual(plan({ text: mixed.text, lastPreparedText: mixed.text }), { action: "unchanged", text: mixed.text, intent: mixed.intent });
+
+  // The text is still the practice request: it is refreshed to the Mixed Review one.
+  const practice = StudyContext.buildPracticeRequest(mixedContext, catalog).text;
+  const refreshed = plan({ text: practice, lastPreparedText: practice });
+  assert.equal(refreshed.action, "fill");
+  assert.equal(refreshed.setFormat, false);
+  assert.equal(refreshed.text, mixed.text);
+
+  // The learner's own text wins and attaches no intent.
+  const kept = plan({ text: "My own request.", lastPreparedText: practice });
+  assert.deepEqual(kept, { action: "kept", text: "My own request." });
+
+  // Not eligible: refused with the explanation.
+  const refused = plan({ context: context({ reviewTopicIds: [] }), text: "" });
+  assert.equal(refused.action, "refused");
+  assert.match(refused.message, /earlier lesson/);
+
+  // The practice mode is unchanged: it never carries an intent.
+  const practicePlan = StudyContext.planFormUpdate({ catalogIndex: catalog, context: mixedContext, text: "" });
+  assert.equal("intent" in practicePlan, false);
+});
+
+test("topic ids restored from a saved episode are described from the catalog, or not at all", () => {
+  const summary = StudyContext.describeMixedReviewIds({
+    currentTopicIds: MIXED_CONTEXT.currentFocusTopicIds,
+    reviewTopicIds: MIXED_CONTEXT.reviewTopicIds
+  }, catalog);
+  assert.match(summary, /Current lesson: .*Earlier lessons: /);
+  assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: ["mn-25-tara"], reviewTopicIds: ["mn-99-nope"] }, catalog), null);
+  assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: "x", reviewTopicIds: [] }, catalog), null);
+  assert.equal(StudyContext.describeMixedReviewIds(null, catalog), null);
+});
+
+test("the largest Mixed Review request the picker can build passes the existing input contract", () => {
+  const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
+  const all = catalogData.lessons;
+  const current = all[24].topics.map((topic) => topic.id);
+  const earlier = all.slice(0, 24).flatMap((lesson) => lesson.topics.map((topic) => topic.id)).slice(0, 60);
+  const built = StudyContext.buildMixedReviewRequest(context({ currentFocusTopicIds: current, reviewTopicIds: earlier }), catalog);
+  assert.equal(built.ok, true);
+  const result = normalizeEpisodeInputRequest({
+    input: { text: built.text, images: [] },
+    practiceFormat: "active_production_drill",
+    mixedReview: { currentTopicIds: built.intent.currentTopicIds, reviewTopicIds: built.intent.reviewTopicIds }
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+});

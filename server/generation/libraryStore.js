@@ -361,6 +361,14 @@ function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function isStoredMixedReview(value) {
+  return isPlainObject(value)
+    && Array.isArray(value.currentTopicIds)
+    && Array.isArray(value.reviewTopicIds)
+    && value.currentTopicIds.every(isNonEmptyString)
+    && value.reviewTopicIds.every(isNonEmptyString);
+}
+
 // Convert a validated generation request into the on-disk source-inputs layout:
 // a small manifest plus one binary file per image, in request order. Returns null
 // when no source inputs were supplied. Error messages never include input content.
@@ -391,6 +399,10 @@ function prepareSourceInputsForStorage(sourceInputs) {
   if (!text && images.length === 0) {
     throw invalid("sourceInputs must include text or at least one image.");
   }
+  // Optional Mixed Review intent: topic ids only, so Reuse inputs can restore it.
+  if (typeof sourceInputs.mixedReview !== "undefined" && !isStoredMixedReview(sourceInputs.mixedReview)) {
+    throw invalid("sourceInputs.mixedReview must list topic ids.");
+  }
 
   const imageFiles = images.map((image, index) => {
     if (!isStructurallyValidNormalizedImage(image)) {
@@ -418,7 +430,15 @@ function prepareSourceInputsForStorage(sourceInputs) {
         }))
       },
       practiceFormat: sourceInputs.practiceFormat,
-      practiceLength: sourceInputs.practiceLength
+      practiceLength: sourceInputs.practiceLength,
+      ...(sourceInputs.mixedReview
+        ? {
+          mixedReview: {
+            currentTopicIds: sourceInputs.mixedReview.currentTopicIds.slice(),
+            reviewTopicIds: sourceInputs.mixedReview.reviewTopicIds.slice()
+          }
+        }
+        : {})
     },
     imageFiles
   };
@@ -1691,7 +1711,12 @@ function createLibraryStore(options) {
         images
       },
       practiceFormat: manifest.practiceFormat,
-      practiceLength: manifest.practiceLength
+      practiceLength: manifest.practiceLength,
+      // Present only for an episode generated as a Mixed Review. A malformed value
+      // is left out rather than failing the whole read: the text is still reusable.
+      ...(isStoredMixedReview(manifest.mixedReview)
+        ? { mixedReview: { currentTopicIds: manifest.mixedReview.currentTopicIds, reviewTopicIds: manifest.mixedReview.reviewTopicIds } }
+        : {})
     };
   }
 

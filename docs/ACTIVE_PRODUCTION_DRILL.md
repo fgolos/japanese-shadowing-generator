@@ -48,23 +48,33 @@ again by the episode contract.
 | Pause | Formula (Japanese characters of the model) | Bounds |
 | --- | --- | --- |
 | Silent answer window | `4000 + 150 ms × characters` | 5 s to 10 s |
-| Repeat pause | `1200 + 120 ms × characters` | 2 s to 4 s |
+| Repeat pause | `2200 + 120 ms × characters` | 3 s to 5 s |
 
-Measured for the offline fixture at Normal length:
+The repeat pause was `1200 + 120 ms × characters`, 2 s to 4 s. Listening feedback
+found that too tight for saying the model aloud, so the whole range moved up by
+about one second ([issue #25](https://github.com/fgolos/japanese-shadowing-generator/issues/25)).
+Only the repeat pause changed: the answer window, the length scaling and every other
+format's pauses are as before. Episodes saved earlier keep the pauses they were
+generated with; nothing re-validates them.
 
-| Model length | Answer window | Repeat pause |
-| --- | --- | --- |
-| 8 characters | 5.2 s | 2.2 s |
-| 12 characters | 5.8 s | 2.6 s |
-| 16 characters | 6.4 s | 3.1 s |
-| 20 characters | 7.0 s | 3.6 s |
-| 26 characters | 7.9 s | 4.0 s |
-| 40 characters | 10.0 s | 4.0 s |
+Before and after, by model length:
 
-The ten fixture items have answer windows of 5.5 to 7.8 s (6.5 s on average) and
-repeat pauses of 2.4 to 4.0 s. If the window feels too short or too long when you
-listen, change `PRODUCTION_WINDOW` in the policy file. There is no setting for it
-on purpose.
+| Model length | Answer window | Repeat pause (before) | Repeat pause (now) |
+| --- | --- | --- | --- |
+| 4 characters | 5.0 s | 2.0 s | 3.0 s |
+| 8 characters | 5.2 s | 2.2 s | 3.2 s |
+| 12 characters | 5.8 s | 2.6 s | 3.6 s |
+| 16 characters | 6.4 s | 3.1 s | 4.1 s |
+| 20 characters | 7.0 s | 3.6 s | 4.6 s |
+| 26 characters | 7.9 s | 4.0 s | 5.0 s |
+| 40 characters | 10.0 s | 4.0 s | 5.0 s |
+
+For the ten offline fixture items the answer windows are 5.5 to 7.8 s (6.5 s on
+average, unchanged). Repeat pauses went from 2.4–4.0 s (3.16 s on average) to
+3.4–5.0 s (4.16 s on average), so a ten-item episode is 10 s longer in total. The
+numbers above are measured on the policy; how comfortable the rendered pause is
+needs your ears. If it still feels too short or too long, change `REPEAT_WINDOW` or
+`PRODUCTION_WINDOW` in the policy file. There is no setting for it on purpose.
 
 ## Architecture
 
@@ -155,7 +165,7 @@ that the cue may be rewritten.
 Episode contract (also enforced on the assembled episode): fixed section order;
 strict cue/model pairs; cue is `narrator_ru`, an `answer` step expecting a
 response, with a 5 to 10 s window; model is a Japanese role, a `repeat` step
-with a 2 to 4 s pause; one Japanese voice for every model; no `narrator_en`; no
+with a 3 to 5 s pause; one Japanese voice for every model; no `narrator_en`; no
 Japanese in a cue's text or spoken text; no duplicate items.
 
 ### Repair (targeted)
@@ -233,6 +243,14 @@ generation. The reviewer's explanation is recorded only here and is never sent
 to a provider or returned by an endpoint or an evaluation report. It does contain
 your request and the generated sentences, so share the report text rather than
 the file.
+
+## Mixed Review
+
+The same format can be generated as a **Mixed Review** of current-lesson and earlier
+grammar chosen from the Minna catalog: four items on the current lesson and six on
+earlier topics for a normal episode, in an unpredictable order, with the topic of
+every item checked. The audio structure, pauses, voices and episode contract are
+exactly the ones above. See [MIXED_REVIEW.md](MIXED_REVIEW.md).
 
 ## Offline and mock behaviour
 

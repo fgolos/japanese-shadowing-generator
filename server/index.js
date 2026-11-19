@@ -572,7 +572,8 @@ function createAppServer(options) {
               schemaVersion: sourceInputs.schemaVersion,
               input: sourceInputs.input,
               practiceFormat: sourceInputs.practiceFormat,
-              practiceLength: sourceInputs.practiceLength
+              practiceLength: sourceInputs.practiceLength,
+              ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {})
             }
           });
         } catch (error) {
@@ -1007,7 +1008,8 @@ function buildSourceInputsForLibrary(requestBody) {
       images: request.input.images
     },
     practiceFormat: request.practiceFormat,
-    practiceLength: request.practiceLength
+    practiceLength: request.practiceLength,
+    ...(request.mixedReview ? { mixedReview: request.mixedReview } : {})
   };
 }
 

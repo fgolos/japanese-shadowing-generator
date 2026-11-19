@@ -155,28 +155,152 @@
     return { ok: true, text: lines.join("\n") };
   }
 
-  // Decide what "Practice current lesson" does to the form. The learner's edits
-  // always win:
+  // Decide what "Practice current lesson" / "Mixed Review" does to the form. The
+  // learner's edits always win:
   // - empty form: fill the text and select the default format and length;
   // - the text is still exactly what was prepared before: refresh it (a no-op when
   //   nothing changed) and leave the chosen format and length alone;
   // - anything else was typed or edited by the learner: change nothing.
+  // input.mode is "practice" (default) or "mixed". A mixed plan also carries the
+  // explicit intent (topic ids and a visible summary) to send with the request.
   function planFormUpdate(input) {
     const source = input && typeof input === "object" ? input : {};
-    const request = buildPracticeRequest(source.context, source.catalogIndex);
+    const mixedMode = source.mode === "mixed";
+    const request = mixedMode
+      ? buildMixedReviewRequest(source.context, source.catalogIndex)
+      : buildPracticeRequest(source.context, source.catalogIndex);
     if (!request.ok) {
-      return { action: "refused", reason: request.reason };
+      return { action: "refused", reason: request.reason, ...(request.message ? { message: request.message } : {}) };
     }
+    const intent = mixedMode ? { intent: request.intent } : {};
     const text = String(source.text || "");
     if (text.trim() === "") {
-      return { action: "fill", text: request.text, setFormat: true };
+      return { action: "fill", text: request.text, setFormat: true, ...intent };
     }
     if (typeof source.lastPreparedText === "string" && text === source.lastPreparedText) {
       return text === request.text
-        ? { action: "unchanged", text: request.text }
-        : { action: "fill", text: request.text, setFormat: false };
+        ? { action: "unchanged", text: request.text, ...intent }
+        : { action: "fill", text: request.text, setFormat: false, ...intent };
     }
     return { action: "kept", text: text };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mixed Review: the saved selection of the current lesson plus earlier topics.
+  // Only standalone `target` topics can be drilled; supporting words and usage rules
+  // are context. Eligibility needs a target on each side.
+  // ---------------------------------------------------------------------------
+
+  const MIXED_CURRENT_COUNT = 4;
+  const MIXED_REVIEW_COUNT = 6;
+
+  function reviewTopics(context, catalogIndex) {
+    const ids = context && Array.isArray(context.reviewTopicIds) ? context.reviewTopicIds : [];
+    return ids.map(function (id) { return catalogIndex.getTopic(id); }).filter(Boolean);
+  }
+
+  function mixedReviewState(context, catalogIndex) {
+    if (!context || !catalogIndex) {
+      return { ok: false, reason: "unavailable", message: "Study context is unavailable." };
+    }
+    const lesson = context.currentLesson;
+    const current = selectedTopics(context, catalogIndex).filter(function (topic) { return topic.lessonNumber === lesson; });
+    const earlier = reviewTopics(context, catalogIndex).filter(function (topic) { return topic.lessonNumber < lesson; });
+    const currentTargets = current.filter(function (topic) { return topic.kind === "target"; });
+    const reviewTargets = earlier.filter(function (topic) { return topic.kind === "target"; });
+    if (currentTargets.length === 0 && reviewTargets.length === 0) {
+      return {
+        ok: false,
+        reason: "targets_required",
+        message: "Mixed Review needs at least one grammar target ticked in lesson " + lesson
+          + " and one grammar target ticked from an earlier lesson. Press Edit and tick them (supporting words and usage rules do not count as targets)."
+      };
+    }
+    if (currentTargets.length === 0) {
+      return {
+        ok: false,
+        reason: "current_target_required",
+        message: "Mixed Review also needs a grammar target ticked in lesson " + lesson + " (supporting words and usage rules do not count as targets). Press Edit."
+      };
+    }
+    if (reviewTargets.length === 0) {
+      return {
+        ok: false,
+        reason: "review_target_required",
+        message: "Mixed Review also needs a grammar target ticked from an earlier lesson (supporting words and usage rules do not count as targets). Press Edit."
+      };
+    }
+    return { ok: true, current: current, earlier: earlier, currentTargets: currentTargets, reviewTargets: reviewTargets };
+  }
+
+  function topicHeading(topic) {
+    return topic.ja || topic.ru;
+  }
+
+  // The visible line shown next to the form: exactly which topics will be sent.
+  function describeMixedReviewIntent(current, earlier) {
+    const heading = function (topic) { return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "supporting word" : "usage rule") + ", context only)"); };
+    return "Mixed Review will be generated from your saved topics. Current lesson: " + current.map(heading).join(", ")
+      + ". Earlier lessons: " + earlier.map(function (topic) { return heading(topic) + " [L" + topic.lessonNumber + "]"; }).join(", ")
+      + ". A normal 10-item episode has " + MIXED_CURRENT_COUNT + " items on the current lesson and " + MIXED_REVIEW_COUNT
+      + " on earlier topics, in mixed order. If you ticked more earlier targets than item slots, a random selection is used each time.";
+  }
+
+  // The request text for a Mixed Review, and the explicit intent that travels with
+  // it. Returns { ok: true, text, intent: { currentTopicIds, reviewTopicIds, summary } }
+  // or { ok: false, reason, message }.
+  function buildMixedReviewRequest(context, catalogIndex) {
+    const state = mixedReviewState(context, catalogIndex);
+    if (!state.ok) {
+      return state;
+    }
+    const lesson = context.currentLesson;
+    const byKind = function (topics, kind) { return topics.filter(function (topic) { return topic.kind === kind; }); };
+    const contextOnly = state.current.concat(state.earlier).filter(function (topic) { return topic.kind !== "target"; });
+
+    const lines = [
+      "Mixed review of my " + COURSE_NAME + " grammar (2nd edition): my current lesson is " + lesson + ", plus topics from earlier lessons.",
+      "Current lesson " + lesson + " grammar targets: " + byKind(state.current, "target").map(describeTopic).join("; ") + ".",
+      "Earlier grammar targets to review: " + byKind(state.earlier, "target").map(function (topic) {
+        return topicHeading(topic) + " (lesson " + topic.lessonNumber + ")";
+      }).join("; ") + "."
+    ];
+    if (contextOnly.length > 0) {
+      lines.push("Context only (use naturally inside complete sentences, never as stand-alone exercises): "
+        + contextOnly.map(function (topic) { return topicHeading(topic) + " (lesson " + topic.lessonNumber + ")"; }).join("; ") + ".");
+    }
+    lines.push(
+      "Mix the two groups: about 40% of the items on the current lesson's targets and about 60% on the earlier targets, in an unpredictable order, so that I must choose the right grammar from the meaning.",
+      "My course position (my own report, not a textbook excerpt): " + describeExposure(context)
+        + "; currently studying lesson " + lesson + ".",
+      "Scope: use grammar and vocabulary from lessons up to " + lesson + " only, and do not use structures from later lessons.",
+      "Use natural, everyday spoken Japanese, and Russian for meanings, cues and explanations wherever the format supports it.",
+      "Goal: choose and use the right grammar independently, without hints, in everyday situations.",
+      "Catalog topic ids (reference): " + state.current.concat(state.earlier).map(function (topic) { return topic.id; }).join(", ") + "."
+    );
+    return {
+      ok: true,
+      text: lines.join("\n"),
+      intent: {
+        currentTopicIds: state.current.map(function (topic) { return topic.id; }),
+        reviewTopicIds: state.earlier.map(function (topic) { return topic.id; }),
+        summary: describeMixedReviewIntent(state.current, state.earlier)
+      }
+    };
+  }
+
+  // Rebuild the visible summary for topic ids restored from a saved episode. Returns
+  // null when the catalog cannot describe them, so the caller can say so.
+  function describeMixedReviewIds(ids, catalogIndex) {
+    if (!ids || !Array.isArray(ids.currentTopicIds) || !Array.isArray(ids.reviewTopicIds) || !catalogIndex) {
+      return null;
+    }
+    const current = ids.currentTopicIds.map(function (id) { return catalogIndex.getTopic(id); });
+    const earlier = ids.reviewTopicIds.map(function (id) { return catalogIndex.getTopic(id); });
+    if (current.concat(earlier).some(function (topic) { return !topic; })) {
+      return null;
+    }
+    return describeMixedReviewIntent(current, earlier);
   }
 
   // Does a topic match the picker's search text? Matching is plain substring search
@@ -206,6 +330,9 @@
     catalogUnavailable: "The topic catalog could not be loaded, so topics cannot be picked right now.",
     saved: "Saved. Nothing has been generated.",
     lessonChanged: "The lesson changed, so the previous lesson's topics are no longer selected. Pick this lesson's topics. Earlier lessons are not marked as completed or mastered.",
+    mixedFilled: "Mixed Review request prepared below. The topics it will use are listed above the request box. Edit the text if you like, then press Generate Episode. Nothing has been generated yet.",
+    mixedRefreshed: "Mixed Review request updated. Nothing has been generated yet.",
+    mixedUnchanged: "The Mixed Review request is already prepared.",
     migrated: "Your saved study context was upgraded: \"lessons encountered\" is now derived from the current lesson, and your typed focus was kept (exact matches became topics). Press Edit and Save to store it."
   });
 
@@ -230,6 +357,8 @@
       seedNote: doc.getElementById("studyContextSeedNote"),
       editBtn: doc.getElementById("studyContextEditBtn"),
       practiceBtn: doc.getElementById("studyContextPracticeBtn"),
+      mixedBtn: doc.getElementById("studyContextMixedBtn"),
+      mixedHint: doc.getElementById("studyContextMixedHint"),
       editor: doc.getElementById("studyContextEditor"),
       lessonInput: doc.getElementById("studyContextLessonInput"),
       searchInput: doc.getElementById("studyContextSearchInput"),
@@ -278,6 +407,12 @@
       el.seedNote.hidden = !(context && state.isSeed);
       const ready = Boolean(context && state.catalog && hasSelection(context, state.catalog));
       el.practiceBtn.disabled = !ready;
+      const mixed = context && state.catalog ? mixedReviewState(context, state.catalog) : { ok: false, message: "" };
+      el.mixedBtn.disabled = !mixed.ok;
+      el.mixedHint.textContent = mixed.ok
+        ? "Mixed Review uses your saved topics: " + MIXED_CURRENT_COUNT + " of 10 items on the current lesson and " + MIXED_REVIEW_COUNT + " on earlier topics."
+        : mixed.message;
+      el.mixedHint.hidden = !el.mixedHint.textContent;
       el.editBtn.disabled = !(state.catalog && (context || state.recoverable));
       if (context && state.catalog && !ready) {
         setStatus(MESSAGES.focusRequired);
@@ -582,8 +717,10 @@
       }
     }
 
-    function practiceCurrentLesson() {
+    // One preparation path for both shortcuts. mode is "practice" or "mixed".
+    function prepareRequest(mode) {
       setError("");
+      const mixedMode = mode === "mixed";
       if (!state.context) {
         setError(MESSAGES.unavailable);
         return;
@@ -600,32 +737,58 @@
         return;
       }
       const plan = planFormUpdate({
+        mode: mode,
         context: state.context,
         catalogIndex: state.catalog,
         text: form.getText(),
         lastPreparedText: state.lastPreparedText
       });
       if (plan.action === "refused") {
-        setStatus(MESSAGES.focusRequired);
+        setStatus(mixedMode ? plan.message : MESSAGES.focusRequired);
         return;
       }
       if (plan.action === "kept") {
         setStatus(MESSAGES.kept);
         return;
       }
+      // Mixed Review is an Active Production Drill: it always selects that format, and
+      // it attaches the explicit topic intent. A plain practice request drops any intent.
+      const ensureMixedFormat = function (alsoLength) {
+        if (typeof form.getFormat !== "function" || form.getFormat() !== DEFAULT_PRACTICE_FORMAT) {
+          form.setFormat(DEFAULT_PRACTICE_FORMAT);
+        }
+        if (alsoLength) {
+          form.setLength(DEFAULT_PRACTICE_LENGTH);
+        }
+      };
       if (plan.action === "unchanged") {
-        setStatus(MESSAGES.unchanged);
+        if (mixedMode) {
+          ensureMixedFormat(false);
+          if (typeof form.setMixedReview === "function") { form.setMixedReview(plan.intent); }
+        }
+        setStatus(mixedMode ? MESSAGES.mixedUnchanged : MESSAGES.unchanged);
         return;
       }
       const wasEmpty = String(form.getText() || "").trim() === "";
       form.setText(plan.text);
       state.lastPreparedText = plan.text;
-      if (plan.setFormat) {
-        form.setFormat(DEFAULT_PRACTICE_FORMAT);
-        form.setLength(DEFAULT_PRACTICE_LENGTH);
+      if (mixedMode) {
+        ensureMixedFormat(plan.setFormat);
+        if (typeof form.setMixedReview === "function") { form.setMixedReview(plan.intent); }
+      } else {
+        if (plan.setFormat) {
+          form.setFormat(DEFAULT_PRACTICE_FORMAT);
+          form.setLength(DEFAULT_PRACTICE_LENGTH);
+        }
+        if (typeof form.setMixedReview === "function") { form.setMixedReview(null); }
       }
-      setStatus(wasEmpty ? MESSAGES.filled : MESSAGES.refreshed);
+      setStatus(mixedMode
+        ? (wasEmpty ? MESSAGES.mixedFilled : MESSAGES.mixedRefreshed)
+        : (wasEmpty ? MESSAGES.filled : MESSAGES.refreshed));
     }
+
+    function practiceCurrentLesson() { prepareRequest("practice"); }
+    function practiceMixedReview() { prepareRequest("mixed"); }
 
     el.editBtn.addEventListener("click", openEditor);
     el.cancelBtn.addEventListener("click", function () {
@@ -639,11 +802,15 @@
     el.searchInput.addEventListener("input", refreshPicker);
     el.previewToggle.addEventListener("change", refreshPicker);
     el.practiceBtn.addEventListener("click", practiceCurrentLesson);
+    el.mixedBtn.addEventListener("click", practiceMixedReview);
 
     return {
       load: load,
       getState: function () { return { context: state.context, isSeed: state.isSeed, lastPreparedText: state.lastPreparedText }; },
-      practiceCurrentLesson: practiceCurrentLesson
+      practiceCurrentLesson: practiceCurrentLesson,
+      practiceMixedReview: practiceMixedReview,
+      // The visible summary for topic ids restored from a saved episode, or null.
+      describeMixedReview: function (ids) { return describeMixedReviewIds(ids, state.catalog); }
     };
   }
 
@@ -656,6 +823,9 @@
     indexCatalog: indexCatalog,
     describeStudyContext: describeStudyContext,
     buildPracticeRequest: buildPracticeRequest,
+    mixedReviewState: mixedReviewState,
+    buildMixedReviewRequest: buildMixedReviewRequest,
+    describeMixedReviewIds: describeMixedReviewIds,
     topicMatchesSearch: topicMatchesSearch,
     planFormUpdate: planFormUpdate,
     createStudyContextController: createStudyContextController

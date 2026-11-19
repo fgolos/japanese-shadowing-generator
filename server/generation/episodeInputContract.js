@@ -17,7 +17,9 @@
 //       images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,..." }]
 //     },
 //     practiceFormat: "auto",
-//     targetDurationSec: 300
+//     targetDurationSec: 300,
+//     mixedReview: { currentTopicIds: [...], reviewTopicIds: [...] }  // optional, explicit,
+//                  // catalog topic ids only; requires practiceFormat "active_production_drill"
 //   }
 //
 // IMPORTANT: This module performs structural validation only. It does NOT
@@ -27,9 +29,11 @@
 
 const {
   AUTO_PRACTICE_FORMAT,
+  PRACTICE_FORMAT_IDS,
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
+const { resolveMixedReviewSelection, toIntentIds } = require("./mixedReviewPlan");
 const { TARGET_DURATION_BANDS, DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 const {
   PRACTICE_LENGTHS,
@@ -54,7 +58,7 @@ const DEFAULT_TARGET_DURATION_SEC = DEFAULT_GENERATION_SETTINGS.targetDurationSe
 // is retained ONLY as temporary legacy compatibility input (mapped to a
 // practiceLength); it is never interpreted as a duration target downstream.
 const ALLOWED_PRACTICE_LENGTHS = PRACTICE_LENGTHS;
-const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec"]);
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview"]);
 const ALLOWED_INPUT_KEYS = new Set(["text", "images"]);
 const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
 
@@ -71,7 +75,8 @@ const EPISODE_INPUT_ERROR_CODES = Object.freeze({
   EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN: "EPISODE_INPUT_PRACTICE_FORMAT_UNKNOWN",
   EPISODE_INPUT_PRACTICE_FORMAT_DISABLED: "EPISODE_INPUT_PRACTICE_FORMAT_DISABLED",
   EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID",
-  EPISODE_INPUT_PRACTICE_LENGTH_INVALID: "EPISODE_INPUT_PRACTICE_LENGTH_INVALID"
+  EPISODE_INPUT_PRACTICE_LENGTH_INVALID: "EPISODE_INPUT_PRACTICE_LENGTH_INVALID",
+  EPISODE_INPUT_MIXED_REVIEW_INVALID: "EPISODE_INPUT_MIXED_REVIEW_INVALID"
 });
 
 function reject(errorCode, userMessage) {
@@ -373,6 +378,24 @@ function normalizeEpisodeInputRequest(request) {
     );
   }
 
+  // Optional explicit Mixed Review intent: catalog topic ids only. It is validated
+  // against the catalog here and is never derived from the text. It only applies to
+  // an explicitly requested Active Production Drill.
+  let mixedReview = null;
+  if (typeof request.mixedReview !== "undefined") {
+    if (practiceFormatResult.practiceFormat !== PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_MIXED_REVIEW_INVALID,
+        "Mixed Review requires the Active Production Drill format."
+      );
+    }
+    const resolution = resolveMixedReviewSelection(request.mixedReview);
+    if (!resolution.ok) {
+      return reject(EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_MIXED_REVIEW_INVALID, resolution.message);
+    }
+    mixedReview = toIntentIds(resolution.selection);
+  }
+
   return {
     ok: true,
     normalizedRequest: {
@@ -385,7 +408,8 @@ function normalizeEpisodeInputRequest(request) {
       // Retained only for temporary legacy compatibility with downstream layers
       // that have not yet been migrated; downstream content selection uses
       // practiceLength, never this value as a duration target.
-      targetDurationSec: targetDurationResult.targetDurationSec
+      targetDurationSec: targetDurationResult.targetDurationSec,
+      ...(mixedReview ? { mixedReview } : {})
     }
   };
 }

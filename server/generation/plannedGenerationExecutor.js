@@ -158,7 +158,7 @@ function buildGenerationServiceInput(plannedGenerationInput) {
         grammarFocus: generatorInput.grammarFocus,
         learnerBoundaryText: generatorInput.learnerBoundaryText,
         bannedConcepts: generatorInput.bannedConcepts
-      });
+      }, generatorInput.mixedReview ? { mixedReview: generatorInput.mixedReview } : {});
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,

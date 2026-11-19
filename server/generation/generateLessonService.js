@@ -538,7 +538,8 @@ function createGenerateLessonService(env, options) {
           learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
           bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
           targetDurationSec: resolvedTargetDurationSec,
-          practiceLength: resolvedPracticeLength
+          practiceLength: resolvedPracticeLength,
+          ...(generationInput.mixedReview ? { mixedReview: generationInput.mixedReview } : {})
         });
 
         if (!activeResult.ok) {

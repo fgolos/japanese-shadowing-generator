@@ -30,8 +30,10 @@ const {
 } = require("./activeProductionDrillPromptBuilder");
 const {
   ACTIVE_PRODUCTION_REVIEW_CHECKS,
+  MIXED_REVIEW_ATTRIBUTION_CHECK,
   ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS,
   ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS,
+  resolveActiveProductionReviewChecks,
   buildActiveProductionReviewPrompt,
   buildMockActiveProductionReviewAllValid
 } = require("./activeProductionDrillReviewer");
@@ -42,6 +44,14 @@ const { createReviewRunner } = require("./itemReviewPipeline");
 const { resolvePracticeLength, resolveDrillContentCount } = require("./drillCoreProfiles");
 const { stripMarkdownFence } = require("./providerAdapter");
 const { ERROR_CODES } = require("./constants");
+const {
+  resolveMixedReviewSelection,
+  buildMixedReviewAllocation,
+  validateMixedAttribution,
+  verifyMixedCoverage,
+  describeMixedReviewResult,
+  describeSlotTarget
+} = require("./mixedReviewPlan");
 
 const MAX_GENERATION_ATTEMPTS = 3;
 const MAX_FEEDBACK_ITEMS = 6;
@@ -60,7 +70,9 @@ const STRUCTURAL_REPAIR_HINTS = Object.freeze({
   model_contains_other_script: "the model must use Japanese script only, with no romaji, readings, brackets or Russian",
   model_meta_language: "the model must be something a person would really say, not a comment about practice",
   model_too_long: "the model must be one natural sentence, two short clauses at most",
-  duplicate_item: "every item needs its own situation and sentence"
+  duplicate_item: "every item needs its own situation and sentence",
+  topic_missing: "give the topicId of this position, copied exactly from the assigned targets",
+  topic_mismatch: "copy the topicId assigned to this position exactly, and write the item about that target construction"
 });
 
 // Problems with a targeted response itself (not with the content of an item).
@@ -90,7 +102,7 @@ function itemPosition(id) {
 
 function failingChecks(review) {
   const checks = review && review.checks && typeof review.checks === "object" ? review.checks : {};
-  return ACTIVE_PRODUCTION_REVIEW_CHECKS.filter((name) => checks[name] === false);
+  return [...ACTIVE_PRODUCTION_REVIEW_CHECKS, MIXED_REVIEW_ATTRIBUTION_CHECK].filter((name) => checks[name] === false);
 }
 
 function rejectedReviews(reviews) {
@@ -111,13 +123,17 @@ function createActiveProductionDrillGenerator(env, options) {
   const reviewRunner = settings.reviewRunner || createReviewRunner({
     reviewerMethod: "reviewActiveProductionDrill",
     promptBuilder: buildActiveProductionReviewPrompt,
-    requiredChecks: ACTIVE_PRODUCTION_REVIEW_CHECKS,
-    perItemStrictChecks: () => ACTIVE_PRODUCTION_REVIEW_CHECKS,
+    // A Mixed Review adds the attribution check; the closed set follows the context.
+    requiredChecks: resolveActiveProductionReviewChecks,
+    perItemStrictChecks: (_item, _index, context) => resolveActiveProductionReviewChecks(context),
     maxReviewAttempts: 3,
     unavailableErrorCode: ERROR_CODES.ACTIVE_PRODUCTION_DRILL_REVIEWER_UNAVAILABLE,
     mockMaker: buildMockActiveProductionReviewAllValid,
     forbiddenReviewFields: ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS
   });
+  // Mixed Review: the source of the random order and topic sampling (tests inject one).
+  const random = typeof settings.random === "function" ? settings.random : Math.random;
+  const catalog = settings.catalog || null;
 
   function parseJson(rawOutput) {
     if (!rawOutput) {
@@ -133,7 +149,8 @@ function createActiveProductionDrillGenerator(env, options) {
   function toItem(entry) {
     return {
       russianCue: entry && typeof entry.russianCue === "string" ? entry.russianCue.trim() : undefined,
-      japaneseModel: entry && typeof entry.japaneseModel === "string" ? entry.japaneseModel.trim() : undefined
+      japaneseModel: entry && typeof entry.japaneseModel === "string" ? entry.japaneseModel.trim() : undefined,
+      ...(entry && typeof entry.topicId === "string" ? { topicId: entry.topicId.trim() } : {})
     };
   }
 
@@ -270,7 +287,37 @@ function createActiveProductionDrillGenerator(env, options) {
     };
     const attempts = mode === "mock" ? 1 : MAX_GENERATION_ATTEMPTS;
 
-    const traceRun = trace.start({ ...request, generationAttempts: attempts });
+    // Mixed Review: an explicit, validated intent made of catalog topic ids. The code
+    // plans which construction each position is about and in which order; the plan
+    // is fixed for the whole request, so repairs keep the quota.
+    let mixed = null;
+    let mixedProblem = null;
+    if (source.mixedReview) {
+      const resolution = resolveMixedReviewSelection(source.mixedReview, catalog || undefined);
+      if (resolution.ok) {
+        mixed = {
+          selection: resolution.selection,
+          allocation: buildMixedReviewAllocation(resolution.selection, count, { random })
+        };
+      } else {
+        mixedProblem = resolution.message;
+      }
+    }
+
+    const traceRun = trace.start({
+      ...request,
+      generationAttempts: attempts,
+      ...(mixed
+        ? {
+          mixedReview: {
+            currentLesson: mixed.selection.currentLesson,
+            quota: `${mixed.allocation.currentCount}/${mixed.allocation.reviewCount}`,
+            reviewTopicsNotSampled: mixed.allocation.reviewOmittedIds,
+            slots: mixed.allocation.slots.map((slot) => ({ position: slot.position, group: slot.group, topicId: slot.topicId }))
+          }
+        }
+        : {})
+    });
     // Every way out goes through here so the trace always ends with the outcome
     // and the same public diagnostics a failed request returns.
     function finish(result, attempt) {
@@ -283,8 +330,32 @@ function createActiveProductionDrillGenerator(env, options) {
       return result;
     }
 
+    if (mixedProblem) {
+      return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_mixed_review", ["mixed_review_invalid"]));
+    }
+
     if (mode !== "mock" && (!adapter || typeof adapter.generateActiveProductionDrill !== "function")) {
       return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_generation", ["provider_unavailable"]));
+    }
+
+    // Structure of a complete candidate. In a Mixed Review the model's attribution
+    // (the topicId of every position) is part of the structure.
+    function validateCandidate(candidate) {
+      const base = validateProductionItems(candidate, count);
+      if (!mixed || candidate.length !== count) {
+        return base;
+      }
+      const attribution = validateMixedAttribution(candidate, mixed.allocation);
+      if (attribution.length === 0) {
+        return base;
+      }
+      const problems = [...base.problems, ...attribution];
+      return {
+        valid: false,
+        errorCode: base.errorCode || "ACTIVE_PRODUCTION_DRILL_INVALID_ITEM",
+        diagnostics: problems.map((problem) => `item_${problem.position}=${problem.code}`),
+        problems
+      };
     }
 
     let current = null; // the latest complete candidate (count items) once one exists
@@ -306,15 +377,24 @@ function createActiveProductionDrillGenerator(env, options) {
 
       let rawOutput;
       if (mode === "mock") {
-        rawOutput = JSON.stringify({ items: buildMockItems(count) });
+        rawOutput = JSON.stringify({
+          items: buildMockItems(count).map((item, index) => (mixed
+            ? { topicId: mixed.allocation.slots[index].topicId, ...item }
+            : item))
+        });
       } else {
         const prompt = targeted
-          ? buildActiveProductionRepairPrompt({ ...request, items: current, replacePositions: replacedPositions, rejectionFeedback: feedback })
-          : buildActiveProductionDrillPrompt({ ...request, rejectionFeedback: feedback });
+          ? buildActiveProductionRepairPrompt({ ...request, mixed, items: current, replacePositions: replacedPositions, rejectionFeedback: feedback })
+          : buildActiveProductionDrillPrompt({ ...request, mixed, rejectionFeedback: feedback });
         try {
           const result = await adapter.generateActiveProductionDrill({
             prompt,
-            input: { ...request, kind: event.kind, replacePositions: replacedPositions }
+            input: {
+              ...request,
+              kind: event.kind,
+              replacePositions: replacedPositions,
+              ...(mixed ? { slots: mixed.allocation.slots.map((slot) => ({ ...slot })) } : {})
+            }
           });
           rawOutput = result && result.rawOutput ? String(result.rawOutput) : null;
         } catch (error) {
@@ -348,11 +428,12 @@ function createActiveProductionDrillGenerator(env, options) {
         ? current.map((item, index) => parsed.replacements.get(index + 1) || item)
         : parsed.items;
 
-      // 2. Structure of the whole candidate.
-      const validation = validateProductionItems(candidate, count);
+      // 2. Structure of the whole candidate (including the attribution in a Mixed Review).
+      const validation = validateCandidate(candidate);
       event.candidate = candidate.map((item, index) => ({
         position: index + 1,
         origin: targeted ? (replacedSet.has(index + 1) ? "replacement" : "kept") : "generated",
+        ...(mixed ? { assignedTopicId: mixed.allocation.slots[index].topicId, topicId: item.topicId || null } : {}),
         russianCue: item.russianCue,
         japaneseModel: item.japaneseModel
       }));
@@ -376,20 +457,33 @@ function createActiveProductionDrillGenerator(env, options) {
       event.structural = { status: "ok", codes: [] };
       current = candidate;
 
-      // 3. Linguistic review of the complete set.
+      // 3. Linguistic review of the complete set. In a Mixed Review every item is shown
+      // with the construction its position was assigned, and the reviewer must confirm
+      // the sentence really demonstrates it.
       const reviewItems = candidate.map((item, index) => ({
         id: `ap-item-${index + 1}`,
         russianCue: item.russianCue,
-        japaneseModel: item.japaneseModel
+        japaneseModel: item.japaneseModel,
+        ...(mixed ? { assignedTarget: describeSlotTarget(mixed.selection, mixed.allocation.slots[index]) } : {})
       }));
       const reviewResult = await reviewRunner(adapter, reviewItems, {
         grammarFocus: request.grammarFocus,
         learnerBoundaryText: request.learnerBoundaryText,
         bannedConcepts: request.bannedConcepts,
-        practiceLength
+        practiceLength,
+        ...(mixed ? { mixedReview: true } : {})
       }, mode);
 
       if (reviewResult.ok) {
+        // Last line of defence: recount the accepted set by its attributed topics.
+        // The plan makes this hold by construction; a failure here is a bug or a
+        // tampered review, and the set is never delivered.
+        const coverage = mixed ? verifyMixedCoverage(candidate, mixed.allocation, mixed.selection) : { ok: true, diagnostics: [] };
+        if (!coverage.ok) {
+          event.review = { status: "coverage_invalid", diagnostics: coverage.diagnostics, items: summarizeReviews(reviewResult.reviews) };
+          traceRun.record("attempt", event);
+          return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_mixed_review", coverage.diagnostics), attempt);
+        }
         event.review = { status: "accepted", diagnostics: reviewResult.diagnostics || [], items: summarizeReviews(reviewResult.reviews) };
         traceRun.record("attempt", event);
         const episode = buildActiveProductionDrillEpisode({
@@ -407,6 +501,7 @@ function createActiveProductionDrillGenerator(env, options) {
           diagnostics: [
             `active_production_attempts=${attempt}`,
             ...(targetedAttempts > 0 ? [`active_production_targeted_repairs=${targetedAttempts}`] : []),
+            ...(mixed ? describeMixedReviewResult(candidate, mixed.allocation, mixed.selection) : []),
             ...(reviewResult.diagnostics || [])
           ],
           warnings: []
