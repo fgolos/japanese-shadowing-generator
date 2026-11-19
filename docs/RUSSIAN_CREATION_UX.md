@@ -40,8 +40,12 @@ generation, the speech provider and the artifact store. The badge in the page an
 
 Mock mode makes **zero outbound calls**. Its audio is a synthetic tone, and the saved episode is marked
 as test audio and is not "study ready": the learning app hides it (unless you tick "Показать тестовые
-записи") and Home says so. Live mode needs the Azure keys in `.env`; missing keys are listed by name only
-(never the values) as a warning on start-up and in `/api/runtime-modes`.
+записи") and Home says so. Live mode needs the settings the real providers need in `.env`; anything missing is listed by
+**name only** (never the values) as a warning on start-up and in `/api/runtime-modes`
+(`missingLiveConfig`): for the model, the Azure OpenAI variables when `MODEL_PROVIDER=azure_openai`
+or `MODEL_BASE_URL`/`MODEL_API_KEY`/`MODEL_NAME` otherwise (the real provider's default); for speech,
+`AZURE_SPEECH_KEY`, `AZURE_SPEECH_VOICE` and a region or endpoint. Only services that are really live
+are checked, so a developer mix is not blamed for settings it does not use.
 
 ### Old variables and contradictions
 
@@ -65,6 +69,24 @@ delete the three legacy lines (or put `#` in front of them) and add one line, `A
 `APP_MODE=live`. Until you do, the server stops with a Russian message that names each contradicting
 variable; nothing runs by accident. `.env.example` shows the new shape. A variable set in the PowerShell
 session beats the same variable in `.env`.
+
+## Isolated library for smoke tests (`LIBRARY_ROOT`)
+
+Saved episodes go to `runtime/library` unless `LIBRARY_ROOT` names another folder. Use it for any
+smoke test, so nothing touches your real episodes (artifacts have `ARTIFACT_ROOT`, the Study Context
+`STUDY_CONTEXT_PATH`):
+
+```powershell
+$tmp = Join-Path $env:TEMP 'smoke'
+$env:APP_MODE = 'mock'
+$env:LIBRARY_ROOT = "$tmp\library"; $env:ARTIFACT_ROOT = "$tmp\artifacts"; $env:STUDY_CONTEXT_PATH = "$tmp\study-context.json"
+npm run dev   # the console prints "Библиотека занятий: <the temp folder>"
+```
+
+Nothing is migrated, copied or deleted: switching the variable just points the server at a different
+(possibly empty) folder, and unsetting it brings your own library back. `npm run library:reset` only
+ever works on `runtime/library` and ignores `LIBRARY_ROOT`. Remember that the legacy-mode lines in
+`.env` still apply (see above): set `APP_MODE` there, or in the same session.
 
 ## The four accepted formats
 

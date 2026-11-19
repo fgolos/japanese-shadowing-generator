@@ -318,7 +318,8 @@
     {
       "id": "vocabulary-cooking-kitchen",
       "title": "Vocabulary: cooking and kitchen (multiline vocabulary)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): vocabulary_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["vocabulary", "japanese-text", "multiline"],
       "input": {
         "text": "次の料理と台所の単語を練習したいです。\n包丁\n鍋\nフライパン\nまな板\n冷蔵庫\n炒める\n煮る\n焼く"
@@ -337,7 +338,8 @@
     {
       "id": "vocabulary-travel",
       "title": "Vocabulary: travel",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): vocabulary_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["vocabulary", "english-text"],
       "input": {
         "text": "Practise essential travel vocabulary such as airport, ticket, reservation, luggage, and platform."
@@ -356,7 +358,8 @@
     {
       "id": "vocabulary-cinema",
       "title": "Vocabulary: cinema (180s)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): vocabulary_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["vocabulary", "english-text", "short", "audio-subset"],
       "input": {
         "text": "Practise cinema vocabulary such as ticket, screen, seat, trailer, and director."
@@ -375,7 +378,8 @@
     {
       "id": "vocabulary-weather",
       "title": "Vocabulary: weather (420s)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): vocabulary_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["vocabulary", "english-text", "long"],
       "input": {
         "text": "Practise weather vocabulary such as sunny, cloudy, rain, snow, typhoon, and forecast."
@@ -394,7 +398,8 @@
     {
       "id": "transformation-polite-to-plain",
       "title": "Transformation: polite to plain (single worksheet image, synthetic fixture)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): transformation_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["transformation", "grammar", "image-only", "synthetic-fixture"],
       "input": {
         "imagePaths": ["../fixtures/images/polite-to-plain.png"]
@@ -413,7 +418,8 @@
     {
       "id": "transformation-present-to-past",
       "title": "Transformation: present to past (single worksheet image, synthetic fixture)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): transformation_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["transformation", "grammar", "image-only", "synthetic-fixture"],
       "input": {
         "imagePaths": ["../fixtures/images/present-to-past.png"]
@@ -432,7 +438,8 @@
     {
       "id": "transformation-affirmative-to-negative",
       "title": "Transformation: affirmative to negative (single worksheet image, synthetic fixture, 180s)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): transformation_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["transformation", "grammar", "image-only", "short", "synthetic-fixture"],
       "input": {
         "imagePaths": ["../fixtures/images/affirmative-to-negative.png"]
@@ -451,7 +458,8 @@
     {
       "id": "transformation-single-image",
       "title": "Transformation: text plus single worksheet image (synthetic fixture, 420s)",
-      "enabled": true,
+      "enabled": false,
+      "disabledReason": "Retired format (issue #36): transformation_drill is no longer offered, so a run would only record a refusal. Kept as a historical case; the refusal is covered by tests/generation/learner-format-policy.test.js.",
       "tags": ["transformation", "grammar", "text-plus-image", "long", "synthetic-fixture"],
       "input": {
         "text": "Use the attached worksheet page to build a transformation drill. The worksheet has three labelled sections (A polite-to-plain, B present-to-past, C affirmative-to-negative); build the drill from all three sections.",

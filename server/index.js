@@ -13,7 +13,7 @@ const {
   createArtifactStore,
   DEFAULT_SCRIPT_FALLBACK_NAME
 } = require("./generation/artifactStore");
-const { createLibraryStore } = require("./generation/libraryStore");
+const { createLibraryStore, resolveLibraryRoot } = require("./generation/libraryStore");
 const { createStudyContextStore, STUDY_CONTEXT_ERROR_CODES } = require("./studyContextStore");
 const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
@@ -131,7 +131,10 @@ function createAppServer(options) {
       }
     }
   );
+  // LIBRARY_ROOT (from the same environment as ARTIFACT_ROOT) points the library somewhere else,
+  // for isolated runs; without it the library is runtime/library, as always.
   const libraryStore = (options && options.libraryStore) || createLibraryStore({
+    env: effectiveEnv,
     repoRoot: path.join(__dirname, "..")
   });
   // Read-only Minna grammar catalog (server/data/minna-catalog.json). The Study
@@ -358,7 +361,7 @@ function createAppServer(options) {
           modeWarning: runtime.warning,
           modeSource: runtime.source,
           modeOverrides: runtime.overrides,
-          missingLiveConfig: runtime.missingLiveConfig.map((entry) => entry.label),
+          missingLiveConfig: runtime.missingLiveConfig.map((entry) => `${entry.label}: ${entry.variables.join(", ")}`),
           plannerMode,
           generationMode,
           speechMode,
@@ -898,9 +901,11 @@ function startServer() {
     if (runtime.warning) {
       console.log(runtime.warning);
     }
+    // Where episodes are saved, so an isolated run (LIBRARY_ROOT) is visibly not the everyday library.
+    console.log(`Библиотека занятий: ${resolveLibraryRoot({ env: process.env, repoRoot: path.join(__dirname, "..") })}`);
     runtime.notes.forEach((note) => console.log(note));
-    if (runtime.missingLiveConfig.length > 0) {
-      console.log(`Для рабочего режима не хватает настроек: ${runtime.missingLiveConfig.map((entry) => entry.label).join(", ")}.`);
+    for (const entry of runtime.missingLiveConfig) {
+      console.log(`Для рабочего режима не хватает: ${entry.label} (${entry.variables.join(", ")}).`);
     }
   });
   return server;

@@ -129,8 +129,8 @@ Per-case expectations:
 
 Two corpora are tracked:
 
-- `corpus/phase6-baseline.json`: the 24-case baseline described below. It has no
-  `guided_grammar_lesson` case.
+- `corpus/phase6-baseline.json`: the baseline described below: 24 cases in the file, **16
+  enabled**. It has no `guided_grammar_lesson` case.
 - `corpus/minna-lesson25-pilot.json`: four cases for one textbook lesson, two of
   them guided grammar lessons. See
   [docs/MINNA_LESSON25_PILOT.md](../docs/MINNA_LESSON25_PILOT.md) for how to run
@@ -139,35 +139,37 @@ Two corpora are tracked:
 ### Baseline corpus
 
 `corpus/phase6-baseline.json`
-contains 24 curated cases, **all enabled by default**. Image-based episode
-generation is part of every standard baseline run. By input mode the enabled
+contains 24 curated cases, of which **16 are enabled** and evaluated by default. Image-based
+episode generation is part of every standard baseline run. By input mode the enabled
 cases break down as:
 
-- **18 text-only** cases spanning the practice formats (`auto`,
-  `dialogue_practice`, `progressive_sentence_drill`, `vocabulary_drill`),
-  multiple input languages (Japanese / English / Russian), and all three
-  durations (180 / 300 / 420s);
-- **5 image-only** cases (two `auto` interpretation cases and three explicit
-  `transformation_drill` cases); and
-- **1 text-plus-image** case (an explicit `transformation_drill` that combines
-  instructions with one worksheet image).
+- **14 text-only** cases spanning `auto`, `dialogue_practice` and
+  `progressive_sentence_drill`, multiple input languages (Japanese / English / Russian),
+  and all three durations (180 / 300 / 420s); and
+- **2 image-only** `auto` interpretation cases.
 
-All six image-bearing cases use the committed synthetic fixtures under
+**Retired formats (issue #36).** `transformation_drill` and `vocabulary_drill` are no longer
+offered by the application, which refuses an explicit request for them. The eight baseline
+cases that request them (four each) are therefore **disabled, each with a `disabledReason`**,
+and stay in the file as historical records: `eval:dry-run` lists them as disabled. A normal run
+evaluates only Auto and the accepted formats. Totals changed from 24 enabled (18 text-only,
+5 image-only, 1 text-plus-image, 6 images) to 16 enabled (14 text-only, 2 image-only,
+0 text-plus-image, 2 images). The corpus loader refuses an *enabled* case for a retired format,
+and `tests/retired-formats.test.js` shows that an evaluation built around one is refused
+(`EPISODE_INPUT_PRACTICE_FORMAT_DISABLED`), never evaluated as another format. No quality
+threshold or expectation was changed. Past run results are not touched.
+
+Both image-bearing cases use the committed synthetic fixtures under
 `fixtures/images/` (see [Synthetic image fixtures](#synthetic-image-fixtures)),
 so a stock clone exercises image coverage with **no private assets and no extra
 setup**.
 
-### Transformation Drill cases need a source image
+### Transformation Drill cases (historical)
 
-An explicit, enabled `transformation_drill` case must supply **at least one**
-`imagePath`, so the corpus exercises the source-bound worksheet path. A
-text-only `transformation_drill` case is rejected at dry-run. Several images are
-allowed, as for every other practice format: the generator reads them, in
-order, as one worksheet.
-
-Use `auto` (or a planner-only case) for text-driven transformation practice.
-Every explicit `transformation_drill` in the baseline currently points at one
-synthetic worksheet fixture.
+`transformation_drill` is retired (see above), so its four baseline cases are disabled. They
+still point at their synthetic worksheet fixtures, and the old rule (an explicit transformation
+case needs at least one image) remains in the loader, but an enabled retired-format case is now
+a corpus error before that rule matters.
 
 ### Synthetic image fixtures
 

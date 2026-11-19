@@ -123,14 +123,52 @@ test("old variables alone: all mock or all live are understood, anything mixed o
   assert.deepEqual([developer.ok, developer.appMode], [true, "custom"]);
 });
 
+test("live readiness mirrors what the real providers need, and names only the settings that are missing", () => {
+  const missingOf = (env) => resolveRuntimeMode(env).missingLiveConfig.map((entry) => [entry.label, entry.variables]);
+  const azureModel = { MODEL_PROVIDER: "azure_openai", AZURE_OPENAI_ENDPOINT: "https://example.invalid", AZURE_OPENAI_API_KEY: "k", AZURE_OPENAI_DEPLOYMENT: "d" };
+
+  // A key and a region are not enough for Azure Speech: the voice is required too.
+  assert.deepEqual(
+    missingOf({ APP_MODE: "live", ...azureModel, AZURE_SPEECH_KEY: "k", AZURE_SPEECH_REGION: "westeurope" }),
+    [["озвучка (Azure Speech)", ["AZURE_SPEECH_VOICE"]]]
+  );
+  // Nothing about speech set: key, voice and region/endpoint are all listed.
+  assert.deepEqual(
+    missingOf({ APP_MODE: "live", ...azureModel }),
+    [["озвучка (Azure Speech)", ["AZURE_SPEECH_KEY", "AZURE_SPEECH_VOICE", "AZURE_SPEECH_REGION или AZURE_SPEECH_ENDPOINT"]]]
+  );
+  // An explicit endpoint replaces the region; blank values count as missing.
+  assert.deepEqual(
+    missingOf({ APP_MODE: "live", ...azureModel, AZURE_SPEECH_KEY: "k", AZURE_SPEECH_VOICE: " ", AZURE_SPEECH_ENDPOINT: "https://e.invalid" }),
+    [["озвучка (Azure Speech)", ["AZURE_SPEECH_VOICE"]]]
+  );
+  // The model check follows MODEL_PROVIDER, as the real provider does (its default is openai_compatible).
+  const speechOk = { AZURE_SPEECH_KEY: "k", AZURE_SPEECH_VOICE: "v", AZURE_SPEECH_REGION: "r" };
+  assert.deepEqual(
+    missingOf({ APP_MODE: "live", ...speechOk, AZURE_OPENAI_API_KEY: "k" }),
+    [["модель (совместимый API)", ["MODEL_BASE_URL", "MODEL_API_KEY", "MODEL_NAME"]]]
+  );
+  assert.deepEqual(
+    missingOf({ APP_MODE: "live", ...speechOk, MODEL_PROVIDER: "azure_openai", AZURE_OPENAI_API_KEY: "k" }),
+    [["модель (Azure OpenAI)", ["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"]]]
+  );
+  assert.deepEqual(missingOf({ APP_MODE: "live", ...speechOk, MODEL_PROVIDER: "nope" }).map((entry) => entry[1]), [["MODEL_PROVIDER"]]);
+
+  // A developer mix is only checked for the services that are really live.
+  assert.deepEqual(missingOf({ APP_MODE: "mock", GENERATION_MODE: "real", ALLOW_MODE_OVERRIDES: "1" }).map((entry) => entry[0]), ["модель (совместимый API)"]);
+  assert.deepEqual(missingOf({ APP_MODE: "mock", SPEECH_MODE: "real", ALLOW_MODE_OVERRIDES: "1" }).map((entry) => entry[0]), ["озвучка (Azure Speech)"]);
+  assert.deepEqual(missingOf({ APP_MODE: "mock" }), [], "the demo needs no provider settings");
+});
+
 test("the report names missing live settings but never contains a value or a secret", () => {
   const SECRET = "super-secret-key-value-123";
   const complete = resolveRuntimeMode({
-    APP_MODE: "live", AZURE_OPENAI_ENDPOINT: "https://example.invalid", AZURE_OPENAI_API_KEY: SECRET, AZURE_OPENAI_DEPLOYMENT: "d",
-    AZURE_SPEECH_KEY: SECRET, AZURE_SPEECH_REGION: "westeurope"
+    APP_MODE: "live", MODEL_PROVIDER: "azure_openai",
+    AZURE_OPENAI_ENDPOINT: "https://example.invalid", AZURE_OPENAI_API_KEY: SECRET, AZURE_OPENAI_DEPLOYMENT: "d",
+    AZURE_SPEECH_KEY: SECRET, AZURE_SPEECH_VOICE: "ja-JP-NanamiNeural", AZURE_SPEECH_REGION: "westeurope"
   });
   assert.deepEqual(complete.missingLiveConfig, []);
-  const incomplete = resolveRuntimeMode({ APP_MODE: "live", AZURE_OPENAI_API_KEY: SECRET });
+  const incomplete = resolveRuntimeMode({ APP_MODE: "live", MODEL_PROVIDER: "azure_openai", AZURE_OPENAI_API_KEY: SECRET });
   assert.equal(incomplete.ok, true);
   assert.equal(incomplete.missingLiveConfig.length, 2);
   assert.equal(resolveRuntimeMode({ APP_MODE: "mock" }).missingLiveConfig.length, 0, "the demo needs no provider settings");
@@ -218,6 +256,7 @@ test("GET /api/runtime-modes reports the one resolved mode for mock, live and a 
     assert.deepEqual([body.appMode, body.appModeLabel], ["live", "Рабочий (Azure)"]);
     assert.deepEqual([body.plannerMode, body.generationMode, body.speechMode, body.speechProvider], ["ai", "real", "real", "azure"]);
     assert.equal(body.missingLiveConfig.length, 2, "names of what is missing, never values");
+    assert.ok(body.missingLiveConfig.every((line) => /[A-Z_]{6,}/.test(line)), "each line names the missing variables");
     assert.ok(!JSON.stringify(body).includes('"x"'));
   });
   await withServer({ APP_MODE: "mock", SPEECH_MODE: "real", ALLOW_MODE_OVERRIDES: "1" }, async (origin) => {

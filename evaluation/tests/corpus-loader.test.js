@@ -15,7 +15,7 @@ const {
 } = require("../src/corpusLoader");
 const {
   listPracticeFormats,
-  listEnabledPracticeFormats
+  listLearnerPracticeFormats
 } = require("../../server/generation/episodePracticeFormatRegistry");
 
 const BASELINE_CORPUS = path.join(__dirname, "..", "corpus", "phase6-baseline.json");
@@ -56,10 +56,14 @@ test("baseline corpus has expected enabled / disabled split", () => {
   const result = loadCorpus(BASELINE_CORPUS);
   const enabled = result.corpus.cases.filter((c) => c.enabled !== false);
   const disabled = result.corpus.cases.filter((c) => c.enabled === false);
-  // Image coverage is part of every standard baseline run: all 24 cases are
-  // enabled, including the six image-bearing cases backed by synthetic fixtures.
-  assert.equal(enabled.length, 24);
-  assert.equal(disabled.length, 0);
+  // 16 cases are evaluated (Auto, Dialogue Practice, Progressive Sentence Drill). The eight
+  // Transformation Drill and Vocabulary Drill cases are retired (issue #36): kept as historical
+  // records, disabled, each with a reason. Before #36 all 24 were enabled.
+  assert.equal(enabled.length, 16);
+  assert.equal(disabled.length, 8);
+  assert.ok(disabled.every((c) => ["transformation_drill", "vocabulary_drill"].includes(c.practiceFormat)));
+  assert.ok(disabled.every((c) => typeof c.disabledReason === "string" && c.disabledReason.length > 0));
+  assert.ok(enabled.every((c) => ["auto", "dialogue_practice", "progressive_sentence_drill", "active_production_drill", "guided_grammar_lesson"].includes(c.practiceFormat)));
 });
 
 test("rejects duplicate case ids", () => {
@@ -82,18 +86,18 @@ test("rejects invalid practice format", () => {
   assert.equal(result.ok, false);
 });
 
-test("a corpus may request exactly the formats the registry has enabled", () => {
+test("an enabled corpus case may request Auto or a format the learner is offered", () => {
   const dir = tempDir();
   fs.writeFileSync(path.join(dir, "form.png"), TINY_PNG);
   const loadWithFormat = (practiceFormat) => loadCorpus(writeCorpus(dir, minimalCorpus([
     { id: "format-case", title: "A", input: { text: "x", imagePaths: ["./form.png"] }, practiceFormat }
   ])));
 
-  // Read from the registry itself, so enabling a format in the app is all it
-  // takes for the evaluator to accept it.
-  const enabledIds = listEnabledPracticeFormats().map((entry) => entry.id);
-  assert.ok(enabledIds.includes("guided_grammar_lesson"));
-  for (const practiceFormat of enabledIds) {
+  // Read from the registry itself, so offering a format in the app is all it takes for the
+  // evaluator to accept it. Retired formats are enabled in the registry but not offered.
+  const learnerIds = listLearnerPracticeFormats().map((entry) => entry.id);
+  assert.deepEqual(learnerIds.slice().sort(), ["active_production_drill", "dialogue_practice", "guided_grammar_lesson", "progressive_sentence_drill"]);
+  for (const practiceFormat of ["auto", ...learnerIds]) {
     const result = loadWithFormat(practiceFormat);
     assert.equal(result.ok, true, `${practiceFormat}: ${JSON.stringify(result.errors)}`);
   }
@@ -154,31 +158,25 @@ test("disabled case referencing a missing image is allowed", () => {
   assert.equal(result.ok, true, JSON.stringify(result.errors));
 });
 
-test("enabled transformation_drill requires at least one source image", () => {
+test("retired formats cannot be enabled in a corpus, but stay valid as disabled historical cases", () => {
   const dir = tempDir();
-  const imagePath = path.join(dir, "form.png");
-  fs.writeFileSync(imagePath, TINY_PNG);
+  fs.writeFileSync(path.join(dir, "form.png"), TINY_PNG);
 
-  // Text-only is rejected.
-  const textOnly = loadCorpus(writeCorpus(dir, minimalCorpus([
-    { id: "tx-text", title: "A", input: { text: "x" }, practiceFormat: "transformation_drill" }
-  ])));
-  assert.equal(textOnly.ok, false);
-  assert.ok(textOnly.errors.some((e) => /transformation_drill/i.test(e) && /image/i.test(e)));
+  for (const practiceFormat of ["transformation_drill", "vocabulary_drill"]) {
+    // Enabled: rejected with an explanation, never quietly swapped for another format.
+    const enabled = loadCorpus(writeCorpus(dir, minimalCorpus([
+      { id: "retired-on", title: "A", input: { text: "x", imagePaths: ["./form.png"] }, practiceFormat }
+    ])));
+    assert.equal(enabled.ok, false, practiceFormat);
+    assert.ok(enabled.errors.some((e) => e.includes(practiceFormat) && /retired and cannot be enabled/.test(e)), JSON.stringify(enabled.errors));
 
-  // Several images are accepted, like every other practice format.
-  const second = path.join(dir, "form2.png");
-  fs.writeFileSync(second, TINY_PNG);
-  const multiImage = loadCorpus(writeCorpus(dir, minimalCorpus([
-    { id: "tx-multi", title: "A", input: { imagePaths: ["./form.png", "./form2.png"] }, practiceFormat: "transformation_drill" }
-  ])));
-  assert.equal(multiImage.ok, true, JSON.stringify(multiImage.errors));
-
-  // One image is accepted.
-  const single = loadCorpus(writeCorpus(dir, minimalCorpus([
-    { id: "tx-single", title: "A", input: { imagePaths: ["./form.png"] }, practiceFormat: "transformation_drill" }
-  ])));
-  assert.equal(single.ok, true, JSON.stringify(single.errors));
+    // Disabled with a reason: kept as a historical record and valid.
+    const historical = loadCorpus(writeCorpus(dir, minimalCorpus([
+      { id: "retired-off", title: "A", enabled: false, disabledReason: "Retired format.", input: { text: "x" }, practiceFormat }
+    ])));
+    assert.equal(historical.ok, true, JSON.stringify(historical.errors));
+    assert.equal(historical.corpus.cases[0].practiceFormat, practiceFormat, "the historical format is preserved as written");
+  }
 });
 
 test("buildImageDescriptor produces metadata, sha256 and a data url", () => {

@@ -44,12 +44,22 @@ const MODE_WARNINGS = Object.freeze({
   custom: "Службы заданы по отдельности (ALLOW_MODE_OVERRIDES=1). Часть вызовов может быть платной."
 });
 
-// Live needs these (names only, never values). Missing ones are reported, not fatal: the
-// library and playback still work, and generation fails with its own clear error.
-const LIVE_REQUIRED = Object.freeze([
-  { label: "модель (Azure OpenAI)", anyOf: [["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_DEPLOYMENT"]] },
-  { label: "озвучка (Azure Speech)", anyOf: [["AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"], ["AZURE_SPEECH_KEY", "AZURE_SPEECH_ENDPOINT"]] }
-]);
+// What a real service needs, mirroring the real providers (providerAdapter.js, azureSpeechConfig.js).
+// Only names are ever reported, never values. A missing setting is a warning, not fatal: the library
+// and playback still work, and generation fails with its own clear error.
+const MODEL_REQUIREMENTS = Object.freeze({
+  azure_openai: {
+    label: "модель (Azure OpenAI)",
+    required: ["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_DEPLOYMENT"]
+  },
+  openai_compatible: {
+    label: "модель (совместимый API)",
+    required: ["MODEL_BASE_URL", "MODEL_API_KEY", "MODEL_NAME"]
+  }
+});
+// Azure Speech needs a key and a voice, plus a region or an explicit endpoint (the locale has a default).
+const SPEECH_REQUIRED = Object.freeze(["AZURE_SPEECH_KEY", "AZURE_SPEECH_VOICE"]);
+const SPEECH_REGION_OR_ENDPOINT = Object.freeze(["AZURE_SPEECH_REGION", "AZURE_SPEECH_ENDPOINT"]);
 
 function readText(env, name) {
   const value = env && env[name];
@@ -60,12 +70,34 @@ function isTruthyFlag(value) {
   return value === "1" || value === "true" || value === "yes";
 }
 
-function findMissingLiveConfig(env) {
+function isSet(env, name) {
+  return String((env && env[name]) || "").trim() !== "";
+}
+
+// Only the services that are really live are checked, so a developer mix (for example real
+// generation with mock speech) is not blamed for Azure Speech settings it does not use.
+// Returns [{ label, variables }] where variables are the names still missing.
+function findMissingLiveConfig(env, modes) {
   const missing = [];
-  for (const requirement of LIVE_REQUIRED) {
-    const satisfied = requirement.anyOf.some((names) => names.every((name) => String((env && env[name]) || "").trim() !== ""));
-    if (!satisfied) {
-      missing.push({ label: requirement.label, variables: requirement.anyOf[0] });
+  if (modes.plannerMode === "ai" || modes.generationMode === "real") {
+    const provider = readText(env, "MODEL_PROVIDER") || "openai_compatible";
+    const requirement = MODEL_REQUIREMENTS[provider];
+    if (!requirement) {
+      missing.push({ label: `модель: неизвестный MODEL_PROVIDER «${provider}» (azure_openai или openai_compatible)`, variables: ["MODEL_PROVIDER"] });
+    } else {
+      const absent = requirement.required.filter((name) => !isSet(env, name));
+      if (absent.length > 0) {
+        missing.push({ label: requirement.label, variables: absent });
+      }
+    }
+  }
+  if (modes.speechMode === "real") {
+    const absent = SPEECH_REQUIRED.filter((name) => !isSet(env, name));
+    if (!SPEECH_REGION_OR_ENDPOINT.some((name) => isSet(env, name))) {
+      absent.push(SPEECH_REGION_OR_ENDPOINT.join(" или "));
+    }
+    if (absent.length > 0) {
+      missing.push({ label: "озвучка (Azure Speech)", variables: absent });
     }
   }
   return missing;
@@ -177,9 +209,7 @@ function resolveRuntimeMode(env) {
   const speechProvider = modes.speechMode === "real"
     ? (readText(source, "SPEECH_PROVIDER") || "azure")
     : "mock";
-  const missingLiveConfig = appMode === "live" || modes.plannerMode === "ai" || modes.generationMode === "real" || modes.speechMode === "real"
-    ? findMissingLiveConfig(source)
-    : [];
+  const missingLiveConfig = findMissingLiveConfig(source, modes);
 
   return {
     ok: true,
