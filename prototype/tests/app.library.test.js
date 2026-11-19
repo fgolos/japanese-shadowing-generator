@@ -69,7 +69,7 @@ test("buildTranscriptRoleBadge and debug entries split compact UI from drill-dow
 
   assert.deepEqual(roleBadge, {
     icon: "F",
-    label: "Female speaker",
+    label: "Женский голос",
     roleClass: "speaker_female_ja"
   });
   assert.deepEqual(repeatBadge, {
@@ -77,9 +77,9 @@ test("buildTranscriptRoleBadge and debug entries split compact UI from drill-dow
     visible: true
   });
   assert.deepEqual(debugEntries, [
-    "Role: speaker_female_ja (Female speaker)",
+    "Role: speaker_female_ja (Женский голос)",
     "Interaction: repeat",
-    "Repeat count: x2",
+    "Повторений: ×2",
     "Pause: pause 5980ms",
     "Raw: role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
   ]);
