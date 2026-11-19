@@ -98,7 +98,7 @@
     if (through < 1) {
       return "предыдущих уроков нет";
     }
-    return (through === 1 ? "lesson 1" : "lessons 1\u2013" + through) + " encountered, not necessarily mastered";
+    return (through === 1 ? "урок 1" : "уроки 1\u2013" + through) + " изучались, но не обязательно освоены";
   }
 
   function describeTopic(topic) {
@@ -308,10 +308,10 @@
         + contextOnly.map(function (topic) { return topicHeading(topic) + " (урок " + topic.lessonNumber + ")"; }).join("; ") + ".");
     }
     lines.push(
-      "Mix the two groups: about 40% of the items on the current lesson's targets and about 60% on the earlier targets, in an unpredictable order, so that I must choose the right grammar from the meaning.",
+    "Перемешай упражнения: примерно 40% на грамматику текущего урока и 60% на прежние темы. Я должен самостоятельно выбирать конструкцию по смыслу, без подсказок.",
        "Моё место в курсе (сообщаю сам, это не цитата из учебника): " + describeExposure(context)
         + "; сейчас изучаю урок " + lesson + ".",
-      "Ограничение уровня: используй грамматику и слова не дальше урока " + lesson + " only, and do not use structures from later lessons.",
+    "Ограничение уровня: используй грамматику и слова не дальше урока " + lesson + ". Не включай конструкции из следующих уроков.",
       "Используй естественный разговорный японский. Переводы, подсказки и пояснения должны быть на русском языке.",
       "Цель: самостоятельно выбирать подходящую грамматику по смыслу, без подсказок, в повседневных ситуациях.",
        "Идентификаторы тем в каталоге (справочно): " + state.current.concat(state.earlier).map(function (topic) { return topic.id; }).join(", ") + "."
@@ -363,11 +363,11 @@
     refreshed: "Запрос обновлён для текущего урока. Генерация ещё не запускалась.",
     unchanged: "Запрос для текущего урока уже подготовлен.",
     kept: "В запросе уже есть ваш текст, поэтому он сохранён. Очистите поле, чтобы подготовить новый запрос.",
-    reusing: "You are reusing a saved episode's inputs. Press New to start a fresh request first.",
+    reusing: "Сейчас используются параметры сохранённого занятия. Нажмите «Создать», чтобы начать новый запрос.",
     unavailable: "Учебный контекст недоступен.",
     catalogUnavailable: "Не удалось загрузить каталог грамматики. Пока нельзя выбрать темы.",
     saved: "Сохранено. Генерация не запускалась.",
-    lessonChanged: "The lesson changed, so the previous lesson's topics are no longer selected. Pick this lesson's topics. Earlier lessons are not marked as completed or mastered.",
+    lessonChanged: "Урок изменён, прежние темы текущего урока сброшены. Выберите темы нового урока. Предыдущие уроки не считаются автоматически освоенными.",
     mixedFilled: "Запрос для смешанного повторения готов. Темы перечислены над полем запроса. Можно изменить текст, затем нажать «Создать занятие».",
     mixedRefreshed: "Запрос для смешанного повторения обновлён. Генерация ещё не запускалась.",
     mixedUnchanged: "Запрос для смешанного повторения уже готов.",
