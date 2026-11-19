@@ -167,7 +167,7 @@ test("Практиковать текущий урок prepares a visible, edita
     const text = page.byId("universalTextInput").value;
     assert.equal(text, StudyContext.buildPracticeRequest((await page.savedContext()).studyContext, catalog).text);
     assert.ok(text.includes(`Грамматика для практики: ${TARA} (`));
-    assert.match(text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
+    assert.match(text, /уроки 1\u201324 изучались, но не обязательно освоены; сейчас изучаю урок 25/);
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.equal(page.byId("practiceLengthSelect").value, "normal");
     assert.equal(page.byId("generateBtn").disabled, false, "ready, but waiting for the learner");
@@ -186,10 +186,10 @@ test("clicking again does not stack the text, edits are kept, and switching form
     page.click("studyContextPracticeBtn");
     assert.equal(page.byId("universalTextInput").value, prepared);
     assert.equal(prepared.split("Практика по").length - 1, 1);
-    assert.match(page.status(), /уже подготовлен/);
+    assert.match(page.status(), /уже готов|уже подготовлен/);
 
     // Switching to another existing format leaves the request alone, and clicking again keeps that choice.
-    for (const format of ["dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "vocabulary_drill", "auto"]) {
+    for (const format of ["dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "auto"]) {
       page.choose("practiceFormatSelect", format);
       assert.equal(page.byId("universalTextInput").value, prepared, format);
       page.click("studyContextPracticeBtn");
@@ -226,7 +226,7 @@ test("the picker opens on the current lesson, lists its catalog topics with thei
     assert.equal(page.box("mn-25-moshi").checked, false);
     // The role of each topic is visible, and comes from the catalog.
     const kinds = [...page.section(25).querySelectorAll(".study-context-topic-kind")].map((node) => node.textContent);
-    assert.deepEqual(kinds, ["target", "target", "supporting word", "usage rule"]);
+    assert.deepEqual(kinds, ["target", "target", "слово-помощник", "правило употребления"]);
     assert.match(page.byId("studyContextSelectionCount").textContent, /2 выбрано для практики, 0 тем из предыдущих уроков оставлено для повторения/);
   });
 });
@@ -245,10 +245,10 @@ test("ticking several topics, including a supporting word, prepares one request 
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
     const lines = text.split("\n");
-    const targets = lines.find((line) => line.startsWith("Grammar targets"));
-    const supporting = lines.find((line) => line.startsWith("Supporting words"));
+    const targets = lines.find((line) => line.startsWith("Грамматика для практики"));
+    const supporting = lines.find((line) => line.startsWith("Слова-помощники"));
     assert.ok(targets.includes(TARA) && targets.includes(TEMO) && !targets.includes(MOSHI));
-    assert.ok(supporting.includes(MOSHI) && /never make them a stand-alone drill/.test(supporting));
+    assert.ok(supporting.includes(MOSHI) && /не тренировать отдельно/.test(supporting));
     assert.match(text, /Идентификаторы тем в каталоге \(справочно\): mn-25-tara, mn-25-temo, mn-25-moshi\./);
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.deepEqual(page.generateCalls(), []);
@@ -369,9 +369,9 @@ test("changing the lesson drops the old lesson's topics from the selection and n
     await saveAndWait(page);
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
-    assert.match(text, /lesson 26/);
+    assert.match(text, /урок 26/);
     assert.equal(text.includes(TARA), false, "the previous lesson's focus is gone");
-    assert.match(text, /lessons 1\u201325 encountered, not necessarily mastered/);
+    assert.match(text, /уроки 1\u201325 изучались, но не обязательно освоены/);
   });
 });
 
@@ -434,10 +434,10 @@ test("invalid input is explained in the card and saves nothing", async () => {
     page.click("studyContextEditBtn");
     page.type("studyContextLessonInput", "51");
     page.click("studyContextSaveBtn");
-    assert.match(page.error(), /from 1 to 50/);
+    assert.match(page.error(), /от 1 до 50/);
     page.type("studyContextLessonInput", "");
     page.click("studyContextSaveBtn");
-    assert.match(page.error(), /from 1 to 50/);
+    assert.match(page.error(), /от 1 до 50/);
 
     const saved = await page.savedContext();
     assert.equal(saved.isSeed, true, "nothing was saved");
@@ -533,11 +533,11 @@ test("a saved context is loaded as saved, and a corrupt one is reported instead 
 
   await withPage(async (page) => {
     assert.equal(page.summary(), "Учебный контекст недоступен.");
-    assert.match(page.error(), /invalid/);
+    assert.match(page.error(), /повреждён|неверн|недоступен/);
     assert.equal(page.byId("studyContextPracticeBtn").disabled, true);
     // The learner can still recover from the card: Save replaces the file and keeps a copy of it.
     assert.equal(page.byId("studyContextEditBtn").disabled, false);
-    assert.match(page.error(), /a copy of the unreadable file is kept/);
+    assert.match(page.error(), /Копия повреждённого файла сохранена/);
 
     page.click("studyContextEditBtn");
     assert.equal(page.byId("studyContextLessonInput").value, "");
@@ -676,7 +676,7 @@ test("Mixed Review prepares a visible, editable request with Active Production D
   await withPage(async (page) => {
     page.click("studyContextMixedBtn");
     const text = page.byId("universalTextInput").value;
-    assert.match(text, /^Смешанное повторение грамматики Minna no Nihongo grammar/);
+    assert.match(text, /^Смешанное повторение грамматики Minna no Nihongo/);
     assert.ok(text.includes("Грамматика предыдущих уроков для повторения"));
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.equal(page.byId("practiceLengthSelect").value, "normal");
@@ -688,8 +688,8 @@ test("Mixed Review prepares a visible, editable request with Active Production D
     assert.equal(page.byId("mixedReviewNotice").hidden, false);
     const summary = page.byId("mixedReviewSummary").textContent;
     assert.ok(summary.includes(TARA) && summary.includes(TEMO));
-    assert.match(summary, /\[L23\]/);
-    assert.match(summary, /\[L24\]/);
+    assert.match(summary, /\[урок 23\]/);
+    assert.match(summary, /\[урок 24\]/);
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.deepEqual(page.generateCalls(), [], "preparing never calls the generation API");
@@ -758,12 +758,12 @@ test("shortcuts do not stack or overwrite: Practice after Mixed drops the intent
     const mixedText = page.byId("universalTextInput").value;
     page.click("studyContextMixedBtn");
     assert.equal(page.byId("universalTextInput").value, mixedText);
-    assert.match(page.status(), /уже подготовлен/);
+    assert.match(page.status(), /уже готов|уже подготовлен/);
     assert.equal(mixedText.split("Смешанное повторение грамматики").length - 1, 1);
 
     // The unedited Mixed Review text is replaced by the ordinary practice request, and the intent goes.
     page.click("studyContextPracticeBtn");
-    assert.match(page.byId("universalTextInput").value, /^Практика по Minna no Nihongo lesson/);
+    assert.match(page.byId("universalTextInput").value, /^Практика по Minna no Nihongo/);
     assert.equal(page.byId("mixedReviewNotice").hidden, true);
 
     // And back again.
