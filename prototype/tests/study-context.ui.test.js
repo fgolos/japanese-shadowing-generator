@@ -149,7 +149,7 @@ async function saveAndWait(page) {
 
 test("the card shows the seed topics, labelled as unsaved, and the generate form starts untouched", async () => {
   await withPage(async (page) => {
-    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}, ${TEMO}`);
+    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, ${TEMO}`);
     assert.equal(page.byId("studyContextSeedNote").hidden, false);
     assert.equal(page.byId("studyContextPracticeBtn").disabled, false);
     // Normal generation is unchanged: nothing is injected into the form.
@@ -161,17 +161,17 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
   });
 });
 
-test("Practice current lesson prepares a visible, editable request with Active Production Drill at Normal and starts nothing", async () => {
+test("Практиковать текущий урок prepares a visible, editable request with Active Production Drill at Normal and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
     assert.equal(text, StudyContext.buildPracticeRequest((await page.savedContext()).studyContext, catalog).text);
-    assert.ok(text.includes(`Grammar targets to practise: ${TARA} (`));
+    assert.ok(text.includes(`Грамматика для практики: ${TARA} (`));
     assert.match(text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.equal(page.byId("practiceLengthSelect").value, "normal");
     assert.equal(page.byId("generateBtn").disabled, false, "ready, but waiting for the learner");
-    assert.match(page.status(), /Nothing has been generated yet/);
+    assert.match(page.status(), /Генерация ещё не запускалась/);
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.deepEqual(page.generateCalls(), [], "preparing never calls the generation API");
@@ -185,8 +185,8 @@ test("clicking again does not stack the text, edits are kept, and switching form
 
     page.click("studyContextPracticeBtn");
     assert.equal(page.byId("universalTextInput").value, prepared);
-    assert.equal(prepared.split("Practice my current").length - 1, 1);
-    assert.match(page.status(), /already prepared/);
+    assert.equal(prepared.split("Практика по").length - 1, 1);
+    assert.match(page.status(), /уже подготовлен/);
 
     // Switching to another existing format leaves the request alone, and clicking again keeps that choice.
     for (const format of ["dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "vocabulary_drill", "auto"]) {
@@ -203,7 +203,7 @@ test("clicking again does not stack the text, edits are kept, and switching form
     page.type("universalTextInput", edited);
     page.click("studyContextPracticeBtn");
     assert.equal(page.byId("universalTextInput").value, edited);
-    assert.match(page.status(), /left as you wrote it/);
+    assert.match(page.status(), /сохранён/);
     assert.deepEqual(page.generateCalls(), []);
   });
 });
@@ -227,7 +227,7 @@ test("the picker opens on the current lesson, lists its catalog topics with thei
     // The role of each topic is visible, and comes from the catalog.
     const kinds = [...page.section(25).querySelectorAll(".study-context-topic-kind")].map((node) => node.textContent);
     assert.deepEqual(kinds, ["target", "target", "supporting word", "usage rule"]);
-    assert.match(page.byId("studyContextSelectionCount").textContent, /2 selected for practice, 0 earlier topics kept for review/);
+    assert.match(page.byId("studyContextSelectionCount").textContent, /2 выбрано для практики, 0 тем из предыдущих уроков оставлено для повторения/);
   });
 });
 
@@ -235,12 +235,12 @@ test("ticking several topics, including a supporting word, prepares one request 
   await withPage(async (page) => {
     page.click("studyContextEditBtn");
     page.tick("mn-25-moshi");
-    assert.match(page.byId("studyContextSelectionCount").textContent, /3 selected for practice/);
+    assert.match(page.byId("studyContextSelectionCount").textContent, /3 выбрано для практики/);
     await saveAndWait(page);
 
     const saved = (await page.savedContext()).studyContext;
     assert.deepEqual(saved.currentFocusTopicIds, ["mn-25-tara", "mn-25-temo", "mn-25-moshi"]);
-    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}, ${TEMO}, ${MOSHI}`);
+    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, ${TEMO}, ${MOSHI}`);
 
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
@@ -249,7 +249,7 @@ test("ticking several topics, including a supporting word, prepares one request 
     const supporting = lines.find((line) => line.startsWith("Supporting words"));
     assert.ok(targets.includes(TARA) && targets.includes(TEMO) && !targets.includes(MOSHI));
     assert.ok(supporting.includes(MOSHI) && /never make them a stand-alone drill/.test(supporting));
-    assert.match(text, /Catalog topic ids \(reference\): mn-25-tara, mn-25-temo, mn-25-moshi\./);
+    assert.match(text, /Идентификаторы тем в каталоге \(справочно\): mn-25-tara, mn-25-temo, mn-25-moshi\./);
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.deepEqual(page.generateCalls(), []);
   });
@@ -264,8 +264,8 @@ test("selecting only a supporting word is allowed and prepared as context, not a
     await saveAndWait(page);
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
-    assert.equal(text.includes("Grammar targets to practise"), false);
-    assert.match(text, /No stand-alone grammar target is selected/);
+    assert.equal(text.includes("Грамматика для практики"), false);
+    assert.match(text, /Нет выбранной самостоятельной грамматической конструкции/);
     assert.ok(text.includes(MOSHI));
   });
 });
@@ -278,15 +278,15 @@ test("an empty selection is explained, and the lesson shortcut stays unavailable
     await saveAndWait(page);
 
     assert.equal((await page.savedContext()).studyContext.currentFocusTopicIds.length, 0);
-    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 no topics selected");
+    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 темы не выбраны");
     assert.equal(page.byId("studyContextPracticeBtn").disabled, true);
-    assert.match(page.status(), /Select at least one topic of the current lesson/);
-    assert.match(page.status(), /A lesson number alone does not say what to practise/);
+    assert.match(page.status(), /выберите хотя бы одну тему/);
+    assert.match(page.status(), /Одного номера урока недостаточно/);
     assert.equal(page.byId("universalTextInput").value, "");
   });
 });
 
-test("earlier lessons can be searched and ticked for review: stored, never added to the current request", async () => {
+test("предыдущих уроковs can be searched and ticked for review: stored, never added to the current request", async () => {
   await withPage(async (page) => {
     page.click("studyContextEditBtn");
     // A search finds a topic by its Japanese label and opens its lesson.
@@ -299,13 +299,13 @@ test("earlier lessons can be searched and ticked for review: stored, never added
     page.type("studyContextSearchInput", "");
     assert.ok(page.visibleTopics().length > 100, "clearing the search shows the topics again");
     page.tick("mn-24-kuremasu");
-    assert.match(page.byId("studyContextSelectionCount").textContent, /2 selected for practice, 2 earlier topics kept for review/);
+    assert.match(page.byId("studyContextSelectionCount").textContent, /2 выбрано для практики, 2 тем из предыдущих уроков оставлено для повторения/);
     await saveAndWait(page);
 
     const saved = (await page.savedContext()).studyContext;
     assert.deepEqual(saved.reviewTopicIds, ["mn-19-koto-ga-arimasu", "mn-24-kuremasu"]);
-    assert.deepEqual(saved.currentFocusTopicIds, ["mn-25-tara", "mn-25-temo"], "review ticks do not become the focus");
-    assert.match(page.summary(), /Review: 2 topics$/);
+    assert.deepEqual(saved.currentFocusTopicIds, ["mn-25-tara", "mn-25-temo"], "галочки для повторения do not become the focus");
+    assert.match(page.summary(), /Для повторения: 2$/);
 
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
@@ -327,7 +327,7 @@ test("later lessons are preview-only: hidden by default, never selectable, and n
     page.section(26).open = true;
     page.tick("mn-26-n-desu");
     assert.equal(page.box("mn-26-n-desu").checked, false, "a disabled preview box cannot be ticked");
-    assert.match(page.byId("studyContextSelectionCount").textContent, /2 selected for practice/);
+    assert.match(page.byId("studyContextSelectionCount").textContent, /2 выбрано для практики/);
 
     page.byId("studyContextPreviewToggle").click();
     assert.equal(page.section(26).hidden, true);
@@ -346,8 +346,8 @@ test("changing the lesson drops the old lesson's topics from the selection and n
     page.type("studyContextLessonInput", "26");
     assert.equal(page.section(26).open, true, "the new current lesson opens");
     assert.equal(page.box("mn-25-tara").checked, false, "lesson 25's topics are no longer ticked");
-    assert.match(page.status(), /Earlier lessons are not marked as completed or mastered/);
-    assert.match(page.byId("studyContextSelectionCount").textContent, /0 selected for practice, 0 earlier topics/);
+    assert.match(page.status(), /Предыдущие уроки не считаются автоматически освоенными/);
+    assert.match(page.byId("studyContextSelectionCount").textContent, /0 выбрано для практики, 0 тем из предыдущих уроков/);
 
     await saveAndWait(page);
     const saved = (await page.savedContext()).studyContext;
@@ -355,7 +355,7 @@ test("changing the lesson drops the old lesson's topics from the selection and n
     assert.deepEqual(saved.currentFocusTopicIds, []);
     assert.deepEqual(saved.reviewTopicIds, [], "moving on is not review");
     assert.equal("encounteredThrough" in saved, false);
-    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Lesson 26 (studying) \u00B7 no topics selected");
+    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Урок 26 (изучаю) \u00B7 темы не выбраны");
     assert.equal(page.byId("studyContextPracticeBtn").disabled, true, "no topics, no shortcut");
     assert.equal(page.byId("studyContextSeedNote").hidden, true, "a saved context is no longer a seed");
 
@@ -413,7 +413,7 @@ test("typed free text stays available, belongs to its lesson, and a stale copy i
     await saveAndWait(page);
     assert.deepEqual((await page.savedContext()).studyContext.legacyFocusText, ["my own note", "another"]);
     page.click("studyContextPracticeBtn");
-    assert.ok(page.byId("universalTextInput").value.includes("Other focus I typed myself: my own note, another."));
+    assert.ok(page.byId("universalTextInput").value.includes("Мои дополнительные темы: my own note, another."));
 
     // Changing the lesson clears the typed focus field when it still holds the old lesson's text.
     page.click("studyContextEditBtn");
@@ -445,7 +445,7 @@ test("invalid input is explained in the card and saves nothing", async () => {
 
     page.click("studyContextCancelBtn");
     assert.equal(page.byId("studyContextEditor").hidden, true);
-    assert.equal(page.summary().includes("Lesson 25"), true);
+    assert.equal(page.summary().includes("Урок 25"), true);
   });
 });
 
@@ -503,12 +503,12 @@ test("a normal free-text request without the shortcut sends exactly what was typ
   }, { savedContext: v2() });
 });
 
-test("a saved v1 context is upgraded on load, with the learner told, and is only rewritten when they Save", async () => {
+test("a saved v1 context is обновлён on load, with the learner told, and is only rewritten when they Save", async () => {
   await withPage(async (page) => {
-    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}, my own note`);
+    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, my own note`);
     assert.equal(page.byId("studyContextSeedNote").hidden, true);
-    assert.match(page.status(), /upgraded/);
-    assert.match(page.status(), /derived from the current lesson/);
+    assert.match(page.status(), /обновлён/);
+    assert.match(page.status(), /определяются автоматически/);
     assert.equal(JSON.parse(fs.readFileSync(page.studyContextFile, "utf8")).schemaVersion, 1, "loading does not rewrite the file");
 
     page.click("studyContextEditBtn");
@@ -521,18 +521,18 @@ test("a saved v1 context is upgraded on load, with the learner told, and is only
     assert.deepEqual(stored.currentFocusTopicIds, ["mn-25-tara"]);
     assert.deepEqual(stored.legacyFocusText, ["my own note"]);
     assert.ok(fs.existsSync(path.join(path.dirname(page.studyContextFile), "study-context.v1.backup.json")));
-    assert.match(page.status(), /^Saved/);
+    assert.match(page.status(), /^Сохранено/);
   }, { savedContext: v1({ currentGrammarFocus: [TARA, "my own note"] }) });
 });
 
 test("a saved context is loaded as saved, and a corrupt one is reported instead of replaced by the seed", async () => {
   await withPage(async (page) => {
-    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Lesson 30 (studying) \u00B7 focus I typed");
+    assert.equal(page.summary(), "Minna no Nihongo \u00B7 Урок 30 (изучаю) \u00B7 focus I typed");
     assert.equal(page.byId("studyContextSeedNote").hidden, true);
   }, { savedContext: v2({ currentLesson: 30, currentFocusTopicIds: [], legacyFocusText: ["focus I typed"] }) });
 
   await withPage(async (page) => {
-    assert.equal(page.summary(), "Study context is unavailable.");
+    assert.equal(page.summary(), "Учебный контекст недоступен.");
     assert.match(page.error(), /invalid/);
     assert.equal(page.byId("studyContextPracticeBtn").disabled, true);
     // The learner can still recover from the card: Save replaces the file and keeps a copy of it.
@@ -545,7 +545,7 @@ test("a saved context is loaded as saved, and a corrupt one is reported instead 
     page.tick("mn-25-tara");
     await saveAndWait(page);
     assert.equal(page.error(), "");
-    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}`);
+    assert.equal(page.summary(), `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}`);
     assert.equal(page.byId("studyContextPracticeBtn").disabled, false);
     const copy = path.join(path.dirname(page.studyContextFile), "study-context.corrupt.json");
     assert.equal(JSON.parse(fs.readFileSync(copy, "utf8")).currentLesson, 99);
@@ -591,7 +591,7 @@ test("the controller refuses to prepare while a saved episode's inputs are being
   flags.reusing = true;
   document.getElementById("studyContextPracticeBtn").click();
   assert.deepEqual(writes, []);
-  assert.match(document.getElementById("studyContextStatus").textContent, /Press New/);
+  assert.match(document.getElementById("studyContextStatus").textContent, /Нажмите «Создать»/);
 
   flags.reusing = false;
   flags.busy = true;
@@ -608,7 +608,7 @@ test("the controller refuses to prepare while a saved episode's inputs are being
 test("without the catalog the card says so and offers neither the picker nor the shortcut", async () => {
   const { controller, document, writes } = controllerHarness({ catalogFails: true });
   await controller.load();
-  assert.match(document.getElementById("studyContextError").textContent, /topic catalog could not be loaded/);
+  assert.match(document.getElementById("studyContextError").textContent, /Не удалось загрузить каталог/);
   assert.equal(document.getElementById("studyContextPracticeBtn").disabled, true);
   assert.equal(document.getElementById("studyContextEditBtn").disabled, true);
   assert.deepEqual(writes, []);
@@ -626,7 +626,7 @@ test("the page and script are wired: the card, its controls and the script tag e
   }
   assert.equal(html.includes("studyContextEncounteredInput"), false, "the redundant 'lessons encountered' field is gone");
   assert.ok(html.indexOf("scripts/study-context.js") < html.indexOf("scripts/app.js"));
-  assert.ok(html.includes("Practice current lesson"));
+  assert.ok(html.includes("Практиковать текущий урок"));
 
   // The controller never reaches the generation route.
   const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "study-context.js"), "utf8");
@@ -644,13 +644,13 @@ const MIXED_TOPICS = {
 };
 const MIXED_INTENT = { currentTopicIds: MIXED_TOPICS.currentFocusTopicIds, reviewTopicIds: MIXED_TOPICS.reviewTopicIds };
 
-test("Mixed Review is disabled with an explanation until a current target and an earlier target are saved; Practice current lesson still works", async () => {
+test("Mixed Review is disabled with an explanation until a current target and an earlier target are saved; Практиковать текущий урок still works", async () => {
   await withPage(async (page) => {
-    // The seed has current topics but nothing from earlier lessons.
+    // The seed has current topics but nothing from предыдущих уроковs.
     assert.equal(page.byId("studyContextMixedBtn").disabled, true);
     assert.equal(page.byId("studyContextMixedHint").hidden, false);
-    assert.match(page.byId("studyContextMixedHint").textContent, /earlier lesson/);
-    assert.match(page.byId("studyContextMixedHint").textContent, /supporting words and usage rules do not count/);
+    assert.match(page.byId("studyContextMixedHint").textContent, /предыдущих уроков/);
+    assert.match(page.byId("studyContextMixedHint").textContent, /Слова-помощники и правила не считаются/);
     assert.equal(page.byId("studyContextPracticeBtn").disabled, false, "the existing shortcut is independent");
 
     // Ticking an earlier TARGET makes it available.
@@ -659,16 +659,16 @@ test("Mixed Review is disabled with an explanation until a current target and an
     page.tick("mn-23-toki-tense");
     await saveAndWait(page);
     assert.equal(page.byId("studyContextMixedBtn").disabled, false);
-    assert.match(page.byId("studyContextMixedHint").textContent, /4 of 10 items on the current lesson and 6 on earlier topics/);
+    assert.match(page.byId("studyContextMixedHint").textContent, /4 из 10 упражнений на текущий урок и 6 на предыдущую грамматику/);
 
-    // A supporting word alone from an earlier lesson is not enough.
+    // A supporting word alone from an предыдущих уроков is not enough.
     page.click("studyContextEditBtn");
     page.tick("mn-23-toki-tense");
     page.box("mn-18-nakanaka").closest("details").open = true;
     page.tick("mn-18-nakanaka");
     await saveAndWait(page);
     assert.equal(page.byId("studyContextMixedBtn").disabled, true);
-    assert.match(page.byId("studyContextMixedHint").textContent, /supporting words and usage rules do not count/);
+    assert.match(page.byId("studyContextMixedHint").textContent, /Слова-помощники и правила не считаются/);
   });
 });
 
@@ -676,13 +676,13 @@ test("Mixed Review prepares a visible, editable request with Active Production D
   await withPage(async (page) => {
     page.click("studyContextMixedBtn");
     const text = page.byId("universalTextInput").value;
-    assert.match(text, /^Mixed review of my Minna no Nihongo grammar/);
-    assert.ok(text.includes("Earlier grammar targets to review"));
+    assert.match(text, /^Смешанное повторение грамматики Minna no Nihongo grammar/);
+    assert.ok(text.includes("Грамматика предыдущих уроков для повторения"));
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
     assert.equal(page.byId("practiceLengthSelect").value, "normal");
     assert.equal(page.byId("generateBtn").disabled, false);
-    assert.match(page.status(), /Mixed Review request prepared/);
-    assert.match(page.status(), /Nothing has been generated yet/);
+    assert.match(page.status(), /Запрос для смешанного повторения готов/);
+    assert.match(page.status(), /Генерация ещё не запускалась/);
 
     // The topics that will be requested are visible before Generate.
     assert.equal(page.byId("mixedReviewNotice").hidden, false);
@@ -758,12 +758,12 @@ test("shortcuts do not stack or overwrite: Practice after Mixed drops the intent
     const mixedText = page.byId("universalTextInput").value;
     page.click("studyContextMixedBtn");
     assert.equal(page.byId("universalTextInput").value, mixedText);
-    assert.match(page.status(), /already prepared/);
-    assert.equal(mixedText.split("Mixed review of my").length - 1, 1);
+    assert.match(page.status(), /уже подготовлен/);
+    assert.equal(mixedText.split("Смешанное повторение грамматики").length - 1, 1);
 
     // The unedited Mixed Review text is replaced by the ordinary practice request, and the intent goes.
     page.click("studyContextPracticeBtn");
-    assert.match(page.byId("universalTextInput").value, /^Practice my current Minna no Nihongo lesson/);
+    assert.match(page.byId("universalTextInput").value, /^Практика по Minna no Nihongo lesson/);
     assert.equal(page.byId("mixedReviewNotice").hidden, true);
 
     // And back again.
@@ -777,7 +777,7 @@ test("shortcuts do not stack or overwrite: Practice after Mixed drops the intent
     page.type("universalTextInput", edited);
     page.click("studyContextMixedBtn");
     assert.equal(page.byId("universalTextInput").value, edited);
-    assert.match(page.status(), /left as you wrote it/);
+    assert.match(page.status(), /сохранён/);
     assert.equal(page.byId("mixedReviewNotice").hidden, true);
     assert.deepEqual(page.generateCalls(), []);
   }, { savedContext: v2(MIXED_TOPICS) });
