@@ -576,9 +576,11 @@ test("the root opens the learning app and the creation page remains available", 
     for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
       assert.equal((await fetch(`${page.origin}${url}`)).status, 200, url);
     }
-    const legacy = await (await fetch(`${page.origin}/`)).text();
-    assert.match(legacy, /href="\/app\/"/);
-    assert.match(legacy, /Создать занятие/);
+    const home = await (await fetch(`${page.origin}/`)).text();
+    assert.match(home, /Мой японский/);
+    const creation = await (await fetch(`${page.origin}/create`)).text();
+    assert.match(creation, /href="\/app\/"/);
+    assert.match(creation, /Создать занятие/);
     const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
     assert.ok(!/ux-preview|UxPreview|setInterval/.test(demoFiles), "the production app uses no demo code and no timer");
   });
