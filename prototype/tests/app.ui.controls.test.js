@@ -115,7 +115,7 @@ test("only Auto and the four approved practice formats are listed", () => {
   assert.match(html, /value="transformation_drill"/);
   assert.match(html, /value="progressive_sentence_drill"/);
   assert.match(html, /value="dialogue_practice"/);
-  assert.match(html, /value="vocabulary_drill"/);
+  assert.doesNotMatch(html, /value="vocabulary_drill"/);
   assert.match(html, /value="guided_grammar_lesson"/);
   assert.match(html, /value="active_production_drill"/);
   // No disabled "coming later" fictional formats remain.
