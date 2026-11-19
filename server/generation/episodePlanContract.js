@@ -561,10 +561,11 @@ function validateEpisodePlan(plan) {
   // legacy format IDs remain supported by the developer-facing API.
   if (requestedPracticeFormat === AUTO_PRACTICE_FORMAT
     && !isAutoSelectableFormat(selectedPracticeFormat)) {
-    return reject(
-      EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SELECTED_FORMAT_DISABLED,
-      "Automatic planner selected a retired format."
-    );
+    return {
+      ok: false,
+      errorCodes: [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_SELECTED_FORMAT_DISABLED],
+      userMessage: "Automatic planner selected a retired format."
+    };
   }
 
   // An explicitly requested format must always remain selected. There is no
