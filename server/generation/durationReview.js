@@ -34,6 +34,11 @@ const CANONICAL_CONTENT_ANCHORS = Object.freeze({
     sectionType: "transformation_practice",
     anchor: /^tp-item-\d+-answer-clear$/
   }),
+  active_production_drill: Object.freeze({
+    drillType: "activeProduction",
+    sectionType: "production_practice",
+    anchor: /^ap-step-\d+-ja$/
+  }),
   dialogue_practice: Object.freeze({
     drillType: "dialogue",
     sectionType: "natural_dialogue_first",

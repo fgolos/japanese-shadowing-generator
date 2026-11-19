@@ -24,7 +24,7 @@
     },
     "episode_type": {
       "type": "string",
-      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill", "vocabulary_drill", "guided_grammar_lesson"]
+      "enum": ["dialogue_practice", "shadowing_marathon", "progressive_grammar_drill", "transformation_drill", "textbook_exercise_drill", "vocabulary_drill", "guided_grammar_lesson", "active_production_drill"]
     },
     "title": {
       "type": "string",
@@ -324,6 +324,69 @@
                     "properties": {
                       "type": {
                         "const": "progressive_sentences"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_outro"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": {
+            "const": "active_production_drill"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "brief_intro"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/section"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "production_practice"
                       }
                     }
                   }

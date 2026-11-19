@@ -143,6 +143,13 @@ function buildGenerationServiceInput(plannedGenerationInput) {
       }, generatorInput.communicativeObjective !== undefined && generatorInput.communicativeObjective !== null
         ? { communicativeObjective: generatorInput.communicativeObjective }
         : {});
+    case PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL:
+      return Object.assign(common, {
+        topic: generatorInput.topic,
+        grammarFocus: generatorInput.grammarFocus,
+        learnerBoundaryText: generatorInput.learnerBoundaryText,
+        bannedConcepts: generatorInput.bannedConcepts
+      });
     case PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL:
       return Object.assign(common, {
         topic: generatorInput.topic,

@@ -1,0 +1,101 @@
+"use strict";
+
+// Independent linguistic reviewer for Active Production Drill items.
+//
+// The deterministic policy proves only structural facts (languages, length,
+// duplicates, no grammar label in the cue). Whether a cue is faithful and clear,
+// whether the model is natural Japanese that really answers the cue, and whether
+// the cue leaves room for other correct answers are judgements for this reviewer.
+// It returns {id, valid, checks, reason} per item through the shared review
+// runner and cannot rewrite content.
+
+const ACTIVE_PRODUCTION_REVIEW_CHECKS = Object.freeze([
+  "russianCueNaturalAndClear",
+  "modelRealizesCueMeaning",
+  "naturalJapanese",
+  "cueGivesNoFormHint",
+  "cueSolvableIndependently",
+  "withinLearnerScope",
+  "noTeachingOrMetaLanguage",
+  "notDuplicateOrNearDuplicate",
+  "grammarFocusUsedNaturally"
+]);
+
+// Fixed, code-authored explanation of each check, sent back to the generator when
+// an item fails it. Reviewer prose is never used for this.
+const ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS = Object.freeze({
+  russianCueNaturalAndClear: "the Russian cue must be natural Russian only (no English), with a clear meaning or situation and a register (ты or вы) that fits the speakers' relationship",
+  modelRealizesCueMeaning: "the Japanese model must say what the cue asks for, with the same meaning, tense, polarity, nuance and degree of respect, nothing added or omitted",
+  naturalJapanese: "the Japanese model must be natural speech a native speaker would really say in that situation",
+  cueGivesNoFormHint: "the cue must state only a meaning or situation: no Japanese words, grammar labels or instructions that reveal the construction to use",
+  cueSolvableIndependently: "the cue must contain everything needed to say the sentence without hearing the model, and must not depend on one single wording",
+  withinLearnerScope: "stay within the learner scope and avoid banned concepts",
+  noTeachingOrMetaLanguage: "no teaching or meta commentary in the cue or the model",
+  notDuplicateOrNearDuplicate: "do not repeat the situation, wording or sentence frame of another item",
+  grammarFocusUsedNaturally: "if the grammar focus is used it must be correct and natural, not forced into the sentence"
+});
+
+const ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS = Object.freeze(["russianCue", "japaneseModel"]);
+
+function buildActiveProductionReviewPrompt(context, items) {
+  const ctx = context && typeof context === "object" ? context : {};
+  const grammarFocus = String(ctx.grammarFocus || "").trim();
+  const learnerBoundaryText = String(ctx.learnerBoundaryText || "").trim();
+  const bannedConcepts = Array.isArray(ctx.bannedConcepts)
+    ? ctx.bannedConcepts.map((value) => String(value || "").trim()).filter(Boolean)
+    : [];
+
+  const itemsList = (Array.isArray(items) ? items : []).map((item, index) => (
+    `${index + 1}. ID: ${item.id || `ap-item-${index + 1}`}\n`
+    + `   Russian cue (spoken first): ${item.russianCue}\n`
+    + `   Japanese model (heard after the learner's silent answer window): ${item.japaneseModel}`
+  )).join("\n");
+
+  return [
+    "Review active-production practice items for linguistic correctness.",
+    "",
+    "In each item the learner hears the Russian cue, then says their own Japanese sentence aloud in silence,",
+    "then hears the Japanese model and repeats it. The model is ONE natural answer, not the only correct one.",
+    "",
+    `Grammar focus (optional; some items deliberately use other familiar grammar): ${grammarFocus || "(none provided)"}`,
+    `Learner scope: ${learnerBoundaryText || "(none provided)"}`,
+    `Banned concepts: ${bannedConcepts.length > 0 ? JSON.stringify(bannedConcepts) : "(none)"}`,
+    "",
+    "Items to review:",
+    itemsList,
+    "",
+    "For each item, respond with a JSON array with one object per item. Each must have:",
+    "- \"id\": the exact item ID",
+    "- \"valid\": true only if every check below is true, false otherwise",
+    "- \"checks\": object with boolean properties:",
+    "  - \"russianCueNaturalAndClear\": true if the cue is natural Russian only (a name or established term such as Wi-Fi or IKEA may stay in Latin letters; English words or clauses are not allowed) and states a clear meaning or situation. The Russian register (ты or вы) must fit the speakers' relationship and the situation, not be derived from Japanese verb forms: polite です/ます between friends or acquaintances may well be ты. False for unnatural Russian, English words, study narration or an unclear situation",
+    "  - \"modelRealizesCueMeaning\": true only if the Japanese model faithfully says what the cue asks for: same meaning, tense, polarity, nuance and degree of respect, with nothing added or omitted. Another valid phrasing is NOT a failure; judge only this model",
+    "  - \"naturalJapanese\": true if the Japanese model is natural, idiomatic spoken Japanese a native speaker would really say in that situation",
+    "  - \"cueGivesNoFormHint\": true if the cue states only a meaning or situation. False if it contains or strongly implies Japanese words, a grammar label, or an instruction naming the construction to use",
+    "  - \"cueSolvableIndependently\": true if a learner at the stated level could say a correct Japanese sentence from the cue alone: it carries all needed information, and other natural phrasings of the same meaning would also be correct. False if the cue is so vague that the model is only one of many different meanings, or so narrow that only one exact wording fits",
+    "  - \"withinLearnerScope\": true if the model uses grammar and vocabulary within the learner scope and no banned concept",
+    "  - \"noTeachingOrMetaLanguage\": true if neither the cue nor the model contains teaching or meta commentary",
+    "  - \"notDuplicateOrNearDuplicate\": true if the item is not a duplicate or near-duplicate (same situation, same sentence frame) of another item",
+    "  - \"grammarFocusUsedNaturally\": the grammar focus is NOT expected in every item. false only if this item uses it incorrectly, unnaturally or forced; true if used correctly and naturally, not used at all, or no grammar focus was provided",
+    "- \"reason\": string or null; null when the item is valid, otherwise a concise explanation",
+    "",
+    "Return ONLY valid JSON. Do not include markdown fences or prose. Do not include the item content fields (russianCue, japaneseModel) in your response."
+  ].join("\n");
+}
+
+function buildMockActiveProductionReviewAllValid(items) {
+  return (Array.isArray(items) ? items : []).map((item, index) => ({
+    id: item.id || `ap-item-${index + 1}`,
+    valid: true,
+    checks: Object.fromEntries(ACTIVE_PRODUCTION_REVIEW_CHECKS.map((name) => [name, true])),
+    reason: null
+  }));
+}
+
+module.exports = {
+  ACTIVE_PRODUCTION_REVIEW_CHECKS,
+  ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS,
+  ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS,
+  buildActiveProductionReviewPrompt,
+  buildMockActiveProductionReviewAllValid
+};

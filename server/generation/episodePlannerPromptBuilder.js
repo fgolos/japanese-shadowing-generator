@@ -63,6 +63,23 @@ const FORMAT_SELECTION_GUIDANCE = Object.freeze({
     + "vocabulary-list, or dialogue activity is a better fit. Prefer it over "
     + "guided_grammar_lesson when the learner wants fluency practice on one "
     + "pattern they already understand, rather than an explained lesson.",
+  active_production_drill:
+    "Use when the learner wants to practice SPEAKING Japanese independently: "
+    + "producing sentences themselves from a meaning or situation instead of "
+    + "repeating or recognizing them. It suits requests such as to practice "
+    + "saying, to speak actively, to answer without hearing the Japanese first, "
+    + "or to build fluent production of a pattern the learner has already "
+    + "studied. The learner hears a Russian cue, answers aloud in silence, then "
+    + "hears one natural model and repeats it. Prefer it over "
+    + "progressive_sentence_drill and dialogue_practice when the learner "
+    + "stresses producing sentences on their own. Put the pattern or vocabulary "
+    + "to practice in targetLanguageOrMaterial, what the learner should be able "
+    + "to say in productionObjective, and the learner level and the grammar "
+    + "they already know in learnerScope, taken from the request. Never "
+    + "assume a level that was not stated. The exercise structure, narration "
+    + "language, pauses and repetitions are fixed by the application: keep "
+    + "generationConstraints about scope and learner level only, never about "
+    + "the exercise format.",
   guided_grammar_lesson:
     "Use when the learner asks to LEARN or understand a Japanese grammar topic "
     + "in Russian, rather than only to drill a pattern they already know. It "

@@ -21,7 +21,9 @@ const DRILL_CONTENT_PROFILES = Object.freeze({
   progressive: Object.freeze({ short: 5, normal: 8, long: 12 }),
   vocabulary: Object.freeze({ short: 5, normal: 7, long: 10 }),
   transformation: Object.freeze({ short: 5, normal: 8, long: 12 }),
-  dialogue: Object.freeze({ short: 6, normal: 8, long: 12 })
+  dialogue: Object.freeze({ short: 6, normal: 8, long: 12 }),
+  // Active Production Drill: unique independent-production prompts.
+  activeProduction: Object.freeze({ short: 6, normal: 10, long: 14 })
 });
 
 // Temporary legacy compatibility: a request may still supply targetDurationSec.

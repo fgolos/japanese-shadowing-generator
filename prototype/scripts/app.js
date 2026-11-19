@@ -7,7 +7,8 @@
     PROGRESSIVE_SENTENCE_DRILL: "progressive_sentence_drill",
     DIALOGUE_PRACTICE: "dialogue_practice",
     VOCABULARY_DRILL: "vocabulary_drill",
-    GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson"
+    GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson",
+    ACTIVE_PRODUCTION_DRILL: "active_production_drill"
   });
 
   const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);

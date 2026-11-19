@@ -162,6 +162,18 @@ test("the guided grammar lesson is a selectable universal practice format", () =
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "topic"), false);
 });
 
+test("the active production drill is a selectable universal practice format", () => {
+  assert.equal(PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL, "active_production_drill");
+
+  const payload = buildUniversalEpisodeRequestPayload({
+    text: "Хочу тренироваться говорить сам.",
+    practiceFormat: PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL,
+    targetDurationSec: 300
+  });
+
+  assert.equal(payload.practiceFormat, "active_production_drill");
+});
+
 test("readiness: empty text and no image is not ready", () => {
   assert.equal(isUniversalEpisodeRequestReady({ text: "   ", hasImage: false }), false);
   assert.equal(isUniversalEpisodeRequestReady({}), false);

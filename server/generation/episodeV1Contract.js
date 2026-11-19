@@ -6,6 +6,13 @@ const Ajv2020 = require("ajv/dist/2020");
 const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
 const { detectRussianStudyInstruction, detectEnglishInRussian } = require("./dialoguePracticeStructuredValidator");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
+const {
+  SECTION_ORDER: ACTIVE_PRODUCTION_DRILL_SECTION_ORDER,
+  PRODUCTION_WINDOW,
+  REPEAT_WINDOW,
+  detectCueProblem,
+  detectModelProblem
+} = require("./activeProductionDrillPolicy");
 
 const EPISODE_FORMAT_VERSION = "episode_v1";
 const EPISODE_CANONICAL_FORMAT = "podcast_drill";
@@ -17,7 +24,8 @@ const EPISODE_CANONICAL_TYPES = [
   "transformation_drill",
   "textbook_exercise_drill",
   "vocabulary_drill",
-  "guided_grammar_lesson"
+  "guided_grammar_lesson",
+  "active_production_drill"
 ];
 const EPISODE_TYPES = [EPISODE_CANONICAL_FORMAT];
 const DIALOGUE_PRACTICE_SECTION_ORDER = [
@@ -1357,6 +1365,103 @@ function validateGuidedGrammarLessonSections(episode) {
   return { valid: true, diagnostics: [] };
 }
 
+// Active Production Drill topology: Russian intro, then strict pairs of
+// (Russian cue with a silent answer window, ONE Japanese model with a repeat
+// pause), then Russian outro. The order itself is what prevents answer leakage:
+// the only Japanese in the episode is a model, and each model comes after its own
+// answer window. One Japanese voice is used so the voice cannot signal an answer.
+function validateActiveProductionDrillSections(episode) {
+  const sections = Array.isArray(episode && episode.sections) ? episode.sections : [];
+  if (sections.length !== ACTIVE_PRODUCTION_DRILL_SECTION_ORDER.length) {
+    return {
+      valid: false,
+      diagnostics: [
+        `/sections must contain exactly ${ACTIVE_PRODUCTION_DRILL_SECTION_ORDER.length} sections for active_production_drill`
+      ]
+    };
+  }
+
+  const diagnostics = [];
+  ACTIVE_PRODUCTION_DRILL_SECTION_ORDER.forEach((expectedType, index) => {
+    if ((sections[index] || {}).type !== expectedType) {
+      diagnostics.push(`/sections/${index}/type must be ${expectedType}`);
+    }
+  });
+
+  validateRussianBoundarySection(sections[0] || {}, 0, "brief_intro", diagnostics);
+  validateActiveProductionPractice(sections[1] || {}, diagnostics);
+  validateRussianBoundarySection(sections[2] || {}, 2, "brief_outro", diagnostics);
+
+  return { valid: diagnostics.length === 0, diagnostics };
+}
+
+function validateActiveProductionPractice(section, diagnostics) {
+  const steps = Array.isArray(section && section.steps) ? section.steps : [];
+  if (steps.length === 0 || steps.length % 2 !== 0) {
+    diagnostics.push("/sections/1/steps must follow the 2-step pattern: Russian cue with answer window, Japanese model with repeat pause");
+    return;
+  }
+
+  const seenCues = new Set();
+  const seenModels = new Set();
+  let modelRole = null;
+  const inRange = (value, window) => Number.isInteger(value) && value >= window.minMs && value <= window.maxMs;
+
+  for (let index = 0; index < steps.length; index += 2) {
+    const cue = steps[index] || {};
+    const model = steps[index + 1] || {};
+    const at = (offset) => `/sections/1/steps/${index + offset}`;
+
+    if (cue.repeatCount !== 1 || model.repeatCount !== 1) {
+      diagnostics.push(`${at(0)} and ${at(1)} must be played once: the model is heard one time per item`);
+    }
+    if (cue.role !== "narrator_ru") {
+      diagnostics.push(`${at(0)}/role must be narrator_ru`);
+    }
+    if (cue.interaction !== "answer" || cue.expectsLearnerResponse !== true) {
+      diagnostics.push(`${at(0)} must be an answer window that expects a learner response`);
+    }
+    if (!inRange(cue.pauseAfterMs, PRODUCTION_WINDOW)) {
+      diagnostics.push(`${at(0)}/pauseAfterMs must be a silent answer window of ${PRODUCTION_WINDOW.minMs}-${PRODUCTION_WINDOW.maxMs} ms`);
+    }
+    const cueProblem = detectCueProblem(cue.text);
+    if (cueProblem) {
+      diagnostics.push(`${at(0)}/text is not a valid Russian cue (${cueProblem})`);
+    }
+    // The spoken text of a cue must never carry Japanese: that would play the answer
+    // inside the answer window.
+    if (typeof cue.speechText === "string" && (containsJapaneseCharacters(cue.speechText) || !containsCyrillicLetters(cue.speechText))) {
+      diagnostics.push(`${at(0)}/speechText must be Russian only`);
+    }
+
+    if (!isJapaneseSpeakerRole(model.role)) {
+      diagnostics.push(`${at(1)}/role must be a Japanese speaker role`);
+    } else if (modelRole === null) {
+      modelRole = model.role;
+    } else if (model.role !== modelRole) {
+      diagnostics.push(`${at(1)}/role must be the same Japanese voice as every other model`);
+    }
+    if (model.interaction !== "repeat" || model.expectsLearnerResponse !== true) {
+      diagnostics.push(`${at(1)} must be a repeat pause that expects a learner response`);
+    }
+    if (!inRange(model.pauseAfterMs, REPEAT_WINDOW)) {
+      diagnostics.push(`${at(1)}/pauseAfterMs must be a repeat pause of ${REPEAT_WINDOW.minMs}-${REPEAT_WINDOW.maxMs} ms`);
+    }
+    const modelProblem = detectModelProblem(model.text);
+    if (modelProblem) {
+      diagnostics.push(`${at(1)}/text is not a valid Japanese model (${modelProblem})`);
+    }
+
+    const cueKey = String(cue.text || "").trim();
+    const modelKey = String(model.text || "").trim();
+    if (seenCues.has(cueKey) || seenModels.has(modelKey)) {
+      diagnostics.push(`${at(0)} duplicates another production item`);
+    }
+    seenCues.add(cueKey);
+    seenModels.add(modelKey);
+  }
+}
+
 function validateEpisodeV1(episode) {
   const ok = validate(episode);
   if (!ok) {
@@ -1379,6 +1484,8 @@ function validateEpisodeV1(episode) {
     sectionValidation = validateVocabularyDrillSections(episode);
   } else if (canonicalType === "guided_grammar_lesson") {
     sectionValidation = validateGuidedGrammarLessonSections(episode);
+  } else if (canonicalType === "active_production_drill") {
+    sectionValidation = validateActiveProductionDrillSections(episode);
   } else {
     sectionValidation = validateShadowingMarathonSections(episode);
   }
@@ -1406,6 +1513,7 @@ module.exports = {
   TRANSFORMATION_DRILL_SECTION_ORDER,
   VOCABULARY_DRILL_SECTION_ORDER,
   GUIDED_GRAMMAR_LESSON_SECTION_ORDER,
+  ACTIVE_PRODUCTION_DRILL_SECTION_ORDER,
   EPISODE_ROLES,
   EPISODE_INTERACTIONS,
   buildEpisodeStep,
