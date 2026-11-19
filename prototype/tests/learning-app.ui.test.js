@@ -578,7 +578,7 @@ test("the production routes are untouched, and the generator page links to the n
     }
     const legacy = await (await fetch(`${page.origin}/`)).text();
     assert.match(legacy, /href="\/app\/"/);
-    assert.match(legacy, /Generate Episode/);
+    assert.match(legacy, /Создать занятие/);
     const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
     assert.ok(!/ux-preview|UxPreview|setInterval/.test(demoFiles), "the production app uses no demo code and no timer");
   });
