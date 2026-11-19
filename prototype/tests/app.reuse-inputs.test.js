@@ -81,8 +81,8 @@ test("more saved images than the form holds are reported, not dropped silently",
   assert.deepEqual(loadedImages(model), images.slice(0, app.REFERENCE_IMAGE_MAX_COUNT));
   assert.equal(model.savedImageCount, 8);
   assert.equal(model.limitations.length, 1);
-  assert.match(model.limitations[0], /saved with 8 images/);
-  assert.match(model.limitations[0], /holds at most 6 images/);
+  assert.match(model.limitations[0], /сохранено с 8 изображениями/);
+  assert.match(model.limitations[0], /поддерживает не более 6 изображений/);
   assert.match(model.limitations[0], /Загружены только изображения 1\u20136/);
   assert.match(model.limitations[0], /Изображения 7\u20138 не добавлены/);
 });
@@ -96,8 +96,8 @@ test("saved images over the total size limit are reported from the first that do
   // skipping ahead to the small one, so the loaded images stay a leading run.
   assert.equal(model.images.length, 2);
   assert.equal(model.limitations.length, 1);
-  assert.match(model.limitations[0], /saved with 4 images/);
-  assert.match(model.limitations[0], /at most 20 MB of images in total/);
+  assert.match(model.limitations[0], /сохранено с 4 изображениями/);
+  assert.match(model.limitations[0], /поддерживает не более 20 MB изображений суммарно/);
   assert.match(model.limitations[0], /Загружены только изображения 1\u20132/);
   assert.match(model.limitations[0], /Изображения 3\u20134 не добавлены/);
 });
@@ -132,10 +132,10 @@ test("new image files are added until a limit is reached, and every rejection na
   // the sixth image; the next file is one over the count limit.
   assert.deepEqual(plan.acceptedIndexes, [0, 3, 5]);
   assert.deepEqual(plan.rejections, [
-    "\u201cnotes.pdf\u201d was not added. Only PNG, JPEG, or WebP images are supported.",
-    "\u201chuge.png\u201d was not added. Image is too large. Choose a smaller file.",
-    "\u201cpage-6.webp\u201d was not added. Attached images can total at most 20 MB.",
-    "\u201cone-too-many.png\u201d was not added. At most 6 images can be attached."
+    "Файл «notes.pdf» не добавлен. Поддерживаются только PNG, JPEG и WebP.",
+    "Файл «huge.png» не добавлен. Слишком большой файл. Выберите изображение меньшего размера.",
+    "Файл «page-6.webp» не добавлен. Суммарный размер изображений не должен превышать 20 МБ.",
+    "Файл «one-too-many.png» не добавлен. Не более 6 изображений можно приложить."
   ]);
 });
 
