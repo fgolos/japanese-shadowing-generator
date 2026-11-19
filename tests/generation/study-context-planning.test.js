@@ -1,0 +1,188 @@
+"use strict";
+
+// Study Context v1: the prepared request keeps its scope truthful through planning.
+//
+// These tests prove the PLUMBING: the scope text reaches the planner untouched, the
+// planner is told to carry it into the brief, the request stays topic-inspired, and
+// a brief that carries it reaches every format's generator input. They cannot prove
+// that a real planner or model obeys the scope; that still needs human inspection
+// (see docs/STUDY_CONTEXT_V1.md).
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { buildPracticeRequest } = require("../../prototype/scripts/study-context.js");
+const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
+const {
+  buildEpisodePlannerPrompt,
+  SOURCE_TEXT_BEGIN_DELIMITER,
+  SOURCE_TEXT_END_DELIMITER
+} = require("../../server/generation/episodePlannerPromptBuilder");
+const { adaptEpisodePlanToGenerationInput } = require("../../server/generation/episodePlanToGenerationInputAdapter");
+const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");
+const { buildGenerationServiceInput } = require("../../server/generation/plannedGenerationExecutor");
+const { EPISODE_PLAN_SCHEMA_VERSION, GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
+const { getSupportedGroundingModes } = require("../../server/generation/groundingPolicy");
+const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
+
+const TARA = "\uFF5E\u305F\u3089";
+const TEMO = "\uFF5E\u3066\u3082";
+
+const context = {
+  currentLesson: 25,
+  currentLessonStatus: "studying",
+  encounteredThrough: 24,
+  currentGrammarFocus: [TARA, TEMO]
+};
+const prepared = buildPracticeRequest(context).text;
+const SCOPE = "Minna no Nihongo 2nd edition: lessons 1-24 encountered, studying lesson 25; no grammar from later lessons";
+
+const FORMATS = [
+  "active_production_drill",
+  "dialogue_practice",
+  "progressive_sentence_drill",
+  "guided_grammar_lesson",
+  "vocabulary_drill",
+  "auto"
+];
+
+test("every format accepts the prepared request through the existing strict contract, with no new fields", () => {
+  for (const practiceFormat of FORMATS) {
+    const result = normalizeEpisodeInputRequest({
+      input: { text: prepared, images: [] },
+      practiceFormat,
+      practiceLength: "normal"
+    });
+    assert.equal(result.ok, true, `${practiceFormat}: ${JSON.stringify(result)}`);
+    assert.equal(result.normalizedRequest.input.text, prepared);
+    assert.equal(result.normalizedRequest.practiceFormat, practiceFormat);
+  }
+
+  // The contract was not widened to carry study-context fields.
+  const widened = normalizeEpisodeInputRequest({
+    input: { text: prepared, images: [] },
+    practiceFormat: "active_production_drill",
+    studyContext: { currentLesson: 25 }
+  });
+  assert.equal(widened.ok, false);
+});
+
+test("the planner receives the prepared scope verbatim as untrusted learner text, after a rule to carry it into the brief", () => {
+  const { systemPrompt, userPrompt } = buildEpisodePlannerPrompt({
+    practiceFormat: "active_production_drill",
+    input: { text: prepared, images: [] }
+  });
+
+  assert.ok(userPrompt.includes(prepared), "the scope text is passed unchanged");
+  assert.ok(userPrompt.includes(SOURCE_TEXT_BEGIN_DELIMITER) && userPrompt.includes(SOURCE_TEXT_END_DELIMITER));
+  const start = userPrompt.indexOf(SOURCE_TEXT_BEGIN_DELIMITER);
+  assert.ok(userPrompt.indexOf(prepared) > start && userPrompt.indexOf(prepared) < userPrompt.indexOf(SOURCE_TEXT_END_DELIMITER));
+
+  const rule = systemPrompt.slice(systemPrompt.indexOf("LEARNER SCOPE"), systemPrompt.indexOf("SELECTABLE FORMATS"));
+  assert.match(rule, /copy it faithfully into generationConstraints, and into learnerScope/);
+  assert.match(rule, /never replace it with a different or default level/);
+  assert.match(rule, /do not plan structures from\s+later lessons/);
+  assert.match(rule, /must not make the plan source_bound/);
+  assert.match(rule, /not\s+be presented as a quotation or exercise from that textbook/);
+  assert.equal(/genki/i.test(rule), false);
+
+  // The prepared text itself never claims textbook content.
+  assert.match(prepared, /not a textbook excerpt/);
+});
+
+test("a text-only study request cannot be source-bound: the formats a learner can switch between are topic-inspired", () => {
+  for (const type of ["active_production_drill", "dialogue_practice", "progressive_grammar_drill", "guided_grammar_lesson"]) {
+    assert.deepEqual(getSupportedGroundingModes(type), [GROUNDING_MODES.TOPIC_INSPIRED], type);
+  }
+});
+
+function emptyMaterial() {
+  return { grammarPoints: [], vocabulary: [], examples: [], instructions: [] };
+}
+
+// A plan as a planner that followed the LEARNER SCOPE rule would write it.
+function planFor(format, brief) {
+  return {
+    schemaVersion: EPISODE_PLAN_SCHEMA_VERSION,
+    requestedPracticeFormat: format,
+    selectedPracticeFormat: format,
+    selectionReason: "The learner asked for this format.",
+    confidence: 0.9,
+    interpretedGoal: "Practise the learner's current lesson focus.",
+    groundingMode: GROUNDING_MODES.TOPIC_INSPIRED,
+    observedMaterial: emptyMaterial(),
+    generatedSupportingMaterial: emptyMaterial(),
+    generationBrief: { kind: format, ...brief, generationConstraints: [SCOPE] }
+  };
+}
+
+const BRIEFS = {
+  active_production_drill: {
+    productionObjective: "say sentences with the focus grammar unaided",
+    targetLanguageOrMaterial: `${TARA}, ${TEMO}`,
+    learnerScope: SCOPE
+  },
+  dialogue_practice: {
+    scenario: "weekend plans",
+    communicativeObjective: "arrange to meet",
+    targetLanguageOrMaterial: `${TARA}, ${TEMO}`
+  },
+  progressive_sentence_drill: {
+    targetStructureOrGoal: `${TARA}, ${TEMO}`,
+    progressionObjective: "short to longer sentences",
+    sourceMaterialSummary: "the learner's own course position"
+  },
+  guided_grammar_lesson: {
+    grammarFocus: `${TARA}, ${TEMO}`,
+    lessonScopeSummary: SCOPE
+  }
+};
+
+function adapt(format) {
+  const result = adaptEpisodePlanToGenerationInput(
+    { input: { text: prepared, images: [] }, practiceFormat: format, targetDurationSec: 300, practiceLength: "normal" },
+    planFor(format, BRIEFS[format])
+  );
+  assert.equal(result.ok, true, `${format}: ${JSON.stringify(result)}`);
+  assert.equal(validatePlannedGenerationInput(result.plannedGenerationInput).ok, true);
+  return result.plannedGenerationInput;
+}
+
+test("the scope in the brief reaches each format's generator input, and the request stays topic-inspired", () => {
+  const active = adapt("active_production_drill");
+  assert.match(active.generatorInput.learnerBoundaryText, /lessons 1-24 encountered, studying lesson 25/);
+  assert.equal(active.generatorInput.grammarFocus, `${TARA}, ${TEMO}`);
+  assert.equal("learnerLevel" in active.generatorInput, false, "no default level competes with the stated scope");
+  const service = buildGenerationServiceInput(active);
+  assert.match(service.learnerBoundaryText, /studying lesson 25/);
+  assert.equal("learnerLevel" in service, false);
+
+  const dialogue = adapt("dialogue_practice");
+  assert.match(dialogue.generatorInput.learnerBoundaryText, /studying lesson 25; no grammar from later lessons/);
+
+  const progressive = adapt("progressive_sentence_drill");
+  assert.ok(
+    progressive.generatorInput.topicPreferences.some((entry) => entry.includes("studying lesson 25")),
+    "the scope reaches the progressive generator as a constraint"
+  );
+
+  const guided = adapt("guided_grammar_lesson");
+  assert.match(guided.generatorInput.learnerBoundaryText, /studying lesson 25/);
+  assert.match(guided.generatorInput.sourceMaterial, /studying lesson 25/);
+
+  for (const planned of [active, dialogue, progressive, guided]) {
+    assert.equal(planned.grounding.mode, GROUNDING_MODES.TOPIC_INSPIRED);
+    assert.deepEqual(planned.grounding.observedMaterial, emptyMaterial(), "nothing is presented as supplied textbook material");
+  }
+});
+
+test("KNOWN LIMITATION: Progressive and Guided still also receive the built-in genki_16 label next to the stated scope", () => {
+  // Not changed in this slice (see docs/STUDY_CONTEXT_V1.md). The stated Minna scope
+  // is present in the same inputs, but the label travels alongside it, so listen for
+  // level drift in those two formats. Active Production and Dialogue carry no label.
+  assert.equal(DEFAULT_GENERATION_SETTINGS.learnerLevel, "genki_16");
+  assert.equal(adapt("progressive_sentence_drill").generatorInput.learnerLevel, "genki_16");
+  assert.equal(adapt("guided_grammar_lesson").generatorInput.learnerLevel, "genki_16");
+  assert.equal("learnerLevel" in adapt("dialogue_practice").generatorInput, false);
+  assert.equal("learnerLevel" in adapt("active_production_drill").generatorInput, false);
+});

@@ -14,6 +14,10 @@ The current checkpoint is a four-episode pilot for one textbook lesson. See
 [docs/MINNA_LESSON25_PILOT.md](docs/MINNA_LESSON25_PILOT.md) for the prompts,
 the offline and paid commands, and the review sheet.
 
+The Generate Episode page also has a small **Study Context** card that remembers
+your Minna no Nihongo lesson and grammar focus and prepares an editable request
+from them. See [docs/STUDY_CONTEXT_V1.md](docs/STUDY_CONTEXT_V1.md).
+
 The project supports:
 
 - Local synchronized audio player.

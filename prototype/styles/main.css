@@ -1415,6 +1415,49 @@ body {
   color: var(--text);
 }
 
+/* Study Context card on the Generate Episode page */
+.study-context-card {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border, #d7dde5);
+  border-radius: 8px;
+  background: #fafbfc;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.study-context-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.study-context-summary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.study-context-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.study-context-editor {
+  margin-top: 0.6rem;
+}
+
+.study-context-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.study-context-error {
+  margin: 0.4rem 0 0;
+  color: #a12626;
+}
+
 /* Create view notice shown while editing inputs reused from a saved episode */
 .reuse-inputs-notice {
   padding: 0.55rem 0.7rem;
