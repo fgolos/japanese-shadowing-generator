@@ -598,7 +598,7 @@ test("opening the generator with topics from the learning app prepares the form,
     assert.match(text, /mn-25-tara, mn-25-temo/);
     assert.equal(document.getElementById("practiceFormatSelect").value, "active_production_drill");
     assert.equal(document.getElementById("studySelectionNotice").hidden, false);
-    assert.match(document.getElementById("studyContextStatus").textContent, /Запрос подготовлен из тем, выбранных в разделе «Практика»/);
+    assert.match(document.getElementById("studyContextStatus").textContent, /Запрос подготовлен из тем раздела «Практика»/);
     assert.deepEqual(page.generateCalls(), []);
     assert.equal(page.calls.filter((call) => call.method === "PUT").length, 0, "the saved Study Context is not changed");
 
