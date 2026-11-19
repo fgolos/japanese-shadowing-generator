@@ -7,6 +7,7 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { pipeline } = require("node:stream");
 const { loadEnvironment } = require("./config/environment");
+const { requireAppMode } = require("./config/appMode");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
 const {
   createArtifactStore,
@@ -103,14 +104,17 @@ function logInfo(entry) {
 
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
-  const env = (options && options.env && typeof options.env === "object") ? options.env : process.env;
+  const sourceEnv = (options && options.env && typeof options.env === "object") ? options.env : process.env;
+  // Resolve once before any service can be constructed: never accidentally mix paid and mock.
+  const runtimeMode = requireAppMode(sourceEnv);
+  const env = runtimeMode.effectiveEnv;
   const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
-    env: process.env,
+    env,
     repoRoot: path.join(__dirname, "..")
   });
   const episodeGenerationService = (options && options.episodeGenerationService) || createGenerateLessonService(
-    process.env,
+    env,
     {
       episodeMode: "podcast_drill_real",
       episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
@@ -148,7 +152,7 @@ function createAppServer(options) {
   if (!plannedEpisodeRuntime && !(options && options.plannedEpisodeOrchestrator)) {
     try {
       plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
-        env: process.env,
+        env,
         generationService: episodeGenerationService
       });
     } catch (_error) {
@@ -162,7 +166,7 @@ function createAppServer(options) {
   const plannedEpisodeOrchestrator = (options && options.plannedEpisodeOrchestrator)
     || (plannedEpisodeRuntime && plannedEpisodeRuntime.orchestrator)
     || null;
-  const plannerModeResolution = resolveEpisodePlannerMode(process.env);
+  const plannerModeResolution = resolveEpisodePlannerMode(env);
   const resolvedPlannerMode = plannedEpisodeRuntime && plannedEpisodeRuntime.plannerMode
     ? plannedEpisodeRuntime.plannerMode
     : (plannerModeResolution.ok ? plannerModeResolution.plannerMode : "invalid");
@@ -338,28 +342,18 @@ function createAppServer(options) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/runtime-modes") {
-        const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
-        const speechModeRaw = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
-        const speechMode = speechModeRaw === "azure" ? "real" : speechModeRaw;
-        const speechProvider = speechMode === "real"
-          ? String(process.env.SPEECH_PROVIDER || "azure").trim().toLowerCase()
-          : "mock";
-
-        // plannerMode comes ONLY from EPISODE_PLANNER_MODE. It is never inferred
-        // from GENERATION_MODE. An invalid configuration reports the safe value
-        // "invalid" rather than exposing any exception.
-        const plannerModeResult = resolveEpisodePlannerMode(process.env);
-        const plannerMode = plannerModeResult.ok ? plannerModeResult.plannerMode : "invalid";
-
         sendJson(res, 200, {
           status: "ok",
-          plannerMode,
-          generationMode,
-          speechMode,
-          speechProvider,
-          isPlannerMock: plannerMode === "mock",
-          isGenerationMock: generationMode === "mock",
-          isSpeechMock: speechMode === "mock"
+          appMode: runtimeMode.appMode,
+          presetMode: runtimeMode.presetMode,
+          hasOverride: runtimeMode.hasOverride,
+          plannerMode: resolvedPlannerMode,
+          generationMode: runtimeMode.generationMode,
+          speechMode: runtimeMode.speechMode,
+          speechProvider: runtimeMode.speechProvider,
+          isPlannerMock: resolvedPlannerMode === "mock",
+          isGenerationMock: runtimeMode.generationMode === "mock",
+          isSpeechMock: runtimeMode.speechMode === "mock"
         });
         return;
       }
@@ -1434,7 +1428,7 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  let cleanPath = pathname === "/" ? "/index.html" : pathname;
+  let cleanPath = pathname === "/" ? "/app/index.html" : pathname;
   if (cleanPath === "/favicon.ico") {
     cleanPath = "/favicon.svg";
   }
