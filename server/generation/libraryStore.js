@@ -5,6 +5,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
+const { normalizeStudyMetadata, readStudyMetadata } = require("./studySelection");
 
 // Library-specific error codes
 const LIBRARY_ERROR_CODES = {
@@ -48,6 +49,9 @@ const SOURCE_IMAGE_FALLBACK_EXTENSION = ".img";
 // Image file names are read back from the manifest, so they are re-checked
 // against this pattern before being joined onto a path.
 const SOURCE_IMAGE_FILE_NAME_PATTERN = /^image-\d{3,}\.[a-z0-9]{1,8}$/;
+
+// Per-version structured study selection (see studySelection.js), next to metadata.json.
+const STUDY_FILE = "study.json";
 
 // Episode versions. Regenerating an episode in place stages a complete package
 // (content plus source inputs) in its own folder and then switches to it by
@@ -369,6 +373,27 @@ function isStoredMixedReview(value) {
     && value.reviewTopicIds.every(isNonEmptyString);
 }
 
+function isStoredStudySelection(value) {
+  return isPlainObject(value)
+    && Number.isInteger(value.lessonNumber)
+    && Array.isArray(value.topicIds)
+    && value.topicIds.length > 0
+    && value.topicIds.every(isNonEmptyString);
+}
+
+// The structured study metadata of an episode (see studySelection.js), checked before
+// anything is written. Absent means an unclassified episode.
+function prepareStudyForStorage(study) {
+  if (typeof study === "undefined" || study === null) {
+    return null;
+  }
+  const result = normalizeStudyMetadata(study);
+  if (!result.ok) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `study is invalid: ${result.message}`);
+  }
+  return result.study;
+}
+
 // Convert a validated generation request into the on-disk source-inputs layout:
 // a small manifest plus one binary file per image, in request order. Returns null
 // when no source inputs were supplied. Error messages never include input content.
@@ -403,6 +428,11 @@ function prepareSourceInputsForStorage(sourceInputs) {
   if (typeof sourceInputs.mixedReview !== "undefined" && !isStoredMixedReview(sourceInputs.mixedReview)) {
     throw invalid("sourceInputs.mixedReview must list topic ids.");
   }
+  // Optional study selection of an ordinary current-lesson request, kept so Reuse
+  // Inputs can restore it. The server validated it against the catalog already.
+  if (typeof sourceInputs.studySelection !== "undefined" && !isStoredStudySelection(sourceInputs.studySelection)) {
+    throw invalid("sourceInputs.studySelection must name a lesson and topic ids.");
+  }
 
   const imageFiles = images.map((image, index) => {
     if (!isStructurallyValidNormalizedImage(image)) {
@@ -436,6 +466,14 @@ function prepareSourceInputsForStorage(sourceInputs) {
           mixedReview: {
             currentTopicIds: sourceInputs.mixedReview.currentTopicIds.slice(),
             reviewTopicIds: sourceInputs.mixedReview.reviewTopicIds.slice()
+          }
+        }
+        : {}),
+      ...(sourceInputs.studySelection
+        ? {
+          studySelection: {
+            lessonNumber: sourceInputs.studySelection.lessonNumber,
+            topicIds: sourceInputs.studySelection.topicIds.slice()
           }
         }
         : {})
@@ -481,7 +519,8 @@ async function writePackageFiles(packageDir, values) {
     settings,
     diagnostics,
     validationMeta,
-    preparedSourceInputs
+    preparedSourceInputs,
+    study
   } = values;
 
   const metadataJson = {
@@ -516,6 +555,11 @@ async function writePackageFiles(packageDir, values) {
   await fsp.writeFile(path.join(packageDir, "diagnostics.json"), JSON.stringify(diagnosticsJson, null, 2), "utf8");
   await fsp.writeFile(path.join(packageDir, "validation-meta.json"), JSON.stringify(validationMetaJson, null, 2), "utf8");
 
+  // The explicit study selection travels with the version, so restoring a previous
+  // version brings its own tags back with it. Absent for an unclassified episode.
+  if (study) {
+    await fsp.writeFile(path.join(packageDir, STUDY_FILE), JSON.stringify(study, null, 2), "utf8");
+  }
   // Source inputs are written into the same directory, so they become visible
   // together with the rest of the package or not at all.
   if (preparedSourceInputs) {
@@ -525,11 +569,21 @@ async function writePackageFiles(packageDir, values) {
 
 // Read one complete episode package from packageDir. Source inputs are not read;
 // only their availability is reported.
+async function readPackageStudy(packageDir) {
+  try {
+    return readStudyMetadata(JSON.parse(await fsp.readFile(path.join(packageDir, STUDY_FILE), "utf8")));
+  } catch (_error) {
+    // Missing or damaged: the version simply has no explicit study selection.
+    return null;
+  }
+}
+
 async function readPackageRecord(lessonId, packageDir) {
   const metadataContent = await fsp.readFile(path.join(packageDir, "metadata.json"), "utf8");
   const metadata = JSON.parse(metadataContent);
   const storageKind = normalizeStorageKind(metadata);
   const hasSourceInputs = await hasSourceInputsManifest(packageDir);
+  const study = await readPackageStudy(packageDir);
 
   if (storageKind === STORAGE_KINDS.EPISODE_PREVIEW) {
     const [generationResultContent, settingsContent, diagnosticsContent, validationMetaContent] = await Promise.all([
@@ -549,7 +603,8 @@ async function readPackageRecord(lessonId, packageDir) {
       settings: JSON.parse(settingsContent),
       diagnostics: JSON.parse(diagnosticsContent),
       validationMeta: JSON.parse(validationMetaContent),
-      hasSourceInputs
+      hasSourceInputs,
+      study
     };
   }
 
@@ -578,7 +633,8 @@ async function readPackageRecord(lessonId, packageDir) {
       settings: JSON.parse(settingsContent),
       diagnostics: JSON.parse(diagnosticsContent),
       validationMeta: JSON.parse(validationMetaContent),
-      hasSourceInputs
+      hasSourceInputs,
+      study
     };
   }
 
@@ -743,6 +799,7 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
       speechMode: String(diagnostics && diagnostics.speechMode || "").trim() || null,
       playCount: 0
     },
+    ...(values.study ? { study: values.study } : {}),
     deletedAt: null
   };
 }
@@ -805,6 +862,7 @@ function buildIndexEntryForEpisodeRealPackage(values) {
       speechMode: String(diagnostics && diagnostics.speechMode || "").trim() || null,
       playCount: 0
     },
+    ...(values.study ? { study: values.study } : {}),
     deletedAt: null
   };
 }
@@ -1234,6 +1292,7 @@ function createLibraryStore(options) {
   async function saveLessonPackage(input) {
     const storageKind = validatePackageInput(input);
     const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
+    const study = prepareStudyForStorage(input.study);
 
     const {
       sync,
@@ -1295,7 +1354,8 @@ function createLibraryStore(options) {
         settings,
         diagnostics,
         validationMeta,
-        preparedSourceInputs
+        preparedSourceInputs,
+        study
       });
 
       // Test hook: allow test to inject failure before rename
@@ -1314,6 +1374,7 @@ function createLibraryStore(options) {
             generationResult,
             diagnostics,
             validationMeta,
+            study,
             nowIso: now_iso
           })
         : buildIndexEntryForEpisodeRealPackage({
@@ -1325,6 +1386,7 @@ function createLibraryStore(options) {
             audioBuffer,
             diagnostics,
             validationMeta,
+            study,
             nowIso: now_iso
           });
 
@@ -1485,6 +1547,7 @@ function createLibraryStore(options) {
     try {
       const storageKind = validatePackageInput(input);
       const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
+      const study = prepareStudyForStorage(input.study);
       const validatedId = validateLessonId(lessonId);
       const lessonDir = getLessonDir(validatedId);
 
@@ -1512,7 +1575,8 @@ function createLibraryStore(options) {
           settings: input.settings,
           diagnostics: input.diagnostics,
           validationMeta: input.validationMeta,
-          preparedSourceInputs
+          preparedSourceInputs,
+          study
         };
 
         try {
@@ -1604,7 +1668,8 @@ function createLibraryStore(options) {
           scriptText: record.scriptText,
           audioBuffer: record.audioBuffer,
           diagnostics: record.diagnostics,
-          validationMeta: record.validationMeta
+          validationMeta: record.validationMeta,
+          study: record.study
         });
 
         return {
@@ -1716,6 +1781,9 @@ function createLibraryStore(options) {
       // is left out rather than failing the whole read: the text is still reusable.
       ...(isStoredMixedReview(manifest.mixedReview)
         ? { mixedReview: { currentTopicIds: manifest.mixedReview.currentTopicIds, reviewTopicIds: manifest.mixedReview.reviewTopicIds } }
+        : {}),
+      ...(isStoredStudySelection(manifest.studySelection)
+        ? { studySelection: { lessonNumber: manifest.studySelection.lessonNumber, topicIds: manifest.studySelection.topicIds } }
         : {})
     };
   }

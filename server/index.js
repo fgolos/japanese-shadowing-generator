@@ -15,6 +15,8 @@ const { createLibraryStore } = require("./generation/libraryStore");
 const { createStudyContextStore, STUDY_CONTEXT_ERROR_CODES } = require("./studyContextStore");
 const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
+const { buildStudyMetadata } = require("./generation/studySelection");
+const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
 const { ERROR_CODES } = require("./generation/constants");
 const {
   resolveEpisodePlannerMode,
@@ -195,6 +197,12 @@ function createAppServer(options) {
         baseLibraryInput.sourceInputs = args.sourceInputs;
       }
 
+      // Optional: the explicit study selection (lesson and catalog topic ids) the
+      // learner requested. Stored as metadata only; absent means unclassified.
+      if (args.study) {
+        baseLibraryInput.study = args.study;
+      }
+
       // With replaceLessonId the package becomes the new active version of that
       // existing episode instead of a new library entry.
       const persistPackage = (libraryInput) => (args.replaceLessonId
@@ -269,6 +277,7 @@ function createAppServer(options) {
         settings,
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
         sourceInputs: buildSourceInputsForLibrary(requestBody),
+        study: buildStudyForLibrary(requestBody, minnaCatalog),
         replaceLessonId
       });
 
@@ -361,6 +370,30 @@ function createAppServer(options) {
 
       if (req.method === "GET" && url.pathname === "/api/minna-catalog") {
         sendJson(res, 200, { status: "ok", catalog: minnaCatalog.catalog });
+        return;
+      }
+
+      // Lean library view for listener screens: lightweight records (no audio, no
+      // script) plus exact/partial topic matching over what was REQUESTED at creation.
+      if (req.method === "GET" && url.pathname === "/api/library/episodes") {
+        const parsed = parseLibrarySearchQuery(url.searchParams, minnaCatalog);
+        if (!parsed.ok) {
+          sendJson(res, 400, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LIBRARY_SEARCH_INVALID"],
+            userMessage: parsed.message
+          });
+          return;
+        }
+        try {
+          const entries = await libraryStore.listLessons();
+          sendJson(res, 200, { status: "ok", ...searchLibrary(entries, parsed.params, minnaCatalog) });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
         return;
       }
 
@@ -573,7 +606,8 @@ function createAppServer(options) {
               input: sourceInputs.input,
               practiceFormat: sourceInputs.practiceFormat,
               practiceLength: sourceInputs.practiceLength,
-              ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {})
+              ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {}),
+              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {})
             }
           });
         } catch (error) {
@@ -1009,8 +1043,26 @@ function buildSourceInputsForLibrary(requestBody) {
     },
     practiceFormat: request.practiceFormat,
     practiceLength: request.practiceLength,
-    ...(request.mixedReview ? { mixedReview: request.mixedReview } : {})
+    ...(request.mixedReview ? { mixedReview: request.mixedReview } : {}),
+    ...(request.studySelection ? { studySelection: request.studySelection } : {})
   };
+}
+
+// The structured study metadata to save with an episode, from the request's explicit
+// `mixedReview` or `studySelection` only. A request with neither (free text, Auto,
+// Dialogue, a pasted exercise) yields null: the episode is saved unclassified rather
+// than tagged by guessing from its text.
+function buildStudyForLibrary(requestBody, catalogIndex) {
+  let normalization;
+  try {
+    normalization = normalizeEpisodeInputRequest(requestBody);
+  } catch (_error) {
+    return null;
+  }
+  if (!normalization || !normalization.ok) {
+    return null;
+  }
+  return buildStudyMetadata(normalization.normalizedRequest, catalogIndex);
 }
 
 function buildEpisodePreviewPayload(result, options) {

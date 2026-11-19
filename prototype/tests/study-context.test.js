@@ -150,12 +150,13 @@ test("without a usable selection there is no request: the lesson shortcut asks f
 
 test("planFormUpdate: an empty form is filled with the default format; unedited prepared text is refreshed; edits are kept", () => {
   const prepared = StudyContext.buildPracticeRequest(context(), catalog).text;
+  const tags = StudyContext.buildStudySelection(context(), catalog);
   const plan = (overrides) => StudyContext.planFormUpdate({ catalogIndex: catalog, context: context(), ...overrides });
 
-  assert.deepEqual(plan({ text: "   " }), { action: "fill", text: prepared, setFormat: true });
+  assert.deepEqual(plan({ text: "   " }), { action: "fill", text: prepared, setFormat: true, studySelection: tags });
 
   // Clicking again with the prepared text untouched adds nothing.
-  assert.deepEqual(plan({ text: prepared, lastPreparedText: prepared }), { action: "unchanged", text: prepared });
+  assert.deepEqual(plan({ text: prepared, lastPreparedText: prepared }), { action: "unchanged", text: prepared, studySelection: tags });
 
   // The selection changed and the text is still the old prepared one: it is replaced, the format is left alone.
   const changed = context({ currentFocusTopicIds: ["mn-25-tara"] });
