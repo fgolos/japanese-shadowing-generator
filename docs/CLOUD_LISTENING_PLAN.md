@@ -44,7 +44,7 @@ Consequences that shape the design:
 | Catalog data | Postgres table `episodes` (a copy of the manifest rows). | A `catalog.json` object in R2 (or D1). Needs a small Worker to serve it behind Access. |
 | Media + Range | Private bucket. Short-lived **signed URL** per episode. Storage must answer `Range` with `206` (to be proven, see stage 2b). | R2 object served through a Worker that checks the Access JWT and forwards `Range`. More code to write and own. |
 | Publishing | Desktop uploader signs in as the owner (not with a master key) and uploads under RLS. | Desktop uploader uses an R2 API token scoped to one bucket. |
-| Cost (small personal use) | Free tier is probably enough (see [cost checklist](#cost-checklist)), but free projects **pause after about a week of inactivity**. Pro is about 25 USD a month. | R2 has a free storage allowance and no egress fees (recalled, not re-verified). Access is free for a few users. Likely the cheapest, but not zero effort. |
+| Cost (small personal use) | Free plan is probably enough (see [cost checklist](#cost-checklist)), but free projects **may pause after about a week of low activity**. Pro is 25 USD a month. | R2 has a free storage allowance and no egress fees (recalled, not re-verified). Access is free for a few users. Likely the cheapest, but not zero effort. |
 | Custom code | Smallest: static client + `supabase-js` + one uploader script. | A Worker for auth/Range/catalog, plus deploy tooling. |
 | Main risk | Free-tier pause; vendor lock-in on RLS and Auth. | More security-sensitive custom code (the Worker) written by us. |
 
@@ -71,13 +71,38 @@ Rules:
 
 - **No Azure or model key, no service-role key and no upload credential in any front end.** The only
   key a front end holds is the cloud provider's public client key, which is harmless without a valid owner session and RLS.
-- **No public bucket, no public listing, no directory browsing.** Media is reachable only through a
-  short-lived signed URL requested by the signed-in owner.
+- **No public bucket, no public listing, no directory browsing.** A private object is reachable in exactly two ways
+  (see [Two ways into a private object](#two-ways-into-a-private-object)): a request carrying the signed-in owner's session,
+  or a short-lived signed URL that the signed-in owner requested.
 - **Only approved, study-ready, real-speech episodes ever leave the desktop** (section 5).
 - **The cloud copy is disposable.** The desktop library stays the source of truth; the cloud can be
   rebuilt from a package.
 - The grammar catalog is derived from textbook contents. On a public static host it would be world
   readable, so it is served **after login** (from the table or private storage), not as a public file.
+
+### Two ways into a private object
+
+Keep these two paths apart in the design, the policies and the tests. Supabase documents them for private buckets: every
+operation is subject to RLS policies, and a download is possible only with the user's JWT in an authorization header, or
+through a signed URL valid for a limited time.
+
+| | **Unsigned request** to a private object | **Request with a valid signed URL** |
+| --- | --- | --- |
+| Who can succeed | Only the signed-in owner (RLS on `storage.objects`) | **Anyone who holds the URL**, signed in or not |
+| Is RLS checked when the URL is used? | Yes | No: the signature is the permission |
+| Anonymous caller | Must be refused. Prove it in stage 2b with a request that has no session, and with a second throw-away user | Succeeds until the URL expires |
+| Revocable | Immediately, by changing the policy or the account | **Not individually.** See below |
+
+**A signed URL is a bearer URL**: possessing it grants temporary access, so treat it like a password. It must not be logged,
+pasted into a chat, kept in the address bar or stored. A single signed URL cannot simply be revoked. Per Supabase's
+documentation, signed URLs stay valid until they expire even if you change the account or the Auth keys; the only revocation
+is **all at once**, by rotating the project's storage URL signing key and then revoking the previous one (after which existing
+signed URLs fail), and a copy already in the CDN cache can keep being served until the cache is purged. Consequences:
+
+- Use a short expiry (long enough for one listening session, re-signed when the player reports an error), never "forever".
+- Sign per play, in the signed-in client, not in a stored catalog row.
+- Write down the emergency procedure: rotate the signing key, revoke the old one, purge the CDN cache for the bucket.
+- Tell nobody a signed URL; share nothing by link. If sharing is ever wanted, that is a new design.
 
 ## 4. Catalog vs media vs client state (Proposed)
 
@@ -88,8 +113,11 @@ Rules:
 | **Client state** (per device) | The browser's `localStorage` on each device | Resume position, queue, listened marks, speed. **First version stays browser-local**, exactly like today. Desktop and iPhone will disagree about progress until an optional later phase. |
 
 Matching ("exact" and "partial" topics) runs in the client with the existing shared module over the
-catalog rows. The phone's *current lesson* needs a home: v1 proposal is a local setting on the phone,
-defaulting to the lesson of the newest published episode (decision D5).
+catalog rows. The phone's *current lesson* is an **explicit local setting** on the phone (a lesson number the owner picks
+and can change, kept in the browser like resume and queue). It is **never inferred** from the newest published recording: the
+newest recording says what was generated last, not where you are in the textbook, and a wrong guess would quietly steer Practice
+to the wrong lesson. Until it is set, Practice asks you to choose a lesson instead of preselecting one (decision D5). The desktop's
+Study Context file is not synchronised in this stage.
 
 ## 5. Approval and publication lifecycle
 
@@ -105,21 +133,29 @@ status               meaning
 not_study_ready      test audio or no audio: can never be approved
 audio_missing        the file is gone from the library
 not_approved         eligible, waiting for your decision
-approved             approved for exactly this recording
-needs_reapproval     the recording changed since approval (regenerated or another version restored)
+approved             approved for exactly this recording AND exactly these listener details
+needs_reapproval     the recording or a listener detail changed since approval; list shows which
 ```
 
 - **Stable id**: the local episode UUID is the published id. It survives renames, favourite changes and regeneration.
 - **Revision**: the first 16 hex characters of the MP3's SHA-256. An approval names a revision. A
   regenerated or restored recording has a different revision, so it is **not** exported until you
   approve it again; restoring the approved version makes it qualify again without a new decision.
+- **Approved details**: an approval also stores a snapshot of the exact allow-listed listener details (title, goal, intent,
+  lesson, requested topic ids, coverage, duration, created date: the same fields the manifest carries, nothing private). If
+  any of them changes (for example a rename or new topic tags), the episode is `needs_reapproval` and is left out of the next
+  export, even when the recording is identical. `list` names what changed; `approve` prints what you are approving. Changing
+  something the listener never sees (favourite, play count) does not matter, and changing a detail back restores the approval.
+  Approvals made before details were recorded (file version 1) count as "details not recorded" and must be given again.
 - **Where approvals live**: `runtime/publication/approvals.json` (next to the library, or
   `PUBLICATION_ROOT`). Approving, revoking and exporting never change the library.
 - **Export** writes a package folder: `manifest.json` plus `audio/<id>-<revision>.mp3`. The manifest is
   built from an allow-list (section 6). The folder must be new or empty and not overlap the library.
   A failed export is rolled back; the manifest is written last, so a folder with a manifest is complete.
-- **Verify** re-checks any package folder (schema, allowed fields, sizes, hashes, stray files). A future
-  uploader must run it first.
+- **Verify** re-checks any package folder (schema, allowed fields and the type of every field, sizes, hashes, stray files). A future
+  uploader must run it first. Malformed or hostile manifests give a structured failure, never an exception. The package may
+  contain **no symbolic links or Windows junctions**: the folder itself, `manifest.json`, `audio/` and every MP3 are checked
+  without following links, and anything that resolves outside the package is rejected.
 
 ### Proposed (stage 2c, a future uploader)
 
@@ -153,7 +189,8 @@ Deleting an episode locally never deletes it in the cloud by itself; revoke it a
 }
 ```
 
-**Deliberately absent**: source inputs and images, the transcript/script and generation result, diagnostics, request ids,
+An approval covers exactly the fields above (recording plus listener details), so the package can only contain what the
+owner approved. **Deliberately absent**: source inputs and images, the transcript/script and generation result, diagnostics, request ids,
 speech/generation modes, play counts, favourites, local file paths, settings, and any secret. Tests scan every file
 of a package for those. Topic tags keep the honesty rule: they say what was *requested*, not proven coverage.
 
@@ -174,7 +211,9 @@ of a package for those. Topic tags keep the honesty rule: they say what was *req
 - [ ] Sign-ups disabled; exactly one account; strong password or passkey; e-mail confirmation on.
 - [ ] Bucket private; no public policy; no list permission for anonymous or other users.
 - [ ] RLS on every table and on storage objects, tested with a second throw-away user (must see nothing).
-- [ ] Signed URLs expire (design for a listening session: long enough for one walk, refreshed when the player gets an error); never written to logs or the URL bar.
+- [ ] Signed URLs are treated as bearer secrets: short expiry (one listening session), re-signed on error, never logged, shared or stored; signed per play.
+- [ ] Anonymous and other-user requests to an **unsigned** private object are refused (tested separately from signed-URL access).
+- [ ] The emergency runbook is written and rehearsed: rotate the storage URL signing key, revoke the old key, purge the CDN cache for the bucket (individual signed URLs cannot be revoked).
 - [ ] No Azure/model/service-role/uploader secret in the static site, its build output or its repository.
 - [ ] Desktop uploader reads its login from an OS-protected store or a prompt, never from the repository or `.env` of this repo without approval.
 - [ ] Content Security Policy and no third-party scripts on the listening site.
@@ -185,15 +224,31 @@ of a package for those. Topic tags keep the honesty rule: they say what was *req
 
 ## Cost checklist
 
-Figures are from secondary sources read on 2026-11-19 and **conflict** (Supabase free egress was quoted as 2 GB and as 5 GB a
-month); re-check the official pricing pages before deciding.
+Provider facts below come from the providers' official documentation, read on 2026-11-19 (links at the end of this section).
+Prices and quotas change, so re-check them at decision time.
 
+- [ ] **Supabase Free**: 1 GB of file storage, and an egress quota of **5 GB uncached plus 5 GB cached** per month (uncached and
+      cached egress have independent quotas). Pro includes 100 GB storage and 250 GB + 250 GB egress, for 25 USD a month plus usage.
+- [ ] **Supabase Free projects may pause**: a Free project with low activity over about a week (roughly 7 days) is paused. Supabase
+      says a few user database requests a day are typically enough to avoid it. A paused project can be restored from the dashboard
+      for up to a year. Audio streaming alone is not the activity Supabase describes, so the app's catalog query on start-up is
+      what keeps the project awake. Paid plans are not paused.
+- [ ] **Vercel Hobby** is free (it includes 100 GB of Fast Data Transfer and 1,000,000 function invocations a month), and it is for
+      **personal, non-commercial use**. This site qualifies. The non-commercial restriction is in Vercel's fair-use guidelines and
+      terms; my fetch of the official page returned only part of its text, so confirm the wording in the current terms. This design needs
+      no Vercel Functions, and the MP3s are served by Supabase, not Vercel.
 - [ ] Sizing: one episode is about 2 MB (the sample in this library is 2.1 MB), so 1 GB of storage is roughly 480 episodes, and
-      a few GB of monthly transfer is roughly 1000 or more plays. A seek can re-request bytes, so assume a margin.
-- [ ] Supabase Free: about 1 GB storage, two projects, and **projects pause after about 7 days of inactivity** (restore from the dashboard). Pro is about 25 USD/month.
-- [ ] Vercel Hobby is for personal, non-commercial use; this site qualifies, but confirm the current terms.
-- [ ] A spend limit or no card attached on the free plans; a calendar reminder to check usage after the first month.
+      5 GB of uncached egress is roughly 2,400 complete plays. A seek can re-request bytes, so keep a margin, and check the usage page
+      after the first month.
+- [ ] No card attached on the free plans, or a spend cap; a reminder to check usage monthly.
 - [ ] A custom domain is optional and has its own yearly cost.
+
+Sources: Supabase [egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress),
+[storage pricing](https://supabase.com/docs/guides/storage/pricing),
+[project pausing](https://supabase.com/docs/guides/platform/free-project-pausing),
+[storage buckets](https://supabase.com/docs/guides/storage/buckets/fundamentals),
+[URL signing keys](https://supabase.com/docs/guides/storage/security/signing-keys);
+Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guidelines](https://vercel.com/docs/limits/fair-use-guidelines).
 
 ## iPhone acceptance checklist (stage 2d; cannot be tested in this PR)
 
@@ -212,20 +267,22 @@ month); re-check the official pricing pages before deciding.
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | D1 | Provider: A (Vercel + Supabase) or B (Cloudflare) | A |
-| D2 | Free plan (may pause) or Pro | Start free, accept restoring from the dashboard; move to Pro if it pauses |
+| D2 | Free plan (may pause after about a week of low activity) or Pro | Start free, accept restoring from the dashboard; move to Pro if it pauses |
 | D3 | Sign-in method | E-mail magic link or password with sign-ups off |
 | D4 | How the desktop uploads | Your own login session with RLS, not a service-role key |
-| D5 | Where the phone gets its "current lesson" | A local setting, defaulting to the newest published lesson |
+| D5 | Where the phone gets its "current lesson" | An explicit local setting you choose; never inferred from the newest recording |
 | D6 | Publish transcripts too | No for v1 (audio and tags only) |
 | D7 | Old revisions after republishing | Delete after a short grace period |
 | D8 | Who owns the account and pays, and which region | Owner's own account; a region close to you |
-| D9 | Approval stays a CLI step, or gets a button in the desktop app | CLI for now |
+| D9 | Approval stays a CLI step, or gets a button in the desktop app | CLI for now (it prints exactly what is approved) |
 
 ## Known gaps and risks
 
 - Real iPhone behaviour (background audio, lock screen, Range through Supabase signed URLs) is **unproven**; only stage 2b/2d can prove it.
-- Provider limits and prices change; the figures above are not verified against the official pages.
-- Approvals bind to the audio bytes only. A title or topic-tag edit after approval is picked up by the next export without a new decision (the sound did not change). Say so if you prefer stricter.
+- Provider limits and prices change; the figures above were read from the official pages on 2026-11-19 and must be re-checked at decision time. The Vercel Hobby non-commercial wording was not fully retrievable from the official page.
+- Signed URLs are bearer URLs and cannot be revoked one by one; only a key rotation revokes them all (and the CDN cache may keep serving a copy until purged). Short expiry is the main control.
+- `verify` checks for links with `lstat` and then confirms the real path stays inside the package, but a person who can already write into the package folder could still swap a file between the check and the read. The package folder is trusted local storage, not a defence against a hostile local user.
+- `approvals.json` is a plain local file, not a signed record: anyone who can edit it can edit what counts as approved. It protects against mistakes, not against an attacker on your PC.
 - The export hashes and copies each MP3 (a few MB each). That is fine now; a very large library would make `list` slower.
 - The tool lists episodes with the same `listLessons()` the app calls on every library view. That call can refresh cached statistics in `index.json` (existing behaviour, not new); approving, revoking and exporting add no other change to the library.
 

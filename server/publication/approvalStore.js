@@ -5,15 +5,23 @@
 // An approval is the owner's decision "this episode may be published, in exactly this
 // recording". It is stored OUTSIDE the library (default: runtime/publication/approvals.json),
 // so approving, revoking or exporting never changes an episode folder, its index entry or its
-// audio. The approval is bound to a revision (a hash of the audio), so regenerating or
-// restoring a different version silently invalidates it until the owner approves again.
+// audio. The approval is bound to BOTH the recording (a revision: a hash of the audio) and the exact
+// listener-facing details (title, lesson, topic ids, ...: see listenerMetadata.js). Regenerating,
+// restoring another version, renaming or re-tagging an episode therefore invalidates the approval
+// until the owner approves again.
 //
 // Nothing here talks to a network, and nothing approves anything by itself.
 
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 
-const APPROVALS_SCHEMA_VERSION = 1;
+const { isListenerMetadata } = require("./listenerMetadata");
+
+// Version 2 records the approved details next to the revision. A version 1 file (revision only,
+// from before details were covered) is still read; its entries count as "details not recorded",
+// so they need approving again before they can be exported.
+const APPROVALS_SCHEMA_VERSION = 2;
+const READABLE_SCHEMA_VERSIONS = Object.freeze([1, 2]);
 const APPROVALS_FILE = "approvals.json";
 const NOTE_MAX_LENGTH = 200;
 
@@ -56,7 +64,9 @@ function emptyDocument() {
 function isValidApproval(value) {
   return Boolean(value) && typeof value === "object"
     && typeof value.revision === "string" && /^[0-9a-f]{16}$/.test(value.revision)
-    && typeof value.approvedAt === "string" && !Number.isNaN(Date.parse(value.approvedAt));
+    && typeof value.approvedAt === "string" && !Number.isNaN(Date.parse(value.approvedAt))
+    // No details recorded (a version 1 entry, kept as null when the file is rewritten) or exactly the allow-list.
+    && (value.metadata === undefined || value.metadata === null || isListenerMetadata(value.metadata));
 }
 
 function requireValidId(lessonId) {
@@ -88,7 +98,7 @@ function createApprovalStore(options) {
     } catch (_error) {
       throw publicationError(PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE, `${filePath} is not valid JSON. It was left as it is; fix or remove it yourself.`);
     }
-    if (!parsed || parsed.schemaVersion !== APPROVALS_SCHEMA_VERSION || !parsed.approvals || typeof parsed.approvals !== "object") {
+    if (!parsed || !READABLE_SCHEMA_VERSIONS.includes(parsed.schemaVersion) || !parsed.approvals || typeof parsed.approvals !== "object") {
       throw publicationError(PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE, `${filePath} has an unexpected format. It was left as it is.`);
     }
     // An entry that cannot be understood stops the tool instead of being dropped: the next write would
@@ -101,6 +111,7 @@ function createApprovalStore(options) {
       approvals[lessonId] = {
         approvedAt: approval.approvedAt,
         revision: approval.revision,
+        metadata: approval.metadata || null,
         note: typeof approval.note === "string" ? approval.note.slice(0, NOTE_MAX_LENGTH) : ""
       };
     }
@@ -119,12 +130,17 @@ function createApprovalStore(options) {
     }
   }
 
-  async function approve(lessonId, revision, note) {
+  // What is approved: this recording (revision) with exactly these listener details (metadata).
+  async function approve(lessonId, { revision, metadata }, note) {
     requireValidId(lessonId);
+    if (!/^[0-9a-f]{16}$/.test(String(revision)) || !isListenerMetadata(metadata)) {
+      throw publicationError(PUBLICATION_ERROR_CODES.INVALID_ID, "An approval needs a revision and the listener details.");
+    }
     const document = await read();
     document.approvals[lessonId] = {
       approvedAt: new Date(now()).toISOString(),
       revision,
+      metadata,
       note: String(note || "").trim().slice(0, NOTE_MAX_LENGTH)
     };
     await write(document);

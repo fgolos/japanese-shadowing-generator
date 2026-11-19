@@ -293,7 +293,8 @@ test("approvals live beside the library by default, follow PUBLICATION_ROOT, and
     await approveEpisode({ libraryStore, approvalStore, lessonId: id });
     await fsp.writeFile(approvalStore.filePath, "{ not json");
     await assert.rejects(() => approvalStore.read(), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
-    await assert.rejects(() => approvalStore.approve(id, "0123456789abcdef"), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
+    const row = (await inspectEpisodes({ libraryStore, approvalStore: createApprovalStore({ filePath: path.join(path.dirname(approvalStore.filePath), "other.json") }) })).find((candidate) => candidate.id === id);
+    await assert.rejects(() => approvalStore.approve(id, { revision: row.revision, metadata: row.metadata }), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
     assert.equal(fs.readFileSync(approvalStore.filePath, "utf8"), "{ not json", "the damaged file was left as it was");
   });
 });
@@ -412,5 +413,241 @@ test("an approvals file with one unreadable entry stops the tool and is never re
     await assert.rejects(() => approvalStore.read(), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
     await assert.rejects(() => approvalStore.revoke(id), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
     assert.equal(fs.readFileSync(approvalStore.filePath, "utf8"), edited, "the file is exactly as the owner left it");
+  });
+});
+// ---------------------------------------------------------------------------------------------
+// Hardening pass (PR #40 review): hostile manifests, links, and approval bound to the details.
+// ---------------------------------------------------------------------------------------------
+
+function junction(target, linkPath) {
+  fs.symlinkSync(target, linkPath, "junction");
+}
+
+async function exportedPackage(world, name = "p") {
+  const id = (await world.libraryStore.saveLessonPackage(pkg({ title: "Real" }))).lessonId;
+  await approveEpisode({ libraryStore: world.libraryStore, approvalStore: world.approvalStore, lessonId: id });
+  const result = await exportPackage({ libraryStore: world.libraryStore, approvalStore: world.approvalStore, outDir: world.out(name) });
+  return { id, ...result, file: path.join(result.outDir, ...result.manifest.episodes[0].audio.file.split("/")) };
+}
+
+const isStructuredFailure = (result) => result && result.ok === false && Array.isArray(result.problems)
+  && result.problems.length > 0 && result.problems.every((problem) => typeof problem === "string") && Number.isInteger(result.episodes);
+
+test("malformed or hostile manifest data is always a structured failure, never an exception", async () => {
+  await withWorld(async (world) => {
+    const { outDir, manifest } = await exportedPackage(world);
+    const good = manifest.episodes[0];
+    const write = (value) => fsp.writeFile(path.join(outDir, "manifest.json"), typeof value === "string" ? value : JSON.stringify(value));
+    const withEpisode = (change) => { const copy = JSON.parse(JSON.stringify(good)); change(copy); return { ...manifest, episodes: [copy] }; };
+
+    const manifests = [
+      "null", "42", "\"text\"", "true", "[]", "{}", "[1,2]", "",
+      { ...manifest, episodes: null }, { ...manifest, episodes: "x" }, { ...manifest, episodes: {} }, { ...manifest, kind: 5 }, { ...manifest, schemaVersion: "1" },
+      { ...manifest, episodes: [null] }, { ...manifest, episodes: [5, "s", true, [], {}, [[]]] },
+      withEpisode((e) => { e.audio = null; }), withEpisode((e) => { e.audio = "x"; }), withEpisode((e) => { e.audio = 7; }), withEpisode((e) => { e.audio = []; }),
+      withEpisode((e) => { e.coverage = null; }), withEpisode((e) => { e.coverage = "x"; }), withEpisode((e) => { e.coverage = { basis: {}, verified: [] }; }),
+      withEpisode((e) => { e.currentTopicIds = null; }), withEpisode((e) => { e.currentTopicIds = "mn-25-tara"; }), withEpisode((e) => { e.requestedTopicIds = [[], {}, null, 5]; }),
+      withEpisode((e) => { e.id = {}; }), withEpisode((e) => { e.id = ["a"]; }), withEpisode((e) => { e.id = null; }), withEpisode((e) => { e.revision = { toString: 1 }; }), withEpisode((e) => { e.revision = 5; }),
+      withEpisode((e) => { e.title = null; e.goal = {}; e.intent = []; e.lessonNumber = "25"; e.durationSec = "60"; e.createdAt = {}; }),
+      withEpisode((e) => { e.audio = { file: {}, contentType: [], bytes: "3", sha256: 1 }; }),
+      withEpisode((e) => { e.__proto__ = { x: 1 }; e.constructor = "x"; }),
+      JSON.parse('{"schemaVersion":1,"kind":"japanese-shadowing-publication","episodes":[{"__proto__":{"polluted":true}}]}'),
+      { ...manifest, episodes: Array.from({ length: 50 }, () => null) }
+    ];
+    for (const [index, value] of manifests.entries()) {
+      await write(value);
+      let result;
+      await assert.doesNotReject(async () => { result = await verifyPackage(outDir); }, `manifest #${index} must not throw`);
+      assert.equal(isStructuredFailure(result), true, `manifest #${index}: ${JSON.stringify(result)}`);
+    }
+    assert.equal({}.polluted, undefined, "nothing polluted Object.prototype");
+
+    // Not a package at all.
+    for (const input of [undefined, null, 42, "", "   ", {}, [], path.join(outDir, "nope"), path.join(outDir, "manifest.json")]) {
+      let result;
+      await assert.doesNotReject(async () => { result = await verifyPackage(input); });
+      assert.equal(isStructuredFailure(result), true, String(input));
+    }
+    // A manifest that is a folder, and one that is far too large.
+    await fsp.rm(path.join(outDir, "manifest.json"));
+    await fsp.mkdir(path.join(outDir, "manifest.json"));
+    assert.equal(isStructuredFailure(await verifyPackage(outDir)), true);
+    await fsp.rmdir(path.join(outDir, "manifest.json"));
+    await fsp.writeFile(path.join(outDir, "manifest.json"), Buffer.alloc(5 * 1024 * 1024 + 10, 32));
+    assert.match((await verifyPackage(outDir)).problems.join(" "), /unreasonably large/);
+    await write(manifest);
+    assert.equal((await verifyPackage(outDir)).ok, true, "the untouched package still verifies");
+  });
+});
+
+test("verification rejects links and junctions in the package and never follows them out of it", async () => {
+  await withWorld(async (world) => {
+    const base = world.base;
+    const { outDir, manifest, file } = await exportedPackage(world);
+    const entry = manifest.episodes[0];
+    const mp3Name = path.basename(file);
+
+    // A decoy outside the package holding the correct bytes: if it were followed, verification would pass.
+    const decoy = path.join(base, "decoy");
+    fs.mkdirSync(decoy);
+    fs.copyFileSync(file, path.join(decoy, mp3Name));
+    const problemsOf = async () => (await verifyPackage(outDir)).problems.join(" | ");
+
+    // 1. audio/ is a junction to the decoy folder.
+    fs.renameSync(path.join(outDir, "audio"), path.join(base, "audio-original"));
+    junction(decoy, path.join(outDir, "audio"));
+    let result = await verifyPackage(outDir);
+    assert.equal(result.ok, false);
+    assert.match(await problemsOf(), /link/i);
+    assert.doesNotMatch(await problemsOf(), /SHA-256|size differs|revision does not match/, "the linked content was never read");
+    fs.rmdirSync(path.join(outDir, "audio"));
+    fs.renameSync(path.join(base, "audio-original"), path.join(outDir, "audio"));
+    assert.equal((await verifyPackage(outDir)).ok, true);
+
+    // 2. The MP3 itself is a link (a junction on Windows needs no rights; a file symlink only where allowed).
+    fs.rmSync(file);
+    junction(decoy, file);
+    result = await verifyPackage(outDir);
+    assert.equal(result.ok, false);
+    assert.match(await problemsOf(), /link/i);
+    fs.rmdirSync(file);
+    try {
+      fs.symlinkSync(path.join(decoy, mp3Name), file, "file");
+      assert.match(await problemsOf(), /link/i, "a file symlink is rejected too");
+      fs.rmSync(file);
+    } catch (error) {
+      if (!error || !["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error; // file symlinks need rights on Windows
+    }
+    fs.copyFileSync(path.join(decoy, mp3Name), file);
+    assert.equal((await verifyPackage(outDir)).ok, true);
+
+    // 3. manifest.json is a link.
+    fs.mkdirSync(path.join(base, "m"));
+    fs.renameSync(path.join(outDir, "manifest.json"), path.join(base, "m", "manifest.json"));
+    junction(path.join(base, "m"), path.join(outDir, "manifest.json"));
+    assert.match(await problemsOf(), /manifest\.json is a link/);
+    fs.rmdirSync(path.join(outDir, "manifest.json"));
+    fs.renameSync(path.join(base, "m", "manifest.json"), path.join(outDir, "manifest.json"));
+
+    // 4. An extra link next to the manifest, and an extra link inside audio/.
+    junction(decoy, path.join(outDir, "extra"));
+    assert.match(await problemsOf(), /Unexpected link in the package: extra/);
+    fs.rmdirSync(path.join(outDir, "extra"));
+    junction(decoy, path.join(outDir, "audio", "stowaway"));
+    assert.match(await problemsOf(), /audio\/stowaway is a link/);
+    fs.rmdirSync(path.join(outDir, "audio", "stowaway"));
+
+    // 5. The package folder itself is a link to a perfectly good package.
+    const alias = path.join(base, "alias");
+    junction(outDir, alias);
+    result = await verifyPackage(alias);
+    assert.equal(result.ok, false);
+    assert.match(result.problems.join(" "), /package folder is a link/);
+    fs.rmdirSync(alias);
+
+    assert.equal((await verifyPackage(outDir)).ok, true, "back to a clean package, still valid");
+    assert.equal(entry.audio.file.startsWith("audio/"), true);
+  });
+});
+
+test("an approval covers the exact listener details: a rename or a tag change needs a new approval, private changes do not", async () => {
+  await withWorld(async ({ libraryStore, approvalStore, out }) => {
+    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Real" }))).lessonId;
+    const approved = await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+    const statusOf = async () => (await inspectEpisodes({ libraryStore, approvalStore })).find((row) => row.id === id);
+    assert.equal((await statusOf()).status, STATUS.APPROVED);
+
+    // Things the listener never sees do not matter: favourite, play count.
+    await libraryStore.updateLesson(id, { isFavorite: true });
+    await libraryStore.incrementLessonPlayCount(id);
+    assert.equal((await statusOf()).status, STATUS.APPROVED);
+
+    // The title is part of what was approved.
+    await libraryStore.updateLesson(id, { displayName: "A different title" });
+    let row = await statusOf();
+    assert.deepEqual([row.status, row.changes], [STATUS.NEEDS_REAPPROVAL, ["title"]]);
+    await assert.rejects(() => exportPackage({ libraryStore, approvalStore, outDir: out("a") }), { code: PUBLICATION_ERROR_CODES.NOTHING_APPROVED });
+    const stale = await exportPackage({ libraryStore, approvalStore, outDir: out("a2"), allowEmpty: true });
+    assert.deepEqual(stale.skipped.map((item) => [item.id, item.changes]), [[id, ["title"]]]);
+    assert.match(stale.skipped[0].reason, /title/);
+
+    // Renaming it back restores exactly what was approved.
+    await libraryStore.updateLesson(id, { displayName: "Real" });
+    assert.equal((await statusOf()).status, STATUS.APPROVED);
+
+    // New topic tags with the very same recording: the audio is unchanged, the details are not.
+    const otherStudy = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara"] } }, catalog);
+    await libraryStore.replaceLessonPackage(id, { ...pkg({ title: "Real" }), study: otherStudy });
+    row = await statusOf();
+    assert.equal(row.status, STATUS.NEEDS_REAPPROVAL);
+    assert.equal(row.revision, approved.revision, "same recording");
+    assert.equal(row.changes.includes("audio"), false);
+    assert.deepEqual(row.changes.filter((field) => /TopicIds/.test(field)).sort(), ["currentTopicIds", "requestedTopicIds"]);
+
+    // A new decision covers the new details, and the package carries exactly those.
+    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+    const result = await exportPackage({ libraryStore, approvalStore, outDir: out("b") });
+    assert.deepEqual(result.manifest.episodes[0].requestedTopicIds, ["mn-25-tara"]);
+    assert.equal((await verifyPackage(result.outDir)).ok, true);
+  });
+});
+
+test("the approval record holds only the allow-listed details, and old or tampered records cannot slip through", async () => {
+  await withWorld(async ({ libraryStore, approvalStore, out }) => {
+    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Real" }))).lessonId;
+    await approveEpisode({ libraryStore, approvalStore, lessonId: id, note: "listening copy" });
+    const text = fs.readFileSync(approvalStore.filePath, "utf8");
+    const stored = JSON.parse(text);
+    assert.equal(stored.schemaVersion, 2);
+    assert.deepEqual(Object.keys(stored.approvals[id].metadata).sort(), [
+      "coverage", "createdAt", "currentTopicIds", "durationSec", "goal", "intent", "lessonNumber", "requestedTopicIds", "reviewTopicIds", "title"
+    ]);
+    for (const forbidden of [TRANSCRIPT_MARKER, SOURCE_MARKER, "req-", "diagnostics", "source-inputs", "playCount", "isFavorite"]) {
+      assert.equal(text.includes(forbidden), false, `${forbidden} must not be in approvals.json`);
+    }
+
+    // A version 1 record (revision only, from before details were covered) must be approved again.
+    const v1 = { schemaVersion: 1, approvals: { [id]: { approvedAt: stored.approvals[id].approvedAt, revision: stored.approvals[id].revision, note: "" } } };
+    await fsp.writeFile(approvalStore.filePath, JSON.stringify(v1));
+    const row = (await inspectEpisodes({ libraryStore, approvalStore })).find((candidate) => candidate.id === id);
+    assert.deepEqual([row.status, row.changes], [STATUS.NEEDS_REAPPROVAL, ["details_not_recorded"]]);
+    await assert.rejects(() => exportPackage({ libraryStore, approvalStore, outDir: out("v1") }), { code: PUBLICATION_ERROR_CODES.NOTHING_APPROVED });
+    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+    assert.equal(JSON.parse(fs.readFileSync(approvalStore.filePath, "utf8")).schemaVersion, 2, "approving again upgrades the record");
+
+    // A version 1 entry survives the file being rewritten for another episode: still readable, still needs approving again.
+    const second = (await libraryStore.saveLessonPackage(pkg({ title: "Second", audio: AUDIO_B }))).lessonId;
+    await fsp.writeFile(approvalStore.filePath, JSON.stringify(v1));
+    await approveEpisode({ libraryStore, approvalStore, lessonId: second });
+    await approvalStore.revoke("99999999-9999-4999-8999-999999999999");
+    const rewritten = await approvalStore.read();
+    assert.deepEqual(Object.keys(rewritten.approvals).sort(), [id, second].sort());
+    assert.equal(rewritten.approvals[id].metadata, null);
+    const rows = await inspectEpisodes({ libraryStore, approvalStore });
+    assert.deepEqual(rows.map((candidate) => [candidate.id === id ? "v1" : "new", candidate.status]).sort(), [["new", STATUS.APPROVED], ["v1", STATUS.NEEDS_REAPPROVAL]]);
+    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+
+    // A snapshot with an extra field (somewhere private text could ride along) makes the file unreadable.
+    const tampered = JSON.parse(fs.readFileSync(approvalStore.filePath, "utf8"));
+    tampered.approvals[id].metadata.transcript = "private words";
+    await fsp.writeFile(approvalStore.filePath, JSON.stringify(tampered));
+    await assert.rejects(() => approvalStore.read(), { code: PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE });
+  });
+});
+
+test("the command line shows exactly what an approval covers and why an episode needs approving again", async () => {
+  await withWorld(async ({ libraryStore, approvalStore }) => {
+    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Урок 25" }))).lessonId;
+    const lines = [];
+    const run = (...argv) => cli.main(argv, { libraryStore, approvalStore, log: (line) => lines.push(line) });
+    assert.equal(await run("approve", id), 0);
+    assert.ok(lines.some((line) => line.includes("title: Урок 25")));
+    assert.ok(lines.some((line) => line.includes("topics: mn-25-tara, mn-25-temo")));
+    assert.ok(lines.some((line) => /needs a new approval/.test(line)));
+
+    await libraryStore.updateLesson(id, { displayName: "Новое название" });
+    lines.length = 0;
+    assert.equal(await run("list"), 0);
+    assert.ok(lines.some((line) => line.includes(id) && /CHANGED since approval.*\(title\)/.test(line)), lines.join("\n"));
   });
 });

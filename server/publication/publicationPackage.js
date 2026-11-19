@@ -7,7 +7,8 @@
 // network connection and never changes the library.
 //
 // What a package contains: the listener-facing facts of each approved study-ready episode (id,
-// title, goal, requested topic ids, duration) and its MP3. What it never contains: the
+// title, goal, requested topic ids, duration) and its MP3. An approval covers the recording AND
+// exactly these facts: changing either one needs a new approval. What it never contains: the
 // episode's source inputs (they may hold the owner's textbook images), the generation result
 // and transcript, diagnostics, request ids, play counts, favourites, local paths or any
 // setting. The manifest is built from an allow-list, so a new library field cannot leak into
@@ -22,6 +23,7 @@ const { Transform, Writable } = require("node:stream");
 
 const { toLibraryRecord } = require("../generation/libraryEpisodeView");
 const { PUBLICATION_ERROR_CODES, LESSON_ID_PATTERN, publicationError } = require("./approvalStore");
+const { LISTENER_METADATA_KEYS, listenerMetadata, changedMetadataFields, isPlainObject } = require("./listenerMetadata");
 
 const PUBLICATION_SCHEMA_VERSION = 1;
 const PUBLICATION_KIND = "japanese-shadowing-publication";
@@ -37,10 +39,7 @@ const STATUS = Object.freeze({
   NEEDS_REAPPROVAL: "needs_reapproval"
 });
 
-const MANIFEST_EPISODE_KEYS = Object.freeze([
-  "id", "revision", "title", "goal", "intent", "lessonNumber", "currentTopicIds", "reviewTopicIds",
-  "requestedTopicIds", "coverage", "durationSec", "createdAt", "audio"
-]);
+const MANIFEST_EPISODE_KEYS = Object.freeze(["id", "revision", ...LISTENER_METADATA_KEYS, "audio"]);
 const MANIFEST_AUDIO_KEYS = Object.freeze(["file", "contentType", "bytes", "sha256"]);
 const MANIFEST_COVERAGE_KEYS = Object.freeze(["basis", "verified"]);
 const GOALS = new Set(["speak", "grammar", "shadow", "dialogue", null]);
@@ -77,7 +76,8 @@ async function inspectEpisodes({ libraryStore, approvalStore }) {
   for (const entry of entries) {
     const record = toLibraryRecord(entry);
     const approval = approvals[record.id] || null;
-    const row = { id: record.id, record, status: null, reason: null, revision: null, sha256: null, bytes: null, approval };
+    const metadata = listenerMetadata(record);
+    const row = { id: record.id, record, metadata, status: null, reason: null, changes: [], revision: null, sha256: null, bytes: null, approval };
 
     if (!record.studyReady) {
       row.status = STATUS.NOT_STUDY_READY;
@@ -102,7 +102,16 @@ async function inspectEpisodes({ libraryStore, approvalStore }) {
     if (!approval) {
       row.status = STATUS.NOT_APPROVED;
     } else {
-      row.status = approval.revision === row.revision ? STATUS.APPROVED : STATUS.NEEDS_REAPPROVAL;
+      // What changed since the approval: the recording, and/or which listener details. An approval
+      // from before details were recorded has no snapshot to compare, so it must be given again.
+      if (approval.revision !== row.revision) row.changes.push("audio");
+      if (!approval.metadata) {
+        row.changes.push("details_not_recorded");
+      } else {
+        row.changes.push(...changedMetadataFields(approval.metadata, metadata));
+      }
+      row.status = row.changes.length === 0 ? STATUS.APPROVED : STATUS.NEEDS_REAPPROVAL;
+      row.reason = row.changes.length === 0 ? null : `changed since approval: ${row.changes.join(", ")}`;
     }
     rows.push(row);
   }
@@ -130,8 +139,8 @@ async function approveEpisode({ libraryStore, approvalStore, lessonId, note }) {
   if (row.status === STATUS.AUDIO_MISSING) {
     throw publicationError(PUBLICATION_ERROR_CODES.AUDIO_MISSING, "The audio file of this episode is missing from the library.");
   }
-  const approval = await approvalStore.approve(lessonId, row.revision, note);
-  return { id: lessonId, revision: row.revision, approval };
+  const approval = await approvalStore.approve(lessonId, { revision: row.revision, metadata: row.metadata }, note);
+  return { id: lessonId, revision: row.revision, metadata: row.metadata, approval };
 }
 
 // True when child is parent or lies below it. A ".." SEGMENT means outside; a folder that merely
@@ -197,20 +206,10 @@ async function assertSafeOutputDir(outDir, libraryRoot) {
 }
 
 function manifestEpisode(row, audioFile) {
-  const record = row.record;
   return {
-    id: record.id,
+    id: row.id,
     revision: row.revision,
-    title: record.title,
-    goal: record.goal,
-    intent: record.intent,
-    lessonNumber: record.lessonNumber,
-    currentTopicIds: record.currentTopicIds.slice(),
-    reviewTopicIds: record.reviewTopicIds.slice(),
-    requestedTopicIds: record.requestedTopicIds.slice(),
-    coverage: { basis: record.coverage.basis, verified: record.coverage.verified === true },
-    durationSec: record.durationSec,
-    createdAt: record.createdAt,
+    ...row.metadata,
     audio: { file: audioFile, contentType: "audio/mpeg", bytes: row.bytes, sha256: row.sha256 }
   };
 }
@@ -243,7 +242,7 @@ async function exportPackage({ libraryStore, approvalStore, outDir, now, allowEm
   const included = rows.filter((row) => row.status === STATUS.APPROVED);
   const skipped = rows
     .filter((row) => row.status === STATUS.NEEDS_REAPPROVAL || (row.approval && row.status !== STATUS.APPROVED))
-    .map((row) => ({ id: row.id, title: row.record.title, status: row.status, reason: row.reason || "recording_changed_since_approval" }));
+    .map((row) => ({ id: row.id, title: row.record.title, status: row.status, reason: row.reason || "not_exportable", changes: row.changes }));
   const knownIds = new Set(rows.map((row) => row.id));
   const orphaned = Object.keys(approvals).filter((id) => !knownIds.has(id));
 
@@ -309,29 +308,81 @@ async function exportPackage({ libraryStore, approvalStore, outDir, now, allowEm
   }
 }
 
-// Checks a package folder on its own (also what a future uploader must run before sending
-// anything): schema, allow-listed fields, file names, sizes and hashes, and no stray files.
+const MANIFEST_MAX_BYTES = 5 * 1024 * 1024;
+
+// "missing", "link" (symbolic link or Windows junction), "file", "dir" or "other", without following links.
+async function kindOf(target) {
+  let stat;
+  try {
+    stat = await fsp.lstat(target);
+  } catch (error) {
+    if (error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return "missing";
+    throw error;
+  }
+  if (stat.isSymbolicLink()) return "link";
+  if (stat.isFile()) return "file";
+  if (stat.isDirectory()) return "dir";
+  return "other";
+}
+
+// Belt and braces after the link check: the real location must still be inside the package.
+async function staysInside(realRoot, target) {
+  return isInside(realRoot, await fsp.realpath(target));
+}
+
+const fail = (problems) => ({ ok: false, episodes: 0, problems });
+
+// Checks a package folder on its own (also what a future uploader must run before sending anything):
+// schema, allow-listed fields and their types, file names, sizes and hashes, no stray files, and no
+// links. It reads only plain files inside the package and never follows a link out of it. Hostile or
+// malformed input always ends as a structured failure, never an exception.
 async function verifyPackage(dir) {
-  const problems = [];
+  try {
+    return await verifyPackageChecked(dir);
+  } catch (error) {
+    return fail([`Verification stopped unexpectedly (${(error && (error.code || error.name)) || "error"}): the package was not accepted.`]);
+  }
+}
+
+async function verifyPackageChecked(dir) {
+  if (typeof dir !== "string" || !dir.trim()) return fail(["A package folder is required."]);
   const root = path.resolve(dir);
+  const rootKind = await kindOf(root);
+  if (rootKind === "missing") return fail(["The package folder does not exist."]);
+  if (rootKind === "link") return fail(["The package folder is a link (symbolic link or junction). Use the real folder."]);
+  if (rootKind !== "dir") return fail(["The package path is not a folder."]);
+  const realRoot = await fsp.realpath(root);
+
+  const manifestPath = path.join(root, MANIFEST_FILE);
+  const manifestKind = await kindOf(manifestPath);
+  if (manifestKind === "link") return fail(["manifest.json is a link; links are not allowed in a package."]);
+  if (manifestKind !== "file") return fail(["manifest.json is missing."]);
+  if (!(await staysInside(realRoot, manifestPath))) return fail(["manifest.json resolves outside the package."]);
+  if ((await fsp.stat(manifestPath)).size > MANIFEST_MAX_BYTES) return fail(["manifest.json is unreasonably large."]);
   let manifest;
   try {
-    manifest = JSON.parse(await fsp.readFile(path.join(root, MANIFEST_FILE), "utf8"));
-  } catch (error) {
-    return { ok: false, episodes: 0, problems: [`manifest.json is missing or not valid JSON (${error.code || error.message}).`] };
+    manifest = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
+  } catch (_error) {
+    return fail(["manifest.json is not valid JSON."]);
   }
-  if (manifest.schemaVersion !== PUBLICATION_SCHEMA_VERSION || manifest.kind !== PUBLICATION_KIND || !Array.isArray(manifest.episodes)) {
-    return { ok: false, episodes: 0, problems: ["manifest.json has an unexpected schema, kind or shape."] };
+  if (!isPlainObject(manifest) || manifest.schemaVersion !== PUBLICATION_SCHEMA_VERSION || manifest.kind !== PUBLICATION_KIND || !Array.isArray(manifest.episodes)) {
+    return fail(["manifest.json has an unexpected schema, kind or shape."]);
   }
+
+  const problems = [];
   const expectedFiles = new Set();
   const ids = new Set();
   for (const [index, episode] of manifest.episodes.entries()) {
     const label = `episodes[${index}]`;
-    const extraKeys = Object.keys(episode || {}).filter((key) => !MANIFEST_EPISODE_KEYS.includes(key));
-    const missingKeys = MANIFEST_EPISODE_KEYS.filter((key) => !(key in (episode || {})));
+    if (!isPlainObject(episode)) {
+      problems.push(`${label} must be an object.`);
+      continue;
+    }
+    const extraKeys = Object.keys(episode).filter((key) => !MANIFEST_EPISODE_KEYS.includes(key));
+    const missingKeys = MANIFEST_EPISODE_KEYS.filter((key) => !(key in episode));
     if (extraKeys.length > 0) problems.push(`${label} has fields that are not allowed: ${extraKeys.join(", ")}.`);
     if (missingKeys.length > 0) problems.push(`${label} is missing: ${missingKeys.join(", ")}.`);
-    if (!episode || !episode.audio || typeof episode.audio !== "object") {
+    if (!isPlainObject(episode.audio)) {
       problems.push(`${label} has no audio entry.`);
       continue;
     }
@@ -351,8 +402,8 @@ async function verifyPackage(dir) {
     if (episode.audio.contentType !== "audio/mpeg") problems.push(`${label}.audio.contentType must be audio/mpeg.`);
     if (!Number.isInteger(episode.audio.bytes) || !/^[0-9a-f]{64}$/.test(String(episode.audio.sha256))) problems.push(`${label}.audio size or hash is malformed.`);
 
-    const validId = LESSON_ID_PATTERN.test(String(episode.id));
-    const validRevision = /^[0-9a-f]{16}$/.test(String(episode.revision));
+    const validId = typeof episode.id === "string" && LESSON_ID_PATTERN.test(episode.id);
+    const validRevision = typeof episode.revision === "string" && /^[0-9a-f]{16}$/.test(episode.revision);
     if (!validId) problems.push(`${label} has an invalid id.`);
     if (!validRevision) problems.push(`${label} has an invalid revision.`);
     if (!validId || !validRevision) continue; // never build a file path from untrusted text
@@ -363,29 +414,46 @@ async function verifyPackage(dir) {
       problems.push(`${label}.audio.file must be ${expectedName}.`);
       continue;
     }
-    expectedFiles.add(episode.audio.file);
-    let hashed;
-    try {
-      hashed = await hashFile(path.join(root, ...episode.audio.file.split("/")));
-    } catch (_error) {
-      problems.push(`${label}: ${episode.audio.file} is missing.`);
+    expectedFiles.add(expectedName);
+
+    const filePath = path.join(root, AUDIO_DIR, `${episode.id}-${episode.revision}.mp3`);
+    const audioDirKind = await kindOf(path.join(root, AUDIO_DIR));
+    const fileKind = audioDirKind === "dir" ? await kindOf(filePath) : audioDirKind;
+    if (audioDirKind === "link" || fileKind === "link") {
+      problems.push(`${label}: ${expectedName} is reached through a link; links are not allowed in a package.`);
       continue;
     }
+    if (fileKind !== "file") {
+      problems.push(`${label}: ${expectedName} is ${fileKind === "missing" ? "missing" : "not a regular file"}.`);
+      continue;
+    }
+    if (!(await staysInside(realRoot, filePath))) {
+      problems.push(`${label}: ${expectedName} resolves outside the package.`);
+      continue;
+    }
+    const hashed = await hashFile(filePath);
     if (hashed.bytes !== episode.audio.bytes) problems.push(`${label}: size differs from the manifest.`);
     if (hashed.sha256 !== episode.audio.sha256) problems.push(`${label}: SHA-256 differs from the manifest.`);
     if (revisionOf(hashed.sha256) !== episode.revision) problems.push(`${label}: revision does not match the audio.`);
   }
+
   for (const name of await fsp.readdir(root)) {
-    if (name !== MANIFEST_FILE && name !== AUDIO_DIR) problems.push(`Unexpected item in the package: ${name}.`);
+    if (name !== MANIFEST_FILE && name !== AUDIO_DIR) {
+      problems.push(`Unexpected ${(await kindOf(path.join(root, name))) === "link" ? "link" : "item"} in the package: ${name}.`);
+    }
   }
-  let audioFiles = [];
-  try {
-    audioFiles = await fsp.readdir(path.join(root, AUDIO_DIR));
-  } catch (_error) {
-    audioFiles = [];
-  }
-  for (const name of audioFiles) {
-    if (!expectedFiles.has(`${AUDIO_DIR}/${name}`)) problems.push(`Unlisted file in the package: ${AUDIO_DIR}/${name}.`);
+  const audioDirKind = await kindOf(path.join(root, AUDIO_DIR));
+  if (audioDirKind === "link") {
+    problems.push(`${AUDIO_DIR} is a link; links are not allowed in a package.`);
+  } else if (audioDirKind === "dir") {
+    for (const name of await fsp.readdir(path.join(root, AUDIO_DIR))) {
+      const kind = await kindOf(path.join(root, AUDIO_DIR, name));
+      if (kind === "link") problems.push(`${AUDIO_DIR}/${name} is a link; links are not allowed in a package.`);
+      else if (kind !== "file") problems.push(`Unexpected ${kind} in the package: ${AUDIO_DIR}/${name}.`);
+      else if (!expectedFiles.has(`${AUDIO_DIR}/${name}`)) problems.push(`Unlisted file in the package: ${AUDIO_DIR}/${name}.`);
+    }
+  } else if (audioDirKind !== "missing") {
+    problems.push(`${AUDIO_DIR} is not a folder.`);
   }
   return { ok: problems.length === 0, episodes: manifest.episodes.length, problems };
 }

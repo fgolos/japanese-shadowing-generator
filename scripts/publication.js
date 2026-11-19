@@ -36,7 +36,7 @@ const STATUS_TEXT = Object.freeze({
   [STATUS.AUDIO_MISSING]: "audio missing",
   [STATUS.NOT_APPROVED]: "eligible, NOT approved",
   [STATUS.APPROVED]: "APPROVED",
-  [STATUS.NEEDS_REAPPROVAL]: "changed since approval, needs approval again"
+  [STATUS.NEEDS_REAPPROVAL]: "CHANGED since approval, needs approval again"
 });
 
 function parseArgs(argv) {
@@ -88,7 +88,9 @@ async function main(argv, io) {
     const rows = await inspectEpisodes({ libraryStore, approvalStore });
     if (rows.length === 0) log("The library has no episodes.");
     for (const row of rows) {
-      const why = row.status === STATUS.NOT_STUDY_READY ? ` (${row.reason === "test_audio" ? "test audio, never publishable" : "no audio"})` : "";
+      const why = row.status === STATUS.NOT_STUDY_READY
+        ? ` (${row.reason === "test_audio" ? "test audio, never publishable" : "no audio"})`
+        : (row.status === STATUS.NEEDS_REAPPROVAL ? ` (${row.changes.join(", ")})` : "");
       log(`${row.id}  ${STATUS_TEXT[row.status]}${why}  ${row.record.title}`);
     }
     log("");
@@ -100,7 +102,11 @@ async function main(argv, io) {
     if (!argument) { USAGE.forEach((line) => log(line)); return 2; }
     if (command === "approve") {
       const result = await approveEpisode({ libraryStore, approvalStore, lessonId: argument, note: parsed.flags.note });
-      log(`Approved ${result.id} at revision ${result.revision}. It is not published: export a package to take the next step.`);
+      const details = result.metadata;
+      log(`Approved ${result.id} at revision ${result.revision} with exactly these details:`);
+      log(`  title: ${details.title}`);
+      log(`  lesson: ${details.lessonNumber === null ? "none" : details.lessonNumber}, goal: ${details.goal || "none"}, topics: ${details.requestedTopicIds.join(", ") || "none"}`);
+      log("A change to the recording or to these details needs a new approval. Nothing is published: export a package to take the next step.");
     } else {
       log((await approvalStore.revoke(argument)) ? `Approval revoked for ${argument}.` : `${argument} had no approval.`);
     }
