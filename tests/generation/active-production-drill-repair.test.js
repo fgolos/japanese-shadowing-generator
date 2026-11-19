@@ -505,3 +505,76 @@ test("the trace is size-bounded and keeps its outcome, and the newest trace can 
   assert.equal(findLatestActiveProductionTrace(dir), file);
   assert.equal(findLatestActiveProductionTrace(path.join(dir, "missing")), null);
 });
+
+// ---------------------------------------------------------------------------
+// Imperative cues (real failure, trace active-production-20261119-101450-oinx)
+// ---------------------------------------------------------------------------
+
+test("the generation and repair prompts forbid bare-command cues and ask for a clearly named request instead", async () => {
+  const adapter = scriptedAdapter({
+    generate: ({ kind }) => (kind === "full" ? full(base10()) : replacing([3, spare(0)])),
+    reviews: [rejecting([3]), accepting]
+  });
+  await generator(adapter).generate(INPUT);
+
+  for (const call of adapter.generationCalls) {
+    assert.match(call.prompt, /Never write the cue as a bare command to the listener/, call.kind);
+    assert.match(call.prompt, /Попроси друга позвонить/, call.kind);
+    assert.match(call.prompt, /polite request unless the cue clearly says otherwise/, call.kind);
+    assert.match(call.prompt, /one clear Japanese counterpart/, call.kind);
+  }
+});
+
+test("a rejected modelRealizesCueMeaning item gets a fixed hint about request cues, still without reviewer prose", async () => {
+  const prose = "REVIEWER_SAID_POLITE_REQUEST_VS_ORDER";
+  const adapter = scriptedAdapter({
+    generate: ({ kind }) => (kind === "full" ? full(base10()) : replacing([3, spare(0)])),
+    reviews: [rejecting([3], "modelRealizesCueMeaning", prose), accepting]
+  });
+  await generator(adapter).generate(INPUT);
+
+  const prompt = adapter.generationCalls[1].prompt;
+  assert.match(prompt, /item 3: modelRealizesCueMeaning/);
+  assert.match(prompt, /the model is that request itself/);
+  assert.match(prompt, /a pronoun Japanese leaves implicit is not an omission/);
+  assert.match(prompt, /rewrite the cue as well as the model/);
+  assert.equal(prompt.includes(prose), false, "the invariant that reviewer prose never reaches a prompt holds");
+});
+
+test("the reviewer accepts a polite request for an imperative cue but still rejects real meaning differences", () => {
+  const { buildActiveProductionReviewPrompt } = require("../../server/generation/activeProductionDrillReviewer");
+  const prompt = buildActiveProductionReviewPrompt({}, [
+    { id: "ap-item-1", russianCue: "Позвони мне, когда закончишь работу.", japaneseModel: "しごとがおわったら、でんわしてください。" }
+  ]);
+  assert.match(prompt, /imperative or request cue/);
+  assert.match(prompt, /polite request such as 〜てください/);
+  assert.match(prompt, /unless the learner scope includes them/);
+  // Strictness is kept: meaning, condition, tense and polarity still decide.
+  assert.match(prompt, /same meaning, tense, polarity, nuance and degree of respect/);
+  assert.match(prompt, /a different event, condition, tense or polarity, a missing or added fact/);
+  assert.match(prompt, /clearly ruder or more polite than the situation/);
+});
+
+// Real failure, trace active-production-20261119-102841-q19x: the reviewer rejected
+// correct Japanese for leaving out "me" / "from me", and for not saying "ask".
+test("the reviewer prompt tells the model that Japanese leaves pronouns implicit and that an instruction cue is the utterance itself", () => {
+  const { buildActiveProductionReviewPrompt } = require("../../server/generation/activeProductionDrillReviewer");
+  const prompt = buildActiveProductionReviewPrompt({}, [
+    { id: "ap-item-1", russianCue: "Попроси друга позвонить тебе, когда он придёт домой.", japaneseModel: "家に帰ったら、電話してください。" }
+  ]);
+  assert.match(prompt, /Japanese leaves pronouns and obvious subjects or objects implicit/);
+  assert.match(prompt, /よろしく伝えてください is "give my regards"/);
+  assert.match(prompt, /never reject merely because such an implicit pronoun or idiom-internal element is not spelled out/);
+  assert.match(prompt, /the model must be the utterance itself/);
+  assert.match(prompt, /NOT a failure that the model does not contain the words ask, tell or suggest/);
+  // Real differences still fail.
+  assert.match(prompt, /a different event, condition, tense or polarity/);
+});
+
+test("the generation prompt makes the model the request itself and keeps pronoun-only or idiom-internal facts out of the cue", () => {
+  const { buildActiveProductionDrillPrompt } = require("../../server/generation/activeProductionDrillPromptBuilder");
+  const prompt = buildActiveProductionDrillPrompt({ requestedCount: 10 });
+  assert.match(prompt, /exactly what the learner says to that person, the request or invitation itself/);
+  assert.match(prompt, /Put in the cue only facts that the Japanese sentence will really say/);
+  assert.match(prompt, /от меня/);
+});
