@@ -1,0 +1,1141 @@
+"use strict";
+
+// Learning app (/app/): Home, Practice, My lessons and the player, on REAL data.
+//
+// - Episodes, topics and matches come from the server APIs (see learning-api.js). The
+//   server already validated every match; this file only displays the result.
+// - Playback uses the page's real <audio> element through learning-player.js.
+// - Browser-local only: resume position, listened marks and the queue (localStorage).
+//   Nothing is synchronised between devices.
+// - Nothing here starts a generation. "Создать занятие" opens the existing generator page.
+//
+// Plain DOM, no framework. All visible text is Russian; Japanese is learning content.
+
+(function (globalScope) {
+  const F = globalScope.LearningFormat;
+  const Api = globalScope.LearningApi;
+  const Pl = globalScope.LearningPlayer;
+  const doc = globalScope.document;
+  const esc = F.esc;
+
+  const DESKTOP_MIN_WIDTH = 900;
+  const MAX_CHIPS = 3;
+
+  const ROUTES = Object.freeze({
+    home: { title: "Главная", icon: "home" },
+    practice: { title: "Практика", icon: "practice" },
+    lessons: { title: "Мои занятия", icon: "library" },
+    player: { title: "Плеер", icon: "player" }
+  });
+
+  const ICONS = {
+    home: "<path d=\"M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>",
+    practice: "<path d=\"M12 3a7 7 0 0 0-4 12.7V18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 3zM9.5 21h5\"/>",
+    library: "<path d=\"M5 4h4v16H5zM10 4h4v16h-4zM15.5 5.5l3.8-1 3 14.6-3.8 1z\"/>",
+    player: "<path d=\"M8 5v14l11-7z\"/>",
+    create: "<path d=\"M12 5v14M5 12h14\"/>",
+    play: "<path d=\"M8 5v14l11-7z\"/>",
+    pause: "<path d=\"M7 5h4v14H7zM13 5h4v14h-4z\"/>",
+    back: "<path d=\"M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z\"/>",
+    forward: "<path d=\"M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z\"/>",
+    prev: "<path d=\"M6 5h2v14H6zM20 5v14L9 12z\"/>",
+    next: "<path d=\"M16 5h2v14h-2zM4 5l11 7L4 19z\"/>",
+    star: "<path d=\"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 17l-5.6 3 1.3-6.2L3 9.5l6.3-.7z\"/>"
+  };
+
+  function icon(name) {
+    return "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">" + ICONS[name] + "</svg>";
+  }
+
+  // Japanese runs get lang="ja" so they use a Japanese font and a roomier line height.
+  const JAPANESE_RUN = /([\u3000-\u30FF\u4E00-\u9FFF\uFF00-\uFFEF\u301C]+)/;
+  function rich(text) {
+    return String(text === undefined || text === null ? "" : text)
+      .split(JAPANESE_RUN)
+      .map(function (part, index) {
+        return index % 2 === 1 ? "<span lang=\"ja\" class=\"jp\">" + esc(part) + "</span>" : esc(part);
+      })
+      .join("");
+  }
+
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+
+  let storage = null;
+  try {
+    storage = globalScope.localStorage || null;
+  } catch (_error) {
+    storage = null;
+  }
+
+  // fetch is looked up on every call, so the page (and tests) can swap it.
+  const api = Api.createApi(function () { return globalScope.fetch.apply(globalScope, arguments); });
+  const audioEl = doc.getElementById("audio");
+
+  const data = {
+    records: new Map(),     // library id -> lean record (every kind of recording)
+    loaded: false,
+    loadError: false,
+    studyContext: null,
+    topics: new Map(),      // catalog topic id -> { ...topic, lessonNumber }
+    lessons: []             // [{ lessonNumber, topics }] only lessons that list topics
+  };
+
+  const ui = {
+    route: { name: "home", sub: "" },
+    showTest: false,        // developer view: recordings that are not study-ready
+    practice: { lesson: null, selected: new Set(), current: new Set(), review: new Set(), result: null, seq: 0 },
+    library: { query: "", goal: "all", status: "all", favoritesOnly: false, sort: "new" },
+    seekDragging: false,
+    toastTimer: null
+  };
+
+  const player = Pl.createPlayer({
+    audio: audioEl,
+    storage: storage,
+    audioUrl: Api.audioUrl,
+    getEpisode: function (id) { return data.records.get(id) || null; }
+  });
+
+  const $ = function (selector, scope) { return (scope || doc).querySelector(selector); };
+  const appEl = $("#app");
+  const mainEl = $("#main");
+  const miniEl = $("#mini");
+  const navEl = $("#nav");
+  const toastEl = $("#toast");
+
+  function isDesktop() {
+    return appEl.getAttribute("data-device") === "desktop";
+  }
+
+  function applyDevice() {
+    const effective = (globalScope.innerWidth || 0) >= DESKTOP_MIN_WIDTH ? "desktop" : "phone";
+    const changed = appEl.getAttribute("data-device") !== effective;
+    appEl.setAttribute("data-device", effective);
+    return changed;
+  }
+
+  function topicOf(id) { return data.topics.get(id) || null; }
+  function topicText(id) { return rich(F.topicLabel(topicOf(id)) || id); }
+  function allRecords() { return Array.from(data.records.values()); }
+  function studyReadyRecords() { return allRecords().filter(function (record) { return record.studyReady; }); }
+  function visibleRecords() {
+    return ui.showTest ? allRecords() : studyReadyRecords();
+  }
+  function testRecordCount() {
+    return allRecords().filter(function (record) { return !record.studyReady; }).length;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pieces shared by the views
+  // ---------------------------------------------------------------------------
+
+  function goalBadge(record) {
+    return record.goal ? "<span class=\"badge badge-goal goal-" + esc(record.goal) + "\">" + esc(F.GOAL_LABELS[record.goal]) + "</span>" : "";
+  }
+
+  function topicChips(record, limit) {
+    const ids = record.requestedTopicIds || [];
+    if (ids.length === 0) {
+      return "";
+    }
+    const max = limit || MAX_CHIPS;
+    const shown = ids.slice(0, max).map(function (id) { return "<li class=\"chip\">" + topicText(id) + "</li>"; });
+    if (ids.length > max) {
+      shown.push("<li class=\"chip chip-more\">ещё " + (ids.length - max) + "</li>");
+    }
+    return "<ul class=\"chips\" aria-label=\"Темы, выбранные при создании\">" + shown.join("") + "</ul>";
+  }
+
+  function statusOf(record) {
+    const progress = player.progressOf(record.id);
+    if (progress.position > 0) {
+      return "inProgress";
+    }
+    return progress.completed ? "done" : "new";
+  }
+
+  function recordMeta(record) {
+    const progress = player.progressOf(record.id);
+    const status = statusOf(record);
+    const parts = [F.formatMinutes(record.durationSec), F.formatDay(record.createdAt)].filter(Boolean);
+    let statusText = "Новое";
+    if (status === "inProgress") {
+      statusText = record.durationSec ? "Прослушано " + Math.min(99, Math.round(progress.position / record.durationSec * 100)) + "%" : "Начато";
+    } else if (status === "done") {
+      statusText = "Прослушано";
+    }
+    return "<p class=\"meta\"><span class=\"status status-" + status + "\">" + esc(statusText) + "</span>"
+      + (parts.length > 0 ? " · " + esc(parts.join(" · ")) : "") + "</p>";
+  }
+
+  function progressBar(record) {
+    const position = player.progressOf(record.id).position;
+    if (position <= 0 || !record.durationSec) {
+      return "";
+    }
+    return "<div class=\"bar\" aria-hidden=\"true\"><span style=\"width:" + Math.min(100, Math.round(position / record.durationSec * 100)) + "%\"></span></div>";
+  }
+
+  // options: note (HTML, the match explanation), compact
+  function episodeCard(record, options) {
+    const opts = options || {};
+    const inQueue = player.getState().queue.some(function (entry) { return entry.id === record.id; });
+    const position = player.progressOf(record.id).position;
+    const playLabel = position > 0 ? "Продолжить с " + F.formatTime(position) : "Слушать";
+    const id = esc(record.id);
+    let actions;
+    if (!record.playable) {
+      actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>";
+    } else {
+      actions = "<button type=\"button\" class=\"btn btn-primary\" data-action=\"play\" data-id=\"" + id + "\">" + icon("play") + "<span>" + esc(playLabel) + "</span></button>"
+        + (record.studyReady
+          ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
+          : "")
+        + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>";
+    }
+    return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
+      + "<div class=\"ep-head\">" + goalBadge(record)
+      + (record.intent === "mixed_review" ? "<span class=\"badge badge-mixed\">Повторение</span>" : "")
+      + (record.playable && !record.studyReady ? "<span class=\"badge badge-test\" title=\"Синтетический звук, не настоящая озвучка\">Тест: не озвучка</span>" : "")
+      + "</div>"
+      + "<h3 class=\"ep-title\">" + rich(record.title) + "</h3>"
+      + topicChips(record)
+      + (record.playable && !record.studyReady
+        ? "<p class=\"fine\">Тестовая запись: звук синтетический, а текст мог быть заготовкой. Для учёбы не подходит.</p>"
+        : "")
+      + recordMeta(record)
+      + progressBar(record)
+      + (opts.note ? "<p class=\"match-note\">" + opts.note + "</p>" : "")
+      + "<div class=\"actions\">" + actions + "</div></article>";
+  }
+
+  function createLink(selection, label) {
+    if (!isDesktop()) {
+      return "<p class=\"boundary\">Создание занятий доступно на компьютере. Здесь можно слушать уже готовые.</p>";
+    }
+    return "<a class=\"btn btn-quiet\" data-create href=\"" + esc(Api.buildCreateUrl(selection)) + "\">" + icon("create") + "<span>" + esc(label || "Создать занятие") + "</span></a>";
+  }
+
+  function loadFailedHtml() {
+    return "<div class=\"notice notice-error\" role=\"alert\"><p>Не удалось загрузить занятия. Запущен ли сервер (npm run dev)?</p>"
+      + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"reload\">Повторить</button></div>";
+  }
+
+  function emptyLibraryHtml() {
+    const tests = testRecordCount();
+    return "<div class=\"empty\"><p><strong>Пока нет готовых занятий.</strong></p>"
+      + "<p>Здесь появятся занятия с настоящей озвучкой. Создайте первое на компьютере: выберите темы и нажмите «Создать занятие».</p>"
+      + (tests > 0 && !ui.showTest
+        ? "<p class=\"fine\">Тестовых записей: " + tests + ". Это синтетический звук, поэтому они скрыты. Показать их можно в разделе «Мои занятия».</p>"
+        : "")
+      + createLink(null, "Создать занятие") + "</div>";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation and routing
+  // ---------------------------------------------------------------------------
+
+  function renderNav() {
+    const items = ["home", "practice", "lessons"].map(function (name) {
+      const active = ui.route.name === name;
+      return "<a class=\"nav-link\" href=\"#/" + name + "\"" + (active ? " aria-current=\"page\"" : "") + ">"
+        + icon(ROUTES[name].icon) + "<span>" + esc(ROUTES[name].title) + "</span></a>";
+    });
+    const lesson = data.studyContext ? data.studyContext.currentLesson : null;
+    navEl.innerHTML = "<div class=\"brand\"><span class=\"brand-mark\" lang=\"ja\" aria-hidden=\"true\">日</span><span class=\"brand-name\">Мой японский</span></div>"
+      + "<div class=\"nav-links\">" + items.join("")
+      + (isDesktop() ? "<a class=\"nav-link\" href=\"/create\">" + icon("create") + "<span>Создать занятие</span></a>" : "") + "</div>"
+      + "<p class=\"nav-note\">Minna no Nihongo, 2-е издание" + (lesson ? "<br>Урок " + lesson + " сейчас" : "") + "<br><a href=\"/\">Прежний вид страницы</a></p>";
+  }
+
+  function parseHash() {
+    const parts = String(globalScope.location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+    const name = Object.prototype.hasOwnProperty.call(ROUTES, parts[0]) ? parts[0] : "home";
+    return { name: name, sub: parts[1] || "" };
+  }
+
+  function go(hash) {
+    if (globalScope.location.hash === hash) {
+      route(false);
+    } else {
+      globalScope.location.hash = hash;
+    }
+  }
+
+  function route(moveFocus) {
+    ui.route = parseHash();
+    if (ui.route.name === "practice" && !["lesson", "review"].includes(ui.route.sub)) {
+      ui.route.sub = "lesson";
+    }
+    renderNav();
+    renderMain();
+    renderMini();
+    doc.title = ROUTES[ui.route.name].title + " · Мой японский";
+    if (ui.route.name === "practice") {
+      runSearch();
+    }
+    if (moveFocus) {
+      mainEl.focus({ preventScroll: true });
+      if (globalScope.scrollTo) {
+        try { globalScope.scrollTo(0, 0); } catch (_error) { /* not supported in every test DOM */ }
+      }
+    }
+  }
+
+  function renderMain() {
+    if (!data.loaded && !data.loadError) {
+      mainEl.innerHTML = "<p class=\"loading\">Загрузка…</p>";
+      return;
+    }
+    const views = { home: viewHome, practice: viewPractice, lessons: viewLessons, player: viewPlayer };
+    mainEl.innerHTML = data.loadError && ui.route.name !== "player" ? "<div class=\"page\">" + loadFailedHtml() + "</div>" : views[ui.route.name]();
+    mainEl.setAttribute("data-view", ui.route.name);
+  }
+
+  function focusSelector() {
+    const active = doc.activeElement;
+    if (!active || !(mainEl.contains(active) || miniEl.contains(active))) {
+      return null;
+    }
+    if (active.id) {
+      return "#" + active.id;
+    }
+    if (active.getAttribute("data-topic")) {
+      return "input[data-topic=\"" + active.getAttribute("data-topic") + "\"]";
+    }
+    if (active.getAttribute("data-action")) {
+      return "[data-action=\"" + active.getAttribute("data-action") + "\"]"
+        + (active.getAttribute("data-id") ? "[data-id=\"" + active.getAttribute("data-id") + "\"]" : "")
+        + (active.getAttribute("data-value") ? "[data-value=\"" + active.getAttribute("data-value") + "\"]" : "");
+    }
+    return null;
+  }
+
+  // If the control is gone or disabled (a removed queue item), focus lands on the page
+  // content instead of falling back to <body>.
+  function restoreFocus(selector) {
+    if (!selector) {
+      return;
+    }
+    const again = $(selector, mainEl) || $(selector, miniEl);
+    if (again && !again.disabled) {
+      again.focus({ preventScroll: true });
+    } else {
+      mainEl.focus({ preventScroll: true });
+    }
+  }
+
+  // Re-render the current view but keep the focused control and the scroll position.
+  function rerender() {
+    const selector = focusSelector();
+    const scroll = globalScope.scrollY || 0;
+    renderMain();
+    renderMini();
+    restoreFocus(selector);
+    if (ui.route.name === "practice") {
+      renderResults();
+    }
+    if (globalScope.scrollTo) {
+      try { globalScope.scrollTo(0, scroll); } catch (_error) { /* ignore */ }
+    }
+  }
+
+  function toast(message) {
+    toastEl.textContent = message;
+    toastEl.classList.add("is-on");
+    globalScope.clearTimeout(ui.toastTimer);
+    ui.toastTimer = globalScope.setTimeout(function () { toastEl.classList.remove("is-on"); }, 3200);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Home
+  // ---------------------------------------------------------------------------
+
+  function viewHome() {
+    const state = player.getState();
+    const ready = studyReadyRecords();
+    const context = data.studyContext;
+    const resume = state.resumeId ? data.records.get(state.resumeId) : null;
+    const queue = state.queue;
+
+    let hero = "";
+    if (resume) {
+      const hasPosition = state.resumePosition > 0;
+      hero = "<section class=\"card hero\" aria-labelledby=\"hero-h\">"
+        + "<p class=\"eyebrow\">" + (hasPosition ? "Продолжить" : "Начать") + "</p>"
+        + "<h2 id=\"hero-h\" class=\"hero-title\">" + rich(resume.title) + "</h2>"
+        + topicChips(resume) + recordMeta(resume) + progressBar(resume)
+        + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"resume\" data-id=\"" + esc(resume.id) + "\">" + icon("play")
+        + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : "Слушать") + "</span></button>"
+        + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(resume.id) + "\">С начала</button>" : "")
+        + "<p class=\"fine\">Место, где вы остановились, хранится только в этом браузере. Между устройствами оно не переносится.</p>"
+        + "</section>";
+    } else if (ready.length === 0) {
+      hero = "<section class=\"card\">" + emptyLibraryHtml() + "</section>";
+    }
+
+    let lessonCard = "";
+    if (context) {
+      const focus = (context.currentFocusTopicIds || []).map(topicText).join(", ");
+      lessonCard = "<section class=\"card lesson-card\" aria-labelledby=\"lesson-h\">"
+        + "<p class=\"eyebrow\">Сейчас в учебнике</p>"
+        + "<h2 id=\"lesson-h\">Урок " + esc(context.currentLesson) + (focus ? ": " + focus : "") + "</h2>"
+        + (focus ? "" : "<p>Темы урока не выбраны. Выберите их на странице создания в карточке «Study Context» или прямо в разделе «Практика».</p>")
+        + "<p class=\"fine\">Пройденные уроки считаются «встречавшимися», а не «выученными».</p>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"quick\" data-value=\"lesson\">Практиковать урок " + esc(context.currentLesson) + "</button></div>"
+        + "</section>";
+    }
+
+    const quick = "<section aria-labelledby=\"quick-h\" class=\"quick\"><h2 id=\"quick-h\">Быстрая практика</h2><div class=\"tiles\">"
+      + "<button type=\"button\" class=\"tile\" data-action=\"quick\" data-value=\"lesson\"><strong>По уроку</strong><span>Занятия по темам, которые вы выберете</span></button>"
+      + "<button type=\"button\" class=\"tile\" data-action=\"quick\" data-value=\"review\"><strong>Повторение</strong><span>Текущий урок и прошлые темы вперемешку</span></button>"
+      + "<button type=\"button\" class=\"tile\" data-action=\"lessons\"><strong>Мои занятия</strong><span>" + ready.length + " " + F.pluralRu(ready.length, "готовое занятие", "готовых занятия", "готовых занятий") + "</span></button>"
+      + "</div></section>";
+
+    const continueRow = ready.filter(function (record) { return !resume || record.id !== resume.id; })
+      .filter(function (record) { return statusOf(record) !== "done"; })
+      .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })
+      .slice(0, 3);
+    const continueSection = continueRow.length > 0
+      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2><a class=\"link\" href=\"#/lessons\">Все занятия</a></div>"
+        + "<div class=\"scroller\">" + continueRow.map(function (record) { return episodeCard(record, { compact: true }); }).join("") + "</div></section>"
+      : "";
+
+    const queueMinutes = queue.reduce(function (sum, entry) { return sum + (Number(entry.durationSec) || 0); }, 0);
+    const queueCard = queue.length > 0
+      ? "<section class=\"card queue-card\" aria-labelledby=\"home-queue\"><h2 id=\"home-queue\">Очередь</h2>"
+        + "<p>" + queue.length + " " + F.pluralRu(queue.length, "занятие", "занятия", "занятий") + (queueMinutes ? " · " + esc(F.formatMinutes(queueMinutes)) : "") + "</p>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"queue-start\">" + icon("play") + "<span>Слушать очередь</span></button>"
+        + "<a class=\"btn btn-quiet\" href=\"#/player\">Открыть очередь</a></div></section>"
+      : "";
+
+    const createCard = "<section class=\"card\" aria-labelledby=\"home-create\"><h2 id=\"home-create\">Нужно что-то новое?</h2>"
+      + "<p>Новые занятия создаются на компьютере: выберите темы в «Практике» и нажмите «Создать занятие» либо откройте страницу создания.</p>"
+      + "<div class=\"actions\">" + createLink(null, "Открыть страницу создания") + "</div></section>";
+
+    return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
+      + hero + lessonCard + quick + continueSection + queueCard + createCard + "</div>";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Practice
+  // ---------------------------------------------------------------------------
+
+  function initPractice() {
+    const context = data.studyContext;
+    const withTopics = data.lessons.map(function (lesson) { return lesson.lessonNumber; });
+    const current = context && withTopics.includes(context.currentLesson) ? context.currentLesson : (withTopics[0] || null);
+    const p = ui.practice;
+    p.lesson = current;
+    const focus = context ? (context.currentFocusTopicIds || []) : [];
+    p.selected = new Set(focus.filter(function (id) { return topicOf(id) && topicOf(id).lessonNumber === current; }));
+    p.current = new Set(p.selected);
+    p.review = new Set(context ? (context.reviewTopicIds || []).filter(function (id) { return topicOf(id); }) : []);
+  }
+
+  function topicsOfLesson(lessonNumber) {
+    const entry = data.lessons.find(function (lesson) { return lesson.lessonNumber === lessonNumber; });
+    return entry ? entry.topics : [];
+  }
+
+  function topicCheck(topic, group, checked) {
+    const hint = F.KIND_HINTS[topic.kind] || "";
+    return "<label class=\"check\"><input type=\"checkbox\" data-topic=\"" + esc(topic.id) + "\" data-group=\"" + group + "\"" + (checked ? " checked" : "") + ">"
+      + "<span class=\"check-box\" aria-hidden=\"true\"></span>"
+      + "<span class=\"check-text\"><span class=\"check-label\">" + rich(F.topicLabel(topic)) + "</span>"
+      + "<span class=\"check-hint\">" + esc([topic.ja ? topic.ru : "", hint].filter(Boolean).join(" · ")) + "</span></span></label>";
+  }
+
+  function practiceTabs() {
+    const tabs = [["lesson", "По уроку"], ["review", "Повторение"]];
+    return "<nav class=\"tabs\" aria-label=\"Что практикуем\">" + tabs.map(function (tab) {
+      return "<a class=\"tab\" href=\"#/practice/" + tab[0] + "\"" + (ui.route.sub === tab[0] ? " aria-current=\"page\"" : "") + ">" + tab[1] + "</a>";
+    }).join("") + "</nav>";
+  }
+
+  function viewPractice() {
+    const p = ui.practice;
+    if (data.lessons.length === 0) {
+      return "<div class=\"page\"><h1 class=\"page-title\">Практика</h1><div class=\"notice notice-error\" role=\"alert\"><p>Каталог тем Minna no Nihongo не загрузился, поэтому выбрать темы нельзя.</p>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"reload\">Повторить</button></div></div>";
+    }
+    let body;
+    if (ui.route.sub === "lesson") {
+      body = "<section class=\"card\" aria-labelledby=\"pl-h\"><h2 id=\"pl-h\">Урок и темы</h2>"
+        + "<p class=\"fine\">Темы взяты из каталога учебника. По умолчанию отмечены темы вашего текущего урока.</p>"
+        + "<div class=\"filters\"><label class=\"select-label\" for=\"practiceLesson\">Урок</label>"
+        + "<select id=\"practiceLesson\" class=\"input\">" + data.lessons.map(function (lesson) {
+          const current = data.studyContext && data.studyContext.currentLesson === lesson.lessonNumber;
+          return "<option value=\"" + lesson.lessonNumber + "\"" + (p.lesson === lesson.lessonNumber ? " selected" : "") + ">Урок " + lesson.lessonNumber + (current ? " · сейчас" : "") + "</option>";
+        }).join("") + "</select></div>"
+        + "<fieldset class=\"checks\"><legend class=\"sr-only\">Темы урока " + esc(p.lesson) + "</legend>"
+        + topicsOfLesson(p.lesson).map(function (topic) { return topicCheck(topic, "lesson", p.selected.has(topic.id)); }).join("") + "</fieldset></section>";
+    } else {
+      const currentLesson = data.studyContext ? data.studyContext.currentLesson : null;
+      const earlier = data.lessons.filter(function (lesson) { return currentLesson && lesson.lessonNumber < currentLesson; });
+      body = "<section class=\"card\" aria-labelledby=\"pr-h\"><h2 id=\"pr-h\">Текущий урок" + (currentLesson ? " " + currentLesson : "") + "</h2>"
+        + (currentLesson && topicsOfLesson(currentLesson).length > 0
+          ? "<fieldset class=\"checks\"><legend class=\"sr-only\">Темы текущего урока</legend>"
+            + topicsOfLesson(currentLesson).map(function (topic) { return topicCheck(topic, "current", p.current.has(topic.id)); }).join("") + "</fieldset>"
+          : "<p>Для текущего урока в каталоге пока нет тем.</p>")
+        + "<h3 class=\"small-h\">Из прошлых уроков</h3>"
+        + earlier.map(function (lesson) {
+          const count = lesson.topics.filter(function (topic) { return p.review.has(topic.id); }).length;
+          return "<details class=\"lesson-fold\"" + (count > 0 ? " open" : "") + "><summary>Урок " + lesson.lessonNumber + (count > 0 ? " · выбрано " + count : "") + "</summary>"
+            + "<fieldset class=\"checks\"><legend class=\"sr-only\">Темы урока " + lesson.lessonNumber + "</legend>"
+            + lesson.topics.map(function (topic) { return topicCheck(topic, "review", p.review.has(topic.id)); }).join("") + "</fieldset></details>";
+        }).join("")
+        + "<p class=\"fine\">В обычном занятии на 10 фраз 4 — про текущий урок и 6 — про прошлые темы, в случайном порядке. Слова-помощники и правила идут как контекст, а не как отдельные упражнения.</p>"
+        + "</section>";
+    }
+    return "<div class=\"page page-practice\"><h1 class=\"page-title\">Практика</h1>" + practiceTabs() + body
+      + "<div id=\"results\" class=\"results\"></div></div>";
+  }
+
+  const NEEDS = {
+    topics: "Отметьте хотя бы одну тему, и здесь появятся подходящие занятия.",
+    target: "Отметьте грамматическую тему. Слова-помощники и правила сами по себе не тема занятия.",
+    current: "Для повторения отметьте хотя бы одну грамматическую тему текущего урока.",
+    review: "Для повторения отметьте ещё хотя бы одну грамматическую тему из прошлых уроков.",
+    both: "Для повторения отметьте грамматическую тему текущего урока и тему из прошлых уроков."
+  };
+
+  function countTargets(ids) {
+    return ids.filter(function (id) { return topicOf(id) && topicOf(id).kind === "target"; }).length;
+  }
+
+  // The server query for the current Practice selection, or the reason there is none yet.
+  function practiceQuery() {
+    const p = ui.practice;
+    if (ui.route.sub === "review") {
+      const current = Array.from(p.current);
+      const review = Array.from(p.review);
+      const hasCurrent = countTargets(current) > 0;
+      const hasReview = countTargets(review) > 0;
+      if (!hasCurrent || !hasReview) {
+        return { needs: hasCurrent ? "review" : (hasReview ? "current" : "both") };
+      }
+      return { params: { mixedReview: { currentTopicIds: current, reviewTopicIds: review }, studyReadyOnly: !ui.showTest } };
+    }
+    const selected = Array.from(p.selected);
+    if (selected.length === 0) {
+      return { needs: "topics" };
+    }
+    if (countTargets(selected) === 0) {
+      return { needs: "target" };
+    }
+    return { params: { topicIds: selected, studyReadyOnly: !ui.showTest } };
+  }
+
+  async function runSearch() {
+    const p = ui.practice;
+    const sequence = ++p.seq;
+    const query = practiceQuery();
+    if (query.needs) {
+      p.result = { needs: query.needs };
+      renderResults();
+      return;
+    }
+    p.result = { loading: true };
+    renderResults();
+    try {
+      const body = await api.listEpisodes(query.params);
+      if (sequence !== p.seq) {
+        return;
+      }
+      // Cards need the full lean record; merge what the search returned into the cache.
+      [].concat(body.exact || [], body.partial || []).forEach(function (match) { data.records.set(match.episode.id, match.episode); });
+      p.result = { exact: body.exact || [], partial: body.partial || [] };
+    } catch (_error) {
+      if (sequence !== p.seq) {
+        return;
+      }
+      p.result = { error: true };
+    }
+    renderResults();
+  }
+
+  function matchNote(match) {
+    if (match.missingTopicIds.length === 0) {
+      const extra = match.extraTargetIds.length > 0 ? " Ещё в занятии: " + match.extraTargetIds.map(topicText).join(", ") + "." : "";
+      return "Есть все выбранные темы." + extra;
+    }
+    return "Покрыто " + match.coveredTopicIds.length + " из " + (match.coveredTopicIds.length + match.missingTopicIds.length)
+      + ". Нет: " + match.missingTopicIds.map(topicText).join(", ") + ".";
+  }
+
+  function matchGroup(title, explain, matches) {
+    return "<section class=\"match-group\"><h3>" + esc(title) + " <span class=\"count\">" + matches.length + "</span></h3><p class=\"fine\">" + esc(explain) + "</p>"
+      + "<div class=\"cards\">" + matches.map(function (match) {
+        return episodeCard(data.records.get(match.episode.id) || match.episode, { note: matchNote(match) });
+      }).join("") + "</div></section>";
+  }
+
+  function createSelection() {
+    const p = ui.practice;
+    if (ui.route.sub === "review") {
+      const current = Array.from(p.current);
+      const review = Array.from(p.review);
+      return countTargets(current) > 0 && countTargets(review) > 0 ? { mixedReview: { currentTopicIds: current, reviewTopicIds: review } } : null;
+    }
+    return p.selected.size > 0 ? { lessonNumber: p.lesson, topicIds: Array.from(p.selected) } : null;
+  }
+
+  function renderResults() {
+    const holder = $("#results", mainEl);
+    if (!holder) {
+      return;
+    }
+    const result = ui.practice.result;
+    let html = "";
+    if (!result || result.loading) {
+      html = "<p class=\"loading\">Ищем подходящие занятия…</p>";
+    } else if (result.error) {
+      html = "<div class=\"notice notice-error\" role=\"alert\"><p>Не удалось выполнить поиск по занятиям.</p></div>";
+    } else if (result.needs) {
+      html = "<p class=\"empty\">" + esc(NEEDS[result.needs]) + "</p>";
+    } else {
+      const total = result.exact.length + result.partial.length;
+      const mixed = ui.route.sub === "review";
+      html = "<section aria-labelledby=\"found-h\"><h2 id=\"found-h\">Уже есть подходящее</h2>"
+        + "<p class=\"fine\">Совпадение считается по темам, выбранным при создании занятия. Это не проверка того, что каждая конструкция прозвучала"
+        + (mixed ? ": в повторении часть прошлых тем могла не попасть в занятие." : ".") + "</p>"
+        + (result.exact.length > 0 ? matchGroup("Точное совпадение", "В занятии есть все выбранные темы.", result.exact) : "")
+        + (result.partial.length > 0 ? matchGroup("Частичное совпадение", "Есть только часть выбранных тем.", result.partial) : "")
+        + (total === 0 ? "<div class=\"empty\"><p>Подходящих занятий пока нет.</p></div>" : "")
+        + (total === 0 && !ui.showTest && testRecordCount() > 0
+          ? "<p class=\"fine\">Тестовые записи (синтетический звук) скрыты. Показать их можно в «Мои занятия».</p>"
+          : "")
+        + "</section>";
+    }
+    if (result && !result.loading && !result.error) {
+      const selection = createSelection();
+      html += "<section class=\"card generate\" aria-labelledby=\"gen-h\"><h2 id=\"gen-h\">Нужно что-то новое?</h2>"
+        + "<p>Сначала послушайте то, что уже есть. Если не подходит, откройте страницу создания: " + (selection
+          ? "выбранные темы будут уже подставлены, а запрос можно отредактировать. Ничего не создаётся, пока вы сами не нажмёте Generate Episode."
+          : "темы пока не выбраны, поэтому форма откроется пустой.") + "</p>"
+        + "<div class=\"actions\">" + createLink(selection, "Создать занятие") + "</div></section>";
+    }
+    holder.innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------------------
+  // My lessons
+  // ---------------------------------------------------------------------------
+
+  function recordSearchText(record) {
+    const topics = (record.requestedTopicIds || []).map(function (id) {
+      const topic = topicOf(id);
+      return topic ? [topic.ja, topic.ru].join(" ") : "";
+    });
+    return F.normalizeText([
+      record.title, F.GOAL_LABELS[record.goal] || "", record.lessonNumber ? "урок " + record.lessonNumber + " " + record.lessonNumber : ""
+    ].concat(topics).join(" "));
+  }
+
+  function filteredRecords() {
+    const l = ui.library;
+    const tokens = F.normalizeText(l.query).split(" ").filter(Boolean);
+    const list = visibleRecords().filter(function (record) {
+      if (l.goal !== "all" && record.goal !== l.goal) {
+        return false;
+      }
+      if (l.favoritesOnly && !record.isFavorite) {
+        return false;
+      }
+      if (l.status !== "all" && statusOf(record) !== l.status) {
+        return false;
+      }
+      if (tokens.length > 0) {
+        const text = recordSearchText(record);
+        return tokens.every(function (token) { return text.includes(token); });
+      }
+      return true;
+    });
+    const byDate = function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); };
+    if (l.sort === "old") {
+      list.sort(function (a, b) { return -byDate(a, b); });
+    } else if (l.sort === "title") {
+      list.sort(function (a, b) { return a.title.localeCompare(b.title, "ru"); });
+    } else {
+      list.sort(byDate);
+    }
+    return list;
+  }
+
+  function groupByLesson(records) {
+    const groups = new Map();
+    records.forEach(function (record) {
+      const key = record.lessonNumber || 0;
+      if (!groups.has(key)) {
+        groups.set(key, []);
+      }
+      groups.get(key).push(record);
+    });
+    return Array.from(groups.entries()).sort(function (a, b) {
+      return (a[0] === 0 ? -1 : 0) - (b[0] === 0 ? -1 : 0) || b[0] - a[0];
+    }).map(function (entry) {
+      return { title: entry[0] === 0 ? "Без привязки к уроку" : "Урок " + entry[0], records: entry[1] };
+    });
+  }
+
+  function libraryListHtml() {
+    const records = filteredRecords();
+    const total = visibleRecords().length;
+    if (total === 0) {
+      return emptyLibraryHtml();
+    }
+    if (records.length === 0) {
+      return "<div class=\"empty\"><p>Ничего не найдено. Измените поиск или фильтры.</p>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-reset\">Сбросить фильтры</button></div>";
+    }
+    const body = ui.library.sort === "title"
+      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record); }).join("") + "</div>"
+      : groupByLesson(records).map(function (group) {
+        return "<section class=\"group\" aria-label=\"" + esc(group.title) + "\"><h2 class=\"group-title\">" + esc(group.title) + "</h2>"
+          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record); }).join("") + "</div></section>";
+      }).join("");
+    return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + total + "</p>" + body;
+  }
+
+  function viewLessons() {
+    const l = ui.library;
+    const goals = [["all", "Все"]].concat(F.GOALS.map(function (goal) { return [goal, F.GOAL_LABELS[goal]]; }));
+    const option = function (value, label, current) { return "<option value=\"" + value + "\"" + (current === value ? " selected" : "") + ">" + label + "</option>"; };
+    return "<div class=\"page page-lessons\"><h1 class=\"page-title\">Мои занятия</h1>"
+      + "<div class=\"search\"><label for=\"libQuery\" class=\"sr-only\">Поиск по занятиям</label>"
+      + "<input id=\"libQuery\" type=\"search\" class=\"input\" placeholder=\"Поиск: тема, урок, название\" value=\"" + esc(l.query) + "\" autocomplete=\"off\" enterkeyhint=\"search\"></div>"
+      + "<div class=\"pills\" role=\"group\" aria-label=\"Фильтр по цели\">" + goals.map(function (goal) {
+        return "<button type=\"button\" class=\"pill\" data-action=\"lib-goal\" data-value=\"" + goal[0] + "\" aria-pressed=\"" + (l.goal === goal[0]) + "\">" + esc(goal[1]) + "</button>";
+      }).join("") + "</div>"
+      + "<div class=\"filters\"><label class=\"select-label\" for=\"libStatus\">Статус</label>"
+      + "<select id=\"libStatus\" class=\"input\">" + option("all", "Любой", l.status) + option("new", "Новые", l.status) + option("inProgress", "В процессе", l.status) + option("done", "Прослушанные", l.status) + "</select>"
+      + "<label class=\"select-label\" for=\"libSort\">Порядок</label>"
+      + "<select id=\"libSort\" class=\"input\">" + option("new", "Сначала новые", l.sort) + option("old", "Сначала старые", l.sort) + option("title", "По названию", l.sort) + "</select>"
+      + "<button type=\"button\" class=\"pill\" data-action=\"lib-fav\" aria-pressed=\"" + l.favoritesOnly + "\">Только избранное</button></div>"
+      + "<label class=\"check\"><input type=\"checkbox\" id=\"showTest\"" + (ui.showTest ? " checked" : "") + ">"
+      + "<span class=\"check-box\" aria-hidden=\"true\"></span><span class=\"check-text\"><span class=\"check-label\">Показать тестовые записи</span>"
+      + "<span class=\"check-hint\">Для проверки программы: синтетический звук вместо озвучки, в очередь их добавить нельзя.</span></span></label>"
+      + "<div id=\"libList\">" + libraryListHtml() + "</div></div>";
+  }
+
+  function refreshLibraryList() {
+    const holder = $("#libList", mainEl);
+    if (holder) {
+      holder.innerHTML = libraryListHtml();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Player
+  // ---------------------------------------------------------------------------
+
+  function speedLabel(speed) {
+    return String(speed).replace(".", ",") + "×";
+  }
+
+  function queueItemHtml(record, index, total, currentId) {
+    const isCurrent = record.id === currentId;
+    const id = esc(record.id);
+    return "<li class=\"q-item" + (isCurrent ? " is-current" : "") + "\" data-queue=\"" + id + "\">"
+      + "<span class=\"q-num\" aria-hidden=\"true\">" + (index + 1) + "</span>"
+      + "<span class=\"q-text\"><span class=\"q-title\">" + rich(record.title) + "</span>"
+      + "<span class=\"q-meta\">" + esc(F.formatMinutes(record.durationSec)) + (isCurrent ? " · сейчас" : "") + "</span></span>"
+      + "<span class=\"q-tools\">"
+      + "<button type=\"button\" class=\"icon-btn\" data-action=\"queue-up\" data-id=\"" + id + "\" aria-label=\"Выше: " + esc(record.title) + "\"" + (index === 0 ? " disabled" : "") + ">↑</button>"
+      + "<button type=\"button\" class=\"icon-btn\" data-action=\"queue-down\" data-id=\"" + id + "\" aria-label=\"Ниже: " + esc(record.title) + "\"" + (index === total - 1 ? " disabled" : "") + ">↓</button>"
+      + "<button type=\"button\" class=\"icon-btn\" data-action=\"queue-remove\" data-id=\"" + id + "\" aria-label=\"Убрать из очереди: " + esc(record.title) + "\">×</button>"
+      + "</span></li>";
+  }
+
+  function viewPlayer() {
+    const state = player.getState();
+    const record = state.current;
+    const queueHtml = state.queue.length > 0
+      ? "<ol class=\"queue-list\">" + state.queue.map(function (entry, index) { return queueItemHtml(entry, index, state.queue.length, state.currentId); }).join("") + "</ol>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"queue-start\">" + icon("play") + "<span>Слушать очередь с начала</span></button>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-clear\">Очистить</button></div>"
+      : "<p>Очередь пуста. Добавляйте занятия кнопкой «В очередь» в разделах «Практика» и «Мои занятия».</p>";
+    const queueSection = "<section class=\"card queue\" aria-labelledby=\"q-h\"><h2 id=\"q-h\">Очередь</h2>"
+      + "<p class=\"fine\">Занятия из очереди идут одно за другим. Очередь хранится только в этом браузере. За рулём телефоном не пользуйтесь.</p>"
+      + queueHtml + "</section>";
+    const alert = state.error ? "<p class=\"notice notice-error\" role=\"alert\">" + esc(state.error.message) + "</p>" : "";
+
+    if (!record) {
+      return "<div class=\"page page-player\"><h1 class=\"page-title\">Плеер</h1>" + alert
+        + "<div class=\"empty\"><p>Ничего не выбрано. Откройте «Мои занятия» и нажмите «Слушать».</p><a class=\"btn btn-primary\" href=\"#/lessons\">Мои занятия</a></div>"
+        + queueSection + "</div>";
+    }
+
+    const duration = Math.max(1, Math.floor(state.duration || record.durationSec || 0));
+    return "<div class=\"page page-player\"><h1 class=\"sr-only\">Плеер</h1>" + alert
+      + "<section class=\"now card\" aria-labelledby=\"now-h\">"
+      + "<div class=\"art\" aria-hidden=\"true\" lang=\"ja\">聞</div>"
+      + "<div class=\"ep-head\">" + goalBadge(record)
+      + (record.studyReady ? "" : "<span class=\"badge badge-test\">Тест: не озвучка</span>") + "</div>"
+      + "<h2 id=\"now-h\" class=\"now-title\">" + rich(record.title) + "</h2>"
+      + topicChips(record, 4)
+      + "<div class=\"seek\"><label for=\"seek\" class=\"sr-only\">Позиция в занятии</label>"
+      + "<input type=\"range\" id=\"seek\" min=\"0\" max=\"" + duration + "\" step=\"1\" value=\"" + Math.floor(state.position) + "\" aria-valuetext=\"" + esc(F.formatTime(state.position) + " из " + F.formatTime(duration)) + "\">"
+      + "<div class=\"times\"><span id=\"timeNow\">" + F.formatTime(state.position) + "</span><span id=\"timeLeft\">−" + F.formatTime(duration - state.position) + "</span></div></div>"
+      + "<div class=\"controls\">"
+      + "<button type=\"button\" class=\"icon-btn big\" data-action=\"prev\" aria-label=\"Предыдущее занятие или сначала\">" + icon("prev") + "</button>"
+      + "<button type=\"button\" class=\"icon-btn big\" data-action=\"skip\" data-value=\"-" + Pl.SKIP_SECONDS + "\" aria-label=\"Назад на " + Pl.SKIP_SECONDS + " секунд\">" + icon("back") + "<span class=\"skip-num\" aria-hidden=\"true\">" + Pl.SKIP_SECONDS + "</span></button>"
+      + "<button type=\"button\" class=\"play-btn\" id=\"playBtn\" data-action=\"toggle\" aria-label=\"" + (state.playing ? "Пауза" : "Играть") + "\">" + icon(state.playing ? "pause" : "play") + "</button>"
+      + "<button type=\"button\" class=\"icon-btn big\" data-action=\"skip\" data-value=\"" + Pl.SKIP_SECONDS + "\" aria-label=\"Вперёд на " + Pl.SKIP_SECONDS + " секунд\">" + icon("forward") + "<span class=\"skip-num\" aria-hidden=\"true\">" + Pl.SKIP_SECONDS + "</span></button>"
+      + "<button type=\"button\" class=\"icon-btn big\" data-action=\"next\" aria-label=\"Следующее занятие\"" + (state.queueIndex < 0 || state.queueIndex >= state.queue.length - 1 ? " disabled" : "") + ">" + icon("next") + "</button>"
+      + "</div>"
+      + "<div class=\"secondary\">"
+      + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"speed\" id=\"speedBtn\">Скорость " + speedLabel(state.speed) + "</button>"
+      + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + esc(record.id) + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное\">" + icon("star") + "</button>"
+      + "</div></section>" + queueSection + "</div>";
+  }
+
+  // The mini player appears on every screen except the full player.
+  function renderMini() {
+    const state = player.getState();
+    if (!state.current || ui.route.name === "player") {
+      miniEl.hidden = true;
+      miniEl.innerHTML = "";
+      appEl.removeAttribute("data-has-mini");
+      return;
+    }
+    const record = state.current;
+    const duration = state.duration || record.durationSec || 0;
+    miniEl.hidden = false;
+    appEl.setAttribute("data-has-mini", "true");
+    miniEl.innerHTML = "<div class=\"mini-bar\" aria-hidden=\"true\"><span id=\"miniBar\" style=\"width:" + (duration ? Math.round(state.position / duration * 100) : 0) + "%\"></span></div>"
+      + "<a class=\"mini-open\" href=\"#/player\" aria-label=\"Открыть плеер: " + esc(record.title) + "\"><span class=\"mini-title\">" + rich(record.title) + "</span>"
+      + "<span class=\"mini-time\" id=\"miniTime\">" + F.formatTime(state.position) + " / " + F.formatTime(duration) + "</span></a>"
+      + "<button type=\"button\" class=\"icon-btn big\" id=\"miniBtn\" data-action=\"toggle\" aria-label=\"" + (state.playing ? "Пауза" : "Играть") + "\">" + icon(state.playing ? "pause" : "play") + "</button>";
+  }
+
+  // Cheap per-event update: no re-render, so focus and the slider are not disturbed.
+  let lastId = null;
+  let lastPlaying = null;
+  let lastQueueKey = "";
+  let lastErrorKey = "";
+  function onPlayerChange(state) {
+    const queueKey = state.queue.map(function (entry) { return entry.id; }).join(",");
+    const errorKey = state.error ? state.error.id + state.error.message : "";
+    if (state.currentId !== lastId || queueKey !== lastQueueKey || errorKey !== lastErrorKey) {
+      const selector = focusSelector();
+      const newError = errorKey && errorKey !== lastErrorKey;
+      lastId = state.currentId;
+      lastPlaying = state.playing;
+      lastQueueKey = queueKey;
+      lastErrorKey = errorKey;
+      if (ui.route.name === "player") {
+        renderMain();
+      }
+      renderMini();
+      restoreFocus(selector);
+      updateMediaSession(state);
+      if (newError) {
+        toast(state.error.message);
+      }
+      return;
+    }
+    if (state.playing !== lastPlaying) {
+      lastPlaying = state.playing;
+      // Update the buttons in place: rebuilding them would drop keyboard focus.
+      [$("#miniBtn", miniEl), $("#playBtn", mainEl)].forEach(function (button) {
+        if (button) {
+          button.innerHTML = icon(state.playing ? "pause" : "play");
+          button.setAttribute("aria-label", state.playing ? "Пауза" : "Играть");
+        }
+      });
+      updateMediaSession(state);
+    }
+    if (!state.current) {
+      return;
+    }
+    const duration = Math.max(1, Math.floor(state.duration || state.current.durationSec || 0));
+    const bar = $("#miniBar");
+    if (bar) {
+      bar.style.width = Math.round(state.position / duration * 100) + "%";
+      $("#miniTime").textContent = F.formatTime(state.position) + " / " + F.formatTime(duration);
+    }
+    const seek = $("#seek", mainEl);
+    if (seek) {
+      seek.max = String(duration);
+      // Keep the slider in step with playback, except while a pointer drag is in progress.
+      if (!ui.seekDragging) {
+        seek.value = String(Math.floor(state.position));
+      }
+      seek.setAttribute("aria-valuetext", F.formatTime(state.position) + " из " + F.formatTime(duration));
+      $("#timeNow", mainEl).textContent = F.formatTime(state.position);
+      $("#timeLeft", mainEl).textContent = "−" + F.formatTime(duration - state.position);
+    }
+    const speed = $("#speedBtn", mainEl);
+    if (speed) {
+      speed.textContent = "Скорость " + speedLabel(state.speed);
+    }
+  }
+
+  // Lock-screen / headset controls where the browser supports them. This is a convenience
+  // only: it has not been verified on iPhone and nothing relies on it.
+  let mediaSessionBound = false;
+  function updateMediaSession(state) {
+    const session = globalScope.navigator && globalScope.navigator.mediaSession;
+    if (!session || typeof globalScope.MediaMetadata !== "function") {
+      return;
+    }
+    try {
+      if (state.current) {
+        session.metadata = new globalScope.MediaMetadata({ title: state.current.title, artist: "Японский: практика" });
+      }
+      session.playbackState = state.playing ? "playing" : "paused";
+      if (!mediaSessionBound) {
+        mediaSessionBound = true;
+        session.setActionHandler("play", function () { player.play(); });
+        session.setActionHandler("pause", function () { player.pause(); });
+        session.setActionHandler("seekbackward", function () { player.skip(-Pl.SKIP_SECONDS); });
+        session.setActionHandler("seekforward", function () { player.skip(Pl.SKIP_SECONDS); });
+        session.setActionHandler("previoustrack", function () { player.previous(); });
+        session.setActionHandler("nexttrack", function () { player.next(); });
+      }
+    } catch (_error) {
+      // Some browsers reject unsupported actions; playback itself is unaffected.
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Actions
+  // ---------------------------------------------------------------------------
+
+  async function toggleFavorite(id) {
+    const record = data.records.get(id);
+    if (!record) {
+      return;
+    }
+    try {
+      await api.setFavorite(id, !record.isFavorite);
+      record.isFavorite = !record.isFavorite;
+      toast(record.isFavorite ? "Добавлено в избранное" : "Убрано из избранного");
+    } catch (_error) {
+      toast("Не удалось изменить избранное.");
+    }
+    rerender();
+  }
+
+  function startAndAnnounce(id, thenGo) {
+    if (!player.playEpisode(id)) {
+      toast("Это занятие недоступно: возможно, оно удалено.");
+      return;
+    }
+    if (thenGo) {
+      go("#/player");
+    } else {
+      rerender();
+    }
+  }
+
+  function handleAction(action, target) {
+    const id = target.getAttribute("data-id");
+    const value = target.getAttribute("data-value");
+    switch (action) {
+      case "reload":
+        loadAll();
+        break;
+      case "play":
+        startAndAnnounce(id, false);
+        break;
+      case "resume":
+        startAndAnnounce(id, true);
+        break;
+      case "restart":
+        if (player.playEpisode(id, { fromStart: true })) {
+          go("#/player");
+        }
+        break;
+      case "toggle":
+        player.toggle();
+        break;
+      case "skip":
+        player.skip(Number(value));
+        break;
+      case "next":
+        player.next();
+        break;
+      case "prev":
+        player.previous();
+        break;
+      case "speed":
+        toast("Скорость " + speedLabel(player.cycleSpeed()));
+        break;
+      case "fav":
+        toggleFavorite(id);
+        break;
+      case "queue-add": {
+        const result = player.enqueue(id);
+        toast(result.added ? "Добавлено в очередь: " + result.size : (result.already ? "Уже в очереди" : "Это занятие нельзя добавить в очередь."));
+        rerender();
+        break;
+      }
+      case "queue-remove":
+        player.dequeue(id);
+        rerender();
+        break;
+      case "queue-up":
+        player.move(id, -1);
+        rerender();
+        break;
+      case "queue-down":
+        player.move(id, 1);
+        rerender();
+        break;
+      case "queue-clear":
+        player.clearQueue();
+        rerender();
+        break;
+      case "queue-start":
+        if (player.startQueue()) {
+          go("#/player");
+        }
+        break;
+      case "quick":
+        go(value === "review" ? "#/practice/review" : "#/practice/lesson");
+        break;
+      case "lessons":
+        go("#/lessons");
+        break;
+      case "lib-goal":
+        ui.library.goal = value;
+        rerender();
+        break;
+      case "lib-fav":
+        ui.library.favoritesOnly = !ui.library.favoritesOnly;
+        rerender();
+        break;
+      case "lib-reset":
+        ui.library = { query: "", goal: "all", status: "all", favoritesOnly: false, sort: "new" };
+        rerender();
+        break;
+      default:
+        break;
+    }
+  }
+
+  doc.addEventListener("click", function (event) {
+    const target = event.target.closest ? event.target.closest("[data-action]") : null;
+    if (!target || target.disabled) {
+      return;
+    }
+    if (target.getAttribute("aria-disabled") === "true" && target.getAttribute("data-action") === "queue-add") {
+      toast("Уже в очереди");
+      return;
+    }
+    handleAction(target.getAttribute("data-action"), target);
+  });
+
+  doc.addEventListener("change", function (event) {
+    const t = event.target;
+    if (t.matches && t.matches("input[data-topic]")) {
+      const group = t.getAttribute("data-group");
+      const set = group === "current" ? ui.practice.current : (group === "review" ? ui.practice.review : ui.practice.selected);
+      if (t.checked) {
+        set.add(t.getAttribute("data-topic"));
+      } else {
+        set.delete(t.getAttribute("data-topic"));
+      }
+      const fold = t.closest("details");
+      if (fold) {
+        const lesson = fold.querySelector("summary").textContent.replace(/ · выбрано \d+$/, "");
+        const count = fold.querySelectorAll("input:checked").length;
+        fold.querySelector("summary").textContent = lesson + (count > 0 ? " · выбрано " + count : "");
+      }
+      runSearch();
+    } else if (t.id === "practiceLesson") {
+      const lesson = Number(t.value);
+      ui.practice.lesson = lesson;
+      const focus = data.studyContext ? (data.studyContext.currentFocusTopicIds || []) : [];
+      ui.practice.selected = new Set(focus.filter(function (id) { return topicOf(id) && topicOf(id).lessonNumber === lesson; }));
+      rerender();
+      runSearch();
+    } else if (t.id === "libStatus") {
+      ui.library.status = t.value;
+      refreshLibraryList();
+    } else if (t.id === "libSort") {
+      ui.library.sort = t.value;
+      refreshLibraryList();
+    } else if (t.id === "showTest") {
+      ui.showTest = t.checked;
+      refreshLibraryList();
+    }
+  });
+
+  doc.addEventListener("input", function (event) {
+    const t = event.target;
+    if (t.id === "libQuery") {
+      ui.library.query = t.value;
+      refreshLibraryList();
+    } else if (t.id === "seek") {
+      player.seek(Number(t.value));
+    }
+  });
+
+  doc.addEventListener("pointerdown", function (event) {
+    if (event.target && event.target.id === "seek") {
+      ui.seekDragging = true;
+    }
+  });
+  ["pointerup", "pointercancel"].forEach(function (type) {
+    doc.addEventListener(type, function () { ui.seekDragging = false; });
+  });
+
+  globalScope.addEventListener("hashchange", function () { route(true); });
+  globalScope.addEventListener("resize", function () {
+    if (applyDevice()) {
+      renderNav();
+      rerender();
+    }
+  });
+
+  player.subscribe(onPlayerChange);
+
+  // ---------------------------------------------------------------------------
+  // Loading the real data
+  // ---------------------------------------------------------------------------
+
+  function indexCatalog(catalog) {
+    data.topics = new Map();
+    data.lessons = [];
+    ((catalog && catalog.lessons) || []).forEach(function (lesson) {
+      (lesson.topics || []).forEach(function (topic) {
+        data.topics.set(topic.id, Object.assign({}, topic, { lessonNumber: lesson.lessonNumber }));
+      });
+      if ((lesson.topics || []).length > 0) {
+        data.lessons.push({ lessonNumber: lesson.lessonNumber, topics: lesson.topics });
+      }
+    });
+  }
+
+  async function loadAll() {
+    data.loadError = false;
+    const results = await Promise.allSettled([api.getStudyContext(), api.getCatalog(), api.listEpisodes({})]);
+    // The study context and the catalog are helpful but not required to listen.
+    data.studyContext = results[0].status === "fulfilled" ? results[0].value.studyContext : null;
+    indexCatalog(results[1].status === "fulfilled" ? results[1].value : null);
+    if (results[2].status === "fulfilled") {
+      data.records = new Map((results[2].value.episodes || []).map(function (record) { return [record.id, record]; }));
+      data.loaded = true;
+      // Forget saved queue/resume entries that no longer exist or are not study-ready, then
+      // show the resume episode (paused) so a reload never loses the place.
+      player.reconcile();
+      player.prepareResume();
+    } else {
+      data.loadError = true;
+    }
+    initPractice();
+    route(false);
+  }
+
+  applyDevice();
+  route(false);
+  loadAll();
+
+  globalScope.LearningApp = { player: player, data: data, ui: ui, go: go, reload: loadAll };
+})(typeof window !== "undefined" ? window : globalThis);

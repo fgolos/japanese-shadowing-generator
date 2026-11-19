@@ -34,6 +34,21 @@ const GOAL_BY_FORMAT = Object.freeze({
 });
 const GOALS = Object.freeze(["speak", "grammar", "shadow", "dialogue"]);
 
+// `playable` only says an MP3 exists. A mock run produces a synthetic tone and canned
+// script, so it is NOT study material. An episode is study-ready only when its audio was
+// made by a real speech service AND its content was not generated in mock mode. The
+// modes are the ones recorded at generation time; nothing is guessed.
+const REAL_SPEECH_MODES = new Set(["azure", "real"]);
+
+function audioKindOf(playable, stats) {
+  if (!playable) {
+    return "none";
+  }
+  const speech = String(stats.speechMode || "").trim().toLowerCase();
+  const generation = String(stats.generationMode || "").trim().toLowerCase();
+  return REAL_SPEECH_MODES.has(speech) && generation !== "" && generation !== "mock" ? "real_speech" : "test_audio";
+}
+
 const topicKindCache = new WeakMap();
 
 // { id: { id, kind } } for the matching rules, built once per catalog.
@@ -59,6 +74,7 @@ function toLibraryRecord(entry) {
   const goal = (format && GOAL_BY_FORMAT[format]) || null;
   const stats = entry && entry.episodeStats && typeof entry.episodeStats === "object" ? entry.episodeStats : {};
   const playable = entry.storageKind === STORAGE_REAL;
+  const audioKind = audioKindOf(playable, stats);
 
   return {
     id: entry.lessonId,
@@ -68,6 +84,9 @@ function toLibraryRecord(entry) {
     // A text-only scaffold has no audio file: it must never be offered as playable.
     storage: playable ? "audio" : "text_only",
     playable,
+    // "real_speech" (study-ready), "test_audio" (mock tone / canned content) or "none".
+    audioKind,
+    studyReady: audioKind === "real_speech",
     format,
     goal,
     // Intent comes from the structured request. Without one, an episode is "dialogue"
@@ -133,7 +152,8 @@ function parseLibrarySearchQuery(searchParams, catalogIndex) {
   if (goal !== "any" && !GOALS.includes(goal)) {
     return bad(`goal must be one of ${GOALS.join(", ")}.`);
   }
-  const params = { query, goal, playableOnly: searchParams.get("playable") === "true" };
+  const params = { query, goal, playableOnly: searchParams.get("playable") === "true",
+    studyReadyOnly: searchParams.get("ready") === "true" };
 
   const hasTopics = searchParams.has("topics");
   const hasMixed = searchParams.has("current") || searchParams.has("review");
@@ -171,6 +191,7 @@ function parseLibrarySearchQuery(searchParams, catalogIndex) {
 //   query             free text matched against title/format only
 //   goal              "any" or one of GOALS
 //   playableOnly      keep only episodes with audio
+//   studyReadyOnly    keep only study-ready episodes (real speech, not a mock run)
 //   topicIds          ordinary practice: the chosen catalog topic ids
 //   mixedReview       { currentTopicIds, reviewTopicIds } for an actual Mixed Review search
 // The ids must already be validated against the catalog by the caller.
@@ -182,6 +203,7 @@ function searchLibrary(entries, params, catalogIndex) {
       .filter((entry) => entry && !entry.deletedAt && entry.lessonId)
       .map(toLibraryRecord)
   ).filter((record) => (!options.playableOnly || record.playable)
+    && (!options.studyReadyOnly || record.studyReady)
     && (goal === "any" || record.goal === goal)
     && matchesText(record, options.query));
 

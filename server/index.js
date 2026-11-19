@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { URL } = require("node:url");
+const { pipeline } = require("node:stream");
 const { loadEnvironment } = require("./config/environment");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
 const {
@@ -404,6 +405,27 @@ function createAppServer(options) {
             status: "ok",
             lessons
           });
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      // The MP3 itself, as a byte stream with Range support, for the browser audio element.
+      // Only the UUID of an episode is accepted; no file path is ever taken from the request.
+      const lessonAudioMatch = /^\/api\/library\/lessons\/([^/]+)\/audio$/.exec(url.pathname);
+      if (lessonAudioMatch && (req.method === "GET" || req.method === "HEAD")) {
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonAudioMatch[1]);
+        } catch (_error) {
+          lessonId = "";
+        }
+        try {
+          const audio = await libraryStore.getLessonAudioFile(lessonId);
+          serveAudioFile(req, res, audio.filePath, audio.byteLength);
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -883,7 +905,7 @@ function sendLibraryApiError(res, error) {
     return false;
   }
 
-  if (code === "LIBRARY_LESSON_NOT_FOUND") {
+  if (code === "LIBRARY_LESSON_NOT_FOUND" || code === "LIBRARY_AUDIO_NOT_FOUND") {
     sendJson(res, 404, {
       status: "error",
       retryable: false,
@@ -1249,6 +1271,38 @@ function parseByteRange(rangeHeader, size) {
   }
 
   return { start, end };
+}
+
+// Streams one MP3 with single-range support (what an audio element needs to seek).
+// 200 full, 206 partial, 416 for an unsatisfiable or malformed range; HEAD sends headers only.
+function serveAudioFile(req, res, filePath, size) {
+  const baseHeaders = { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Cache-Control": "private, no-cache" };
+  // RFC 9110: a last-byte-pos at or past the end means "to the end"; only a start past the
+  // end is unsatisfiable. Players that ask for fixed-size chunks rely on this.
+  let rangeHeader = req.headers.range;
+  const open = typeof rangeHeader === "string" ? /^bytes=(\d+)-(\d+)$/.exec(rangeHeader.trim()) : null;
+  if (open && Number(open[1]) < size && Number(open[2]) >= size) {
+    rangeHeader = `bytes=${open[1]}-${size - 1}`;
+  }
+  const range = parseByteRange(rangeHeader, size);
+  if (range && range.invalid) {
+    res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${size}` });
+    res.end();
+    return;
+  }
+  const start = range ? range.start : 0;
+  const end = range ? range.end : size - 1;
+  res.writeHead(range ? 206 : 200, {
+    ...baseHeaders,
+    "Content-Length": size === 0 ? 0 : end - start + 1,
+    ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {})
+  });
+  if (req.method === "HEAD" || size === 0) {
+    res.end();
+    return;
+  }
+  // pipeline closes the file when the client aborts (an audio element does so on every seek).
+  pipeline(fs.createReadStream(filePath, { start, end }), res, () => {});
 }
 
 async function serveArtifact(req, res, pathname, artifactStore) {

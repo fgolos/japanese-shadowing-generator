@@ -28,6 +28,10 @@ current-lesson and earlier topics into one Active Production episode with a chec
 playback and sends nothing anywhere. See
 [docs/PRODUCT_UX_VISION.md](docs/PRODUCT_UX_VISION.md).
 
+**Learning app.** `/app/` is the Russian-first listening interface on real data: Home,
+Practice (find existing episodes by Minna topics), My lessons and a player with real audio,
+resume and a queue. See [docs/LEARNING_APP.md](docs/LEARNING_APP.md).
+
 **Library metadata.** New episodes remember the Minna lesson and catalog topics you
 explicitly picked, and the library can answer exact/partial topic searches. Old episodes can
 be cleared with an explicit, dry-run-by-default command: `npm run library:reset`. See
@@ -129,6 +133,8 @@ Azure usage requirements:
 - `GET /artifacts/:requestId/lesson.mp3`
 - `GET /artifacts/:requestId/lesson.txt`
 - `GET /api/library/lessons` (saved episodes; never includes source inputs)
+- `GET /api/library/lessons/:lessonId/audio` (the MP3 as a byte stream with Range support;
+  used by the learning app)
 - `GET /api/library/episodes` (lean, UX-ready records with requested Minna lesson/topic
   tags and exact/partial topic matching; no audio or script is read. See
   [docs/REAL_LIBRARY_METADATA.md](docs/REAL_LIBRARY_METADATA.md))

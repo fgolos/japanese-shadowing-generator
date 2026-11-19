@@ -137,7 +137,8 @@ not textbook text.
 3. **Topic-indexed local library** (started in Issue #32, see
    [REAL_LIBRARY_METADATA.md](REAL_LIBRARY_METADATA.md): requested topic ids saved per episode,
    a lean search API with exact/partial matching, an explicit reset of the old library).
-   Still to come: search before generating in the UI, progress and a queue, and an
+   The listening UI on real data (search before generating, real audio, resume and a
+   queue, browser-local) is `/app/`: see [LEARNING_APP.md](LEARNING_APP.md). Still to come: an
    accepted/draft state.
 4. **Cloud listening.** A private Vercel site with Supabase storage that receives only
    approved (accepted) episodes, never automatic uploads of drafts. A mobile PWA for the

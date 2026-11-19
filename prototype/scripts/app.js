@@ -1863,6 +1863,23 @@
   // Study Context card (scripts/study-context.js). It only prepares this form;
   // generation still starts from the Generate button.
   let studyContextController = null;
+  let studyContextLoadPromise = null;
+
+  // "/create?lesson=25&topics=a,b" or "/create?current=a,b&review=c" is the hand-over from the
+  // learning app (/app/). Only the shape is read here; the Study Context controller validates
+  // the ids against the catalog.
+  function readCreateHandoff(search) {
+    const params = new URLSearchParams(String(search || ""));
+    const list = function (name) { return String(params.get(name) || "").split(",").map(function (id) { return id.trim(); }).filter(Boolean); };
+    if (params.has("current")) {
+      return { currentTopicIds: list("current"), reviewTopicIds: list("review") };
+    }
+    if (params.has("topics")) {
+      return { lessonNumber: Number(params.get("lesson")), topicIds: list("topics") };
+    }
+    return null;
+  }
+
   function initializeStudyContext() {
     if (!globalScope.StudyContext || !dom.generateBtn) {
       return;
@@ -1898,7 +1915,7 @@
       }
     });
     studyContextController = controller;
-    controller.load();
+    studyContextLoadPromise = controller.load();
   }
 
   async function initialize() {
@@ -1908,6 +1925,7 @@
     setPlaybackRate(1);
 
     // Determine the target view from the URL before touching the DOM.
+    const createHandoff = readCreateHandoff(globalScope.location ? globalScope.location.search : "");
     const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
     const isEpisodeReload = initialRoute.view === "episode" && Boolean(initialRoute.episodeId);
 
@@ -1929,6 +1947,11 @@
       await refreshLibraryLessons();
       // Replace the current history entry so the initial state is properly recorded.
       applyRoute(initialRoute, { historyMode: "replace" });
+    }
+
+    if (createHandoff && initialRoute.view === "create" && studyContextController && studyContextLoadPromise) {
+      await studyContextLoadPromise;
+      studyContextController.prepareFromHandoff(createHandoff);
     }
   }
 

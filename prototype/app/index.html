@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>Мой японский</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <div id="app" class="app" data-device="desktop">
+    <div class="shell">
+      <nav class="nav" aria-label="Основная навигация" id="nav"></nav>
+      <div class="content">
+        <main id="main" tabindex="-1"><p class="loading">Загрузка…</p></main>
+        <div id="mini" class="mini" hidden></div>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <!-- The one real audio element. It lives outside the views so playback continues while
+       the learner moves between screens. -->
+  <audio id="audio" preload="metadata"></audio>
+
+  <noscript><p style="padding:1rem">Для этой страницы нужен JavaScript.</p></noscript>
+  <script src="/app/learning-format.js"></script>
+  <script src="/app/learning-api.js"></script>
+  <script src="/app/learning-player.js"></script>
+  <script src="/app/app.js"></script>
+</body>
+</html>

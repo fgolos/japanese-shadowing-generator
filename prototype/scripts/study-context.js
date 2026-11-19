@@ -371,6 +371,8 @@
     mixedFilled: "Mixed Review request prepared below. The topics it will use are listed above the request box. Edit the text if you like, then press Generate Episode. Nothing has been generated yet.",
     mixedRefreshed: "Mixed Review request updated. Nothing has been generated yet.",
     mixedUnchanged: "The Mixed Review request is already prepared.",
+    handoff: "Запрос подготовлен из тем, выбранных в разделе «Практика». Проверьте его и нажмите Generate Episode. Ничего ещё не создано.",
+    handoffInvalid: "Не удалось подготовить запрос: темы из ссылки не найдены в каталоге или относятся к разным урокам. Выберите темы в карточке ниже.",
     notTagged: "Темы в библиотеку сохранены не будут: для этого урока не отмечена ни одна самостоятельная грамматическая тема (слова-помощники и правила сами по себе не считаются).",
     migrated: "Your saved study context was upgraded: \"lessons encountered\" is now derived from the current lesson, and your typed focus was kept (exact matches became topics). Press Edit and Save to store it."
   });
@@ -757,38 +759,41 @@
     }
 
     // One preparation path for both shortcuts. mode is "practice" or "mixed".
-    function prepareRequest(mode) {
+    // `contextOverride` lets the new learning app hand over a selection without touching the
+    // saved Study Context. Returns true when the form was (or already is) prepared.
+    function prepareRequest(mode, contextOverride) {
       setError("");
       const mixedMode = mode === "mixed";
-      if (!state.context) {
+      const context = contextOverride || state.context;
+      if (!context) {
         setError(MESSAGES.unavailable);
-        return;
+        return false;
       }
       if (!state.catalog) {
         setError(MESSAGES.catalogUnavailable);
-        return;
+        return false;
       }
       if (typeof form.isBusy === "function" && form.isBusy()) {
-        return;
+        return false;
       }
       if (typeof form.isReusing === "function" && form.isReusing()) {
         setStatus(MESSAGES.reusing);
-        return;
+        return false;
       }
       const plan = planFormUpdate({
         mode: mode,
-        context: state.context,
+        context: context,
         catalogIndex: state.catalog,
         text: form.getText(),
         lastPreparedText: state.lastPreparedText
       });
       if (plan.action === "refused") {
         setStatus(mixedMode ? plan.message : MESSAGES.focusRequired);
-        return;
+        return false;
       }
       if (plan.action === "kept") {
         setStatus(MESSAGES.kept);
-        return;
+        return false;
       }
       // Mixed Review is an Active Production Drill: it always selects that format, and
       // it attaches the explicit topic intent. A plain practice request drops any intent.
@@ -815,7 +820,7 @@
         }
         setTags(mixedMode ? null : plan.studySelection);
         setStatus(tagNote(mixedMode ? MESSAGES.mixedUnchanged : MESSAGES.unchanged));
-        return;
+        return true;
       }
       const wasEmpty = String(form.getText() || "").trim() === "";
       form.setText(plan.text);
@@ -834,6 +839,46 @@
       setStatus(tagNote(mixedMode
         ? (wasEmpty ? MESSAGES.mixedFilled : MESSAGES.mixedRefreshed)
         : (wasEmpty ? MESSAGES.filled : MESSAGES.refreshed)));
+      return true;
+    }
+
+    // Hand-over from the learning app ("Создать занятие"): the topics the learner chose
+    // there prepare the usual editable request and its library tags. Nothing is generated and
+    // the saved Study Context is not changed. Topics are validated against the catalog.
+    //   { lessonNumber, topicIds }                 an ordinary lesson request
+    //   { currentTopicIds, reviewTopicIds }        a Mixed Review
+    function prepareFromHandoff(handoff) {
+      const data = handoff && typeof handoff === "object" ? handoff : {};
+      const mixed = Array.isArray(data.currentTopicIds);
+      const currentIds = mixed ? data.currentTopicIds : (Array.isArray(data.topicIds) ? data.topicIds : []);
+      const reviewIds = mixed && Array.isArray(data.reviewTopicIds) ? data.reviewTopicIds : [];
+      if (!state.catalog) {
+        setError(MESSAGES.catalogUnavailable);
+        return false;
+      }
+      const currentTopics = currentIds.map(function (id) { return state.catalog.getTopic(id); });
+      const lesson = mixed ? (currentTopics[0] && currentTopics[0].lessonNumber) : data.lessonNumber;
+      const usable = currentTopics.length > 0
+        && currentTopics.every(function (topic) { return topic && topic.lessonNumber === lesson; })
+        && reviewIds.every(function (id) { return state.catalog.getTopic(id); });
+      if (!usable) {
+        setError(MESSAGES.handoffInvalid);
+        return false;
+      }
+      const prepared = prepareRequest(mixed ? "mixed" : "practice", {
+        currentLesson: lesson,
+        currentLessonStatus: "studying",
+        currentFocusTopicIds: currentIds,
+        reviewTopicIds: reviewIds,
+        legacyFocusText: [],
+        languageForCues: "ru"
+      });
+      if (prepared) {
+        // An ordinary request with no standalone grammar target saves no library tags: say so.
+        const untagged = !mixed && !currentTopics.some(function (topic) { return topic.kind === "target"; });
+        setStatus(untagged ? MESSAGES.handoff + " " + MESSAGES.notTagged : MESSAGES.handoff);
+      }
+      return prepared;
     }
 
     function practiceCurrentLesson() { prepareRequest("practice"); }
@@ -858,6 +903,7 @@
       getState: function () { return { context: state.context, isSeed: state.isSeed, lastPreparedText: state.lastPreparedText }; },
       practiceCurrentLesson: practiceCurrentLesson,
       practiceMixedReview: practiceMixedReview,
+      prepareFromHandoff: prepareFromHandoff,
       // The visible summary for topic ids restored from a saved episode, or null.
       describeMixedReview: function (ids) { return describeMixedReviewIds(ids, state.catalog); },
       // The visible summary for a study selection restored from a saved episode, or null.
