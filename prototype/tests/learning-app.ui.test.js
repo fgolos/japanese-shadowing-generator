@@ -527,7 +527,7 @@ test("a failing library request shows a retryable Russian error instead of a bla
 test("all visible copy of the learning app is Russian, with Japanese only as learning content", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
-    const allowed = /Minna no Nihongo|Generate Episode|\bnpm run dev\b|\b[NV]\d?\b/g;
+    const allowed = /Minna no Nihongo|\b[NV]\d?\b/g;
     const japanese = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/g;
     const notLatin = /[\p{Script=Cyrillic}\p{N}\p{P}\p{S}\p{Z}\s]/gu;
     const leftovers = new Set();
@@ -632,5 +632,86 @@ test("a handoff with only a supporting word still prepares the form but warns th
     assert.match(status, /Темы в библиотеку сохранены не будут/);
     assert.equal(page.document.getElementById("studySelectionNotice").hidden, true);
     assert.deepEqual(page.generateCalls(), []);
+  });
+});
+test("real lesson, then a test tone, then a reload: Home still offers the real lesson", async () => {
+  let saved;
+  let before;
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    before = page.ids;
+    page.app.player.playEpisode(page.ids.both);
+    await waitFor(() => page.audio().readyState === 1, "the real episode");
+    page.audio().currentTime = 37;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    page.app.player.pause();
+
+    await page.go("#/lessons");
+    const test = page.document.getElementById("showTest");
+    test.checked = true;
+    page.fire(test, "change");
+    page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio`), "the test tone");
+    page.app.player.pause();
+    saved = page.saved();
+    assert.equal(saved.resumeId, page.ids.both);
+  });
+  // A new library has new ids, so the saved state is carried over id by id (what a reload keeps).
+  const carried = (ids) => ({
+    ...saved,
+    resumeId: saved.resumeId === before.both ? ids.both : saved.resumeId,
+    positions: { [ids.both]: saved.positions[before.both], [ids.tone]: saved.positions[before.tone] }
+  });
+  await withApp({ ...seeded, localStorage: carried }, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Продолжить с 00:37/);
+    assert.ok(page.text().includes("Говорю сам: ～たら и ～ても"));
+    assert.ok(!page.text().includes("Тестовый тон"));
+    assert.equal(page.media.plays, 0);
+  });
+});
+
+test("a test tone alone, then a reload: Home does not offer it as the lesson to continue", async () => {
+  let saved;
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const test = page.document.getElementById("showTest");
+    test.checked = true;
+    page.fire(test, "change");
+    page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the test tone");
+    page.audio().currentTime = 9;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    page.app.player.pause();
+    saved = page.saved();
+    assert.equal(saved.resumeId, null);
+  });
+  await withApp({ ...seeded, localStorage: () => saved }, async (page) => {
+    await page.loaded();
+    assert.doesNotMatch(page.text(), /Продолжить с/);
+    assert.ok(!page.text().includes("Тестовый тон"));
+    assert.equal(page.audio().src, "");
+    assert.equal(page.document.getElementById("mini").hidden, true);
+  });
+});
+
+test("after a load error the same Play button retries once the problem is gone", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.media.failing.push(page.ids.both);
+    const play = () => page.click(`article[data-episode="${page.ids.both}"] [data-action="play"]`);
+    play();
+    await waitFor(() => /Не удалось загрузить запись/.test(page.document.body.textContent), "the error message");
+    assert.equal(page.app.player.getState().playing, false);
+    const loads = page.media.loads.length;
+
+    page.media.failing.length = 0; // the transient problem is gone
+    play();
+    await waitFor(() => page.audio().readyState === 1, "the retry to load");
+    assert.equal(page.media.loads.length, loads + 1, "exactly one new attempt");
+    assert.equal(page.app.player.getState().error, null);
+    assert.equal(page.app.player.getState().playing, true);
   });
 });

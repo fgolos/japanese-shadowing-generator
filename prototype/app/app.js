@@ -219,7 +219,7 @@
   }
 
   function loadFailedHtml() {
-    return "<div class=\"notice notice-error\" role=\"alert\"><p>Не удалось загрузить занятия. Запущен ли сервер (npm run dev)?</p>"
+    return "<div class=\"notice notice-error\" role=\"alert\"><p>Не удалось загрузить занятия. Запущен ли сервер приложения?</p>"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"reload\">Повторить</button></div>";
   }
 
@@ -382,7 +382,7 @@
       lessonCard = "<section class=\"card lesson-card\" aria-labelledby=\"lesson-h\">"
         + "<p class=\"eyebrow\">Сейчас в учебнике</p>"
         + "<h2 id=\"lesson-h\">Урок " + esc(context.currentLesson) + (focus ? ": " + focus : "") + "</h2>"
-        + (focus ? "" : "<p>Темы урока не выбраны. Выберите их на странице создания в карточке «Study Context» или прямо в разделе «Практика».</p>")
+        + (focus ? "" : "<p>Темы урока не выбраны. Выберите их в карточке учебного контекста на странице создания или прямо в разделе «Практика».</p>")
         + "<p class=\"fine\">Пройденные уроки считаются «встречавшимися», а не «выученными».</p>"
         + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"quick\" data-value=\"lesson\">Практиковать урок " + esc(context.currentLesson) + "</button></div>"
         + "</section>";
@@ -614,7 +614,7 @@
       const selection = createSelection();
       html += "<section class=\"card generate\" aria-labelledby=\"gen-h\"><h2 id=\"gen-h\">Нужно что-то новое?</h2>"
         + "<p>Сначала послушайте то, что уже есть. Если не подходит, откройте страницу создания: " + (selection
-          ? "выбранные темы будут уже подставлены, а запрос можно отредактировать. Ничего не создаётся, пока вы сами не нажмёте Generate Episode."
+          ? "выбранные темы будут уже подставлены, а запрос можно отредактировать. Ничего не создаётся, пока вы сами не запустите создание на странице генератора."
           : "темы пока не выбраны, поэтому форма откроется пустой.") + "</p>"
         + "<div class=\"actions\">" + createLink(selection, "Создать занятие") + "</div></section>";
     }

@@ -64,6 +64,10 @@ own: only a tap starts playback. After a reload the resume episode is shown paus
 - The queue advances on the genuine `ended` event. A recording that fails to load is reported in
   Russian and skipped inside a queue.
 - On start, queue and resume entries that were deleted or are not study-ready are dropped.
+- Only a **study-ready** episode becomes the resume candidate Home offers. A test recording played from
+  the developer view keeps its own position but never replaces your last real lesson.
+- If a recording fails to load, it is skipped inside a queue (and never retried automatically, so there
+  is no loop). Pressing Play on it again is a deliberate retry: one new load attempt.
 
 ## The audio endpoint
 

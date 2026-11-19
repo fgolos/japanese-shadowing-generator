@@ -214,7 +214,82 @@ test("a load error says so, skips the broken item inside a queue and carries on"
   assert.equal(state.error.message, MESSAGES.loadFailed);
   assert.equal(state.error.id, "a");
   assert.deepEqual(state.queue.map((record) => record.id), ["b"], "the broken one is no longer offered");
-  assert.equal(player.playEpisode("a"), false, "and cannot be started again this session");
+  assert.equal(queueFailedIdsNotOffered(player), true);
+});
+
+function queueFailedIdsNotOffered(player) {
+  return !player.getState().queue.some((record) => record.id === "a");
+}
+
+test("pressing Play on a failed episode is a deliberate retry: one new load attempt, and it works after a transient failure", () => {
+  const { audio, player } = setup();
+  player.playEpisode("a");
+  audio.fire("error");
+  assert.equal(player.getState().error.id, "a");
+
+  assert.equal(player.playEpisode("a"), true, "the explicit retry is allowed");
+  assert.equal(audio.loads.length, 2, "a new load was attempted");
+  assert.equal(player.getState().error, null, "the old error is cleared");
+  audio.loadMetadata(100);
+  assert.equal(player.getState().playing, true);
+
+  // A second failure is reported again, and still does not loop by itself.
+  audio.fire("error");
+  assert.equal(player.getState().error.id, "a");
+  assert.equal(audio.loads.length, 2, "no automatic retry");
+});
+
+test("automatic error skipping still cannot loop: a queue of broken episodes just stops", () => {
+  const { audio, player } = setup();
+  ["a", "b"].forEach((id) => player.enqueue(id));
+  player.startQueue();
+  audio.fire("error");
+  assert.equal(audio.src, "/audio/b");
+  audio.fire("error");
+  assert.deepEqual([player.getState().playing, audio.loads.length, player.getState().queue.length], [false, 2, 0]);
+  // Starting the (now empty) queue loads nothing new by itself.
+  assert.equal(player.startQueue(), false);
+  assert.equal(audio.loads.length, 2);
+});
+
+test("only a study-ready episode is the resume candidate: a manually played test tone never replaces it", () => {
+  const { audio, player, storage } = setup();
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  audio.tickTo(40);
+  player.pause();
+
+  player.playEpisode("tone");
+  audio.loadMetadata(20);
+  audio.tickTo(8);
+  player.pause();
+
+  assert.equal(storage.raw().resumeId, "a", "the real lesson stays the resume point");
+  assert.equal(storage.raw().positions.a, 40);
+  assert.equal(player.getState().resumeId, "a");
+
+  const reopened = createPlayer({ audio: new FakeAudio(), storage, audioUrl: (id) => `/audio/${id}`, getEpisode: (id) => RECORDS[id] || null });
+  assert.equal(reopened.getState().resumeId, "a");
+  assert.equal(reopened.prepareResume(), true);
+});
+
+test("a test tone alone leaves nothing to resume, and an old saved test resume is dropped", () => {
+  const first = setup();
+  first.player.playEpisode("tone");
+  first.audio.loadMetadata(20);
+  first.audio.tickTo(8);
+  first.player.pause();
+  assert.equal(first.storage.raw().resumeId, null);
+  const reopened = createPlayer({ audio: new FakeAudio(), storage: first.storage, audioUrl: (id) => `/audio/${id}`, getEpisode: (id) => RECORDS[id] || null });
+  assert.equal(reopened.getState().resumeId, null);
+  assert.equal(reopened.prepareResume(), false);
+
+  const saved = { version: 1, positions: { tone: 8 }, completed: {}, queue: [], resumeId: "tone", speed: 1 };
+  const old = setup({ saved });
+  assert.equal(old.player.getState().resumeId, null, "never offered");
+  assert.equal(old.player.prepareResume(), false);
+  old.player.reconcile();
+  assert.equal(old.storage.raw().resumeId, null);
 });
 
 test("a load error outside a queue just stops, with a message", () => {

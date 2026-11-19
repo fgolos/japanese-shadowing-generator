@@ -99,6 +99,13 @@
       return record && record.playable && !unavailable.has(id) ? record : null;
     }
 
+    // Only study-ready episodes are a study session. A test recording can be played, but it is
+    // never the episode Home offers to continue.
+    function resumeRecord(id) {
+      const record = playableRecord(id);
+      return record && record.studyReady ? record : null;
+    }
+
     function queueIds() {
       return store.load().queue.filter((id) => {
         const record = deps.getEpisode(id);
@@ -109,7 +116,7 @@
     function getState() {
       const saved = store.load();
       const ids = queueIds();
-      const resume = saved.resumeId && playableRecord(saved.resumeId) ? saved.resumeId : null;
+      const resume = saved.resumeId && resumeRecord(saved.resumeId) ? saved.resumeId : null;
       return {
         current: currentId ? deps.getEpisode(currentId) : null,
         currentId,
@@ -134,9 +141,12 @@
       if (!currentId) {
         return;
       }
+      const countsAsStudy = Boolean(deps.getEpisode(currentId) && deps.getEpisode(currentId).studyReady);
       store.update((state) => {
         state.positions[currentId] = Math.floor(position);
-        state.resumeId = currentId;
+        if (countsAsStudy) {
+          state.resumeId = currentId;
+        }
         state.speed = speed;
       });
       lastSavedAt = position;
@@ -177,6 +187,10 @@
     // Start an episode where it was left (or from the start). Any playable episode, but
     // only a tap calls this.
     function playEpisode(id, options) {
+      // Pressing Play on an episode that failed to load is a deliberate retry: allow one new
+      // attempt. Automatic paths (queue advance, skip after an error) never come through here
+      // for a failed id, so they still cannot loop.
+      unavailable.delete(id);
       const record = playableRecord(id);
       if (!record) {
         return false;
@@ -192,7 +206,7 @@
     // Load the resume episode WITHOUT playing it, so the player can show it after a reload.
     function prepareResume() {
       const saved = store.load();
-      if (currentId || !saved.resumeId || !playableRecord(saved.resumeId)) {
+      if (currentId || !saved.resumeId || !resumeRecord(saved.resumeId)) {
         return false;
       }
       setSource(saved.resumeId, saved.positions[saved.resumeId] || 0);
@@ -365,7 +379,7 @@
         const record = deps.getEpisode(id);
         return record && record.studyReady;
       });
-      const resumeOk = saved.resumeId && playableRecord(saved.resumeId);
+      const resumeOk = saved.resumeId && resumeRecord(saved.resumeId);
       if (keptQueue.length !== saved.queue.length || (saved.resumeId && !resumeOk)) {
         store.update((state) => {
           state.queue = keptQueue;
