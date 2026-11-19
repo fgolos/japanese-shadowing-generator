@@ -108,7 +108,7 @@ test("the planner receives the prepared scope verbatim as untrusted learner text
   assert.equal(/genki/i.test(rule), false);
 
   // The prepared text itself never claims textbook content.
-  assert.match(prepared, /not a textbook excerpt/);
+  assert.match(prepared, /не цитата из учебника/);
 });
 
 test("a text-only study request cannot be source-bound: the formats a learner can switch between are topic-inspired", () => {
