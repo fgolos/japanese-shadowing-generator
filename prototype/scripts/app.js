@@ -43,7 +43,7 @@
     const practiceFormat = String(cfg.practiceFormat || PRACTICE_FORMATS.AUTO).trim() || PRACTICE_FORMATS.AUTO;
 
     const images = [];
-    for (const image из Array.isArray(cfg.images) ? cfg.images : []) {
+    for (const image of Array.isArray(cfg.images) ? cfg.images : []) {
       if (!image || typeof image !== "object") {
         continue;
       }
@@ -77,7 +77,7 @@
       };
     }
 
-    // The explicit library tags из an ordinary current-lesson request (catalog ids). A
+    // The explicit library tags of an ordinary current-lesson request (catalog ids). A
     // Mixed Review carries its own ids, so the two are never sent together.
     const study = cfg.studySelection && typeof cfg.studySelection === "object" ? cfg.studySelection : null;
     if (study && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
@@ -123,7 +123,7 @@
     const images = [];
     let totalBytes = 0;
     let stopReason = "";
-    for (const savedImage из savedImages) {
+    for (const savedImage of savedImages) {
       const candidate = savedImage && typeof savedImage === "object" ? savedImage : {};
       const mimeType = String(candidate.mimeType || "").trim().toLowerCase();
       const dataUrl = String(candidate.dataUrl || "").trim();
@@ -193,7 +193,7 @@
         && practiceFormat === PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL
         ? { mixedReview: { currentTopicIds: source.mixedReview.currentTopicIds.slice(), reviewTopicIds: source.mixedReview.reviewTopicIds.slice() } }
         : {}),
-      // The saved library tags из an ordinary current-lesson request, restored as is.
+      // The saved library tags of an ordinary current-lesson request, restored as is.
       ...(source.studySelection && typeof source.studySelection === "object"
         && Number.isInteger(source.studySelection.lessonNumber) && Array.isArray(source.studySelection.topicIds)
         && !source.mixedReview
@@ -203,7 +203,7 @@
     };
   }
 
-  // Decoded size из a base64 data URL, from its length alone (nothing is decoded).
+  // Decoded size of a base64 data URL, from its length alone (nothing is decoded).
   function estimateDataUrlByteLength(dataUrl) {
     const text = String(dataUrl || "");
     const markerIndex = text.toLowerCase().indexOf("base64,");
@@ -420,14 +420,14 @@
       return {
         icon: iconMap[rawRole] || "◉",
         label: role,
-        roleClass: rawRole || "неизвестно"
+        roleClass: rawRole || "unknown"
       };
     }
 
     return {
       icon: "◉",
       label: "Диктор",
-      roleClass: "неизвестно"
+      roleClass: "unknown"
     };
   }
 
@@ -464,7 +464,7 @@
   function appendSanitizedRubyNodes(targetParent, sourceParent, inRubyContext, state, ownerDocument) {
     const nodes = sourceParent && sourceParent.childNodes ? sourceParent.childNodes : [];
 
-    for (const node из nodes) {
+    for (const node of nodes) {
       if (!node) {
         continue;
       }
@@ -551,7 +551,7 @@
       return progress;
     }
 
-    for (const instance из syncInstances) {
+    for (const instance of syncInstances) {
       const sourceId = String(
         (instance && (instance.sourceSegmentId || instance.sourceStepId)) || ""
       ).trim();
@@ -610,7 +610,7 @@
     }
 
     let best = null;
-    for (const sourceId из sourceIds) {
+    for (const sourceId of sourceIds) {
       const instance = ShadowingSync.getFirstInstanceForSource(syncInstances, sourceId);
       if (!instance || !Number.isFinite(instance.startMs)) {
         continue;
@@ -639,7 +639,7 @@
 
     const allowed = new Set(sourceIds);
     const matched = [];
-    for (const instance из syncInstances) {
+    for (const instance of syncInstances) {
       const sourceId = String((instance && (instance.sourceSegmentId || instance.sourceStepId)) || "").trim();
       if (!sourceId || !allowed.has(sourceId)) {
         continue;
@@ -858,7 +858,7 @@
       return null;
     }
 
-    for (const lesson из libraryLessons) {
+    for (const lesson of libraryLessons) {
       const lessonId = String(lesson && lesson.lessonId || "").trim();
       if (!lessonId) {
         continue;
@@ -918,7 +918,7 @@
     }
 
     const itemFiles = [];
-    for (const item из listFromArrayLike(dataTransfer.items)) {
+    for (const item of listFromArrayLike(dataTransfer.items)) {
       if (!item || typeof item.getAsFile !== "function") {
         continue;
       }
@@ -1075,7 +1075,7 @@
     universalImageHelp: document.getElementById("universalImageHelp"),
     universalImageList: document.getElementById("universalImageList"),
     universalImageSelectBtn: document.getElementById("universalImageSelectBtn"),
-    universalImageУдалитьBtn: document.getElementById("universalImageУдалитьBtn"),
+    universalImageRemoveBtn: document.getElementById("universalImageRemoveBtn"),
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
     practiceFormatHelp: document.getElementById("practiceFormatHelp"),
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
@@ -1084,10 +1084,10 @@
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
     mixedReviewSummary: document.getElementById("mixedReviewSummary"),
-    mixedReviewУдалитьBtn: document.getElementById("mixedReviewУдалитьBtn"),
+    mixedReviewRemoveBtn: document.getElementById("mixedReviewRemoveBtn"),
     studySelectionNotice: document.getElementById("studySelectionNotice"),
     studySelectionSummary: document.getElementById("studySelectionSummary"),
-    studySelectionУдалитьBtn: document.getElementById("studySelectionУдалитьBtn"),
+    studySelectionRemoveBtn: document.getElementById("studySelectionRemoveBtn"),
     reuseInputsSummary: document.getElementById("reuseInputsSummary"),
     reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
@@ -1179,7 +1179,7 @@
     },
 
     updateVisibility() {
-      for (const name из this.views) {
+      for (const name of this.views) {
         const element = this.getViewElement(name);
         if (!element) {
           continue;
@@ -1297,7 +1297,7 @@
   }
 
   // options.skipHistoryPush = true  → don't touch history at all
-  // options.historyMode = "replace" → use replaceState instead из pushState
+  // options.historyMode = "replace" → use replaceState instead of pushState
   function applyRoute(routeLike, options) {
     const nextRoute = normalizeRoute(routeLike);
     state.route = nextRoute;
@@ -1387,7 +1387,7 @@
   }
 
   // The button stays clickable when nothing is saved so that it can explain why,
-  // instead из being a disabled control with no visible reason.
+  // instead of being a disabled control with no visible reason.
   function setSourceInputsAvailability(available) {
     state.sourceInputsAvailable = Boolean(available);
     if (!dom.episodeReuseInputsBtn) {
@@ -1497,7 +1497,7 @@
     if (dom.reuseInputsLimitations) {
       const limitations = reuse && Array.isArray(reuse.limitations) ? reuse.limitations : [];
       dom.reuseInputsLimitations.innerHTML = "";
-      for (const limitation из limitations) {
+      for (const limitation of limitations) {
         const item = document.createElement("li");
         item.textContent = limitation;
         dom.reuseInputsLimitations.appendChild(item);
@@ -1530,9 +1530,9 @@
     renderMixedReviewNotice();
   }
 
-  // The explicit library tags (lesson and catalog topic ids) из an ordinary current-lesson
+  // The explicit library tags (lesson and catalog topic ids) of an ordinary current-lesson
   // request are shown under the form so the learner knows what will be saved with the
-  // episode. They are independent из the request text: editing the text does not change
+  // episode. They are independent of the request text: editing the text does not change
   // them, and Удалить drops them. A Mixed Review carries its own ids instead.
   function renderStudySelectionNotice() {
     const selection = state.studySelection;
@@ -1635,7 +1635,7 @@
       }
     }
 
-    // The saved library tags из an ordinary lesson request are restored too, so a new
+    // The saved library tags of an ordinary lesson request are restored too, so a new
     // version keeps being found by the same topics unless the learner removes them.
     if (model.studySelection) {
       const tagSummary = studyContextController && studyContextController.describeStudySelection
@@ -2020,14 +2020,14 @@
       });
     }
 
-    if (dom.mixedReviewУдалитьBtn) {
-      dom.mixedReviewУдалитьBtn.addEventListener("click", function () {
+    if (dom.mixedReviewRemoveBtn) {
+      dom.mixedReviewRemoveBtn.addEventListener("click", function () {
         setMixedReviewIntent(null);
       });
     }
 
-    if (dom.studySelectionУдалитьBtn) {
-      dom.studySelectionУдалитьBtn.addEventListener("click", function () {
+    if (dom.studySelectionRemoveBtn) {
+      dom.studySelectionRemoveBtn.addEventListener("click", function () {
         setStudySelection(null);
       });
     }
@@ -2038,8 +2038,8 @@
       });
     }
 
-    if (dom.universalImageУдалитьBtn) {
-      dom.universalImageУдалитьBtn.addEventListener("click", function () {
+    if (dom.universalImageRemoveBtn) {
+      dom.universalImageRemoveBtn.addEventListener("click", function () {
         clearReferenceImageState();
         updateGenerateButtonState();
       });
@@ -2106,7 +2106,7 @@
         }
         event.preventDefault();
         await ingestReferenceImageFiles(files, {
-          missingMessage: "Вставьте изображение из буфера обмена в форму создания занятия.",
+          missingMessage: "Вставьте изображение of буфера обмена в форму создания занятия.",
           invalidReadMessage: "Не удалось прочитать вставленное изображение. Скопируйте его заново."
         });
       });
@@ -2144,7 +2144,7 @@
     }
 
     if (dom.librarySortHeaders && dom.librarySortHeaders.length) {
-      for (const sortHeader из dom.librarySortHeaders) {
+      for (const sortHeader of dom.librarySortHeaders) {
         sortHeader.addEventListener("click", function () {
           const key = String(sortHeader.getAttribute("data-sort-key") || "").trim().toLowerCase();
           if (!key) {
@@ -2168,7 +2168,7 @@
         const visibleLessons = getVisibleLibraryLessons();
         const shouldSelectAll = Boolean(dom.librarySelectAllVisible.checked);
 
-        for (const lesson из visibleLessons) {
+        for (const lesson of visibleLessons) {
           const id = String(lesson && lesson.lessonId || "").trim();
           if (!id) {
             continue;
@@ -2525,7 +2525,7 @@
       return "Грамматическая практика";
     }
     if (normalized === "textbook_exercise_drill") {
-      return "Упражнение из учебника";
+      return "Упражнение of учебника";
     }
     if (normalized === "transformation_drill") {
       return "Трансформация форм";
@@ -2603,7 +2603,7 @@
       return;
     }
 
-    for (const header из dom.librarySortHeaders) {
+    for (const header of dom.librarySortHeaders) {
       const key = String(header.getAttribute("data-sort-key") || "").trim().toLowerCase();
       const isActive = key === state.librarySortKey;
       const baseLabel = String(header.getAttribute("data-label") || header.textContent || "").replace(/\s[▲▼]$/, "");
@@ -2639,7 +2639,7 @@
       return String(lesson && lesson.lessonId || "").trim();
     }).filter(Boolean);
 
-    for (const lesson из lessons) {
+    for (const lesson of lessons) {
       const lessonId = String(lesson && lesson.lessonId || "").trim();
       const isFavorite = Boolean(lesson && lesson.isFavorite);
       const isSelected = state.librarySelectedLessonIds.has(lessonId);
@@ -2808,7 +2808,7 @@
       return String(lesson && lesson.lessonId || "").trim();
     }).filter(Boolean));
 
-    for (const selectedId из state.librarySelectedLessonIds) {
+    for (const selectedId of state.librarySelectedLessonIds) {
       if (!existingIds.has(selectedId)) {
         state.librarySelectedLessonIds.delete(selectedId);
       }
@@ -2827,7 +2827,7 @@
     if (dom.librarySelectAllVisible) {
       const visibleCount = visibleIds.size;
       let selectedVisibleCount = 0;
-      for (const id из visibleIds) {
+      for (const id of visibleIds) {
         if (state.librarySelectedLessonIds.has(id)) {
           selectedVisibleCount += 1;
         }
@@ -2950,7 +2950,7 @@
     anchor.href = href;
     anchor.download = downloadName;
     anchor.rel = "noopener";
-    anchor.style.display = "нет";
+    anchor.style.display = "none";
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -3007,7 +3007,7 @@
     const skippedMissingAudio = [];
     const failedIds = [];
 
-    for (const lessonId из selectedIds) {
+    for (const lessonId of selectedIds) {
       const normalizedId = String(lessonId || "").trim();
       if (!normalizedId) {
         continue;
@@ -3156,7 +3156,7 @@
       resetLoadedLessonState();
       state.responseKind = resolveResponseKind(normalizedResponse);
       state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
-      // A name the user gave the episode takes the place из the generated title.
+      // A name the user gave the episode takes the place of the generated title.
       state.lesson.displayName = String(payload.customDisplayName || "").trim();
       const loadedLessonId = String(normalizedId || "").trim();
       const libraryEntry = (state.libraryLessons || []).find(function (entry) {
@@ -3270,7 +3270,7 @@
       state.librarySelectedLessonIds.delete(normalizedId);
       await refreshLibraryLessons();
       if (state.currentLoadedLibraryLessonId === normalizedId) {
-        setLibraryStatus("Занятие удалено из библиотеки. Открытое занятие останется на экране до перехода.");
+        setLibraryStatus("Занятие удалено of библиотеки. Открытое занятие останется на экране до перехода.");
       }
     } catch (_error) {
       showErrors(["Не удалось удалить занятие."]);
@@ -3316,7 +3316,7 @@
       let deletedCount = 0;
       const failedIds = [];
 
-      for (const lessonId из bulkIds) {
+      for (const lessonId of bulkIds) {
         try {
           const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
             method: "DELETE"
@@ -3421,7 +3421,7 @@
       }
     });
 
-    dom.lessonTitle.style.display = "нет";
+    dom.lessonTitle.style.display = "none";
     dom.lessonTitle.parentNode.insertBefore(input, dom.lessonTitle);
     input.focus();
     input.select();
@@ -3493,7 +3493,7 @@
     }
     updateEpisodeFavoriteBtnState();
     await refreshLibraryLessons();
-    setLibraryStatus(newFavoriteState ? "Добавлено в избранное." : "Убрано из избранного.");
+    setLibraryStatus(newFavoriteState ? "Добавлено в избранное." : "Убрано of избранного.");
   }
 
   function updateEpisodeFavoriteBtnState() {
@@ -3503,7 +3503,7 @@
     const isFavorite = Boolean(state.lesson.isFavorite);
     dom.episodeFavoriteBtn.textContent = isFavorite ? "★" : "☆";
     dom.episodeFavoriteBtn.title = isFavorite ? "Unstar" : "Star";
-    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Убрать занятие из избранного" : "Добавить занятие в избранное");
+    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Убрать занятие of избранного" : "Добавить занятие в избранное");
     if (isFavorite) {
       dom.episodeFavoriteBtn.classList.add("is-favorite");
     } else {
@@ -3717,10 +3717,10 @@
       dom.practiceLengthSelect,
       dom.universalTextInput,
       dom.universalImageSelectBtn,
-      dom.universalImageУдалитьBtn
+      dom.universalImageRemoveBtn
     ];
 
-    for (const control из controls) {
+    for (const control of controls) {
       if (control) {
         control.disabled = !enabled;
       }
@@ -3729,8 +3729,8 @@
 
   function flattenSections(sections) {
     const output = [];
-    for (const section из sections || []) {
-      for (const segment из section.segments || []) {
+    for (const section of sections || []) {
+      for (const segment of section.segments || []) {
         if (typeof segment === "string") {
           continue;
         }
@@ -3992,7 +3992,7 @@
       list.appendChild(item);
     };
 
-    for (const section из state.transcriptSections) {
+    for (const section of state.transcriptSections) {
       // Render section heading
       const heading = document.createElement("h4");
       heading.className = "section-heading";
@@ -4003,7 +4003,7 @@
       const list = document.createElement("ul");
       list.className = "transcript-list";
 
-      for (const line из section.transcriptLines || []) {
+      for (const line of section.transcriptLines || []) {
         appendSegmentItem(list, line);
       }
 
@@ -4015,7 +4015,7 @@
       const trailingList = document.createElement("ul");
       trailingList.className = "transcript-list";
 
-      for (const line из state.transcriptTrailingLines) {
+      for (const line of state.transcriptTrailingLines) {
         appendSegmentItem(trailingList, line);
       }
 
@@ -4042,10 +4042,10 @@
     exportLines.push("Topic: " + (lessonModel.topic || ""));
     exportLines.push("");
 
-    for (const section из lessonModel.sections || []) {
+    for (const section of lessonModel.sections || []) {
       const label = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
       exportLines.push("# " + label);
-      for (const segment из section.segments || []) {
+      for (const segment of section.segments || []) {
         if (typeof segment === "string") {
           continue;
         }
@@ -4162,7 +4162,7 @@
 
         const label = document.createElement("span");
         label.className = "reference-image-item-label";
-        label.textContent = "Image " + position + " из " + total;
+        label.textContent = "Image " + position + " of " + total;
         item.appendChild(label);
 
         const actions = document.createElement("div");
@@ -4188,8 +4188,8 @@
     if (dom.universalImageHelp) {
       dom.universalImageHelp.textContent = describeReferenceImageLimits();
     }
-    if (dom.universalImageУдалитьBtn) {
-      dom.universalImageУдалитьBtn.disabled = total === 0;
+    if (dom.universalImageRemoveBtn) {
+      dom.universalImageRemoveBtn.disabled = total === 0;
     }
     if (dom.universalImageSelectBtn) {
       dom.universalImageSelectBtn.disabled = false;
@@ -4275,11 +4275,11 @@
     const plan = planReferenceImageAdditions(state.referenceImages, candidates);
     const problems = plan.rejections.slice();
 
-    for (const index из plan.acceptedIndexes) {
+    for (const index of plan.acceptedIndexes) {
       const file = candidates[index];
       try {
         const dataUrl = await readFileAsDataUrl(file);
-        // Re-check at the moment из adding: another drop or paste may have
+        // Re-check at the moment of adding: another drop or paste may have
         // filled the form while this file was being read.
         if (state.referenceImages.length >= REFERENCE_IMAGE_MAX_COUNT) {
           problems.push("Не более " + REFERENCE_IMAGE_MAX_COUNT + " изображений можно приложить.");
@@ -4415,7 +4415,7 @@
       dom.progressMilestoneLog.hidden = false;
       dom.progressMilestoneLog.innerHTML = "";
 
-      for (const stage из PROGRESS_STAGE_SEQUENCE) {
+      for (const stage of PROGRESS_STAGE_SEQUENCE) {
         const item = document.createElement("li");
         item.className = "progress-milestone is-not-started";
         item.dataset.stage = stage;
@@ -4446,7 +4446,7 @@
     }
 
     const items = dom.progressMilestoneLog.querySelectorAll(".progress-milestone");
-    for (const item из items) {
+    for (const item of items) {
       const stage = String(item.dataset.stage || "");
       const stageIndex = PROGRESS_STAGE_SEQUENCE.indexOf(stage);
       if (stageIndex < 0) {
@@ -4484,7 +4484,7 @@
     }
 
     const items = dom.progressMilestoneLog.querySelectorAll(".progress-milestone");
-    for (const item из items) {
+    for (const item of items) {
       item.classList.remove("is-not-started", "is-active");
       item.classList.add("is-completed");
     }
@@ -4499,13 +4499,13 @@
       resetProgressDisplay();
     }
 
-    for (const entry из generationLog) {
+    for (const entry of generationLog) {
       renderProgressMilestone(entry);
     }
   }
 
   // With regenerateLessonId the same request goes to that episode's regenerate
-  // route, which replaces its content instead из creating a new episode.
+  // route, which replaces its content instead of creating a new episode.
   async function requestGenerationWithProgress(requestPayload, options) {
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     const requestInit = {
@@ -4542,7 +4542,7 @@
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
 
-      for (const rawLine из lines) {
+      for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line) {
           continue;
@@ -4590,7 +4590,7 @@
       return;
     }
     if (dom.regenerateConfirmMessage) {
-      dom.regenerateConfirmMessage.textContent = "This replaces the content из "
+      dom.regenerateConfirmMessage.textContent = "This replaces the content of "
         + (reuse.displayName ? "\u201c" + reuse.displayName + "»" : "исходного занятия")
         + " новой версией по текущему запросу. Ссылка, название, избранное и дата создания сохранятся. "
         + "Текущая версия сохранится для одного восстановления."
@@ -4662,7 +4662,7 @@
         if (regenerateLessonId) {
           errorLines.push("Исходное занятие не изменено. Ваши правки остались в форме.");
         }
-        for (const explanation из describeKnownGenerationFailures(payload && payload.errorCodes)) {
+        for (const explanation of describeKnownGenerationFailures(payload && payload.errorCodes)) {
           errorLines.push(explanation);
         }
         if (payload && payload.orchestrationStage) {
@@ -4693,7 +4693,7 @@
           })
           .filter(Boolean);
         if (combinedDiagnostics.length > 0) {
-          for (const line из combinedDiagnostics.slice(0, 4)) {
+          for (const line of combinedDiagnostics.slice(0, 4)) {
             errorLines.push("Диагностика: " + line);
           }
         }
@@ -4953,7 +4953,7 @@
     dom.errorPanel.hidden = false;
     dom.errorList.innerHTML = "";
 
-    for (const message из errors) {
+    for (const message of errors) {
       const li = document.createElement("li");
       li.textContent = message;
       dom.errorList.appendChild(li);
