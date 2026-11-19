@@ -24,7 +24,8 @@ const LIBRARY_ERROR_CODES = {
   SOURCE_INPUTS_READ_FAILED: "LIBRARY_SOURCE_INPUTS_READ_FAILED",
   LESSON_REPLACE_FAILED: "LIBRARY_LESSON_REPLACE_FAILED",
   LESSON_RESTORE_FAILED: "LIBRARY_LESSON_RESTORE_FAILED",
-  PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND"
+  PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND",
+  AUDIO_NOT_FOUND: "LIBRARY_AUDIO_NOT_FOUND"
 };
 
 // Saved source inputs are an OPTIONAL part of an episode package: the request the
@@ -1788,6 +1789,40 @@ function createLibraryStore(options) {
     };
   }
 
+  // Where the active version's MP3 is, for byte-range streaming. Returns the file and its
+  // size only (the caller never sees the library layout); an episode without audio, such as
+  // a text-only scaffold, raises AUDIO_NOT_FOUND.
+  async function getLessonAudioFile(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+        const versions = await readPackageVersions(lessonDir);
+        const filePath = path.join(resolveVersionDir(lessonDir, versions.activeVersionId), "audio.mp3");
+        let info;
+        try {
+          info = await fsp.stat(filePath);
+        } catch (statError) {
+          if (statError && statError.code === "ENOENT") {
+            throw createError(LIBRARY_ERROR_CODES.AUDIO_NOT_FOUND, `Lesson ${validatedId} has no audio.`);
+          }
+          throw statError;
+        }
+        if (!info.isFile()) {
+          throw createError(LIBRARY_ERROR_CODES.AUDIO_NOT_FOUND, `Lesson ${validatedId} has no audio.`);
+        }
+        return { lessonId: validatedId, filePath, byteLength: info.size };
+      });
+    } catch (error) {
+      if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to locate lesson audio: ${error && error.message}`);
+    }
+  }
+
   async function deleteLesson(lessonId) {
     try {
       const validatedId = validateLessonId(lessonId);
@@ -1923,6 +1958,7 @@ function createLibraryStore(options) {
     listLessons,
     readLesson,
     readLessonSourceInputs,
+    getLessonAudioFile,
     deleteLesson,
     updateLesson,
     incrementLessonPlayCount,

@@ -175,9 +175,9 @@ test("a lean record needs no audio or script, and only a real audio package is p
 
   for (const record of records) {
     assert.deepEqual(Object.keys(record).sort(), [
-      "coverage", "createdAt", "currentTopicIds", "durationSec", "format", "generationMode", "goal", "id", "intent",
-      "isFavorite", "lessonNumber", "playCount", "playable", "requestedTopicIds", "reviewTopicIds", "savedAt",
-      "speechMode", "storage", "title"
+      "audioKind", "coverage", "createdAt", "currentTopicIds", "durationSec", "format", "generationMode", "goal", "id",
+      "intent", "isFavorite", "lessonNumber", "playCount", "playable", "requestedTopicIds", "reviewTopicIds", "savedAt",
+      "speechMode", "storage", "studyReady", "title"
     ]);
   }
 });
@@ -291,6 +291,7 @@ test("search queries are validated: unknown, repeated or contradictory input is 
     query: "hello",
     goal: "speak",
     playableOnly: true,
+    studyReadyOnly: false,
     topicIds: [TARA, TEMO]
   });
   assert.deepEqual(parse("current=mn-25-temo,mn-25-tara&review=mn-23-to-conditional").params.mixedReview, {

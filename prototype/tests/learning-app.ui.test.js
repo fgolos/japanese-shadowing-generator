@@ -1,0 +1,717 @@
+"use strict";
+
+// The learning app (/app/) in a real page: the real server (temp library seeded with fake
+// MP3 bytes) serves it into jsdom. jsdom has no media engine, so the <audio> element is
+// replaced by a small fake that fires the same events a browser would. This proves the wiring
+// (real URLs, genuine ended/error events, resume, queue); it does not prove that any browser
+// or phone decodes the audio.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { JSDOM, VirtualConsole } = require("jsdom");
+
+const { createAppServer } = require("../../server/index");
+const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createArtifactStore } = require("../../server/generation/artifactStore");
+const { createStudyContextStore } = require("../../server/studyContextStore");
+const { getMinnaCatalog } = require("../../server/minnaCatalog");
+const { buildStudyMetadata } = require("../../server/generation/studySelection");
+
+const catalog = getMinnaCatalog();
+const STORE_KEY = "learningApp.v1";
+const GENERATE_ROUTE = "/api/generate-episode";
+
+async function waitFor(check, description, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) {
+      return value;
+    }
+    if (Date.now() > deadline) {
+      assert.fail(`timed out waiting for ${description}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+const lesson = (ids) => buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ids } }, catalog);
+const mixed = buildStudyMetadata({
+  mixedReview: { currentTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"] }
+}, catalog);
+
+function pkg({ title, type = "active_production_drill", speech = "azure", generation = "real", kind = "real", study, seconds = 60 }) {
+  return {
+    storageKind: kind === "real" ? "episode_real_package" : "episode_scaffold_preview",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1", formatVersion: "episode_v1",
+      episode: { format: "podcast_drill", episode_type: type, title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_en", text: "x", repeatCount: 1, pauseAfterMs: 0 }] }] }
+    },
+    settings: {},
+    diagnostics: { generationMode: generation, speechMode: speech },
+    validationMeta: { requestedTopic: title, calculatedEstimatedDurationSec: seconds },
+    requestId: `req-${title}`,
+    ...(kind === "real"
+      ? { sync: { sampleRate: 8000, durationMs: seconds * 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: seconds * 1000 }] }, scriptText: "x", audioBuffer: Buffer.from("fake-mp3-" + title) }
+      : {}),
+    ...(study ? { study } : {})
+  };
+}
+
+// The standard fixture: three study-ready episodes, one mock tone, one text-only scaffold.
+async function seedStandardLibrary(store) {
+  const ids = {};
+  const save = async (key, options) => { ids[key] = (await store.saveLessonPackage(pkg(options))).lessonId; };
+  await save("both", { title: "Говорю сам: ～たら и ～ても", study: lesson(["mn-25-tara", "mn-25-temo"]), seconds: 120 });
+  await save("tara", { title: "Разбираю: ～たら", type: "guided_grammar_lesson", study: lesson(["mn-25-tara"]), seconds: 90 });
+  await save("review", { title: "Повторение: уроки 23–25", study: mixed, seconds: 150 });
+  await save("tone", { title: "Тестовый тон", speech: "mock", generation: "mock", study: lesson(["mn-25-tara", "mn-25-temo"]) });
+  await save("text", { title: "Только текст", speech: "mock", generation: "mock", kind: "scaffold" });
+  return ids;
+}
+
+// A stand-in for the browser's media element, installed before the app's scripts run.
+function installFakeMedia(window, media) {
+  const proto = window.HTMLMediaElement.prototype;
+  const state = new WeakMap();
+  const of = (element) => {
+    if (!state.has(element)) {
+      state.set(element, { currentTime: 0, duration: NaN, paused: true, ended: false, readyState: 0, playbackRate: 1 });
+    }
+    return state.get(element);
+  };
+  for (const key of ["currentTime", "duration", "paused", "ended", "readyState", "playbackRate"]) {
+    Object.defineProperty(proto, key, {
+      configurable: true,
+      get() { return of(this)[key]; },
+      set(value) { of(this)[key] = value; }
+    });
+  }
+  proto.load = function load() {
+    const st = of(this);
+    st.currentTime = 0; st.duration = NaN; st.readyState = 0; st.ended = false;
+    media.loads.push(this.src);
+    const url = this.src;
+    window.setTimeout(() => {
+      if (media.failing.some((part) => url.includes(part))) {
+        this.dispatchEvent(new window.Event("error"));
+      } else {
+        st.duration = media.duration; st.readyState = 1;
+        this.dispatchEvent(new window.Event("loadedmetadata"));
+      }
+    }, 0);
+  };
+  proto.play = function play() {
+    of(this).paused = false;
+    media.plays += 1;
+    this.dispatchEvent(new window.Event("play"));
+    return Promise.resolve();
+  };
+  proto.pause = function pause() {
+    of(this).paused = true;
+    this.dispatchEvent(new window.Event("pause"));
+  };
+}
+
+async function withApp(options, fn) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "learning-app-"));
+  const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const ids = options.seed ? await options.seed(store) : {};
+  const studyContextFile = path.join(base, "study-context.json");
+  if (options.studyContext) {
+    fs.writeFileSync(studyContextFile, JSON.stringify(options.studyContext));
+  }
+  const server = createAppServer({
+    env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
+    libraryStore: store,
+    studyContextStore: createStudyContextStore({ filePath: studyContextFile })
+  });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const calls = [];
+  const media = { loads: [], plays: 0, duration: 100, failing: [] };
+  const dom = await JSDOM.fromURL(`${origin}${options.url || "/app/"}`, {
+    runScripts: "dangerously",
+    resources: "usable",
+    pretendToBeVisual: true,
+    virtualConsole: new VirtualConsole(),
+    beforeParse(window) {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: options.width || 1280 });
+      installFakeMedia(window, media);
+      if (options.localStorage) {
+        window.localStorage.setItem(STORE_KEY, JSON.stringify(options.localStorage(ids)));
+      }
+      window.fetch = (url, init) => {
+        calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
+        return fetch(new URL(url, origin), init);
+      };
+    }
+  });
+  const { document } = dom.window;
+  const app = options.legacy ? null : await waitFor(() => dom.window.LearningApp, "the app to start");
+  const page = {
+    origin, ids, calls, media, dom, document, app, base,
+    audio: () => document.getElementById("audio"),
+    main: () => document.getElementById("main"),
+    text: () => document.getElementById("main").textContent.replace(/\s+/g, " "),
+    saved: () => JSON.parse(dom.window.localStorage.getItem(STORE_KEY) || "null"),
+    generateCalls: () => calls.filter((call) => call.url.split("?")[0] === GENERATE_ROUTE),
+    async go(hash) {
+      dom.window.location.hash = hash;
+      await waitFor(() => dom.window.location.hash === hash, `hash ${hash}`);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    },
+    async loaded() {
+      await waitFor(() => app.data.loaded || app.data.loadError, "the library to load");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    },
+    fire(element, type) { element.dispatchEvent(new dom.window.Event(type, { bubbles: true })); },
+    click(selector) {
+      const element = document.querySelector(selector);
+      assert.ok(element, `missing ${selector}`);
+      element.click();
+    },
+    tick(topicId) {
+      const box = document.querySelector(`input[data-topic="${topicId}"]`);
+      assert.ok(box, `missing topic ${topicId}`);
+      box.checked = !box.checked;
+      page.fire(box, "change");
+    },
+    // The browser finishes the current file: position at the end, then the real "ended" event.
+    finishAudio() {
+      const audio = page.audio();
+      audio.currentTime = audio.duration;
+      audio.ended = true;
+      audio.paused = true;
+      audio.dispatchEvent(new dom.window.Event("pause"));
+      audio.dispatchEvent(new dom.window.Event("ended"));
+    },
+    titles: (selector) => [...document.querySelectorAll(selector)].map((element) => element.textContent.trim())
+  };
+  try {
+    await fn(page);
+  } finally {
+    dom.window.close();
+    await new Promise((resolve) => server.close(resolve));
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+}
+
+const seeded = { seed: seedStandardLibrary };
+
+test("a clean library shows a truthful empty state with a way to the generator, and no fictional episodes", async () => {
+  await withApp({}, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Пока нет готовых занятий/);
+    assert.equal(page.document.querySelectorAll("article").length, 0, "no cards at all");
+    const link = page.document.querySelector("a[data-create]");
+    assert.equal(link.getAttribute("href"), "/create");
+    assert.equal(page.audio().src, "", "nothing is loaded into the player");
+    assert.equal(page.media.plays, 0);
+
+    await page.go("#/lessons");
+    assert.match(page.text(), /Пока нет готовых занятий/);
+    await page.go("#/player");
+    assert.match(page.text(), /Ничего не выбрано/);
+  });
+});
+
+test("Home shows the current lesson from the Study Context and only real, study-ready episodes", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Урок 25: ～たら, ～ても/);
+    assert.match(page.text(), /3 готовых занятия/);
+    const titles = page.titles("article h3");
+    assert.ok(titles.includes("Говорю сам: ～たら и ～ても"));
+    assert.ok(!titles.includes("Тестовый тон") && !titles.includes("Только текст"), "mock tone and text-only never appear");
+    assert.equal(page.media.plays, 0, "opening the page never starts playback");
+    assert.deepEqual(page.generateCalls(), [], "and never starts a generation");
+  });
+});
+
+test("Practice: the current lesson is preselected and exact matches come before partial ones, with real titles and ids", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/practice/lesson");
+    await waitFor(() => /Точное совпадение/.test(page.text()), "the matches");
+
+    assert.ok(page.document.querySelector('input[data-topic="mn-25-tara"]').checked);
+    assert.ok(page.document.querySelector('input[data-topic="mn-25-temo"]').checked);
+    const headings = page.titles("#results h3").filter((text) => /совпадение|\w/.test(text));
+    const exactAt = headings.findIndex((text) => /^Точное совпадение/.test(text));
+    const partialAt = headings.findIndex((text) => /^Частичное совпадение/.test(text));
+    assert.ok(exactAt >= 0 && partialAt > exactAt);
+
+    const exact = [...page.document.querySelectorAll("#results .match-group")][0];
+    const exactTitles = [...exact.querySelectorAll("article h3")].map((h) => h.textContent);
+    assert.deepEqual(exactTitles.sort(), ["Говорю сам: ～たら и ～ても", "Повторение: уроки 23–25"].sort());
+    assert.ok(!page.text().includes("Тестовый тон"), "the mock tone is not a result");
+    assert.match(page.text(), /Покрыто 1 из 2\. Нет: ～ても\./);
+    assert.match(page.text(), /темам, выбранным при создании занятия/);
+    assert.match(page.text(), /Нужно что-то новое/);
+
+    // The server was asked for study-ready episodes only, with the chosen topic ids.
+    const search = page.calls.find((call) => call.url.startsWith("/api/library/episodes?topics="));
+    assert.ok(search.url.includes("ready=true") && search.url.includes("mn-25-tara"));
+  });
+});
+
+test("unticking a topic updates the matches, and a supporting word alone is explained instead of matched", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/practice/lesson");
+    await waitFor(() => /Точное совпадение/.test(page.text()), "the matches");
+
+    page.tick("mn-25-temo");
+    await waitFor(() => /Точное совпадение 3/.test(page.text()), "tara-only matches");
+    page.tick("mn-25-tara");
+    await waitFor(() => /Отметьте хотя бы одну тему/.test(page.text()), "the empty-selection hint");
+    page.tick("mn-25-moshi");
+    await waitFor(() => /Слова-помощники и правила сами по себе не тема/.test(page.text()), "the supporting-only hint");
+    assert.equal(page.document.querySelectorAll("#results article").length, 0);
+  });
+});
+
+test("Mixed Review searches with the saved current and earlier topics, and says part of the earlier topics may be missing", async () => {
+  await withApp({
+    ...seeded,
+    studyContext: {
+      schemaVersion: 2, course: "minna_no_nihongo_2nd", currentLesson: 25, currentLessonStatus: "studying",
+      currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"],
+      legacyFocusText: [], languageForCues: "ru"
+    }
+  }, async (page) => {
+    await page.loaded();
+    await page.go("#/practice/review");
+    await waitFor(() => /Точное совпадение/.test(page.text()), "the mixed matches");
+    assert.deepEqual(page.titles("#results .match-group:first-of-type article h3"), ["Повторение: уроки 23–25"]);
+    assert.match(page.text(), /часть прошлых тем могла не попасть в занятие/);
+    const search = page.calls.find((call) => call.url.includes("current=") && call.url.includes("review="));
+    assert.ok(search && search.url.includes("mn-23-toki-tense"));
+    assert.ok(page.document.querySelector("details.lesson-fold[open]"), "the lesson with saved review topics is open");
+  });
+});
+
+test("Create handoff: the link carries the chosen topics, nothing is generated, and a phone width shows only the explanation", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/practice/lesson");
+    await waitFor(() => page.document.querySelector("a[data-create]"), "the create link");
+    assert.equal(page.document.querySelector("a[data-create]").getAttribute("href"), "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo");
+    page.tick("mn-25-temo");
+    await waitFor(() => {
+      const link = page.document.querySelector("a[data-create]");
+      return link && link.getAttribute("href") === "/create?lesson=25&topics=mn-25-tara";
+    }, "the link to follow the selection");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+  await withApp({ ...seeded, width: 400 }, async (page) => {
+    await page.loaded();
+    await page.go("#/practice/lesson");
+    await waitFor(() => /Нужно что-то новое/.test(page.text()), "the create section");
+    assert.equal(page.document.querySelector("a[data-create]"), null);
+    assert.match(page.text(), /Создание занятий доступно на компьютере/);
+  });
+});
+
+test("My lessons: study-ready only by default, search, goal, favourite and sort filters, and the test view on request", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const titles = () => page.titles("#libList article h3");
+    assert.equal(titles().length, 3);
+    assert.ok(!titles().includes("Тестовый тон"));
+
+    const query = page.document.getElementById("libQuery");
+    query.value = "tara";
+    page.fire(query, "input");
+    assert.equal(titles().length, 0, "Latin text does not match the Japanese label");
+    query.value = "たら";
+    page.fire(query, "input");
+    assert.equal(titles().length, 3, "tags are searchable by their Japanese label");
+    query.value = "урок 25";
+    page.fire(query, "input");
+    assert.equal(titles().length, 3);
+    query.value = "";
+    page.fire(query, "input");
+
+    page.click('[data-action="lib-goal"][data-value="grammar"]');
+    assert.deepEqual(titles(), ["Разбираю: ～たら"]);
+    page.click('[data-action="lib-goal"][data-value="all"]');
+
+    const sort = page.document.getElementById("libSort");
+    sort.value = "title";
+    page.fire(sort, "change");
+    assert.deepEqual(titles(), [...titles()].sort((a, b) => a.localeCompare(b, "ru")));
+
+    const test = page.document.getElementById("showTest");
+    test.checked = true;
+    page.fire(test, "change");
+    assert.ok(titles().includes("Тестовый тон") && titles().includes("Только текст"));
+    const tone = [...page.document.querySelectorAll("#libList article")].find((card) => /Тестовый тон/.test(card.textContent));
+    assert.match(tone.textContent, /Тест: не озвучка/);
+    assert.match(tone.textContent, /синтетический/);
+    assert.equal(tone.querySelector('[data-action="queue-add"]'), null, "a test recording cannot be queued");
+    const textOnly = [...page.document.querySelectorAll("#libList article")].find((card) => /Только текст/.test(card.textContent));
+    assert.equal(textOnly.querySelector('[data-action="play"]'), null, "nothing to listen to");
+  });
+});
+
+test("favourites go through the existing API and the filter uses them", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.click('article[data-episode="' + page.ids.tara + '"] [data-action="fav"]');
+    await waitFor(() => page.calls.some((call) => call.method === "PATCH"), "the PATCH");
+    await waitFor(() => page.app.data.records.get(page.ids.tara).isFavorite, "the record to update");
+    page.click('[data-action="lib-fav"]');
+    assert.deepEqual(page.titles("#libList article h3"), ["Разбираю: ～たら"]);
+    const server = await (await fetch(`${page.origin}/api/library/episodes`)).json();
+    assert.equal(server.episodes.find((record) => record.id === page.ids.tara).isFavorite, true);
+  });
+});
+
+test("playing a card loads the real audio URL and plays; progress is saved and Home offers Continue after a reload", async () => {
+  const saved = { version: 1, positions: {}, completed: {}, queue: [], resumeId: null, speed: 1 };
+  let resumeId;
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    resumeId = page.ids.both;
+    page.click(`article[data-episode="${resumeId}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio`), page.audio().src);
+    assert.equal(page.media.plays, 1);
+    assert.equal(page.document.getElementById("mini").hidden, false, "the mini player appears");
+
+    page.audio().currentTime = 37;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    page.click("#miniBtn");
+    assert.equal(page.saved().positions[resumeId], 37);
+    assert.equal(page.saved().resumeId, resumeId);
+    Object.assign(saved, page.saved());
+  });
+
+  // A "reload": a new page over the same browser storage.
+  await withApp({ ...seeded, localStorage: (ids) => ({ ...saved, positions: { [ids.both]: 37 }, resumeId: ids.both }) }, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Продолжить с 00:37/);
+    assert.equal(page.media.plays, 0, "the resume point is shown, not played");
+    page.click('[data-action="resume"]');
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    assert.equal(page.dom.window.location.hash, "#/player");
+    assert.equal(page.audio().currentTime, 37, "playback continues where it stopped");
+    assert.equal(page.media.plays, 1);
+  });
+});
+
+test("the player screen: real seek, skip, speed, and no timer: nothing advances without media events", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    page.app.player.playEpisode(page.ids.both);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    await page.go("#/player");
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(page.audio().currentTime, 0, "no simulated clock moves the position");
+
+    const seek = page.document.getElementById("seek");
+    seek.value = "50";
+    page.fire(seek, "input");
+    assert.equal(page.audio().currentTime, 50);
+    page.click('[data-action="skip"][data-value="15"]');
+    assert.equal(page.audio().currentTime, 65);
+    page.click('[data-action="skip"][data-value="-15"]');
+    assert.equal(page.audio().currentTime, 50);
+
+    page.audio().currentTime = 61;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    assert.equal(page.document.getElementById("timeNow").textContent, "01:01");
+    assert.equal(Number(page.document.getElementById("seek").value), 61, "the slider follows the real position");
+
+    page.click("#speedBtn");
+    assert.equal(page.audio().playbackRate, 1.25);
+    assert.match(page.document.getElementById("speedBtn").textContent, /1,25×/);
+  });
+});
+
+test("the queue: add, reorder, remove, and sequential play on the genuine ended event", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const add = (id) => page.click(`article[data-episode="${id}"] [data-action="queue-add"]`);
+    add(page.ids.both);
+    add(page.ids.tara);
+    add(page.ids.review);
+    const order = () => Array.from(page.app.player.getState().queue, (record) => record.id);
+    assert.deepEqual(order(), [page.ids.both, page.ids.tara, page.ids.review]);
+
+    await page.go("#/player");
+    page.click(`[data-action="queue-up"][data-id="${page.ids.review}"]`);
+    assert.deepEqual(order(), [page.ids.both, page.ids.review, page.ids.tara]);
+    page.click(`[data-action="queue-remove"][data-id="${page.ids.tara}"]`);
+    assert.deepEqual(order(), [page.ids.both, page.ids.review]);
+    page.click('[data-action="queue-start"]');
+    await waitFor(() => page.audio().readyState === 1, "the first episode");
+    assert.ok(page.audio().src.endsWith(`${page.ids.both}/audio`));
+
+    page.finishAudio();
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.review}/audio`), "the next queued episode");
+    assert.equal(page.saved().completed[page.ids.both], true);
+    await waitFor(() => page.audio().readyState === 1, "the second episode");
+    page.finishAudio();
+    assert.equal(page.app.player.getState().playing, false, "the queue ends after the last episode");
+  });
+});
+
+test("a saved queue and resume that point at deleted or unsuitable episodes are dropped instead of breaking the page", async () => {
+  await withApp({
+    ...seeded,
+    localStorage: (ids) => ({
+      version: 1,
+      positions: { gone: 20, [ids.tone]: 5 },
+      completed: {},
+      queue: ["11111111-1111-4111-8111-111111111111", ids.tone, ids.text, ids.tara],
+      resumeId: "11111111-1111-4111-8111-111111111111",
+      speed: 1
+    })
+  }, async (page) => {
+    await page.loaded();
+    assert.deepEqual(page.saved().queue, [page.ids.tara], "only the real episode stays queued");
+    assert.equal(page.saved().resumeId, null);
+    assert.doesNotMatch(page.text(), /Продолжить с/);
+    assert.equal(page.audio().src, "");
+    await page.go("#/player");
+    assert.equal(page.document.querySelectorAll(".q-item").length, 1);
+  });
+});
+
+test("an audio that cannot be loaded is reported in Russian, skipped inside a queue, and does not break the app", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.media.failing.push(page.ids.both);
+    page.click(`article[data-episode="${page.ids.both}"] [data-action="queue-add"]`);
+    page.click(`article[data-episode="${page.ids.tara}"] [data-action="queue-add"]`);
+    await page.go("#/player");
+    page.click('[data-action="queue-start"]');
+
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tara}/audio`), "the next episode after the failure");
+    assert.match(document_text(page), /Не удалось загрузить запись/);
+    await waitFor(() => page.audio().readyState === 1, "the working episode");
+    assert.equal(page.app.player.getState().playing, true);
+  });
+});
+
+function document_text(page) {
+  return page.document.body.textContent.replace(/\s+/g, " ");
+}
+
+test("a failing library request shows a retryable Russian error instead of a blank page", async () => {
+  await withApp({}, async (page) => {
+    await page.loaded();
+    page.dom.window.fetch = async () => ({ ok: false, status: 500, json: async () => ({ status: "error" }) });
+    await page.app.reload();
+    assert.match(page.text(), /Не удалось загрузить занятия/);
+    assert.ok(page.document.querySelector('[data-action="reload"]'));
+  });
+});
+
+test("all visible copy of the learning app is Russian, with Japanese only as learning content", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    const allowed = /Minna no Nihongo|\b[NV]\d?\b/g;
+    const japanese = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/g;
+    const notLatin = /[\p{Script=Cyrillic}\p{N}\p{P}\p{S}\p{Z}\s]/gu;
+    const leftovers = new Set();
+    // Catalog topic headings are textbook content (they carry notation such as N, V, X, I), not UI copy.
+    const catalogStrings = catalog.catalog.lessons.flatMap((entry) => entry.topics.flatMap((topic) => [topic.ja, topic.ru, topic.hint].filter(Boolean)))
+      .sort((a, b) => b.length - a.length);
+    const scan = (rawText, where) => {
+      const text = catalogStrings.reduce((rest, label) => rest.split(label).join(" "), rawText);
+      for (const char of text.replace(allowed, " ").replace(japanese, " ").replace(notLatin, "")) {
+        leftovers.add(`${char} @${where}`);
+      }
+    };
+    const everything = () => {
+      const clone = page.document.body.cloneNode(true);
+      clone.querySelectorAll("script, style, noscript").forEach((element) => element.remove());
+      const names = [...page.document.querySelectorAll("[aria-label],[title],[placeholder]")]
+        .flatMap((element) => ["aria-label", "title", "placeholder"].map((attribute) => element.getAttribute(attribute))).filter(Boolean);
+      return [clone.textContent, ...names].join(" ");
+    };
+    for (const hash of ["#/home", "#/practice/lesson", "#/practice/review", "#/lessons", "#/player"]) {
+      await page.go(hash);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      scan(everything(), hash);
+    }
+    assert.deepEqual([...leftovers], [], "no English UI text");
+    assert.equal(page.document.documentElement.getAttribute("lang"), "ru");
+  });
+});
+
+test("keyboard focus stays put: the mini player button keeps focus when play state changes", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    page.app.player.playEpisode(page.ids.both);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    await page.go("#/lessons");
+    const mini = page.document.getElementById("miniBtn");
+    mini.focus();
+    mini.click();
+    assert.equal(page.document.activeElement, mini);
+    assert.equal(mini.getAttribute("aria-label"), "Играть");
+  });
+});
+
+test("the production routes are untouched, and the generator page links to the new app", async () => {
+  await withApp({}, async (page) => {
+    for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
+      assert.equal((await fetch(`${page.origin}${url}`)).status, 200, url);
+    }
+    const legacy = await (await fetch(`${page.origin}/`)).text();
+    assert.match(legacy, /href="\/app\/"/);
+    assert.match(legacy, /Generate Episode/);
+    const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
+    assert.ok(!/ux-preview|UxPreview|setInterval/.test(demoFiles), "the production app uses no demo code and no timer");
+  });
+});
+
+test("opening the generator with topics from the learning app prepares the form, saves nothing, generates nothing", async () => {
+  await withApp({
+    legacy: true,
+    url: "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo"
+  }, async (page) => {
+    const { document } = page;
+    await waitFor(() => (document.getElementById("universalTextInput") || {}).value, "the prepared request");
+    const text = document.getElementById("universalTextInput").value;
+    assert.match(text, /lesson 25/);
+    assert.match(text, /mn-25-tara, mn-25-temo/);
+    assert.equal(document.getElementById("practiceFormatSelect").value, "active_production_drill");
+    assert.equal(document.getElementById("studySelectionNotice").hidden, false);
+    assert.match(document.getElementById("studyContextStatus").textContent, /Запрос подготовлен из тем, выбранных в разделе «Практика»/);
+    assert.deepEqual(page.generateCalls(), []);
+    assert.equal(page.calls.filter((call) => call.method === "PUT").length, 0, "the saved Study Context is not changed");
+
+    // The prepared tags are what a Generate would send.
+    document.getElementById("generateBtn").click();
+    const call = await waitFor(() => page.generateCalls()[0], "the explicit generate request");
+    assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
+    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+
+  await withApp({
+    legacy: true,
+    url: "/create?current=mn-25-tara%2Cmn-25-temo&review=mn-23-toki-tense"
+  }, async (page) => {
+    await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared Mixed Review");
+    assert.equal(page.document.getElementById("mixedReviewNotice").hidden, false);
+    assert.deepEqual(page.generateCalls(), []);
+  });
+
+  // Ids that are not in the catalog are refused, not guessed.
+  await withApp({ legacy: true, url: "/create?lesson=25&topics=mn-25-nope" }, async (page) => {
+    await waitFor(() => /Не удалось подготовить запрос/.test(page.document.getElementById("studyContextError").textContent), "the refusal");
+    assert.equal(page.document.getElementById("universalTextInput").value, "");
+  });
+});
+
+test("a handoff with only a supporting word still prepares the form but warns that no library tags will be saved", async () => {
+  await withApp({ legacy: true, url: "/create?lesson=25&topics=mn-25-moshi" }, async (page) => {
+    await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared request");
+    const status = page.document.getElementById("studyContextStatus").textContent;
+    assert.match(status, /Запрос подготовлен/);
+    assert.match(status, /Темы в библиотеку сохранены не будут/);
+    assert.equal(page.document.getElementById("studySelectionNotice").hidden, true);
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+test("real lesson, then a test tone, then a reload: Home still offers the real lesson", async () => {
+  let saved;
+  let before;
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    before = page.ids;
+    page.app.player.playEpisode(page.ids.both);
+    await waitFor(() => page.audio().readyState === 1, "the real episode");
+    page.audio().currentTime = 37;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    page.app.player.pause();
+
+    await page.go("#/lessons");
+    const test = page.document.getElementById("showTest");
+    test.checked = true;
+    page.fire(test, "change");
+    page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio`), "the test tone");
+    page.app.player.pause();
+    saved = page.saved();
+    assert.equal(saved.resumeId, page.ids.both);
+  });
+  // A new library has new ids, so the saved state is carried over id by id (what a reload keeps).
+  const carried = (ids) => ({
+    ...saved,
+    resumeId: saved.resumeId === before.both ? ids.both : saved.resumeId,
+    positions: { [ids.both]: saved.positions[before.both], [ids.tone]: saved.positions[before.tone] }
+  });
+  await withApp({ ...seeded, localStorage: carried }, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Продолжить с 00:37/);
+    assert.ok(page.text().includes("Говорю сам: ～たら и ～ても"));
+    assert.ok(!page.text().includes("Тестовый тон"));
+    assert.equal(page.media.plays, 0);
+  });
+});
+
+test("a test tone alone, then a reload: Home does not offer it as the lesson to continue", async () => {
+  let saved;
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const test = page.document.getElementById("showTest");
+    test.checked = true;
+    page.fire(test, "change");
+    page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the test tone");
+    page.audio().currentTime = 9;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    page.app.player.pause();
+    saved = page.saved();
+    assert.equal(saved.resumeId, null);
+  });
+  await withApp({ ...seeded, localStorage: () => saved }, async (page) => {
+    await page.loaded();
+    assert.doesNotMatch(page.text(), /Продолжить с/);
+    assert.ok(!page.text().includes("Тестовый тон"));
+    assert.equal(page.audio().src, "");
+    assert.equal(page.document.getElementById("mini").hidden, true);
+  });
+});
+
+test("after a load error the same Play button retries once the problem is gone", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.media.failing.push(page.ids.both);
+    const play = () => page.click(`article[data-episode="${page.ids.both}"] [data-action="play"]`);
+    play();
+    await waitFor(() => /Не удалось загрузить запись/.test(page.document.body.textContent), "the error message");
+    assert.equal(page.app.player.getState().playing, false);
+    const loads = page.media.loads.length;
+
+    page.media.failing.length = 0; // the transient problem is gone
+    play();
+    await waitFor(() => page.audio().readyState === 1, "the retry to load");
+    assert.equal(page.media.loads.length, loads + 1, "exactly one new attempt");
+    assert.equal(page.app.player.getState().error, null);
+    assert.equal(page.app.player.getState().playing, true);
+  });
+});

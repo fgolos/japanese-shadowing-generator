@@ -74,6 +74,7 @@ Built from the index entry only: no MP3, script or generation result is read.
 | Field | Meaning |
 | --- | --- |
 | `id`, `title`, `createdAt`, `savedAt` | identity and display |
+| `audioKind`, `studyReady` | `real_speech` / `true` only when the recorded speech mode is real and generation was not mock; `test_audio` for mock tones; `none` without audio. Filter with `ready=true` |
 | `playable`, `storage` | `true` / `audio` only for a real audio package. A text-only scaffold is `false` / `text_only` |
 | `format`, `goal` | the format actually used (`canonicalEpisodeType`) and its goal: `speak` (Active Production), `grammar` (Guided Grammar), `shadow` (Progressive), `dialogue`. `null` for other formats |
 | `intent` | `current_lesson`, `mixed_review` (from the structured request), else `dialogue` (only when the real format is Dialogue Practice) or `custom` |
