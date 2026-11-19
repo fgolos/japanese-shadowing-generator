@@ -19,7 +19,8 @@
     "eval:review": "node evaluation/src/cli.js review",
     "eval:compare": "node evaluation/src/cli.js compare",
     "trace:guided": "node scripts/show-guided-trace.js",
-    "trace:dialogue": "node scripts/show-dialogue-trace.js"
+    "trace:dialogue": "node scripts/show-dialogue-trace.js",
+    "trace:active": "node scripts/show-active-production-trace.js"
   },
   "dependencies": {
     "ajv": "^8.17.1",

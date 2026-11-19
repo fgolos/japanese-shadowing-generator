@@ -79,9 +79,10 @@ request -> planner (active_production_drill brief)
 | Module | Role |
 | --- | --- |
 | `activeProductionDrillPolicy.js` | Counts, narration, voices, pause formulas, structural cue/model checks, offline fixture. |
-| `activeProductionDrillPromptBuilder.js` | The generation prompt. |
+| `activeProductionDrillPromptBuilder.js` | The full-set generation prompt and the targeted-repair prompt. |
 | `activeProductionDrillReviewer.js` | The nine per-item review checks, their repair hints and the review prompt. |
-| `activeProductionDrillGenerator.js` | The attempt loop (3 attempts, 1 in mock mode) over the shared review runner. |
+| `activeProductionDrillGenerator.js` | The attempt loop (3 attempts, 1 in mock mode) with targeted repair, over the shared review runner. |
+| `activeProductionTrace.js` | The opt-in local trace and its plain-text report (`npm run trace:active`). |
 | `activeProductionDrillEpisodeBuilder.js` | The audio topology. |
 | `episodeV1Contract.js` | `validateActiveProductionDrillSections`: order, windows, voices, leakage. |
 
@@ -133,17 +134,81 @@ response, with a 5 to 10 s window; model is a Japanese role, a `repeat` step
 with a 2 to 4 s pause; one Japanese voice for every model; no `narrator_en`; no
 Japanese in a cue's text or spoken text; no duplicate items.
 
-### Repair
+### Repair (targeted)
 
-When structural validation or the reviewer rejects items, the next attempt's
-prompt contains only the item number, the generator's own rejected text and a
-fixed hint for each failed check. Reviewer prose never reaches a prompt, a
-diagnostic or a result. Public diagnostics are codes: for example
-`attempt_2_rejected_item_4=modelRealizesCueMeaning+naturalJapanese`. After three
-attempts the run fails with `ACTIVE_PRODUCTION_DRILL_REVIEW_REJECTED`. A
+The first attempt writes the whole set. After that, only the items that failed are
+regenerated; the others are kept exactly as they were.
+
+1. Attempt 1 asks for all items (`{"items":[...]}`).
+2. If the set is structurally valid it is reviewed item by item. If it is not (a
+   bad cue, a duplicate), only the bad items are marked for replacement and the
+   set is not reviewed yet.
+3. Attempt 2 and 3 are **targeted**: the prompt shows the whole current set with
+   each item marked `KEEP` or `REPLACE`, plus the failed checks, and asks for
+   `{"replacements":[{"position":9,...}]}` for exactly those positions.
+4. The response must replace exactly the requested positions, once each, with a
+   string cue and model. Replacements are spliced into the kept items and the
+   **whole set** is validated again (so a replacement that duplicates any other
+   item is caught) and then **reviewed again as a whole**, because duplicates and
+   the overall mix depend on context. An item that was accepted before can still
+   be rejected now; then it is replaced in the next attempt, and earlier
+   repairs stay.
+5. A full set is requested again only when there is no usable candidate (output
+   that is not JSON, the wrong number of items) or when every item failed.
+
+The budget does not grow: at most three provider generation calls, targeted or
+not. A targeted response that cannot be used (not JSON, a position that was not
+asked for, a missing or duplicated position, a malformed entry) uses up an attempt
+and the next attempt is targeted at the same positions again; it never falls back
+to regenerating the accepted items. After three attempts the run fails with
+`ACTIVE_PRODUCTION_DRILL_REVIEW_REJECTED` (the last review rejected items) or
+`ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID` (the last response was unusable). A
 malformed review stops the run (`ACTIVE_PRODUCTION_DRILL_REVIEW_INVALID`) and an
 unavailable reviewer fails closed (`ACTIVE_PRODUCTION_DRILL_REVIEWER_UNAVAILABLE`).
-Retries are not increased and nothing is weakened to obtain success.
+Nothing is weakened to obtain success.
+
+The next prompt carries only the item number, the item text and a fixed,
+code-authored hint for each failed check. Reviewer prose never reaches a prompt, a
+diagnostic or a result. Public diagnostics are codes, for example
+`attempt_3_rejected_item_9=modelRealizesCueMeaning`.
+
+### Diagnostic trace (opt-in, local)
+
+Public diagnostics say which item failed which check but not what the item said,
+so the first real failure (`attempt_3_rejected_item_9=modelRealizesCueMeaning`)
+could not be explained afterwards. A run made before the trace existed cannot be
+reconstructed. For a **future** run, turn the trace on:
+
+```powershell
+$env:ACTIVE_PRODUCTION_TRACE = '1'
+```
+
+Then read the newest trace, with no provider call:
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+npm run trace:active                      # newest trace
+npm run trace:active -- <path-to-trace>   # a specific file
+```
+
+One JSON file per request is written to `runtime/traces/active-production/`
+(git-ignored; override with `ACTIVE_PRODUCTION_TRACE_DIR`). For every attempt it
+records whether it was a full or a targeted generation, which positions were
+replaced, the cue/model pairs with each item marked `generated`, `kept` or
+`replacement`, the structural outcome, the review checks per item, the
+reviewer's explanation for each rejected item, the feedback sent into the next
+attempt and the final outcome. The report starts with the request and ends with
+the public diagnostics.
+
+Safety: off by default and never on when `NODE_ENV=production`; it is built only
+from the parsed items and verdicts the generator already holds, so prompts,
+provider responses, HTTP headers, API keys and environment settings never reach
+the file; every value passes the shared redactor (secret-looking strings are
+replaced); strings and file size are capped; a write failure never affects
+generation. The reviewer's explanation is recorded only here and is never sent
+to a provider or returned by an endpoint or an evaluation report. It does contain
+your request and the generated sentences, so share the report text rather than
+the file.
 
 ## Offline and mock behaviour
 
@@ -154,9 +219,9 @@ generation writes new items for the requested topic.
 
 ## Known limitations
 
-- There is no diagnostic trace file for this format (unlike the Guided Grammar
-  Lesson and Dialogue Practice). Public diagnostics list the rejected item
-  numbers and failed checks; add a trace if real runs need it.
+- A targeted replacement is written with the other nine items in view, but the
+  reviewer is a language model as well: a replacement can still be rejected, and
+  the run then fails after the third attempt rather than trying again.
 - Whether the real model writes cues that are clear without hinting, and models
   that are natural, can only be judged by reading and listening. The reviewer
   is a language model too.
