@@ -419,8 +419,20 @@ test("an approvals file with one unreadable entry stops the tool and is never re
 // Hardening pass (PR #40 review): hostile manifests, links, and approval bound to the details.
 // ---------------------------------------------------------------------------------------------
 
+// A directory link: a junction on Windows (needs no rights), an ordinary directory symlink elsewhere.
 function junction(target, linkPath) {
   fs.symlinkSync(target, linkPath, "junction");
+}
+
+// Removes a link itself, never what it points to: the path must really be a link, it is unlinked (never
+// rmdir'd or removed recursively, which fails with ENOTDIR on Linux or could descend into the target),
+// and the target is checked to be still there afterwards. unlink works on Windows junctions, Linux
+// directory symlinks and file symlinks alike.
+function removeLink(linkPath, target) {
+  assert.equal(fs.lstatSync(linkPath).isSymbolicLink(), true, `${linkPath} must be a link before it is removed`);
+  fs.unlinkSync(linkPath);
+  assert.throws(() => fs.lstatSync(linkPath), { code: "ENOENT" }, "the link is gone");
+  assert.equal(fs.existsSync(target), true, "the target of the link was not touched");
 }
 
 async function exportedPackage(world, name = "p") {
@@ -500,21 +512,22 @@ test("verification rejects links and junctions in the package and never follows 
     assert.equal(result.ok, false);
     assert.match(await problemsOf(), /link/i);
     assert.doesNotMatch(await problemsOf(), /SHA-256|size differs|revision does not match/, "the linked content was never read");
-    fs.rmdirSync(path.join(outDir, "audio"));
+    removeLink(path.join(outDir, "audio"), decoy);
     fs.renameSync(path.join(base, "audio-original"), path.join(outDir, "audio"));
     assert.equal((await verifyPackage(outDir)).ok, true);
 
     // 2. The MP3 itself is a link (a junction on Windows needs no rights; a file symlink only where allowed).
-    fs.rmSync(file);
+    assert.equal(fs.lstatSync(file).isFile(), true, "the exported MP3 is a regular file before it is replaced by a link");
+    fs.unlinkSync(file);
     junction(decoy, file);
     result = await verifyPackage(outDir);
     assert.equal(result.ok, false);
     assert.match(await problemsOf(), /link/i);
-    fs.rmdirSync(file);
+    removeLink(file, decoy);
     try {
       fs.symlinkSync(path.join(decoy, mp3Name), file, "file");
       assert.match(await problemsOf(), /link/i, "a file symlink is rejected too");
-      fs.rmSync(file);
+      removeLink(file, path.join(decoy, mp3Name));
     } catch (error) {
       if (!error || !["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error; // file symlinks need rights on Windows
     }
@@ -526,16 +539,16 @@ test("verification rejects links and junctions in the package and never follows 
     fs.renameSync(path.join(outDir, "manifest.json"), path.join(base, "m", "manifest.json"));
     junction(path.join(base, "m"), path.join(outDir, "manifest.json"));
     assert.match(await problemsOf(), /manifest\.json is a link/);
-    fs.rmdirSync(path.join(outDir, "manifest.json"));
+    removeLink(path.join(outDir, "manifest.json"), path.join(base, "m"));
     fs.renameSync(path.join(base, "m", "manifest.json"), path.join(outDir, "manifest.json"));
 
     // 4. An extra link next to the manifest, and an extra link inside audio/.
     junction(decoy, path.join(outDir, "extra"));
     assert.match(await problemsOf(), /Unexpected link in the package: extra/);
-    fs.rmdirSync(path.join(outDir, "extra"));
+    removeLink(path.join(outDir, "extra"), decoy);
     junction(decoy, path.join(outDir, "audio", "stowaway"));
     assert.match(await problemsOf(), /audio\/stowaway is a link/);
-    fs.rmdirSync(path.join(outDir, "audio", "stowaway"));
+    removeLink(path.join(outDir, "audio", "stowaway"), decoy);
 
     // 5. The package folder itself is a link to a perfectly good package.
     const alias = path.join(base, "alias");
@@ -543,7 +556,7 @@ test("verification rejects links and junctions in the package and never follows 
     result = await verifyPackage(alias);
     assert.equal(result.ok, false);
     assert.match(result.problems.join(" "), /package folder is a link/);
-    fs.rmdirSync(alias);
+    removeLink(alias, outDir);
 
     assert.equal((await verifyPackage(outDir)).ok, true, "back to a clean package, still valid");
     assert.equal(entry.audio.file.startsWith("audio/"), true);
