@@ -123,11 +123,10 @@ const IMG_A = { mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" };
 const IMG_B = { mimeType: "image/png", dataUrl: "data:image/png;base64,BBBB" };
 const IMG_C = { mimeType: "image/png", dataUrl: "data:image/png;base64,CCCC" };
 
+// Transformation and vocabulary drills are retired from the product: see learner-format-policy.test.js.
 const EXPLICIT_FORMATS = [
   PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
-  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
 ];
 
 // (A) explicit formats run the full real pipeline.

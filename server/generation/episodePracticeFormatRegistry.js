@@ -40,6 +40,10 @@ const PRACTICE_FORMAT_REGISTRY = Object.freeze([
     suitableActivity:
       "Learner hears a base form and produces a transformed form (for example a tense, politeness, or conjugation shift) under time pressure.",
     generationBriefSchemaId: "transformation_drill_brief_v1",
+    // Retired from the product: never accepted by the owner. The generator code and its
+    // brief contract stay (they have their own tests), but the format is neither offered to
+    // the learner nor chosen by Auto, and an explicit request for it is refused.
+    retired: true,
     enabled: true
   }),
   Object.freeze({
@@ -70,6 +74,8 @@ const PRACTICE_FORMAT_REGISTRY = Object.freeze([
     suitableActivity:
       "Learner practices target terms through repetition and contextual usage examples.",
     generationBriefSchemaId: "vocabulary_drill_brief_v1",
+    // Retired from the product (see transformation_drill above).
+    retired: true,
     enabled: true
   }),
   Object.freeze({
@@ -115,6 +121,11 @@ function listEnabledPracticeFormats() {
   return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true);
 }
 
+// The formats a learner may use and Auto may choose: enabled and not retired.
+function listLearnerPracticeFormats() {
+  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true && entry.retired !== true);
+}
+
 function getPracticeFormat(formatId) {
   if (typeof formatId !== "string") {
     return null;
@@ -131,12 +142,25 @@ function isEnabledPracticeFormat(formatId) {
   return Boolean(entry && entry.enabled === true);
 }
 
+function isRetiredPracticeFormat(formatId) {
+  const entry = getPracticeFormat(formatId);
+  return Boolean(entry && entry.retired === true);
+}
+
+function isLearnerPracticeFormat(formatId) {
+  const entry = getPracticeFormat(formatId);
+  return Boolean(entry && entry.enabled === true && entry.retired !== true);
+}
+
 module.exports = {
   AUTO_PRACTICE_FORMAT,
   PRACTICE_FORMAT_IDS,
   PRACTICE_FORMAT_REGISTRY,
   listPracticeFormats,
   listEnabledPracticeFormats,
+  listLearnerPracticeFormats,
+  isRetiredPracticeFormat,
+  isLearnerPracticeFormat,
   getPracticeFormat,
   isKnownPracticeFormat,
   isEnabledPracticeFormat

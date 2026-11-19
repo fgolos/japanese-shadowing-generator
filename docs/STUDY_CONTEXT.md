@@ -1,5 +1,11 @@
 # Study Context
 
+> **Labels since issue #36.** The page described here is now at `/create` and its labels are Russian.
+> Mapping used in this document: Generate Episode = «Создать занятие», Practice current lesson =
+> «Практика текущего урока», Mixed Review = «Смешанное повторение», Edit = «Изменить», Save =
+> «Сохранить», Cancel = «Отмена», Study Context card = «Моё обучение». Behaviour is unchanged; see
+> [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
+
 Added for [issue #23](https://github.com/fgolos/japanese-shadowing-generator/issues/23)
 and extended for [issue #26](https://github.com/fgolos/japanese-shadowing-generator/issues/26)
 (Study Context v2, the Minna topic picker). The grammar topics themselves are

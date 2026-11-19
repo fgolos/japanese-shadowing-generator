@@ -100,11 +100,10 @@ function buildRequest(overrides) {
   );
 }
 
+// Transformation and vocabulary drills are retired from the product: see learner-format-policy.test.js.
 const FINALIZED_FORMATS = [
-  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
   PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
-  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL
+  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
 ];
 
 for (const format of FINALIZED_FORMATS) {
@@ -178,12 +177,12 @@ test("auto request with non-auto requestedPracticeFormat fails as mismatch", asy
 
 test("explicit request that re-selects a different format fails", async () => {
   const plan = buildValidPlan({
-    requestedPracticeFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+    requestedPracticeFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
     selectedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
   });
   const provider = succeedWith(plan);
   const planner = createAiEpisodePlanner({}, { provider });
-  const result = await planner.planEpisode(buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL }));
+  const result = await planner.planEpisode(buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL }));
 
   assert.equal(result.ok, false);
   assert.ok(result.errorCodes.includes(AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID));

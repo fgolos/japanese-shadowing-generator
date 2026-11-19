@@ -510,12 +510,12 @@ test("episode transcript lines preserve section and step order with metadata and
   assert.deepEqual(
     model.sections.map((section) => section.label),
     [
-      "setup",
-      "phrase_warmup",
-      "sentence_build",
-      "controlled_variation",
-      "mini_dialogue",
-      "final_natural_pass"
+      "Подготовка",
+      "Разминка по фразам",
+      "Строим предложения",
+      "Варианты",
+      "Мини-диалог",
+      "Финальное прослушивание"
     ]
   );
 

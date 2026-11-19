@@ -58,10 +58,9 @@ function buildRequest(format) {
 // progressive_sentence_drill is driven below through the real progressive
 // branch with an injected deterministic Pass-1 fixture, since its generator
 // produces sentence pairs through a provider adapter rather than a static mock.
+// Transformation and vocabulary drills are retired from the product: see learner-format-policy.test.js.
 const OFFLINE_DRIVEABLE_FORMATS = [
-  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
-  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+  PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
 ];
 
 for (const format of OFFLINE_DRIVEABLE_FORMATS) {

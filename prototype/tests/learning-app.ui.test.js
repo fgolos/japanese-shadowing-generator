@@ -527,7 +527,7 @@ test("a failing library request shows a retryable Russian error instead of a bla
 test("all visible copy of the learning app is Russian, with Japanese only as learning content", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
-    const allowed = /Minna no Nihongo|\b[NV]\d?\b/g;
+    const allowed = /Minna no Nihongo|APP_MODE=live|\b[NV]\d?\b/g;
     const japanese = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/g;
     const notLatin = /[\p{Script=Cyrillic}\p{N}\p{P}\p{S}\p{Z}\s]/gu;
     const leftovers = new Set();
@@ -576,9 +576,14 @@ test("the production routes are untouched, and the generator page links to the n
     for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
       assert.equal((await fetch(`${page.origin}${url}`)).status, 200, url);
     }
-    const legacy = await (await fetch(`${page.origin}/`)).text();
-    assert.match(legacy, /href="\/app\/"/);
-    assert.match(legacy, /Generate Episode/);
+    // The learning app is the front door; the generator stays at /create and the table at /library.
+    const front = await (await fetch(`${page.origin}/`)).text();
+    assert.match(front, /<title>Мой японский<\/title>/);
+    for (const route of ["/create", "/library"]) {
+      const legacy = await (await fetch(`${page.origin}${route}`)).text();
+      assert.match(legacy, /href="\/"/, route);
+      assert.match(legacy, /Создать занятие/, route);
+    }
     const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
     assert.ok(!/ux-preview|UxPreview|setInterval/.test(demoFiles), "the production app uses no demo code and no timer");
   });
@@ -713,5 +718,19 @@ test("after a load error the same Play button retries once the problem is gone",
     assert.equal(page.media.loads.length, loads + 1, "exactly one new attempt");
     assert.equal(page.app.player.getState().error, null);
     assert.equal(page.app.player.getState().playing, true);
+  });
+});
+test("Home names the one resolved mode and warns that demo recordings are test audio", async () => {
+  await withApp({}, async (page) => {
+    await page.loaded();
+    await page.go("#/home");
+    const modes = await (await fetch(`${page.origin}/api/runtime-modes`)).json();
+    await waitFor(() => /Сейчас:/.test(page.main().textContent), "the mode notice");
+    assert.match(page.main().textContent, /Демо \(без платных вызовов\)/);
+    assert.match(page.main().textContent, /тестовый звук/);
+    assert.equal(modes.appMode, "mock");
+    assert.match(page.document.getElementById("nav").textContent, /Сейчас: Демо/);
+    assert.ok(page.document.querySelector('#nav a[href="/library"]'), "the old table moved to /library");
+    assert.ok(page.document.querySelector('#nav a[href="/create"]'), "the creation page stays one click away");
   });
 });

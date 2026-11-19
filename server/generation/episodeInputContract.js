@@ -33,7 +33,8 @@ const {
   AUTO_PRACTICE_FORMAT,
   PRACTICE_FORMAT_IDS,
   isKnownPracticeFormat,
-  isEnabledPracticeFormat
+  isEnabledPracticeFormat,
+  isRetiredPracticeFormat
 } = require("./episodePracticeFormatRegistry");
 const { resolveMixedReviewSelection, toIntentIds } = require("./mixedReviewPlan");
 const { resolveStudySelection, checkStudySelectionAgreesWithMixedReview } = require("./studySelection");
@@ -215,7 +216,9 @@ function normalizePracticeFormat(value) {
     };
   }
 
-  if (!isEnabledPracticeFormat(requested)) {
+  // Retired formats (transformation, vocabulary) are refused deterministically; nothing is
+  // silently swapped for another format.
+  if (!isEnabledPracticeFormat(requested) || isRetiredPracticeFormat(requested)) {
     return {
       ok: false,
       errorCode: EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_PRACTICE_FORMAT_DISABLED,

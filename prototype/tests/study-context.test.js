@@ -31,15 +31,15 @@ function context(overrides) {
 test("the card summary shows course, lesson, status, selected topics and the review count", () => {
   assert.equal(
     StudyContext.describeStudyContext(context(), catalog),
-    `Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 ${TARA}, ${TEMO}`
+    `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, ${TEMO}`
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [], legacyFocusText: ["my own"], reviewTopicIds: ["mn-3-1"] }), catalog),
-    "Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 my own \u00B7 Review: 1 topic"
+    "Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 my own \u00B7 Повторение: 1 тема"
   );
   assert.equal(
     StudyContext.describeStudyContext(context({ currentFocusTopicIds: [] }), catalog),
-    "Minna no Nihongo \u00B7 Lesson 25 (studying) \u00B7 no topics selected"
+    "Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 темы не выбраны"
   );
 });
 
@@ -219,11 +219,11 @@ test("Mixed Review needs a standalone target on each side, and says exactly what
   const noReview = state({ reviewTopicIds: [] });
   assert.equal(noReview.ok, false);
   assert.equal(noReview.reason, "review_target_required");
-  assert.match(noReview.message, /grammar target ticked from an earlier lesson/);
+  assert.match(noReview.message, /грамматическая тема более раннего урока/);
 
   const noCurrent = state({ ...MIXED_CONTEXT, currentFocusTopicIds: [] });
   assert.equal(noCurrent.reason, "current_target_required");
-  assert.match(noCurrent.message, /target ticked in lesson 25/);
+  assert.match(noCurrent.message, /грамматическая тема урока 25/);
 
   const neither = state({ currentFocusTopicIds: [], reviewTopicIds: [] });
   assert.equal(neither.reason, "targets_required");
@@ -232,7 +232,7 @@ test("Mixed Review needs a standalone target on each side, and says exactly what
   assert.equal(state({ ...MIXED_CONTEXT, currentFocusTopicIds: ["mn-25-moshi", "mn-25-subordinate-subject"] }).reason, "current_target_required");
   const onlyContextEarlier = state({ ...MIXED_CONTEXT, reviewTopicIds: ["mn-18-nakanaka", "mn-20-polite-vs-plain"] });
   assert.equal(onlyContextEarlier.reason, "review_target_required");
-  assert.match(onlyContextEarlier.message, /supporting words and usage rules do not count/);
+  assert.match(onlyContextEarlier.message, /слова-помощники и правила употребления не считаются/);
 
   assert.equal(StudyContext.mixedReviewState(null, catalog).ok, false);
 });
@@ -262,12 +262,12 @@ test("the Mixed Review request lists current and earlier targets, keeps context 
   // The intent is the ticked topics, in catalog order, plus the visible summary.
   assert.deepEqual(prepared.intent.currentTopicIds, ["mn-25-tara", "mn-25-temo", "mn-25-moshi"]);
   assert.deepEqual(prepared.intent.reviewTopicIds, [...MIXED_CONTEXT.reviewTopicIds, "mn-18-nakanaka"]);
-  assert.ok(prepared.intent.summary.startsWith("Mixed Review will be generated from your saved topics. Current lesson: "));
+  assert.ok(prepared.intent.summary.startsWith("Смешанное повторение будет создано по вашим сохранённым темам. Текущий урок: "));
   assert.ok(prepared.intent.summary.includes(TARA) && prepared.intent.summary.includes(TEMO));
-  assert.match(prepared.intent.summary, /\[L23\]/);
-  assert.match(prepared.intent.summary, /\(supporting word, context only\)/);
-  assert.match(prepared.intent.summary, /4 items on the current lesson and 6 on earlier topics/);
-  assert.match(prepared.intent.summary, /random selection/);
+  assert.match(prepared.intent.summary, /\[урок 23\]/);
+  assert.match(prepared.intent.summary, /\(слово-помощник, только для контекста\)/);
+  assert.match(prepared.intent.summary, /4 на текущий урок и 6 на прошлые темы/);
+  assert.match(prepared.intent.summary, /случайная выборка/);
 });
 
 test("the Mixed Review request refuses without eligible targets, and invents no grammar", () => {
@@ -311,7 +311,7 @@ test("planFormUpdate in mixed mode fills, refreshes and keeps like the practice 
   // Not eligible: refused with the explanation.
   const refused = plan({ context: context({ reviewTopicIds: [] }), text: "" });
   assert.equal(refused.action, "refused");
-  assert.match(refused.message, /earlier lesson/);
+  assert.match(refused.message, /более раннего урока/);
 
   // The practice mode is unchanged: it never carries an intent.
   const practicePlan = StudyContext.planFormUpdate({ catalogIndex: catalog, context: mixedContext, text: "" });
@@ -323,7 +323,7 @@ test("topic ids restored from a saved episode are described from the catalog, or
     currentTopicIds: MIXED_CONTEXT.currentFocusTopicIds,
     reviewTopicIds: MIXED_CONTEXT.reviewTopicIds
   }, catalog);
-  assert.match(summary, /Current lesson: .*Earlier lessons: /);
+  assert.match(summary, /Текущий урок: .*Прошлые уроки: /);
   assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: ["mn-25-tara"], reviewTopicIds: ["mn-99-nope"] }, catalog), null);
   assert.equal(StudyContext.describeMixedReviewIds({ currentTopicIds: "x", reviewTopicIds: [] }, catalog), null);
   assert.equal(StudyContext.describeMixedReviewIds(null, catalog), null);

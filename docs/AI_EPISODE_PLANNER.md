@@ -228,6 +228,10 @@ enabled selected format.
 
 ## Selecting the planner at runtime (Phase 4)
 
+Since issue #36 the planner mode normally follows the single `APP_MODE` setting (`mock` = mock planner,
+`live` = this AI planner); see [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md). Only the AI planner offers the
+four accepted formats to the model (`transformation_drill` and `vocabulary_drill` are retired).
+
 As of Phase 4 the planner is selected at runtime by `EPISODE_PLANNER_MODE`:
 
 - `EPISODE_PLANNER_MODE=mock` (default): the deterministic offline planner.

@@ -33,7 +33,7 @@ test("summarizeArtifactSource describes embedded media without dumping full data
       sourceLabel: "MP3",
       byteLength: 3
     }),
-    "MP3 embedded in data URL (audio/mpeg, base64, 3 bytes)"
+    "MP3 встроен в data URL (audio/mpeg, base64, 3 байт)"
   );
 
   assert.equal(
@@ -69,7 +69,7 @@ test("buildTranscriptRoleBadge and debug entries split compact UI from drill-dow
 
   assert.deepEqual(roleBadge, {
     icon: "F",
-    label: "Female speaker",
+    label: "Женский голос",
     roleClass: "speaker_female_ja"
   });
   assert.deepEqual(repeatBadge, {
@@ -77,11 +77,11 @@ test("buildTranscriptRoleBadge and debug entries split compact UI from drill-dow
     visible: true
   });
   assert.deepEqual(debugEntries, [
-    "Role: speaker_female_ja (Female speaker)",
-    "Interaction: repeat",
-    "Repeat count: x2",
-    "Pause: pause 5980ms",
-    "Raw: role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
+    "Роль: speaker_female_ja (Женский голос)",
+    "Тип реплики: repeat",
+    "Повторов: x2",
+    "Пауза: пауза 5980 мс",
+    "Исходная метка: role: speaker_female_ja | interaction: repeat | repeat: 2 | pause: 5980ms"
   ]);
 });
 
@@ -266,7 +266,7 @@ test("saved episode preview payload loads through normalization into transcript-
   assert.equal(normalizedResponse.syncInstances.length, 0);
   assert.equal(transcript.sections.length, 1);
   assert.equal(transcript.sections[0].transcriptLines.length, 1);
-  assert.equal(transcript.sections[0].label, "setup");
+  assert.equal(transcript.sections[0].label, "Подготовка");
   assert.equal(transcript.sections[0].transcriptLines[0].text, "レストラン");
   assert.equal(transcript.sections[0].transcriptLines[0].repeatMarker, "x2");
 });

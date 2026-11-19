@@ -1,5 +1,11 @@
 # Mixed Review
 
+> **Labels since issue #36.** The page described here is now at `/create` and its labels are Russian.
+> Mapping used in this document: Generate Episode = «Создать занятие», Practice current lesson =
+> «Практика текущего урока», Mixed Review = «Смешанное повторение», Edit = «Изменить», Save =
+> «Сохранить», Cancel = «Отмена», Study Context card = «Моё обучение». Behaviour is unchanged; see
+> [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
+
 Added for [issue #25](https://github.com/fgolos/japanese-shadowing-generator/issues/25),
 on top of the Minna catalog and topic picker ([MINNA_CATALOG.md](MINNA_CATALOG.md),
 [STUDY_CONTEXT.md](STUDY_CONTEXT.md)).

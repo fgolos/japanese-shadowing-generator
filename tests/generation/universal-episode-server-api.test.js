@@ -652,7 +652,10 @@ test("an unexpected orchestrator throw becomes a generic 500", async () => {
 
 test("runtime-modes reports the planner mode without inferring from GENERATION_MODE", async () => {
   const previous = process.env.EPISODE_PLANNER_MODE;
+  const previousOverride = process.env.ALLOW_MODE_OVERRIDES;
   process.env.EPISODE_PLANNER_MODE = "ai";
+  // An AI planner with mock generation is a mixed (developer) combination: it needs the explicit opt-in.
+  process.env.ALLOW_MODE_OVERRIDES = "1";
   try {
     await withServer(
       {
@@ -666,6 +669,8 @@ test("runtime-modes reports the planner mode without inferring from GENERATION_M
         assert.equal(payload.status, "ok");
         assert.equal(payload.plannerMode, "ai");
         assert.equal(payload.isPlannerMock, false);
+        assert.equal(payload.generationMode, "mock", "the planner mode is not inferred from, and does not change, the generation mode");
+        assert.equal(payload.appMode, "custom");
         assert.equal(typeof payload.generationMode, "string");
         assert.equal(typeof payload.speechMode, "string");
       }
@@ -675,6 +680,11 @@ test("runtime-modes reports the planner mode without inferring from GENERATION_M
       delete process.env.EPISODE_PLANNER_MODE;
     } else {
       process.env.EPISODE_PLANNER_MODE = previous;
+    }
+    if (typeof previousOverride === "undefined") {
+      delete process.env.ALLOW_MODE_OVERRIDES;
+    } else {
+      process.env.ALLOW_MODE_OVERRIDES = previousOverride;
     }
   }
 });

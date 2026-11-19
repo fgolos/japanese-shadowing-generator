@@ -65,7 +65,7 @@ test("an ordinary request has no mixedReview, and the field is rejected unless t
   assert.equal(ordinary.ok, true);
   assert.equal("mixedReview" in ordinary.normalizedRequest, false);
 
-  for (const practiceFormat of ["auto", "dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "vocabulary_drill", undefined]) {
+  for (const practiceFormat of ["auto", "dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", undefined]) {
     const result = normalizeEpisodeInputRequest(request({ practiceFormat }));
     assert.equal(result.ok, false, String(practiceFormat));
     assert.deepEqual(result.errorCodes, [EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_MIXED_REVIEW_INVALID]);

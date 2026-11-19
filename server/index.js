@@ -7,6 +7,7 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { pipeline } = require("node:stream");
 const { loadEnvironment } = require("./config/environment");
+const { resolveRuntimeMode, buildEffectiveEnv, RuntimeModeError } = require("./config/runtimeMode");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
 const {
   createArtifactStore,
@@ -104,13 +105,22 @@ function logInfo(entry) {
 function createAppServer(options) {
   const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
   const env = (options && options.env && typeof options.env === "object") ? options.env : process.env;
+  // ONE resolved runtime mode (APP_MODE, or the old three variables when they are unambiguous).
+  // Every service below is built from this same environment, and the mode endpoint reports it,
+  // so the badge can never disagree with what actually runs. A contradictory configuration
+  // refuses to start instead of risking a paid call.
+  const runtime = resolveRuntimeMode(env);
+  if (!runtime.ok) {
+    throw new RuntimeModeError(runtime.errors);
+  }
+  const effectiveEnv = buildEffectiveEnv(env, runtime);
   const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
-    env: process.env,
+    env: effectiveEnv,
     repoRoot: path.join(__dirname, "..")
   });
   const episodeGenerationService = (options && options.episodeGenerationService) || createGenerateLessonService(
-    process.env,
+    effectiveEnv,
     {
       episodeMode: "podcast_drill_real",
       episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS,
@@ -148,7 +158,7 @@ function createAppServer(options) {
   if (!plannedEpisodeRuntime && !(options && options.plannedEpisodeOrchestrator)) {
     try {
       plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
-        env: process.env,
+        env: effectiveEnv,
         generationService: episodeGenerationService
       });
     } catch (_error) {
@@ -162,7 +172,7 @@ function createAppServer(options) {
   const plannedEpisodeOrchestrator = (options && options.plannedEpisodeOrchestrator)
     || (plannedEpisodeRuntime && plannedEpisodeRuntime.orchestrator)
     || null;
-  const plannerModeResolution = resolveEpisodePlannerMode(process.env);
+  const plannerModeResolution = resolveEpisodePlannerMode(effectiveEnv);
   const resolvedPlannerMode = plannedEpisodeRuntime && plannedEpisodeRuntime.plannerMode
     ? plannedEpisodeRuntime.plannerMode
     : (plannerModeResolution.ok ? plannerModeResolution.plannerMode : "invalid");
@@ -338,21 +348,17 @@ function createAppServer(options) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/runtime-modes") {
-        const generationMode = String(process.env.GENERATION_MODE || "mock").trim().toLowerCase();
-        const speechModeRaw = String(process.env.SPEECH_MODE || "mock").trim().toLowerCase();
-        const speechMode = speechModeRaw === "azure" ? "real" : speechModeRaw;
-        const speechProvider = speechMode === "real"
-          ? String(process.env.SPEECH_PROVIDER || "azure").trim().toLowerCase()
-          : "mock";
-
-        // plannerMode comes ONLY from EPISODE_PLANNER_MODE. It is never inferred
-        // from GENERATION_MODE. An invalid configuration reports the safe value
-        // "invalid" rather than exposing any exception.
-        const plannerModeResult = resolveEpisodePlannerMode(process.env);
-        const plannerMode = plannerModeResult.ok ? plannerModeResult.plannerMode : "invalid";
+        // Everything below comes from the one resolved runtime, the same one the services use.
+        const { plannerMode, generationMode, speechMode, speechProvider } = runtime;
 
         sendJson(res, 200, {
           status: "ok",
+          appMode: runtime.appMode,
+          appModeLabel: runtime.label,
+          modeWarning: runtime.warning,
+          modeSource: runtime.source,
+          modeOverrides: runtime.overrides,
+          missingLiveConfig: runtime.missingLiveConfig.map((entry) => entry.label),
           plannerMode,
           generationMode,
           speechMode,
@@ -875,9 +881,27 @@ function createAppServer(options) {
 function startServer() {
   loadEnvironment();
   const port = Number(process.env.PORT || 3000);
+  const runtime = resolveRuntimeMode(process.env);
+  if (!runtime.ok) {
+    console.error("Сервер не запущен: настройки режима противоречивы.");
+    runtime.errors.forEach((entry) => console.error(` - ${entry.message}`));
+    console.error("Подробности: docs/RUSSIAN_CREATION_UX.md");
+    process.exitCode = 1;
+    return null;
+  }
+  // Services that still read process.env directly see the same resolved modes.
+  Object.assign(process.env, runtime.effectiveEnv);
   const server = createAppServer();
   server.listen(port, () => {
-    logInfo({ event: "server_started", port });
+    logInfo({ event: "server_started", port, appMode: runtime.appMode });
+    console.log(`Сейчас: ${runtime.label}. Адрес: http://localhost:${port}/`);
+    if (runtime.warning) {
+      console.log(runtime.warning);
+    }
+    runtime.notes.forEach((note) => console.log(note));
+    if (runtime.missingLiveConfig.length > 0) {
+      console.log(`Для рабочего режима не хватает настроек: ${runtime.missingLiveConfig.map((entry) => entry.label).join(", ")}.`);
+    }
   });
   return server;
 }
@@ -1434,7 +1458,9 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  let cleanPath = pathname === "/" ? "/index.html" : pathname;
+  // The learning app is the front door. The generator page (/create), the old library and the
+  // episode pages are all client-side routes of prototype/index.html and fall through below.
+  let cleanPath = pathname === "/" ? "/app/index.html" : pathname;
   if (cleanPath === "/favicon.ico") {
     cleanPath = "/favicon.svg";
   }

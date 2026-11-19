@@ -14,7 +14,14 @@ The current checkpoint is a four-episode pilot for one textbook lesson. See
 [docs/MINNA_LESSON25_PILOT.md](docs/MINNA_LESSON25_PILOT.md) for the prompts,
 the offline and paid commands, and the review sheet.
 
-The Generate Episode page also has a small **Study Context** card that remembers
+**Front door.** `npm run dev`, then <http://localhost:3000/> opens the learning app (Russian
+UI: Home, Practice, My lessons, player). The page for creating new episodes is at
+`/create` (reachable from the app's "Создать занятие"), the old table of saved
+episodes at `/library`. One setting, `APP_MODE=mock|live`, decides whether the
+app is a free demo or really calls Azure. See
+[docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).
+
+The creation page also has a small **Study Context** card that remembers
 your Minna no Nihongo lesson, lets you tick the grammar topics the textbook lists
 for it (a read-only catalog of lessons 1-50), and prepares an editable request from
 them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
@@ -86,6 +93,16 @@ http://localhost:3000
 
 ## Modes
 
+**One setting: `APP_MODE`.** `APP_MODE=mock` (default) is a free demo: offline planner,
+sample generation and synthetic test audio, nothing paid. `APP_MODE=live` uses the AI
+planner, AI generation and Azure speech (paid; needs the Azure keys in `.env`). The
+server resolves it once at start-up and passes it to every service, so the badge on the
+page and `GET /api/runtime-modes` always show what actually runs. Contradictory old
+variables stop the server with an explanation, unless `ALLOW_MODE_OVERRIDES=1` is set
+(developer use). Details and PowerShell steps: [docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).
+
+The three legacy variables below still work on their own, and as developer overrides.
+
 Episode planner mode (universal `POST /api/generate-episode` pipeline):
 
 - `EPISODE_PLANNER_MODE=mock`: deterministic offline planner (default; no network).
@@ -124,7 +141,7 @@ Azure usage requirements:
 ## API and artifacts
 
 - `GET /api/health`
-- `GET /api/runtime-modes` (reports planner, generation, and speech modes)
+- `GET /api/runtime-modes` (reports the resolved `appMode` and its Russian label, plus the planner, generation, and speech modes it implies)
 - `POST /api/generate-episode` (universal AI episode generation; accepts the
   canonical `input.images[]` array and an Auto-or-explicit `practiceFormat`).
   Append `?streamProgress=1` for NDJSON progress streaming.
@@ -152,7 +169,7 @@ Azure usage requirements:
 - `PATCH` / `DELETE /api/library/lessons/:lessonId`,
   `POST /api/library/lessons/:lessonId/play`
 
-The browser **Generate Episode** view drives the universal endpoint with a single
+The browser creation page (`/create`, "Создать занятие") drives the universal endpoint with a single
 free-form "What would you like to practise?" field plus optional reference
 images: up to 6 PNG, JPEG, or WebP images, 4 MB each and 20 MB in total, sent in
 the order shown. Those limits match the AI planner's defaults
