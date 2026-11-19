@@ -101,6 +101,9 @@ const OBSERVED_MATERIAL_KEYS = MATERIAL_KEYS;
 const BRIEF_OPTIONAL_INTEGER_MIN = 1;
 const BRIEF_OPTIONAL_INTEGER_MAX = 20;
 const TRANSFORMATION_COVERAGE_MAX_ITEMS = 100;
+// The learner's own stated course/lesson scope (optional brief field). It is carried
+// as text; it is never parsed or mapped onto a level.
+const BRIEF_LEARNER_SCOPE_MAX_CHARS = 600;
 
 const GENERATION_BRIEF_CONTRACTS = Object.freeze({
   transformation_drill: Object.freeze({
@@ -130,7 +133,8 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
       "progressionObjective",
       "sourceMaterialSummary"
     ]),
-    requiredArrayFields: Object.freeze([])
+    requiredArrayFields: Object.freeze([]),
+    optionalStringFields: Object.freeze(["learnerScope"])
   }),
   dialogue_practice: Object.freeze({
     requiredStringFields: Object.freeze([
@@ -161,7 +165,8 @@ const GENERATION_BRIEF_CONTRACTS = Object.freeze({
       "lessonScopeSummary"
     ]),
     requiredArrayFields: Object.freeze([]),
-    optionalArrayFields: Object.freeze(["sourceMaterialNotes"])
+    optionalArrayFields: Object.freeze(["sourceMaterialNotes"]),
+    optionalStringFields: Object.freeze(["learnerScope"])
   }),
   vocabulary_drill: Object.freeze({
     requiredStringFields: Object.freeze([
@@ -314,6 +319,9 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
   const optionalIntegerFields = Array.isArray(contract.optionalIntegerFields)
     ? contract.optionalIntegerFields
     : [];
+  const optionalStringFields = Array.isArray(contract.optionalStringFields)
+    ? contract.optionalStringFields
+    : [];
   const allowedKeys = new Set([
     "kind",
     "generationConstraints",
@@ -322,7 +330,8 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
     ...optionalArrayFields,
     ...itemArrayFieldNames,
     ...optionalItemArrayFieldNames,
-    ...optionalIntegerFields
+    ...optionalIntegerFields,
+    ...optionalStringFields
   ]);
   // Every problem is collected rather than stopping at the first, so a rejected
   // brief can be corrected in one pass. Messages name contract fields only.
@@ -405,6 +414,17 @@ function validateGenerationBrief(brief, selectedPracticeFormat) {
         REASON.OPTIONAL_FIELD_INVALID,
         `Every element of generationBrief.${field} must be an object with exactly the keys `
           + `${describeItemShape(optionalItemArrayFields[field])} and non-empty string values.`
+      );
+    }
+  }
+
+  for (const field of optionalStringFields) {
+    if (has(field)
+      && (!isNonEmptyString(brief[field]) || brief[field].length > BRIEF_LEARNER_SCOPE_MAX_CHARS)) {
+      report(
+        REASON.OPTIONAL_FIELD_INVALID,
+        `generationBrief.${field} is optional. When present it must be a non-empty string of at most `
+          + `${BRIEF_LEARNER_SCOPE_MAX_CHARS} characters; leave the key out instead of sending null or an empty string.`
       );
     }
   }
@@ -649,6 +669,7 @@ module.exports = {
   MATERIAL_KEYS,
   OBSERVED_MATERIAL_KEYS,
   GENERATION_BRIEF_CONTRACTS,
+  BRIEF_LEARNER_SCOPE_MAX_CHARS,
   BRIEF_OPTIONAL_INTEGER_MIN,
   BRIEF_OPTIONAL_INTEGER_MAX,
   TRANSFORMATION_COVERAGE_MAX_ITEMS,

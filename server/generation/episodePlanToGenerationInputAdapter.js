@@ -152,6 +152,19 @@ function buildActiveProductionGeneratorInput(plan, diagnostics) {
   };
 }
 
+// The learner-level fact a generator receives: EITHER the planner-declared scope the
+// learner stated (a course or lesson, kept as text and never mapped to a level) OR
+// the generic settings level, never both. A stated scope is authoritative, so the
+// built-in default level is not sent next to it. Without a stated scope the
+// behaviour is unchanged.
+function resolveLearnerLevelOrScope(brief, settings, diagnostics) {
+  if (typeof brief.learnerScope === "string" && brief.learnerScope.trim()) {
+    diagnostics.appliedPlanFields.push("generationBrief.learnerScope");
+    return { learnerScope: brief.learnerScope.trim() };
+  }
+  return { learnerLevel: settings.learnerLevel };
+}
+
 function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
   const brief = plan.generationBrief;
   const topicPreferences = [
@@ -170,7 +183,7 @@ function buildProgressiveGeneratorInput(plan, settings, diagnostics) {
     kind: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
     topic: plan.interpretedGoal,
     grammarTarget: brief.targetStructureOrGoal,
-    learnerLevel: settings.learnerLevel,
+    ...resolveLearnerLevelOrScope(brief, settings, diagnostics),
     topicPreferences
   };
 }
@@ -197,7 +210,7 @@ function buildGuidedGrammarGeneratorInput(plan, settings, diagnostics) {
     kind: PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON,
     topic: plan.interpretedGoal,
     grammarFocus: brief.grammarFocus,
-    learnerLevel: settings.learnerLevel,
+    ...resolveLearnerLevelOrScope(brief, settings, diagnostics),
     sourceMaterial: sourceMaterial || null,
     learnerBoundaryText: brief.lessonScopeSummary,
     bannedConcepts: []

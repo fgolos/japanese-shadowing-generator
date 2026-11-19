@@ -1724,9 +1724,47 @@
     }
   }
 
+  // Study Context card (scripts/study-context.js). It only prepares this form;
+  // generation still starts from the Generate button.
+  function initializeStudyContext() {
+    if (!globalScope.StudyContext || !dom.generateBtn) {
+      return;
+    }
+    const controller = globalScope.StudyContext.createStudyContextController({
+      document: document,
+      fetchImpl: globalScope.fetch ? globalScope.fetch.bind(globalScope) : null,
+      form: {
+        getText: function () { return dom.universalTextInput ? dom.universalTextInput.value : ""; },
+        setText: function (text) {
+          state.enteredTopic = text;
+          if (dom.universalTextInput) {
+            dom.universalTextInput.value = text;
+          }
+          updateGenerationFormState();
+        },
+        getFormat: function () { return dom.practiceFormatSelect ? dom.practiceFormatSelect.value : PRACTICE_FORMATS.AUTO; },
+        setFormat: function (format) {
+          if (dom.practiceFormatSelect) {
+            dom.practiceFormatSelect.value = format;
+          }
+          updateGenerationFormState();
+        },
+        setLength: function (length) {
+          if (dom.practiceLengthSelect) {
+            dom.practiceLengthSelect.value = length;
+          }
+        },
+        isBusy: function () { return state.isGenerating; },
+        isReusing: function () { return Boolean(state.reuseSource); }
+      }
+    });
+    controller.load();
+  }
+
   async function initialize() {
     applyAutoplayPreference(readAutoplayPreference());
     bindEvents();
+    initializeStudyContext();
     setPlaybackRate(1);
 
     // Determine the target view from the URL before touching the DOM.

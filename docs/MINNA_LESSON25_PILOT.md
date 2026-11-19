@@ -141,8 +141,8 @@ generator is told about level:
 
 | Format | Level information the generator receives |
 | --- | --- |
-| Guided Grammar Lesson (RU) | The fixed label `genki_16`, plus the planner's lesson scope and constraints. |
-| Progressive Sentence Drill | The fixed label `genki_16`, plus the planner's constraints as topic preferences. Its reviewer checks sentences against `genki_16` too. |
+| Guided Grammar Lesson (RU) | The fixed label `genki_16`, plus the planner's lesson scope and constraints. **If the planner sets `learnerScope` (a stated course or lesson scope), that scope replaces the label.** |
+| Progressive Sentence Drill | The fixed label `genki_16`, plus the planner's constraints as topic preferences. Its reviewer checks sentences against `genki_16` too. **If the planner sets `learnerScope`, the scope replaces the label in both the generation prompt and the reviewer.** |
 | Dialogue Practice | No level label. Only the planner's communicative objective and constraints. |
 | Active Production Drill (RU) | No level label. Only the planner's learner scope and constraints; the request's `genki_16` default is deliberately not forwarded. |
 
@@ -156,8 +156,13 @@ constraints. Listen for level drift in every case, most of all in the last
 third of case 3, where the progressive drill is asked for "genuinely complex"
 sentences with subordinate clauses.
 
-Nothing was changed for either point. They need real output and your ears
-first.
+This describes the situation when the pilot was written. Since Study Context v1
+(issue #23) a stated scope can replace the label for Guided and Progressive when
+the planner declares `learnerScope`; see `docs/STUDY_CONTEXT_V1.md`. Whether the
+planner does so in a real run, and whether the model then keeps to the scope, still
+needs real output and your ears. Check the trace or the saved episode: a scope shows
+as `Scope: ...` in a Progressive episode's learner boundary instead of
+`Level: genki_16`.
 
 ## Route A: the app in the browser (main route)
 

@@ -12,6 +12,7 @@ const {
   DEFAULT_SCRIPT_FALLBACK_NAME
 } = require("./generation/artifactStore");
 const { createLibraryStore } = require("./generation/libraryStore");
+const { createStudyContextStore, STUDY_CONTEXT_ERROR_CODES } = require("./studyContextStore");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { ERROR_CODES } = require("./generation/constants");
 const {
@@ -117,6 +118,11 @@ function createAppServer(options) {
     }
   );
   const libraryStore = (options && options.libraryStore) || createLibraryStore({
+    repoRoot: path.join(__dirname, "..")
+  });
+  // Local Study Context (runtime/study-context.json). Independent of the library:
+  // saved episodes keep their own input snapshot and never read this.
+  const studyContextStore = (options && options.studyContextStore) || createStudyContextStore({
     repoRoot: path.join(__dirname, "..")
   });
 
@@ -340,6 +346,11 @@ function createAppServer(options) {
           isGenerationMock: generationMode === "mock",
           isSpeechMock: speechMode === "mock"
         });
+        return;
+      }
+
+      if (url.pathname === "/api/study-context" && (req.method === "GET" || req.method === "PUT")) {
+        await handleStudyContextRequest(req, res, studyContextStore);
         return;
       }
 
@@ -894,6 +905,51 @@ function sendLibraryApiError(res, error) {
     errorMessage
   });
   return true;
+}
+
+const STUDY_CONTEXT_REQUEST_MAX_BYTES = 16 * 1024;
+
+// GET returns the saved context (or the editable seed). PUT validates and saves a
+// whole context. It never starts a generation and never touches the library.
+async function handleStudyContextRequest(req, res, studyContextStore) {
+  const sendError = (httpStatus, errorCode, message, field) => sendJson(res, httpStatus, {
+    status: "error",
+    errorCode,
+    message,
+    ...(field ? { field } : {})
+  });
+
+  try {
+    if (req.method === "GET") {
+      const result = await studyContextStore.read();
+      sendJson(res, 200, { status: "ok", ...result });
+      return;
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(req, STUDY_CONTEXT_REQUEST_MAX_BYTES);
+    } catch (error) {
+      if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
+        sendError(413, STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_INVALID, "The study context request is too large.");
+      } else {
+        sendError(400, STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_INVALID, "The study context request is not valid JSON.");
+      }
+      return;
+    }
+    const result = await studyContextStore.save(body);
+    sendJson(res, 200, { status: "ok", ...result });
+  } catch (error) {
+    const code = error && error.code;
+    if (code === STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_INVALID
+      || code === STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_FOCUS_UNCHANGED_FOR_NEW_LESSON) {
+      sendError(400, code, error.message, error.field);
+    } else if (code === STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_CORRUPT) {
+      sendError(422, code, error.message);
+    } else {
+      sendError(500, STUDY_CONTEXT_ERROR_CODES.STUDY_CONTEXT_WRITE_FAILED, "The study context could not be saved.");
+    }
+  }
 }
 
 function normalizeOptionalString(value) {

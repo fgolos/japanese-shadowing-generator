@@ -61,6 +61,11 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
   const topic = String(source.topic || "").trim();
   const grammarTarget = String(source.grammarTarget || "").trim();
   const learnerLevel = String(source.learnerLevel || "").trim();
+  const learnerScope = String(source.learnerScope || "").trim();
+  // The learner's stated scope, when there is one, is the only level statement.
+  const levelLine = learnerScope
+    ? `- learnerScope (stated by the learner; authoritative, no other level applies): ${learnerScope}`
+    : `- learnerLevel: ${learnerLevel}`;
   const topicPreferences = Array.isArray(source.topicPreferences) ? source.topicPreferences : [];
   const sanitizedFeedback = sanitizeRejectionFeedback(source.rejectionFeedback);
 
@@ -96,7 +101,7 @@ function buildProgressiveGrammarDrillPass1Prompt(input) {
     "REQUEST:",
     `- topic: ${topic || "(none)"}`,
     `- grammarTarget: ${grammarTarget}`,
-    `- learnerLevel: ${learnerLevel}`,
+    levelLine,
     topicPreferenceLine,
     ...correctionSection,
     "",

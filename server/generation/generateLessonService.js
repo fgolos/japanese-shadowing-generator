@@ -504,8 +504,7 @@ function createGenerateLessonService(env, options) {
           grammarFocus: normalizeOptionalText(generationInput.grammarFocus)
             || normalizeOptionalText(generationInput.learnerBoundary && generationInput.learnerBoundary.grammarFocus)
             || requestedTopic,
-          learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
-            || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
+          ...resolveLevelOrScope(generationInput),
           learnerBoundaryText: normalizeOptionalText(generationInput.learnerBoundaryText),
           sourceMaterial: normalizeOptionalText(generationInput.sourceMaterial),
           bannedConcepts: Array.isArray(generationInput.bannedConcepts) ? generationInput.bannedConcepts : [],
@@ -694,8 +693,7 @@ function createGenerateLessonService(env, options) {
           topic: requestedTopic,
           grammarTarget: normalizeOptionalText(generationInput.grammarTarget)
             || normalizeOptionalText(generationInput.grammarFocus),
-          learnerLevel: normalizeOptionalText(generationInput.learnerLevel)
-            || normalizeOptionalText(generationInput.settings && generationInput.settings.learnerLevel),
+          ...resolveLevelOrScope(generationInput),
           targetDurationSec: resolvedTargetDurationSec,
           practiceLength: resolvedPracticeLength,
           topicPreferences: Array.isArray(generationInput.topicPreferences) ? generationInput.topicPreferences : []
@@ -1456,6 +1454,21 @@ function resolveEpisodeSynthesisOptions(options) {
   };
 }
 
+// The learner-level fact for Progressive and Guided. A scope the learner stated is
+// authoritative: when it is present the settings level (the built-in default) is
+// NOT used as a fallback, so the two never compete. Otherwise unchanged.
+function resolveLevelOrScope(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const learnerScope = normalizeOptionalText(source.learnerScope);
+  if (learnerScope) {
+    return { learnerScope };
+  }
+  return {
+    learnerLevel: normalizeOptionalText(source.learnerLevel)
+      || normalizeOptionalText(source.settings && source.settings.learnerLevel)
+  };
+}
+
 function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder, progressiveGrammarDrillEpisodeBuilder) {
   const source = input && typeof input === "object" ? input : {};
   const episodeType = source.episodeType;
@@ -1474,7 +1487,7 @@ function resolveEpisodeScaffoldingInput(input, podcastDrillEpisodeBuilder, progr
     return progressiveGrammarDrillEpisodeBuilder({
       topic: source.requestedTopic || source.topic,
       grammarTarget: source.grammarTarget || source.grammarFocus || learnerBoundary.grammarFocus,
-      learnerLevel: source.learnerLevel || (source.settings && source.settings.learnerLevel),
+      ...resolveLevelOrScope(source),
       practiceLength: resolvePracticeLength(source),
       topicPreferences: source.topicPreferences,
       bannedConcepts: source.bannedConcepts || learnerBoundary.bannedConcepts,

@@ -111,6 +111,40 @@
       </header>
 
       <div class="generate-content">
+        <section id="studyContextCard" class="study-context-card" aria-label="Study context">
+          <div class="study-context-row">
+            <p id="studyContextSummary" class="study-context-summary">Loading study context...</p>
+            <div class="study-context-actions">
+              <button id="studyContextPracticeBtn" class="button compact" type="button" disabled>Practice current lesson</button>
+              <button id="studyContextEditBtn" class="button compact" type="button" disabled>Edit</button>
+            </div>
+          </div>
+          <p id="studyContextSeedNote" class="help-text" hidden>This is the starting default, not saved yet. Press Edit and Save to confirm or change it. It is your own course position, not textbook content.</p>
+          <div id="studyContextEditor" class="study-context-editor" hidden>
+            <div class="study-context-fields">
+              <div class="form-group compact-group">
+                <label for="studyContextLessonInput" class="label">Current lesson (1-50)</label>
+                <input id="studyContextLessonInput" class="input" type="number" min="1" max="50" step="1" inputmode="numeric">
+              </div>
+              <div class="form-group compact-group">
+                <label for="studyContextEncounteredInput" class="label">Lessons encountered (1 to this number)</label>
+                <input id="studyContextEncounteredInput" class="input" type="number" min="0" max="49" step="1" inputmode="numeric">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="studyContextFocusInput" class="label">Grammar focus of the current lesson</label>
+              <input id="studyContextFocusInput" class="input" type="text" maxlength="400" autocomplete="off">
+              <p class="help-text">Separate several points with a comma or a slash. Encountered means met in class, not mastered. The lesson number alone never fills in a focus.</p>
+            </div>
+            <div class="study-context-actions">
+              <button id="studyContextSaveBtn" class="button compact primary" type="button">Save</button>
+              <button id="studyContextCancelBtn" class="button compact" type="button">Cancel</button>
+            </div>
+          </div>
+          <p id="studyContextStatus" class="help-text" role="status" hidden></p>
+          <p id="studyContextError" class="study-context-error" role="alert" hidden></p>
+        </section>
+
         <section id="reuseInputsNotice" class="reuse-inputs-notice" role="status" hidden>
           <p id="reuseInputsSummary" class="reuse-inputs-summary"></p>
           <ul id="reuseInputsLimitations" class="reuse-inputs-limitations" hidden></ul>
@@ -274,6 +308,7 @@
   </main>
 
   <script src="scripts/sync.js"></script>
+  <script src="scripts/study-context.js"></script>
   <script src="scripts/lesson-view-model.js"></script>
   <script src="scripts/app.js"></script>
 </body>

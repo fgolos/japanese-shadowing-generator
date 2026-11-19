@@ -23,7 +23,7 @@ const {
   isKnownPracticeFormat,
   isEnabledPracticeFormat
 } = require("./episodePracticeFormatRegistry");
-const { GROUNDING_MODES, MATERIAL_KEYS, VOCABULARY_ITEM_MODES, VOCABULARY_ITEM_ORIGINS, VOCABULARY_ITEM_ORIGIN_SET } = require("./episodePlanContract");
+const { GROUNDING_MODES, MATERIAL_KEYS, BRIEF_LEARNER_SCOPE_MAX_CHARS, VOCABULARY_ITEM_MODES, VOCABULARY_ITEM_ORIGINS, VOCABULARY_ITEM_ORIGIN_SET } = require("./episodePlanContract");
 const {
   TARGET_DURATION_BANDS,
   LEARNER_LEVELS,
@@ -110,6 +110,7 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "grammarTarget",
     "learnerLevel",
+    "learnerScope",
     "topicPreferences"
   ]),
   [PRACTICE_FORMAT_IDS.VOCABULARY_DRILL]: new Set([
@@ -133,6 +134,7 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "grammarFocus",
     "learnerLevel",
+    "learnerScope",
     "sourceMaterial",
     "learnerBoundaryText",
     "bannedConcepts"
@@ -199,6 +201,24 @@ function isStrictMaterialContainer(container) {
     }
   }
   return MATERIAL_KEYS.every((key) => Array.isArray(container[key]));
+}
+
+// learnerLevel and learnerScope are mutually exclusive. `required` demands one of
+// them; otherwise both may be absent. A scope is bounded text, never a level.
+function hasValidLevelOrScope(generatorInput, required) {
+  const hasLevel = generatorInput.learnerLevel !== undefined;
+  const hasScope = generatorInput.learnerScope !== undefined;
+  if (hasLevel && hasScope) {
+    return false;
+  }
+  if (hasScope) {
+    return isNonEmptyString(generatorInput.learnerScope)
+      && generatorInput.learnerScope.length <= BRIEF_LEARNER_SCOPE_MAX_CHARS;
+  }
+  if (hasLevel) {
+    return LEARNER_LEVEL_SET.has(generatorInput.learnerLevel);
+  }
+  return !required;
 }
 
 function fail(errorCode, userMessage) {
@@ -272,7 +292,8 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (!isNonEmptyString(generatorInput.grammarTarget)) {
         return fieldInvalid;
       }
-      if (!LEARNER_LEVEL_SET.has(generatorInput.learnerLevel)) {
+      // Exactly one learner-level fact: the settings level OR the learner's stated scope.
+      if (!hasValidLevelOrScope(generatorInput, true)) {
         return fieldInvalid;
       }
       if (!isArrayOfNonEmptyStrings(generatorInput.topicPreferences)) {
@@ -287,10 +308,7 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
       if (!isNonEmptyString(generatorInput.grammarFocus)) {
         return fieldInvalid;
       }
-      if (
-        generatorInput.learnerLevel !== undefined
-        && !LEARNER_LEVEL_SET.has(generatorInput.learnerLevel)
-      ) {
+      if (!hasValidLevelOrScope(generatorInput, false)) {
         return fieldInvalid;
       }
       for (const field of ["sourceMaterial", "learnerBoundaryText"]) {
@@ -596,6 +614,8 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
   if (
     (selectedPracticeFormat === PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
       || selectedPracticeFormat === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL)
+    // A stated scope replaces the level, so there is no level to align.
+    && input.generatorInput.learnerScope === undefined
     && input.generatorInput.learnerLevel !== input.settings.learnerLevel
   ) {
     return fail(

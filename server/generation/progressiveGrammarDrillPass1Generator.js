@@ -173,13 +173,15 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     const source = input && typeof input === "object" ? input : {};
     const grammarTarget = String(source.grammarTarget || "").trim();
     const learnerLevel = String(source.learnerLevel || "").trim();
+    // A scope the learner stated replaces the level: exactly one of them is used.
+    const learnerScope = String(source.learnerScope || "").trim();
     if (!grammarTarget) {
       const error = new Error("grammarTarget is required for progressive grammar drill pass1");
       error.code = "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INPUT_INVALID";
       throw error;
     }
-    if (!learnerLevel) {
-      const error = new Error("learnerLevel is required for progressive grammar drill pass1");
+    if (!learnerLevel && !learnerScope) {
+      const error = new Error("learnerLevel or learnerScope is required for progressive grammar drill pass1");
       error.code = "PROGRESSIVE_GRAMMAR_DRILL_PASS1_INPUT_INVALID";
       throw error;
     }
@@ -191,7 +193,7 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
     return {
       topic: String(source.topic || "").trim(),
       grammarTarget,
-      learnerLevel,
+      ...(learnerScope ? { learnerScope } : { learnerLevel }),
       targetDurationSec: duration,
       practiceLength,
       topicPreferences: Array.isArray(source.topicPreferences) ? source.topicPreferences : []
@@ -427,7 +429,9 @@ function createProgressiveGrammarDrillPass1Generator(env, options) {
       const reviewItems = buildReviewItems(validation.parsed.sentencePairs);
       const reviewContext = {
         grammarTarget: normalized.grammarTarget,
-        learnerLevel: normalized.learnerLevel,
+        ...(normalized.learnerScope
+          ? { learnerScope: normalized.learnerScope }
+          : { learnerLevel: normalized.learnerLevel }),
         practiceLength: normalized.practiceLength
       };
       const reviewResult = await progressiveReviewRunner(adapter, reviewItems, reviewContext, mode);

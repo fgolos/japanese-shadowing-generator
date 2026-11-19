@@ -63,9 +63,10 @@ function normalizeProgressiveGrammarDrillInput(input) {
     throw error;
   }
 
-  const learnerLevel = normalizeOptionalText(source.learnerLevel);
-  if (!learnerLevel) {
-    const error = new Error("learnerLevel is required for progressive grammar drill");
+  const learnerScope = normalizeOptionalText(source.learnerScope);
+  const learnerLevel = normalizeOptionalText(source.learnerScope ? "" : source.learnerLevel);
+  if (!learnerLevel && !learnerScope) {
+    const error = new Error("learnerLevel or learnerScope is required for progressive grammar drill");
     error.code = "PROGRESSIVE_GRAMMAR_DRILL_INPUT_INVALID";
     throw error;
   }
@@ -74,6 +75,7 @@ function normalizeProgressiveGrammarDrillInput(input) {
     topic: normalizeOptionalText(source.topic),
     grammarTarget,
     learnerLevel,
+    learnerScope,
     practiceLength: normalizePracticeLength(source.practiceLength),
     topicPreferences: normalizeTopicPreferences(source.topicPreferences),
     bannedConcepts: Array.isArray(source.bannedConcepts) ? source.bannedConcepts : [],
@@ -256,7 +258,9 @@ function buildProgressiveGrammarDrillEpisode(input) {
     topic: titleTopic,
     language: "ja",
     learnerBoundary: {
-      boundaryText: `Level: ${normalized.learnerLevel}`,
+      boundaryText: normalized.learnerScope
+        ? `Scope: ${normalized.learnerScope}`
+        : `Level: ${normalized.learnerLevel}`,
       bannedConcepts: normalized.bannedConcepts,
       grammarFocus: normalized.grammarTarget
     },
