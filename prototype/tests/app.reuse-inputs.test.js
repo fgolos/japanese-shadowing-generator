@@ -160,5 +160,5 @@ test("failures the user can act on are explained in plain language", () => {
     "PLANNED_ORCHESTRATION_PLANNING_FAILED",
     "EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE"
   ]);
-  assert.match(tooLarge, /larger than the planner accepts/);
+  assert.match(tooLarge, /Текст и изображения превышают допустимый размер/);
 });
