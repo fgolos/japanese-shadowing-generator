@@ -133,7 +133,7 @@
         break;
       }
       if (images.length >= REFERENCE_IMAGE_MAX_COUNT) {
-        stopReason = "эта форма поддерживает не более " + REFERENCE_IMAGE_MAX_COUNT + " images";
+        stopReason = "эта форма поддерживает не более " + REFERENCE_IMAGE_MAX_COUNT + " изображений";
         break;
       }
       if (totalBytes + byteLength > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
@@ -147,15 +147,15 @@
     if (images.length < savedImageCount) {
       const firstOmitted = images.length + 1;
       const omittedLabel = firstOmitted === savedImageCount
-        ? "Image " + savedImageCount + " is"
-        : "Images " + firstOmitted + "\u2013" + savedImageCount + " are";
+        ? "Изображение " + savedImageCount
+        : "Изображения " + firstOmitted + "\u2013" + savedImageCount;
       const loadedLabel = images.length === 0
         ? "Изображения не загружены."
-        : (images.length === 1 ? "Загружено только первое изображение." : "Загружены только изображения 1\u2013" + images.length + " are loaded.");
+        : (images.length === 1 ? "Загружено только первое изображение." : "Загружены только изображения 1\u2013" + images.length + ".");
       limitations.push(
         "Занятие было сохранено с " + savedImageCount + (savedImageCount === 1 ? " изображением" : " изображениями")
         + ", но " + stopReason + ". " + loadedLabel + " " + omittedLabel
-        + " не включены в эту форму и не попадут в новое занятие. "
+        + " не добавлены в эту форму и не попадут в новое занятие. "
         + "Все исходные изображения сохраняются с оригинальным занятием до создания новой версии."
       );
     }
@@ -224,9 +224,9 @@
   }
 
   function describeReferenceImageLimits() {
-    return "Optional. Upload, paste, or drop up to " + REFERENCE_IMAGE_MAX_COUNT
-      + " PNG, JPEG, or WebP images (" + formatByteCount(REFERENCE_IMAGE_MAX_BYTES) + " each, "
-      + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " in total). They are sent in the order shown.";
+    return "Необязательно. До " + REFERENCE_IMAGE_MAX_COUNT + " изображений PNG, JPEG или WebP (до "
+      + formatByteCount(REFERENCE_IMAGE_MAX_BYTES).replace("MB", "МБ") + " каждое и "
+      + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES).replace("MB", "МБ") + " суммарно). Они отправляются в указанном порядке.";
   }
 
   // Plain-language explanations for generation failures the user can act on.
