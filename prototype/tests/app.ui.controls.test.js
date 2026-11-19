@@ -112,7 +112,7 @@ test("only Auto and the four approved practice formats are listed", () => {
   const html = readIndexHtml();
 
   assert.match(html, /value="auto" selected/);
-  assert.match(html, /value="transformation_drill"/);
+  assert.doesNotMatch(html, /value="transformation_drill"/);
   assert.match(html, /value="progressive_sentence_drill"/);
   assert.match(html, /value="dialogue_practice"/);
   assert.doesNotMatch(html, /value="vocabulary_drill"/);
