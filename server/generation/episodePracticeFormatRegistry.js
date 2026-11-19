@@ -34,6 +34,7 @@ const PRACTICE_FORMAT_IDS = {
 const PRACTICE_FORMAT_REGISTRY = Object.freeze([
   Object.freeze({
     id: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
+    learnerSelectable: false, // Retained only for explicit legacy/developer requests.
     name: "Transformation Drill",
     purpose:
       "Build automatic control of a grammatical transformation by repeatedly converting prompts from one form to another.",
@@ -64,6 +65,7 @@ const PRACTICE_FORMAT_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     id: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
+    learnerSelectable: false, // Retained only for explicit legacy/developer requests.
     name: "Vocabulary Drill",
     purpose:
       "Strengthen recall and usage of a set of vocabulary terms within a topic or supplied list.",
@@ -112,7 +114,12 @@ function listPracticeFormats() {
 }
 
 function listEnabledPracticeFormats() {
-  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true);
+  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true && entry.learnerSelectable !== false);
+}
+
+function isAutoSelectableFormat(formatId) {
+  const entry = getPracticeFormat(formatId);
+  return Boolean(entry && entry.enabled === true && entry.learnerSelectable !== false);
 }
 
 function getPracticeFormat(formatId) {
@@ -139,5 +146,6 @@ module.exports = {
   listEnabledPracticeFormats,
   getPracticeFormat,
   isKnownPracticeFormat,
-  isEnabledPracticeFormat
+  isEnabledPracticeFormat,
+  isAutoSelectableFormat
 };
