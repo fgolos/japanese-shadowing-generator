@@ -495,8 +495,8 @@ npm run eval:run -- --run-id minna25-active-production --corpus evaluation/corpu
 To read the ten cue/model pairs first without paying for speech, use the same
 command with `--speech mock` and a different `--run-id`. If the run is rejected,
 the failure shows codes only, for example
-`attempt_3_rejected_item_4=modelRealizesCueMeaning`; there is no trace file for
-this format yet.
+`attempt_3_rejected_item_4=modelRealizesCueMeaning`. To see what was rejected, use
+the trace described next.
 
 Check the script and the pauses (free, offline):
 
@@ -528,6 +528,39 @@ listen, because the checks only prove what was requested:
 4. Is the Russian natural, with a ты or вы that fits the situation?
 5. Do the ten items mix ～たら, ～ても and ordinary grammar, or does one pattern
    dominate?
+### Retesting the Active Production Drill with the diagnostic trace (paid, Issue #21)
+
+The first real run of case 5 produced no episode: after three attempts the last
+candidate had one rejected item, `attempt_3_rejected_item_9=modelRealizesCueMeaning`.
+Only the codes were kept, so which sentence it was and why the reviewer rejected it
+cannot be recovered. Issue #21 added an opt-in trace and made repair targeted: a
+rejected item is replaced on its own, the accepted ones are kept, and the whole set
+is reviewed again, with the same three-attempt budget. Whether the real model now
+produces a passing set is **not established until you run it**.
+
+One case, real planner, real generation and real speech, with the trace on, under a
+fresh run id (paid; speech is billed only if the items pass review):
+
+```powershell
+$env:ACTIVE_PRODUCTION_TRACE = '1'; npm run eval:run -- --run-id minna25-active-production2 --corpus evaluation/corpus/minna-lesson25-pilot.json --case active-production-tara-temo --planner ai --generation real --speech real --allow-paid-calls
+```
+
+To read the items first without paying for speech, use the same command with
+`--speech mock` and a different `--run-id`. Then read what happened, whether the run
+succeeded or not:
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+npm run trace:active                      # attempt by attempt, with the rejected items
+npm run eval:review -- --run minna25-active-production2   # listen, if an episode was produced
+```
+
+In the report, look at each rejected item and judge the reviewer yourself: if the
+Japanese model really does say what the Russian cue asks, the reviewer is too
+strict for that case; if not, the generator is. `docs/ACTIVE_PRODUCTION_DRILL.md`
+("Repair" and "Diagnostic trace") explains the report. Send the report text, not the
+trace file.
+
 ## Review sheet
 Copy this section into a new file, for example
 `docs/MINNA_LESSON25_PILOT_REVIEW.md`, and fill it in there so the blank sheet

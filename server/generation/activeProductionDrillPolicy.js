@@ -145,40 +145,53 @@ function normalizeKey(text) {
 }
 
 // Validates the item list a generator produced. Pure and structural.
-// Returns { valid, errorCode, diagnostics }.
+// Returns { valid, errorCode, diagnostics, problems }. `problems` lists each
+// per-item problem as { position (1-based), code, duplicateOf? } so a caller can
+// repair just those items; a duplicate names the earlier item it repeats.
 function validateProductionItems(items, expectedCount) {
   if (!Array.isArray(items) || items.length !== expectedCount) {
-    return { valid: false, errorCode: "ACTIVE_PRODUCTION_DRILL_INVALID_ITEM_COUNT", diagnostics: ["item_count_mismatch"] };
+    return {
+      valid: false,
+      errorCode: "ACTIVE_PRODUCTION_DRILL_INVALID_ITEM_COUNT",
+      diagnostics: ["item_count_mismatch"],
+      problems: []
+    };
   }
-  const diagnostics = [];
-  const seenCues = new Set();
-  const seenModels = new Set();
+  const problems = [];
+  const firstCuePosition = new Map();
+  const firstModelPosition = new Map();
   items.forEach((item, index) => {
-    const label = `item_${index + 1}`;
+    const position = index + 1;
     if (!item || typeof item.russianCue !== "string" || typeof item.japaneseModel !== "string") {
-      diagnostics.push(`${label}=item_malformed`);
+      problems.push({ position, code: "item_malformed" });
       return;
     }
     const cueProblem = detectCueProblem(item.russianCue);
     const modelProblem = detectModelProblem(item.japaneseModel);
     if (cueProblem) {
-      diagnostics.push(`${label}=${cueProblem}`);
+      problems.push({ position, code: cueProblem });
     }
     if (modelProblem) {
-      diagnostics.push(`${label}=${modelProblem}`);
+      problems.push({ position, code: modelProblem });
     }
     const cueKey = normalizeKey(item.russianCue);
     const modelKey = normalizeKey(item.japaneseModel);
-    if (seenCues.has(cueKey) || seenModels.has(modelKey)) {
-      diagnostics.push(`${label}=duplicate_item`);
+    const twin = firstCuePosition.get(cueKey) || firstModelPosition.get(modelKey);
+    if (twin) {
+      problems.push({ position, code: "duplicate_item", duplicateOf: twin });
     }
-    seenCues.add(cueKey);
-    seenModels.add(modelKey);
+    if (!firstCuePosition.has(cueKey)) {
+      firstCuePosition.set(cueKey, position);
+    }
+    if (!firstModelPosition.has(modelKey)) {
+      firstModelPosition.set(modelKey, position);
+    }
   });
-  if (diagnostics.length > 0) {
-    return { valid: false, errorCode: "ACTIVE_PRODUCTION_DRILL_INVALID_ITEM", diagnostics };
+  const diagnostics = problems.map((problem) => `item_${problem.position}=${problem.code}`);
+  if (problems.length > 0) {
+    return { valid: false, errorCode: "ACTIVE_PRODUCTION_DRILL_INVALID_ITEM", diagnostics, problems };
   }
-  return { valid: true, errorCode: null, diagnostics: [] };
+  return { valid: true, errorCode: null, diagnostics: [], problems: [] };
 }
 
 // Generic fixture for mock and offline runs. It is NOT derived from the request:

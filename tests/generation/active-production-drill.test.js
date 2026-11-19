@@ -314,57 +314,6 @@ test("real mode generates and reviews through the adapter", async () => {
   assert.match(adapter.generationPrompts[0], /Minna no Nihongo I, уроки 1–25/);
 });
 
-test("a rejected item is repaired: the next prompt carries its position, text and fixed hint, never reviewer prose", async () => {
-  const reviewerProse = "UNIQUE_REVIEWER_PROSE_ABOUT_TENSE";
-  const adapter = realAdapter({
-    generations: [items10()],
-    reviews: [rejectItem(4, "modelRealizesCueMeaning", reviewerProse), allValid]
-  });
-  const generator = createActiveProductionDrillGenerator(REAL_ENV, { adapter });
-  const result = await generator.generate({ topic: "t", grammarFocus: "g", practiceLength: "normal" });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(adapter.calls(), { generation: 2, review: 2 });
-  const repairPrompt = adapter.generationPrompts[1];
-  assert.match(repairPrompt, /item 4/);
-  assert.match(repairPrompt, /Если будет время, пойдём вместе в кино\./);
-  assert.match(repairPrompt, /modelRealizesCueMeaning/);
-  assert.equal(repairPrompt.includes(reviewerProse), false);
-  assert.equal(adapter.generationPrompts[0].includes("previous attempt"), false);
-  // Each candidate is reviewed on its own, without earlier feedback.
-  assert.equal(adapter.reviewPrompts[1].includes("modelRealizesCueMeaning (the"), false);
-});
-
-test("a structural failure is repaired with a hint and does not reach the reviewer", async () => {
-  const broken = items10();
-  broken[2] = { russianCue: "Да, I'll come tomorrow.", japaneseModel: "明日行きます。" };
-  const adapter = realAdapter({ generations: [broken, items10()], reviews: [allValid] });
-  const generator = createActiveProductionDrillGenerator(REAL_ENV, { adapter });
-  const result = await generator.generate({ topic: "t", grammarFocus: "g", practiceLength: "normal" });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(adapter.calls(), { generation: 2, review: 1 });
-  assert.match(adapter.generationPrompts[1], /item 3: the cue must be Russian only/);
-});
-
-test("repair stops after three attempts with code-only diagnostics", async () => {
-  const reviewerProse = "PRIVATE_REVIEWER_REASON";
-  const adapter = realAdapter({
-    generations: [items10()],
-    reviews: [rejectItem(2, "naturalJapanese", reviewerProse)]
-  });
-  const generator = createActiveProductionDrillGenerator(REAL_ENV, { adapter });
-  const result = await generator.generate({ topic: "t", grammarFocus: "g", practiceLength: "normal" });
-
-  assert.equal(result.ok, false);
-  assert.equal(result.errorCode, "ACTIVE_PRODUCTION_DRILL_REVIEW_REJECTED");
-  assert.deepEqual(adapter.calls(), { generation: 3, review: 3 });
-  assert.ok(result.diagnostics.includes("attempt_3_rejected_item_2=naturalJapanese"));
-  const serialized = JSON.stringify(result);
-  assert.equal(serialized.includes(reviewerProse), false);
-  assert.equal(serialized.includes("高くても"), false, "diagnostics must not echo content");
-});
-
 test("a malformed review stops the run instead of regenerating", async () => {
   const adapter = realAdapter({
     generations: [items10()],

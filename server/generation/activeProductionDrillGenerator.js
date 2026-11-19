@@ -3,14 +3,31 @@
 // Active Production Drill generator.
 //
 //   request -> content generator -> structural validation -> per-item linguistic
-//   review -> bounded repair -> deterministic builder -> episode_v1
+//   review -> bounded targeted repair -> deterministic builder -> episode_v1
 //
-// Repair feedback is prose-free: the item position, the model's own rejected
-// text, and a fixed code-authored hint per failed check. Reviewer prose never
-// reaches a prompt, a diagnostic or a result. Public diagnostics are codes and
-// item positions only.
+// Repair is targeted. The first attempt writes the whole set. Once a complete
+// candidate exists, every later attempt replaces ONLY the items that failed
+// (structurally or in review) and keeps the rest exactly as they were. The full
+// updated set is then validated and reviewed again, because duplicate judgements
+// and the overall mix depend on context; an item that was accepted before can
+// still be rejected, and then it is replaced as well. A full set is requested
+// again only when there is no usable candidate (no parseable output, or the wrong
+// number of items) or when every item has failed.
+//
+// The budget never grows: at most MAX_GENERATION_ATTEMPTS provider generation
+// calls, targeted or not. A targeted response that cannot be used (malformed, wrong
+// positions) consumes an attempt and the next attempt is targeted at the same
+// positions again; it never silently regenerates the accepted items.
+//
+// Repair feedback is prose-free: the item position, the rejected text, and a fixed
+// code-authored hint per failed check. Reviewer prose never reaches a prompt, a
+// public diagnostic or a result; it is recorded only in the opt-in local trace
+// (activeProductionTrace.js). Public diagnostics are codes and item positions only.
 
-const { buildActiveProductionDrillPrompt } = require("./activeProductionDrillPromptBuilder");
+const {
+  buildActiveProductionDrillPrompt,
+  buildActiveProductionRepairPrompt
+} = require("./activeProductionDrillPromptBuilder");
 const {
   ACTIVE_PRODUCTION_REVIEW_CHECKS,
   ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS,
@@ -20,6 +37,7 @@ const {
 } = require("./activeProductionDrillReviewer");
 const { validateProductionItems, buildMockItems } = require("./activeProductionDrillPolicy");
 const { buildActiveProductionDrillEpisode } = require("./activeProductionDrillEpisodeBuilder");
+const { createActiveProductionTrace, capReviewerExplanation } = require("./activeProductionTrace");
 const { createReviewRunner } = require("./itemReviewPipeline");
 const { resolvePracticeLength, resolveDrillContentCount } = require("./drillCoreProfiles");
 const { stripMarkdownFence } = require("./providerAdapter");
@@ -39,10 +57,22 @@ const STRUCTURAL_REPAIR_HINTS = Object.freeze({
   cue_is_instruction_or_hint: "the cue must state only a meaning or situation, with no grammar label, instruction or construction hint",
   cue_too_long: "the cue must be one or two short sentences",
   model_not_japanese: "the model must be a Japanese sentence",
-  model_contains_other_script: "the model must use Japanese script only, with no romaji, readings or Russian",
+  model_contains_other_script: "the model must use Japanese script only, with no romaji, readings, brackets or Russian",
   model_meta_language: "the model must be something a person would really say, not a comment about practice",
   model_too_long: "the model must be one natural sentence, two short clauses at most",
   duplicate_item: "every item needs its own situation and sentence"
+});
+
+// Problems with a targeted response itself (not with the content of an item).
+const RESPONSE_REPAIR_HINTS = Object.freeze({
+  output_empty: "the previous response was empty",
+  output_not_json: "the previous response was not valid JSON",
+  output_has_no_items: "the previous response must be {\"items\":[...]}",
+  output_has_no_replacements: "the previous response must be {\"replacements\":[...]}",
+  replacement_malformed: "each replacement needs an integer position, a russianCue string and a japaneseModel string",
+  replacement_duplicate_position: "give exactly one replacement per position",
+  replacement_unexpected_position: "replace only the listed positions and no others",
+  replacement_missing_position: "give a replacement for every listed position"
 });
 
 function normalizeText(value) {
@@ -67,10 +97,16 @@ function rejectedReviews(reviews) {
   return (Array.isArray(reviews) ? reviews : []).filter((review) => review && review.valid === false);
 }
 
+function sortedUnique(positions) {
+  return Array.from(new Set(positions)).sort((a, b) => a - b);
+}
+
 function createActiveProductionDrillGenerator(env, options) {
   const settings = options && typeof options === "object" ? options : {};
   const mode = String((env && env.GENERATION_MODE) || "mock").toLowerCase();
   const adapter = settings.adapter || null;
+  // Default-off local diagnostic trace (ACTIVE_PRODUCTION_TRACE=1).
+  const trace = settings.trace || createActiveProductionTrace({ env });
 
   const reviewRunner = settings.reviewRunner || createReviewRunner({
     reviewerMethod: "reviewActiveProductionDrill",
@@ -83,36 +119,75 @@ function createActiveProductionDrillGenerator(env, options) {
     forbiddenReviewFields: ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS
   });
 
-  function parseItems(rawOutput) {
+  function parseJson(rawOutput) {
     if (!rawOutput) {
       return { ok: false, code: "output_empty" };
     }
-    let parsed;
     try {
-      parsed = JSON.parse(stripMarkdownFence(rawOutput));
+      return { ok: true, value: JSON.parse(stripMarkdownFence(rawOutput)) };
     } catch (_error) {
       return { ok: false, code: "output_not_json" };
     }
-    if (!parsed || !Array.isArray(parsed.items)) {
-      return { ok: false, code: "output_has_no_items" };
-    }
+  }
+
+  function toItem(entry) {
     return {
-      ok: true,
-      items: parsed.items.map((item) => ({
-        russianCue: item && typeof item.russianCue === "string" ? item.russianCue.trim() : undefined,
-        japaneseModel: item && typeof item.japaneseModel === "string" ? item.japaneseModel.trim() : undefined
-      }))
+      russianCue: entry && typeof entry.russianCue === "string" ? entry.russianCue.trim() : undefined,
+      japaneseModel: entry && typeof entry.japaneseModel === "string" ? entry.japaneseModel.trim() : undefined
     };
   }
 
-  function structuralFeedback(diagnostics, count) {
+  function parseItems(rawOutput) {
+    const parsed = parseJson(rawOutput);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    if (!parsed.value || !Array.isArray(parsed.value.items)) {
+      return { ok: false, code: "output_has_no_items" };
+    }
+    return { ok: true, items: parsed.value.items.map(toItem) };
+  }
+
+  // The response must replace exactly the requested positions, once each.
+  function parseReplacements(rawOutput, positions) {
+    const parsed = parseJson(rawOutput);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    if (!parsed.value || !Array.isArray(parsed.value.replacements)) {
+      return { ok: false, code: "output_has_no_replacements" };
+    }
+    const wanted = new Set(positions);
+    const byPosition = new Map();
+    for (const entry of parsed.value.replacements) {
+      if (!entry || !Number.isInteger(entry.position)
+        || typeof entry.russianCue !== "string" || typeof entry.japaneseModel !== "string") {
+        return { ok: false, code: "replacement_malformed" };
+      }
+      if (byPosition.has(entry.position)) {
+        return { ok: false, code: "replacement_duplicate_position" };
+      }
+      if (!wanted.has(entry.position)) {
+        return { ok: false, code: "replacement_unexpected_position" };
+      }
+      byPosition.set(entry.position, toItem(entry));
+    }
+    if (byPosition.size !== wanted.size) {
+      return { ok: false, code: "replacement_missing_position" };
+    }
+    return { ok: true, replacements: byPosition };
+  }
+
+  function structuralFeedback(codes, count) {
     const lines = [];
-    for (const entry of diagnostics) {
+    for (const entry of codes) {
       const match = /^item_(\d+)=(.+)$/.exec(entry);
       if (match) {
         lines.push(`item ${match[1]}: ${STRUCTURAL_REPAIR_HINTS[match[2]] || match[2]}`);
       } else if (entry === "item_count_mismatch") {
         lines.push(`write exactly ${count} items`);
+      } else if (RESPONSE_REPAIR_HINTS[entry]) {
+        lines.push(RESPONSE_REPAIR_HINTS[entry]);
       } else {
         lines.push("the previous output was not the required JSON shape");
       }
@@ -120,12 +195,15 @@ function createActiveProductionDrillGenerator(env, options) {
     return lines.slice(0, MAX_FEEDBACK_ITEMS);
   }
 
-  function reviewFeedback(reviews, items) {
+  // The targeted prompt already lists every item, so it does not quote them again.
+  function reviewFeedback(reviews, items, quoteItems) {
     return rejectedReviews(reviews).slice(0, MAX_FEEDBACK_ITEMS).map((review) => {
       const position = itemPosition(review.id);
       const item = position === null ? null : items[position - 1];
       const label = position === null ? "item" : `item ${position}`;
-      const quoted = item ? ` (cue "${quote(item.russianCue)}", model "${quote(item.japaneseModel)}")` : "";
+      const quoted = quoteItems && item
+        ? ` (cue "${quote(item.russianCue)}", model "${quote(item.japaneseModel)}")`
+        : "";
       const described = failingChecks(review).map((name) => `${name} (${ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS[name]})`);
       return `${label}${quoted}${described.length > 0 ? `: ${described.join("; ")}` : ""}`;
     });
@@ -136,6 +214,41 @@ function createActiveProductionDrillGenerator(env, options) {
       const position = itemPosition(review.id);
       return `attempt_${attempt}_rejected_item_${position === null ? "unknown" : position}=${failingChecks(review).join("+") || "none"}`;
     });
+  }
+
+  function summarizeReviews(reviews) {
+    return (Array.isArray(reviews) ? reviews : []).map((review) => ({
+      position: itemPosition(review && review.id),
+      valid: Boolean(review && review.valid),
+      failedChecks: failingChecks(review),
+      checks: review && review.checks ? review.checks : {},
+      reviewerExplanation: review && review.valid === false ? capReviewerExplanation(review.reason) : null
+    }));
+  }
+
+  // The item to replace for one structural problem. A duplicate is blamed on the
+  // item that was just replaced, not on the accepted item it collides with.
+  function blamedPosition(problem, replacedSet) {
+    if (replacedSet.has(problem.position)) {
+      return problem.position;
+    }
+    return problem.duplicateOf && replacedSet.has(problem.duplicateOf) ? problem.duplicateOf : problem.position;
+  }
+
+  // Feedback for per-item structural problems, worded about the item that will be
+  // replaced (a duplicate names the other item it repeats).
+  function problemFeedback(problems, replacedSet) {
+    const lines = [];
+    for (const problem of problems) {
+      const blamed = blamedPosition(problem, replacedSet);
+      if (problem.code === "duplicate_item" && problem.duplicateOf) {
+        const other = blamed === problem.position ? problem.duplicateOf : problem.position;
+        lines.push(`item ${blamed} repeats item ${other}: ${STRUCTURAL_REPAIR_HINTS.duplicate_item}`);
+      } else {
+        lines.push(`item ${blamed}: ${STRUCTURAL_REPAIR_HINTS[problem.code] || problem.code}`);
+      }
+    }
+    return Array.from(new Set(lines)).slice(0, MAX_FEEDBACK_ITEMS);
   }
 
   function failure(errorCode, stage, diagnostics) {
@@ -155,43 +268,116 @@ function createActiveProductionDrillGenerator(env, options) {
       bannedConcepts: Array.isArray(source.bannedConcepts) ? source.bannedConcepts : [],
       requestedCount: count
     };
+    const attempts = mode === "mock" ? 1 : MAX_GENERATION_ATTEMPTS;
 
-    if (mode !== "mock" && (!adapter || typeof adapter.generateActiveProductionDrill !== "function")) {
-      return failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_generation", ["provider_unavailable"]);
+    const traceRun = trace.start({ ...request, generationAttempts: attempts });
+    // Every way out goes through here so the trace always ends with the outcome
+    // and the same public diagnostics a failed request returns.
+    function finish(result, attempt) {
+      traceRun.finish({
+        ok: result.ok === true,
+        attempt: attempt || null,
+        errorCode: result.errorCode || null,
+        diagnostics: result.ok === true ? [] : result.diagnostics || []
+      });
+      return result;
     }
 
-    const attempts = mode === "mock" ? 1 : MAX_GENERATION_ATTEMPTS;
+    if (mode !== "mock" && (!adapter || typeof adapter.generateActiveProductionDrill !== "function")) {
+      return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_generation", ["provider_unavailable"]));
+    }
+
+    let current = null; // the latest complete candidate (count items) once one exists
+    let pending = []; // positions that must be replaced before the set is reviewed again
     let feedback = [];
     let lastDiagnostics = [];
+    let targetedAttempts = 0;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const targeted = current !== null && pending.length > 0 && pending.length < count;
+      const replacedPositions = targeted ? pending.slice() : [];
+      const replacedSet = new Set(replacedPositions);
+      const event = {
+        attempt,
+        kind: targeted ? "targeted" : "full",
+        replacedPositions,
+        feedbackInPrompt: feedback.slice()
+      };
+
       let rawOutput;
       if (mode === "mock") {
         rawOutput = JSON.stringify({ items: buildMockItems(count) });
       } else {
+        const prompt = targeted
+          ? buildActiveProductionRepairPrompt({ ...request, items: current, replacePositions: replacedPositions, rejectionFeedback: feedback })
+          : buildActiveProductionDrillPrompt({ ...request, rejectionFeedback: feedback });
         try {
           const result = await adapter.generateActiveProductionDrill({
-            prompt: buildActiveProductionDrillPrompt({ ...request, rejectionFeedback: feedback }),
-            input: request
+            prompt,
+            input: { ...request, kind: event.kind, replacePositions: replacedPositions }
           });
           rawOutput = result && result.rawOutput ? String(result.rawOutput) : null;
         } catch (error) {
-          return failure((error && error.code) || ERROR_CODES.PROVIDER_ERROR, "active_production_generation", [
+          event.response = { status: "provider_error" };
+          traceRun.record("attempt", event);
+          return finish(failure((error && error.code) || ERROR_CODES.PROVIDER_ERROR, "active_production_generation", [
             `attempt_${attempt}_provider_error`
-          ]);
+          ]), attempt);
         }
       }
-
-      const parsed = parseItems(rawOutput);
-      const validation = parsed.ok ? validateProductionItems(parsed.items, count) : null;
-      if (!parsed.ok || !validation.valid) {
-        const codes = parsed.ok ? validation.diagnostics : [parsed.code];
-        lastDiagnostics = codes.map((code) => `attempt_${attempt}_structural_${code}`);
-        feedback = structuralFeedback(codes, count);
-        continue;
+      if (targeted) {
+        targetedAttempts += 1;
       }
 
-      const reviewItems = parsed.items.map((item, index) => ({
+      // 1. Turn the response into a complete candidate set.
+      const parsed = targeted ? parseReplacements(rawOutput, replacedPositions) : parseItems(rawOutput);
+      if (!parsed.ok) {
+        // A targeted response that cannot be used leaves the candidate and the
+        // positions as they were: the next attempt is targeted again.
+        event.response = { status: "invalid", problem: parsed.code };
+        // Keep the per-item reasons the next targeted attempt still needs.
+        const responseHint = structuralFeedback([parsed.code], count);
+        feedback = targeted ? Array.from(new Set([...feedback, ...responseHint])) : responseHint;
+        event.feedbackForNextAttempt = feedback;
+        traceRun.record("attempt", event);
+        lastDiagnostics = [`attempt_${attempt}_structural_${parsed.code}`];
+        continue;
+      }
+      event.response = { status: "ok" };
+      const candidate = targeted
+        ? current.map((item, index) => parsed.replacements.get(index + 1) || item)
+        : parsed.items;
+
+      // 2. Structure of the whole candidate.
+      const validation = validateProductionItems(candidate, count);
+      event.candidate = candidate.map((item, index) => ({
+        position: index + 1,
+        origin: targeted ? (replacedSet.has(index + 1) ? "replacement" : "kept") : "generated",
+        russianCue: item.russianCue,
+        japaneseModel: item.japaneseModel
+      }));
+      if (!validation.valid) {
+        event.structural = { status: "invalid", codes: validation.diagnostics };
+        if (validation.problems.length > 0) {
+          // The set has the right size: keep it and repair only the bad items.
+          current = candidate;
+          pending = sortedUnique(validation.problems.map((problem) => blamedPosition(problem, replacedSet)));
+          feedback = problemFeedback(validation.problems, replacedSet);
+        } else {
+          current = null;
+          pending = [];
+          feedback = structuralFeedback(validation.diagnostics, count);
+        }
+        event.feedbackForNextAttempt = feedback;
+        traceRun.record("attempt", event);
+        lastDiagnostics = validation.diagnostics.map((code) => `attempt_${attempt}_structural_${code}`);
+        continue;
+      }
+      event.structural = { status: "ok", codes: [] };
+      current = candidate;
+
+      // 3. Linguistic review of the complete set.
+      const reviewItems = candidate.map((item, index) => ({
         id: `ap-item-${index + 1}`,
         russianCue: item.russianCue,
         japaneseModel: item.japaneseModel
@@ -204,53 +390,75 @@ function createActiveProductionDrillGenerator(env, options) {
       }, mode);
 
       if (reviewResult.ok) {
+        event.review = { status: "accepted", diagnostics: reviewResult.diagnostics || [], items: summarizeReviews(reviewResult.reviews) };
+        traceRun.record("attempt", event);
         const episode = buildActiveProductionDrillEpisode({
-          items: parsed.items,
+          items: candidate,
           title: source.title,
           topic: request.topic,
           grammarFocus: request.grammarFocus,
           learnerBoundaryText: request.learnerBoundaryText,
           bannedConcepts: request.bannedConcepts
         });
-        return {
+        return finish({
           ok: true,
           episode,
-          items: parsed.items,
-          diagnostics: [`active_production_attempts=${attempt}`, ...(reviewResult.diagnostics || [])],
+          items: candidate,
+          diagnostics: [
+            `active_production_attempts=${attempt}`,
+            ...(targetedAttempts > 0 ? [`active_production_targeted_repairs=${targetedAttempts}`] : []),
+            ...(reviewResult.diagnostics || [])
+          ],
           warnings: []
-        };
+        }, attempt);
       }
 
       // Reviewer unavailable or transport failure: fail closed, never accept
       // unreviewed content.
       if (reviewResult.errorCode) {
-        return failure(reviewResult.errorCode, "active_production_review", reviewResult.diagnostics || [reviewResult.errorCode]);
+        event.review = { status: "unavailable", diagnostics: reviewResult.diagnostics || [] };
+        traceRun.record("attempt", event);
+        return finish(failure(reviewResult.errorCode, "active_production_review", reviewResult.diagnostics || [reviewResult.errorCode]), attempt);
       }
       // A malformed review is not a content verdict: stop instead of regenerating.
       if (!Array.isArray(reviewResult.reviews)) {
-        return failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_REVIEW_INVALID, "active_production_review", [
+        event.review = {
+          status: "malformed",
+          diagnostics: reviewResult.diagnostics || [],
+          problem: typeof reviewResult.details === "string" ? reviewResult.details : null
+        };
+        traceRun.record("attempt", event);
+        return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_REVIEW_INVALID, "active_production_review", [
           `attempt_${attempt}_review_invalid`
-        ]);
+        ]), attempt);
       }
 
-      feedback = reviewFeedback(reviewResult.reviews, parsed.items);
+      // Content rejection: replace just the rejected items next time.
+      const rejected = rejectedReviews(reviewResult.reviews);
+      pending = sortedUnique(rejected.map((review) => itemPosition(review.id)).filter((position) => position !== null));
+      const nextIsTargeted = pending.length > 0 && pending.length < count;
+      feedback = reviewFeedback(reviewResult.reviews, candidate, !nextIsTargeted);
+      event.review = { status: "rejected", diagnostics: reviewResult.diagnostics || [], items: summarizeReviews(reviewResult.reviews) };
+      event.feedbackForNextAttempt = feedback;
+      traceRun.record("attempt", event);
       lastDiagnostics = [
         `attempt_${attempt}_review_rejected`,
-        `rejected_item_count=${rejectedReviews(reviewResult.reviews).length}`,
+        `rejected_item_count=${rejected.length}`,
         ...describeRejected(reviewResult.reviews, attempt)
       ];
       if (attempt >= attempts) {
-        return failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_REVIEW_REJECTED, "active_production_review", [
+        return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_REVIEW_REJECTED, "active_production_review", [
           `review_rejected_after_${attempts}_attempts`,
           ...lastDiagnostics
-        ]);
+        ]), attempt);
       }
     }
 
-    return failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_generation", [
+    // Out of attempts on a structural problem or an unusable response.
+    return finish(failure(ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, "active_production_generation", [
       `generation_failed_after_${attempts}_attempts`,
       ...lastDiagnostics
-    ]);
+    ]), attempts);
   }
 
   return { generate };

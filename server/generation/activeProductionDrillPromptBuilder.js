@@ -8,15 +8,40 @@ function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function buildActiveProductionDrillPrompt(input) {
-  const source = input && typeof input === "object" ? input : {};
-  const count = source.requestedCount;
+const CUE_MODEL_RULES = [
+  "Rules for \"russianCue\":",
+  "- Natural Russian only. No English, no Japanese, no romaji.",
+  "- One or two short sentences stating a meaning to express or a situation to react to (for example \"Скажи, что вчера ты ходил в библиотеку.\" or \"Если будет дождь, я останусь дома.\").",
+  "- It must carry everything needed to say the sentence, and must be a meaning or situation, never a grammar label, an instruction about the exercise, or a hint that names the construction or reveals Japanese words.",
+  "- Do not ask the learner to transform, convert or conjugate a given Japanese form.",
+  "- Choose the Russian register (ты or вы) from the relationship and situation of the speakers, not from the Japanese verb form: polite です/ます between friends or acquaintances may well be ты. Keep the intended tone and degree of respect.",
+  "",
+  "Rules for \"japaneseModel\":",
+  "- One natural Japanese sentence (two short clauses at most) that faithfully says what the cue asks for, in natural spoken Japanese at the learner scope.",
+  "- Japanese script only: no romaji, no readings in brackets, no Latin letters, no Russian.",
+  "- Do not comment on the sentence, do not say it is an example or practice.",
+  "- It is ONE good answer; do not make the cue so narrow that only this wording fits.",
+  ""
+];
+
+function describeRequest(source) {
   const topic = normalizeText(source.topic);
   const grammarFocus = normalizeText(source.grammarFocus);
   const learnerBoundaryText = normalizeText(source.learnerBoundaryText);
   const bannedConcepts = Array.isArray(source.bannedConcepts)
     ? source.bannedConcepts.map(normalizeText).filter(Boolean)
     : [];
+  return [
+    `Topic: ${topic || "(none; use everyday situations suited to the learner scope)"}`,
+    `Grammar focus: ${grammarFocus || "(none; use everyday grammar suited to the learner scope)"}`,
+    `Learner scope: ${learnerBoundaryText || "(not specified; use simple, common beginner Japanese)"}`,
+    `Banned concepts: ${bannedConcepts.length > 0 ? JSON.stringify(bannedConcepts) : "(none)"}`
+  ];
+}
+
+function buildActiveProductionDrillPrompt(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const count = source.requestedCount;
   const feedback = Array.isArray(source.rejectionFeedback) ? source.rejectionFeedback : [];
 
   const lines = [
@@ -24,26 +49,11 @@ function buildActiveProductionDrillPrompt(input) {
     "For each item the learner hears a Russian cue, then says a Japanese sentence aloud in silence, then hears your Japanese model and repeats it.",
     "The goal is independent sentence production, not recognition or pronunciation.",
     "",
-    `Topic: ${topic || "(none; use everyday situations suited to the learner scope)"}`,
-    `Grammar focus: ${grammarFocus || "(none; use everyday grammar suited to the learner scope)"}`,
-    `Learner scope: ${learnerBoundaryText || "(not specified; use simple, common beginner Japanese)"}`,
-    `Banned concepts: ${bannedConcepts.length > 0 ? JSON.stringify(bannedConcepts) : "(none)"}`,
+    ...describeRequest(source),
     "",
     `Write exactly ${count} items.`,
     "",
-    "Rules for \"russianCue\":",
-    "- Natural Russian only. No English, no Japanese, no romaji.",
-    "- One or two short sentences stating a meaning to express or a situation to react to (for example \"Скажи, что вчера ты ходил в библиотеку.\" or \"Если будет дождь, я останусь дома.\").",
-    "- It must carry everything needed to say the sentence, and must be a meaning or situation, never a grammar label, an instruction about the exercise, or a hint that names the construction or reveals Japanese words.",
-    "- Do not ask the learner to transform, convert or conjugate a given Japanese form.",
-    "- Choose the Russian register (ты or вы) from the relationship and situation of the speakers, not from the Japanese verb form: polite です/ます between friends or acquaintances may well be ты. Keep the intended tone and degree of respect.",
-    "",
-    "Rules for \"japaneseModel\":",
-    "- One natural Japanese sentence (two short clauses at most) that faithfully says what the cue asks for, in natural spoken Japanese at the learner scope.",
-    "- Japanese script only: no romaji, no readings in brackets, no Latin letters, no Russian.",
-    "- Do not comment on the sentence, do not say it is an example or practice.",
-    "- It is ONE good answer; do not make the cue so narrow that only this wording fits.",
-    "",
+    ...CUE_MODEL_RULES,
     "Variety:",
     "- About two thirds of the items should be situations where the grammar focus is the natural way to say it; the rest use other familiar grammar within the learner scope, so the learner must still choose the form.",
     "- Mix the order. Vary situations, vocabulary and sentence frames; no two items may share the same situation or wording.",
@@ -62,4 +72,45 @@ function buildActiveProductionDrillPrompt(input) {
   return lines.join("\n");
 }
 
-module.exports = { buildActiveProductionDrillPrompt };
+// Targeted repair: the accepted items stay exactly as they are and the model
+// replaces only the listed positions. The whole current set is shown so a
+// replacement neither repeats another item nor upsets the mix of situations and
+// grammar. `items` is the full validated set; `replacePositions` are 1-based.
+function buildActiveProductionRepairPrompt(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const items = Array.isArray(source.items) ? source.items : [];
+  const positions = Array.isArray(source.replacePositions) ? source.replacePositions : [];
+  const feedback = Array.isArray(source.rejectionFeedback) ? source.rejectionFeedback : [];
+  const replacing = new Set(positions);
+
+  const lines = [
+    "You repair a Japanese speaking drill for a Russian-speaking learner.",
+    "For each item the learner hears a Russian cue, then says a Japanese sentence aloud in silence, then hears the Japanese model and repeats it.",
+    "",
+    ...describeRequest(source),
+    "",
+    `The drill has ${items.length} items. These are the current items:`
+  ];
+  items.forEach((item, index) => {
+    const position = index + 1;
+    const marker = replacing.has(position) ? "REPLACE" : "KEEP";
+    lines.push(`${position}. [${marker}] cue: ${normalizeText(item.russianCue)} | model: ${normalizeText(item.japaneseModel)}`);
+  });
+  lines.push("");
+  lines.push(`Write a new cue and model ONLY for position${positions.length > 1 ? "s" : ""} ${positions.join(", ")}. Do not return or change any KEEP item.`);
+  lines.push("Each new item must be a different situation and a different sentence from every other item in the drill, keep the mix of grammar the drill already has, and fix the problem listed below.");
+  lines.push("");
+  lines.push(...CUE_MODEL_RULES);
+
+  if (feedback.length > 0) {
+    lines.push("Problems with the items being replaced:");
+    feedback.forEach((entry) => lines.push(`- ${entry}`));
+    lines.push("");
+  }
+
+  lines.push("Return ONLY valid JSON, no markdown fences, with exactly one entry per replaced position and no other positions, in this shape:");
+  lines.push("{\"replacements\":[{\"position\":1,\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}");
+  return lines.join("\n");
+}
+
+module.exports = { buildActiveProductionDrillPrompt, buildActiveProductionRepairPrompt };
