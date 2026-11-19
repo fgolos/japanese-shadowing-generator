@@ -197,11 +197,11 @@ test("non-array images is rejected", () => {
 test("explicit enabled practice format is accepted", () => {
   const result = normalizeEpisodeInputRequest({
     input: { text: "study" },
-    practiceFormat: "vocabulary_drill"
+    practiceFormat: "guided_grammar_lesson"
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.normalizedRequest.practiceFormat, "vocabulary_drill");
+  assert.equal(result.normalizedRequest.practiceFormat, "guided_grammar_lesson");
 });
 
 test("auto practice format is accepted", () => {

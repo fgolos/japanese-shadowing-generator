@@ -20,6 +20,7 @@
 
 const { normalizeEpisodeInputRequest } = require("./episodeInputContract");
 const { validateEpisodePlan } = require("./episodePlanContract");
+const { isRetiredPracticeFormat } = require("./episodePracticeFormatRegistry");
 const { adaptEpisodePlanToGenerationInput } = require("./episodePlanToGenerationInputAdapter");
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
 const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
@@ -176,6 +177,16 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
         PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
         planValidation && planValidation.errorCodes,
         "The produced episode plan is invalid."
+      );
+    }
+    // A plan may only select a format the learner can use. Auto must never end up on a retired
+    // one (the planner prompt does not offer them); if it does, stop here instead of swapping.
+    if (isRetiredPracticeFormat(planValidation.plan && planValidation.plan.selectedPracticeFormat)) {
+      return failure(
+        ORCHESTRATION_STAGES.PLAN_VALIDATION,
+        PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
+        ["PLAN_SELECTED_RETIRED_FORMAT"],
+        "The produced episode plan selects a format that is not available."
       );
     }
     completedStages.push(ORCHESTRATION_STAGES.PLAN_VALIDATION);

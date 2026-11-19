@@ -78,6 +78,7 @@
 
     return {
       getStudyContext: () => getJson("/api/study-context"),
+    getRuntimeMode: () => getJson("/api/runtime-modes"),
       getCatalog: async () => (await getJson("/api/minna-catalog")).catalog,
       listEpisodes: async (params) => {
         const query = buildSearchQuery(params);

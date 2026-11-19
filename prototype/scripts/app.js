@@ -1,6 +1,11 @@
 "use strict";
 
 (function (globalScope) {
+  // Russian wording for formats and failures; a plain script in the page, a module under Node.
+  const RuMessages = globalScope.RuMessages || require("./ru-messages.js");
+  const ruPlural = RuMessages.ruPlural;
+  const describePracticeFormatRu = RuMessages.describePracticeFormat;
+
   const PRACTICE_FORMATS = Object.freeze({
     AUTO: "auto",
     TRANSFORMATION_DRILL: "transformation_drill",
@@ -129,15 +134,15 @@
       const dataUrl = String(candidate.dataUrl || "").trim();
       const byteLength = estimateDataUrlByteLength(dataUrl);
       if (!mimeType || !dataUrl) {
-        stopReason = "it could not be read";
+        stopReason = "одну из них не удалось прочитать";
         break;
       }
       if (images.length >= REFERENCE_IMAGE_MAX_COUNT) {
-        stopReason = "this form holds at most " + REFERENCE_IMAGE_MAX_COUNT + " images";
+        stopReason = "в форму помещается не больше " + REFERENCE_IMAGE_MAX_COUNT + " " + ruPlural(REFERENCE_IMAGE_MAX_COUNT, "картинка", "картинки", "картинок");
         break;
       }
       if (totalBytes + byteLength > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
-        stopReason = "this form holds at most " + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " of images in total";
+        stopReason = "в форму помещается не больше " + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " картинок в сумме";
         break;
       }
       images.push({ mimeType, dataUrl, byteLength });
@@ -147,16 +152,15 @@
     if (images.length < savedImageCount) {
       const firstOmitted = images.length + 1;
       const omittedLabel = firstOmitted === savedImageCount
-        ? "Image " + savedImageCount + " is"
-        : "Images " + firstOmitted + "\u2013" + savedImageCount + " are";
+        ? "Картинка " + savedImageCount + " не включена в форму и не будет использована"
+        : "Картинки " + firstOmitted + "\u2013" + savedImageCount + " не включены в форму и не будут использованы";
       const loadedLabel = images.length === 0
-        ? "No images are loaded."
-        : (images.length === 1 ? "Only image 1 is loaded." : "Only images 1\u2013" + images.length + " are loaded.");
+        ? "Ни одна картинка не загружена."
+        : (images.length === 1 ? "Загружена только картинка 1." : "Загружены только картинки 1\u2013" + images.length + ".");
       limitations.push(
-        "This episode was saved with " + savedImageCount + (savedImageCount === 1 ? " image" : " images")
-        + ", but " + stopReason + ". " + loadedLabel + " " + omittedLabel
-        + " not included here and will not be used if you generate from this form. "
-        + "Every saved image stays with the original episode unless you regenerate it."
+        "У этого занятия сохранено картинок: " + savedImageCount + ", но " + stopReason + ". "
+        + loadedLabel + " " + omittedLabel + ", если создавать занятие из этой формы. "
+        + "Все сохранённые картинки остаются у исходного занятия, пока вы не создадите его заново."
       );
     }
 
@@ -166,7 +170,7 @@
       practiceFormat = savedPracticeFormat;
     } else if (savedPracticeFormat) {
       limitations.push(
-        "The saved practice format \"" + savedPracticeFormat + "\" is not available in this form, so Auto is selected instead."
+        "Сохранённый формат занятия «" + describePracticeFormatRu(savedPracticeFormat) + "» недоступен в этой форме, поэтому выбран режим «Авто»."
       );
     }
 
@@ -176,7 +180,7 @@
       practiceLength = savedPracticeLength;
     } else if (savedPracticeLength) {
       limitations.push(
-        "The saved practice length \"" + savedPracticeLength + "\" is not available in this form, so Normal is selected instead."
+        "Сохранённая длина занятия «" + savedPracticeLength + "» недоступна в этой форме, поэтому выбрана «Обычное»."
       );
     }
 
@@ -220,25 +224,27 @@
 
   function formatByteCount(bytes) {
     const megabytes = Number(bytes) / (1024 * 1024);
-    return (Number.isInteger(megabytes) ? String(megabytes) : megabytes.toFixed(1)) + " MB";
+    return (Number.isInteger(megabytes) ? String(megabytes) : megabytes.toFixed(1)) + " МБ";
   }
 
   function describeReferenceImageLimits() {
-    return "Optional. Upload, paste, or drop up to " + REFERENCE_IMAGE_MAX_COUNT
-      + " PNG, JPEG, or WebP images (" + formatByteCount(REFERENCE_IMAGE_MAX_BYTES) + " each, "
-      + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " in total). They are sent in the order shown.";
+    return "Необязательно. Можно загрузить, вставить или перетащить до " + REFERENCE_IMAGE_MAX_COUNT
+      + " картинок PNG, JPEG или WebP (до " + formatByteCount(REFERENCE_IMAGE_MAX_BYTES) + " каждая, до "
+      + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + " всего). Они отправляются в показанном порядке.";
   }
 
   // Plain-language explanations for generation failures the user can act on.
   function describeKnownGenerationFailures(errorCodes) {
-    const codes = Array.isArray(errorCodes) ? errorCodes : [];
-    const explanations = [];
-    if (codes.includes("EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE")) {
-      explanations.push(
-        "The text and images together are larger than the planner accepts. Remove an image or shorten the text, then try again."
-      );
-    }
-    return explanations;
+    return RuMessages.describeFailureCodes(errorCodes);
+  }
+
+  // Russian message plus the technical codes; the server's English text is never shown.
+  function buildActionFailureLines(prefix, payload) {
+    const codes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
+    return [
+      RuMessages.describeActionFailure(prefix, payload),
+      "Коды ошибок: " + (codes.join(", ") || "нет")
+    ];
   }
 
   // Decide which newly offered image files can join the images already attached.
@@ -257,21 +263,21 @@
 
     candidates.forEach(function (file, index) {
       const label = file && typeof file.name === "string" && file.name.trim()
-        ? "\u201c" + file.name.trim() + "\u201d"
-        : "Image " + (index + 1);
+        ? "Файл \u00ab" + file.name.trim() + "\u00bb"
+        : "Файл " + (index + 1);
       const validation = validateReferenceImageFile(file);
       if (!validation.valid) {
-        rejections.push(label + " was not added. " + validation.message);
+        rejections.push(label + " не добавлен. " + validation.message);
         return;
       }
       if (count >= REFERENCE_IMAGE_MAX_COUNT) {
-        rejections.push(label + " was not added. At most " + REFERENCE_IMAGE_MAX_COUNT + " images can be attached.");
+        rejections.push(label + " не добавлен. Можно приложить не больше " + REFERENCE_IMAGE_MAX_COUNT + " картинок.");
         return;
       }
       const size = Number(file.size) || 0;
       if (totalBytes + size > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
         rejections.push(
-          label + " was not added. Attached images can total at most "
+          label + " не добавлен. Все приложенные картинки вместе не должны превышать "
           + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + "."
         );
         return;
@@ -343,7 +349,7 @@
   function summarizeArtifactSource(src, options) {
     const cfg = options || {};
     const trimmed = String(src || "").trim();
-    const sourceLabel = String(cfg.sourceLabel || "Artifact").trim() || "Artifact";
+    const sourceLabel = String(cfg.sourceLabel || "Файл").trim() || "Файл";
     const maxLength = Number.isFinite(cfg.maxLength) && cfg.maxLength > 20 ? Math.floor(cfg.maxLength) : 120;
     const byteLength = Number.isFinite(cfg.byteLength) ? cfg.byteLength : null;
 
@@ -355,13 +361,13 @@
     if (dataUrlMatch) {
       const mime = dataUrlMatch[1] || "application/octet-stream";
       const encodingSuffix = dataUrlMatch[2] ? ", base64" : "";
-      const sizeSuffix = byteLength !== null ? `, ${byteLength} bytes` : "";
-      return `${sourceLabel} embedded in data URL (${mime}${encodingSuffix}${sizeSuffix})`;
+      const sizeSuffix = byteLength !== null ? `, ${byteLength} байт` : "";
+      return `${sourceLabel} встроен в data URL (${mime}${encodingSuffix}${sizeSuffix})`;
     }
 
     if (/^blob:/i.test(trimmed)) {
-      const sizeSuffix = byteLength !== null ? `, ${byteLength} bytes` : "";
-      return `${sourceLabel} blob URL (${sizeSuffix ? sizeSuffix.slice(2) : "in-memory"})`;
+      const sizeSuffix = byteLength !== null ? `, ${byteLength} байт` : "";
+      return `${sourceLabel}: blob URL (${sizeSuffix ? sizeSuffix.slice(2) : "в памяти"})`;
     }
 
     if (trimmed.length <= maxLength) {
@@ -377,7 +383,7 @@
       return "";
     }
 
-    return (value / 1000).toFixed(2).replace(/\.00$/, "") + "s";
+    return (value / 1000).toFixed(2).replace(/\.00$/, "") + " с";
   }
 
   function toFriendlyTranscriptRole(role) {
@@ -387,11 +393,11 @@
     }
 
     const roleMap = {
-      speaker_female_ja: "Female speaker",
-      speaker_male_ja: "Male speaker",
-      narrator_en: "Narrator",
-      narrator_ru: "Narrator",
-      narrator_ja: "Narrator"
+      speaker_female_ja: "Женский голос",
+      speaker_male_ja: "Мужской голос",
+      narrator_en: "Диктор",
+      narrator_ru: "Диктор",
+      narrator_ja: "Диктор"
     };
 
     if (Object.prototype.hasOwnProperty.call(roleMap, normalized)) {
@@ -426,7 +432,7 @@
 
     return {
       icon: "◉",
-      label: "Speaker",
+      label: "Голос",
       roleClass: "unknown"
     };
   }
@@ -688,31 +694,31 @@
     const pauseAfterMs = Number(line && line.pauseAfterMs);
 
     if (role) {
-      entries.push("Role: " + role + (friendlyRole ? " (" + friendlyRole + ")" : ""));
+      entries.push("Роль: " + role + (friendlyRole ? " (" + friendlyRole + ")" : ""));
     }
     if (interaction) {
-      entries.push("Interaction: " + interaction);
+      entries.push("Тип реплики: " + interaction);
     }
     if (Number.isFinite(repeatCount) && repeatCount > 1) {
-      entries.push("Repeat count: x" + repeatCount);
+      entries.push("Повторов: x" + repeatCount);
     }
 
     const pauseEntries = [];
     if (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0) {
-      pauseEntries.push("requested " + requestedPauseAfterMs + "ms");
+      pauseEntries.push("запрошено " + requestedPauseAfterMs + " мс");
     }
     if (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0) {
-      pauseEntries.push("actual " + actualPauseAfterMs + "ms");
+      pauseEntries.push("фактически " + actualPauseAfterMs + " мс");
     }
     if (!pauseEntries.length && Number.isFinite(pauseAfterMs) && pauseAfterMs > 0) {
-      pauseEntries.push("pause " + pauseAfterMs + "ms");
+      pauseEntries.push("пауза " + pauseAfterMs + " мс");
     }
     if (pauseEntries.length > 0) {
-      entries.push("Pause: " + pauseEntries.join(", "));
+      entries.push("Пауза: " + pauseEntries.join(", "));
     }
 
     if (line && line.metaLabel) {
-      entries.push("Raw: " + line.metaLabel);
+      entries.push("Исходная метка: " + line.metaLabel);
     }
 
     return entries;
@@ -1033,17 +1039,17 @@
   };
 
   const PROGRESS_STAGE_LABELS = {
-    input_validation: "Validating request",
-    planning: "AI planning episode",
-    plan_validation: "Validating plan",
-    adaptation: "Preparing practice",
-    planned_input_validation: "Checking generator input",
-    execution: "Starting generation",
-    validate_input: "Input validated",
-    generating_script: "Generating script",
-    composing_episode: "Composing episode",
-    generating_audio: "Generating audio",
-    saving_artifacts: "Saving artifacts"
+    input_validation: "Проверяю запрос",
+    planning: "ИИ планирует занятие",
+    plan_validation: "Проверяю план",
+    adaptation: "Готовлю упражнения",
+    planned_input_validation: "Проверяю данные для создания",
+    execution: "Начинаю создание",
+    validate_input: "Запрос проверен",
+    generating_script: "Пишу текст занятия",
+    composing_episode: "Собираю занятие",
+    generating_audio: "Озвучиваю",
+    saving_artifacts: "Сохраняю файлы"
   };
   const PROGRESS_STAGE_CANONICAL = {
     script_generated: "generating_script",
@@ -1243,7 +1249,7 @@
   // Convert a normalised route object to a URL path string.
   function routeToPath(route) {
     if (!route || route.view === "library") {
-      return "/";
+      return "/library";
     }
     if (route.view === "create") {
       return "/create";
@@ -1251,7 +1257,7 @@
     if (route.view === "episode" && route.episodeId) {
       return "/episodes/" + encodeURIComponent(route.episodeId);
     }
-    return "/";
+    return "/library";
   }
 
   // Parse a URL pathname back into a route object.
@@ -1373,9 +1379,9 @@
     await loadLibraryLesson(lessonId, options);
   }
 
-  const NO_SAVED_INPUTS_MESSAGE = "This episode has no saved inputs, so there is nothing to reuse. "
-    + "Episodes created before inputs were saved still play as normal.";
-  const SOURCE_INPUTS_LOAD_FAILED_MESSAGE = "Could not load this episode's saved inputs.";
+  const NO_SAVED_INPUTS_MESSAGE = "У этого занятия нет сохранённых исходных данных, использовать нечего. "
+    + "Занятия, созданные до их сохранения, по-прежнему воспроизводятся как обычно.";
+  const SOURCE_INPUTS_LOAD_FAILED_MESSAGE = "Не удалось загрузить сохранённые исходные данные этого занятия.";
 
   function showEpisodeActionStatus(message) {
     if (!dom.episodeActionStatus) {
@@ -1396,8 +1402,8 @@
     dom.episodeReuseInputsBtn.classList.toggle("is-unavailable", !state.sourceInputsAvailable);
     dom.episodeReuseInputsBtn.setAttribute("aria-disabled", state.sourceInputsAvailable ? "false" : "true");
     dom.episodeReuseInputsBtn.title = state.sourceInputsAvailable
-      ? "Open the create form with this episode's saved inputs"
-      : "This episode has no saved inputs to reuse";
+      ? "Открыть форму создания с сохранёнными исходными данными этого занятия"
+      : "У этого занятия нет сохранённых исходных данных";
   }
 
   // A previous version exists only after an episode has been regenerated, so the
@@ -1417,7 +1423,7 @@
     }
 
     if (state.isGenerating) {
-      showEpisodeActionStatus("An episode is being generated. Wait for it to finish before restoring a version.");
+      showEpisodeActionStatus("Занятие создаётся. Дождитесь окончания, прежде чем возвращать версию.");
       return;
     }
 
@@ -1427,7 +1433,7 @@
     }
 
     state.isRestoringPreviousVersion = true;
-    showEpisodeActionStatus("Restoring the previous version...");
+    showEpisodeActionStatus("Возвращаю предыдущую версию...");
 
     try {
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/restore-previous", {
@@ -1446,9 +1452,8 @@
           setPreviousVersionAvailability(false);
         }
         showEpisodeActionStatus(
-          "Could not restore the previous version. "
-          + (payload && payload.userMessage ? payload.userMessage : "Please try again.")
-          + " The episode is unchanged."
+          RuMessages.describeActionFailure("Не удалось вернуть предыдущую версию.", payload)
+          + " Занятие не изменилось. Попробуйте ещё раз."
         );
         return;
       }
@@ -1458,15 +1463,15 @@
       await loadLibraryLesson(lessonId, { skipHistoryPush: true, autoplay: false, skipPlayCount: true });
       if (state.currentLoadedLibraryLessonId === lessonId) {
         showEpisodeActionStatus(
-          "Restored the previous version. The version you just left is kept: "
-          + "use \u201cRestore previous version\u201d again to switch back."
+          "Предыдущая версия возвращена. Версия, с которой вы ушли, сохранена: "
+          + "нажмите «Вернуть предыдущую версию» ещё раз, чтобы переключиться обратно."
         );
       }
       refreshLibraryLessons().catch(function () {
         return null;
       });
     } catch (_error) {
-      showEpisodeActionStatus("Could not restore the previous version. Please try again. The episode is unchanged.");
+      showEpisodeActionStatus("Не удалось вернуть предыдущую версию. Попробуйте ещё раз. Занятие не изменилось.");
     } finally {
       state.isRestoringPreviousVersion = false;
     }
@@ -1489,9 +1494,9 @@
     if (dom.reuseInputsSummary) {
       // The episode name goes last so its own punctuation never runs into ours.
       dom.reuseInputsSummary.textContent = reuse
-        ? "Reusing inputs from a saved episode. \u201cGenerate as new\u201d creates a separate episode and leaves the original unchanged. "
-          + "\u201cRegenerate this episode\u201d replaces the original\u2019s content and keeps the version it replaces for one restore."
-          + (reuse.displayName ? " Source episode: \u201c" + reuse.displayName + "\u201d" : "")
+        ? "Используются исходные данные сохранённого занятия. «Создать как новое» создаёт отдельное занятие и не трогает исходное. "
+          + "«Создать это занятие заново» заменяет содержимое исходного и оставляет заменённую версию для одного возврата."
+          + (reuse.displayName ? " Исходное занятие: \u00ab" + reuse.displayName + "\u00bb" : "")
         : "";
     }
     if (dom.reuseInputsLimitations) {
@@ -1630,7 +1635,7 @@
         });
       } else {
         state.reuseSource.limitations = state.reuseSource.limitations.concat(
-          "This episode was a Mixed Review, but its saved topics could not be matched to the catalog. The text is reused as an ordinary Active Production request."
+          "Это занятие было смешанным повторением, но его сохранённые темы не удалось найти в каталоге. Текст использован как обычный запрос формата «Говорю сам»."
         );
       }
     }
@@ -1670,7 +1675,7 @@
     }
 
     if (state.isGenerating) {
-      showEpisodeActionStatus("An episode is being generated. Wait for it to finish before reusing inputs.");
+      showEpisodeActionStatus("Занятие создаётся. Дождитесь окончания, прежде чем использовать исходные данные.");
       return;
     }
 
@@ -1684,7 +1689,7 @@
     // Captured now: opening the form resets what is known about the loaded episode.
     const previousVersionAvailable = state.previousVersionAvailable;
     state.isLoadingSourceInputs = true;
-    showEpisodeActionStatus("Loading saved inputs...");
+    showEpisodeActionStatus("Загружаю сохранённые исходные данные...");
 
     try {
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/source-inputs");
@@ -1711,15 +1716,14 @@
           return;
         }
         showEpisodeActionStatus(
-          SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " "
-          + (payload && payload.userMessage ? payload.userMessage : "Please try again.")
+          RuMessages.describeActionFailure(SOURCE_INPUTS_LOAD_FAILED_MESSAGE, payload) + " Попробуйте ещё раз."
         );
         return;
       }
 
       openCreateEpisodeWithReusedInputs(payload.sourceInputs, { lessonId, displayName, previousVersionAvailable });
     } catch (_error) {
-      showEpisodeActionStatus(SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Please try again.");
+      showEpisodeActionStatus(SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Попробуйте ещё раз.");
     } finally {
       state.isLoadingSourceInputs = false;
     }
@@ -1795,8 +1799,8 @@
     state.autoplayOnOpen = enabled;
     if (dom.autoplayToggle) {
       dom.autoplayToggle.checked = enabled;
-      dom.autoplayToggle.setAttribute("aria-label", enabled ? "Autoplay on" : "Autoplay off");
-      dom.autoplayToggle.title = enabled ? "Autoplay is on" : "Autoplay is off";
+      dom.autoplayToggle.setAttribute("aria-label", enabled ? "Автозапуск включён" : "Автозапуск выключен");
+      dom.autoplayToggle.title = enabled ? "Автозапуск включён" : "Автозапуск выключен";
     }
   }
 
@@ -1807,8 +1811,8 @@
     if (dom.speedBtn) {
       const text = formatPlaybackRate(safeRate);
       dom.speedBtn.textContent = text;
-      dom.speedBtn.title = "Playback speed: " + text + " (click to change)";
-      dom.speedBtn.setAttribute("aria-label", "Playback speed " + text + ". Click to change");
+      dom.speedBtn.title = "Скорость воспроизведения: " + text + " (нажмите, чтобы изменить)";
+      dom.speedBtn.setAttribute("aria-label", "Скорость воспроизведения " + text + ". Нажмите, чтобы изменить");
     }
   }
 
@@ -1829,7 +1833,7 @@
     const topic = lesson && typeof lesson.topic === "string" ? lesson.topic.trim() : "";
 
     if (!title && !topic) {
-      return "Episode";
+      return "Занятие";
     }
     if (!title) {
       return topic;
@@ -1973,32 +1977,12 @@
         return;
       }
 
-      // Derive the planner label from plannerMode directly. AI is NEVER inferred
-      // from isPlannerMock === false, so an invalid configuration is surfaced
-      // honestly rather than mislabelled as "AI planner".
-      const plannerMode = String(payload.plannerMode || "").trim().toLowerCase();
-      let plannerLabel;
-      if (plannerMode === "mock") {
-        plannerLabel = "Mock planner";
-      } else if (plannerMode === "ai") {
-        plannerLabel = "AI planner";
-      } else {
-        plannerLabel = "Invalid planner configuration";
-      }
-      const generationLabel = payload.isGenerationMock
-        ? "Mock generation"
-        : "Real generation";
-
-      let speechLabel;
-      if (payload.isSpeechMock) {
-        speechLabel = "Mock speech";
-      } else if (String(payload.speechProvider || "").trim().toLowerCase() === "azure") {
-        speechLabel = "Azure speech";
-      } else {
-        speechLabel = "Real speech";
-      }
-
-      dom.runtimeModeBadge.textContent = plannerLabel + " \u00b7 " + generationLabel + " \u00b7 " + speechLabel;
+      // The badge shows the one resolved APP_MODE. Only a developer override mixes services,
+      // and then the badge says so instead of pretending to be a single mode.
+      const label = String(payload.appModeLabel || "").trim();
+      dom.runtimeModeBadge.textContent = label || "Текущий режим не определён";
+      dom.runtimeModeBadge.title = String(payload.modeWarning || "").trim();
+      dom.runtimeModeBadge.dataset.appMode = String(payload.appMode || "");
       dom.runtimeModeBadge.hidden = false;
     } catch (_error) {
       dom.runtimeModeBadge.hidden = true;
@@ -2095,8 +2079,8 @@
         event.preventDefault();
         dom.universalImageDropZone.classList.remove("is-drag-over");
         await ingestReferenceImageFiles(extractReferenceImageFilesFromDataTransfer(event.dataTransfer), {
-          missingMessage: "Drop one or more image files onto the image area.",
-          invalidReadMessage: "A dropped image could not be read. Try another file."
+          missingMessage: "Перетащите один или несколько файлов с картинками в область загрузки.",
+          invalidReadMessage: "Не удалось прочитать перетащенную картинку. Попробуйте другой файл."
         });
       });
     }
@@ -2105,8 +2089,8 @@
       dom.universalImageInput.addEventListener("change", async function () {
         const files = listFromArrayLike(dom.universalImageInput.files).filter(Boolean);
         await ingestReferenceImageFiles(files, {
-          missingMessage: "Please choose an image.",
-          invalidReadMessage: "An image could not be read. Try selecting another file."
+          missingMessage: "Выберите картинку.",
+          invalidReadMessage: "Не удалось прочитать картинку. Попробуйте выбрать другой файл."
         });
         // Let the same file be chosen again after it has been removed.
         dom.universalImageInput.value = "";
@@ -2124,8 +2108,8 @@
         }
         event.preventDefault();
         await ingestReferenceImageFiles(files, {
-          missingMessage: "Paste an image from your clipboard into the Generate Episode view.",
-          invalidReadMessage: "A pasted image could not be read. Try copying it again."
+          missingMessage: "Вставьте картинку из буфера обмена на странице «Создать занятие».",
+          invalidReadMessage: "Не удалось прочитать вставленную картинку. Попробуйте скопировать её снова."
         });
       });
     }
@@ -2335,16 +2319,16 @@
 
     dom.audio.addEventListener("play", function () {
       dom.playPauseBtn.textContent = "⏸";
-      dom.playPauseBtn.setAttribute("aria-label", "Pause audio");
-      dom.playPauseBtn.title = "Pause";
+      dom.playPauseBtn.setAttribute("aria-label", "Поставить на паузу");
+      dom.playPauseBtn.title = "Пауза";
       dom.playPauseBtn.classList.remove("is-paused");
       dom.playPauseBtn.classList.add("is-playing");
     });
 
     dom.audio.addEventListener("pause", function () {
       dom.playPauseBtn.textContent = "▶";
-      dom.playPauseBtn.setAttribute("aria-label", "Play audio");
-      dom.playPauseBtn.title = "Play";
+      dom.playPauseBtn.setAttribute("aria-label", "Воспроизвести");
+      dom.playPauseBtn.title = "Воспроизвести";
       dom.playPauseBtn.classList.remove("is-playing");
       dom.playPauseBtn.classList.add("is-paused");
     });
@@ -2361,8 +2345,8 @@
       state.audioReady = false;
       updateTranscriptButtonInteractivity();
       showErrors([
-        "Audio could not be loaded for this playback-ready episode.",
-        "Please generate again to refresh audio and playback metadata."
+        "Не удалось загрузить звук этого занятия.",
+        "Создайте занятие заново, чтобы обновить звук и данные воспроизведения."
       ]);
     });
 
@@ -2390,7 +2374,7 @@
     setGenerationControlsEnabled(true);
     if (dom.sampleModeNote) {
       dom.sampleModeNote.textContent =
-        "Generate or load an episode to start shadowing.";
+        "Создайте или откройте занятие, чтобы начать шэдоуинг.";
     }
 
     if (dom.practiceFormatSelect) {
@@ -2407,7 +2391,7 @@
     dom.playerWrap.hidden = true;
     dom.audioNotice.hidden = suppressEpisodePlaceholder ? true : false;
     if (!suppressEpisodePlaceholder) {
-      dom.audioNotice.textContent = "Generate an episode to load audio and transcript sync.";
+      dom.audioNotice.textContent = "Создайте занятие, чтобы загрузить звук и синхронный текст.";
     }
     dom.audioDownload.hidden = true;
     dom.scriptDownload.hidden = true;
@@ -2451,7 +2435,7 @@
     if (!Number.isFinite(date.getTime())) {
       return value;
     }
-    return date.toLocaleString();
+    return date.toLocaleString("ru-RU");
   }
 
   function formatLibraryDate(value) {
@@ -2463,29 +2447,29 @@
     if (!Number.isFinite(date.getTime())) {
       return normalized;
     }
-    return date.toLocaleString();
+    return date.toLocaleString("ru-RU");
   }
 
   function formatDurationSeconds(seconds) {
     const numeric = Number(seconds);
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      return "n/a";
+      return "—";
     }
     const totalSeconds = Math.round(numeric);
     const mins = Math.floor(totalSeconds / 60);
     const secs = totalSeconds % 60;
     if (mins <= 0) {
-      return `${secs}s`;
+      return `${secs} с`;
     }
-    return `${mins}m ${secs.toString().padStart(2, "0")}s`;
+    return `${mins} мин ${secs.toString().padStart(2, "0")} с`;
   }
 
   function formatByteSize(bytes) {
     const numeric = Number(bytes);
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      return "n/a";
+      return "—";
     }
-    const units = ["B", "KB", "MB", "GB"];
+    const units = ["Б", "КБ", "МБ", "ГБ"];
     let value = numeric;
     let unitIndex = 0;
     while (value >= 1024 && unitIndex < units.length - 1) {
@@ -2518,7 +2502,7 @@
     const title = String(lesson && lesson.title || "").trim();
     const topic = String(lesson && lesson.topic || "").trim();
     if (!title && !topic) {
-      return "Untitled episode";
+      return "Занятие без названия";
     }
     if (!title) {
       return topic;
@@ -2535,30 +2519,22 @@
   function resolveLibraryLessonTypeLabel(lesson) {
     const canonicalType = String(lesson && lesson.canonicalEpisodeType || "").trim();
     if (!canonicalType) {
-      return "Unknown";
+      return "Не указан";
     }
 
+    // The four current formats use their learner-facing names; older types keep a plain Russian label.
     const normalized = canonicalType.toLowerCase();
-    if (normalized === "progressive_grammar_drill") {
-      return "Grammar drill";
-    }
-    if (normalized === "textbook_exercise_drill") {
-      return "Textbook drill";
-    }
-    if (normalized === "transformation_drill") {
-      return "Transformation drill";
-    }
-    if (normalized === "shadowing_marathon") {
-      return "Shadowing marathon";
-    }
-
-    return canonicalType
-      .split("_")
-      .filter(Boolean)
-      .map(function (part) {
-        return part.charAt(0).toUpperCase() + part.slice(1);
-      })
-      .join(" ");
+    const TYPE_LABELS = {
+      active_production_drill: "Говорю сам",
+      guided_grammar_lesson: "Разбираю грамматику",
+      progressive_grammar_drill: "Слушаю и повторяю",
+      dialogue_practice: "Диалоги",
+      textbook_exercise_drill: "Упражнение из учебника",
+      transformation_drill: "Преобразование форм",
+      vocabulary_drill: "Слова",
+      shadowing_marathon: "Шэдоуинг"
+    };
+    return TYPE_LABELS[normalized] || canonicalType;
   }
 
   function resolveLibraryLessonRequestedTopic(lesson) {
@@ -2644,13 +2620,13 @@
     syncLibraryBulkActions(lessons);
 
     if (lessons.length === 0) {
-      setLibraryStatus("No episodes match current search/filter.");
+      setLibraryStatus("Нет занятий, подходящих под поиск.");
       updateLibrarySortIndicators();
       updateLibraryFooterSummary();
       return;
     }
 
-    setLibraryStatus("Saved episodes: " + lessons.length);
+    setLibraryStatus("Сохранённых занятий: " + lessons.length);
     updateLibrarySortIndicators();
 
     const visibleLessonIds = lessons.map(function (lesson) {
@@ -2676,7 +2652,7 @@
       const selectCheckbox = document.createElement("input");
       selectCheckbox.type = "checkbox";
       selectCheckbox.checked = isSelected;
-      selectCheckbox.setAttribute("aria-label", "Select episode " + resolveLibraryLessonDisplayName(lesson));
+      selectCheckbox.setAttribute("aria-label", "Выбрать занятие " + resolveLibraryLessonDisplayName(lesson));
       selectCheckbox.addEventListener("click", function (event) {
         event.preventDefault();
 
@@ -2751,7 +2727,7 @@
           await openEpisodeById(lessonId);
         });
         topicLink.textContent = displayName;
-        topicLink.setAttribute("aria-label", "Open episode " + displayName);
+        topicLink.setAttribute("aria-label", "Открыть занятие " + displayName);
         title.appendChild(topicLink);
       } else {
         title.textContent = displayName;
@@ -2774,7 +2750,7 @@
       const transcriptCell = document.createElement("td");
       transcriptCell.className = "library-cell" + (isTranscriptMock ? " library-cell-mock" : "");
       const transcriptSize = Number(stats.transcriptSizeBytes || 0);
-      transcriptCell.textContent = transcriptSize > 0 ? formatByteSize(transcriptSize) : "n/a";
+      transcriptCell.textContent = transcriptSize > 0 ? formatByteSize(transcriptSize) : "—";
 
       const audioCell = document.createElement("td");
       audioCell.className = "library-cell" + (isAudioMock ? " library-cell-mock" : "");
@@ -2790,8 +2766,8 @@
       favoriteBtn.type = "button";
       favoriteBtn.className = "library-favorite-toggle star-toggle-btn" + (isFavorite ? " is-favorite" : "");
       favoriteBtn.textContent = isFavorite ? "★" : "☆";
-      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Unstar" : "Star") + " episode " + resolveLibraryLessonDisplayName(lesson));
-      favoriteBtn.setAttribute("title", isFavorite ? "Unstar" : "Star");
+      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Убрать из избранного: " : "Добавить в избранное: ") + resolveLibraryLessonDisplayName(lesson));
+      favoriteBtn.setAttribute("title", isFavorite ? "Убрать из избранного" : "В избранное");
       favoriteBtn.addEventListener("click", async function (event) {
         event.stopPropagation();
         const updated = await updateLibraryLesson(lessonId, {
@@ -2881,15 +2857,8 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not update saved episode."
-        ];
-        if (payload && payload.errorMessage) {
-          errorLines.push("Details: " + payload.errorMessage);
-        }
-        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
-        showErrors(errorLines);
-        setLibraryStatus("Could not update saved episode.");
+        showErrors(buildActionFailureLines("Не удалось обновить занятие.", payload));
+        setLibraryStatus("Не удалось обновить занятие.");
         return false;
       }
 
@@ -2902,8 +2871,8 @@
 
       return true;
     } catch (_error) {
-      showErrors(["Could not update saved episode."]);
-      setLibraryStatus("Could not update saved episode.");
+      showErrors(["Не удалось обновить занятие."]);
+      setLibraryStatus("Не удалось обновить занятие.");
       return false;
     }
   }
@@ -2913,7 +2882,7 @@
       return;
     }
 
-    setLibraryStatus("Loading saved episodes...");
+    setLibraryStatus("Загружаю сохранённые занятия...");
     try {
       const response = await fetch("/api/library/lessons");
       let payload = null;
@@ -2924,7 +2893,7 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok" || !Array.isArray(payload.lessons)) {
-        setLibraryStatus("Could not load saved episodes.");
+        setLibraryStatus("Не удалось загрузить сохранённые занятия.");
         state.libraryLessons = [];
         renderLibraryLessons();
         return;
@@ -2934,7 +2903,7 @@
       syncLibraryBulkActions(getVisibleLibraryLessons());
       renderLibraryLessons();
     } catch (_error) {
-      setLibraryStatus("Could not load saved episodes.");
+      setLibraryStatus("Не удалось загрузить сохранённые занятия.");
       state.libraryLessons = [];
       syncLibraryBulkActions([]);
       renderLibraryLessons();
@@ -3015,7 +2984,7 @@
       return;
     }
 
-    setLibraryStatus("Preparing MP3 downloads for " + selectedIds.length + " episode(s)...");
+    setLibraryStatus("Готовлю MP3 для скачивания: " + selectedIds.length + "...");
 
     const lessonsById = new Map((state.libraryLessons || []).map(function (lesson) {
       return [String(lesson && lesson.lessonId || "").trim(), lesson];
@@ -3068,25 +3037,25 @@
     if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
       const errorLines = [];
       if (failedIds.length > 0) {
-        errorLines.push("Could not prepare MP3 downloads for: " + failedIds.join(", "));
+        errorLines.push("Не удалось подготовить MP3 для: " + failedIds.join(", "));
       }
       if (skippedMissingAudio.length > 0) {
-        errorLines.push("Episodes without downloadable MP3: " + skippedMissingAudio.join(", "));
+        errorLines.push("Занятия без MP3 для скачивания: " + skippedMissingAudio.join(", "));
       }
       showErrors(errorLines);
     }
 
     if (downloadedCount === 0) {
-      setLibraryStatus("No MP3 files were downloaded.");
+      setLibraryStatus("Ни один MP3-файл не скачан.");
       return;
     }
 
     if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
-      setLibraryStatus("Downloaded " + downloadedCount + " MP3 file(s). Some episodes were skipped.");
+      setLibraryStatus("Скачано MP3: " + downloadedCount + ". Некоторые занятия пропущены.");
       return;
     }
 
-    setLibraryStatus("Downloaded " + downloadedCount + " MP3 file(s).");
+    setLibraryStatus("Скачано MP3: " + downloadedCount + ".");
   }
 
   async function incrementLibraryLessonPlayCount(lessonId) {
@@ -3136,7 +3105,7 @@
       ? options.autoplay
       : state.autoplayOnOpen;
 
-    setLibraryStatus("Loading episode...");
+    setLibraryStatus("Открываю занятие...");
     clearErrors();
 
     try {
@@ -3149,15 +3118,8 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not load saved episode."
-        ];
-        if (payload && payload.errorMessage) {
-          errorLines.push("Details: " + payload.errorMessage);
-        }
-        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
-        showErrors(errorLines);
-        setLibraryStatus("Could not load saved episode.");
+        showErrors(buildActionFailureLines("Не удалось открыть занятие.", payload));
+        setLibraryStatus("Не удалось открыть занятие.");
         return;
       }
 
@@ -3166,8 +3128,8 @@
       );
 
       if (!normalizedResponse.lesson) {
-        showErrors(["Saved episode is missing required episode payload."]);
-        setLibraryStatus("Could not load saved episode.");
+        showErrors(["В сохранённом занятии нет данных о содержимом."]);
+        setLibraryStatus("Не удалось открыть занятие.");
         return;
       }
 
@@ -3220,20 +3182,20 @@
         applyDownloadState();
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
-        setLibraryStatus("Loaded episode preview: " + getConsolidatedLessonHeading(state.lesson));
+        dom.audioNotice.textContent = "Только текст: звука, синхронизации и скачивания у этого занятия нет.";
+        setLibraryStatus("Открыт текст занятия: " + getConsolidatedLessonHeading(state.lesson));
         return;
       }
 
       if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Saved episode text is available, but audio playback metadata was incomplete.";
+        dom.audioNotice.textContent = "Текст занятия сохранён, но данные для воспроизведения звука неполные.";
         if (state.syncInstances.length === 0) {
-          normalizedResponse.missingSyncFields.push("sync.instances (empty)");
+          normalizedResponse.missingSyncFields.push("sync.instances (пусто)");
         }
         showPhase6MissingFieldsError(normalizedResponse);
-        setLibraryStatus("Loaded episode with incomplete playback metadata.");
+        setLibraryStatus("Занятие открыто, но данные воспроизведения неполные.");
         return;
       }
 
@@ -3245,10 +3207,10 @@
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
-      setLibraryStatus("Loaded episode: " + getConsolidatedLessonHeading(state.lesson));
+      setLibraryStatus("Открыто занятие: " + getConsolidatedLessonHeading(state.lesson));
     } catch (_error) {
-      showErrors(["Could not load saved episode."]);
-      setLibraryStatus("Could not load saved episode.");
+      showErrors(["Не удалось открыть занятие."]);
+      setLibraryStatus("Не удалось открыть занятие.");
     }
   }
 
@@ -3258,7 +3220,7 @@
       return;
     }
 
-    setLibraryStatus("Deleting episode...");
+    setLibraryStatus("Удаляю занятие...");
 
     try {
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
@@ -3273,26 +3235,19 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not delete saved episode."
-        ];
-        if (payload && payload.errorMessage) {
-          errorLines.push("Details: " + payload.errorMessage);
-        }
-        errorLines.push("Error codes: " + String((payload && payload.errorCodes ? payload.errorCodes : []).join(", ") || "none"));
-        showErrors(errorLines);
-        setLibraryStatus("Could not delete saved episode.");
+        showErrors(buildActionFailureLines("Не удалось удалить занятие.", payload));
+        setLibraryStatus("Не удалось удалить занятие.");
         return;
       }
 
       state.librarySelectedLessonIds.delete(normalizedId);
       await refreshLibraryLessons();
       if (state.currentLoadedLibraryLessonId === normalizedId) {
-        setLibraryStatus("Deleted episode from library. The currently loaded episode remains open until you switch.");
+        setLibraryStatus("Занятие удалено из библиотеки. Открытое занятие остаётся на экране, пока вы не перейдёте дальше.");
       }
     } catch (_error) {
-      showErrors(["Could not delete saved episode."]);
-      setLibraryStatus("Could not delete saved episode.");
+      showErrors(["Не удалось удалить занятие."]);
+      setLibraryStatus("Не удалось удалить занятие.");
     }
   }
 
@@ -3300,9 +3255,9 @@
     const count = Number(episodeCount) || 1;
     if (dom.deleteConfirmMessage) {
       if (count === 1) {
-        dom.deleteConfirmMessage.textContent = "Are you sure you want to delete this episode? This cannot be undone.";
+        dom.deleteConfirmMessage.textContent = "Удалить это занятие? Это нельзя отменить.";
       } else {
-        dom.deleteConfirmMessage.textContent = "Are you sure you want to delete " + count + " selected episodes? This cannot be undone.";
+        dom.deleteConfirmMessage.textContent = "Удалить выбранные занятия (" + count + ")? Это нельзя отменить.";
       }
     }
     state.pendingDeleteEpisodeId = episodeId;
@@ -3329,7 +3284,7 @@
     
     if (bulkIds) {
       // Bulk delete
-      setLibraryStatus("Deleting " + bulkIds.length + " episodes...");
+      setLibraryStatus("Удаляю занятия: " + bulkIds.length + "...");
 
       let deletedCount = 0;
       const failedIds = [];
@@ -3363,22 +3318,22 @@
 
       if (failedIds.length > 0) {
         showErrors([
-          "Some selected episodes could not be deleted.",
-          "Failed IDs: " + failedIds.join(", ")
+          "Некоторые выбранные занятия не удалось удалить.",
+          "Идентификаторы: " + failedIds.join(", ")
         ]);
       }
 
       if (deletedCount > 0 && failedIds.length === 0) {
-        setLibraryStatus("Deleted " + deletedCount + " episodes.");
+        setLibraryStatus("Удалено занятий: " + deletedCount + ".");
         return;
       }
 
       if (deletedCount > 0) {
-        setLibraryStatus("Deleted " + deletedCount + " episodes. " + failedIds.length + " failed.");
+        setLibraryStatus("Удалено занятий: " + deletedCount + ". Не удалось удалить: " + failedIds.length + ".");
         return;
       }
 
-      setLibraryStatus("Could not delete selected episodes.");
+      setLibraryStatus("Не удалось удалить выбранные занятия.");
       return;
     }
     
@@ -3387,7 +3342,7 @@
       await deleteLibraryLesson(singleId);
       if (state.currentLoadedLibraryLessonId === singleId) {
         applyRoute({ view: "library", episodeId: null });
-        setLibraryStatus("Episode deleted. Returning to saved episodes.");
+        setLibraryStatus("Занятие удалено. Возвращаюсь к списку занятий.");
       }
     }
   }
@@ -3419,7 +3374,7 @@
 
       const newName = input.value.trim();
       if (!newName) {
-        setLibraryStatus("Episode name cannot be empty.");
+        setLibraryStatus("Название занятия не может быть пустым.");
         return;
       }
 
@@ -3451,7 +3406,7 @@
       return;
     }
 
-    setLibraryStatus("Renaming episode...");
+    setLibraryStatus("Переименовываю занятие...");
 
     try {
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(episodeId), {
@@ -3468,14 +3423,8 @@
       }
 
       if (!response.ok || !payload || payload.status !== "ok") {
-        const errorLines = [
-          payload && payload.userMessage ? payload.userMessage : "Could not rename episode."
-        ];
-        if (payload && payload.errorMessage) {
-          errorLines.push("Details: " + payload.errorMessage);
-        }
-        showErrors(errorLines);
-        setLibraryStatus("Could not rename episode.");
+        showErrors(buildActionFailureLines("Не удалось переименовать занятие.", payload));
+        setLibraryStatus("Не удалось переименовать занятие.");
         dom.lessonTitle.style.display = "";
         return;
       }
@@ -3483,10 +3432,10 @@
       dom.lessonTitle.textContent = newName;
       dom.lessonTitle.style.display = "";
       await refreshLibraryLessons();
-      setLibraryStatus("Episode renamed to: " + newName);
+      setLibraryStatus("Занятие переименовано: " + newName);
     } catch (_error) {
-      showErrors(["Could not rename episode."]);
-      setLibraryStatus("Could not rename episode.");
+      showErrors(["Не удалось переименовать занятие."]);
+      setLibraryStatus("Не удалось переименовать занятие.");
       dom.lessonTitle.style.display = "";
     }
   }
@@ -3511,7 +3460,7 @@
     }
     updateEpisodeFavoriteBtnState();
     await refreshLibraryLessons();
-    setLibraryStatus(newFavoriteState ? "Episode starred." : "Episode unstarred.");
+    setLibraryStatus(newFavoriteState ? "Занятие добавлено в избранное." : "Занятие убрано из избранного.");
   }
 
   function updateEpisodeFavoriteBtnState() {
@@ -3520,8 +3469,8 @@
     }
     const isFavorite = Boolean(state.lesson.isFavorite);
     dom.episodeFavoriteBtn.textContent = isFavorite ? "★" : "☆";
-    dom.episodeFavoriteBtn.title = isFavorite ? "Unstar" : "Star";
-    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Unstar episode" : "Star episode");
+    dom.episodeFavoriteBtn.title = isFavorite ? "Убрать из избранного" : "В избранное";
+    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Убрать занятие из избранного" : "Добавить занятие в избранное");
     if (isFavorite) {
       dom.episodeFavoriteBtn.classList.add("is-favorite");
     } else {
@@ -3613,85 +3562,85 @@
 
     dom.developerReviewGrid.innerHTML = "";
 
-    appendReviewRow("Request ID", review.requestId);
-    appendReviewRow("Format version", review.formatVersion);
-    appendReviewRow("Episode type", review.episodeType);
-    appendReviewRow("Canonical format", review.format);
-    appendReviewRow("Canonical episode type", review.episode_type);
+    appendReviewRow("ID запроса", review.requestId);
+    appendReviewRow("Версия формата", review.formatVersion);
+    appendReviewRow("Тип занятия", review.episodeType);
+    appendReviewRow("Основной формат", review.format);
+    appendReviewRow("Основной тип занятия", review.episode_type);
 
     const orchestrationReviewMeta = normalizedResponse && normalizedResponse.validationMeta
       && typeof normalizedResponse.validationMeta === "object"
       ? normalizedResponse.validationMeta
       : {};
     if (orchestrationReviewMeta.plannerMode) {
-      appendReviewRow("Planner mode", orchestrationReviewMeta.plannerMode);
+      appendReviewRow("Планировщик (режим)", orchestrationReviewMeta.plannerMode);
     }
     if (orchestrationReviewMeta.requestedPracticeFormat) {
-      appendReviewRow("Requested practice format", orchestrationReviewMeta.requestedPracticeFormat);
+      appendReviewRow("Запрошенный формат", orchestrationReviewMeta.requestedPracticeFormat);
     }
     if (orchestrationReviewMeta.selectedPracticeFormat) {
-      appendReviewRow("Selected practice format", orchestrationReviewMeta.selectedPracticeFormat);
+      appendReviewRow("Выбранный формат", orchestrationReviewMeta.selectedPracticeFormat);
     }
     if (orchestrationReviewMeta.groundingMode) {
-      appendReviewRow("Grounding mode", orchestrationReviewMeta.groundingMode);
+      appendReviewRow("Опора на материал (режим)", orchestrationReviewMeta.groundingMode);
     }
     if (Number.isFinite(Number(orchestrationReviewMeta.plannerConfidence))) {
-      appendReviewRow("Planner confidence", Number(orchestrationReviewMeta.plannerConfidence));
+      appendReviewRow("Уверенность планировщика", Number(orchestrationReviewMeta.plannerConfidence));
     }
 
-    appendReviewRow("Generation mode", review.generationMode);
-    appendReviewRow("Speech provider", review.speechProvider);
-    appendReviewRow("Requested topic", review.requestedTopic);
-    appendReviewRow("Settings used", buildSettingsSummary(review.settings));
-    appendReviewRow("Repair applied", review.repairApplied);
-    appendReviewRow("Calculated estimated duration", review.calculatedEstimatedDurationSec, { unit: "sec" });
-    appendReviewRow("Duration band", review.durationBand);
-    appendReviewRow("Warning codes", review.warningCodes);
-    appendReviewRow("Error codes", review.errorCodes);
-    appendReviewRow("Generation milestones", formatGenerationMilestonesSummary(normalizedResponse && normalizedResponse.generationLog));
-    appendReviewRow("Experimental diagnostics", review.experimentalDiagnosticsSummary);
+    appendReviewRow("Как создано (режим)", review.generationMode);
+    appendReviewRow("Провайдер озвучки", review.speechProvider);
+    appendReviewRow("Запрошенная тема", review.requestedTopic);
+    appendReviewRow("Использованные настройки", buildSettingsSummary(review.settings));
+    appendReviewRow("Было исправление", review.repairApplied);
+    appendReviewRow("Расчётная длительность", review.calculatedEstimatedDurationSec, { unit: "с" });
+    appendReviewRow("Диапазон длительности", review.durationBand);
+    appendReviewRow("Коды предупреждений", review.warningCodes);
+    appendReviewRow("Коды ошибок", review.errorCodes);
+    appendReviewRow("Этапы создания", formatGenerationMilestonesSummary(normalizedResponse && normalizedResponse.generationLog));
+    appendReviewRow("Экспериментальная диагностика", review.experimentalDiagnosticsSummary);
 
     if (naturalnessReviewSummary.warningCodeCount && naturalnessReviewSummary.warningCodeCount > 0) {
-      appendReviewRow("Naturalness warnings", naturalnessReviewSummary.warningCodeCount);
-      appendReviewRow("Naturalness warning codes", naturalnessReviewSummary.warningCodes);
+      appendReviewRow("Предупреждения о естественности", naturalnessReviewSummary.warningCodeCount);
+      appendReviewRow("Коды предупреждений о естественности", naturalnessReviewSummary.warningCodes);
       if (naturalnessReviewSummary.findings && naturalnessReviewSummary.findings.length > 0) {
         const findingMessages = naturalnessReviewSummary.findings
           .map(f => `${f.code}: ${f.message}`)
           .join(" | ");
-        appendReviewRow("Naturalness findings", findingMessages);
+        appendReviewRow("Замечания о естественности", findingMessages);
       }
     }
 
-    appendReviewRow("Duration review basis", durationReview.basis || "observational");
-    appendReviewRow("Duration review practice length", durationReview.practiceLength);
-    appendReviewRow("Duration review estimated", durationReview.estimatedDurationSec, { unit: "sec" });
-    appendReviewRow("Duration review actual audio", durationReview.actualAudioDurationSec, { unit: "sec" });
-    appendReviewRow("Duration review sync", durationReview.syncDurationSec, { unit: "sec" });
-    appendReviewRow("Duration calibration ran", durationReview.calibrationApplied);
-    appendReviewRow("Duration calibration status", durationReview.calibrationStatus);
-    appendReviewRow("Estimate-to-actual delta", durationReview.estimateToActualDeltaSec, { unit: "sec" });
+    appendReviewRow("Основа проверки длительности", durationReview.basis || "observational");
+    appendReviewRow("Длина занятия при проверке", durationReview.practiceLength);
+    appendReviewRow("Расчётная длительность при проверке", durationReview.estimatedDurationSec, { unit: "с" });
+    appendReviewRow("Фактическая длительность звука", durationReview.actualAudioDurationSec, { unit: "с" });
+    appendReviewRow("Длительность синхронизации", durationReview.syncDurationSec, { unit: "с" });
+    appendReviewRow("Калибровка длительности выполнена", durationReview.calibrationApplied);
+    appendReviewRow("Статус калибровки длительности", durationReview.calibrationStatus);
+    appendReviewRow("Расхождение расчёта и факта", durationReview.estimateToActualDeltaSec, { unit: "с" });
 
-    appendReviewRow("Playback instance count", review.playbackInstanceCount);
-    appendReviewRow("Unique synthesis request count", review.uniqueSynthesisRequestCount);
-    appendReviewRow("MP3/audio duration", review.audioDurationMs, { unit: "ms" });
-    appendReviewRow("Sync duration", review.syncDurationMs, { unit: "ms" });
-    appendReviewRow("Audio/sync duration delta", review.audioSyncDurationDeltaMs, { unit: "ms" });
+    appendReviewRow("Число воспроизводимых фрагментов", review.playbackInstanceCount);
+    appendReviewRow("Число уникальных запросов озвучки", review.uniqueSynthesisRequestCount);
+    appendReviewRow("Длительность MP3", review.audioDurationMs, { unit: "мс" });
+    appendReviewRow("Длительность синхронизации", review.syncDurationMs, { unit: "мс" });
+    appendReviewRow("Расхождение звука и синхронизации", review.audioSyncDurationDeltaMs, { unit: "мс" });
     appendReviewRow(
-      "MP3 source",
+      "Источник MP3",
       summarizeArtifactSource(review.artifacts && review.artifacts.audioSrc, {
         sourceLabel: "MP3",
         byteLength: review.artifacts && review.artifacts.audioByteLength
       })
     );
-    appendReviewRow("MP3 byte length", review.artifacts && review.artifacts.audioByteLength);
+    appendReviewRow("Размер MP3, байт", review.artifacts && review.artifacts.audioByteLength);
     appendReviewRow(
-      "Script source",
+      "Источник текста",
       summarizeArtifactSource(review.artifacts && review.artifacts.scriptSrc, {
-        sourceLabel: "Script",
+        sourceLabel: "Текст",
         byteLength: review.artifacts && review.artifacts.scriptByteLength
       })
     );
-    appendReviewRow("Script byte length", review.artifacts && review.artifacts.scriptByteLength);
+    appendReviewRow("Размер текста, байт", review.artifacts && review.artifacts.scriptByteLength);
 
     dom.developerReviewPanel.hidden = false;
     dom.developerReviewPanel.open = false;
@@ -3863,8 +3812,8 @@
 
     dom.audioDownload.hidden = !view.audio.visible;
     dom.audioDownload.textContent = view.audio.text;
-    dom.audioDownload.setAttribute("aria-label", "Download MP3");
-    dom.audioDownload.title = "Download MP3";
+    dom.audioDownload.setAttribute("aria-label", "Скачать MP3");
+    dom.audioDownload.title = "Скачать MP3";
     if (view.audio.visible) {
       dom.audioDownload.href = view.audio.href;
       dom.audioDownload.download = view.audio.downloadName;
@@ -3875,8 +3824,8 @@
 
     dom.scriptDownload.hidden = !view.script.visible;
     dom.scriptDownload.textContent = view.script.text;
-    dom.scriptDownload.setAttribute("aria-label", "Download script");
-    dom.scriptDownload.title = "Download script";
+    dom.scriptDownload.setAttribute("aria-label", "Скачать текст");
+    dom.scriptDownload.title = "Скачать текст";
     if (view.script.visible) {
       dom.scriptDownload.href = view.script.href;
       dom.scriptDownload.download = view.script.downloadName;
@@ -3918,12 +3867,12 @@
       icon.setAttribute("aria-hidden", "true");
       leftRail.appendChild(icon);
 
-      const ariaLabelParts = ["Segment: ", label || ""];
+      const ariaLabelParts = ["Фраза: ", label || ""];
       if (roleBadge.label) {
         ariaLabelParts.push(". ", roleBadge.label);
       }
       if (repeatBadge.visible) {
-        ariaLabelParts.push(". Repeats: ", String(repeatBadge.count));
+        ariaLabelParts.push(". Повторов: ", String(repeatBadge.count));
       }
       const debugEntries = buildTranscriptDebugEntries(line);
       if (debugEntries.length > 0) {
@@ -4056,8 +4005,8 @@
 
   function buildGeneratedScriptFallback(lessonModel) {
     const exportLines = [];
-    exportLines.push("Title: " + (lessonModel.title || "Episode"));
-    exportLines.push("Topic: " + (lessonModel.topic || ""));
+    exportLines.push("Название: " + (lessonModel.title || "Занятие"));
+    exportLines.push("Тема: " + (lessonModel.topic || ""));
     exportLines.push("");
 
     for (const section of lessonModel.sections || []) {
@@ -4104,7 +4053,7 @@
   function showRepairStatus(validationMeta, diagnostics) {
     const details = [];
     if (validationMeta && validationMeta.repairApplied) {
-      details.push("Repair was applied once before finalizing this episode.");
+      details.push("Перед сохранением текст занятия один раз исправили автоматически.");
     }
 
     if (details.length === 0) {
@@ -4120,9 +4069,9 @@
   function showPhase6MissingFieldsError(normalizedResponse) {
     const fields = normalizedResponse.missingAudioFields.concat(normalizedResponse.missingSyncFields);
     showErrors([
-      "Episode script was generated, but required audio playback metadata is incomplete.",
-      "Missing fields: " + fields.join(", "),
-      "Try generating again."
+      "Текст занятия создан, но данные для воспроизведения звука неполные.",
+      "Не хватает полей: " + fields.join(", "),
+      "Попробуйте создать занятие ещё раз."
     ]);
   }
 
@@ -4175,26 +4124,26 @@
         const thumbnail = document.createElement("img");
         thumbnail.className = "reference-image-thumb";
         thumbnail.src = image.dataUrl;
-        thumbnail.alt = "Reference image " + position + " of " + total;
+        thumbnail.alt = "Картинка " + position + " из " + total;
         item.appendChild(thumbnail);
 
         const label = document.createElement("span");
         label.className = "reference-image-item-label";
-        label.textContent = "Image " + position + " of " + total;
+        label.textContent = "Картинка " + position + " из " + total;
         item.appendChild(label);
 
         const actions = document.createElement("div");
         actions.className = "reference-image-item-actions";
         actions.appendChild(buildReferenceImageItemButton(
-          "Earlier", "Move image " + position + " earlier", index === 0,
+          "Выше", "Поставить картинку " + position + " раньше", index === 0,
           function () { moveReferenceImage(index, -1); }
         ));
         actions.appendChild(buildReferenceImageItemButton(
-          "Later", "Move image " + position + " later", index === total - 1,
+          "Ниже", "Поставить картинку " + position + " позже", index === total - 1,
           function () { moveReferenceImage(index, 1); }
         ));
         actions.appendChild(buildReferenceImageItemButton(
-          "Remove", "Remove image " + position, false,
+          "Убрать", "Убрать картинку " + position, false,
           function () { removeReferenceImage(index); }
         ));
         item.appendChild(actions);
@@ -4244,7 +4193,7 @@
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
-    dom.generateBtn.textContent = state.reuseSource ? "Generate as new" : "Generate Episode";
+    dom.generateBtn.textContent = state.reuseSource ? "Создать как новое" : "Создать занятие";
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
       dom.regenerateBtn.hidden = !state.reuseSource;
@@ -4260,16 +4209,16 @@
 
   function validateReferenceImageFile(file) {
     if (!file) {
-      return { valid: false, errorCode: "REFERENCE_IMAGE_REQUIRED", message: "Please choose an image." };
+      return { valid: false, errorCode: "REFERENCE_IMAGE_REQUIRED", message: "Выберите картинку." };
     }
 
     const mimeType = String(file.type || "").trim().toLowerCase();
     if (!REFERENCE_IMAGE_MIME_TYPES.has(mimeType)) {
-      return { valid: false, errorCode: "REFERENCE_IMAGE_TYPE_UNSUPPORTED", message: "Only PNG, JPEG, or WebP images are supported." };
+      return { valid: false, errorCode: "REFERENCE_IMAGE_TYPE_UNSUPPORTED", message: "Поддерживаются только картинки PNG, JPEG и WebP." };
     }
 
     if (Number(file.size) > REFERENCE_IMAGE_MAX_BYTES) {
-      return { valid: false, errorCode: "REFERENCE_IMAGE_TOO_LARGE", message: "Image is too large. Choose a smaller file." };
+      return { valid: false, errorCode: "REFERENCE_IMAGE_TOO_LARGE", message: "Картинка слишком большая. Выберите файл поменьше." };
     }
 
     return { valid: true, mimeType };
@@ -4286,7 +4235,7 @@
     const messageConfig = messages && typeof messages === "object" ? messages : {};
     const candidates = Array.isArray(files) ? files.filter(Boolean) : [];
     if (candidates.length === 0) {
-      showErrors([messageConfig.missingMessage || "Please choose an image."]);
+      showErrors([messageConfig.missingMessage || "Выберите картинку."]);
       return false;
     }
 
@@ -4300,7 +4249,7 @@
         // Re-check at the moment of adding: another drop or paste may have
         // filled the form while this file was being read.
         if (state.referenceImages.length >= REFERENCE_IMAGE_MAX_COUNT) {
-          problems.push("At most " + REFERENCE_IMAGE_MAX_COUNT + " images can be attached.");
+          problems.push("Можно приложить не больше " + REFERENCE_IMAGE_MAX_COUNT + " картинок.");
           break;
         }
         state.referenceImages.push({
@@ -4310,7 +4259,7 @@
           name: typeof file.name === "string" ? file.name : ""
         });
       } catch (_error) {
-        problems.push(messageConfig.invalidReadMessage || "An image could not be read. Try selecting another file.");
+        problems.push(messageConfig.invalidReadMessage || "Не удалось прочитать картинку. Попробуйте выбрать другой файл.");
       }
     }
 
@@ -4330,7 +4279,7 @@
         resolve(String(reader.result || ""));
       };
       reader.onerror = function () {
-        reject(new Error("Failed to read image"));
+        reject(new Error("Не удалось прочитать картинку"));
       };
       reader.readAsDataURL(file);
     });
@@ -4359,7 +4308,7 @@
     if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
       return PROGRESS_STAGE_LABELS[key];
     }
-    return key || "Processing";
+    return key || "Обработка";
   }
 
   function normalizeProgressStage(stage) {
@@ -4608,12 +4557,12 @@
       return;
     }
     if (dom.regenerateConfirmMessage) {
-      dom.regenerateConfirmMessage.textContent = "This replaces the content of "
-        + (reuse.displayName ? "\u201c" + reuse.displayName + "\u201d" : "the original episode")
-        + " with a new version generated from this form. Its link, name, favorite status and creation date stay the same. "
-        + "The current version is kept so you can restore it once."
+      dom.regenerateConfirmMessage.textContent = "Содержимое занятия "
+        + (reuse.displayName ? "\u00ab" + reuse.displayName + "\u00bb" : "(исходного)")
+        + " будет заменено новой версией, созданной по этой форме. Ссылка, название, избранное и дата создания останутся прежними. "
+        + "Текущая версия сохранится, и её можно будет вернуть один раз."
         + (reuse.previousVersionAvailable
-          ? " The previous version saved for it earlier will be permanently removed."
+          ? " Ранее сохранённая предыдущая версия будет удалена навсегда."
           : "");
     }
     if (dom.regenerateConfirmModal) {
@@ -4637,7 +4586,7 @@
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
     if (!text && state.referenceImages.length === 0) {
-      showErrors(["Enter some text or add an image before generating."]);
+      showErrors(["Введите текст или добавьте картинку, прежде чем создавать занятие."]);
       return;
     }
 
@@ -4674,21 +4623,16 @@
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {
-        const errorLines = [
-          (payload && payload.userMessage) || "Could not generate a valid episode. Your input was preserved. Please retry."
-        ];
+        const failure = RuMessages.describeGenerationFailure(payload);
+        const errorLines = [failure.headline].concat(failure.hints);
         if (regenerateLessonId) {
-          errorLines.push("The existing episode was not changed. Your edits are still in this form.");
-        }
-        for (const explanation of describeKnownGenerationFailures(payload && payload.errorCodes)) {
-          errorLines.push(explanation);
+          errorLines.push("Существующее занятие не изменилось. Ваши правки остались в форме.");
         }
         if (payload && payload.orchestrationStage) {
-          errorLines.push("Stage: " + String(payload.orchestrationStage));
+          const stageKey = String(payload.orchestrationStage);
+          errorLines.push("Этап: " + (PROGRESS_STAGE_LABELS[stageKey] || stageKey));
         }
-        if (payload && payload.errorMessage) {
-          errorLines.push("Details: " + payload.errorMessage);
-        }
+        // Reviewer notes are free English text written for developers; they are shown as such, after the Russian explanation.
         const validationDiagnostics = payload && payload.validationMeta
           && Array.isArray(payload.validationMeta.diagnostics)
           ? payload.validationMeta.diagnostics
@@ -4710,19 +4654,17 @@
             return String(item || "").trim();
           })
           .filter(Boolean);
-        if (combinedDiagnostics.length > 0) {
-          for (const line of combinedDiagnostics.slice(0, 4)) {
-            errorLines.push("Diagnostic: " + line);
-          }
+        for (const line of combinedDiagnostics.slice(0, 4)) {
+          errorLines.push("Техническая подробность: " + line);
         }
-        errorLines.push("Error codes: " + String(((payload && payload.errorCodes) || []).join(", ") || "none"));
+        errorLines.push("Коды ошибок: " + String(((payload && payload.errorCodes) || []).join(", ") || "нет"));
         showErrors(errorLines);
         return;
       }
 
       const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
       if (!normalizedResponse.lesson) {
-        showErrors(["Generation succeeded but episode payload is missing."]);
+        showErrors(["Занятие создано, но в ответе нет его содержимого."]);
         return;
       }
 
@@ -4757,7 +4699,7 @@
           state.reuseSource.previousVersionAvailable = payload.previousVersionAvailable === true;
         }
         showEpisodeActionStatus(
-          "Episode regenerated. The version it replaced is kept: use \u201cRestore previous version\u201d to switch back."
+          "Занятие создано заново. Заменённая версия сохранена: нажмите «Вернуть предыдущую версию», чтобы переключиться обратно."
         );
       }
 
@@ -4773,7 +4715,7 @@
         applyDownloadState();
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Transcript-only episode: audio, sync, and downloads are not attached.";
+        dom.audioNotice.textContent = "Только текст: звука, синхронизации и скачивания у этого занятия нет.";
         refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
         return;
       }
@@ -4787,9 +4729,9 @@
       if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
         dom.playerWrap.hidden = true;
         dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Episode text is available, but audio playback metadata was incomplete.";
+        dom.audioNotice.textContent = "Текст занятия есть, но данные для воспроизведения звука неполные.";
         if (state.syncInstances.length === 0) {
-          normalizedResponse.missingSyncFields.push("sync.instances (empty)");
+          normalizedResponse.missingSyncFields.push("sync.instances (пусто)");
         }
         showPhase6MissingFieldsError(normalizedResponse);
         refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
@@ -4807,8 +4749,8 @@
       refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
     } catch (_error) {
       showErrors([
-        "Could not generate a valid episode. Your input was preserved. Please retry.",
-        "Network or server error occurred while contacting /api/generate-episode."
+        RuMessages.DEFAULT_FAILURE,
+        "Нет связи с сервером. Проверьте, что приложение запущено, и попробуйте ещё раз."
       ]);
     } finally {
       stopProgressElapsedTimer();

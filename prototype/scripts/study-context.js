@@ -26,12 +26,13 @@
   const COURSE_NAME = "Minna no Nihongo";
   const DEFAULT_PRACTICE_FORMAT = "active_production_drill";
   const DEFAULT_PRACTICE_LENGTH = "normal";
+  const LESSON_STATUS_LABELS = Object.freeze({ studying: "изучаю" });
   const MIN_LESSON = 1;
   const MAX_LESSON = 50;
   const KIND_LABELS = Object.freeze({
-    target: "target",
-    supporting: "supporting word",
-    usage_rule: "usage rule"
+    target: "грамматика",
+    supporting: "слово-помощник",
+    usage_rule: "правило употребления"
   });
 
   // Free-text items are separated by commas, Japanese commas, semicolons, slashes or
@@ -41,6 +42,16 @@
       .split(/[\n,\u3001\uFF0C;\uFF1B/\uFF0F]+/)
       .map(function (item) { return item.replace(/\s+/g, " ").trim(); })
       .filter(Boolean);
+  }
+
+  // 1 тема, 2 темы, 5 тем (11-14 are always "тем").
+  function pluralTopics(count) {
+    const n = Math.abs(Number(count)) % 100;
+    const last = n % 10;
+    if (n > 10 && n < 20) { return "тем"; }
+    if (last === 1) { return "тема"; }
+    if (last >= 2 && last <= 4) { return "темы"; }
+    return "тем";
   }
 
   function formatFocus(focus) {
@@ -79,16 +90,16 @@
     return selectedTopics(context, catalogIndex).length > 0 || legacyFocus(context).length > 0;
   }
 
-  // "Minna no Nihongo · Lesson 25 (studying) · ～たら, ～ても · Review: 2 topics"
+  // "Minna no Nihongo · Урок 25 (изучаю) · ～たら, ～ても · Повторение: 2 темы"
   function describeStudyContext(context, catalogIndex) {
     if (!context) {
       return "";
     }
     const labels = selectedTopics(context, catalogIndex).map(topicLabel).concat(legacyFocus(context));
     const reviewCount = Array.isArray(context.reviewTopicIds) ? context.reviewTopicIds.length : 0;
-    return COURSE_NAME + " \u00B7 Lesson " + context.currentLesson + " (" + context.currentLessonStatus + ") \u00B7 "
-      + (labels.length > 0 ? labels.join(", ") : "no topics selected")
-      + (reviewCount > 0 ? " \u00B7 Review: " + reviewCount + (reviewCount === 1 ? " topic" : " topics") : "");
+    return COURSE_NAME + " \u00B7 Урок " + context.currentLesson + " (" + (LESSON_STATUS_LABELS[context.currentLessonStatus] || context.currentLessonStatus) + ") \u00B7 "
+      + (labels.length > 0 ? labels.join(", ") : "темы не выбраны")
+      + (reviewCount > 0 ? " \u00B7 Повторение: " + reviewCount + " " + pluralTopics(reviewCount) : "");
   }
 
   // Prior exposure is derived from the lesson number. It is never stored and never
@@ -239,7 +250,7 @@
 
   function mixedReviewState(context, catalogIndex) {
     if (!context || !catalogIndex) {
-      return { ok: false, reason: "unavailable", message: "Study context is unavailable." };
+      return { ok: false, reason: "unavailable", message: "Данные об обучении недоступны." };
     }
     const lesson = context.currentLesson;
     const current = selectedTopics(context, catalogIndex).filter(function (topic) { return topic.lessonNumber === lesson; });
@@ -250,22 +261,22 @@
       return {
         ok: false,
         reason: "targets_required",
-        message: "Mixed Review needs at least one grammar target ticked in lesson " + lesson
-          + " and one grammar target ticked from an earlier lesson. Press Edit and tick them (supporting words and usage rules do not count as targets)."
+        message: "Для смешанного повторения отметьте хотя бы одну грамматическую тему урока " + lesson
+          + " и одну грамматическую тему более раннего урока. Нажмите «Изменить» и отметьте их (слова-помощники и правила употребления темами для упражнений не считаются)."
       };
     }
     if (currentTargets.length === 0) {
       return {
         ok: false,
         reason: "current_target_required",
-        message: "Mixed Review also needs a grammar target ticked in lesson " + lesson + " (supporting words and usage rules do not count as targets). Press Edit."
+        message: "Для смешанного повторения нужна ещё грамматическая тема урока " + lesson + " (слова-помощники и правила употребления не считаются). Нажмите «Изменить»."
       };
     }
     if (reviewTargets.length === 0) {
       return {
         ok: false,
         reason: "review_target_required",
-        message: "Mixed Review also needs a grammar target ticked from an earlier lesson (supporting words and usage rules do not count as targets). Press Edit."
+        message: "Для смешанного повторения нужна ещё грамматическая тема более раннего урока (слова-помощники и правила употребления не считаются). Нажмите «Изменить»."
       };
     }
     return { ok: true, current: current, earlier: earlier, currentTargets: currentTargets, reviewTargets: reviewTargets };
@@ -277,11 +288,11 @@
 
   // The visible line shown next to the form: exactly which topics will be sent.
   function describeMixedReviewIntent(current, earlier) {
-    const heading = function (topic) { return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "supporting word" : "usage rule") + ", context only)"); };
-    return "Mixed Review will be generated from your saved topics. Current lesson: " + current.map(heading).join(", ")
-      + ". Earlier lessons: " + earlier.map(function (topic) { return heading(topic) + " [L" + topic.lessonNumber + "]"; }).join(", ")
-      + ". A normal 10-item episode has " + MIXED_CURRENT_COUNT + " items on the current lesson and " + MIXED_REVIEW_COUNT
-      + " on earlier topics, in mixed order. If you ticked more earlier targets than item slots, a random selection is used each time.";
+    const heading = function (topic) { return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "слово-помощник" : "правило употребления") + ", только для контекста)"); };
+    return "Смешанное повторение будет создано по вашим сохранённым темам. Текущий урок: " + current.map(heading).join(", ")
+      + ". Прошлые уроки: " + earlier.map(function (topic) { return heading(topic) + " [урок " + topic.lessonNumber + "]"; }).join(", ")
+      + ". В обычном занятии из 10 заданий " + MIXED_CURRENT_COUNT + " на текущий урок и " + MIXED_REVIEW_COUNT
+      + " на прошлые темы, вперемешку. Если вы отметили больше прошлых тем, чем заданий, каждый раз берётся случайная выборка.";
   }
 
   // The request text for a Mixed Review, and the explicit intent that travels with
@@ -357,24 +368,31 @@
       .some(function (text) { return text && squash(text).indexOf(needle) !== -1; });
   }
 
+  const ERROR_MESSAGES = Object.freeze({
+    STUDY_CONTEXT_CORRUPT: "Файл с данными об обучении повреждён. Нажмите «Изменить» и «Сохранить», чтобы заменить его; копия нечитаемого файла сохраняется.",
+    STUDY_CONTEXT_FOCUS_UNCHANGED_FOR_NEW_LESSON: "Урок изменился, а прежний фокус остался. Выберите темы нового урока или очистите поле «Другой фокус».",
+    STUDY_CONTEXT_INVALID: "Данные об обучении заполнены неверно. Проверьте номер урока, выбранные темы и поле «Другой фокус».",
+    STUDY_CONTEXT_WRITE_FAILED: "Не удалось сохранить данные об обучении. Попробуйте ещё раз."
+  });
+
   const MESSAGES = Object.freeze({
-    focusRequired: "Select at least one topic of the current lesson (press Edit) to use the lesson shortcut. A lesson number alone does not say what to practise.",
-    filled: "Request prepared below. Edit it if you like, then press Generate Episode. Nothing has been generated yet.",
-    refreshed: "Request updated for the current lesson. Nothing has been generated yet.",
-    unchanged: "The request is already prepared for the current lesson.",
-    kept: "Your request already has text, so it was left as you wrote it. Clear the field to prepare the current lesson again.",
-    reusing: "You are reusing a saved episode's inputs. Press New to start a fresh request first.",
-    unavailable: "Study context is unavailable.",
-    catalogUnavailable: "The topic catalog could not be loaded, so topics cannot be picked right now.",
-    saved: "Saved. Nothing has been generated.",
-    lessonChanged: "The lesson changed, so the previous lesson's topics are no longer selected. Pick this lesson's topics. Earlier lessons are not marked as completed or mastered.",
-    mixedFilled: "Mixed Review request prepared below. The topics it will use are listed above the request box. Edit the text if you like, then press Generate Episode. Nothing has been generated yet.",
-    mixedRefreshed: "Mixed Review request updated. Nothing has been generated yet.",
-    mixedUnchanged: "The Mixed Review request is already prepared.",
-    handoff: "Запрос подготовлен из тем, выбранных в разделе «Практика». Проверьте его и нажмите Generate Episode. Ничего ещё не создано.",
+    focusRequired: "Чтобы воспользоваться кнопкой урока, отметьте хотя бы одну тему текущего урока (кнопка «Изменить»). Один номер урока не говорит, что именно тренировать.",
+    filled: "Запрос подготовлен ниже. Текст запроса служебный (инструкция для ИИ), его можно править. Затем нажмите «Создать занятие». Пока ничего не создано.",
+    refreshed: "Запрос обновлён для текущего урока. Пока ничего не создано.",
+    unchanged: "Запрос для текущего урока уже подготовлен.",
+    kept: "В запросе уже есть текст, поэтому он оставлен как вы написали. Очистите поле, чтобы подготовить запрос для текущего урока заново.",
+    reusing: "Вы используете исходные данные сохранённого занятия. Сначала начните новый запрос кнопкой «Создать».",
+    unavailable: "Данные об обучении недоступны.",
+    catalogUnavailable: "Не удалось загрузить каталог тем, поэтому выбрать темы сейчас нельзя.",
+    saved: "Сохранено. Ничего не создано.",
+    lessonChanged: "Урок изменился, поэтому темы прежнего урока больше не выбраны. Выберите темы этого урока. Прошлые уроки не считаются пройденными или освоенными.",
+    mixedFilled: "Запрос смешанного повторения подготовлен ниже. Темы, которые будут использованы, перечислены над полем запроса. Текст можно править, затем нажмите «Создать занятие». Пока ничего не создано.",
+    mixedRefreshed: "Запрос смешанного повторения обновлён. Пока ничего не создано.",
+    mixedUnchanged: "Запрос смешанного повторения уже подготовлен.",
+    handoff: "Запрос подготовлен из тем, выбранных в разделе «Практика». Проверьте его и нажмите «Создать занятие». Ничего ещё не создано.",
     handoffInvalid: "Не удалось подготовить запрос: темы из ссылки не найдены в каталоге или относятся к разным урокам. Выберите темы в карточке ниже.",
     notTagged: "Темы в библиотеку сохранены не будут: для этого урока не отмечена ни одна самостоятельная грамматическая тема (слова-помощники и правила сами по себе не считаются).",
-    migrated: "Your saved study context was upgraded: \"lessons encountered\" is now derived from the current lesson, and your typed focus was kept (exact matches became topics). Press Edit and Save to store it."
+    migrated: "Ваши сохранённые данные об обучении обновлены: «пройденные уроки» теперь определяются по текущему уроку, а введённый вами фокус сохранён (точные совпадения стали темами). Нажмите «Изменить» и «Сохранить», чтобы записать это."
   });
 
   function toInteger(value) {
@@ -451,7 +469,7 @@
       const mixed = context && state.catalog ? mixedReviewState(context, state.catalog) : { ok: false, message: "" };
       el.mixedBtn.disabled = !mixed.ok;
       el.mixedHint.textContent = mixed.ok
-        ? "Mixed Review uses your saved topics: " + MIXED_CURRENT_COUNT + " of 10 items on the current lesson and " + MIXED_REVIEW_COUNT + " on earlier topics."
+        ? "Смешанное повторение использует ваши сохранённые темы: " + MIXED_CURRENT_COUNT + " заданий из 10 на текущий урок и " + MIXED_REVIEW_COUNT + " на прошлые темы."
         : mixed.message;
       el.mixedHint.hidden = !el.mixedHint.textContent;
       el.editBtn.disabled = !(state.catalog && (context || state.recoverable));
@@ -485,8 +503,8 @@
         payload = null;
       }
       if (!response.ok || !payload || payload.status !== "ok") {
-        const message = payload && payload.message ? payload.message : MESSAGES.unavailable;
-        const failure = new Error(message);
+        const errorCode = payload && payload.errorCode ? payload.errorCode : null;
+        const failure = new Error(ERROR_MESSAGES[errorCode] || MESSAGES.unavailable);
         failure.field = payload && payload.field ? payload.field : null;
         failure.errorCode = payload && payload.errorCode ? payload.errorCode : null;
         throw failure;
@@ -514,7 +532,7 @@
         state.loaded = true;
         state.recoverable = error.errorCode === "STUDY_CONTEXT_CORRUPT";
         render();
-        setError(error.message + (state.recoverable ? " Press Edit and Save to replace it; a copy of the unreadable file is kept." : ""));
+        setError(error.message);
       }
       if (catalogFailed) {
         setError(MESSAGES.catalogUnavailable);
@@ -537,14 +555,14 @@
 
         const heading = doc.createElement("summary");
         const count = lesson.topics.length;
-        heading.textContent = "Lesson " + lesson.lessonNumber + " \u00B7 "
-          + (lesson.status === "verified" ? count + (count === 1 ? " topic" : " topics") : "not yet verified");
+        heading.textContent = "Урок " + lesson.lessonNumber + " \u00B7 "
+          + (lesson.status === "verified" ? count + " " + pluralTopics(count) : "ещё не проверен по учебнику");
         section.appendChild(heading);
 
         if (lesson.status !== "verified") {
           const note = doc.createElement("p");
           note.className = "help-text";
-          note.textContent = "The topics of this lesson have not been verified against the textbook yet, so none are listed.";
+          note.textContent = "Темы этого урока ещё не проверены по учебнику, поэтому список пуст.";
           section.appendChild(note);
         }
 
@@ -616,8 +634,8 @@
 
     function updateSelectionCount() {
       const selection = effectiveSelection();
-      el.selectionCount.textContent = selection.focus.length + " selected for practice, "
-        + selection.review.length + " earlier " + (selection.review.length === 1 ? "topic" : "topics") + " kept for review.";
+      el.selectionCount.textContent = "Выбрано для практики: " + selection.focus.length
+        + ". Прошлых тем оставлено для повторения: " + selection.review.length + ".";
     }
 
     // Update the built picker in place (so expanded lessons stay expanded): which
@@ -685,7 +703,7 @@
       state.draftFocus = new Set(state.context ? state.context.currentFocusTopicIds : []);
       state.draftReview = new Set(state.context ? state.context.reviewTopicIds : []);
       el.focusInput.value = state.context ? formatFocus(state.context.legacyFocusText) : "";
-      el.focusInput.placeholder = "e.g. something you want to practise that is not listed";
+      el.focusInput.placeholder = "например, то, что вы хотите потренировать и чего нет в списке";
       Array.prototype.forEach.call(el.picker.querySelectorAll("details"), function (section) { section.open = false; });
       refreshPicker();
       el.editor.hidden = false;
@@ -733,7 +751,7 @@
       setError("");
       const lesson = editorLesson();
       if (lesson === null) {
-        setError("The lesson must be a whole number from " + MIN_LESSON + " to " + MAX_LESSON + ".");
+        setError("Номер урока должен быть целым числом от " + MIN_LESSON + " до " + MAX_LESSON + ".");
         return;
       }
       const selection = effectiveSelection();

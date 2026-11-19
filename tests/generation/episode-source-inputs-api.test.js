@@ -47,12 +47,12 @@ const CASES = {
   combined: {
     request: {
       input: { text: COMBINED_TEXT, images: [JPEG, PNG, WEBP] },
-      practiceFormat: "vocabulary_drill",
+      practiceFormat: "progressive_sentence_drill",
       practiceLength: "long"
     },
     expected: {
       input: { text: COMBINED_TEXT, images: [JPEG, PNG, WEBP] },
-      practiceFormat: "vocabulary_drill",
+      practiceFormat: "progressive_sentence_drill",
       practiceLength: "long"
     }
   }
@@ -242,7 +242,7 @@ test("generating as new from reused inputs leaves the original episode unchanged
   assert.deepEqual(newSource.payload.sourceInputs, {
     schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION,
     input: { text: editedText, images: [JPEG, PNG, WEBP] },
-    practiceFormat: "vocabulary_drill",
+    practiceFormat: "progressive_sentence_drill",
     practiceLength: "short"
   });
 });

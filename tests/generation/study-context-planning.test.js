@@ -43,7 +43,6 @@ const FORMATS = [
   "dialogue_practice",
   "progressive_sentence_drill",
   "guided_grammar_lesson",
-  "vocabulary_drill",
   "auto"
 ];
 

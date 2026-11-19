@@ -315,10 +315,10 @@ test("explicit plan paired with an auto request is rejected", () => {
 });
 
 test("two different explicit formats are rejected", () => {
-  const request = buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.VOCABULARY_DRILL });
+  const request = buildRequest({ practiceFormat: PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL });
   // The plan must keep selected === requested to be a valid plan, so build a
   // dialogue plan that was explicitly requested as dialogue, paired with a
-  // vocabulary request.
+  // progressive request.
   const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, {
     requestedPracticeFormat: PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE
   });

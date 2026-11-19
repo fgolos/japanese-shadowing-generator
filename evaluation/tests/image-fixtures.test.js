@@ -77,17 +77,17 @@ test("the baseline corpus has the exact standard input-mode coverage", () => {
   const normalizedCases = loaded.corpus.cases.map((c) => normalizeCase(loaded.corpus, c));
   const enabled = normalizedCases.filter((c) => c.enabled);
 
-  // All cases are enabled in the standard baseline.
+  // 24 cases in the file; the 8 retired-format ones (4 of them image-based) are disabled since issue #36.
   assert.equal(normalizedCases.length, 24);
-  assert.equal(enabled.length, 24);
+  assert.equal(enabled.length, 16);
 
   const counts = { text_only: 0, image_only: 0, text_plus_image: 0 };
   for (const normalized of enabled) {
     counts[inputModeOf(normalized)] += 1;
   }
-  assert.equal(counts.text_only, 18);
-  assert.equal(counts.image_only, 5);
-  assert.equal(counts.text_plus_image, 1);
+  assert.equal(counts.text_only, 14);
+  assert.equal(counts.image_only, 2);
+  assert.equal(counts.text_plus_image, 0);
 });
 
 test("every enabled transformation_drill case has a source image", () => {
@@ -121,7 +121,7 @@ test("every image-bearing baseline case is tagged synthetic-fixture", () => {
   assert.equal(loaded.ok, true);
   const normalizedCases = loaded.corpus.cases.map((c) => normalizeCase(loaded.corpus, c));
   const imageCases = normalizedCases.filter((c) => c.enabled && c.imagePaths.length > 0);
-  assert.equal(imageCases.length, 6);
+  assert.equal(imageCases.length, 2);
   for (const normalized of imageCases) {
     assert.ok(
       normalized.tags.includes("synthetic-fixture"),

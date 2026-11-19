@@ -69,11 +69,10 @@ function plannerHonoringExplicitFormats() {
 
 // --- success paths ---
 
+// Transformation and vocabulary drills are retired from the product: see learner-format-policy.test.js.
 const EXPLICIT_FORMATS = [
   PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE,
-  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL,
-  PRACTICE_FORMAT_IDS.VOCABULARY_DRILL,
-  PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
+  PRACTICE_FORMAT_IDS.PROGRESSIVE_SENTENCE_DRILL
 ];
 
 for (const format of EXPLICIT_FORMATS) {

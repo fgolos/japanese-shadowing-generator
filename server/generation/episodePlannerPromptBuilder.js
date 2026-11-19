@@ -9,7 +9,7 @@
 //   - the format-specific generation-brief schemas (read from the plan contract).
 //
 // HARD DESIGN RULES:
-// - The list of selectable formats is read ONLY from listEnabledPracticeFormats().
+// - The list of selectable formats is read ONLY from listLearnerPracticeFormats().
 //   This module must never maintain a second selection registry.
 // - The brief schemas are derived ONLY from GENERATION_BRIEF_CONTRACTS.
 // - This module performs NO lexical classification of the learner's input. It
@@ -19,7 +19,7 @@
 
 const {
   AUTO_PRACTICE_FORMAT,
-  listEnabledPracticeFormats
+  listLearnerPracticeFormats
 } = require("./episodePracticeFormatRegistry");
 const {
   EPISODE_PLAN_SCHEMA_VERSION,
@@ -170,7 +170,7 @@ function renderBriefSchema(formatId) {
 // Build a structured descriptor of every enabled, selectable format. The list is
 // read from the registry; this module never enumerates formats independently.
 function buildEnabledFormatPromptDescriptor() {
-  return listEnabledPracticeFormats().map((entry) => ({
+  return listLearnerPracticeFormats().map((entry) => ({
     id: entry.id,
     name: entry.name,
     purpose: entry.purpose,
@@ -221,6 +221,34 @@ function buildSystemPrompt(descriptors) {
   const groundingModes = `${GROUNDING_MODES.SOURCE_BOUND} | ${GROUNDING_MODES.TOPIC_INSPIRED}`;
   const groundingMatrix = renderGroundingCapabilityMatrix(descriptors);
   const includesVocabulary = descriptors.some((descriptor) => descriptor.id === "vocabulary_drill");
+  const includesTransformation = descriptors.some((descriptor) => descriptor.id === "transformation_drill");
+  const transformationGroundingLines = includesTransformation
+    ? [
+      "- for transformation_drill, use only when at least one source image is attached;",
+      "  text-only transformation rules that need new examples are topic_inspired;"
+    ]
+    : [];
+  const transformationCoverageSection = includesTransformation
+    ? [
+      "TRANSFORMATION COVERAGE (optional transformation_drill keys)",
+      "",
+      "transformationPatterns and examplesPerPattern exist for one case only: the",
+      "learner's own request states BOTH an explicit ordered list of source-to-target",
+      "patterns AND how many examples to produce for each pattern. Then copy every",
+      "pair into transformationPatterns in order and set examplesPerPattern to that",
+      "exact integer. The number of patterns multiplied by examplesPerPattern must",
+      `not exceed ${TRANSFORMATION_COVERAGE_MAX_ITEMS}.`,
+      "In every other case leave BOTH keys out, including when:",
+      "- no count per pattern is stated (never invent or estimate one);",
+      "- the patterns are only visible as worked examples or exercise items in the",
+      "  source material;",
+      "- groundingMode is source_bound, because the source's own items are then used",
+      "  as they are.",
+      "Describe such patterns in learningTarget, transformationDimension, and",
+      "sourceMaterialSummary instead.",
+      ""
+    ]
+    : [];
   const vocabularySemanticsSection = includesVocabulary
     ? [
       "",
@@ -309,8 +337,7 @@ function buildSystemPrompt(descriptors) {
     "source_bound:",
     "- use only when the source contains enough exact material for the selected",
     "  activity and the exercise should remain strictly limited to it;",
-    "- for transformation_drill, use only when at least one source image is attached;",
-    "  text-only transformation rules that need new examples are topic_inspired;",
+    ...transformationGroundingLines,
     "- every generatedSupportingMaterial array must be empty.",
     "",
     "topic_inspired:",
@@ -318,23 +345,7 @@ function buildSystemPrompt(descriptors) {
     "  and most learning material must be generated;",
     "- this mode is supported by every selectable format.",
     "",
-    "TRANSFORMATION COVERAGE (optional transformation_drill keys)",
-    "",
-    "transformationPatterns and examplesPerPattern exist for one case only: the",
-    "learner's own request states BOTH an explicit ordered list of source-to-target",
-    "patterns AND how many examples to produce for each pattern. Then copy every",
-    "pair into transformationPatterns in order and set examplesPerPattern to that",
-    "exact integer. The number of patterns multiplied by examplesPerPattern must",
-    `not exceed ${TRANSFORMATION_COVERAGE_MAX_ITEMS}.`,
-    "In every other case leave BOTH keys out, including when:",
-    "- no count per pattern is stated (never invent or estimate one);",
-    "- the patterns are only visible as worked examples or exercise items in the",
-    "  source material;",
-    "- groundingMode is source_bound, because the source's own items are then used",
-    "  as they are.",
-    "Describe such patterns in learningTarget, transformationDimension, and",
-    "sourceMaterialSummary instead.",
-    "",
+    ...transformationCoverageSection,
     "SUPPORTED GROUNDING MODES BY FORMAT (authoritative)",
     "",
     groundingMatrix,

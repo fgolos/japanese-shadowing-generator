@@ -4,8 +4,11 @@ Issue #34. The approved Russian UX direction (see [PRODUCT_UX_VISION.md](PRODUCT
 now runs on **real local data**: the saved episodes, the Minna catalog, the Study Context and a
 real `<audio>` element. The demo at `/ux-preview/` and the generator page stay as they were.
 
-Open it with `npm run dev`, then <http://localhost:3000/app/>. The generator page has a link to it
-("Слушать и искать занятия"), and the app has "Создать занятие" links back to the generator.
+Open it with `npm run dev`, then <http://localhost:3000/> (since issue #36 the app is the front door;
+`/app/` still works). The creation page lives at `/create` and has a link back ("Слушать и искать
+занятия"); the app has "Создать занятие" links to it. The old table of saved episodes is at `/library`.
+The app shows the one resolved `APP_MODE` (Home and the side panel) and, in demo mode, warns that new
+recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 
 ## What is real, and what is browser-local
 
@@ -86,7 +89,7 @@ streams from the file instead of base64 inside JSON, so seeking works.
 
 The generator validates the ids against the catalog, prepares its usual editable request and its
 library tags (the same flow as the Study Context shortcut), and says so. It **does not change the saved
-Study Context and does not generate**. Generation still needs your own click on Generate Episode.
+Study Context and does not generate**. Generation still needs your own click on «Создать занятие».
 Unknown ids are refused with a message instead of being guessed. On a phone-width window the app
 shows only "Создание занятий доступно на компьютере".
 
@@ -119,17 +122,17 @@ a given browser or iPhone decodes the audio.
 ## Manual acceptance (Windows VS Code, PowerShell)
 
 ```powershell
-$env:EPISODE_PLANNER_MODE = 'mock'; $env:GENERATION_MODE = 'mock'; $env:SPEECH_MODE = 'mock'
+$env:APP_MODE = 'mock'
 npm run dev
 ```
 
-1. Open <http://localhost:3000/app/> in Chrome. With a clean library: the empty state and a link to
+1. Open <http://localhost:3000/> in Chrome. With a clean library: the empty state and a link to
    the generator. With only mock episodes: the same empty state, and a note that test recordings are
    hidden.
 2. **Mock check (test audio only):** in "Мои занятия" tick "Показать тестовые записи". A mock episode shows
    "Тест: не озвучка", plays a synthetic tone and has no "В очередь".
 3. **Real-audio check (needs one real Azure episode you already generated; no extra paid call):**
-   generate it normally on the generator page with real modes, then open `/app/`. In "Практика",
+   generate it normally on the creation page with `APP_MODE=live`, then open the app. In "Практика",
    ～たら and ～ても (lesson 25) should show that episode under "Точное совпадение". Press "Слушать".
 4. **Seek and speed:** use the slider, ±15 s and the speed button on the player.
 5. **Resume:** pause, then reload the page. Home shows "Продолжить с mm:ss"; the audio is not playing.
@@ -137,7 +140,7 @@ npm run dev
 6. **Queue:** add two or three real episodes with "В очередь", open the player, reorder with the arrows,
    press "Слушать очередь с начала" and let the first one end: the next starts on its own.
 7. **Handoff:** in "Практика" press "Создать занятие": the generator opens with the request and library
-   tags prepared, and nothing is generated until you press Generate Episode.
+   tags prepared, and nothing is generated until you press «Создать занятие».
 
 Until step 3 has been done with a real Azure MP3, **real-audio acceptance is pending**: the automated
 tests cannot prove it.

@@ -92,7 +92,7 @@ function openApp(baseUrl, pathname) {
     return Promise.resolve();
   };
 
-  for (const script of ["sync.js", "lesson-view-model.js", "app.js"]) {
+  for (const script of ["ru-messages.js", "sync.js", "lesson-view-model.js", "app.js"]) {
     window.eval(fs.readFileSync(path.join(PROTOTYPE_ROOT, "scripts", script), "utf8"));
   }
 
@@ -237,9 +237,9 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
     assert.equal(app.byId("practiceLengthSelect").value, "short");
     assert.equal(app.byId("reuseInputsNotice").hidden, false);
-    assert.match(app.byId("reuseInputsSummary").textContent, /leaves the original unchanged/);
+    assert.match(app.byId("reuseInputsSummary").textContent, /не трогает исходное/);
     assert.equal(app.byId("reuseInputsLimitations").hidden, true);
-    assert.equal(app.byId("generateBtn").textContent, "Generate as new");
+    assert.equal(app.byId("generateBtn").textContent, "Создать как новое");
     assert.equal(app.byId("generateBtn").disabled, false);
     assert.equal(app.byId("regenerateBtn").hidden, false);
 
@@ -260,7 +260,7 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
     assert.equal(app.byId("practiceLengthSelect").value, "normal");
     assert.equal(app.byId("reuseInputsNotice").hidden, false);
-    assert.equal(app.byId("generateBtn").textContent, "Generate as new");
+    assert.equal(app.byId("generateBtn").textContent, "Создать как новое");
     await app.networkIdle();
     assert.equal(fs.existsSync(path.join(libraryRoot, originalId)), true);
     assert.equal((await readIndexEntry(originalId)).lessonId, originalId);
@@ -336,7 +336,7 @@ test("an episode without saved inputs still plays and explains why reuse is unav
     await delay(50);
 
     assert.equal(app.byId("episodeActionStatus").hidden, false);
-    assert.match(app.byId("episodeActionStatus").textContent, /no saved inputs/);
+    assert.match(app.byId("episodeActionStatus").textContent, /нет сохранённых исходных данных/);
     assert.equal(app.window.location.pathname, `/episodes/${legacyId}`);
     assert.equal(app.byId("generateView").hidden, true);
     assert.deepEqual(app.requestsMatching("GET", /\/source-inputs$/), []);
@@ -365,24 +365,24 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.equal(app.byId("universalTextInput").value, ORIGINAL_TEXT);
     assert.equal(app.byId("practiceFormatSelect").value, "dialogue_practice");
     assert.equal(app.byId("practiceLengthSelect").value, "long");
-    assert.match(app.byId("universalImageHelp").textContent, /up to 6 PNG, JPEG, or WebP images/);
-    assert.equal(app.imageButton("Move image 1 earlier").disabled, true);
-    assert.equal(app.imageButton("Move image 3 later").disabled, true);
+    assert.match(app.byId("universalImageHelp").textContent, /до 6 картинок PNG, JPEG или WebP/);
+    assert.equal(app.imageButton("Поставить картинку 1 раньше").disabled, true);
+    assert.equal(app.imageButton("Поставить картинку 3 позже").disabled, true);
 
-    // Every practice format takes the same images: choosing Transformation
-    // Drill with three attached leaves both generate buttons available.
-    app.setValue("practiceFormatSelect", "transformation_drill", "change");
+    // Every offered practice format takes the same images: choosing another one with three
+    // attached leaves both generate buttons available.
+    app.setValue("practiceFormatSelect", "dialogue_practice", "change");
     assert.equal(app.byId("generateBtn").disabled, false);
     assert.equal(app.byId("regenerateBtn").disabled, false);
     app.setValue("practiceFormatSelect", "dialogue_practice", "change");
 
     // Reorder: move the third image to the front.
-    app.imageButton("Move image 3 earlier").click();
-    app.imageButton("Move image 2 earlier").click();
+    app.imageButton("Поставить картинку 3 раньше").click();
+    app.imageButton("Поставить картинку 2 раньше").click();
     assert.deepEqual(app.imageSources(), [WEBP.dataUrl, JPEG.dataUrl, PNG.dataUrl]);
 
     // Remove the middle image.
-    app.imageButton("Remove image 2").click();
+    app.imageButton("Убрать картинку 2").click();
     assert.deepEqual(app.imageSources(), [WEBP.dataUrl, PNG.dataUrl]);
 
     // Add one valid image and one unsupported file together.
@@ -394,7 +394,7 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.deepEqual(app.imageSources(), [WEBP.dataUrl, PNG.dataUrl, ADDED_PNG.dataUrl]);
     // The rejected file is named with the reason; the images already attached stay.
     assert.equal(app.byId("errorPanel").hidden, false);
-    assert.match(app.byId("errorList").textContent, /\u201cnotes\.pdf\u201d was not added\. Only PNG, JPEG, or WebP images are supported\./);
+    assert.match(app.byId("errorList").textContent, /Файл \u00abnotes\.pdf\u00bb не добавлен\. Поддерживаются только картинки PNG, JPEG и WebP\./);
 
     // Generate as new sends the images exactly as shown.
     app.byId("generateBtn").click();
@@ -419,7 +419,7 @@ test("several images are restored in order and can be reordered, removed, and ad
     app.byId("playNewBtn").click();
     assert.equal(app.byId("generateView").hidden, false);
     assert.equal(app.byId("reuseInputsNotice").hidden, true);
-    assert.equal(app.byId("generateBtn").textContent, "Generate Episode");
+    assert.equal(app.byId("generateBtn").textContent, "Создать занятие");
     assert.equal(app.byId("regenerateBtn").hidden, true);
     assert.deepEqual(app.imageSources(), []);
     assert.equal(app.byId("universalImageList").hidden, true);
@@ -449,9 +449,9 @@ test("a saved request with more images than the form holds shows an explicit lim
     const limitations = app.byId("reuseInputsLimitations");
     assert.equal(limitations.hidden, false);
     assert.equal(limitations.childElementCount, 1);
-    assert.match(limitations.textContent, /saved with 8 images/);
-    assert.match(limitations.textContent, /Only images 1\u20136 are loaded/);
-    assert.match(limitations.textContent, /Images 7\u20138 are not included/);
+    assert.match(limitations.textContent, /сохранено картинок: 8/);
+    assert.match(limitations.textContent, /Загружены только картинки 1\u20136/);
+    assert.match(limitations.textContent, /Картинки 7\u20138 не включены/);
 
     // Nothing was dropped from the saved episode.
     const saved = await context.server.libraryStore.readLessonSourceInputs(manyImagesId);
@@ -462,30 +462,24 @@ test("a saved request with more images than the form holds shows an explicit lim
   }
 });
 
-test("Transformation Drill takes several images like every other format, and saves them for reuse", async () => {
+test("several images are accepted by an accepted format and saved, in order, for reuse", async () => {
   const callsBefore = context.server.planner.callCount;
   const images = [PNG, JPEG, WEBP];
 
   const response = await requestJson(context.server.baseUrl, "POST", "/api/generate-episode", {
     input: { text: "Change each sentence to the plain form.", images },
-    practiceFormat: "transformation_drill",
+    practiceFormat: "dialogue_practice",
     practiceLength: "short"
   });
 
   assert.equal(response.status, 200, response.text);
   assert.equal(response.payload.status, "ok");
-  assert.equal(response.payload.generationResult.episode.episode_type, "transformation_drill");
+  assert.equal(response.payload.generationResult.episode.episode_type, "dialogue_practice");
   assert.equal(context.server.planner.callCount, callsBefore + 1);
-  // The whole worksheet is practised: the offline analysis spreads its sixteen
-  // items over the three images, and none is lost.
-  const practice = response.payload.generationResult.episode.sections
-    .find((section) => section.type === "transformation_practice");
-  assert.equal(practice.steps.filter((step) => step.interaction === "answer").length, 16);
-
   // The saved request keeps all three images, in order, for reuse or regeneration.
   const saved = await context.server.libraryStore.readLessonSourceInputs(response.payload.lessonId);
   assert.deepEqual(saved.input.images, images);
-  assert.equal(saved.practiceFormat, "transformation_drill");
+  assert.equal(saved.practiceFormat, "dialogue_practice");
 });
 
 test("regenerate this episode in place, then restore the previous version", async () => {
@@ -515,13 +509,13 @@ test("regenerate this episode in place, then restore the previous version", asyn
 
     await reuseInputs(app);
     app.setValue("universalTextInput", EDITED_TEXT, "input");
-    app.setValue("practiceFormatSelect", "vocabulary_drill", "change");
-    app.imageButton("Remove image 1").click();
+    app.setValue("practiceFormatSelect", "dialogue_practice", "change");
+    app.imageButton("Убрать картинку 1").click();
     await app.chooseImageFiles([new app.window.File([Buffer.from(ADDED_BYTES)], "added.png", { type: "image/png" })]);
     await waitFor("the added image to appear", () => app.imageSources().length === 1);
     const expectedRequest = {
       input: { text: EDITED_TEXT, images: [ADDED_PNG] },
-      practiceFormat: "vocabulary_drill",
+      practiceFormat: "dialogue_practice",
       practiceLength: "short"
     };
 
@@ -529,9 +523,9 @@ test("regenerate this episode in place, then restore the previous version", asyn
     assert.equal(app.byId("regenerateConfirmModal").hidden, true);
     app.byId("regenerateBtn").click();
     assert.equal(app.byId("regenerateConfirmModal").hidden, false);
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /replaces the content of \u201cMy renamed episode\u201d/);
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /restore it once/);
-    assert.doesNotMatch(app.byId("regenerateConfirmMessage").textContent, /permanently removed/);
+    assert.match(app.byId("regenerateConfirmMessage").textContent, /Содержимое занятия \u00abMy renamed episode\u00bb будет заменено/);
+    assert.match(app.byId("regenerateConfirmMessage").textContent, /можно будет вернуть один раз/);
+    assert.doesNotMatch(app.byId("regenerateConfirmMessage").textContent, /удалена навсегда/);
     app.byId("regenerateConfirmCancel").click();
     assert.equal(app.byId("regenerateConfirmModal").hidden, true);
     await delay(30);
@@ -546,11 +540,11 @@ test("regenerate this episode in place, then restore the previous version", asyn
     await waitFor("the form to become usable again", () => !app.byId("regenerateBtn").disabled);
     await app.networkIdle();
 
-    assert.match(app.byId("errorList").textContent, /The existing episode was not changed/);
+    assert.match(app.byId("errorList").textContent, /Существующее занятие не изменилось/);
     assert.equal(app.window.location.pathname, "/create");
     assert.equal(app.byId("universalTextInput").value, EDITED_TEXT);
     assert.deepEqual(app.imageSources(), [ADDED_PNG.dataUrl]);
-    assert.equal(app.byId("practiceFormatSelect").value, "vocabulary_drill");
+    assert.equal(app.byId("practiceFormatSelect").value, "dialogue_practice");
     assert.deepEqual(await snapshotDirectory(lessonDir), filesBeforeFailure, "the old version must be untouched");
     assert.deepEqual(await readIndexEntry(episodeId), entryBefore);
 
@@ -574,7 +568,7 @@ test("regenerate this episode in place, then restore the previous version", asyn
     assert.equal(app.byId("lessonTitle").textContent, "My renamed episode");
     assert.equal(app.byId("episodeFavoriteBtn").textContent, "★");
     assert.equal(app.byId("episodeRestorePreviousBtn").hidden, false);
-    assert.match(app.byId("episodeActionStatus").textContent, /Episode regenerated/);
+    assert.match(app.byId("episodeActionStatus").textContent, /Занятие создано заново/);
     const regeneratedTranscript = app.byId("transcriptList").textContent;
     assert.notEqual(regeneratedTranscript, originalTranscript, "the page must show the new content");
 
@@ -583,14 +577,14 @@ test("regenerate this episode in place, then restore the previous version", asyn
     assert.equal(entryAfter.displayName, "My renamed episode");
     assert.equal(entryAfter.isFavorite, true);
     assert.equal(entryAfter.createdAt, entryBefore.createdAt);
-    assert.equal(entryAfter.canonicalEpisodeType, "vocabulary_drill");
+    assert.equal(entryAfter.canonicalEpisodeType, "dialogue_practice");
     assert.deepEqual((await libraryStore.readLessonSourceInputs(episodeId)).input, expectedRequest.input);
 
     // --- Restore previous version: back again, with nothing generated ---
     const plannerCallsBefore = planner.callCount;
     const requestsBeforeRestore = app.requests.length;
     app.byId("episodeRestorePreviousBtn").click();
-    await waitFor("the restore to be confirmed", () => /Restored the previous version/.test(
+    await waitFor("the restore to be confirmed", () => /Предыдущая версия возвращена/.test(
       app.byId("episodeActionStatus").textContent
     ));
     await app.networkIdle();
@@ -618,7 +612,7 @@ test("regenerate this episode in place, then restore the previous version", asyn
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
     // Regenerating now would discard the retained version, and the dialog says so.
     app.byId("regenerateBtn").click();
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /will be permanently removed/);
+    assert.match(app.byId("regenerateConfirmMessage").textContent, /будет удалена навсегда/);
     app.byId("regenerateConfirmCancel").click();
 
     // Restoring again switches back to the regenerated version.
@@ -626,7 +620,7 @@ test("regenerate this episode in place, then restore the previous version", asyn
     const reopened = await openSavedEpisode(episodeId);
     try {
       reopened.byId("episodeRestorePreviousBtn").click();
-      await waitFor("the second restore to be confirmed", () => /Restored the previous version/.test(
+      await waitFor("the second restore to be confirmed", () => /Предыдущая версия возвращена/.test(
         reopened.byId("episodeActionStatus").textContent
       ));
       assert.equal(reopened.byId("transcriptList").textContent, regeneratedTranscript);

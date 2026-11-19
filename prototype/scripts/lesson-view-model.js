@@ -5,22 +5,41 @@
   const EPISODE_PREVIEW_TYPE = "podcast_drill";
   const EPISODE_PREVIEW_KIND = "episode_v1_scaffolding";
   const EPISODE_REAL_KIND = "episode_v1_podcast_drill_real";
+  // Section headings shown above the transcript, in Russian. Unknown types fall back to a readable form of the id.
   const EPISODE_SECTION_LABELS = {
-    brief_intro: "brief_intro",
-    transformation_practice: "transformation_practice",
-    brief_outro: "brief_outro",
-    setup: "setup",
-    phrase_warmup: "phrase_warmup",
-    sentence_build: "sentence_build",
-    controlled_variation: "controlled_variation",
-    mini_dialogue: "mini_dialogue",
-    final_natural_pass: "final_natural_pass"
+    brief_intro: "Вступление",
+    brief_outro: "Завершение",
+    // Говорю сам
+    production_practice: "Говорю сам",
+    // Слушаю и повторяю
+    progressive_sentences: "Предложения по нарастанию",
+    // Диалоги
+    natural_dialogue_first: "Диалог целиком",
+    guided_dialogue: "Диалог по частям",
+    natural_dialogue_final: "Диалог ещё раз",
+    // Разбираю грамматику
+    guided_warmup: "Разминка",
+    recognition_drill: "Узнаём форму",
+    production_drill: "Говорим сами",
+    contrast_or_variation_drill: "Сравнение и варианты",
+    dialogue_recognition: "Диалог: слушаем",
+    dialogue_repeat: "Диалог: повторяем",
+    dialogue_shadowing: "Диалог: говорим вместе",
+    listening_quiz: "Проверка на слух",
+    // Older types
+    transformation_practice: "Преобразование форм",
+    setup: "Подготовка",
+    phrase_warmup: "Разминка по фразам",
+    sentence_build: "Строим предложения",
+    controlled_variation: "Варианты",
+    mini_dialogue: "Мини-диалог",
+    final_natural_pass: "Финальное прослушивание"
   };
 
   function deriveSectionLabel(sectionType) {
     const normalized = String(sectionType || "").trim();
     if (!normalized) {
-      return "Section";
+      return "Раздел";
     }
 
     return normalized
@@ -32,7 +51,7 @@
   function deriveEpisodeSectionLabel(sectionType) {
     const normalized = String(sectionType || "").trim();
     if (!normalized) {
-      return "Section";
+      return "Раздел";
     }
 
     if (Object.prototype.hasOwnProperty.call(EPISODE_SECTION_LABELS, normalized)) {
@@ -577,7 +596,7 @@
     const canonicalEpisodeType = normalizeNonEmptyString(source.episode_type) || "shadowing_marathon";
 
     return {
-      title: normalizeNonEmptyString(source.title) || "Episode Preview",
+      title: normalizeNonEmptyString(source.title) || "Предпросмотр занятия",
       topic: normalizeNonEmptyString(source.topic) || "",
       formatVersion: wrapperFormatVersion,
       episodeType: wrapperEpisodeType,
@@ -805,7 +824,7 @@
     return {
       generated,
       audioEnabled: !generated,
-      audioNotice: generated ? "Audio is attached for playback-ready episodes." : "",
+      audioNotice: generated ? "Звук приложен к занятиям, готовым к воспроизведению." : "",
       sections: (lesson.sections || []).map((section) => ({
         ...section,
         derivedLabel: deriveSectionLabel(section.type)
@@ -815,6 +834,7 @@
 
   const api = {
     deriveSectionLabel,
+    deriveEpisodeSectionLabel,
     buildLessonRenderModel,
     buildTranscriptRenderModel,
     normalizeGeneratedResponse,

@@ -40,7 +40,7 @@ const CORPUS = {
       id: "img-transform",
       title: "Transformation image-only",
       input: { imagePaths: ["fixtures/images/polite-to-plain.png"] },
-      practiceFormat: "transformation_drill",
+      practiceFormat: "dialogue_practice",
       targetDurationSec: 180
     },
     {
@@ -50,7 +50,7 @@ const CORPUS = {
         text: "Use the attached worksheet to build a transformation drill from all sections.",
         imagePaths: ["fixtures/images/mixed-transformation.png"]
       },
-      practiceFormat: "transformation_drill",
+      practiceFormat: "dialogue_practice",
       targetDurationSec: 180
     }
   ]

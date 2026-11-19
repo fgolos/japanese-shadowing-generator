@@ -29,7 +29,7 @@ const ORIGINAL_REQUEST = {
 };
 const REGENERATED_REQUEST = {
   input: { text: "買い物と値段の練習 MARKER-REGENERATED", images: [JPEG, PNG] },
-  practiceFormat: "vocabulary_drill",
+  practiceFormat: "progressive_sentence_drill",
   practiceLength: "normal"
 };
 
@@ -221,7 +221,7 @@ test("regenerating replaces the content under the same ID and keeps name, favori
   assert.equal(entry.displayName, "My shopping practice");
   assert.equal(entry.isFavorite, true);
   assert.equal(entry.createdAt, context.original.entry.createdAt);
-  assert.equal(entry.canonicalEpisodeType, "vocabulary_drill");
+  assert.equal(entry.canonicalEpisodeType, "progressive_grammar_drill");
   assert.notEqual(entry.generationRequestId, context.original.entry.generationRequestId);
 
   const playback = await readPlayback();
@@ -229,14 +229,14 @@ test("regenerating replaces the content under the same ID and keeps name, favori
   assert.equal(playback.previousVersionAvailable, true);
   assert.equal(playback.customDisplayName, "My shopping practice");
   assert.notEqual(contentOf(playback).requestId, contentOf(context.original.playback).requestId);
-  assert.equal(contentOf(playback).episodeType, "vocabulary_drill");
+  assert.equal(contentOf(playback).episodeType, "progressive_grammar_drill");
   assert.ok(playback.audio.base64, "the regenerated episode must be playable");
   assert.ok(playback.sync.instances.length > 0);
 
   // The saved inputs were replaced together with the content.
   const source = await readSourceInputs();
   assert.deepEqual(source.input, REGENERATED_REQUEST.input);
-  assert.equal(source.practiceFormat, "vocabulary_drill");
+  assert.equal(source.practiceFormat, "progressive_sentence_drill");
   assert.equal(source.practiceLength, "normal");
 });
 

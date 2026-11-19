@@ -119,7 +119,7 @@ test("the preview is served from /ux-preview/ with and without the trailing slas
       const response = await fetch(`${origin}${url}`);
       assert.equal(response.status, 200, url);
     }
-    const production = await (await fetch(`${origin}/`)).text();
+    const production = await (await fetch(`${origin}/create`)).text();
     assert.ok(!/ux-preview/.test(production), "the production page must not link to the prototype");
     assert.equal((await fetch(`${origin}/api/study-context`)).status, 200, "existing APIs keep working");
   });

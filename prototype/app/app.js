@@ -78,6 +78,7 @@
     loaded: false,
     loadError: false,
     studyContext: null,
+    runtime: null,          // { appMode, label, warning } from /api/runtime-modes, or null
     topics: new Map(),      // catalog topic id -> { ...topic, lessonNumber }
     lessons: []             // [{ lessonNumber, topics }] only lessons that list topics
   };
@@ -237,6 +238,22 @@
   // Navigation and routing
   // ---------------------------------------------------------------------------
 
+  // The one resolved mode (APP_MODE), as the server reports it. Shown so a demo recording is never mistaken for a real one.
+  function modeLine() {
+    return data.runtime && data.runtime.label ? "<br><span class=\"mode-badge\" data-mode=\"" + esc(data.runtime.appMode) + "\">Сейчас: " + esc(data.runtime.label) + "</span>" : "";
+  }
+
+  function modeNotice() {
+    const runtime = data.runtime;
+    if (!runtime || runtime.appMode === "live") {
+      return "";
+    }
+    const text = runtime.appMode === "mock"
+      ? "Сейчас включён демо-режим: новые занятия получают тестовый звук (тоны, а не японская речь) и не считаются учебными. Чтобы создавать настоящие занятия, запустите приложение с APP_MODE=live."
+      : "Включён смешанный режим для разработчика: " + (runtime.warning || "службы настроены по отдельности") + ".";
+    return "<p class=\"notice\" role=\"status\"><strong>Сейчас: " + esc(runtime.label) + ".</strong> " + esc(text) + "</p>";
+  }
+
   function renderNav() {
     const items = ["home", "practice", "lessons"].map(function (name) {
       const active = ui.route.name === name;
@@ -247,7 +264,7 @@
     navEl.innerHTML = "<div class=\"brand\"><span class=\"brand-mark\" lang=\"ja\" aria-hidden=\"true\">日</span><span class=\"brand-name\">Мой японский</span></div>"
       + "<div class=\"nav-links\">" + items.join("")
       + (isDesktop() ? "<a class=\"nav-link\" href=\"/create\">" + icon("create") + "<span>Создать занятие</span></a>" : "") + "</div>"
-      + "<p class=\"nav-note\">Minna no Nihongo, 2-е издание" + (lesson ? "<br>Урок " + lesson + " сейчас" : "") + "<br><a href=\"/\">Прежний вид страницы</a></p>";
+      + "<p class=\"nav-note\">Minna no Nihongo, 2-е издание" + (lesson ? "<br>Урок " + lesson + " сейчас" : "") + "<br><a href=\"/library\">Таблица занятий</a>" + modeLine() + "</p>";
   }
 
   function parseHash() {
@@ -416,7 +433,7 @@
       + "<div class=\"actions\">" + createLink(null, "Открыть страницу создания") + "</div></section>";
 
     return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
-      + hero + lessonCard + quick + continueSection + queueCard + createCard + "</div>";
+      + modeNotice() + hero + lessonCard + quick + continueSection + queueCard + createCard + "</div>";
   }
 
   // ---------------------------------------------------------------------------
@@ -1115,7 +1132,10 @@
 
   async function loadAll() {
     data.loadError = false;
-    const results = await Promise.allSettled([api.getStudyContext(), api.getCatalog(), api.listEpisodes({})]);
+    const results = await Promise.allSettled([api.getStudyContext(), api.getCatalog(), api.listEpisodes({}), api.getRuntimeMode()]);
+    data.runtime = results[3].status === "fulfilled" && results[3].value && results[3].value.appMode
+      ? { appMode: results[3].value.appMode, label: results[3].value.appModeLabel, warning: results[3].value.modeWarning }
+      : null;
     // The study context and the catalog are helpful but not required to listen.
     data.studyContext = results[0].status === "fulfilled" ? results[0].value.studyContext : null;
     indexCatalog(results[1].status === "fulfilled" ? results[1].value : null);

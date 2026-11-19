@@ -375,7 +375,8 @@ test("A15: planner prompt contains the supported grounding capability matrix", (
   const prompt = buildEpisodePlannerPrompt({ practiceFormat: "auto", input: { text: "Practise polite requests." } });
   const system = prompt.systemPrompt;
   assert.match(system, /SUPPORTED GROUNDING MODES BY FORMAT/);
-  assert.match(system, new RegExp(`transformation_drill: ${GROUNDING_MODES.SOURCE_BOUND}, ${GROUNDING_MODES.TOPIC_INSPIRED}`));
+  // Retired formats are not advertised to the planner at all.
+  assert.equal(system.includes("transformation_drill"), false);
   assert.match(system, new RegExp(`progressive_sentence_drill: ${GROUNDING_MODES.TOPIC_INSPIRED}`));
   assert.match(system, new RegExp(`dialogue_practice: ${GROUNDING_MODES.TOPIC_INSPIRED}`));
   // source_plus_generated is not advertised anywhere in the prompt.

@@ -7,6 +7,8 @@ const Ajv = require("ajv");
 
 const {
   REQUESTABLE_PRACTICE_FORMATS,
+  RETIRED_PRACTICE_FORMATS,
+  EVALUATED_PRACTICE_FORMATS,
   SELECTABLE_PRACTICE_FORMATS,
   CANONICAL_GROUNDING_MODES
 } = require("./canonicalDefinitions");
@@ -90,6 +92,15 @@ function validateSemantics(corpus, corpusDir) {
       errors.push(
         `Case ${id}: practiceFormat "${practiceFormat}" is not an enabled practice format ` +
         `(expected one of: ${REQUESTABLE_PRACTICE_FORMATS.join(", ")}).`
+      );
+    }
+
+    // A retired format is refused by the application, so an enabled case for it could only fail.
+    // Keep such a case disabled (with a disabledReason) as a historical record.
+    if (enabled && RETIRED_PRACTICE_FORMATS.includes(practiceFormat)) {
+      errors.push(
+        `Case ${id}: practiceFormat "${practiceFormat}" is retired and cannot be enabled ` +
+        `(evaluated formats: ${EVALUATED_PRACTICE_FORMATS.join(", ")}). Set "enabled": false with a "disabledReason".`
       );
     }
 

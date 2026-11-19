@@ -224,20 +224,18 @@ test("progress labels include the six orchestration stages and the generation st
   assert.ok(source.includes("generating_audio:"));
 });
 
-test("runtime badge renders planner, generation, and speech combinations", () => {
+test("the runtime badge shows the one resolved mode from the runtime-modes endpoint, not a mix of three labels", () => {
   const source = readAppSource();
-  assert.ok(source.includes("Mock planner"));
-  assert.ok(source.includes("AI planner"));
-  assert.ok(source.includes("Mock generation"));
-  assert.ok(source.includes("Real generation"));
-  assert.ok(source.includes("Mock speech"));
-  assert.ok(source.includes("Azure speech"));
+  assert.match(source, /payload\.appModeLabel/);
+  assert.ok(!source.includes("Mock planner"));
+  assert.ok(!source.includes("Mock generation"));
+  assert.ok(!source.includes("Azure speech"));
   // Badge must read only the runtime-modes endpoint.
   assert.match(source, /fetch\("\/api\/runtime-modes"\)/);
 });
 
 test("developer review surfaces selected practice format and planner mode from server metadata", () => {
   const source = readAppSource();
-  assert.match(source, /appendReviewRow\("Planner mode", orchestrationReviewMeta\.plannerMode\)/);
-  assert.match(source, /appendReviewRow\("Selected practice format", orchestrationReviewMeta\.selectedPracticeFormat\)/);
+  assert.match(source, /appendReviewRow\("Планировщик \(режим\)", orchestrationReviewMeta\.plannerMode\)/);
+  assert.match(source, /appendReviewRow\("Выбранный формат", orchestrationReviewMeta\.selectedPracticeFormat\)/);
 });

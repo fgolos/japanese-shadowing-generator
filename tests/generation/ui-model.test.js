@@ -16,5 +16,5 @@ test("playback-ready episode render model disables audio attachment", () => {
   };
   const model = buildLessonRenderModel(lesson, { generated: true });
   assert.equal(model.audioEnabled, false);
-  assert.equal(model.audioNotice, "Audio is attached for playback-ready episodes.");
+  assert.equal(model.audioNotice, "Звук приложен к занятиям, готовым к воспроизведению.");
 });

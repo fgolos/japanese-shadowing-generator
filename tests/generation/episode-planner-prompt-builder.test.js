@@ -11,7 +11,7 @@ const {
 const {
   AUTO_PRACTICE_FORMAT,
   PRACTICE_FORMAT_IDS,
-  listEnabledPracticeFormats
+  listLearnerPracticeFormats
 } = require("../../server/generation/episodePracticeFormatRegistry");
 const { GENERATION_BRIEF_CONTRACTS } = require("../../server/generation/episodePlanContract");
 
@@ -36,7 +36,7 @@ test("prompt version is the v1 identifier", () => {
 
 test("only enabled registry formats are presented as selectable", () => {
   const descriptors = buildEnabledFormatPromptDescriptor();
-  const enabledIds = listEnabledPracticeFormats().map((entry) => entry.id);
+  const enabledIds = listLearnerPracticeFormats().map((entry) => entry.id);
   assert.deepEqual(descriptors.map((d) => d.id), enabledIds);
 
   const prompt = buildEpisodePlannerPrompt(buildNormalized());
@@ -106,51 +106,40 @@ test("data URLs never appear in either prompt string", () => {
   assert.ok(!prompt.userPrompt.includes(payload));
 });
 
-test("all four enabled brief schemas are described", () => {
+test("the four accepted brief schemas are described and the retired ones are not offered", () => {
   const prompt = buildEpisodePlannerPrompt(buildNormalized());
   const requiredBriefFields = [
-    // transformation_drill
-    "learningTarget", "transformationDimension",
     // progressive_sentence_drill
     "targetStructureOrGoal", "progressionObjective",
     // dialogue_practice
     "scenario", "communicativeObjective", "targetLanguageOrMaterial",
-    // vocabulary_drill
-    "vocabularySelectionObjective", "suppliedVocabularyItems", "topicOrSourceScope"
+    // active_production_drill / guided_grammar_lesson
+    "productionObjective", "grammarFocus", "lessonScopeSummary"
   ];
   for (const field of requiredBriefFields) {
     assert.ok(prompt.systemPrompt.includes(field), `brief field ${field} must be described`);
   }
-  for (const id of Object.values(PRACTICE_FORMAT_IDS)) {
+  const offered = listLearnerPracticeFormats().map((entry) => entry.id);
+  assert.deepEqual(offered.sort(), [
+    "active_production_drill", "dialogue_practice", "guided_grammar_lesson", "progressive_sentence_drill"
+  ]);
+  for (const id of offered) {
     assert.ok(prompt.systemPrompt.includes(`"kind": "${id}"`), `brief kind for ${id} must be described`);
   }
-});
-
-test("vocabulary brief schema renders the structured per-item shape and mode semantics", () => {
-  const prompt = buildEpisodePlannerPrompt(buildNormalized());
-  // The renderer must actually emit the structured item schema, not just the field name.
-  assert.ok(prompt.systemPrompt.includes('"value"'));
-  assert.ok(prompt.systemPrompt.includes('"mode"'));
-  // Both modes must be explained so the planner knows how to populate each item.
-  assert.ok(prompt.systemPrompt.includes("exact_term"));
-  assert.ok(prompt.systemPrompt.includes("requested_concept"));
-});
-
-test("text-only transformation requests are explicitly topic-inspired", () => {
-  const prompt = buildEpisodePlannerPrompt(buildNormalized({
-    input: { text: "Convert these polite forms to plain forms and generate examples.", images: [] },
-    practiceFormat: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL
-  }));
-  assert.match(prompt.systemPrompt, /transformation_drill, use only when at least one source image is attached/);
-  assert.match(prompt.systemPrompt, /text-only transformation rules that need new examples are topic_inspired/);
+  // Retired formats (and the prompt text that only exists for them) never reach the model.
+  for (const id of ["transformation_drill", "vocabulary_drill"]) {
+    assert.ok(!prompt.systemPrompt.includes(id), `${id} must not be mentioned`);
+  }
+  assert.ok(!prompt.systemPrompt.includes("TRANSFORMATION COVERAGE"));
+  assert.ok(!prompt.systemPrompt.includes("suppliedVocabularyItems"));
 });
 
 test("descriptor brief schema is derived from the plan contract, not duplicated", () => {
   const descriptors = buildEnabledFormatPromptDescriptor();
-  const vocab = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.VOCABULARY_DRILL);
-  assert.ok(vocab.briefSchema.includes('"kind": "vocabulary_drill"'));
-  assert.ok(vocab.briefSchema.includes("suppliedVocabularyItems"));
-  assert.ok(vocab.briefSchema.includes("generationConstraints"));
+  const guided = descriptors.find((d) => d.id === PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON);
+  assert.ok(guided.briefSchema.includes('"kind": "guided_grammar_lesson"'));
+  assert.ok(guided.briefSchema.includes("grammarFocus"));
+  assert.ok(guided.briefSchema.includes("generationConstraints"));
 });
 
 test("prompt contains no application-side keyword-to-format mapping", () => {
@@ -234,21 +223,6 @@ test("every optional brief key is shown as optional, outside the required object
     }
   }
   assert.ok(optionalKeyCount >= 3, "the contract's optional keys were exercised");
-});
-
-test("transformation coverage keys are reserved for a learner-stated pattern list and count", () => {
-  const { systemPrompt } = buildEpisodePlannerPrompt(buildNormalized());
-  const start = systemPrompt.indexOf("TRANSFORMATION COVERAGE");
-  const coverage = systemPrompt.slice(start, systemPrompt.indexOf("SUPPORTED GROUNDING MODES BY FORMAT"));
-
-  assert.match(coverage, /states BOTH an explicit ordered list[\s\S]*AND how many examples/);
-  assert.match(coverage, /In every other case leave BOTH keys out/);
-  assert.match(coverage, /no count per pattern is stated \(never invent or estimate one\)/);
-  assert.match(coverage, /groundingMode is source_bound/);
-  assert.match(coverage, /must\s+not exceed 100\./);
-  // The old wording asked for the list whenever patterns were visible and for
-  // the count only on request, which produced a list without a count.
-  assert.doesNotMatch(systemPrompt, /If the learner requests a count per pattern/);
 });
 
 test("a repeat attempt adds the validator's findings to the user prompt only", () => {

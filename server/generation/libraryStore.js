@@ -104,6 +104,22 @@ function buildDefaultLibraryRoot(options) {
   return path.join(repoRoot, "runtime", "library");
 }
 
+// Where the library lives, in this order: an explicit libraryRoot option, the LIBRARY_ROOT
+// setting (isolated runs and smoke tests), then <repo>/runtime/library for normal local use.
+// A blank value counts as not set. A relative LIBRARY_ROOT is resolved from the working folder.
+function resolveLibraryRoot(options) {
+  const cfg = options && typeof options === "object" ? options : {};
+  const explicit = typeof cfg.libraryRoot === "string" ? cfg.libraryRoot.trim() : "";
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  const fromEnv = cfg.env && typeof cfg.env.LIBRARY_ROOT === "string" ? cfg.env.LIBRARY_ROOT.trim() : "";
+  if (fromEnv) {
+    return path.resolve(fromEnv);
+  }
+  return path.resolve(buildDefaultLibraryRoot(cfg));
+}
+
 function validateLessonId(lessonId) {
   const normalized = String(lessonId || "").trim();
   // UUID v4 format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
@@ -1144,7 +1160,7 @@ async function enrichIndexEntryStatsFromFiles(entry, lessonDir) {
 
 function createLibraryStore(options) {
   const cfg = options || {};
-  const libraryRoot = path.resolve(cfg.libraryRoot || buildDefaultLibraryRoot(cfg));
+  const libraryRoot = resolveLibraryRoot(cfg);
   const generateId = (typeof cfg.generateId === "function") ? cfg.generateId : () => randomUUID();
   const generateVersionId = (typeof cfg.generateVersionId === "function") ? cfg.generateVersionId : () => randomUUID();
   const now = typeof cfg.now === "function" ? cfg.now : () => Date.now();
@@ -1951,6 +1967,7 @@ function createLibraryStore(options) {
   }
 
   return {
+    libraryRoot,
     saveLessonPackage,
     replaceLessonPackage,
     restorePreviousLessonVersion,
@@ -1969,6 +1986,7 @@ function createLibraryStore(options) {
 
 module.exports = {
   createLibraryStore,
+  resolveLibraryRoot,
   sanitizeDiagnostics,
   LIBRARY_ERROR_CODES,
   SOURCE_INPUTS_SCHEMA_VERSION
