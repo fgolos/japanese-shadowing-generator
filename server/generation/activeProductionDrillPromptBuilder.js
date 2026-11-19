@@ -4,6 +4,8 @@
 // {russianCue, japaneseModel} pairs; audio topology, pauses and narration are
 // owned by code (activeProductionDrillEpisodeBuilder.js).
 
+const { describeTopicForPrompt, describeSlotTarget } = require("./mixedReviewPlan");
+
 function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
@@ -42,10 +44,52 @@ function describeRequest(source) {
   ];
 }
 
+// ---------------------------------------------------------------------------
+// Mixed Review. `source.mixed` is { selection, allocation } from mixedReviewPlan.js.
+// The code decides which construction each position is about and the order; the
+// model only writes the item for the position it is given and copies the topicId.
+// ---------------------------------------------------------------------------
+
+function describeSlot(mixed, slot) {
+  return `topicId ${slot.topicId} | ${describeSlotTarget(mixed.selection, slot)}`;
+}
+
+function describeMixedContext(mixed) {
+  const context = mixed.selection.contextTopics;
+  if (context.length === 0) {
+    return [];
+  }
+  return [
+    "Context only (the learner also ticked these, but they are NOT assigned to any item and are not counted):",
+    ...context.map((topic) => `- ${describeTopicForPrompt(topic)} (${topic.kind === "supporting" ? "supporting word" : "usage rule"})`),
+    "You may let them appear naturally inside a complete sentence of some item, but never write an item whose point is one of these, and never bend a sentence to include one.",
+    ""
+  ];
+}
+
+const MIXED_ITEM_RULES = [
+  "Mixed Review rules:",
+  "- The learner is reviewing grammar from several lessons at once. Each position below is assigned ONE target construction (topicId). The target labels are the textbook's own section headings; use your accurate knowledge of that Japanese construction.",
+  "- The Japanese model of an item must naturally use that item's target construction as the natural way to say the cue's meaning. The cue must be a meaning or situation for which that construction is the natural choice, and it must not name the construction, a grammar label or any Japanese.",
+  "- Another item's target must not be what makes this item work: do not answer a position with a different assigned construction, and do not use unrelated easy grammar instead of the assigned one.",
+  "- Use grammar and vocabulary only from the current lesson and the lessons before it; nothing from later lessons.",
+  "- Every item needs its own situation and sentence frame.",
+  ""
+];
+
+function mixedAssignmentLines(mixed) {
+  return [
+    "Assigned targets, in the order the items must be written (position | target | lesson):",
+    ...mixed.allocation.slots.map((slot) => `${slot.position}. ${describeSlot(mixed, slot)}`),
+    ""
+  ];
+}
+
 function buildActiveProductionDrillPrompt(input) {
   const source = input && typeof input === "object" ? input : {};
   const count = source.requestedCount;
   const feedback = Array.isArray(source.rejectionFeedback) ? source.rejectionFeedback : [];
+  const mixed = source.mixed || null;
 
   const lines = [
     "You write items for a Japanese speaking drill for a Russian-speaking learner.",
@@ -56,11 +100,20 @@ function buildActiveProductionDrillPrompt(input) {
     "",
     `Write exactly ${count} items.`,
     "",
+    ...(mixed ? [...MIXED_ITEM_RULES, ...mixedAssignmentLines(mixed), ...describeMixedContext(mixed)] : []),
     ...CUE_MODEL_RULES,
-    "Variety:",
-    "- About two thirds of the items should be situations where the grammar focus is the natural way to say it; the rest use other familiar grammar within the learner scope, so the learner must still choose the form.",
-    "- Mix the order. Vary situations, vocabulary and sentence frames; no two items may share the same situation or wording.",
-    "- Keep every item short enough to say aloud in one breath."
+    ...(mixed
+      ? [
+        "Variety:",
+        "- Vary situations, vocabulary and sentence frames; no two items may share the same situation or wording.",
+        "- Keep every item short enough to say aloud in one breath."
+      ]
+      : [
+        "Variety:",
+        "- About two thirds of the items should be situations where the grammar focus is the natural way to say it; the rest use other familiar grammar within the learner scope, so the learner must still choose the form.",
+        "- Mix the order. Vary situations, vocabulary and sentence frames; no two items may share the same situation or wording.",
+        "- Keep every item short enough to say aloud in one breath."
+      ])
   ];
 
   if (feedback.length > 0) {
@@ -71,7 +124,12 @@ function buildActiveProductionDrillPrompt(input) {
 
   lines.push("");
   lines.push("Return ONLY valid JSON, no markdown fences, in exactly this shape:");
-  lines.push("{\"items\":[{\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}");
+  lines.push(mixed
+    ? "{\"items\":[{\"topicId\":\"...\",\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}"
+    : "{\"items\":[{\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}");
+  if (mixed) {
+    lines.push("Item number N of the array is position N above and its topicId must be copied exactly from position N.");
+  }
   return lines.join("\n");
 }
 
@@ -85,6 +143,7 @@ function buildActiveProductionRepairPrompt(input) {
   const positions = Array.isArray(source.replacePositions) ? source.replacePositions : [];
   const feedback = Array.isArray(source.rejectionFeedback) ? source.rejectionFeedback : [];
   const replacing = new Set(positions);
+  const mixed = source.mixed || null;
 
   const lines = [
     "You repair a Japanese speaking drill for a Russian-speaking learner.",
@@ -97,12 +156,20 @@ function buildActiveProductionRepairPrompt(input) {
   items.forEach((item, index) => {
     const position = index + 1;
     const marker = replacing.has(position) ? "REPLACE" : "KEEP";
-    lines.push(`${position}. [${marker}] cue: ${normalizeText(item.russianCue)} | model: ${normalizeText(item.japaneseModel)}`);
+    const target = mixed && mixed.allocation.slots[index] ? ` | assigned target: ${describeSlot(mixed, mixed.allocation.slots[index])}` : "";
+    lines.push(`${position}. [${marker}] cue: ${normalizeText(item.russianCue)} | model: ${normalizeText(item.japaneseModel)}${target}`);
   });
   lines.push("");
   lines.push(`Write a new cue and model ONLY for position${positions.length > 1 ? "s" : ""} ${positions.join(", ")}. Do not return or change any KEEP item.`);
-  lines.push("Each new item must be a different situation and a different sentence from every other item in the drill, keep the mix of grammar the drill already has, and fix the problem listed below.");
-  lines.push("");
+  if (mixed) {
+    lines.push("Each replaced position keeps its assigned target and its topicId: the new Japanese model must naturally use exactly that target construction, and the new item must be a different situation from every other item.");
+    lines.push("Use grammar and vocabulary only from the current lesson and the lessons before it.");
+    lines.push("");
+    lines.push(...describeMixedContext(mixed));
+  } else {
+    lines.push("Each new item must be a different situation and a different sentence from every other item in the drill, keep the mix of grammar the drill already has, and fix the problem listed below.");
+    lines.push("");
+  }
   lines.push(...CUE_MODEL_RULES);
 
   if (feedback.length > 0) {
@@ -112,7 +179,9 @@ function buildActiveProductionRepairPrompt(input) {
   }
 
   lines.push("Return ONLY valid JSON, no markdown fences, with exactly one entry per replaced position and no other positions, in this shape:");
-  lines.push("{\"replacements\":[{\"position\":1,\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}");
+  lines.push(mixed
+    ? "{\"replacements\":[{\"position\":1,\"topicId\":\"...\",\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}"
+    : "{\"replacements\":[{\"position\":1,\"russianCue\":\"...\",\"japaneseModel\":\"...\"}]}");
   return lines.join("\n");
 }
 

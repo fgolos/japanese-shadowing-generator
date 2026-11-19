@@ -21,6 +21,18 @@ const ACTIVE_PRODUCTION_REVIEW_CHECKS = Object.freeze([
   "grammarFocusUsedNaturally"
 ]);
 
+// Mixed Review adds one check: the sentence must really demonstrate the construction
+// its slot was assigned (see mixedReviewPlan.js). The code decides the assignment;
+// this check is the independent linguistic proof that it was honoured.
+const MIXED_REVIEW_ATTRIBUTION_CHECK = "targetAttributionCorrect";
+
+// The closed check set for one review run, from its context.
+function resolveActiveProductionReviewChecks(context) {
+  return context && context.mixedReview
+    ? [...ACTIVE_PRODUCTION_REVIEW_CHECKS, MIXED_REVIEW_ATTRIBUTION_CHECK]
+    : ACTIVE_PRODUCTION_REVIEW_CHECKS;
+}
+
 // Fixed, code-authored explanation of each check, sent back to the generator when
 // an item fails it. Reviewer prose is never used for this.
 const ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS = Object.freeze({
@@ -32,7 +44,8 @@ const ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS = Object.freeze({
   withinLearnerScope: "stay within the learner scope and avoid banned concepts",
   noTeachingOrMetaLanguage: "no teaching or meta commentary in the cue or the model",
   notDuplicateOrNearDuplicate: "do not repeat the situation, wording or sentence frame of another item",
-  grammarFocusUsedNaturally: "if the grammar focus is used it must be correct and natural, not forced into the sentence"
+  grammarFocusUsedNaturally: "if the grammar focus is used it must be correct and natural, not forced into the sentence",
+  targetAttributionCorrect: "the Japanese model must naturally use the assigned target construction of its position, correctly, as the way to say the cue; not different or merely related grammar, and not forced in"
 });
 
 const ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS = Object.freeze(["russianCue", "japaneseModel"]);
@@ -49,7 +62,20 @@ function buildActiveProductionReviewPrompt(context, items) {
     `${index + 1}. ID: ${item.id || `ap-item-${index + 1}`}\n`
     + `   Russian cue (spoken first): ${item.russianCue}\n`
     + `   Japanese model (heard after the learner's silent answer window): ${item.japaneseModel}`
+    + (ctx.mixedReview && item.assignedTarget ? `\n   Assigned target construction: ${item.assignedTarget}` : "")
   )).join("\n");
+  const mixedLines = ctx.mixedReview
+    ? [
+      "",
+      "This is a Mixed Review: every item was assigned ONE target construction (shown with the item), drawn from the learner's current lesson or from earlier lessons. The target labels are the textbook's own section headings; judge with your accurate knowledge of that Japanese construction.",
+      "The learner scope is a ceiling: nothing from lessons after the current lesson."
+    ]
+    : [];
+  const mixedCheck = ctx.mixedReview
+    ? [
+      "  - \"targetAttributionCorrect\": true only if the Japanese model really uses the item's ASSIGNED target construction, correctly and naturally, as the way to say the cue's meaning. False if the model uses different grammar instead, uses only a related or similar construction, contains the target only by accident or in a forced, unnatural way, or uses it incorrectly. Using the current lesson's grammar does not satisfy an item assigned to an earlier lesson's construction"
+    ]
+    : [];
 
   return [
     "Review active-production practice items for linguistic correctness.",
@@ -60,6 +86,7 @@ function buildActiveProductionReviewPrompt(context, items) {
     `Grammar focus (optional; some items deliberately use other familiar grammar): ${grammarFocus || "(none provided)"}`,
     `Learner scope: ${learnerBoundaryText || "(none provided)"}`,
     `Banned concepts: ${bannedConcepts.length > 0 ? JSON.stringify(bannedConcepts) : "(none)"}`,
+    ...mixedLines,
     "",
     "Items to review:",
     itemsList,
@@ -77,25 +104,29 @@ function buildActiveProductionReviewPrompt(context, items) {
     "  - \"noTeachingOrMetaLanguage\": true if neither the cue nor the model contains teaching or meta commentary",
     "  - \"notDuplicateOrNearDuplicate\": true if the item is not a duplicate or near-duplicate (same situation, same sentence frame) of another item",
     "  - \"grammarFocusUsedNaturally\": the grammar focus is NOT expected in every item. false only if this item uses it incorrectly, unnaturally or forced; true if used correctly and naturally, not used at all, or no grammar focus was provided",
+    ...mixedCheck,
     "- \"reason\": string or null; null when the item is valid, otherwise a concise explanation",
     "",
     "Return ONLY valid JSON. Do not include markdown fences or prose. Do not include the item content fields (russianCue, japaneseModel) in your response."
   ].join("\n");
 }
 
-function buildMockActiveProductionReviewAllValid(items) {
+function buildMockActiveProductionReviewAllValid(items, context) {
+  const checks = resolveActiveProductionReviewChecks(context);
   return (Array.isArray(items) ? items : []).map((item, index) => ({
     id: item.id || `ap-item-${index + 1}`,
     valid: true,
-    checks: Object.fromEntries(ACTIVE_PRODUCTION_REVIEW_CHECKS.map((name) => [name, true])),
+    checks: Object.fromEntries(checks.map((name) => [name, true])),
     reason: null
   }));
 }
 
 module.exports = {
   ACTIVE_PRODUCTION_REVIEW_CHECKS,
+  MIXED_REVIEW_ATTRIBUTION_CHECK,
   ACTIVE_PRODUCTION_CHECK_REPAIR_HINTS,
   ACTIVE_PRODUCTION_REVIEW_FORBIDDEN_FIELDS,
+  resolveActiveProductionReviewChecks,
   buildActiveProductionReviewPrompt,
   buildMockActiveProductionReviewAllValid
 };

@@ -51,14 +51,14 @@ function mutated(mutate) {
 // Policy: windows and structural item checks
 // ---------------------------------------------------------------------------
 
-test("production window grows with the model and stays inside 5-10 s; repeat pause stays inside 2-4 s", () => {
+test("production window grows with the model and stays inside 5-10 s; repeat pause stays inside 3-5 s", () => {
   const measured = [4, 8, 12, 16, 20, 26, 40].map((chars) => {
     const model = "あ".repeat(chars);
     return { chars, window: policy.resolveProductionWindowMs(model), repeat: policy.resolveRepeatWindowMs(model) };
   });
   for (const entry of measured) {
     assert.ok(entry.window >= 5000 && entry.window <= 10000, `window ${entry.window} for ${entry.chars}`);
-    assert.ok(entry.repeat >= 2000 && entry.repeat <= 4000, `repeat ${entry.repeat} for ${entry.chars}`);
+    assert.ok(entry.repeat >= 3000 && entry.repeat <= 5000, `repeat ${entry.repeat} for ${entry.chars}`);
   }
   for (let index = 1; index < measured.length; index += 1) {
     assert.ok(measured[index].window >= measured[index - 1].window);
@@ -67,6 +67,29 @@ test("production window grows with the model and stays inside 5-10 s; repeat pau
   // Ordinary sentences land in the 6-8 s band the format is designed around.
   assert.ok(policy.resolveProductionWindowMs("あ".repeat(14)) >= 6000);
   assert.ok(policy.resolveProductionWindowMs("あ".repeat(26)) <= 8000);
+});
+
+// Before (REPEAT_WINDOW 1200 + 120/char, clamped 2000-4000 ms) and after (2200 + 120/char,
+// clamped 3000-5000 ms) for a sentence of N characters. The production window is unchanged.
+test("repeat pause: deterministic before/after samples for short, medium and long sentences", () => {
+  const before = (chars) => Math.round(Math.min(4000, Math.max(2000, 1200 + 120 * chars)) / 100) * 100;
+  const samples = [
+    { chars: 4, before: 2000, after: 3000 },
+    { chars: 8, before: 2200, after: 3200 },
+    { chars: 12, before: 2600, after: 3600 },
+    { chars: 16, before: 3100, after: 4100 },
+    { chars: 20, before: 3600, after: 4600 },
+    { chars: 26, before: 4000, after: 5000 },
+    { chars: 40, before: 4000, after: 5000 }
+  ];
+  for (const sample of samples) {
+    assert.equal(before(sample.chars), sample.before, `old policy for ${sample.chars} chars`);
+    assert.equal(policy.resolveRepeatWindowMs("あ".repeat(sample.chars)), sample.after, `new policy for ${sample.chars} chars`);
+  }
+  assert.deepEqual(policy.REPEAT_WINDOW, { baseMs: 2200, perCharMs: 120, minMs: 3000, maxMs: 5000 });
+  // The independent production window is untouched.
+  assert.deepEqual(policy.PRODUCTION_WINDOW, { baseMs: 4000, perCharMs: 150, minMs: 5000, maxMs: 10000 });
+  assert.equal(policy.resolveProductionWindowMs("あ".repeat(14)), 6100);
 });
 
 test("cue validation rejects English, Japanese, grammar hints and instructions but keeps short Russian cues", () => {
@@ -144,7 +167,7 @@ test("each item is a Russian cue with a silent window, then ONE Japanese model, 
 
     assert.equal(model.role, policy.MODEL_JAPANESE_ROLE);
     assert.equal(model.interaction, "repeat");
-    assert.ok(model.pauseAfterMs >= 2000 && model.pauseAfterMs <= 4000);
+    assert.ok(model.pauseAfterMs >= 3000 && model.pauseAfterMs <= 5000);
     assert.equal(model.pauseAfterMs, policy.resolveRepeatWindowMs(model.text));
     assert.equal(cue.pauseAfterMs, policy.resolveProductionWindowMs(model.text));
   }

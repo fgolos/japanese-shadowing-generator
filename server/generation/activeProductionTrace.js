@@ -202,6 +202,16 @@ function formatActiveProductionTrace(trace) {
   out.push(`  learner boundary:    ${request.learnerBoundaryText || "(none)"}`);
   out.push(`  requested items:     ${request.requestedCount || "?"}`);
   out.push(`  generation attempts: ${request.generationAttempts || "?"}`);
+  if (request.mixedReview) {
+    const mixed = request.mixedReview;
+    out.push(`  mixed review:        lesson ${mixed.currentLesson}, current/review quota ${mixed.quota}`);
+    for (const slot of mixed.slots || []) {
+      out.push(`    ${String(slot.position).padStart(2, " ")}. ${slot.group}: ${slot.topicId}`);
+    }
+    if (Array.isArray(mixed.reviewTopicsNotSampled) && mixed.reviewTopicsNotSampled.length > 0) {
+      out.push(`    review topics not sampled this time: ${mixed.reviewTopicsNotSampled.join(", ")}`);
+    }
+  }
 
   for (const event of source.events || []) {
     out.push("");
@@ -222,7 +232,10 @@ function formatActiveProductionTrace(trace) {
         out.push(`    - ${code}`);
       }
       for (const item of event.candidate || []) {
-        out.push(`    ${String(item.position).padStart(2, " ")}. [${item.origin}] ${item.japaneseModel}`);
+        const attribution = item.assignedTopicId
+          ? ` {assigned ${item.assignedTopicId}${item.topicId === item.assignedTopicId ? "" : `, model wrote ${item.topicId || "no topicId"}`}}`
+          : "";
+        out.push(`    ${String(item.position).padStart(2, " ")}. [${item.origin}]${attribution} ${item.japaneseModel}`);
         out.push(`        ${item.russianCue}`);
       }
       out.push(...describeReview(event.review));

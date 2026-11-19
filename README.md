@@ -18,7 +18,9 @@ The Generate Episode page also has a small **Study Context** card that remembers
 your Minna no Nihongo lesson, lets you tick the grammar topics the textbook lists
 for it (a read-only catalog of lessons 1-50), and prepares an editable request from
 them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
-[docs/MINNA_CATALOG.md](docs/MINNA_CATALOG.md).
+[docs/MINNA_CATALOG.md](docs/MINNA_CATALOG.md). **Mixed Review** turns your ticked
+current-lesson and earlier topics into one Active Production episode with a checked
+4/6 split: [docs/MIXED_REVIEW.md](docs/MIXED_REVIEW.md).
 
 The project supports:
 

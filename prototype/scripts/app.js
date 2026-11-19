@@ -66,6 +66,17 @@
       payload.practiceLength = cfg.practiceLength.trim();
     }
 
+    // The explicit Mixed Review intent (catalog topic ids only). It only applies to an
+    // Active Production Drill, so it is never sent with any other format.
+    const mixed = cfg.mixedReview && typeof cfg.mixedReview === "object" ? cfg.mixedReview : null;
+    if (mixed && practiceFormat === PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL
+      && Array.isArray(mixed.currentTopicIds) && Array.isArray(mixed.reviewTopicIds)) {
+      payload.mixedReview = {
+        currentTopicIds: mixed.currentTopicIds.slice(),
+        reviewTopicIds: mixed.reviewTopicIds.slice()
+      };
+    }
+
     return payload;
   }
 
@@ -165,6 +176,13 @@
       practiceFormat,
       practiceLength,
       savedImageCount,
+      // Saved Mixed Review topic ids (only meaningful with Active Production Drill);
+      // the key is absent for every other episode.
+      ...(source.mixedReview && typeof source.mixedReview === "object"
+        && Array.isArray(source.mixedReview.currentTopicIds) && Array.isArray(source.mixedReview.reviewTopicIds)
+        && practiceFormat === PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL
+        ? { mixedReview: { currentTopicIds: source.mixedReview.currentTopicIds.slice(), reviewTopicIds: source.mixedReview.reviewTopicIds.slice() } }
+        : {}),
       limitations
     };
   }
@@ -990,6 +1008,9 @@
     // Set while the create form holds inputs reused from a saved episode:
     // { lessonId, displayName, limitations, previousVersionAvailable }.
     reuseSource: null,
+    // Explicit Mixed Review intent prepared by the Study Context card (or restored
+    // from a saved episode): { currentTopicIds, reviewTopicIds, summary } or null.
+    mixedReview: null,
     progressStartedAtMs: null,
     progressTimerId: null
   };
@@ -1044,6 +1065,9 @@
     practiceLengthSelect: document.getElementById("practiceLengthSelect"),
     generateBtn: document.getElementById("generateBtn"),
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
+    mixedReviewNotice: document.getElementById("mixedReviewNotice"),
+    mixedReviewSummary: document.getElementById("mixedReviewSummary"),
+    mixedReviewRemoveBtn: document.getElementById("mixedReviewRemoveBtn"),
     reuseInputsSummary: document.getElementById("reuseInputsSummary"),
     reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
@@ -1462,6 +1486,30 @@
     }
   }
 
+  // The Mixed Review intent is shown under the form so the learner knows which topics
+  // will be requested. It is dropped with the request it belongs to: a new request,
+  // leaving reuse mode, removing it, or choosing another practice format.
+  function renderMixedReviewNotice() {
+    const intent = state.mixedReview;
+    if (dom.mixedReviewNotice) {
+      dom.mixedReviewNotice.hidden = !intent;
+    }
+    if (dom.mixedReviewSummary) {
+      dom.mixedReviewSummary.textContent = intent ? intent.summary : "";
+    }
+  }
+
+  function setMixedReviewIntent(intent) {
+    state.mixedReview = intent && Array.isArray(intent.currentTopicIds) && Array.isArray(intent.reviewTopicIds)
+      ? {
+        currentTopicIds: intent.currentTopicIds.slice(),
+        reviewTopicIds: intent.reviewTopicIds.slice(),
+        summary: String(intent.summary || "")
+      }
+      : null;
+    renderMixedReviewNotice();
+  }
+
   // Leaving reuse mode also clears the reused values, so the form never keeps
   // another episode's inputs without the notice that explains them.
   function endReuseInputsMode() {
@@ -1469,6 +1517,7 @@
       return;
     }
     state.reuseSource = null;
+    setMixedReviewIntent(null);
     state.enteredTopic = "";
     if (dom.universalTextInput) {
       dom.universalTextInput.value = "";
@@ -1517,6 +1566,27 @@
       limitations: model.limitations,
       previousVersionAvailable: Boolean(source.previousVersionAvailable)
     };
+
+    // A Mixed Review episode reuses its topics too, so the new request stays a Mixed
+    // Review. If the catalog cannot describe the saved ids, say so and fall back to
+    // the saved text as an ordinary Active Production request.
+    setMixedReviewIntent(null);
+    if (model.mixedReview) {
+      const summary = studyContextController && studyContextController.describeMixedReview
+        ? studyContextController.describeMixedReview(model.mixedReview)
+        : null;
+      if (summary) {
+        setMixedReviewIntent({
+          currentTopicIds: model.mixedReview.currentTopicIds,
+          reviewTopicIds: model.mixedReview.reviewTopicIds,
+          summary: summary
+        });
+      } else {
+        state.reuseSource.limitations = state.reuseSource.limitations.concat(
+          "This episode was a Mixed Review, but its saved topics could not be matched to the catalog. The text is reused as an ordinary Active Production request."
+        );
+      }
+    }
 
     applyRoute({
       view: "create",
@@ -1726,6 +1796,7 @@
 
   // Study Context card (scripts/study-context.js). It only prepares this form;
   // generation still starts from the Generate button.
+  let studyContextController = null;
   function initializeStudyContext() {
     if (!globalScope.StudyContext || !dom.generateBtn) {
       return;
@@ -1755,9 +1826,11 @@
           }
         },
         isBusy: function () { return state.isGenerating; },
-        isReusing: function () { return Boolean(state.reuseSource); }
+        isReusing: function () { return Boolean(state.reuseSource); },
+        setMixedReview: setMixedReviewIntent
       }
     });
+    studyContextController = controller;
     controller.load();
   }
 
@@ -1867,7 +1940,17 @@
 
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.addEventListener("change", function () {
+        // A Mixed Review only exists as an Active Production Drill.
+        if (state.mixedReview && getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL) {
+          setMixedReviewIntent(null);
+        }
         updateGenerateButtonState();
+      });
+    }
+
+    if (dom.mixedReviewRemoveBtn) {
+      dom.mixedReviewRemoveBtn.addEventListener("click", function () {
+        setMixedReviewIntent(null);
       });
     }
 
@@ -4469,7 +4552,8 @@
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
-      practiceLength: getSelectedPracticeLengthFromDom()
+      practiceLength: getSelectedPracticeLengthFromDom(),
+      mixedReview: state.mixedReview
     });
 
     state.enteredTopic = text;

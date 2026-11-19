@@ -391,8 +391,13 @@ function createProviderAdapter(env) {
     const input = source.input && typeof source.input === "object" ? source.input : {};
 
     if (mode === "mock") {
+      const slots = Array.isArray(input.slots) ? input.slots : [];
       return {
-        rawOutput: JSON.stringify({ items: buildMockActiveProductionItems(input.requestedCount) }),
+        rawOutput: JSON.stringify({
+          items: buildMockActiveProductionItems(input.requestedCount).map((item, index) => (
+            slots[index] ? { topicId: slots[index].topicId, ...item } : item
+          ))
+        }),
         diagnostics: ["MOCK_ACTIVE_PRODUCTION_DRILL_CONTENT"]
       };
     }
@@ -413,7 +418,7 @@ function createProviderAdapter(env) {
 
     if (mode === "mock") {
       return {
-        rawOutput: JSON.stringify(buildMockActiveProductionReviewAllValid(items)),
+        rawOutput: JSON.stringify(buildMockActiveProductionReviewAllValid(items, source.context)),
         diagnostics: ["MOCK_ACTIVE_PRODUCTION_DRILL_REVIEW"]
       };
     }

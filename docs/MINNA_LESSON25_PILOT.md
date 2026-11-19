@@ -519,7 +519,7 @@ $practice | Where-Object { $_.interaction -in 'answer', 'repeat' } | Format-Tabl
 ```
 
 Expected, by construction: ten `answer` rows of 5000 to 10000 ms, each immediately
-followed by a `repeat` row of 2000 to 4000 ms, one Japanese voice, no English. Then
+followed by a `repeat` row of 3000 to 5000 ms (2000 to 4000 ms before issue #25), one Japanese voice, no English. Then
 listen, because the checks only prove what was requested:
 
 1. Before each model, can you form the sentence from the Russian alone? A cue that

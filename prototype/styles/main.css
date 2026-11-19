@@ -1523,6 +1523,10 @@ body {
   margin: 0;
 }
 
+#mixedReviewRemoveBtn {
+  margin-top: 0.5rem;
+}
+
 .reuse-inputs-limitations {
   margin: 0.45rem 0 0;
   padding: 0.45rem 0.6rem 0.45rem 1.6rem;

@@ -116,9 +116,11 @@
             <p id="studyContextSummary" class="study-context-summary">Loading study context...</p>
             <div class="study-context-actions">
               <button id="studyContextPracticeBtn" class="button compact" type="button" disabled>Practice current lesson</button>
+              <button id="studyContextMixedBtn" class="button compact" type="button" disabled>Mixed Review</button>
               <button id="studyContextEditBtn" class="button compact" type="button" disabled>Edit</button>
             </div>
           </div>
+          <p id="studyContextMixedHint" class="help-text" hidden></p>
           <p id="studyContextSeedNote" class="help-text" hidden>This is the starting default, not saved yet. Press Edit and Save to confirm or change it. It is your own course position, not textbook content.</p>
           <div id="studyContextEditor" class="study-context-editor" hidden>
             <div class="form-group compact-group">
@@ -152,6 +154,11 @@
         <section id="reuseInputsNotice" class="reuse-inputs-notice" role="status" hidden>
           <p id="reuseInputsSummary" class="reuse-inputs-summary"></p>
           <ul id="reuseInputsLimitations" class="reuse-inputs-limitations" hidden></ul>
+        </section>
+
+        <section id="mixedReviewNotice" class="reuse-inputs-notice" role="status" hidden>
+          <p id="mixedReviewSummary" class="reuse-inputs-summary"></p>
+          <button id="mixedReviewRemoveBtn" class="button compact" type="button">Remove Mixed Review</button>
         </section>
 
         <div id="universalTextField" class="form-group">

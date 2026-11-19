@@ -628,3 +628,206 @@ test("the page and script are wired: the card, its controls and the script tag e
   assert.equal(source.includes("generate-episode"), false);
   assert.equal(/\/api\/(?!study-context|minna-catalog)/.test(source), false);
 });
+
+// ---------------------------------------------------------------------------
+// Mixed Review (issue #25) in the real page
+// ---------------------------------------------------------------------------
+
+const MIXED_TOPICS = {
+  currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"],
+  reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional", "mn-24-te-form-give-receive"]
+};
+const MIXED_INTENT = { currentTopicIds: MIXED_TOPICS.currentFocusTopicIds, reviewTopicIds: MIXED_TOPICS.reviewTopicIds };
+
+test("Mixed Review is disabled with an explanation until a current target and an earlier target are saved; Practice current lesson still works", async () => {
+  await withPage(async (page) => {
+    // The seed has current topics but nothing from earlier lessons.
+    assert.equal(page.byId("studyContextMixedBtn").disabled, true);
+    assert.equal(page.byId("studyContextMixedHint").hidden, false);
+    assert.match(page.byId("studyContextMixedHint").textContent, /earlier lesson/);
+    assert.match(page.byId("studyContextMixedHint").textContent, /supporting words and usage rules do not count/);
+    assert.equal(page.byId("studyContextPracticeBtn").disabled, false, "the existing shortcut is independent");
+
+    // Ticking an earlier TARGET makes it available.
+    page.click("studyContextEditBtn");
+    page.box("mn-23-toki-tense").closest("details").open = true;
+    page.tick("mn-23-toki-tense");
+    await saveAndWait(page);
+    assert.equal(page.byId("studyContextMixedBtn").disabled, false);
+    assert.match(page.byId("studyContextMixedHint").textContent, /4 of 10 items on the current lesson and 6 on earlier topics/);
+
+    // A supporting word alone from an earlier lesson is not enough.
+    page.click("studyContextEditBtn");
+    page.tick("mn-23-toki-tense");
+    page.box("mn-18-nakanaka").closest("details").open = true;
+    page.tick("mn-18-nakanaka");
+    await saveAndWait(page);
+    assert.equal(page.byId("studyContextMixedBtn").disabled, true);
+    assert.match(page.byId("studyContextMixedHint").textContent, /supporting words and usage rules do not count/);
+  });
+});
+
+test("Mixed Review prepares a visible, editable request with Active Production Drill at Normal, lists the topics, and starts nothing", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    const text = page.byId("universalTextInput").value;
+    assert.match(text, /^Mixed review of my Minna no Nihongo grammar/);
+    assert.ok(text.includes("Earlier grammar targets to review"));
+    assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
+    assert.equal(page.byId("practiceLengthSelect").value, "normal");
+    assert.equal(page.byId("generateBtn").disabled, false);
+    assert.match(page.status(), /Mixed Review request prepared/);
+    assert.match(page.status(), /Nothing has been generated yet/);
+
+    // The topics that will be requested are visible before Generate.
+    assert.equal(page.byId("mixedReviewNotice").hidden, false);
+    const summary = page.byId("mixedReviewSummary").textContent;
+    assert.ok(summary.includes(TARA) && summary.includes(TEMO));
+    assert.match(summary, /\[L23\]/);
+    assert.match(summary, /\[L24\]/);
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.deepEqual(page.generateCalls(), [], "preparing never calls the generation API");
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("only an explicit Generate sends the topic ids, and nothing else is added to the request", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    const text = page.byId("universalTextInput").value;
+    assert.deepEqual(page.generateCalls(), []);
+
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the explicit generate request");
+    const body = JSON.parse(call.body);
+    assert.equal(body.input.text, text);
+    assert.equal(body.practiceFormat, "active_production_drill");
+    assert.equal(body.practiceLength, "normal");
+    assert.deepEqual(body.mixedReview, MIXED_INTENT);
+    assert.deepEqual(Object.keys(body.mixedReview).sort(), ["currentTopicIds", "reviewTopicIds"]);
+    const allowed = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview"]);
+    assert.deepEqual(Object.keys(body).filter((key) => !allowed.has(key)), []);
+    assert.equal(page.generateCalls().length, 1);
+
+    // The saved episode keeps the exact intent with its inputs.
+    const lesson = await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons[0], "the saved episode", 20000);
+    const source = await (await fetch(`${page.origin}/api/library/lessons/${encodeURIComponent(lesson.lessonId)}/source-inputs`)).json();
+    assert.deepEqual(source.sourceInputs.mixedReview, MIXED_INTENT);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("choosing another format or removing the notice drops the intent; a request without it is ordinary", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    assert.equal(page.byId("mixedReviewNotice").hidden, false);
+
+    page.choose("practiceFormatSelect", "dialogue_practice");
+    assert.equal(page.byId("mixedReviewNotice").hidden, true, "Mixed Review only exists as an Active Production Drill");
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    const body = JSON.parse(call.body);
+    assert.equal(body.practiceFormat, "dialogue_practice");
+    assert.equal("mixedReview" in body, false);
+    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }, { savedContext: v2(MIXED_TOPICS) });
+
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    page.click("mixedReviewRemoveBtn");
+    assert.equal(page.byId("mixedReviewNotice").hidden, true);
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    const body = JSON.parse(call.body);
+    assert.equal(body.practiceFormat, "active_production_drill");
+    assert.equal("mixedReview" in body, false, "removed: an ordinary Active Production request");
+    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("shortcuts do not stack or overwrite: Practice after Mixed drops the intent, edits are kept, and no text is duplicated", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    const mixedText = page.byId("universalTextInput").value;
+    page.click("studyContextMixedBtn");
+    assert.equal(page.byId("universalTextInput").value, mixedText);
+    assert.match(page.status(), /already prepared/);
+    assert.equal(mixedText.split("Mixed review of my").length - 1, 1);
+
+    // The unedited Mixed Review text is replaced by the ordinary practice request, and the intent goes.
+    page.click("studyContextPracticeBtn");
+    assert.match(page.byId("universalTextInput").value, /^Practice my current Minna no Nihongo lesson/);
+    assert.equal(page.byId("mixedReviewNotice").hidden, true);
+
+    // And back again.
+    page.click("studyContextMixedBtn");
+    assert.equal(page.byId("universalTextInput").value, mixedText);
+    assert.equal(page.byId("mixedReviewNotice").hidden, false);
+
+    // An edit is never overwritten, and no new intent is attached by a refused click.
+    page.click("mixedReviewRemoveBtn");
+    const edited = `${mixedText}\nPlease use shop situations.`;
+    page.type("universalTextInput", edited);
+    page.click("studyContextMixedBtn");
+    assert.equal(page.byId("universalTextInput").value, edited);
+    assert.match(page.status(), /left as you wrote it/);
+    assert.equal(page.byId("mixedReviewNotice").hidden, true);
+    assert.deepEqual(page.generateCalls(), []);
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("a Mixed Review episode's Reuse inputs restores the same topics; an ordinary episode restores none", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextMixedBtn");
+    page.click("generateBtn");
+    await waitFor(() => page.generateCalls()[0], "the generate request");
+    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    const reuse = await waitFor(() => {
+      const button = page.byId("episodeReuseInputsBtn");
+      return button && !button.hidden && button.getAttribute("aria-disabled") !== "true" ? button : null;
+    }, "the Reuse inputs button", 20000);
+
+    reuse.click();
+    await waitFor(() => !page.byId("reuseInputsNotice").hidden, "the reuse notice", 20000);
+    assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
+    assert.equal(page.byId("mixedReviewNotice").hidden, false, "the Mixed Review topics are restored and visible");
+    assert.ok(page.byId("mixedReviewSummary").textContent.includes(TARA));
+
+    // Generating as new sends the restored topics again.
+    page.click("generateBtn");
+    const second = await waitFor(() => page.generateCalls()[1], "the second generate request", 20000);
+    assert.deepEqual(JSON.parse(second.body).mixedReview, MIXED_INTENT);
+    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 2, "the second saved episode", 20000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }, { savedContext: v2(MIXED_TOPICS) });
+});
+
+test("the Mixed Review page controls exist, and the controller never reaches the generation route", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  for (const id of ["studyContextMixedBtn", "studyContextMixedHint", "mixedReviewNotice", "mixedReviewSummary", "mixedReviewRemoveBtn"]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "study-context.js"), "utf8");
+  assert.equal(source.includes("generate-episode"), false);
+});
+
+test("the request builder sends mixedReview only with an Active Production Drill, and the reuse model carries saved topics only for it", () => {
+  const app = require("../scripts/app.js");
+  const base = { text: "x", images: [], practiceLength: "normal", mixedReview: { ...MIXED_INTENT, summary: "ignored" } };
+  const ap = app.buildUniversalEpisodeRequestPayload({ ...base, practiceFormat: "active_production_drill" });
+  assert.deepEqual(ap.mixedReview, MIXED_INTENT, "ids only; the summary text is never sent");
+  for (const practiceFormat of ["auto", "dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "vocabulary_drill"]) {
+    assert.equal("mixedReview" in app.buildUniversalEpisodeRequestPayload({ ...base, practiceFormat }), false, practiceFormat);
+  }
+  assert.equal("mixedReview" in app.buildUniversalEpisodeRequestPayload({ text: "x", practiceFormat: "active_production_drill" }), false);
+
+  const model = (practiceFormat, mixedReview) => app.buildReusedInputsFormModel(
+    { input: { text: "t", images: [] }, practiceFormat, practiceLength: "normal", ...(mixedReview ? { mixedReview } : {}) },
+    {}
+  );
+  assert.deepEqual(model("active_production_drill", MIXED_INTENT).mixedReview, MIXED_INTENT);
+  assert.equal("mixedReview" in model("active_production_drill"), false, "ordinary episodes keep the model unchanged");
+  assert.equal("mixedReview" in model("dialogue_practice", MIXED_INTENT), false);
+});

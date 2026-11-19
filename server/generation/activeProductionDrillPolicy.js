@@ -37,8 +37,11 @@ const SYNTHESIS_SPEEDS = Object.freeze({ narratorRu: 0.97, japaneseModel: 0.95 }
 // and grows with the model. About 6-8 s for an ordinary sentence of 12-26
 // characters; clamped so a very short or very long item stays usable.
 const PRODUCTION_WINDOW = Object.freeze({ baseMs: 4000, perCharMs: 150, minMs: 5000, maxMs: 10000 });
-// The repeat window after the model only needs to fit the sentence once.
-const REPEAT_WINDOW = Object.freeze({ baseMs: 1200, perCharMs: 120, minMs: 2000, maxMs: 4000 });
+// The repeat window after the model only needs to fit the sentence once. Listening
+// feedback found the earlier 2-4 s too tight to say the model aloud comfortably, so
+// the whole range moved up by about one second (2.2 s + 120 ms per character,
+// clamped to 3-5 s). The production window above is unchanged.
+const REPEAT_WINDOW = Object.freeze({ baseMs: 2200, perCharMs: 120, minMs: 3000, maxMs: 5000 });
 
 const MAX_CUE_LENGTH = 200;
 const MAX_CUE_SENTENCES = 2;

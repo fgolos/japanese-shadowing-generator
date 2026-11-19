@@ -31,6 +31,7 @@ const {
 } = require("./generationSettings");
 const { isValidPracticeLength } = require("./drillCoreProfiles");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
+const { resolveMixedReviewSelection } = require("./mixedReviewPlan");
 const { MANUAL_VOCABULARY_MAX_TERMS } = require("./generatorCompatibilityProfiles");
 const { parseManualVocabularyList } = require("./vocabularyListParser");
 
@@ -127,7 +128,8 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "topic",
     "grammarFocus",
     "learnerBoundaryText",
-    "bannedConcepts"
+    "bannedConcepts",
+    "mixedReview"
   ]),
   [PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON]: new Set([
     "kind",
@@ -281,6 +283,11 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
         return fieldInvalid;
       }
       if (!Array.isArray(generatorInput.bannedConcepts) || !isArrayOfNonEmptyStrings(generatorInput.bannedConcepts)) {
+        return fieldInvalid;
+      }
+      // Optional explicit Mixed Review intent: it must resolve against the catalog.
+      if (Object.prototype.hasOwnProperty.call(generatorInput, "mixedReview")
+        && !resolveMixedReviewSelection(generatorInput.mixedReview).ok) {
         return fieldInvalid;
       }
       return { ok: true };

@@ -518,6 +518,11 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
       break;
     case PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL:
       generatorInput = buildActiveProductionGeneratorInput(plan, diagnostics);
+      // The explicit Mixed Review intent comes from the validated request, never
+      // from the planner or the request text.
+      if (validatedRequest.mixedReview) {
+        generatorInput.mixedReview = deepClone(validatedRequest.mixedReview);
+      }
       break;
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       generatorInput = buildTransformationGeneratorInput(plan, validatedRequest, diagnostics);

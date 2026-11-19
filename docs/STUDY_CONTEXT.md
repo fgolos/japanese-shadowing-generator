@@ -35,8 +35,13 @@ topics you ticked.
 On the **Generate Episode** page there is a compact card:
 
 ```text
-Minna no Nihongo · Lesson 25 (studying) · ～たら, ～ても     [Practice current lesson] [Edit]
+Minna no Nihongo · Lesson 25 (studying) · ～たら, ～ても     [Practice current lesson] [Mixed Review] [Edit]
 ```
+
+**Mixed Review** prepares a request that mixes the current lesson's ticked targets with
+the earlier targets you ticked for review (four items and six items in a normal
+episode). It is enabled only when both sides have a standalone target, and its
+reason is shown when it is not. It is documented in [MIXED_REVIEW.md](MIXED_REVIEW.md).
 
 **Edit** opens the editor:
 
@@ -47,8 +52,8 @@ Minna no Nihongo · Lesson 25 (studying) · ～たら, ～ても     [Practice c
     *practise this*. Each topic shows its role: *target*, *supporting word* or
     *usage rule*.
   - **Earlier lessons** are collapsed. Expand one (or search) and tick a topic to
-    **keep it for later review**. This is only stored. Nothing is generated from it
-    yet (Mixed Review is issue #25).
+    **keep it for review**. These ticks are what **Mixed Review** draws its earlier
+    items from; **Practice current lesson** ignores them.
   - **Later lessons are hidden.** *Show later lessons* previews them, but their
     boxes are disabled, so a later lesson's grammar can never be selected or used
     for the current lesson.
@@ -88,7 +93,8 @@ catalog and never guessed from the wording:
   stand-alone target is selected and asks for natural sentences built around it,
   instead of forcing it into an artificial drill.
 - Your own typed focus is added as *Other focus I typed myself*.
-- The topic ids are a plain reference line. No request field was added.
+- The topic ids are a plain reference line. **Practice current lesson** adds no
+  request field (Mixed Review does: see [MIXED_REVIEW.md](MIXED_REVIEW.md)).
 
 ### Rules the card follows
 
@@ -179,7 +185,7 @@ The routes never touch the library and never start a generation.
 
 ## How the scope reaches planning and generation
 
-No request field was added: the scope is visible text in the existing `input.text`.
+For **Practice current lesson** no request field was added: the scope is visible text in the existing `input.text`.
 
 1. The planner prompt has a generic **LEARNER SCOPE** rule: when a request states
    the course, lesson or level the learner is studying, copy it faithfully into
@@ -262,9 +268,9 @@ the scope or the topic roles.
   exercise; Vocabulary Drill also still receives the settings level. The scope text
   is carried but those formats were not changed.
 - One course (Minna no Nihongo, second edition), one current lesson, Russian cues.
-- Review topics are stored for Mixed Review (issue #25) and are not used yet.
+- Review topics are used only by Mixed Review ([MIXED_REVIEW.md](MIXED_REVIEW.md)).
 - Not in this slice: automatic lesson advancement, mastery or retention scores,
-  spaced repetition, schedules, reminders, Mixed Review generation, weak-point
+  spaced repetition, schedules, reminders, weak-point
   tracking, accounts, PDF or scan ingestion, speech recognition.
 
 ## Manual acceptance (offline, free)
