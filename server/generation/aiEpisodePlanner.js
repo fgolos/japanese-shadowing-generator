@@ -3,6 +3,7 @@
 const { stripMarkdownFence } = require("./providerAdapter");
 const { normalizeEpisodeInputRequest } = require("./episodeInputContract");
 const { validateEpisodePlan } = require("./episodePlanContract");
+const { AUTO_PRACTICE_FORMAT, isAutoSelectableFormat } = require("./episodePracticeFormatRegistry");
 const { buildEpisodePlannerPrompt } = require("./episodePlannerPromptBuilder");
 const { createEpisodePlannerProviderAdapter } = require("./episodePlannerProviderAdapter");
 const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
@@ -123,6 +124,18 @@ function createAiEpisodePlanner(env, options) {
           `requestedPracticeFormat must be exactly "${normalizedRequest.practiceFormat}", `
             + "the value given at the top of this request."
         ]
+      };
+    }
+
+    // Product policy belongs to the AI Auto boundary, not to the shared
+    // historical plan contract used by explicit legacy/evaluation fixtures.
+    // The live planner must never turn an Auto request into a retired format.
+    if (normalizedRequest.practiceFormat === AUTO_PRACTICE_FORMAT
+      && !isAutoSelectableFormat(validation.plan.selectedPracticeFormat)) {
+      return {
+        ok: false,
+        errorCodes: [AI_EPISODE_PLANNER_ERROR_CODES.PLAN_INVALID],
+        problems: ["Automatic selection must use one of the four learner-approved formats."]
       };
     }
 
