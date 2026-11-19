@@ -265,7 +265,7 @@
         return;
       }
       if (count >= REFERENCE_IMAGE_MAX_COUNT) {
-        rejections.push(label + " was not added. Не более " + REFERENCE_IMAGE_MAX_COUNT + " изображений можно приложить.");
+        rejections.push("Файл " + label + " не добавлен. Не более " + REFERENCE_IMAGE_MAX_COUNT + " изображений можно приложить.");
         return;
       }
       const size = Number(file.size) || 0;
