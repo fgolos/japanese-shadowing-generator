@@ -84,7 +84,7 @@ async function withPage(fn, options) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
   const virtualConsole = new VirtualConsole(); // jsdom cannot play audio; that noise is irrelevant here.
-  const dom = await JSDOM.fromURL(`${origin}/`, {
+  const dom = await JSDOM.fromURL(`${origin}/create`, {
     runScripts: "dangerously",
     resources: "usable",
     pretendToBeVisual: true,
@@ -129,7 +129,7 @@ async function withPage(fn, options) {
     savedContext: async () => (await (await fetch(`${origin}/api/study-context`)).json())
   };
   try {
-    await waitFor(() => !/^Loading/.test(page.summary()), "the study context to load");
+    await waitFor(() => !/^(Loading|Загрузка)/.test(page.summary()), "the study context to load");
     // Let the app finish its own startup (runtime badge, library list) before the test acts.
     await waitFor(() => calls.some((call) => call.url === "/api/library/lessons"), "the app to finish starting");
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -144,7 +144,7 @@ async function withPage(fn, options) {
 async function saveAndWait(page) {
   page.click("studyContextSaveBtn");
   // The status text of an earlier save lingers, so wait for the editor to close.
-  await waitFor(() => page.byId("studyContextEditor").hidden && /Saved/.test(page.status()), "the save");
+  await waitFor(() => page.byId("studyContextEditor").hidden && /Сохранено/.test(page.status()), "the save");
 }
 
 test("the card shows the seed topics, labelled as unsaved, and the generate form starts untouched", async () => {
