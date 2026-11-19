@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2b4a8b">
+  <meta name="robots" content="noindex">
+  <title>Мой японский · демо-прототип</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ux-preview/preview.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <div id="app" class="app" data-device="phone">
+    <div class="demo-banner" role="note">
+      <p class="demo-text"><strong>Демо-прототип.</strong> Данные вымышленные, звук не воспроизводится, ничего не отправляется и не сохраняется на сервере.</p>
+      <div class="demo-tools">
+        <fieldset class="demo-device">
+          <legend>Показать как</legend>
+          <label><input type="radio" name="device" value="auto" checked><span>Авто</span></label>
+          <label><input type="radio" name="device" value="phone"><span>Телефон</span></label>
+          <label><input type="radio" name="device" value="desktop"><span>Компьютер</span></label>
+        </fieldset>
+        <button type="button" class="btn btn-quiet btn-small" data-action="about">О демо</button>
+      </div>
+    </div>
+
+    <div class="shell">
+      <nav class="nav" aria-label="Основная навигация" id="nav"></nav>
+      <div class="content">
+        <main id="main" tabindex="-1"></main>
+        <div id="mini" class="mini" hidden></div>
+      </div>
+    </div>
+
+    <div id="sheetRoot"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <noscript><p style="padding:1rem">Для демо-прототипа нужен JavaScript.</p></noscript>
+  <script src="/ux-preview/data.js"></script>
+  <script src="/ux-preview/logic.js"></script>
+  <script src="/ux-preview/app.js"></script>
+</body>
+</html>

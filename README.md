@@ -22,6 +22,12 @@ them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
 current-lesson and earlier topics into one Active Production episode with a checked
 4/6 split: [docs/MIXED_REVIEW.md](docs/MIXED_REVIEW.md).
 
+**UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
+"learning companion" lives at `/ux-preview/` (run `npm run dev`, then open
+<http://localhost:3000/ux-preview/>). It uses clearly labelled demo data, simulated
+playback and sends nothing anywhere. See
+[docs/PRODUCT_UX_VISION.md](docs/PRODUCT_UX_VISION.md).
+
 The project supports:
 
 - Local synchronized audio player.
