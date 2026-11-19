@@ -122,6 +122,15 @@ function buildCommonGenerationServiceInput(plannedGenerationInput) {
   return common;
 }
 
+// Forward whichever learner-level fact the planned input carries: the level, or the
+// learner's stated scope (never both; the contract makes them exclusive).
+function levelOrScope(generatorInput) {
+  if (generatorInput.learnerScope !== undefined) {
+    return { learnerScope: generatorInput.learnerScope };
+  }
+  return generatorInput.learnerLevel !== undefined ? { learnerLevel: generatorInput.learnerLevel } : {};
+}
+
 // Deterministically translate a planned_generation_input_v1 object into the
 // existing generateLessonService input. This is a pure translation: it performs
 // no validation and assumes the planned input is already structurally valid.
@@ -154,15 +163,14 @@ function buildGenerationServiceInput(plannedGenerationInput) {
       return Object.assign(common, {
         topic: generatorInput.topic,
         grammarTarget: generatorInput.grammarTarget,
-        learnerLevel: generatorInput.learnerLevel,
         topicPreferences: generatorInput.topicPreferences
-      });
+      }, levelOrScope(generatorInput));
     case PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON:
       return Object.assign(common, {
         topic: generatorInput.topic,
         grammarFocus: generatorInput.grammarFocus,
         bannedConcepts: generatorInput.bannedConcepts
-      }, generatorInput.learnerLevel !== undefined ? { learnerLevel: generatorInput.learnerLevel } : {},
+      }, levelOrScope(generatorInput),
       generatorInput.sourceMaterial !== undefined && generatorInput.sourceMaterial !== null
         ? { sourceMaterial: generatorInput.sourceMaterial }
         : {},

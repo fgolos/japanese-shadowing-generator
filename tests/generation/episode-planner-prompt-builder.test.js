@@ -199,6 +199,7 @@ test("every optional brief key is shown as optional, outside the required object
     const optionalKeys = [
       ...Object.keys(contract.optionalItemArrayFields || {}),
       ...(contract.optionalArrayFields || []),
+      ...(contract.optionalStringFields || []),
       ...(contract.optionalIntegerFields || [])
     ];
     optionalKeyCount += optionalKeys.length;

@@ -31,7 +31,16 @@ const PROGRESSIVE_REVIEW_CHECKS = Object.freeze([
 
 function buildProgressiveReviewPrompt(context, items) {
   const grammarTarget = String((context && context.grammarTarget) || "").trim();
+  const learnerScope = String((context && context.learnerScope) || "").trim();
   const learnerLevel = String((context && context.learnerLevel) || "intermediate").trim();
+  // A scope the learner stated is the only level statement: judge against it, and do
+  // not translate it into another level, textbook series or CEFR grade.
+  const levelLine = learnerScope
+    ? `Learner scope (stated by the learner; authoritative, no other level applies and none may be inferred): ${learnerScope}`
+    : `Learner level: ${learnerLevel}`;
+  const levelCheck = learnerScope
+    ? "true if the sentence stays within the stated learner scope: it uses no grammar or vocabulary the scope excludes (for example from later lessons)"
+    : "true if the sentence is appropriate for the learner level";
 
   const itemsList = Array.isArray(items)
     ? items.map((item, idx) =>
@@ -45,7 +54,7 @@ function buildProgressiveReviewPrompt(context, items) {
   return `Review progressive-drill sentence pairs for linguistic correctness.
 
 Requested grammar target: ${grammarTarget}
-Learner level: ${learnerLevel}
+${levelLine}
 
 The grammar target is described in display form. Inflection and morphology may
 change the surface text, so the evidence spans do NOT need to equal the display
@@ -63,7 +72,7 @@ For each item, respond with a JSON array with one object per item. Each must hav
   - "requestedVariantOrNuancePreserved": true if the specific requested variant/nuance (politeness, ending, particle) is preserved rather than substituted with a different one
   - "naturalJapanese": true if the Japanese is natural and learner-appropriate
   - "russianMeaningAligned": true if the russianMeaning is a natural, accurate Russian translation of the japaneseSentence and is written in Russian only. It is spoken aloud as the cue before the learner repeats the Japanese, so reject a meaning that is awkward, literal to the point of being unnatural, or that conveys a different tense, polarity, condition or nuance than the Japanese
-  - "learnerLevelAppropriate": true if the sentence is appropriate for the learner level
+  - "learnerLevelAppropriate": ${levelCheck}
 - "reason": string or null; if null, item is valid; if string, a concise explanation of why invalid
 
 Example response format (strict JSON only, no prose):

@@ -25,6 +25,7 @@ const {
   EPISODE_PLAN_SCHEMA_VERSION,
   GROUNDING_MODES,
   GENERATION_BRIEF_CONTRACTS,
+  BRIEF_LEARNER_SCOPE_MAX_CHARS,
   BRIEF_OPTIONAL_INTEGER_MIN,
   BRIEF_OPTIONAL_INTEGER_MAX,
   TRANSFORMATION_COVERAGE_MAX_ITEMS
@@ -142,6 +143,9 @@ function renderBriefSchema(formatId) {
   }
   for (const field of contract.optionalArrayFields || []) {
     optionalLines.push(`  "${field}": ["non-empty strings"]`);
+  }
+  for (const field of contract.optionalStringFields || []) {
+    optionalLines.push(`  "${field}": "non-empty string, at most ${BRIEF_LEARNER_SCOPE_MAX_CHARS} characters"`);
   }
   for (const field of contract.optionalIntegerFields || []) {
     optionalLines.push(
@@ -278,6 +282,12 @@ function buildSystemPrompt(descriptors) {
     "statement is the scope of the episode:",
     "- copy it faithfully into generationConstraints, and into learnerScope where",
     "  the brief has that field; never replace it with a different or default level;",
+    "- in progressive_sentence_drill and guided_grammar_lesson briefs learnerScope is",
+    "  OPTIONAL: set it to the learner's own words about their course, lesson and level",
+    "  ONLY when they stated one, and leave the key out otherwise. When present it is",
+    "  the authoritative level for generation and review and replaces the application's",
+    "  default level, so never guess, convert or restate it as another level, textbook",
+    "  series or CEFR grade;",
     "- treat it as a limit on grammar and vocabulary: do not plan structures from",
     "  later lessons, and do not extend the scope beyond what was stated;",
     "- it describes where the learner is, not supplied source material: it is not an",

@@ -23,7 +23,6 @@ const { validatePlannedGenerationInput } = require("../../server/generation/plan
 const { buildGenerationServiceInput } = require("../../server/generation/plannedGenerationExecutor");
 const { EPISODE_PLAN_SCHEMA_VERSION, GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
 const { getSupportedGroundingModes } = require("../../server/generation/groundingPolicy");
-const { DEFAULT_GENERATION_SETTINGS } = require("../../server/generation/generationSettings");
 
 const TARA = "\uFF5E\u305F\u3089";
 const TEMO = "\uFF5E\u3066\u3082";
@@ -130,11 +129,13 @@ const BRIEFS = {
   progressive_sentence_drill: {
     targetStructureOrGoal: `${TARA}, ${TEMO}`,
     progressionObjective: "short to longer sentences",
-    sourceMaterialSummary: "the learner's own course position"
+    sourceMaterialSummary: "the learner's own course position",
+    learnerScope: SCOPE
   },
   guided_grammar_lesson: {
     grammarFocus: `${TARA}, ${TEMO}`,
-    lessonScopeSummary: SCOPE
+    lessonScopeSummary: SCOPE,
+    learnerScope: SCOPE
   }
 };
 
@@ -176,13 +177,19 @@ test("the scope in the brief reaches each format's generator input, and the requ
   }
 });
 
-test("KNOWN LIMITATION: Progressive and Guided still also receive the built-in genki_16 label next to the stated scope", () => {
-  // Not changed in this slice (see docs/STUDY_CONTEXT_V1.md). The stated Minna scope
-  // is present in the same inputs, but the label travels alongside it, so listen for
-  // level drift in those two formats. Active Production and Dialogue carry no label.
-  assert.equal(DEFAULT_GENERATION_SETTINGS.learnerLevel, "genki_16");
-  assert.equal(adapt("progressive_sentence_drill").generatorInput.learnerLevel, "genki_16");
-  assert.equal(adapt("guided_grammar_lesson").generatorInput.learnerLevel, "genki_16");
+test("a prepared Study Context request reaches Progressive and Guided with the Minna scope as the only level statement", () => {
+  const progressive = adapt("progressive_sentence_drill");
+  const guided = adapt("guided_grammar_lesson");
+  for (const planned of [progressive, guided]) {
+    assert.equal(planned.generatorInput.learnerScope, SCOPE);
+    assert.equal("learnerLevel" in planned.generatorInput, false, "no built-in level competes with the stated scope");
+    const service = buildGenerationServiceInput(planned);
+    assert.equal(service.learnerScope, SCOPE);
+    assert.equal("learnerLevel" in service, false);
+  }
+  // Active Production and Dialogue never carried the label and still do not.
   assert.equal("learnerLevel" in adapt("dialogue_practice").generatorInput, false);
   assert.equal("learnerLevel" in adapt("active_production_drill").generatorInput, false);
+  // The full chain (prompts the provider receives, review, saved episode boundary)
+  // is covered in learner-scope-authority.test.js.
 });

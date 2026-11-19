@@ -92,6 +92,7 @@ function buildGuidedGrammarContentPrompt(input) {
   const budget = source.budget && typeof source.budget === "object" ? source.budget : {};
   const corrections = Array.isArray(source.corrections) ? source.corrections : [];
   const previousAttempt = toPreviousAttempt(source.previousContent);
+  const learnerScope = String(source.learnerScope || "").trim();
 
   const lines = [
     "You write a Japanese grammar lesson for a Russian-speaking learner.",
@@ -102,6 +103,13 @@ function buildGuidedGrammarContentPrompt(input) {
     "Validated grammar profile (authoritative context; do NOT echo it in the JSON output):",
     JSON.stringify(profile),
     "",
+    ...(learnerScope
+      ? [
+        `Learner's stated course scope (authoritative, no other level applies and none may be inferred): ${learnerScope}`,
+        "Every Japanese sentence must stay within this scope; use nothing it excludes.",
+        ""
+      ]
+      : []),
     "Phases and their fixed purposes:"
   ];
 
@@ -254,7 +262,8 @@ function createGuidedGrammarContentGenerator(options) {
         profile: source.profile,
         budget: source.budget,
         corrections,
-        previousContent
+        previousContent,
+        learnerScope: source.request && source.request.learnerScope
       });
 
       let providerResult = null;

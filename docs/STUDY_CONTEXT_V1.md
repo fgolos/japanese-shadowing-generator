@@ -124,10 +124,40 @@ No request field was added: the scope is visible text in the existing `input.tex
    `generationConstraints` (and `learnerScope` where the brief has it), never
    replace it with a default level, treat it as a limit and not as supplied source
    material.
-2. The brief then reaches each format's generator: Active Production Drill and
-   Dialogue as the learner boundary text, Progressive as a topic constraint,
-   Guided Grammar Lesson as the lesson scope and source notes.
-3. All four are topic-inspired only, so a study request cannot become source-bound.
+2. In Progressive Sentence Drill and Guided Grammar Lesson briefs `learnerScope` is
+   an **optional** field (a non-empty string, at most 600 characters). The planner
+   sets it only when the learner stated a scope; it is never guessed, converted or
+   restated as another level, textbook series or CEFR grade.
+3. The brief then reaches each format's generator:
+   - **Active Production Drill and Dialogue** as the learner boundary text, with no
+     level label (unchanged).
+   - **Progressive Sentence Drill and Guided Grammar Lesson** as `learnerScope`
+     (see below), plus the constraints as before.
+4. All four are topic-inspired only, so a study request cannot become source-bound.
+
+### A stated scope replaces the default level
+
+The generation settings default `learnerLevel` is `genki_16`. For Progressive and
+Guided, a stated scope and that default would be two competing level statements, so
+**a stated scope replaces the level** instead of sitting next to it:
+
+- The planned generator input holds exactly one of `learnerLevel` (a known level) or
+  `learnerScope`, never both; the contract rejects both and rejects neither for
+  Progressive. A scope is bounded text and is never mapped onto a level.
+- The service no longer falls back to the settings level when a scope is present.
+- **Progressive:** the generation prompt says `learnerScope (stated by the learner;
+  authoritative, no other level applies)`, and the linguistic reviewer judges
+  `learnerLevelAppropriate` as "stays within the stated learner scope" and is told
+  that no other level applies and none may be inferred. The saved episode records
+  `Scope: ...` instead of `Level: genki_16` as its learner boundary.
+- **Guided:** the scope is added to the learner boundary text that the grammar
+  analyzer and both reviewers receive, and is stated directly in the lesson-content
+  prompt, labelled as authoritative with no other level inferred; the level is not
+  sent. Without a scope the content prompt is unchanged.
+- **Without a stated scope nothing changes:** the settings level is sent exactly as
+  before, and the learner-level setting is still validated.
+
+No equivalence is assumed between Minna lesson 25, a Genki lesson or a CEFR level.
 
 ## Saved episodes
 
@@ -142,6 +172,7 @@ the saved text (for example "lesson 25") exactly as it was.
 | Store, validation, restart, atomic write, corrupt file, 25 to 26, no invented grammar | `tests/generation/study-context-store.test.js` |
 | HTTP contract; prepared request through the real mock pipeline; saved episode unchanged | `tests/generation/study-context-store.test.js` |
 | Scope through the planner prompt, request contract and generator inputs | `tests/generation/study-context-planning.test.js` |
+| A stated scope replaces the default level in Progressive and Guided: brief and planned-input contracts, prompts, review, the prompts the real service sends, the saved episode boundary; Active Production and Dialogue unchanged | `tests/generation/learner-scope-authority.test.js` |
 | Request text and form-update rules | `prototype/tests/study-context.test.js` |
 | The real page in jsdom against the real server: edit, preview, format switch, no duplicates, nothing generated before Generate | `prototype/tests/study-context.ui.test.js` |
 
@@ -150,16 +181,18 @@ the scope.
 
 ## Limitations
 
-- **The level label.** Progressive Sentence Drill and Guided Grammar Lesson still
-  receive the built-in `genki_16` label (the generation settings default, which the
-  request contract cannot change) next to your stated lesson scope, and Progressive
-  also reviews its sentences against that label. Active Production Drill and
-  Dialogue Practice carry no label. Listen for level drift in the first two. A test
-  pins this so it is not forgotten.
-- Whether a real planner copies the scope into the brief, and whether the model
-  stays at or below the stated lesson, is checked by listening, not by the tests.
-- The Vocabulary Drill and Transformation Drill take your text as a topic or
-  exercise; the scope text is carried but those formats were not changed.
+- **What still depends on the real AI model.** The code guarantees that the stated
+  scope reaches the planner, the brief contract, the generator input and the
+  prompts, and that no default level is sent next to it. It cannot guarantee that:
+  (a) the planner sets `learnerScope` (if it leaves it out, Progressive and Guided
+  fall back to the default level, though the scope is still in the constraints);
+  (b) the planner copies the scope faithfully; (c) the generation model keeps the
+  Japanese at or below lesson 25; (d) the reviewer model judges "within the stated
+  scope" correctly, since it has no lesson-by-lesson grammar list to check
+  against. These are checked by reading and listening.
+- Vocabulary Drill and Transformation Drill still take your text as a topic or
+  exercise; Vocabulary Drill also still receives the settings level. The scope text
+  is carried but those formats were not changed.
 - One course (Minna no Nihongo, second edition), one current lesson, Russian cues.
 - Not in this slice: automatic lesson advancement, mastery or retention scores,
   spaced repetition, schedules, reminders, mixed review of earlier lessons,

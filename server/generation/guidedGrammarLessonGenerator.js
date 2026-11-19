@@ -84,10 +84,21 @@ function createGuidedGrammarLessonGenerator(env, options) {
     }
 
     const practiceLength = resolvePracticeLength(source);
+    // A scope the learner stated is authoritative and replaces the level. It travels
+    // in the learner boundary, which the analyzer, content generator and reviewers
+    // already receive, labelled so no other level is assumed or inferred.
+    const learnerScope = normalizeText(source.learnerScope);
+    const learnerBoundaryText = [
+      learnerScope
+        ? `Learner's stated course scope (authoritative, no other level applies and none may be inferred): ${learnerScope}`
+        : "",
+      normalizeText(source.learnerBoundaryText)
+    ].filter(Boolean).join("\n");
     const request = {
       grammarFocus,
-      learnerLevel: normalizeText(source.learnerLevel),
-      learnerBoundaryText: normalizeText(source.learnerBoundaryText),
+      learnerLevel: learnerScope ? "" : normalizeText(source.learnerLevel),
+      ...(learnerScope ? { learnerScope } : {}),
+      learnerBoundaryText,
       sourceMaterial: normalizeText(source.sourceMaterial),
       practiceLength
     };
