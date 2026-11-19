@@ -650,33 +650,28 @@ test("an unexpected orchestrator throw becomes a generic 500", async () => {
 // runtime-modes + legacy coexistence
 // ---------------------------------------------------------------------------
 
-test("runtime-modes reports the planner mode without inferring from GENERATION_MODE", async () => {
-  const previous = process.env.EPISODE_PLANNER_MODE;
-  process.env.EPISODE_PLANNER_MODE = "ai";
-  try {
-    await withServer(
-      {
-        plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult()),
-        libraryStore: recordingLibraryStore(),
-        artifactStore: noopArtifactStore()
-      },
-      async (port) => {
-        const res = await httpRequest(port, "GET", "/api/runtime-modes");
-        const payload = JSON.parse(res.body);
-        assert.equal(payload.status, "ok");
-        assert.equal(payload.plannerMode, "ai");
-        assert.equal(payload.isPlannerMock, false);
-        assert.equal(typeof payload.generationMode, "string");
-        assert.equal(typeof payload.speechMode, "string");
-      }
-    );
-  } finally {
-    if (typeof previous === "undefined") {
-      delete process.env.EPISODE_PLANNER_MODE;
-    } else {
-      process.env.EPISODE_PLANNER_MODE = previous;
+test("runtime-modes reports one effective APP_MODE instead of inferring from separate flags", async () => {
+  await withServer(
+    {
+      env: { APP_MODE: "mock" },
+      plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult()),
+      libraryStore: recordingLibraryStore(),
+      artifactStore: noopArtifactStore()
+    },
+    async (port) => {
+      const res = await httpRequest(port, "GET", "/api/runtime-modes");
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.status, "ok");
+      assert.equal(payload.appMode, "mock");
+      assert.equal(payload.plannerMode, "mock");
+      assert.equal(payload.generationMode, "mock");
+      assert.equal(payload.speechMode, "mock");
+      assert.equal(payload.speechProvider, "mock");
+      assert.equal(payload.isPlannerMock, true);
+      assert.equal(payload.isGenerationMock, true);
+      assert.equal(payload.isSpeechMock, true);
     }
-  }
+  );
 });
 
 test("the legacy /api/generate-lesson endpoint is retired (410 Gone)", async () => {
