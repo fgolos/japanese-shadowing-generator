@@ -389,9 +389,9 @@
     const roleMap = {
       speaker_female_ja: "Женский голос",
       speaker_male_ja: "Мужской голос",
-      narrator_en: "Narrator",
-      narrator_ru: "Narrator",
-      narrator_ja: "Narrator"
+      narrator_en: "Диктор",
+      narrator_ru: "Диктор",
+      narrator_ja: "Диктор"
     };
 
     if (Object.prototype.hasOwnProperty.call(roleMap, normalized)) {
@@ -1829,7 +1829,7 @@
     const topic = lesson && typeof lesson.topic === "string" ? lesson.topic.trim() : "";
 
     if (!title && !topic) {
-      return "Episode";
+      return "Занятие";
     }
     if (!title) {
       return topic;
@@ -2318,7 +2318,7 @@
     dom.audio.addEventListener("play", function () {
       dom.playPauseBtn.textContent = "⏸";
       dom.playPauseBtn.setAttribute("aria-label", "Пауза");
-      dom.playPauseBtn.title = "Pause";
+      dom.playPauseBtn.title = "Пауза";
       dom.playPauseBtn.classList.remove("is-paused");
       dom.playPauseBtn.classList.add("is-playing");
     });
@@ -2326,7 +2326,7 @@
     dom.audio.addEventListener("pause", function () {
       dom.playPauseBtn.textContent = "▶";
       dom.playPauseBtn.setAttribute("aria-label", "Воспроизвести");
-      dom.playPauseBtn.title = "Play";
+      dom.playPauseBtn.title = "Воспроизвести";
       dom.playPauseBtn.classList.remove("is-playing");
       dom.playPauseBtn.classList.add("is-paused");
     });
@@ -2517,7 +2517,7 @@
   function resolveLibraryLessonTypeLabel(lesson) {
     const canonicalType = String(lesson && lesson.canonicalEpisodeType || "").trim();
     if (!canonicalType) {
-      return "Unknown";
+      return "Неизвестно";
     }
 
     const normalized = canonicalType.toLowerCase();
@@ -2772,8 +2772,8 @@
       favoriteBtn.type = "button";
       favoriteBtn.className = "library-favorite-toggle star-toggle-btn" + (isFavorite ? " is-favorite" : "");
       favoriteBtn.textContent = isFavorite ? "★" : "☆";
-      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Unstar" : "Star") + " episode " + resolveLibraryLessonDisplayName(lesson));
-      favoriteBtn.setAttribute("title", isFavorite ? "Unstar" : "Star");
+      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Убрать из избранного: " : "Добавить в избранное: ") + resolveLibraryLessonDisplayName(lesson));
+      favoriteBtn.setAttribute("title", isFavorite ? "Убрать из избранного" : "Добавить в избранное");
       favoriteBtn.addEventListener("click", async function (event) {
         event.stopPropagation();
         const updated = await updateLibraryLesson(lessonId, {
@@ -3311,7 +3311,7 @@
     
     if (bulkIds) {
       // Bulk delete
-      setLibraryStatus("Deleting " + bulkIds.length + " episodes...");
+      setLibraryStatus("Удаление " + bulkIds.length + " занятий…");
 
       let deletedCount = 0;
       const failedIds = [];
@@ -3346,17 +3346,17 @@
       if (failedIds.length > 0) {
         showErrors([
           "Не все выбранные занятия удалось удалить.",
-          "Failed IDs: " + failedIds.join(", ")
+          "Не удалось удалить занятия: " + failedIds.join(", ")
         ]);
       }
 
       if (deletedCount > 0 && failedIds.length === 0) {
-        setLibraryStatus("Deleted " + deletedCount + " episodes.");
+        setLibraryStatus("Удалено занятий: " + deletedCount + ".");
         return;
       }
 
       if (deletedCount > 0) {
-        setLibraryStatus("Deleted " + deletedCount + " episodes. " + failedIds.length + " failed.");
+        setLibraryStatus("Удалено занятий: " + deletedCount + ". Ошибок: " + failedIds.length + ".");
         return;
       }
 
@@ -3502,7 +3502,7 @@
     }
     const isFavorite = Boolean(state.lesson.isFavorite);
     dom.episodeFavoriteBtn.textContent = isFavorite ? "★" : "☆";
-    dom.episodeFavoriteBtn.title = isFavorite ? "Unstar" : "Star";
+    dom.episodeFavoriteBtn.title = isFavorite ? "Убрать из избранного" : "Добавить в избранное";
     dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Убрать занятие of избранного" : "Добавить занятие в избранное");
     if (isFavorite) {
       dom.episodeFavoriteBtn.classList.add("is-favorite");
@@ -3845,8 +3845,8 @@
 
     dom.audioDownload.hidden = !view.audio.visible;
     dom.audioDownload.textContent = view.audio.text;
-    dom.audioDownload.setAttribute("aria-label", "Download MP3");
-    dom.audioDownload.title = "Download MP3";
+    dom.audioDownload.setAttribute("aria-label", "Скачать MP3");
+    dom.audioDownload.title = "Скачать MP3";
     if (view.audio.visible) {
       dom.audioDownload.href = view.audio.href;
       dom.audioDownload.download = view.audio.downloadName;
@@ -3900,7 +3900,7 @@
       icon.setAttribute("aria-hidden", "true");
       leftRail.appendChild(icon);
 
-      const ariaLabelParts = ["Segment: ", label || ""];
+      const ariaLabelParts = ["Фрагмент: ", label || ""];
       if (roleBadge.label) {
         ariaLabelParts.push(". ", roleBadge.label);
       }
@@ -4038,8 +4038,8 @@
 
   function buildGeneratedScriptFallback(lessonModel) {
     const exportLines = [];
-    exportLines.push("Title: " + (lessonModel.title || "Episode"));
-    exportLines.push("Topic: " + (lessonModel.topic || ""));
+    exportLines.push("Название: " + (lessonModel.title || "Занятие"));
+    exportLines.push("Тема: " + (lessonModel.topic || ""));
     exportLines.push("");
 
     for (const section of lessonModel.sections || []) {
@@ -4341,7 +4341,7 @@
     if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
       return PROGRESS_STAGE_LABELS[key];
     }
-    return key || "Processing";
+    return key || "Обработка";
   }
 
   function normalizeProgressStage(stage) {
