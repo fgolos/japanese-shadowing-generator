@@ -21,8 +21,8 @@ proven to be in the audio (`coverage.verified` is always `false`).
 1. **Study Context picker.** The learner ticks topics for the current lesson in the card.
 2. **Practice current lesson** prepares the usual editable request text **and** a typed
    selection `{ lessonNumber, topicIds }`. A visible notice under the form lists the tags
-   ("Library tags (the topics you requested): lesson 25 - ～たら, ～ても"). Editing the text does
-   **not** change the tags; **Remove library tags** drops them. Without a ticked grammar
+   (in Russian: "Занятие будет сохранено с выбранными темами: урок 25 - ～たら, ～ても"). Editing the
+   text does **not** change the tags; the **Не сохранять темы** button drops them. Without a ticked grammar
    target nothing is tagged and the card says so. **Mixed Review** sends `mixedReview`
    instead and no `studySelection`.
 3. **`POST /api/generate-episode`** accepts the optional `studySelection` (any format). It is
@@ -97,8 +97,10 @@ Without `topics`/`current` it returns `{ episodes: [...] }`. With them it return
 `{ exact: [...], partial: [...], selectedTargetIds, needs }`, each entry
 `{ episode, coveredTopicIds, missingTopicIds, extraTargetIds }`.
 
-The rules are the ones the accepted UX prototype defined; the server **reuses**
-`prototype/ux-preview/logic.js` rather than copying them:
+The rules are the ones the accepted UX prototype defined. They live in one shared,
+environment-neutral module, `prototype/scripts/topic-matching.js` (pure functions: no DOM,
+storage or server code), which both the server's library search and the UX preview load.
+The demo-only `prototype/ux-preview/logic.js` just uses it too; the server never imports it:
 
 - Only grammar `target` topics count. Supporting words and usage rules never make an episode
   match; choosing only those returns `needs: "target"`.
@@ -150,7 +152,7 @@ npm run dev
 
 1. Open http://localhost:3000/. In the Study Context card press **Edit**, tick ～たら and ～ても for
    lesson 25, **Save**.
-2. Press **Practice current lesson**. A "Library tags ..." notice appears under the form. Press
+2. Press **Practice current lesson**. A notice "Занятие будет сохранено с выбранными темами ..." appears under the form. Press
    **Generate Episode** (mock mode, no paid calls).
 3. In another PowerShell window:
 
@@ -163,7 +165,7 @@ $r.exact.episode | Format-List title, intent, lessonNumber, requestedTopicIds, c
 (Invoke-RestMethod 'http://localhost:3000/api/library/episodes?topics=mn-24-kuremasu').exact.Count
 ```
 
-4. Press **Remove library tags** before another Generate: that episode is saved untagged and
+4. Press **Не сохранять темы** before another Generate: that episode is saved untagged and
    does not appear in the grammar searches above, but is listed by
    `Invoke-RestMethod 'http://localhost:3000/api/library/episodes'`.
 5. For a Mixed Review, tick an earlier target (for example ～とき) as review in the card, press

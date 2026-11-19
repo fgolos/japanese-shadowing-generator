@@ -1649,7 +1649,7 @@
         });
       } else {
         state.reuseSource.limitations = state.reuseSource.limitations.concat(
-          "This episode had library tags, but its saved topics could not be matched to the catalog, so the new version will be saved without them."
+          "У этого занятия были сохранены темы, но их не удалось сопоставить с каталогом, поэтому новая версия сохранится без тем."
         );
       }
     }

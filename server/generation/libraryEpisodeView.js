@@ -7,17 +7,17 @@
 // view needs: what the episode is, which Minna lesson and topics it was REQUESTED for,
 // whether it is playable, and how long it is.
 //
-// Topic matching is NOT re-implemented here. It reuses the rules the accepted UX
-// prototype defined (prototype/ux-preview/logic.js: exact = every chosen target, partial
-// = some, only grammar `target` topics count, tightest fit first, a Mixed Review episode
-// first only for an actual Mixed Review request). This module only adapts library
-// records to that shape.
+// Topic matching is NOT implemented here. It uses the shared, environment-neutral
+// prototype/scripts/topic-matching.js (the same module the UX preview uses): exact = every
+// chosen target, partial = some, only grammar `target` topics count, tightest fit first, a
+// Mixed Review episode first only for an actual Mixed Review request. This module only
+// adapts library records to that shape.
 //
 // Honesty rule: tags are what the learner requested when the episode was created.
 // `coverage.verified` is always false: nothing here claims the Japanese was proven to
 // contain every topic.
 
-const Matching = require("../../prototype/ux-preview/logic.js");
+const Matching = require("../../prototype/scripts/topic-matching.js");
 const { readStudyMetadata } = require("./studySelection");
 const { resolveMixedReviewSelection } = require("./mixedReviewPlan");
 

@@ -120,13 +120,13 @@
       return null;
     }
     const heading = function (topic) {
-      return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "supporting word" : "usage rule") + ", context only)");
+      return topicHeading(topic) + (topic.kind === "target" ? "" : " (" + (topic.kind === "supporting" ? "слово-помощник" : "правило") + ", только контекст)");
     };
     return {
       lessonNumber: lesson,
       topicIds: topics.map(function (topic) { return topic.id; }),
-      summary: "Library tags (the topics you requested): lesson " + lesson + " \u2014 " + topics.map(heading).join(", ")
-        + ". Editing the request text below does not change these tags. Remove them to save the episode without grammar tags."
+      summary: "Занятие будет сохранено с выбранными темами: урок " + lesson + " \u2014 " + topics.map(heading).join(", ")
+        + ". Правка текста запроса ниже эти темы не меняет. Чтобы сохранить занятие без тем, нажмите \u00ABНе сохранять темы\u00BB."
     };
   }
 
@@ -371,7 +371,7 @@
     mixedFilled: "Mixed Review request prepared below. The topics it will use are listed above the request box. Edit the text if you like, then press Generate Episode. Nothing has been generated yet.",
     mixedRefreshed: "Mixed Review request updated. Nothing has been generated yet.",
     mixedUnchanged: "The Mixed Review request is already prepared.",
-    notTagged: "No library tags will be saved, because no standalone grammar target is ticked for this lesson (supporting words and usage rules alone do not count).",
+    notTagged: "Темы в библиотеку сохранены не будут: для этого урока не отмечена ни одна самостоятельная грамматическая тема (слова-помощники и правила сами по себе не считаются).",
     migrated: "Your saved study context was upgraded: \"lessons encountered\" is now derived from the current lesson, and your typed focus was kept (exact matches became topics). Press Edit and Save to store it."
   });
 

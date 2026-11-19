@@ -853,7 +853,9 @@ test("an ordinary lesson-25 request saves its explicit tags, and the lean librar
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     assert.equal(page.byId("studySelectionNotice").hidden, false);
-    assert.match(page.byId("studySelectionSummary").textContent, /does not change these tags/);
+    assert.match(page.byId("studySelectionSummary").textContent, /Занятие будет сохранено с выбранными темами: урок 25/);
+    assert.match(page.byId("studySelectionSummary").textContent, /Правка текста запроса ниже эти темы не меняет/);
+    assert.equal(page.byId("studySelectionRemoveBtn").textContent.trim(), "Не сохранять темы");
     page.click("generateBtn");
     const call = await waitFor(() => page.generateCalls()[0], "the generate request");
     assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
@@ -993,4 +995,24 @@ test("a malformed library search is rejected, never guessed", async () => {
       assert.equal(response.status, 400, query);
     }
   });
+});
+test("the new library-tag UI is in Russian, and the supporting-only case is explained in Russian", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextEditBtn");
+    page.tick("mn-25-moshi");
+    await saveAndWait(page);
+    page.click("studyContextPracticeBtn");
+    const summary = page.byId("studySelectionSummary").textContent;
+    assert.match(summary, /～たら/);
+    assert.match(summary, /もし \(слово-помощник, только контекст\)/);
+    assert.doesNotMatch(summary, /[A-Za-z]{4,}/, "no English words in the visible description");
+    assert.doesNotMatch(page.byId("studySelectionRemoveBtn").textContent, /[A-Za-z]/);
+  });
+
+  // Only a supporting word is ticked: nothing is tagged, and the learner is told why in Russian.
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    assert.equal(page.byId("studySelectionNotice").hidden, true);
+    assert.match(page.byId("studyContextStatus").textContent, /Темы в библиотеку сохранены не будут/);
+  }, { savedContext: v2({ currentFocusTopicIds: ["mn-25-moshi"] }) });
 });
