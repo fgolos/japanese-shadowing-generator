@@ -571,7 +571,7 @@ test("keyboard focus stays put: the mini player button keeps focus when play sta
   });
 });
 
-test("the production routes are untouched, and the generator page links to the new app", async () => {
+test("the root opens the learning app and the creation page remains available", async () => {
   await withApp({}, async (page) => {
     for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
       assert.equal((await fetch(`${page.origin}${url}`)).status, 200, url);
@@ -592,7 +592,7 @@ test("opening the generator with topics from the learning app prepares the form,
     const { document } = page;
     await waitFor(() => (document.getElementById("universalTextInput") || {}).value, "the prepared request");
     const text = document.getElementById("universalTextInput").value;
-    assert.match(text, /lesson 25/);
+    assert.match(text, /урок 25/);
     assert.match(text, /mn-25-tara, mn-25-temo/);
     assert.equal(document.getElementById("practiceFormatSelect").value, "active_production_drill");
     assert.equal(document.getElementById("studySelectionNotice").hidden, false);
