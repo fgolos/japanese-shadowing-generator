@@ -114,6 +114,12 @@ function listPracticeFormats() {
 }
 
 function listEnabledPracticeFormats() {
+  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true);
+}
+
+// Four learner-approved options for the ordinary UI and automatic AI selection.
+// Legacy explicit generator IDs remain enabled for API/evaluation compatibility.
+function listAutoSelectablePracticeFormats() {
   return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true && entry.learnerSelectable !== false);
 }
 
@@ -144,6 +150,7 @@ module.exports = {
   PRACTICE_FORMAT_REGISTRY,
   listPracticeFormats,
   listEnabledPracticeFormats,
+  listAutoSelectablePracticeFormats,
   getPracticeFormat,
   isKnownPracticeFormat,
   isEnabledPracticeFormat,
