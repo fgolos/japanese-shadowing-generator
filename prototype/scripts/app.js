@@ -257,11 +257,11 @@
 
     candidates.forEach(function (file, index) {
       const label = file && typeof file.name === "string" && file.name.trim()
-        ? "\u201c" + file.name.trim() + "»"
-        : "Image " + (index + 1);
+        ? "«" + file.name.trim() + "»"
+        : "Изображение " + (index + 1);
       const validation = validateReferenceImageFile(file);
       if (!validation.valid) {
-        rejections.push(label + " was not added. " + validation.message);
+        rejections.push("Файл " + label + " не добавлен. " + validation.message);
         return;
       }
       if (count >= REFERENCE_IMAGE_MAX_COUNT) {
@@ -271,8 +271,8 @@
       const size = Number(file.size) || 0;
       if (totalBytes + size > REFERENCE_IMAGE_MAX_TOTAL_BYTES) {
         rejections.push(
-          label + " was not added. Attached images can total at most "
-          + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES) + "."
+          "Файл " + label + " не добавлен. Суммарный размер изображений не должен превышать "
+          + formatByteCount(REFERENCE_IMAGE_MAX_TOTAL_BYTES).replace("MB", "МБ") + "."
         );
         return;
       }
@@ -4591,11 +4591,11 @@
     }
     if (dom.regenerateConfirmMessage) {
       dom.regenerateConfirmMessage.textContent = "Будет заменено содержимое "
-        + (reuse.displayName ? "\u201c" + reuse.displayName + "»" : "исходного занятия")
+        + (reuse.displayName ? "«" + reuse.displayName + "»" : "исходного занятия")
         + " новой версией по текущему запросу. Ссылка, название, избранное и дата создания сохранятся. "
         + "Текущая версия сохранится для одного восстановления."
         + (reuse.previousVersionAvailable
-          ? " The previous version saved for it раньше will be permanently removed."
+          ? " Более старая сохранённая версия будет удалена без возможности восстановления."
           : "");
     }
     if (dom.regenerateConfirmModal) {
