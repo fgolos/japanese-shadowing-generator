@@ -226,12 +226,12 @@ test("progress labels include the six orchestration stages and the generation st
 
 test("runtime badge renders planner, generation, and speech combinations", () => {
   const source = readAppSource();
-  assert.ok(source.includes("Mock planner"));
+  assert.ok(source.includes("Демо"));
   assert.ok(source.includes("AI planner"));
-  assert.ok(source.includes("Mock generation"));
-  assert.ok(source.includes("Real generation"));
-  assert.ok(source.includes("Mock speech"));
-  assert.ok(source.includes("Azure speech"));
+  assert.ok(source.includes("без платных запросов"));
+  assert.ok(source.includes("Рабочий режим"));
+  assert.ok(source.includes("тестовые тоны"));
+  assert.ok(source.includes("Azure"));
   // Badge must read only the runtime-modes endpoint.
   assert.match(source, /fetch\("\/api\/runtime-modes"\)/);
 });
