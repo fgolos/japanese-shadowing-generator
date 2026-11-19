@@ -29,6 +29,11 @@ them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
 current-lesson and earlier topics into one Active Production episode with a checked
 4/6 split: [docs/MIXED_REVIEW.md](docs/MIXED_REVIEW.md).
 
+**Cloud listening (design only).** [docs/CLOUD_LISTENING_PLAN.md](docs/CLOUD_LISTENING_PLAN.md) is the
+reviewed plan for private listening on an iPhone: architecture options, trust boundaries, explicit approval of
+real-speech episodes, and checklists. Nothing is deployed. `npm run publication -- list` is an offline tool
+that approves episodes and writes a local package folder; it never uploads anything.
+
 **UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
 "learning companion" lives at `/ux-preview/` (run `npm run dev`, then open
 <http://localhost:3000/ux-preview/>). It uses clearly labelled demo data, simulated

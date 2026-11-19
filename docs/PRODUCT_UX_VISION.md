@@ -140,7 +140,7 @@ not textbook text.
    The listening UI on real data (search before generating, real audio, resume and a
    queue, browser-local) is `/app/`: see [LEARNING_APP.md](LEARNING_APP.md). Still to come: an
    accepted/draft state.
-4. **Cloud listening.** A private Vercel site with Supabase storage that receives only
+4. **Cloud listening** (design and offline publication boundary: [CLOUD_LISTENING_PLAN.md](CLOUD_LISTENING_PLAN.md)). A private Vercel site with Supabase storage that receives only
    approved (accepted) episodes, never automatic uploads of drafts. A mobile PWA for the
    iPhone.
 5. **Mobile generation** (Issue #30), only after the previous stages are stable.
