@@ -138,6 +138,7 @@ shows only "Создание занятий доступно на компьют
 | `learning-api.js` | the only code that calls the server; search query and generator link builders |
 | `next-ideas.js` | pure logic for the Home ideas (no DOM, no network) |
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
+| `publish-panel.js` | the desktop-only «Опубликовать на iPhone» dialog (see [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)); keeps nothing in browser storage |
 | `app.js` | the views and event wiring (plain DOM, no framework) |
 
 The server does not import any of it, and the app does not import `ux-preview/`. Topic matching stays
@@ -153,6 +154,8 @@ the server's validated results.
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
   handoff, Russian-only copy, and the Home ideas end to end (the idea's own link opened on the real `/create`
   page: prepared and editable, no generation, an explicit click needed).
+- `prototype/tests/publish-ui.test.js`: the publish dialog end to end against the real server and a mock Supabase (journey,
+  errors, retry, stale plan, no stored secrets, desktop only).
 - `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
   fallbacks, missing context, wording).
 
@@ -186,11 +189,15 @@ npm run dev
    format «Диалоги», the request text and the library tags already filled in, and the status line says it comes from a
    Home suggestion. Edit anything you like, or just go back. Nothing is created until you press «Создать занятие».
 
+9. **Publish to iPhone (desktop only, optional):** in «Мои занятия» a real-speech episode has «Опубликовать на iPhone». It opens a
+   dialog that needs the `.env` setup and your password; follow [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md). Nothing is sent until you
+   confirm a plan you have read.
+
 Until step 3 has been done with a real Azure MP3, **real-audio acceptance is pending**: the automated
 tests cannot prove it.
 
 ## Deferred
 
-Supabase/Vercel, cloud sync, publishing only approved episodes, phone listening and phone generation
+Automatic or background cloud sync, unpublish from the UI, and phone generation
 (Issue #30), a PWA or offline downloads, replacing the legacy generator page, and the Russian cleanup of
 the old pages.

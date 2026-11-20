@@ -112,6 +112,24 @@
     return appEl.getAttribute("data-device") === "desktop";
   }
 
+  // «Опубликовать на iPhone»: a dialog from publish-panel.js. Only on the desktop, only for real-speech episodes.
+  const publishPanel = globalScope.PublishPanel
+    ? globalScope.PublishPanel.create({
+      doc: doc,
+      appEl: appEl,
+      esc: esc,
+      fetchImpl: function () { return globalScope.fetch.apply(globalScope, arguments); },
+      topicLabel: function (id) { const topic = data.topics.get(id); return (topic && F.topicLabel(topic)) || id; },
+      goalLabels: F.GOAL_LABELS
+    })
+    : null;
+
+  function publishButton(record, className) {
+    return publishPanel && isDesktop() && record.studyReady
+      ? "<button type=\"button\" class=\"" + className + "\" data-action=\"publish\" data-id=\"" + esc(record.id) + "\">Опубликовать на iPhone</button>"
+      : "";
+  }
+
   function applyDevice() {
     const effective = (globalScope.innerWidth || 0) >= DESKTOP_MIN_WIDTH ? "desktop" : "phone";
     const changed = appEl.getAttribute("data-device") !== effective;
@@ -196,7 +214,8 @@
         + (record.studyReady
           ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
           : "")
-        + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>";
+        + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>"
+        + (opts.publish ? publishButton(record, "btn btn-quiet") : "");
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
       + "<div class=\"ep-head\">" + goalBadge(record)
@@ -751,10 +770,10 @@
         + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-reset\">Сбросить фильтры</button></div>";
     }
     const body = ui.library.sort === "title"
-      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record); }).join("") + "</div>"
+      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record, { publish: true }); }).join("") + "</div>"
       : groupByLesson(records).map(function (group) {
         return "<section class=\"group\" aria-label=\"" + esc(group.title) + "\"><h2 class=\"group-title\">" + esc(group.title) + "</h2>"
-          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record); }).join("") + "</div></section>";
+          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record, { publish: true }); }).join("") + "</div></section>";
       }).join("");
     return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + total + "</p>" + body;
   }
@@ -849,6 +868,7 @@
       + "<div class=\"secondary\">"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"speed\" id=\"speedBtn\">Скорость " + speedLabel(state.speed) + "</button>"
       + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + esc(record.id) + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное\">" + icon("star") + "</button>"
+      + publishButton(record, "btn btn-quiet")
       + "</div></section>" + queueSection + "</div>";
   }
 
@@ -1060,6 +1080,11 @@
         break;
       case "lessons":
         go("#/lessons");
+        break;
+      case "publish":
+        if (publishPanel && isDesktop()) {
+          publishPanel.open(id, target);
+        }
         break;
       case "lib-goal":
         ui.library.goal = value;

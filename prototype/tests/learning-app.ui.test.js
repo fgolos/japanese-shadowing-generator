@@ -527,7 +527,7 @@ test("a failing library request shows a retryable Russian error instead of a bla
 test("all visible copy of the learning app is Russian, with Japanese only as learning content", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
-    const allowed = /Minna no Nihongo|APP_MODE=live|\b[NV]\d?\b/g;
+    const allowed = /Minna no Nihongo|APP_MODE=live|\biPhone\b|\b[NV]\d?\b/g; // iPhone: the product name in «Опубликовать на iPhone»
     const japanese = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/g;
     const notLatin = /[\p{Script=Cyrillic}\p{N}\p{P}\p{S}\p{Z}\s]/gu;
     const leftovers = new Set();

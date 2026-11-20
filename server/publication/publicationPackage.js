@@ -69,9 +69,11 @@ const revisionOf = (sha256) => String(sha256).slice(0, REVISION_LENGTH);
 
 // One row per saved episode with its publication status. Reads only: the library store is used
 // through its listing and audio-location calls, and the audio is hashed from where it is.
-async function inspectEpisodes({ libraryStore, approvalStore }) {
+// `onlyIds` (optional) narrows it to those episodes, so a single-episode screen does not hash the whole library.
+async function inspectEpisodes({ libraryStore, approvalStore, onlyIds }) {
   const approvals = (await approvalStore.read()).approvals;
-  const entries = await libraryStore.listLessons();
+  const wanted = Array.isArray(onlyIds) ? new Set(onlyIds) : null;
+  const entries = (await libraryStore.listLessons()).filter((entry) => !wanted || wanted.has(entry.lessonId));
   const rows = [];
   for (const entry of entries) {
     const record = toLibraryRecord(entry);
@@ -120,7 +122,9 @@ async function inspectEpisodes({ libraryStore, approvalStore }) {
 
 // The explicit approval. Only a study-ready episode with its audio on disk can be approved, and
 // the approval names the exact recording (revision) the owner approved.
-async function approveEpisode({ libraryStore, approvalStore, lessonId, note }) {
+// `beforeApprove(row)` (optional) sees the exact inspection the approval is made from and may throw to refuse it,
+// so a caller can bind the approval to what its user reviewed with no gap in between.
+async function approveEpisode({ libraryStore, approvalStore, lessonId, note, beforeApprove }) {
   if (!LESSON_ID_PATTERN.test(String(lessonId || ""))) {
     throw publicationError(PUBLICATION_ERROR_CODES.INVALID_ID, "The episode id is not a valid library id.");
   }
@@ -139,6 +143,7 @@ async function approveEpisode({ libraryStore, approvalStore, lessonId, note }) {
   if (row.status === STATUS.AUDIO_MISSING) {
     throw publicationError(PUBLICATION_ERROR_CODES.AUDIO_MISSING, "The audio file of this episode is missing from the library.");
   }
+  if (typeof beforeApprove === "function") beforeApprove(row);
   const approval = await approvalStore.approve(lessonId, { revision: row.revision, metadata: row.metadata }, note);
   return { id: lessonId, revision: row.revision, metadata: row.metadata, approval };
 }
@@ -233,10 +238,12 @@ async function copyWithHash(source, destination) {
   return { sha256: hash.digest("hex"), bytes };
 }
 
-async function exportPackage({ libraryStore, approvalStore, outDir, now, allowEmpty }) {
+// `onlyIds` (optional) exports just those approved episodes: the desktop "publish to iPhone" screen
+// publishes the one episode the owner chose, never every approved one.
+async function exportPackage({ libraryStore, approvalStore, outDir, now, allowEmpty, onlyIds }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const { resolved, existed } = await assertSafeOutputDir(outDir, libraryStore.libraryRoot);
-  const rows = await inspectEpisodes({ libraryStore, approvalStore });
+  const rows = await inspectEpisodes({ libraryStore, approvalStore, onlyIds });
   const approvals = (await approvalStore.read()).approvals;
 
   const included = rows.filter((row) => row.status === STATUS.APPROVED);
@@ -244,7 +251,7 @@ async function exportPackage({ libraryStore, approvalStore, outDir, now, allowEm
     .filter((row) => row.status === STATUS.NEEDS_REAPPROVAL || (row.approval && row.status !== STATUS.APPROVED))
     .map((row) => ({ id: row.id, title: row.record.title, status: row.status, reason: row.reason || "not_exportable", changes: row.changes }));
   const knownIds = new Set(rows.map((row) => row.id));
-  const orphaned = Object.keys(approvals).filter((id) => !knownIds.has(id));
+  const orphaned = Array.isArray(onlyIds) ? [] : Object.keys(approvals).filter((id) => !knownIds.has(id));
 
   if (included.length === 0 && !allowEmpty) {
     throw publicationError(

@@ -13,6 +13,7 @@ episodes**: only one synthetic test tone. Design and reasoning live in
 | Static test page (login, private catalog, signed audio) | [../cloud-poc/](../cloud-poc) | Written, tested in jsdom against a local mock |
 | Owner-run security and Range checks | `npm run cloud-poc -- verify` | Written, tested against a local mock **including leaky variants** |
 | Publisher (`npm run cloud-publish`), stage 2c | [section below](#publishing-approved-episodes-stage-2c-npm-run-cloud-publish) | Written, tested against a local mock with synthetic episodes. **No real episode uploaded** |
+| Publishing from the desktop app (no PowerShell) | [../docs/PUBLISH_TO_IPHONE.md](../docs/PUBLISH_TO_IPHONE.md) | Written, tested offline against the mock; first real use is yours |
 | Owner password recovery (`reset-password.html`) | [section below](#forgot-the-owner-password-recovery-without-touching-the-account) | Written, tested in jsdom against a local mock. Real e-mail not sent |
 | A real Supabase project | your account | **Not created. Needs you** (steps 1 to 6 below) |
 | Any check against a real project | | **Not run.** Nothing in the repository has contacted Supabase |
