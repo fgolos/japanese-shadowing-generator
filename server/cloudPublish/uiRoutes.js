@@ -1,0 +1,163 @@
+"use strict";
+
+// HTTP routes of the desktop "publish to iPhone" screen: /api/publish/*. Every request passes the
+// local-only guard first (uiGuard.js). Answers are JSON with a Russian `userMessage`; the English
+// technical `detail` of an error is secret-free (the shared publisher code never puts a URL, token or
+// body into a message) and is only meant for the "details" line of the screen.
+
+const { checkLocalRequest, newToken, TOKEN_HEADER } = require("./uiGuard");
+const { CODES } = require("./common");
+const { PUBLICATION_ERROR_CODES } = require("../publication/approvalStore");
+
+const BODY_MAX_BYTES = 8 * 1024;
+
+const USER_MESSAGES = Object.freeze({
+  [CODES.CONFIG]: "Публикация не настроена. Добавьте в .env адрес проекта Supabase, публичный ключ и e-mail владельца (см. docs/PUBLISH_TO_IPHONE.md).",
+  [CODES.AUTH]: "Не удалось войти: проверьте пароль.",
+  [CODES.NOT_OWNER]: "Эта учётная запись не владелец проекта. Ничего не изменено.",
+  [CODES.LOCKED]: "Слишком много неудачных попыток входа. Подождите несколько минут.",
+  [CODES.SESSION]: "Вход устарел или операция не найдена. Введите пароль и составьте план заново.",
+  [CODES.NEEDS_APPROVAL]: "Сначала утвердите занятие: звук или данные изменились или ещё не утверждены.",
+  [CODES.REVIEW_STALE]: "Занятие изменилось, пока вы смотрели. Проверьте его заново и утвердите ещё раз.",
+  [CODES.STALE_PLAN]: "План устарел: изменилось занятие, утверждение или облако. Ничего не изменено. Составьте план заново.",
+  [CODES.PROVENANCE]: "Пакет не совпадает с тем, что вы утвердили. Ничего не отправлено.",
+  [CODES.PACKAGE_INVALID]: "Не удалось подготовить пакет публикации. Ничего не отправлено.",
+  [CODES.PACKAGE_CHANGED]: "Файл звука изменился во время публикации. Ничего не отправлено. Составьте план заново.",
+  [CODES.BLOCKED]: "План заблокирован (см. причины выше). Ничего не изменено.",
+  [CODES.NETWORK]: "Нет связи с Supabase. Ничего не потеряно: повторите, это безопасно.",
+  [CODES.HTTP]: "Supabase не смог выполнить запрос. Повторите позже, это безопасно.",
+  [CODES.DENIED]: "Supabase отказал в доступе. Проверьте, что вы вошли как владелец и применены миграции.",
+  [CODES.CONFLICT]: "В облаке уже есть другой файл по этому пути. Он не перезаписан. Ничего не изменено.",
+  [CODES.PRECONDITION]: "Данные в облаке изменились, пока шла публикация. Дальше ничего не менялось. Составьте план заново.",
+  [CODES.INCOMPLETE_LISTING]: "Не удалось получить полный список записей в облаке. Ничего не изменено. Повторите.",
+  [CODES.VERIFY_FAILED]: "Загруженный звук не совпал с утверждённым при проверке. Запись в каталог не добавлена. Составьте план заново.",
+  [CODES.TOO_LARGE]: "Файл слишком большой для частного хранилища (предел 50 МБ).",
+  [CODES.BUSY]: "Публикация уже идёт. Дождитесь её окончания.",
+  [CODES.USAGE]: "Неверный запрос.",
+  [CODES.FORBIDDEN]: "Этот запрос разрешён только странице приложения на этом компьютере.",
+  [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: "Это тестовая запись или занятие без звука. Публиковать можно только занятия с настоящей озвучкой.",
+  [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: "Файл звука этого занятия не найден в библиотеке.",
+  [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: "Такого занятия нет в библиотеке.",
+  [PUBLICATION_ERROR_CODES.INVALID_ID]: "Неверный номер занятия.",
+  [PUBLICATION_ERROR_CODES.APPROVALS_UNREADABLE]: "Файл утверждений повреждён. Он не изменён; исправьте его вручную.",
+  [PUBLICATION_ERROR_CODES.APPROVALS_WRITE_FAILED]: "Не удалось записать утверждение.",
+  [PUBLICATION_ERROR_CODES.EXPORT_FAILED]: "Не удалось подготовить пакет: звук изменился при копировании. Повторите."
+});
+
+const STATUS_BY_CODE = Object.freeze({
+  [CODES.AUTH]: 401, [CODES.NOT_OWNER]: 403, [CODES.LOCKED]: 429, [CODES.SESSION]: 409, [CODES.STALE_PLAN]: 409,
+  [CODES.REVIEW_STALE]: 409, [CODES.BUSY]: 409, [CODES.NEEDS_APPROVAL]: 409, [CODES.PRECONDITION]: 409, [CODES.CONFIG]: 412,
+  [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
+  [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: 409, [CODES.NETWORK]: 502, [CODES.HTTP]: 502
+});
+
+function describeError(error) {
+  const code = (error && error.code) || "PUBLISH_UNEXPECTED";
+  const known = USER_MESSAGES[code];
+  return {
+    http: error && error.notFound ? 404 : (STATUS_BY_CODE[code] || (known ? 422 : 500)),
+    body: {
+      status: "error",
+      code,
+      userMessage: known || "Не удалось выполнить действие. Ничего не изменено; повторите позже."
+    },
+    // Only the publisher's own messages (secret-free by construction) may be shown as technical detail.
+    detailText: /^PUBLIC(ATION|H)/.test(String(code)) || /^PUBLISH_/.test(String(code)) ? String((error && error.message) || "").slice(0, 400) : ""
+  };
+}
+
+function send(res, code, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(code, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  res.end(body);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > BODY_MAX_BYTES) { reject(Object.assign(new Error("body too large"), { code: CODES.USAGE })); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const value = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
+        resolve(value);
+      } catch {
+        reject(Object.assign(new Error("body is not a JSON object"), { code: CODES.USAGE }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+const str = (value, max) => (typeof value === "string" && value.length <= max ? value : "");
+
+// `handle` returns true when the request was for /api/publish/* (and was answered), false otherwise.
+function createPublishRoutes({ service, token = newToken() }) {
+  async function handle(req, res, url) {
+    if (!url.pathname.startsWith("/api/publish/")) return false;
+    const method = req.method;
+    const isWrite = method !== "GET";
+    const isConfig = method === "GET" && url.pathname === "/api/publish/config";
+
+    const verdict = checkLocalRequest(req, { token, needsToken: !isConfig, isWrite });
+    if (!verdict.ok) {
+      send(res, 403, { status: "error", code: CODES.FORBIDDEN, userMessage: USER_MESSAGES[CODES.FORBIDDEN] });
+      return true;
+    }
+    try {
+      if (isConfig) {
+        send(res, 200, { status: "ok", ...service.describeConfig(), token });
+        return true;
+      }
+      const episode = /^\/api\/publish\/episodes\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && episode) {
+        send(res, 200, { status: "ok", episode: await service.episodeStatus(decodeURIComponent(episode[1])) });
+        return true;
+      }
+      const jobMatch = /^\/api\/publish\/jobs\/([0-9a-f]{1,64})$/.exec(url.pathname);
+      if (method === "GET" && jobMatch) {
+        send(res, 200, { status: "ok", job: service.job(jobMatch[1]) });
+        return true;
+      }
+      if (method === "POST") {
+        const body = await readJson(req);
+        if (url.pathname === "/api/publish/approve") {
+          send(res, 200, { status: "ok", episode: await service.approve({ lessonId: str(body.lessonId, 64), revision: str(body.revision, 64), metadataHash: str(body.metadataHash, 100) }) });
+          return true;
+        }
+        if (url.pathname === "/api/publish/plan") {
+          const result = await service.plan({ lessonId: str(body.lessonId, 64), password: str(body.password, 256), sessionId: str(body.sessionId, 100) });
+          send(res, 200, { status: "ok", plan: result });
+          return true;
+        }
+        if (url.pathname === "/api/publish/jobs") {
+          send(res, 202, { status: "ok", ...service.startJob({ sessionId: str(body.sessionId, 100), planId: str(body.planId, 64), kind: str(body.kind, 20) }) });
+          return true;
+        }
+        if (url.pathname === "/api/publish/cancel") {
+          await service.cancel(str(body.sessionId, 100));
+          send(res, 200, { status: "ok" });
+          return true;
+        }
+      }
+      send(res, 404, { status: "error", code: "PUBLISH_NOT_FOUND", userMessage: "Неизвестный запрос." });
+    } catch (error) {
+      const described = describeError(error);
+      send(res, described.http, { ...described.body, detail: described.detailText });
+    }
+    return true;
+  }
+  return { handle, token };
+}
+
+module.exports = { createPublishRoutes, USER_MESSAGES, describeError, TOKEN_HEADER };

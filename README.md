@@ -41,6 +41,8 @@ project once you have created one. It was also run live on a synthetic tone, and
 
 **Cloud publisher (stage 2c, manual, plan-first).** `npm run cloud-publish` sends the episodes you approved to the private catalog and bucket from the Windows PC, signing in as the one owner. It plans by default (read-only), applies only a plan you reviewed and typed back, never deletes implicitly, and re-checks every package entry against the local library and approvals. Both devices share one Auth identity, so the phone has the same API permissions; its read-only look is a UI precaution, not authorization isolation. Tested offline with synthetic episodes only; no real episode has been uploaded. Runbook: [supabase/README.md](supabase/README.md).
 
+**Publish to iPhone from the desktop app.** In the learning app («Мои занятия») a real-speech episode has «Опубликовать на iPhone»: review, approve, sign in as the owner, read the plan, confirm, and see the verified result with the listener link, with no PowerShell. It reuses the publisher above behind loopback-only, token- and origin-checked local endpoints, keeps no password or token anywhere, never deletes, and has the same shared-identity limit. Needs three `.env` lines. Guide: [docs/PUBLISH_TO_IPHONE.md](docs/PUBLISH_TO_IPHONE.md).
+
 **UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
 "learning companion" lives at `/ux-preview/` (run `npm run dev`, then open
 <http://localhost:3000/ux-preview/>). It uses clearly labelled demo data, simulated

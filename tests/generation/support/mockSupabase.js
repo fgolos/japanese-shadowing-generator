@@ -28,7 +28,7 @@ async function startMockSupabase(options = {}) {
   const objects = new Map();
   const objectMeta = new Map(); // path -> { createdAt }
   const writes = []; // every mutating request: { method, path, upsert }
-  const faults = []; // { match(method, path), status, times, drop } injected failures
+  const faults = []; // { match(method, path), status, times, drop, hold } injected failures; `hold` is a promise the request waits for, then continues normally
   const maxObjectBytes = options.maxObjectBytes || 52428800;
   const served = new Set(); // signed URLs already used once (for the CDN-copy leak)
   const log = [];
@@ -134,8 +134,11 @@ async function startMockSupabase(options = {}) {
     const fault = faults.find((f) => f.times > 0 && f.match(req.method, p));
     if (fault) {
       fault.times -= 1;
-      if (fault.drop) { req.socket.destroy(); return; }
-      return send(res, fault.status || 500, fault.body || { error: "injected failure" });
+      if (fault.hold) {
+        fault.entered = true;
+        await fault.hold;
+      } else if (fault.drop) { req.socket.destroy(); return; }
+      if (!fault.hold) return send(res, fault.status || 500, fault.body || { error: "injected failure" });
     }
 
     // ---- Auth ----

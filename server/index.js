@@ -19,6 +19,9 @@ const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
+const { createApprovalStore } = require("./publication/approvalStore");
+const { createPublishService } = require("./cloudPublish/uiService");
+const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
 const { ERROR_CODES } = require("./generation/constants");
 const {
   resolveEpisodePlannerMode,
@@ -146,6 +149,23 @@ function createAppServer(options) {
     repoRoot: path.join(__dirname, ".."),
     catalog: minnaCatalog
   });
+
+  // Desktop "publish to iPhone" (issue #46): approvals, plan and publication through the reviewed
+  // cloud-publish code, behind a local-only guard. Nothing here runs unless the owner clicks in the app.
+  // Built on the first /api/publish request, so no other route (or server start) touches the library for it.
+  let publishRoutes = null;
+  let publishService = null;
+  function getPublishRoutes() {
+    if (!publishRoutes) {
+      publishService = (options && options.publishService) || createPublishService({
+        libraryStore,
+        approvalStore: (options && options.approvalStore) || createApprovalStore({ env: effectiveEnv, libraryRoot: libraryStore.libraryRoot }),
+        env
+      });
+      publishRoutes = createPublishRoutes({ service: publishService });
+    }
+    return publishRoutes;
+  }
 
   // --- Phase 4: planned (universal) episode runtime composition ---
   //
@@ -336,9 +356,13 @@ function createAppServer(options) {
     });
   });
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+
+      if (url.pathname.startsWith("/api/publish/") && await getPublishRoutes().handle(req, res, url)) {
+        return;
+      }
 
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
         await serveArtifact(req, res, url.pathname, artifactStore);
@@ -879,6 +903,9 @@ function createAppServer(options) {
       sendJson(res, 500, { status: "error", message: "Internal server error" });
     }
   });
+  // A signed-in cloud session lives only in memory: end it when the server stops.
+  server.on("close", () => { if (publishService) publishService.closeAll().catch(() => null); });
+  return server;
 }
 
 function startServer() {

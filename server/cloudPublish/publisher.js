@@ -21,8 +21,28 @@ const {
 } = require("./plan");
 const { executeSync, executeUnpublish, executeGc, operationCount } = require("./apply");
 
-// Signs in, proves the account is the project's owner, runs `fn(target)`, and always signs out.
-async function withOwnerSession({ remote, email, promptPassword }, fn) {
+// Signs in, proves the account is the project's owner, and returns the target. The caller owns the session
+// from then on and must sign out (the desktop screen keeps it in memory for one reviewed publication).
+async function openOwnerSession({ remote, email, password }) {
+  if (typeof email !== "string" || !email.includes("@")) throw new PublishError(CODES.CONFIG, "Set CLOUD_PUBLISH_EMAIL to the owner's e-mail address.");
+  if (typeof password !== "string" || password.length === 0) throw new PublishError(CODES.AUTH, "No password was entered.");
+  try {
+    const { userId } = await remote.signIn(email, password);
+    await remote.assertOwner(userId);
+    return { origin: remote.baseUrl, ownerUserId: userId };
+  } catch (error) {
+    await remote.signOut();
+    throw error;
+  }
+}
+
+// Signs in, proves the account is the project's owner, runs `fn(target)`, and always signs out. With an
+// already opened `session` (see openOwnerSession) it only re-proves ownership and leaves the session open.
+async function withOwnerSession({ remote, email, promptPassword, session }, fn) {
+  if (session) {
+    await remote.assertOwner(session.ownerUserId);
+    return fn({ origin: remote.baseUrl, ownerUserId: session.ownerUserId });
+  }
   if (typeof email !== "string" || !email.includes("@")) throw new PublishError(CODES.CONFIG, "Set CLOUD_PUBLISH_EMAIL to the owner's e-mail address.");
   const password = await promptPassword();
   if (typeof password !== "string" || password.length === 0) throw new PublishError(CODES.AUTH, "No password was entered.");
@@ -56,9 +76,9 @@ async function writePlanFile(plan, outPath, { libraryRoot, nowMs }) {
 }
 
 // kind: "sync" | "unpublish" | "gc". Read-only on the cloud: nothing is uploaded, written or deleted.
-async function planOperation({ kind, remote, email, promptPassword, libraryStore, approvalStore, packageDir, ids, allowEmptyCatalog, olderThanDays, now, planDir, outPath }) {
+async function planOperation({ kind, remote, email, promptPassword, session, libraryStore, approvalStore, packageDir, ids, allowEmptyCatalog, olderThanDays, now, planDir, outPath }) {
   const clock = typeof now === "function" ? now : () => Date.now();
-  return withOwnerSession({ remote, email, promptPassword }, async (target) => {
+  return withOwnerSession({ remote, email, promptPassword, session }, async (target) => {
     let plan;
     if (kind === "sync") {
       if (!packageDir) throw new PublishError(CODES.USAGE, "--package <folder> is required.");
@@ -85,13 +105,13 @@ function banner(plan) {
 }
 
 // The only mutation path. `confirm(planId, lines)` must resolve to what the owner typed.
-async function applyPlanFile({ planFile, remote, email, promptPassword, confirm, libraryStore, approvalStore, packageDir, now, log }) {
+async function applyPlanFile({ planFile, remote, email, promptPassword, session, confirm, libraryStore, approvalStore, packageDir, now, log }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const say = typeof log === "function" ? log : () => {};
   const text = await fsp.readFile(planFile, "utf8").catch(() => { throw new PublishError(CODES.PLAN_INVALID, "The plan file cannot be read."); });
   const saved = parsePlanFile(text, clock(), PLAN_MAX_AGE_MS);
 
-  return withOwnerSession({ remote, email, promptPassword }, async (target) => {
+  return withOwnerSession({ remote, email, promptPassword, session }, async (target) => {
     let fresh;
     let loaded = null;
     if (saved.operation === "sync") {
@@ -126,8 +146,8 @@ async function applyPlanFile({ planFile, remote, email, promptPassword, confirm,
 }
 
 // Read-only audit: the catalog rows that match the package are real, and each one's audio is read back and hashed.
-async function verifyRemote({ remote, email, promptPassword, libraryStore, approvalStore, packageDir }) {
-  return withOwnerSession({ remote, email, promptPassword }, async (target) => {
+async function verifyRemote({ remote, email, promptPassword, session, libraryStore, approvalStore, packageDir }) {
+  return withOwnerSession({ remote, email, promptPassword, session }, async (target) => {
     const { plan, loaded, remoteRows } = await computeSyncPlan({ packageDir, libraryStore, approvalStore, remote, target });
     const byId = new Map(remoteRows.map((row) => [row.id, row]));
     const checked = [];
@@ -151,4 +171,4 @@ async function verifyRemote({ remote, email, promptPassword, libraryStore, appro
   });
 }
 
-module.exports = { withOwnerSession, planOperation, applyPlanFile, verifyRemote, writePlanFile, banner };
+module.exports = { openOwnerSession, withOwnerSession, planOperation, applyPlanFile, verifyRemote, writePlanFile, banner };

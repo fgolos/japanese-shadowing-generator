@@ -188,6 +188,16 @@ RLS permissions**. The listener page has no upload, edit or delete control, whic
 isolation**. A separate publisher identity (issue #44) was proposed and declined by the owner. The accepted trade-off: protection
 comes from the approvals, the reviewed plan, the confirmation and the preconditions, and from keeping the phone's session private.
 Deleting an episode locally never deletes it in the cloud by itself.
+
+### Implemented (issue #46): publishing from the desktop app
+
+The learning app's «Опубликовать на iPhone» dialog drives the same approval, export, plan, apply and verify code for **one chosen
+episode** (`server/cloudPublish/uiService.js`, `uiRoutes.js`, `uiGuard.js`; guide in [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)).
+It adds no backend, account or migration. The owner password is typed into the dialog, sent once over loopback and used only to sign in;
+the Supabase session is held in server memory (15 minutes idle at most) and ended with the dialog. Because the server listens on all
+interfaces, every `/api/publish/*` request must come from a loopback peer with a `localhost`/`127.0.0.1`/`[::1]` Host, a same-origin
+`Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete, unpublish or garbage-collection
+route. The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.
 ## 6. The package contract (Implemented)
 
 ```json

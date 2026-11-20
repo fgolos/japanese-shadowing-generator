@@ -423,3 +423,22 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .notice-error { background: var(--vermilion-soft); color: #8d2f1f; }
 .btn[aria-disabled="true"], .btn:disabled { opacity: 0.55; cursor: default; }
 .loading { color: var(--muted); padding: 24px 0; }
+/* ---- publish to iPhone dialog (desktop only) ---- */
+.pub-overlay { position: fixed; inset: 0; background: rgba(27, 35, 48, 0.55); display: grid; place-items: start center; padding: 24px 12px; overflow-y: auto; z-index: 50; }
+.pub-dialog { background: var(--card); color: var(--ink); border-radius: var(--radius); max-width: 640px; width: 100%; padding: 20px 22px 22px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); display: grid; gap: 12px; font-family: var(--ui); }
+.pub-dialog h2 { margin: 0; font-size: 1.25rem; }
+.pub-dialog h2:focus { outline: none; }
+.pub-sub { margin: 0; color: var(--muted); }
+.pub-list { margin: 0; display: grid; gap: 6px; }
+.pub-row { display: grid; grid-template-columns: 9rem 1fr; gap: 10px; }
+.pub-row dt { color: var(--muted); font-size: 0.9375rem; }
+.pub-row dd { margin: 0; overflow-wrap: anywhere; }
+.pub-status { margin: 0; font-weight: 600; }
+.pub-ok { color: var(--green); }
+.pub-warn { color: var(--vermilion); }
+.pub-leaves { background: var(--vermilion-soft); color: #8d2f1f; }
+.pub-form { display: grid; gap: 8px; }
+.pub-steps { margin: 0; padding-left: 1.25rem; display: grid; gap: 4px; }
+.pub-code { background: var(--indigo-soft); padding: 10px 12px; border-radius: 10px; overflow-x: auto; margin: 0; font-size: 0.875rem; }
+.pub-dialog p { margin: 0; }
+@media (max-width: 520px) { .pub-row { grid-template-columns: 1fr; gap: 0; } }
