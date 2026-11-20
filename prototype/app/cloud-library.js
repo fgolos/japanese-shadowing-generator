@@ -1,0 +1,234 @@
+"use strict";
+
+// Learning app: the cloud side of the desktop library (issues #51 and #46). It talks to the local server's
+// /api/publish/* endpoints, which hold the owner's Supabase sign-in IN SERVER MEMORY. This module keeps only
+// what the screen needs: whether publishing is set up, the sign-in state (an e-mail and expiry times, never a
+// password or token), and the cloud status of each local episode.
+//
+// The password goes from the field to the server in one request and is not kept here. The per-run local token the
+// server hands out is kept in memory only; nothing is written to browser storage, cookies or the address bar.
+// A status is "live" only when the server says it was read in the current sign-in; otherwise it is shown as
+// historical, with the time of the check it comes from.
+
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.CloudLibrary = factory();
+  }
+})(typeof self !== "undefined" ? self : this, function () {
+  const TOKEN_HEADER = "X-Publish-Token";
+
+  // Order matters only for the legend; the texts are what the owner sees on the cards.
+  const STATE_TEXT = Object.freeze({
+    published: "Опубликовано",
+    different: "Изменено после публикации",
+    not_published: "Не опубликовано",
+    unknown: "Не проверено",
+    not_publishable: "Не для облака"
+  });
+
+  const DIFF_LABELS = Object.freeze({
+    audio: "звук", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
+    currentTopicIds: "темы урока", reviewTopicIds: "темы повторения", requestedTopicIds: "темы",
+    coverage: "сведения о покрытии тем", durationSec: "длительность", createdAt: "дата создания"
+  });
+
+  // "14:05" for today, "20 нояб., 14:05" for another day.
+  function timeLabel(iso, now) {
+    const at = new Date(iso);
+    if (!iso || Number.isNaN(at.getTime())) return "";
+    const clock = at.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const today = new Date(now === undefined ? Date.now() : now);
+    if (at.toDateString() === today.toDateString()) return clock;
+    return at.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) + ", " + clock;
+  }
+
+  function create(options) {
+    const callFetch = options.fetchImpl;
+    const onChange = options.onChange || function () {};
+    const clock = options.now || function () { return Date.now(); };
+
+    let token = null;
+    let config = null;
+    const state = {
+      loaded: false,          // the server has answered at least once
+      configured: false,      // SUPABASE_URL, key and e-mail are set in .env
+      email: null,
+      destinationHost: null,
+      listenerUrl: null,
+      session: { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null },
+      check: { fresh: false, at: null, error: null },
+      episodes: {},
+      working: "",            // "refresh" | "login" | "logout" while one of them runs
+      message: ""             // the last problem, in Russian, for the account bar
+    };
+
+    async function request(method, path, body) {
+      const headers = {};
+      if (token) headers[TOKEN_HEADER] = token;
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      let response;
+      try {
+        response = await callFetch(path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      } catch (_error) {
+        throw { code: "LOCAL_UNREACHABLE", userMessage: "Нет связи с приложением на этом компьютере. Запущен ли сервер (npm run dev)?" };
+      }
+      let payload = null;
+      try { payload = await response.json(); } catch (_error) { payload = null; }
+      if (!response.ok || !payload || payload.status === "error") {
+        throw {
+          code: (payload && payload.code) || "LOCAL_ERROR",
+          userMessage: (payload && payload.userMessage) || "Не удалось выполнить действие. Ничего не изменено.",
+          detail: (payload && payload.detail) || ""
+        };
+      }
+      return payload;
+    }
+
+    // The server decides whether the sign-in is alive, but only when asked. Between answers the page checks the expiry times
+    // itself, so a sign-in that has run out is never shown as current, and a status is never shown as live after it.
+    function signedIn() {
+      const s = state.session;
+      if (!s.signedIn) return false;
+      const now = clock();
+      if (s.maxExpiresAt && Date.parse(s.maxExpiresAt) <= now) return false;
+      return Boolean(s.busy) || !s.idleExpiresAt || Date.parse(s.idleExpiresAt) > now;
+    }
+
+    function fresh() {
+      return Boolean(state.check.fresh) && signedIn();
+    }
+
+    let expiryTimer = null;
+    // At the expiry time, ask the server again (another tab may have kept the sign-in alive) and redraw.
+    function watchExpiry() {
+      clearTimeout(expiryTimer);
+      expiryTimer = null;
+      const s = state.session;
+      if (!s.signedIn || s.busy) return;
+      const due = Math.min(Date.parse(s.idleExpiresAt) || Infinity, Date.parse(s.maxExpiresAt) || Infinity) - clock();
+      if (!Number.isFinite(due)) return;
+      expiryTimer = setTimeout(function () { expiryTimer = null; load(); }, Math.max(due, 0) + 50);
+      if (expiryTimer && expiryTimer.unref) expiryTimer.unref(); // under Node (tests) a pending timer must not keep the process alive
+    }
+
+    function apply(payload) {
+      if (payload.session) state.session = payload.session;
+      if (payload.check) state.check = payload.check;
+      if (payload.episodes) state.episodes = payload.episodes;
+      watchExpiry();
+    }
+
+    // Reads the setup (and the per-run token). Called once; later calls reuse the answer.
+    async function loadConfig() {
+      if (config) return config;
+      const payload = await request("GET", "/api/publish/config");
+      config = payload;
+      token = payload.token;
+      state.configured = Boolean(payload.configured);
+      state.email = payload.email || null;
+      state.destinationHost = payload.destinationHost || null;
+      state.listenerUrl = payload.listenerUrl || null;
+      return config;
+    }
+
+    // What the server knows, without asking Supabase: the sign-in state and the last catalog check.
+    async function load() {
+      try {
+        await loadConfig();
+        if (state.configured) apply(await request("GET", "/api/publish/cloud-status"));
+        state.message = "";
+      } catch (error) {
+        state.message = error.userMessage || "";
+      }
+      state.loaded = true;
+      onChange();
+    }
+
+    async function work(kind, fn) {
+      if (state.working) return false;
+      state.working = kind;
+      state.message = "";
+      onChange();
+      try {
+        await fn();
+        return true;
+      } catch (error) {
+        state.message = error.userMessage || "Не удалось выполнить действие. Ничего не изменено.";
+        return false;
+      } finally {
+        state.working = "";
+        onChange();
+      }
+    }
+
+    // One authenticated catalog read on the server; the answer is every episode's status.
+    function refresh() {
+      return work("refresh", async function () {
+        await loadConfig();
+        const payload = await request("POST", "/api/publish/refresh-status", {});
+        apply(payload);
+        if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
+        else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
+      });
+    }
+
+    // The password is read by the caller from its field and handed over here once; it is not stored.
+    async function login(password) {
+      await loadConfig();
+      const payload = await request("POST", "/api/publish/login", { password: password });
+      state.session = payload.session;
+      state.message = "";
+      watchExpiry();
+      onChange();
+      return payload.session;
+    }
+
+    function logout() {
+      return work("logout", async function () {
+        const payload = await request("POST", "/api/publish/logout", {});
+        state.session = payload.session;
+        watchExpiry();
+        apply(await request("GET", "/api/publish/cloud-status"));
+      });
+    }
+
+    // How one episode's status reads on its card: text, tone, whether it is only historical, and a tooltip.
+    // `eligible` false: a test recording or one without audio, which never goes to the cloud.
+    function describe(episodeId, eligible) {
+      if (!state.configured) return null;
+      const entry = eligible === false ? { state: "not_publishable", differs: [] } : (state.episodes[episodeId] || { state: "unknown", differs: [] });
+      const known = entry.state !== "unknown" && entry.state !== "not_publishable";
+      const historical = known && !fresh();
+      const at = state.check.at ? timeLabel(state.check.at, clock()) : "";
+      let text = STATE_TEXT[entry.state] || STATE_TEXT.unknown;
+      let title = "";
+      if (entry.state === "different") {
+        const what = (entry.differs || []).map(function (key) { return DIFF_LABELS[key] || key; }).join(", ");
+        title = "В облаке другая версия: отличается " + what + ". Откройте «Опубликовать на iPhone», чтобы обновить.";
+      } else if (entry.state === "unknown") {
+        title = "Состояние облака не проверено. Войдите в облако и нажмите «Обновить статусы».";
+      } else if (entry.state === "not_publishable") {
+        title = "Тестовая запись или занятие без звука: в облако не публикуется.";
+      }
+      if (historical) {
+        text += " · проверено в " + at;
+        title = "Это результат прошлой проверки (" + at + "), а не текущее состояние облака. " + title;
+      }
+      return { state: entry.state, text: text, title: title.trim(), historical: historical };
+    }
+
+    // One line for the account bar.
+    function summary() {
+      const at = state.check.at ? timeLabel(state.check.at, clock()) : "";
+      if (state.check.at && fresh()) return "Статусы проверены в " + at + ".";
+      if (state.check.at) return "Статусы устарели: последняя проверка в " + at + ".";
+      return "Статусы не проверены.";
+    }
+
+    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, state, config: function () { return config; } };
+  }
+
+  return { create, STATE_TEXT, DIFF_LABELS, timeLabel };
+});

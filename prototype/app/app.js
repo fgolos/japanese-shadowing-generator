@@ -113,16 +113,95 @@
   }
 
   // «Опубликовать на iPhone»: a dialog from publish-panel.js. Only on the desktop, only for real-speech episodes.
-  const publishPanel = globalScope.PublishPanel
+  const cloud = globalScope.CloudLibrary
+    ? globalScope.CloudLibrary.create({
+      fetchImpl: function () { return globalScope.fetch.apply(globalScope, arguments); },
+      onChange: function () { cloudChanged(); }
+    })
+    : null;
+  let cloudStarted = false;
+
+  const publishPanel = globalScope.PublishPanel && cloud
     ? globalScope.PublishPanel.create({
       doc: doc,
       appEl: appEl,
       esc: esc,
-      fetchImpl: function () { return globalScope.fetch.apply(globalScope, arguments); },
+      cloud: cloud,
       topicLabel: function (id) { const topic = data.topics.get(id); return (topic && F.topicLabel(topic)) || id; },
       goalLabels: F.GOAL_LABELS
     })
     : null;
+
+  // Cloud status of one episode as a compact badge (desktop, publishing set up). A result that is not from a live
+  // check of the current sign-in is labelled with the time of that check.
+  function cloudBadge(record) {
+    if (!cloud || !isDesktop() || !cloud.state.configured) {
+      return "";
+    }
+    const d = cloud.describe(record.id, Boolean(record.studyReady));
+    return d ? "<span class=\"badge cloud-badge cloud-" + d.state + (d.historical ? " is-stale" : "") + "\" data-cloud=\"" + d.state + "\""
+      + (d.title ? " title=\"" + esc(d.title) + "\"" : "") + ">" + esc(d.text) + "</span>" : "";
+  }
+
+  function cloudBarHtml() {
+    if (!cloud || !isDesktop() || !cloud.state.loaded || !cloud.state.configured) {
+      return "";
+    }
+    const s = cloud.state;
+    const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>" : "вход не выполнен";
+    const status = s.working === "refresh" ? "Проверяем облако…" : cloud.summary();
+    return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
+      + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
+      + "<span class=\"cloud-actions\">"
+      + (cloud.signedIn()
+        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Обновить статусы</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"
+        : "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-login\"" + (s.working ? " disabled" : "") + ">Войти в облако</button>")
+      + "</span>";
+  }
+
+  // The cloud state changed: only the account bar and the list are redrawn, so a half-typed search is not disturbed.
+  function cloudChanged() {
+    if (ui.route.name !== "lessons") {
+      return;
+    }
+    const bar = $("#cloudBar", mainEl);
+    if (bar) {
+      // Keep keyboard focus on the same kind of button across the redraw (it is disabled while a request runs).
+      const active = bar.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-action") : null;
+      const wanted = active || ui.cloudFocus || null;
+      bar.innerHTML = cloudBarHtml();
+      bar.hidden = bar.innerHTML === "";
+      const again = wanted ? $("[data-action=\"" + wanted + "\"]", bar) : null;
+      if (again && !again.disabled) {
+        again.focus({ preventScroll: true });
+        ui.cloudFocus = null;
+      } else if (cloud.state.working) {
+        ui.cloudFocus = wanted; // the button is disabled while a request runs: focus it when the request is over
+      } else {
+        ui.cloudFocus = null;
+        const first = wanted ? $("button:not([disabled])", bar) : null; // that button no longer exists (sign-in changed): nearest one
+        if (first) {
+          first.focus({ preventScroll: true });
+        }
+      }
+    }
+    refreshLibraryList();
+  }
+
+  // Desktop only, and only once the library view is on screen; a phone never calls the publish endpoints.
+  function ensureCloudLoaded() {
+    if (cloud && !cloudStarted && isDesktop()) {
+      cloudStarted = true;
+      cloud.load();
+      // Coming back to the page after a while: ask the server again whether the sign-in is still alive.
+      doc.addEventListener("visibilitychange", function () {
+        if (!doc.hidden && ui.route.name === "lessons" && isDesktop()) {
+          cloud.load();
+        }
+      });
+    }
+  }
 
   function publishButton(record, className) {
     return publishPanel && isDesktop() && record.studyReady
@@ -218,7 +297,7 @@
         + (opts.publish ? publishButton(record, "btn btn-quiet") : "");
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
-      + "<div class=\"ep-head\">" + goalBadge(record)
+      + "<div class=\"ep-head\">" + goalBadge(record) + (opts.publish ? cloudBadge(record) : "")
       + (record.intent === "mixed_review" ? "<span class=\"badge badge-mixed\">Повторение</span>" : "")
       + (record.playable && !record.studyReady ? "<span class=\"badge badge-test\" title=\"Синтетический звук, не настоящая озвучка\">Тест: не озвучка</span>" : "")
       + "</div>"
@@ -370,6 +449,9 @@
     const views = { home: viewHome, practice: viewPractice, lessons: viewLessons, player: viewPlayer };
     mainEl.innerHTML = data.loadError && ui.route.name !== "player" ? "<div class=\"page\">" + loadFailedHtml() + "</div>" : views[ui.route.name]();
     mainEl.setAttribute("data-view", ui.route.name);
+    if (ui.route.name === "lessons") {
+      ensureCloudLoaded();
+    }
   }
 
   function focusSelector() {
@@ -782,7 +864,9 @@
     const l = ui.library;
     const goals = [["all", "Все"]].concat(F.GOALS.map(function (goal) { return [goal, F.GOAL_LABELS[goal]]; }));
     const option = function (value, label, current) { return "<option value=\"" + value + "\"" + (current === value ? " selected" : "") + ">" + label + "</option>"; };
+    const bar = cloudBarHtml();
     return "<div class=\"page page-lessons\"><h1 class=\"page-title\">Мои занятия</h1>"
+      + "<div id=\"cloudBar\" class=\"cloud-bar\" role=\"group\" aria-label=\"Облако iPhone\"" + (bar ? "" : " hidden") + ">" + bar + "</div>"
       + "<div class=\"search\"><label for=\"libQuery\" class=\"sr-only\">Поиск по занятиям</label>"
       + "<input id=\"libQuery\" type=\"search\" class=\"input\" placeholder=\"Поиск: тема, урок, название\" value=\"" + esc(l.query) + "\" autocomplete=\"off\" enterkeyhint=\"search\"></div>"
       + "<div class=\"pills\" role=\"group\" aria-label=\"Фильтр по цели\">" + goals.map(function (goal) {
@@ -1085,6 +1169,17 @@
         if (publishPanel && isDesktop()) {
           publishPanel.open(id, target);
         }
+        break;
+      case "cloud-login":
+        if (publishPanel && isDesktop()) {
+          publishPanel.openLogin(target);
+        }
+        break;
+      case "cloud-refresh":
+        cloud.refresh();
+        break;
+      case "cloud-logout":
+        cloud.logout().then(function (done) { if (done) { toast("Вы вышли из облака."); } });
         break;
       case "lib-goal":
         ui.library.goal = value;

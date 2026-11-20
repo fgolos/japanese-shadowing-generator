@@ -86,7 +86,18 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
       return id;
     },
     status: async (id) => (await world.call("GET", `/api/publish/episodes/${id}`)).json.episode,
-    plan: (id, extra = {}) => world.call("POST", "/api/publish/plan", { body: { lessonId: id, password: world.password, ...extra } }),
+    login: (password = world.password) => world.call("POST", "/api/publish/login", { body: { password } }),
+    logout: () => world.call("POST", "/api/publish/logout", { body: {} }),
+    cloud: async () => (await world.call("GET", "/api/publish/cloud-status")).json,
+    refresh: async () => (await world.call("POST", "/api/publish/refresh-status", { body: {} })).json,
+    // The owner signs in once; later plans reuse that sign-in. A failed sign-in is the answer, as the screen would see it.
+    async plan(id, extra = {}) {
+      if (!(await world.cloud()).session.signedIn) {
+        const login = await world.login();
+        if (login.status !== 200) return login;
+      }
+      return world.call("POST", "/api/publish/plan", { body: { lessonId: id, ...extra } });
+    },
     async finish(jobId) {
       for (let i = 0; i < 400; i += 1) {
         const job = (await world.call("GET", `/api/publish/jobs/${jobId}`)).json.job;
@@ -98,7 +109,7 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
     async publish(id) {
       const planned = await world.plan(id);
       assert.equal(planned.status, 200, planned.text);
-      const started = await world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "apply" } });
+      const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
       assert.equal(started.status, 202, started.text);
       return { planned, job: await world.finish(started.json.jobId) };
     },
@@ -163,6 +174,7 @@ test("over real HTTP: a wrong Host, origin, content type or token is refused bef
   await withWorld(async (world) => {
     const id = await world.episode("A");
     const authBefore = world.mock.log.length;
+    assert.equal((await world.login()).status, 200);
     const attempts = [
       { headers: { host: "evil.example" } },
       { headers: { host: "localhost.evil.example:3000", origin: "http://localhost.evil.example:3000" } },
@@ -174,25 +186,36 @@ test("over real HTTP: a wrong Host, origin, content type or token is refused bef
       { headers: { "x-publish-token": "0".repeat(64) } },
       { headers: { "x-forwarded-for": "8.8.8.8" } }
     ];
+    const endpoints = [
+      ["/api/publish/plan", { lessonId: id }],
+      ["/api/publish/login", { password: PASSWORD }],
+      ["/api/publish/logout", {}],
+      ["/api/publish/refresh-status", {}],
+      ["/api/publish/cancel", { operationId: "a".repeat(48) }]
+    ];
     for (const attempt of attempts) {
-      const response = await world.plan(id, { password: PASSWORD, ...{} }).catch(() => null);
+      const response = await world.plan(id);
       assert.equal(response.status, 200, "the same call is fine without the bad header");
-      await world.call("POST", "/api/publish/cancel", { body: { sessionId: response.json.plan.sessionId } });
-      const refused = await world.call("POST", "/api/publish/plan", { body: { lessonId: id, password: PASSWORD }, ...attempt });
-      assert.equal(refused.status, 403, JSON.stringify(attempt));
-      assert.equal(refused.json.code, "PUBLISH_FORBIDDEN");
-      assert.doesNotMatch(refused.text, new RegExp(world.token));
+      await world.call("POST", "/api/publish/cancel", { body: { operationId: response.json.plan.operationId } });
+      for (const [url, body] of endpoints) {
+        const refused = await world.call("POST", url, { body, ...attempt });
+        assert.equal(refused.status, 403, `${url} ${JSON.stringify(attempt)}`);
+        assert.equal(refused.json.code, "PUBLISH_FORBIDDEN");
+        assert.doesNotMatch(refused.text, new RegExp(world.token));
+      }
     }
-    const reads = ["/api/publish/episodes/" + id, "/api/publish/jobs/abc"];
+    assert.equal((await world.cloud()).session.signedIn, true, "none of the refused calls (not even logout) touched the sign-in");
+    const reads = ["/api/publish/episodes/" + id, "/api/publish/jobs/abc", "/api/publish/cloud-status"];
     for (const url of reads) {
       assert.equal((await world.call("GET", url, { headers: { "x-publish-token": undefined } })).status, 403, `${url} needs the token`);
       assert.equal((await world.call("GET", url, { headers: { host: "evil.example" } })).status, 403);
+      assert.equal((await world.call("GET", url, { headers: { "sec-fetch-site": "cross-site" } })).status, 403);
     }
     // The config (and so the token) is not readable from another host either.
     assert.equal((await world.call("GET", "/api/publish/config", { headers: { host: "evil.example" } })).status, 403);
     assert.equal((await world.call("GET", "/api/publish/config", { headers: { "sec-fetch-site": "cross-site" } })).status, 403);
-    // The refused ones never reached Supabase: only the 9 deliberate good sign-ins above did.
-    assert.equal(world.mock.log.slice(authBefore).filter((line) => line === "POST /auth/v1/token").length, attempts.length);
+    // The refused ones never reached Supabase: the single password sign-in above is the only one.
+    assert.equal(world.mock.log.slice(authBefore).filter((line) => line === "POST /auth/v1/token").length, 1);
     assert.deepEqual(world.mock.writes, []);
   });
 });
@@ -291,27 +314,30 @@ test("test audio and the synthetic tone can never be approved from the screen", 
 
 // ---- plan: read-only ------------------------------------------------------------------------------------
 
-test("a plan needs a current approval, signs in as the owner only, and changes nothing in the cloud", async () => {
+test("a plan needs a signed-in owner and a current approval, and changes nothing in the cloud", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Real", mp3(3), { approve: false });
     const logStart = world.mock.log.length;
-    const noApproval = await world.plan(id);
-    assert.equal(noApproval.status, 409);
-    assert.equal(noApproval.json.code, "PUBLISH_NEEDS_APPROVAL");
-    assert.equal(world.mock.log.slice(logStart).filter((line) => line.startsWith("POST /auth")).length, 0, "no sign-in before approval");
-
-    const view = await world.status(id);
-    await world.call("POST", "/api/publish/approve", { body: { lessonId: id, revision: view.revision, metadataHash: view.metadataHash } });
+    const unsigned = await world.call("POST", "/api/publish/plan", { body: { lessonId: id } });
+    assert.deepEqual([unsigned.status, unsigned.json.code], [409, "PUBLISH_SESSION"], "no sign-in, no plan");
+    assert.equal(world.mock.log.slice(logStart).length, 0, "and nothing was asked of Supabase");
 
     world.password = "wrong-password";
-    const wrong = await world.plan(id);
+    const wrong = await world.login();
     assert.equal(wrong.status, 401);
     assert.doesNotMatch(wrong.text, /wrong-password/);
     world.password = "stranger-password-1";
-    const stranger = await world.plan(id, {});
-    assert.equal(stranger.status, 401, "the e-mail is fixed by the configuration: the stranger's password does not open the owner account");
-
+    assert.equal((await world.login()).status, 401, "the e-mail is fixed by the configuration: the stranger's password does not open the owner account");
+    assert.equal((await world.cloud()).session.signedIn, false);
     world.password = PASSWORD;
+    assert.equal((await world.login()).status, 200);
+
+    const noApproval = await world.plan(id);
+    assert.equal(noApproval.status, 409);
+    assert.equal(noApproval.json.code, "PUBLISH_NEEDS_APPROVAL");
+    const view = await world.status(id);
+    await world.call("POST", "/api/publish/approve", { body: { lessonId: id, revision: view.revision, metadataHash: view.metadataHash } });
+
     const planned = await world.plan(id);
     assert.equal(planned.status, 200, planned.text);
     const plan = planned.json.plan;
@@ -323,9 +349,12 @@ test("a plan needs a current approval, signs in as the owner only, and changes n
     assert.deepEqual(world.mock.writes, [], "planning wrote nothing");
     assert.doesNotMatch(planned.text, new RegExp(`${PASSWORD}|${world.mock.publishableKey}|eyJ`), "no password, key or token in the answer");
     assert.equal(listUiDir(world).length, 1, "one package copy for the one chosen episode");
-    await world.call("POST", "/api/publish/cancel", { body: { sessionId: plan.sessionId } });
+    await world.call("POST", "/api/publish/cancel", { body: { operationId: plan.operationId } });
     assert.deepEqual(listUiDir(world), [], "cancelling removes the package copy");
-    assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "and signs out");
+    assert.equal((await world.cloud()).session.signedIn, true, "but the owner stays signed in for the next episode");
+    assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked));
+    assert.equal((await world.logout()).status, 200);
+    assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "only logout signs out");
   });
 });
 
@@ -343,7 +372,7 @@ test("passwords are rate-limited: five failures lock further attempts for a whil
 
 // ---- apply ------------------------------------------------------------------------------------------------
 
-test("publishing sends only the chosen episode, uploads before the catalog row, verifies it, and ends the session", async () => {
+test("publishing sends only the chosen episode, uploads before the catalog row, verifies it, and keeps the sign-in", async () => {
   await withWorld(async (world) => {
     const chosen = await world.episode("Chosen", mp3(3));
     const other = await world.episode("Other approved", mp3(9));
@@ -364,10 +393,11 @@ test("publishing sends only the chosen episode, uploads before the catalog row, 
     assert.ok(world.mock.writes.every((w) => w.method !== "DELETE" && w.upsert !== "true"), "no delete, no overwrite");
     assert.ok(world.mock.episodes.has("poc-synthetic-tone"), "the synthetic fixture is preserved");
 
-    assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "the owner session was ended");
+    assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the owner stays signed in for the next episode");
+    assert.equal((await world.cloud()).session.signedIn, true);
     assert.deepEqual(listUiDir(world), [], "the package copy is removed");
-    // The session is gone: the same plan cannot be used again.
-    const again = await world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "apply" } });
+    // The finished plan is gone: it cannot be used again.
+    const again = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
     assert.equal(again.status, 409);
     assert.equal((await world.status(chosen)).state, "approved");
   });
@@ -377,10 +407,10 @@ test("publishing needs the exact reviewed plan: a different plan id or session s
   await withWorld(async (world) => {
     const id = await world.episode("Real");
     const planned = await world.plan(id);
-    const { sessionId, planId } = planned.json.plan;
+    const { operationId, planId } = planned.json.plan;
     for (const body of [
-      { sessionId, planId: "0".repeat(12), kind: "apply" }, { sessionId, planId: "", kind: "apply" }, { sessionId: "f".repeat(48), planId, kind: "apply" },
-      { sessionId: "", planId, kind: "apply" }, { sessionId, planId, kind: "delete" }, { sessionId, planId, kind: "unpublish" }
+      { operationId, planId: "0".repeat(12), kind: "apply" }, { operationId, planId: "", kind: "apply" }, { operationId: "f".repeat(48), planId, kind: "apply" },
+      { operationId: "", planId, kind: "apply" }, { operationId, planId, kind: "delete" }, { operationId, planId, kind: "unpublish" }
     ]) {
       const refused = await world.call("POST", "/api/publish/jobs", { body });
       assert.ok([400, 409].includes(refused.status), JSON.stringify(body));
@@ -388,12 +418,12 @@ test("publishing needs the exact reviewed plan: a different plan id or session s
     assert.deepEqual(world.mock.writes, []);
     // A plan made for one episode cannot be used for another episode's screen.
     const other = await world.episode("Other");
-    assert.equal((await world.plan(other, { sessionId, password: undefined })).status, 409, "the session belongs to the first episode");
+    assert.equal((await world.plan(other, { operationId, password: undefined })).status, 409, "the session belongs to the first episode");
     assert.deepEqual(world.mock.writes, []);
   });
 });
 
-test("another sign-in (even with a wrong password) never tears down a publication that is uploading", async () => {
+test("while a publication is uploading, another plan and a logout are refused, and a login changes nothing", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Real");
     const planned = await world.plan(id);
@@ -401,17 +431,21 @@ test("another sign-in (even with a wrong password) never tears down a publicatio
     const hold = new Promise((resolve) => { release = resolve; });
     const gate = { match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/"), times: 1, hold };
     world.mock.faults.push(gate);
-    const started = await world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "apply" } });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
     assert.equal(started.status, 202);
     for (let i = 0; i < 200 && !gate.entered; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(gate.entered, "the upload is in flight");
 
     const other = await world.episode("Another", mp3(11));
-    for (const password of ["wrong-password", world.password]) {
-      const refused = await world.plan(other, { password });
-      assert.equal(refused.status, 409, refused.text);
-      assert.equal(refused.json.code, "PUBLISH_BUSY");
-    }
+    const refusedPlan = await world.plan(other);
+    assert.deepEqual([refusedPlan.status, refusedPlan.json.code], [409, "PUBLISH_BUSY"]);
+    const refusedLogout = await world.logout();
+    assert.deepEqual([refusedLogout.status, refusedLogout.json.code], [409, "PUBLISH_BUSY"]);
+    const signIns = world.mock.log.filter((line) => line === "POST /auth/v1/token").length;
+    assert.equal((await world.login("a-wrong-password")).status, 200, "already signed in: a second login is a no-op");
+    assert.equal(world.mock.log.filter((line) => line === "POST /auth/v1/token").length, signIns, "and asks Supabase for nothing");
+    const view = (await world.cloud()).session;
+    assert.deepEqual([view.signedIn, view.busy, view.idleExpiresAt], [true, true, null], "the screen sees it busy");
     assert.equal(listUiDir(world).length, 1, "the running publication keeps its package copy");
     assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked), "its session is still signed in");
 
@@ -427,13 +461,13 @@ test("two plans at once are refused instead of interleaving, and a plan during a
     const id = await world.episode("Real");
     const first = await world.plan(id);
     const [a, b] = await Promise.all([
-      world.plan(id, { sessionId: first.json.plan.sessionId, password: undefined }),
-      world.plan(id, { sessionId: first.json.plan.sessionId, password: undefined })
+      world.plan(id, { operationId: first.json.plan.operationId, password: undefined }),
+      world.plan(id, { operationId: first.json.plan.operationId, password: undefined })
     ]);
     assert.deepEqual([a.status, b.status].sort(), [200, 409]);
     assert.equal(listUiDir(world).length, 1, "exactly one package copy, none orphaned");
     const ok = [a, b].find((r) => r.status === 200);
-    const started = await world.call("POST", "/api/publish/jobs", { body: { sessionId: ok.json.plan.sessionId, planId: ok.json.plan.planId, kind: "apply" } });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: ok.json.plan.operationId, planId: ok.json.plan.planId, kind: "apply" } });
     assert.equal((await world.finish(started.json.jobId)).state, "done");
   });
 });
@@ -464,7 +498,7 @@ test("a second publish of the same, already published episode finds nothing to d
     assert.equal(planned.json.plan.nothingToDo, true);
     assert.equal(planned.json.plan.entry.action, "unchanged");
     assert.equal(planned.json.plan.audioLeavesPc, false);
-    const started = await world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "verify" } });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "verify" } });
     const job = await world.finish(started.json.jobId);
     assert.deepEqual([job.state, job.result.verified, job.result.applied], ["done", true, false]);
     assert.equal(world.mock.writes.length, writes, "nothing was written");
@@ -491,7 +525,7 @@ test("a changed title is a details-only update: no audio is sent again", async (
 test("a plan goes stale if the cloud, the approval or the episode changes before the click, and nothing is changed", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Real");
-    const start = async () => { const planned = await world.plan(id); return { planned, go: () => world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "apply" } }) }; };
+    const start = async () => { const planned = await world.plan(id); return { planned, go: () => world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } }) }; };
 
     // 1. someone else changed the cloud
     let { planned, go } = await start();
@@ -526,16 +560,16 @@ test("a lost connection mid-upload leaves no catalog row; a retry without the pa
     const id = await world.episode("Real");
     const planned = await world.plan(id);
     world.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/"), times: 1, drop: true });
-    const started = await world.call("POST", "/api/publish/jobs", { body: { sessionId: planned.json.plan.sessionId, planId: planned.json.plan.planId, kind: "apply" } });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
     const job = await world.finish(started.json.jobId);
     assert.deepEqual([job.state, job.error.code], ["error", "PUBLISH_NETWORK"]);
     assert.ok(!world.cloudIds().includes(id), "nothing points at missing bytes");
 
     // Retry: the session is still open, so a new plan needs no password (and is not a second sign-in).
     const signIns = world.mock.log.filter((line) => line === "POST /auth/v1/token").length;
-    const retry = await world.plan(id, { sessionId: planned.json.plan.sessionId, password: undefined });
+    const retry = await world.plan(id, { operationId: planned.json.plan.operationId, password: undefined });
     assert.equal(retry.status, 200, retry.text);
-    const again = await world.call("POST", "/api/publish/jobs", { body: { sessionId: retry.json.plan.sessionId, planId: retry.json.plan.planId, kind: "apply" } });
+    const again = await world.call("POST", "/api/publish/jobs", { body: { operationId: retry.json.plan.operationId, planId: retry.json.plan.planId, kind: "apply" } });
     const done = await world.finish(again.json.jobId);
     assert.deepEqual([done.state, done.result.verified], ["done", true]);
     assert.equal(world.mock.log.filter((line) => line === "POST /auth/v1/token").length, signIns, "no second sign-in");
@@ -585,39 +619,257 @@ test("the screen has no way to delete, overwrite or unpublish anything in the cl
 
 // ---- sessions and secrets ---------------------------------------------------------------------------------
 
-test("a sign-in session expires after inactivity and the package copy goes with it", async () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-ui-ttl-"));
-  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
-  const approvalStore = createApprovalStore({ libraryRoot: path.join(base, "library") });
-  const mock = await startMockSupabase();
-  try {
-    await seedSynthetic({ config: mock.config, audio: mp3(5, 800) });
-    let time = Date.now();
-    const service = createPublishService({
-      libraryStore, approvalStore, now: () => time,
-      env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
-    });
-    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Real", audio: mp3(3) }))).lessonId;
-    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
-    time += 16 * 60 * 1000;
-    await assert.rejects(service.plan({ lessonId: id, sessionId: planned.sessionId }), (error) => error.code === "PUBLISH_SESSION");
-    assert.throws(() => service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" }), (error) => error.code === "PUBLISH_SESSION");
-    await service.closeAll();
-  } finally {
-    await mock.close();
-    await fsp.rm(base, { recursive: true, force: true });
-  }
+// (idle and absolute expiry of the owner sign-in are tested in the lifecycle section below)
+
+// ---- one owner sign-in for the whole app run -------------------------------------------------------------
+
+test("sign-in is explicit and visible, exposes no secrets, and logout ends it at Supabase", async () => {
+  await withWorld(async (world) => {
+    assert.deepEqual((await world.cloud()).session, { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null });
+    const login = await world.login();
+    assert.equal(login.status, 200);
+    const session = login.json.session;
+    assert.deepEqual([session.signedIn, session.email, session.busy], [true, "owner@example.test", false]);
+    assert.ok(Date.parse(session.idleExpiresAt) > Date.now() && Date.parse(session.maxExpiresAt) > Date.parse(session.idleExpiresAt), "bounded idle and absolute lifetimes");
+    assert.doesNotMatch(login.text, new RegExp(`${PASSWORD}|${world.mock.publishableKey}|eyJ`));
+    for (const key of world.mock.refreshTokens.keys()) assert.ok(!login.text.includes(key));
+
+    const logout = await world.logout();
+    assert.deepEqual([logout.status, logout.json.session.signedIn], [200, false]);
+    assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "the Supabase session was ended, not just forgotten");
+    assert.equal((await world.logout()).status, 200, "logging out twice is harmless");
+    assert.equal((await world.call("POST", "/api/publish/refresh-status", { body: {} })).status, 200, "a refresh while signed out is not an error");
+    assert.equal((await world.call("POST", "/api/publish/plan", { body: { lessonId: await world.episode("X") } })).json.code, "PUBLISH_SESSION");
+  });
 });
 
-// ---- lifecycle: sessions and job records of long-running work -------------------------------------------
-// A service with short timers and the mock Supabase hold gate: work is held far longer than either timer.
+test("one sign-in serves several episodes in turn; each still needs its own approval and reviewed plan", async () => {
+  await withWorld(async (world) => {
+    const a = await world.episode("First", mp3(3));
+    const b = await world.episode("Second", mp3(9));
+    const unapproved = await world.episode("Unapproved", mp3(13), { approve: false });
+    const passwordSignIns = () => world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
+    const before = passwordSignIns();
 
-const TTL = 120;
+    const first = await world.publish(a);
+    assert.equal(first.job.state, "done", JSON.stringify(first.job));
+    const second = await world.publish(b);
+    assert.equal(second.job.state, "done", JSON.stringify(second.job));
+    assert.equal(passwordSignIns(), before + 1, "exactly one password sign-in for both episodes");
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", a, b].sort());
+
+    // The first episode's finished plan cannot be used for anything now, and an unapproved episode is still refused while signed in.
+    const reuse = await world.call("POST", "/api/publish/jobs", { body: { operationId: first.planned.json.plan.operationId, planId: first.planned.json.plan.planId, kind: "apply" } });
+    assert.equal(reuse.status, 409);
+    const refused = await world.plan(unapproved);
+    assert.deepEqual([refused.status, refused.json.code], [409, "PUBLISH_NEEDS_APPROVAL"]);
+    assert.ok(!world.cloudIds().includes(unapproved));
+
+    // Verifying the earlier episode needs no password either.
+    const again = await world.plan(a);
+    assert.equal(again.json.plan.nothingToDo, true);
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: again.json.plan.operationId, planId: again.json.plan.planId, kind: "verify" } });
+    const verified = await world.finish(started.json.jobId);
+    assert.deepEqual([verified.state, verified.result.verified], ["done", true]);
+    assert.equal(passwordSignIns(), before + 1);
+    assert.ok(world.mock.writes.every((w) => w.method !== "DELETE" && w.upsert !== "true"));
+  });
+});
+
+test("a plan made for one episode cannot be started as another episode, and switching episodes drops the earlier package copy", async () => {
+  await withWorld(async (world) => {
+    const a = await world.episode("First", mp3(3));
+    const b = await world.episode("Second", mp3(9));
+    const planA = (await world.plan(a)).json.plan;
+    const planB = (await world.plan(b)).json.plan;
+    assert.equal(listUiDir(world).length, 1, "only the latest reviewed plan keeps a package copy");
+    const old = await world.call("POST", "/api/publish/jobs", { body: { operationId: planA.operationId, planId: planA.planId, kind: "apply" } });
+    assert.equal(old.status, 409);
+    const wrongPlan = await world.call("POST", "/api/publish/jobs", { body: { operationId: planB.operationId, planId: planA.planId, kind: "apply" } });
+    assert.equal(wrongPlan.status, 409);
+    assert.deepEqual(world.mock.writes, []);
+  });
+});
+
+test("parallel sign-ins and refreshes from two tabs cause one sign-in and one catalog read", async () => {
+  await withWorld(async (world) => {
+    const signIns = () => world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
+    const before = signIns();
+    const results = await Promise.all([world.login(), world.login()]);
+    assert.ok(results.some((r) => r.status === 200));
+    assert.ok(results.every((r) => [200, 409].includes(r.status)));
+    assert.equal(signIns(), before + 1);
+    const catalogReads = () => world.mock.log.filter((line) => line === "GET /rest/v1/episodes").length;
+    const reads = catalogReads();
+    const [x, y] = await Promise.all([world.refresh(), world.refresh()]);
+    assert.equal(catalogReads(), reads + 1, "overlapping refreshes share one catalog read");
+    assert.equal(x.check.fresh && y.check.fresh, true);
+  });
+});
+
+// ---- cloud status of the local episodes -------------------------------------------------------------------
+
+test("cloud status compares every local episode with ONE authenticated catalog read: published, different, not published, not for the cloud", async () => {
+  await withWorld(async (world) => {
+    const published = await world.episode("Published", mp3(3));
+    const renamed = await world.episode("Will be renamed", mp3(5));
+    const replaced = await world.episode("Will be replaced", mp3(7));
+    const local = await world.episode("Only here", mp3(11), { approve: false });
+    const tone = (await world.libraryStore.saveLessonPackage(pkg({ title: "Tone", audio: mp3(2), speech: "mock", generation: "mock" }))).lessonId;
+    const states = async () => Object.fromEntries(Object.entries((await world.cloud()).episodes).map(([id, e]) => [id, e.state]));
+
+    // Before any check: honest "unknown", never "not published".
+    const initial = await world.cloud();
+    assert.deepEqual([initial.check.fresh, initial.check.at, initial.check.error], [false, null, null]);
+    assert.deepEqual(await states(), { [published]: "unknown", [renamed]: "unknown", [replaced]: "unknown", [local]: "unknown", [tone]: "not_publishable" });
+
+    for (const id of [published, renamed, replaced]) assert.equal((await world.publish(id)).job.state, "done");
+    await world.libraryStore.updateLesson(renamed, { displayName: "Renamed since" });
+    await world.libraryStore.replaceLessonPackage(replaced, pkg({ title: "Will be replaced", audio: mp3(77) }));
+
+    const catalogReads = () => world.mock.log.filter((line) => line === "GET /rest/v1/episodes").length;
+    const logBefore = world.mock.log.length;
+    const reads = catalogReads();
+    const status = await world.refresh();
+    assert.equal(catalogReads(), reads + 1, "one catalog request for the whole library, not one per episode");
+    assert.equal(world.mock.log.slice(logBefore).filter((line) => line.startsWith("GET /storage")).length, 0, "no audio is touched by a status refresh");
+    assert.deepEqual(world.mock.writes.filter((w) => w.method === "DELETE"), []);
+    assert.equal(status.check.fresh, true);
+    assert.match(status.check.at, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(await states(), { [published]: "published", [renamed]: "different", [replaced]: "different", [local]: "not_published", [tone]: "not_publishable" });
+    assert.deepEqual(status.episodes[renamed].differs, ["title"]);
+    assert.ok(status.episodes[replaced].differs.includes("audio"));
+
+    // Reading the status again asks Supabase for nothing.
+    const quiet = world.mock.log.length;
+    await world.cloud();
+    assert.equal(world.mock.log.length, quiet);
+  });
+});
+
+test("a publication updates the status at once, without a manual refresh", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.login();
+    assert.equal((await world.refresh()).episodes[id].state, "not_published");
+    const { job } = await world.publish(id);
+    assert.equal(job.state, "done");
+    const after = await world.cloud();
+    assert.equal(after.episodes[id].state, "published");
+    assert.equal(after.check.fresh, true);
+  });
+});
+
+test("without a live check the last result is kept but labelled historical, and a failed refresh never looks live", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    const live = await world.cloud();
+    assert.deepEqual([live.episodes[id].state, live.check.fresh], ["published", true]);
+
+    world.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", times: 1, drop: true });
+    const failed = await world.refresh();
+    assert.deepEqual([failed.check.fresh, failed.check.error], [false, "PUBLISH_NETWORK"]);
+    assert.equal(failed.check.at, live.check.at, "the time shown is that of the last good check");
+    assert.equal(failed.episodes[id].state, "published", "the old result is still shown, as historical");
+    assert.equal(failed.session.signedIn, true, "a network failure does not end the sign-in");
+
+    const recovered = await world.refresh();
+    assert.deepEqual([recovered.check.fresh, recovered.check.error], [true, null]);
+    assert.ok(Date.parse(recovered.check.at) >= Date.parse(live.check.at));
+
+    const out = await world.logout();
+    assert.equal(out.status, 200);
+    const signedOut = await world.cloud();
+    assert.deepEqual([signedOut.session.signedIn, signedOut.check.fresh, signedOut.check.at], [false, false, recovered.check.at]);
+    assert.equal(signedOut.episodes[id].state, "published", "still shown, but never as live");
+    const quiet = world.mock.log.length;
+    const refreshed = await world.refresh();
+    assert.deepEqual([refreshed.session.signedIn, refreshed.check.fresh], [false, false]);
+    assert.equal(world.mock.log.length, quiet, "a refresh while signed out asks Supabase for nothing");
+
+    // A new login alone is not a live check either: the old snapshot belongs to the earlier sign-in.
+    await world.login();
+    assert.equal((await world.cloud()).check.fresh, false);
+    assert.equal((await world.refresh()).check.fresh, true);
+  });
+});
+
+test("a failed publication keeps the sign-in and the status truthful; the retry needs no password", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const planned = await world.plan(id);
+    await world.refresh();
+    world.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/"), times: 1, drop: true });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
+    assert.equal((await world.finish(started.json.jobId)).error.code, "PUBLISH_NETWORK");
+    const after = await world.cloud();
+    assert.equal(after.session.signedIn, true);
+    assert.equal(after.episodes[id].state, "not_published", "nothing points at missing audio");
+    const retry = await world.plan(id, { operationId: planned.json.plan.operationId });
+    const again = await world.call("POST", "/api/publish/jobs", { body: { operationId: retry.json.plan.operationId, planId: retry.json.plan.planId, kind: "apply" } });
+    assert.equal((await world.finish(again.json.jobId)).state, "done");
+    assert.equal((await world.cloud()).episodes[id].state, "published");
+  });
+});
+
+test("a job that fails after the cloud may have changed re-reads the catalog, or else the status stops being live", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const planned = await world.plan(id);
+    assert.equal((await world.refresh()).check.fresh, true);
+    // Applying recomputes the plan from the catalog; this read and the re-read after the failure both fail.
+    world.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", times: 2, drop: true });
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "apply" } });
+    assert.equal((await world.finish(started.json.jobId)).error.code, "PUBLISH_NETWORK");
+    const after = await world.cloud();
+    assert.deepEqual([after.check.fresh, after.check.error], [false, "PUBLISH_NETWORK"], "the old result is not presented as live");
+    assert.equal((await world.refresh()).check.fresh, true, "a refresh makes it live again");
+
+    // When the re-read works, the status is simply corrected.
+    const second = await world.plan(id, { operationId: planned.json.plan.operationId });
+    world.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/"), times: 1, drop: true });
+    const again = await world.call("POST", "/api/publish/jobs", { body: { operationId: second.json.plan.operationId, planId: second.json.plan.planId, kind: "apply" } });
+    assert.equal((await world.finish(again.json.jobId)).state, "error");
+    const reread = await world.cloud();
+    assert.deepEqual([reread.check.fresh, reread.episodes[id].state], [true, "not_published"]);
+  });
+});
+
+// ---- token refresh -----------------------------------------------------------------------------------------
+
+test("the access token is refreshed inside the sign-in without a password, and a lost refresh ends the sign-in cleanly", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const passwordSignIns = () => world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
+    const refreshes = () => world.mock.rawUrls.filter((url) => url.includes("grant_type=refresh_token")).length;
+    assert.equal((await world.login()).status, 200);
+    const signIns = passwordSignIns();
+    await sleep(1600); // the 31 s access token is now inside the 30 s refresh margin
+    const ok = await world.refresh();
+    assert.equal(ok.check.fresh, true, JSON.stringify(ok.check));
+    assert.ok(refreshes() >= 1, "the token was refreshed");
+    assert.equal(passwordSignIns(), signIns, "with no password");
+
+    for (const entry of world.mock.refreshTokens.values()) entry.revoked = true; // Supabase ended the session elsewhere
+    await sleep(1600);
+    const lost = await world.refresh();
+    assert.equal(lost.session.signedIn, false, "the sign-in ended instead of failing in odd ways");
+    const plan = await world.call("POST", "/api/publish/plan", { body: { lessonId: id } });
+    assert.deepEqual([plan.status, plan.json.code], [409, "PUBLISH_SESSION"]);
+    assert.match(plan.json.userMessage, /Войдите заново/);
+    assert.equal((await world.login()).status, 200, "and a new sign-in works");
+  }, { mockOptions: { accessTokenSeconds: 31 } });
+});
+
+// ---- lifecycle: the owner sign-in, plans and job records ----------------------------------------------------
+// A service with short timers and the mock Supabase hold gate: work is held far longer than the timers.
+
+const TTL = 300;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (check, what) => { for (let i = 0; i < 400; i += 1) { if (await check()) return; await sleep(10); } assert.fail(`timed out: ${what}`); };
+const until = async (check, what) => { for (let i = 0; i < 600; i += 1) { if (await check()) return; await sleep(10); } assert.fail(`timed out: ${what}`); };
 
-async function withShortTimers(fn) {
+async function withShortTimers(fn, timers = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-ui-life-"));
   const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
   const approvalStore = createApprovalStore({ libraryRoot: path.join(base, "library") });
@@ -625,12 +877,17 @@ async function withShortTimers(fn) {
   const uiDir = path.join(base, "publication", "ui");
   try {
     await seedSynthetic({ config: mock.config, audio: mp3(5, 800) });
+    let offset = 0; // real time plus what a test fast-forwards
     const service = createPublishService({
-      libraryStore, approvalStore, sessionTtlMs: TTL, jobKeepMs: TTL,
+      libraryStore, approvalStore, now: () => Date.now() + offset, ownerIdleMs: TTL, operationTtlMs: TTL, jobKeepMs: TTL, ...timers,
       env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
     });
-    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Real", audio: mp3(3) }))).lessonId;
-    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+    const approved = async (title, seed) => {
+      const id = (await libraryStore.saveLessonPackage(pkg({ title, audio: mp3(seed) }))).lessonId;
+      await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+      return id;
+    };
+    const id = await approved("Real", 3);
     const hold = (match) => {
       let release;
       const gate = { match, times: 1, hold: new Promise((resolve) => { release = resolve; }) };
@@ -640,106 +897,177 @@ async function withShortTimers(fn) {
     const upload = (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/");
     const signedIn = () => [...mock.refreshTokens.values()].filter((entry) => !entry.revoked).length;
     const packages = () => (fs.existsSync(uiDir) ? fs.readdirSync(uiDir).length : 0);
-    await fn({ service, mock, id, hold, upload, signedIn, packages, base });
+    const signIn = () => service.login({ password: PASSWORD });
+    await fn({ service, mock, id, approved, hold, upload, signedIn, packages, signIn, base, advance: (ms) => { offset += ms; } });
     await service.closeAll();
   } finally {
     await mock.close();
-    await fsp.rm(base, { recursive: true, force: true });
+    await fsp.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
 
-test("an uploading publication keeps its sign-in and package past the idle timeout, refuses cancel, and is cleaned up after success", async () => {
-  await withShortTimers(async ({ service, id, hold, upload, signedIn, packages }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+test("the owner sign-in ends after its idle time and after its absolute lifetime, even with activity in between", async () => {
+  const minute = 60 * 1000;
+  await withShortTimers(async ({ service, id, signIn, advance, signedIn, packages }) => {
+    await signIn();
+    assert.equal(service.session().signedIn, true);
+    advance(25 * minute);
+    const first = await service.plan({ lessonId: id }); // activity restarts the idle clock
+    advance(25 * minute); // 50 minutes after sign-in, 25 after the last activity
+    const second = await service.plan({ lessonId: id, operationId: first.operationId });
+    assert.equal(service.session().signedIn, true);
+    advance(11 * minute); // 61 minutes: past the absolute lifetime although only 11 minutes idle
+    assert.equal(service.session().signedIn, false);
+    await assert.rejects(service.plan({ lessonId: id, operationId: second.operationId }), (error) => error.code === "PUBLISH_SESSION");
+    assert.throws(() => service.startJob({ operationId: second.operationId, planId: second.planId, kind: "apply" }), (error) => error.code === "PUBLISH_SESSION");
+    await until(() => signedIn() === 0 && packages() === 0, "expiry to sign out and remove the package copy");
+
+    await signIn();
+    advance(31 * minute); // idle expiry
+    assert.equal(service.session().signedIn, false);
+    await assert.rejects(service.plan({ lessonId: id }), (error) => error.code === "PUBLISH_SESSION");
+    await until(() => signedIn() === 0, "idle expiry to sign out");
+  }, { ownerIdleMs: 30 * 60 * 1000, ownerMaxMs: 60 * 60 * 1000, operationTtlMs: 15 * 60 * 1000 });
+});
+
+test("an uploading publication keeps its sign-in and package past the idle timeout, refuses cancel and logout, and is cleaned up after success", async () => {
+  await withShortTimers(async ({ service, id, signIn, hold, upload, signedIn, packages }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
     const gate = hold(upload);
-    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
     await gate.entered();
     await sleep(TTL * 4); // far beyond the idle timeout
     assert.equal(signedIn(), 1, "still signed in");
     assert.equal(packages(), 1, "the package copy is still there");
     assert.equal(service.job(jobId).state, "running");
-    await assert.rejects(service.cancel(planned.sessionId), (error) => error.code === "PUBLISH_BUSY");
-    assert.equal(signedIn(), 1, "a refused cancel ends nothing");
+    assert.equal(service.session().busy, true);
+    await assert.rejects(service.cancel(planned.operationId), (error) => error.code === "PUBLISH_BUSY");
+    await assert.rejects(service.logout(), (error) => error.code === "PUBLISH_BUSY");
+    assert.equal(signedIn(), 1, "a refused cancel or logout ends nothing");
     assert.equal(packages(), 1);
 
     gate.release();
     await until(() => service.job(jobId).state !== "running", "the job to finish");
     const job = service.job(jobId);
     assert.deepEqual([job.state, job.result.verified], ["done", true], JSON.stringify(job));
-    await until(() => signedIn() === 0 && packages() === 0, "cleanup after success");
+    await until(() => packages() === 0, "the package copy to be removed after success");
+    assert.equal(service.session().signedIn, true, "the sign-in stays for the next episode");
+    await until(() => signedIn() === 0, "the idle timeout, counted from the end of the work");
   });
 });
 
-test("a failed job keeps its session for a retry until the normal idle timeout, which then cleans it up", async () => {
-  await withShortTimers(async ({ service, mock, id, upload, signedIn, packages }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+test("the absolute lifetime cannot end a sign-in under a running job; it ends right after the job", async () => {
+  await withShortTimers(async ({ service, id, signIn, hold, upload, signedIn, packages }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
+    const gate = hold(upload);
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
+    await gate.entered();
+    await sleep(TTL * 4); // far beyond the absolute lifetime
+    assert.deepEqual([signedIn(), packages(), service.job(jobId).state], [1, 1, "running"]);
+    gate.release();
+    await until(() => service.job(jobId).state !== "running", "the job to finish");
+    const job = service.job(jobId);
+    assert.deepEqual([job.state, job.result.verified], ["done", true], JSON.stringify(job));
+    await until(() => signedIn() === 0 && packages() === 0, "the sign-in to end once the job is over");
+    assert.equal(service.session().signedIn, false);
+  }, { ownerIdleMs: 60 * 1000, ownerMaxMs: TTL });
+});
+
+test("a failed job keeps its operation and the sign-in for a retry until the normal idle timeout", async () => {
+  await withShortTimers(async ({ service, mock, id, upload, signIn, signedIn, packages }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
     mock.faults.push({ match: upload, times: 1, drop: true });
-    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
     await until(() => service.job(jobId).state === "error", "the job to fail");
     assert.equal(service.job(jobId).error.code, "PUBLISH_NETWORK");
-    assert.equal(signedIn(), 1, "the session survives a failed job");
+    assert.equal(signedIn(), 1, "the sign-in survives a failed job");
+    assert.equal(packages(), 1);
 
-    // Within the idle timeout the retry works without a password (this also restarts the idle clock).
-    await sleep(TTL / 3);
-    const retry = await service.plan({ lessonId: id, sessionId: planned.sessionId });
-    const again = service.startJob({ sessionId: retry.sessionId, planId: retry.planId, kind: "apply" });
+    await sleep(TTL / 3); // within the idle timeout, the retry works without a password
+    const retry = await service.plan({ lessonId: id, operationId: planned.operationId });
+    const again = service.startJob({ operationId: retry.operationId, planId: retry.planId, kind: "apply" });
     await until(() => service.job(again.jobId).state !== "running", "the retry to finish");
     assert.equal(service.job(again.jobId).state, "done");
-    await until(() => signedIn() === 0 && packages() === 0, "cleanup after the verified retry");
+    await until(() => packages() === 0, "the package copy to go after the verified retry");
   });
 });
 
-test("a failed job that is not retried expires: sign-out and package removal happen after the idle timeout, not before", async () => {
-  await withShortTimers(async ({ service, mock, id, upload, signedIn, packages }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+test("a failed job that is not retried expires: sign-out and package removal come after the idle timeout, not before", async () => {
+  await withShortTimers(async ({ service, mock, id, upload, signIn, signedIn, packages }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
     mock.faults.push({ match: upload, times: 1, drop: true });
-    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
     await until(() => service.job(jobId).state === "error", "the job to fail");
     assert.equal(signedIn(), 1);
     assert.equal(packages(), 1);
     await until(() => signedIn() === 0 && packages() === 0, "idle expiry");
-    await assert.rejects(service.plan({ lessonId: id, sessionId: planned.sessionId }), (error) => error.code === "PUBLISH_SESSION");
+    await assert.rejects(service.plan({ lessonId: id, operationId: planned.operationId }), (error) => error.code === "PUBLISH_SESSION");
   });
 });
 
-test("planning is protected like publishing: the idle timeout cannot end a session mid-plan, and cancel is refused until it finishes", async () => {
-  await withShortTimers(async ({ service, mock, id, hold, signedIn, packages }) => {
-    const first = await service.plan({ lessonId: id, password: PASSWORD });
+test("planning is protected like publishing: the idle timeout cannot end a sign-in mid-plan, and cancel and logout are refused until it finishes", async () => {
+  await withShortTimers(async ({ service, id, signIn, hold, signedIn, packages }) => {
+    await signIn();
+    const first = await service.plan({ lessonId: id });
     const gate = hold((method, p) => method === "GET" && p === "/rest/v1/episodes");
-    const replanning = service.plan({ lessonId: id, sessionId: first.sessionId });
+    const replanning = service.plan({ lessonId: id, operationId: first.operationId });
     await gate.entered();
     await sleep(TTL * 4);
-    assert.equal(signedIn(), 1, "the session survived the idle timeout during the plan");
+    assert.equal(signedIn(), 1, "the sign-in survived the idle timeout during the plan");
     assert.equal(packages(), 1);
-    await assert.rejects(service.cancel(first.sessionId), (error) => error.code === "PUBLISH_BUSY");
+    await assert.rejects(service.cancel(first.operationId), (error) => error.code === "PUBLISH_BUSY");
+    await assert.rejects(service.logout(), (error) => error.code === "PUBLISH_BUSY");
     gate.release();
     const second = await replanning;
-    assert.equal(second.sessionId, first.sessionId);
-    const started = service.startJob({ sessionId: second.sessionId, planId: second.planId, kind: "apply" });
+    assert.equal(second.operationId, first.operationId);
+    const started = service.startJob({ operationId: second.operationId, planId: second.planId, kind: "apply" });
     await until(() => service.job(started.jobId).state !== "running", "the job to finish");
     assert.equal(service.job(started.jobId).state, "done");
-    void mock;
   });
 });
 
-test("cancel on an idle session still ends it at once, and a session is cleaned up when idle time runs out", async () => {
-  await withShortTimers(async ({ service, id, signedIn, packages }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
-    await service.cancel(planned.sessionId);
-    assert.deepEqual([signedIn(), packages()], [0, 0]);
-
-    const idle = await service.plan({ lessonId: id, password: PASSWORD });
+test("a status refresh keeps the sign-in busy while it runs, so logout is refused and expiry waits", async () => {
+  await withShortTimers(async ({ service, signIn, hold, signedIn }) => {
+    await signIn();
+    const gate = hold((method, p) => method === "GET" && p === "/rest/v1/episodes");
+    const refreshing = service.refreshStatuses();
+    await gate.entered();
+    await sleep(TTL * 3);
     assert.equal(signedIn(), 1);
-    await until(() => signedIn() === 0 && packages() === 0, "idle expiry");
-    await assert.rejects(service.plan({ lessonId: id, sessionId: idle.sessionId }), (error) => error.code === "PUBLISH_SESSION");
+    await assert.rejects(service.logout(), (error) => error.code === "PUBLISH_BUSY");
+    gate.release();
+    const status = await refreshing;
+    assert.equal(status.check.fresh, true);
+  });
+});
+
+test("cancel on an idle operation removes its package at once but keeps the sign-in; the sign-in ends when idle time runs out", async () => {
+  await withShortTimers(async ({ service, id, signIn, signedIn, packages }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
+    await service.cancel(planned.operationId);
+    assert.deepEqual([signedIn(), packages()], [1, 0]);
+
+    await service.logout();
+    assert.equal(signedIn(), 0, "an explicit logout signs out at once");
+
+    await signIn();
+    assert.equal(signedIn(), 1);
+    await until(() => signedIn() === 0, "idle expiry");
+    assert.equal(service.session().signedIn, false);
   });
 });
 
 test("a long-running job stays available for polling; its result is kept only after it finishes, then cleaned up", async () => {
-  await withShortTimers(async ({ service, id, hold, upload }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+  await withShortTimers(async ({ service, id, signIn, hold, upload }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
     const gate = hold(upload);
-    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
     await gate.entered();
     await sleep(TTL * 5); // five times the retention period, with the job still running
     assert.equal(service.job(jobId).state, "running", "a running job is never reported as unknown");
@@ -752,10 +1080,11 @@ test("a long-running job stays available for polling; its result is kept only af
 });
 
 test("a failed job record is also kept for a while after it ends and then cleaned up", async () => {
-  await withShortTimers(async ({ service, mock, id, upload }) => {
-    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+  await withShortTimers(async ({ service, mock, id, upload, signIn }) => {
+    await signIn();
+    const planned = await service.plan({ lessonId: id });
     mock.faults.push({ match: upload, times: 1, drop: true });
-    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    const { jobId } = service.startJob({ operationId: planned.operationId, planId: planned.planId, kind: "apply" });
     await until(() => service.job(jobId).state === "error", "the job to fail");
     assert.equal(service.job(jobId).error.code, "PUBLISH_NETWORK");
     await until(() => { try { service.job(jobId); return false; } catch (error) { return error.code === "PUBLISH_SESSION"; } }, "the failed record to be cleaned up");
@@ -775,18 +1104,23 @@ test("the password is used once: not in any file, response, URL, header, log lin
     let job;
     try {
       ({ planned, job } = await world.publish(id));
-      await world.plan(id, { password: "another-secret-attempt-Z9" });
+      await world.logout();
+      world.password = "another-secret-attempt-Z9";
+      assert.equal((await world.login()).status, 401);
     } finally {
       process.stdout.write = realWrite;
     }
     assert.equal(job.state, "done");
-    const everything = [world.mock.rawUrls.join("\n"), logs.join("\n"), planned.text, JSON.stringify(job)];
+    const everything = [world.mock.rawUrls.join("\n"), logs.join("\n"), planned.text, JSON.stringify(job), JSON.stringify(await world.cloud())];
     // every file the app wrote under the temp folder (plans, packages, approvals, library index)
     const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     for (const file of walk(world.base).filter((f) => !f.endsWith(".mp3") && !f.endsWith(".bin"))) everything.push(fs.readFileSync(file, "utf8"));
+    const refreshTokens = [...world.mock.refreshTokens.keys()];
+    assert.ok(refreshTokens.length > 0);
     for (const text of everything) {
       assert.ok(!text.includes(secret) && !text.includes("another-secret-attempt-Z9"), "the password was written somewhere");
       assert.doesNotMatch(text, /eyJ[\w-]+\.[\w-]+\.[\w-]+/, "no access token either");
+      for (const token of refreshTokens) assert.ok(!text.includes(token), "no refresh token either");
     }
   });
 });

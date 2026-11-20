@@ -16,7 +16,7 @@ const USER_MESSAGES = Object.freeze({
   [CODES.AUTH]: "Не удалось войти: проверьте пароль.",
   [CODES.NOT_OWNER]: "Эта учётная запись не владелец проекта. Ничего не изменено.",
   [CODES.LOCKED]: "Слишком много неудачных попыток входа. Подождите несколько минут.",
-  [CODES.SESSION]: "Вход устарел или операция не найдена. Введите пароль и составьте план заново.",
+  [CODES.SESSION]: "Вход в облако закончился, или план больше не действует. Войдите заново и составьте план.",
   [CODES.NEEDS_APPROVAL]: "Сначала утвердите занятие: звук или данные изменились или ещё не утверждены.",
   [CODES.REVIEW_STALE]: "Занятие изменилось, пока вы смотрели. Проверьте его заново и утвердите ещё раз.",
   [CODES.STALE_PLAN]: "План устарел: изменилось занятие, утверждение или облако. Ничего не изменено. Составьте план заново.",
@@ -32,7 +32,7 @@ const USER_MESSAGES = Object.freeze({
   [CODES.INCOMPLETE_LISTING]: "Не удалось получить полный список записей в облаке. Ничего не изменено. Повторите.",
   [CODES.VERIFY_FAILED]: "Загруженный звук не совпал с утверждённым при проверке. Запись в каталог не добавлена. Составьте план заново.",
   [CODES.TOO_LARGE]: "Файл слишком большой для частного хранилища (предел 50 МБ).",
-  [CODES.BUSY]: "Публикация уже идёт. Дождитесь её окончания.",
+  [CODES.BUSY]: "Сейчас идёт публикация или подготовка плана. Дождитесь окончания: выйти и отменить пока нельзя.",
   [CODES.USAGE]: "Неверный запрос.",
   [CODES.FORBIDDEN]: "Этот запрос разрешён только странице приложения на этом компьютере.",
   [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: "Это тестовая запись или занятие без звука. Публиковать можно только занятия с настоящей озвучкой.",
@@ -124,6 +124,10 @@ function createPublishRoutes({ service, token = newToken() }) {
         send(res, 200, { status: "ok", episode: await service.episodeStatus(decodeURIComponent(episode[1])) });
         return true;
       }
+      if (method === "GET" && url.pathname === "/api/publish/cloud-status") {
+        send(res, 200, { status: "ok", ...(await service.cloudStatus()) });
+        return true;
+      }
       const jobMatch = /^\/api\/publish\/jobs\/([0-9a-f]{1,64})$/.exec(url.pathname);
       if (method === "GET" && jobMatch) {
         send(res, 200, { status: "ok", job: service.job(jobMatch[1]) });
@@ -135,17 +139,29 @@ function createPublishRoutes({ service, token = newToken() }) {
           send(res, 200, { status: "ok", episode: await service.approve({ lessonId: str(body.lessonId, 64), revision: str(body.revision, 64), metadataHash: str(body.metadataHash, 100) }) });
           return true;
         }
+        if (url.pathname === "/api/publish/login") {
+          send(res, 200, { status: "ok", session: await service.login({ password: str(body.password, 256) }) });
+          return true;
+        }
+        if (url.pathname === "/api/publish/logout") {
+          send(res, 200, { status: "ok", session: await service.logout() });
+          return true;
+        }
+        if (url.pathname === "/api/publish/refresh-status") {
+          send(res, 200, { status: "ok", ...(await service.refreshStatuses()) });
+          return true;
+        }
         if (url.pathname === "/api/publish/plan") {
-          const result = await service.plan({ lessonId: str(body.lessonId, 64), password: str(body.password, 256), sessionId: str(body.sessionId, 100) });
+          const result = await service.plan({ lessonId: str(body.lessonId, 64), operationId: str(body.operationId, 100) });
           send(res, 200, { status: "ok", plan: result });
           return true;
         }
         if (url.pathname === "/api/publish/jobs") {
-          send(res, 202, { status: "ok", ...service.startJob({ sessionId: str(body.sessionId, 100), planId: str(body.planId, 64), kind: str(body.kind, 20) }) });
+          send(res, 202, { status: "ok", ...service.startJob({ operationId: str(body.operationId, 100), planId: str(body.planId, 64), kind: str(body.kind, 20) }) });
           return true;
         }
         if (url.pathname === "/api/publish/cancel") {
-          await service.cancel(str(body.sessionId, 100));
+          await service.cancel(str(body.operationId, 100));
           send(res, 200, { status: "ok" });
           return true;
         }

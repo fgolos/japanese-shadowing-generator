@@ -14,7 +14,7 @@ const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const unb64 = (text) => { try { return JSON.parse(Buffer.from(text, "base64url").toString("utf8")); } catch { return null; } };
 
 async function startMockSupabase(options = {}) {
-  const { leaks = {}, publishableKey = "sb_publishable_mock_0123456789", audioBytes = 5000 } = options;
+  const { leaks = {}, publishableKey = "sb_publishable_mock_0123456789", audioBytes = 5000, accessTokenSeconds = 3600 } = options; // short access tokens make the client refresh
   // Real time plus whatever the tests fast-forward, so a child process sees a normal clock.
   const clock = { offset: 0, get now() { return Date.now() + clock.offset; }, advance(ms) { clock.offset += ms; } };
   const audio = crypto.createHash("sha512").update("synthetic").digest();
@@ -151,11 +151,11 @@ async function startMockSupabase(options = {}) {
       if (url.searchParams.get("grant_type") === "password") {
         const user = users.get(String(body.email));
         if (!user || user.password !== body.password) return send(res, 400, { error_code: "invalid_credentials", msg: "Invalid login credentials" });
-        return send(res, 200, issue(user));
+        return send(res, 200, issue(user, { expiresIn: accessTokenSeconds }));
       }
       const entry = refreshTokens.get(body.refresh_token);
       if (!entry || entry.revoked) return send(res, 400, { error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" });
-      return send(res, 200, issue(entry.user));
+      return send(res, 200, issue(entry.user, { expiresIn: accessTokenSeconds }));
     }
     if (p === "/auth/v1/logout" && req.method === "POST") {
       if (who.kind !== "user") return send(res, 401, { msg: "no session" });

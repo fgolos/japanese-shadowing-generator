@@ -442,3 +442,16 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .pub-code { background: var(--indigo-soft); padding: 10px 12px; border-radius: 10px; overflow-x: auto; margin: 0; font-size: 0.875rem; }
 .pub-dialog p { margin: 0; }
 @media (max-width: 520px) { .pub-row { grid-template-columns: 1fr; gap: 0; } }
+
+/* ---- cloud library: account bar and per-episode status (desktop only) ---- */
+.cloud-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 0.9375rem; }
+.cloud-bar[hidden] { display: none; }
+.cloud-line { flex: 1 1 22rem; }
+.cloud-sum.is-stale { color: var(--muted); }
+.cloud-msg { color: #8d2f1f; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cloud-badge { background: #f6f3ec; color: var(--muted); }
+.cloud-published { background: var(--green-soft); color: var(--green); }
+.cloud-different { background: var(--vermilion-soft); color: #8d2f1f; }
+.cloud-unknown, .cloud-not_publishable { background: #fff; border: 1px dashed #b9a76a; color: #6b5b1f; }
+.cloud-badge.is-stale { border: 1px dashed currentColor; }
