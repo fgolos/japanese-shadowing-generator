@@ -37,7 +37,9 @@ that approves episodes and writes a local package folder; it never uploads anyth
 **Private Supabase proof of concept (stage 2b, nothing deployed).** [supabase/README.md](supabase/README.md) is the runbook for a small,
 free-tier, synthetic-data-only proof: reviewed SQL migrations with owner-only row-level security and a private bucket, an isolated test page in
 `cloud-poc/`, and `npm run cloud-poc -- verify`, which checks anonymous and stranger access, signed-URL `Range` (206) and expiry against a real
-project once you have created one. It is tested offline (including on a throw-away local PostgreSQL); no Supabase project exists yet.
+project once you have created one. It was also run live on a synthetic tone, and is tested offline (including on a throw-away local PostgreSQL).
+
+**Cloud publisher (stage 2c, manual, plan-first).** `npm run cloud-publish` sends the episodes you approved to the private catalog and bucket from the Windows PC, signing in as the one owner. It plans by default (read-only), applies only a plan you reviewed and typed back, never deletes implicitly, and re-checks every package entry against the local library and approvals. Both devices share one Auth identity, so the phone has the same API permissions; its read-only look is a UI precaution, not authorization isolation. Tested offline with synthetic episodes only; no real episode has been uploaded. Runbook: [supabase/README.md](supabase/README.md).
 
 **UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
 "learning companion" lives at `/ux-preview/` (run `npm run dev`, then open

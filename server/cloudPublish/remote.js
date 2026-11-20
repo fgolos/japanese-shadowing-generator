@@ -1,0 +1,305 @@
+"use strict";
+
+// The publisher's whole view of the Supabase project, over plain HTTPS with the publishable key and
+// the owner's own short-lived session. There is no other credential: no service-role or secret key,
+// no database password. The same account, and therefore the same row-level-security permissions,
+// is used on the PC and on the phone; this module is what makes the PC side able to write.
+//
+// Every request refuses redirects (a redirect could carry the token elsewhere), has a timeout, and
+// reads at most a known number of bytes. Error messages never contain a URL, a token or a body.
+
+const lite = require("../../cloud-poc/supabase-lite.js");
+const {
+  BUCKET, CODES, PublishError, isManagedId
+} = require("./common");
+
+const CATALOG_COLUMNS = Object.freeze([
+  "id", "revision", "title", "goal", "intent", "lesson_number", "current_topic_ids", "review_topic_ids", "requested_topic_ids",
+  "coverage_basis", "coverage_verified", "duration_sec", "created_at", "published_at", "audio_path", "audio_bytes", "audio_sha256"
+]);
+const PAGE_SIZE = 100;
+const MAX_PAGES = 200;
+const JSON_MAX_BYTES = 8 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+const TRANSFER_TIMEOUT_MS = 10 * 60 * 1000;
+
+const encodePath = (p) => String(p).split("/").map(encodeURIComponent).join("/");
+
+// Reads a response body, never more than maxBytes (a hostile or broken server cannot make us buffer without limit).
+async function readLimited(response, maxBytes) {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await response.body.cancel(); } catch { /* already closed */ }
+    throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const chunks = [];
+  let total = 0;
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch { /* ignore */ }
+      throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+const parseJson = (bytes) => {
+  if (!bytes.length) return null;
+  try { return JSON.parse(bytes.toString("utf8")); } catch { return null; }
+};
+
+// "0-99/250", "*/0" or the object form "bytes 0-0/3000" -> { from, to, total }, or null when absent or unreadable.
+function parseContentRange(value) {
+  const m = /^(?:bytes )?(?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(String(value || "").trim());
+  return m ? { from: m[1] === undefined ? null : Number(m[1]), to: m[2] === undefined ? null : Number(m[2]), total: Number(m[3]) } : null;
+}
+
+function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs }) {
+  let base;
+  let key;
+  try {
+    base = lite.normalizeProjectUrl(url);
+    key = lite.assertPublishableKey(publishableKey);
+  } catch (error) {
+    const messages = {
+      secret_key: "That is a secret or service-role key. This tool accepts only the project's publishable key (sb_publishable_...).",
+      no_key: "SUPABASE_PUBLISHABLE_KEY is empty.",
+      unknown_key: "SUPABASE_PUBLISHABLE_KEY does not look like a Supabase publishable key (sb_publishable_...).",
+      bad_url: "SUPABASE_URL must be the project's https://<ref>.supabase.co address, with nothing after it."
+    };
+    throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
+  }
+  const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
+  const clean = typeof scrub === "function" ? scrub : (text) => String(text);
+  const shortTimeout = requestTimeoutMs || REQUEST_TIMEOUT_MS;
+  const longTimeout = transferTimeoutMs || TRANSFER_TIMEOUT_MS;
+
+  // Every call to the server goes through here: no redirects, a timeout, and network failures
+  // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
+  const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  const client = lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout) });
+
+  async function token() {
+    const session = await client.getSession().catch(() => null);
+    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
+    return session.access_token;
+  }
+
+  async function call(method, path, { headers, body, maxBytes = JSON_MAX_BYTES, long = false } = {}) {
+    const finalHeaders = { apikey: key, Authorization: `Bearer ${await token()}`, ...(headers || {}) };
+    let response;
+    try {
+      response = await guarded(`${base}${path}`, { method, headers: finalHeaders, body }, long ? longTimeout : shortTimeout);
+    } catch {
+      throw new PublishError(CODES.NETWORK, "The connection to Supabase failed or timed out. Nothing was lost: run plan again, then apply.");
+    }
+    let bytes;
+    try {
+      bytes = await readLimited(response, maxBytes);
+    } catch (error) {
+      if (error instanceof PublishError) throw error;
+      throw new PublishError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
+    }
+    return { status: response.status, ok: response.ok, headers: response.headers, bytes, json: () => parseJson(bytes) };
+  }
+
+  const reason = (r) => {
+    const body = r.json();
+    const code = body && (body.code || body.error_code || body.statusCode || body.error);
+    return `${r.status}${code ? ` ${String(code).slice(0, 40)}` : ""}`;
+  };
+  const denied = (r) => r.status === 401 || r.status === 403;
+  const fail = (what, r) => {
+    if (denied(r)) return new PublishError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
+    return new PublishError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
+  };
+  const looksMissing = (r) => {
+    const body = r.json() || {};
+    return r.status === 404 || String(body.statusCode) === "404" || /not.?found/i.test(String(body.error || body.message || ""));
+  };
+  const looksDuplicate = (r) => {
+    const body = r.json() || {};
+    return r.status === 409 || String(body.statusCode) === "409" || /duplicate|already exists/i.test(String(body.error || body.message || ""));
+  };
+
+  async function signIn(email, password) {
+    try {
+      const session = await client.signIn(email, password);
+      return { userId: session.user && session.user.id };
+    } catch (error) {
+      if (error && error.status === 400) throw new PublishError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
+      if (error && error.code === "network") throw new PublishError(CODES.NETWORK, "Cannot reach Supabase to sign in. Check SUPABASE_URL and the connection.");
+      throw new PublishError(CODES.AUTH, `Sign-in failed (${(error && (error.status || error.code)) || "error"}).`);
+    }
+  }
+
+  const signOut = () => client.signOut().catch(() => null);
+
+  // The signed-in user must be THE owner: the only visible app_owner row is their own.
+  async function assertOwner(userId) {
+    const r = await call("GET", "/rest/v1/app_owner?select=user_id");
+    if (!r.ok) throw fail("check the owner record", r);
+    const rows = r.json();
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId) {
+      throw new PublishError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
+    }
+  }
+
+  // The complete catalog, page by page. Completeness is PROVEN from the server's own total, never
+  // assumed: a short page, a server-side row cap or a catalog that changes while it is read
+  // all end in an error, so a diff can never be computed from a partial list.
+  async function listCatalog() {
+    const rows = [];
+    let total = null;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const r = await call("GET", `/rest/v1/episodes?select=${CATALOG_COLUMNS.join(",")}&order=id.asc&limit=${PAGE_SIZE}&offset=${rows.length}`, { headers: { Prefer: "count=exact" } });
+      if (!r.ok) throw fail("read the catalog", r);
+      const batch = r.json();
+      const range = parseContentRange(r.headers.get("content-range"));
+      if (!Array.isArray(batch) || !range) {
+        throw new PublishError(CODES.INCOMPLETE_LISTING, "Supabase did not report the catalog size, so completeness cannot be proven. Nothing was changed.");
+      }
+      if (total !== null && range.total !== total) throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog changed while it was being read. Run the command again.");
+      total = range.total;
+      rows.push(...batch);
+      if (rows.length === total) break;
+      if (batch.length === 0 || rows.length > total) {
+        throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog listing stopped before its reported size. Nothing was changed.");
+      }
+    }
+    if (total === null || rows.length !== total || new Set(rows.map((row) => row && row.id)).size !== rows.length) {
+      throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog listing is incomplete or inconsistent. Nothing was changed.");
+    }
+    for (const row of rows) {
+      if (!row || typeof row.id !== "string" || typeof row.revision !== "string" || typeof row.audio_path !== "string") {
+        throw new PublishError(CODES.BAD_RESPONSE, "A catalog row has an unexpected shape.");
+      }
+    }
+    return rows;
+  }
+
+  // Does the object exist, and how big is it? One byte is requested, never the file.
+  async function statObject(path) {
+    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { headers: { Range: "bytes=0-0" }, maxBytes: 4096 }).catch((error) => {
+      // A server that ignores Range sends the whole file: the size is in its header, the body is not needed.
+      if (error instanceof PublishError && error.code === CODES.TOO_LARGE) return { tooLarge: true };
+      throw error;
+    });
+    if (r.tooLarge) return { exists: true, size: null };
+    if (r.status === 206) {
+      const range = parseContentRange(r.headers.get("content-range"));
+      if (!range) throw new PublishError(CODES.BAD_RESPONSE, "The object answered a range request without a size.");
+      return { exists: true, size: range.total };
+    }
+    if (r.ok) return { exists: true, size: r.bytes.length };
+    if (looksMissing(r)) return { exists: false, size: null };
+    throw fail("look at an object", r);
+  }
+
+  async function downloadObject(path, maxBytes) {
+    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { maxBytes, long: true });
+    if (r.ok) return r.bytes;
+    if (looksMissing(r)) throw new PublishError(CODES.VERIFY_FAILED, "The uploaded object cannot be read back.");
+    throw fail("download an object for verification", r);
+  }
+
+  // Never an upsert: an existing object is reported, not overwritten.
+  async function uploadObject(path, bytes) {
+    const r = await call("POST", `/storage/v1/object/${BUCKET}/${encodePath(path)}`, {
+      headers: { "Content-Type": "audio/mpeg", "x-upsert": "false" }, body: bytes, long: true
+    });
+    if (r.ok) return { created: true };
+    if (looksDuplicate(r)) return { created: false };
+    throw fail("accept the upload", r);
+  }
+
+  const jsonHeaders = { "Content-Type": "application/json", Prefer: "return=representation" };
+  const filterQuery = (filters) => Object.entries(filters).map(([name, value]) => `${encodeURIComponent(name)}=eq.${encodeURIComponent(value)}`).join("&");
+
+  async function insertRow(row) {
+    const r = await call("POST", "/rest/v1/episodes", { headers: jsonHeaders, body: JSON.stringify(row) });
+    if (r.ok) return { inserted: true };
+    if (looksDuplicate(r)) return { inserted: false };
+    throw fail("insert the catalog row", r);
+  }
+
+  // A write that must match the row's current state (the filters). Zero matching rows is not an
+  // error of the request but a failed precondition: somebody else changed the row.
+  async function patchRow(filters, patch) {
+    const r = await call("PATCH", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
+    if (!r.ok) throw fail("update the catalog row", r);
+    const rows = r.json();
+    return { changed: Array.isArray(rows) ? rows.length : 0 };
+  }
+
+  async function deleteRow(filters) {
+    const r = await call("DELETE", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
+    if (!r.ok) throw fail("delete the catalog row", r);
+    const rows = r.json();
+    return { changed: Array.isArray(rows) ? rows.length : 0 };
+  }
+
+  // Immediate children of a prefix: folders (id null) and files with their size and creation time.
+  async function listChildren(prefix) {
+    const items = [];
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const r = await call("POST", `/storage/v1/object/list/${BUCKET}`, {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prefix, limit: PAGE_SIZE, offset: items.length, sortBy: { column: "name", order: "asc" } })
+      });
+      if (!r.ok) throw fail("list storage objects", r);
+      const batch = r.json();
+      if (!Array.isArray(batch)) throw new PublishError(CODES.BAD_RESPONSE, "The storage listing has an unexpected shape.");
+      for (const item of batch) {
+        if (!item || typeof item.name !== "string") throw new PublishError(CODES.BAD_RESPONSE, "A storage listing entry has an unexpected shape.");
+        items.push(item);
+      }
+      if (batch.length < PAGE_SIZE) return items;
+    }
+    throw new PublishError(CODES.INCOMPLETE_LISTING, "The storage listing is too long to be read completely.");
+  }
+
+  // Every object under episodes/<id>/ for each managed id folder, plus the unmanaged folders that were skipped.
+  async function listEpisodeObjects() {
+    const folders = await listChildren("episodes");
+    const objects = [];
+    const skippedFolders = [];
+    for (const folder of folders) {
+      if (!isManagedId(folder.name)) {
+        skippedFolders.push(folder.name);
+        continue;
+      }
+      for (const file of await listChildren(`episodes/${folder.name}`)) {
+        if (file.id === null || file.id === undefined) continue; // a nested folder is not ours
+        objects.push({
+          path: `episodes/${folder.name}/${file.name}`,
+          size: Number(file.metadata && file.metadata.size),
+          createdAt: file.created_at || null
+        });
+      }
+    }
+    return { objects, skippedFolders };
+  }
+
+  // Removing a storage object always goes through the Storage API (a SQL delete would orphan the file). A
+  // missing object counts as already removed, so a retry is harmless.
+  async function deleteObject(path) {
+    const r = await call("DELETE", `/storage/v1/object/${BUCKET}/${encodePath(path)}`);
+    if (r.ok || looksMissing(r)) return;
+    throw fail("delete an object", r);
+  }
+
+  return {
+    baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
+    insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject
+  };
+}
+
+module.exports = { createRemote, parseContentRange, CATALOG_COLUMNS, PAGE_SIZE };

@@ -12,6 +12,7 @@ episodes**: only one synthetic test tone. Design and reasoning live in
 | Rollback SQL | [rollback/](rollback) | Written and tested (apply, roll back, re-apply) |
 | Static test page (login, private catalog, signed audio) | [../cloud-poc/](../cloud-poc) | Written, tested in jsdom against a local mock |
 | Owner-run security and Range checks | `npm run cloud-poc -- verify` | Written, tested against a local mock **including leaky variants** |
+| Publisher (`npm run cloud-publish`), stage 2c | [section below](#publishing-approved-episodes-stage-2c-npm-run-cloud-publish) | Written, tested against a local mock with synthetic episodes. **No real episode uploaded** |
 | Owner password recovery (`reset-password.html`) | [section below](#forgot-the-owner-password-recovery-without-touching-the-account) | Written, tested in jsdom against a local mock. Real e-mail not sent |
 | A real Supabase project | your account | **Not created. Needs you** (steps 1 to 6 below) |
 | Any check against a real project | | **Not run.** Nothing in the repository has contacted Supabase |
@@ -188,6 +189,108 @@ What the offline tests cover is in `tests/generation/cloud-poc-recovery.test.js`
 verified against the real service:** that your project's e-mail template still uses `{{ .ConfirmationURL }}` (the default, which
 produces the fragment this page reads), the real e-mail delivery and rate limits, and the password rules (Supabase's minimum
 length and leaked-password checks) as configured for your project.
+## Publishing approved episodes (stage 2c): `npm run cloud-publish`
+
+A manual, opt-in command for the Windows PC that sends the episodes **you approved** to the private catalog and bucket. There is
+no background sync and no scheduler. It signs in as the one owner (`fgolos@gmail.com`) with the publishable key and a hidden
+password prompt: no service-role or secret key, no extra account, nothing stored. **Plan is the default:** it reads the cloud and
+changes nothing. Only `apply`, with a plan you reviewed and typed back, can change the cloud.
+
+> **Security boundary, stated plainly.** Windows and the iPhone sign in with the **same Auth identity**, so they hold the **same
+> Supabase row-level-security permissions**, including the permission to insert, update and delete episodes and objects (the
+> `owner_write` migration). The phone page is built without any upload, edit or delete control, and a test keeps it that way, but
+> that is a UI precaution: it is **not API-level authorization isolation**. Whoever holds the phone's session could call the same
+> write APIs. What actually protects you from mistakes is the approval step, the reviewed plan, the typed confirmation, the
+> preconditions in this tool, and keeping the phone and its sessions yours. A separate publisher identity was considered (issue
+> #44) and declined by the owner; this PR does not add one.
+
+### What it guarantees
+
+| Rule | How |
+| --- | --- |
+| Only what you approved leaves the PC | The package must verify (`verifyPackage`), and **every entry is re-checked against the current local library**: a saved, study-ready, real-speech episode, whose audio still has the entry's SHA-256, with a current approval that names the same recording **and** the same listener details. A hand-written or edited manifest, test audio, the synthetic tone, a revoked or outdated approval, or a file that is not an MP3 is refused |
+| Plan before change | `plan` computes a canonical plan from the package and the **complete** remote catalog (pages and totals are checked; a partial listing is an error) and saves it. No audio is transmitted while planning |
+| Exact, fresh, confirmed | `apply` recomputes the plan from the current state. It must be byte-identical to the saved plan (the package entries, the remote catalog, the state of the objects, the project and the owner are inside the hash), at most an hour old, unedited, and you must type its id. The local library and approvals are not hashed: they are **re-verified** right after the confirmation, before the first byte is uploaded, and again before the catalog is switched. Anything else stops with nothing changed |
+| Immutable, content-addressed objects | `episodes/<id>/<revision>.mp3`, never an upsert. An existing object at that path with a different size is a blocker; it is never overwritten. The bytes sent are the very bytes that were hashed in memory |
+| Bytes before pointers | Every MP3 is uploaded and **read back** (size and SHA-256, not ETag) before any catalog row is inserted or switched. A catalog row never points at missing or unverified bytes. Each write has a precondition on the row's current state |
+| Safe retries | A lost connection or a failed step leaves only verified objects. `plan` then sees what is already there ("object present") and applies only what is left. Nothing is atomic across Storage and Postgres, and nothing here pretends it is |
+| No implicit deletes | An episode missing from the package is a **warning**. An empty package deletes nothing. Sync never deletes anything. Old revisions stay until an explicit `gc` |
+| Protected records | `poc-synthetic-tone` and any record whose id is not a library episode id are never touched by sync, `unpublish` or `gc`. Remove the test tone only with `npm run cloud-poc -- cleanup` |
+
+### Windows PowerShell: the reviewed workflow
+
+Nothing below runs automatically. Do the first real upload only after you have **separately authorised publishing that
+recording**; until then use disposable test audio only.
+
+```powershell
+cd <path to this repository>
+
+# 1. Choose and approve (reads the library, changes nothing in it). Only study-ready real-speech episodes qualify.
+npm run publication -- list
+npm run publication -- approve <episode-id> --note "first listening copy"
+npm run publication -- export --out runtime\publication\pkg-001
+npm run publication -- verify runtime\publication\pkg-001
+
+# 2. Connection values for THIS window only. The password is never an environment variable.
+$env:SUPABASE_URL = "https://<your-ref>.supabase.co"
+$env:SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
+$env:CLOUD_PUBLISH_EMAIL = "fgolos@gmail.com"
+
+# 3. PLAN (the default, read-only). Asks for the password at a hidden prompt, then prints and saves the plan.
+npm run cloud-publish -- --package runtime\publication\pkg-001
+#    Read it: new / revised / details-only / unchanged, the audio that would leave this PC, the size, warnings
+#    (episodes missing from the package, protected records, free-storage use), and any BLOCKED line.
+
+# 4. APPLY exactly that plan. It re-plans, refuses a stale or edited plan, and asks you to type the plan id.
+npm run cloud-publish -- apply --plan "<the plan file printed in step 3>" --package runtime\publication\pkg-001
+
+# 5. VERIFY: reads every published MP3 back and checks its SHA-256 against what you approved.
+npm run cloud-publish -- verify --package runtime\publication\pkg-001
+```
+
+Published only if the plan said `Audio that would leave this PC: N file(s)` and you typed the id. Plans are saved under
+`runtime\publication\plans\` (next to the approvals, never inside the library) and are never overwritten. A plan holds only the
+allow-listed listener details, hashes and sizes: no source inputs, transcript, diagnostics, password or token.
+
+**Explicit unpublish** (exact ids; there is no "all"; emptying the catalog needs `--allow-empty-catalog`). It is a plan too:
+
+```powershell
+npm run cloud-publish -- unpublish --id <episode-id>
+npm run cloud-publish -- apply --plan "<the plan file printed above>"
+```
+
+The catalog row is removed first and then its objects through the Storage API, so the catalog never points at a removed object. To
+make it stay gone locally too, run `npm run publication -- revoke <episode-id>` so the next package does not include it.
+
+**Clean up superseded revisions** later, after a grace period (default 7 days, minimum 1). Only objects under a library episode id
+that no catalog row points at are candidates. The grace period counts from the object's **upload** time, not from the moment a newer
+revision replaced it, so run `gc` only when you no longer need to roll back to an older recording (if it is already gone, publishing the
+restored recording again simply uploads it again):
+
+```powershell
+npm run cloud-publish -- gc --older-than-days 7
+npm run cloud-publish -- apply --plan "<the plan file printed above>"
+```
+
+**Rollback.** The cloud copy is disposable and the library is the source of truth. To take an episode off the phone, `unpublish` it.
+To return to an earlier recording, restore it locally, approve and export it again, then plan and apply (the old revision is kept until
+`gc`, so the plan shows its object as already present; if `gc` removed it, it is uploaded again). Nothing here ever changes `runtime\library` or `.env`.
+
+### Limits, costs and cautions
+
+- **Free storage is 1 GB** and **5 GB uncached plus 5 GB cached egress** a month. The plan shows the projected storage (catalog
+  bytes plus the upload; a lower bound, because kept old revisions and unlisted objects also count) and refuses to go over 1 GB.
+  Each uploaded MP3 is downloaded once to verify it, which counts as egress. A free project may pause after about a week without
+  activity; this tool is not a keep-alive.
+- A single MP3 may be at most **50 MB** (the bucket's own limit) and must look like an MP3.
+- The session lasts as long as the command runs and is signed out at the end. The access token is never written anywhere; the
+  output is scrubbed of the password, the key and anything that looks like a token.
+- **Migration history.** The live project's migration versions (`20261120080124`, `20261120080131`) do not match the file names in
+  `supabase/migrations/` (`20261120000100`, `20261120000200`). Do **not** run `supabase db push` or `supabase migration repair` to
+  "fix" that blindly. This publisher needs no schema change; if you ever reconcile the history, do it deliberately and read the
+  diff first.
+- Tests use synthetic episodes, temporary folders and a local mock of the Supabase API: `tests/generation/cloud-publish.test.js`.
+  **No real episode has been uploaded and no real project has been written to by this change.**
 ## Offline tests (no Supabase, no network)
 
 ```powershell
