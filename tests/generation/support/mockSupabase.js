@@ -13,7 +13,8 @@ const BUCKET = "listening-audio";
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const unb64 = (text) => { try { return JSON.parse(Buffer.from(text, "base64url").toString("utf8")); } catch { return null; } };
 
-async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_mock_0123456789", audioBytes = 5000 } = {}) {
+async function startMockSupabase(options = {}) {
+  const { leaks = {}, publishableKey = "sb_publishable_mock_0123456789", audioBytes = 5000 } = options;
   // Real time plus whatever the tests fast-forward, so a child process sees a normal clock.
   const clock = { offset: 0, get now() { return Date.now() + clock.offset; }, advance(ms) { clock.offset += ms; } };
   const audio = crypto.createHash("sha512").update("synthetic").digest();
@@ -25,6 +26,10 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
   const refreshTokens = new Map(); // refresh token -> { user, revoked }
   const episodes = new Map();
   const objects = new Map();
+  const objectMeta = new Map(); // path -> { createdAt }
+  const writes = []; // every mutating request: { method, path, upsert }
+  const faults = []; // { match(method, path), status, times, drop } injected failures
+  const maxObjectBytes = options.maxObjectBytes || 52428800;
   const served = new Set(); // signed URLs already used once (for the CDN-copy leak)
   const log = [];
   const rawUrls = []; // full request targets (path and query), for "no token in any URL" checks
@@ -94,6 +99,28 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     return send(res, 206, object.subarray(from, to + 1), { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Content-Range": `bytes ${from}-${to}/${reportedTotal}` });
   }
 
+  // PostgREST-style "?column=eq.value" filters (only equality, the one the publisher uses).
+  function filterRows(rows, params) {
+    let result = rows;
+    for (const [name, value] of params) {
+      if (["select", "order", "limit", "offset"].includes(name) || !String(value).startsWith("eq.")) continue;
+      result = result.filter((row) => String(row[name]) === decodeURIComponent(String(value).slice(3)));
+    }
+    return result;
+  }
+
+  // The table constraints of supabase/migrations, so a row the database would refuse is refused here too.
+  function rowViolation(row) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(String(row.id))) return "id";
+    if (!/^[0-9a-f]{64}$/.test(String(row.audio_sha256))) return "audio_sha256";
+    if (row.revision !== String(row.audio_sha256).slice(0, 16)) return "episodes_revision_matches_hash";
+    if (row.audio_path !== `episodes/${row.id}/${row.revision}.mp3`) return "episodes_audio_path_matches";
+    if (typeof row.title !== "string" || row.title.length < 1 || row.title.length > 200) return "title";
+    if (row.goal !== null && row.goal !== undefined && !["speak", "grammar", "shadow", "dialogue"].includes(row.goal)) return "goal";
+    for (const other of episodes.values()) if (other.id !== row.id && other.audio_path === row.audio_path) return "audio_path unique";
+    return null;
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://mock");
     const who = actor(req);
@@ -101,6 +128,15 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     const p = url.pathname;
     log.push(`${req.method} ${p}`);
     rawUrls.push(req.url);
+    if (req.method !== "GET" && req.method !== "HEAD" && !p.startsWith("/auth/") && !p.includes("/object/list/") && !p.includes("/object/sign/")) {
+      writes.push({ method: req.method, path: p, upsert: req.headers["x-upsert"] || null });
+    }
+    const fault = faults.find((f) => f.times > 0 && f.match(req.method, p));
+    if (fault) {
+      fault.times -= 1;
+      if (fault.drop) { req.socket.destroy(); return; }
+      return send(res, fault.status || 500, fault.body || { error: "injected failure" });
+    }
 
     // ---- Auth ----
     if (p === "/auth/v1/signup" && req.method === "POST") {
@@ -167,7 +203,18 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
         const visible = isOwner || (who.kind === "user" && leaks.strangerSees) || (who.kind === "anon" && leaks.anonCatalog);
         if (who.kind === "anon" && !leaks.anonCatalog) return send(res, 401, { code: "42501", message: "permission denied for table " + table });
         if (!visible) return send(res, 200, []);
-        return send(res, 200, table === "episodes" ? [...episodes.values()] : [{ user_id: users.get("owner@example.test").id }]);
+        if (table !== "episodes") return send(res, 200, [{ user_id: users.get("owner@example.test").id }]);
+        // PostgREST-style filters, order, paging and a Content-Range total (Prefer: count=exact).
+        let all = filterRows([...episodes.values()], url.searchParams);
+        const orderBy = (url.searchParams.get("order") || "").split(".")[0];
+        if (orderBy) all = all.sort((a, b) => String(a[orderBy]).localeCompare(String(b[orderBy])) * (url.searchParams.get("order").endsWith(".desc") ? -1 : 1));
+        const offset = Number(url.searchParams.get("offset") || 0);
+        let limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : all.length;
+        if (leaks.listCap) limit = Math.min(limit, leaks.listCap);
+        const page = all.slice(offset, offset + limit);
+        const headers = {};
+        if (!leaks.noContentRange) headers["Content-Range"] = `${page.length ? `${offset}-${offset + page.length - 1}` : "*"}/${leaks.wrongTotal ? all.length + leaks.wrongTotal : all.length}`;
+        return send(res, 200, page, headers);
       }
       const strangerMayWrite = who.kind === "user" && !who.user.owner && (leaks.strangerWrites || leaks.strangerWritesMasked);
       if (req.method === "POST" && table === "app_owner") {
@@ -181,20 +228,31 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
         if (!isOwner && !strangerMayWrite) return send(res, who.kind === "anon" ? 401 : 403, { code: "42501", message: "new row violates row-level security policy" });
         const row = await readJson(req);
         if (episodes.has(row.id)) return send(res, 409, { code: "23505" });
+        const violation = rowViolation(row);
+        if (violation) return send(res, 400, { code: "23514", message: violation });
         episodes.set(row.id, row);
-        return send(res, 201);
+        return /return=representation/.test(req.headers.prefer || "") ? send(res, 201, [row]) : send(res, 201);
       }
       if (req.method === "PATCH" && table === "episodes") {
         if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episodes" });
-        const target = episodes.get(decodeURIComponent((url.searchParams.get("id") || "").replace(/^eq\./, "")));
-        if (!target || !(isOwner || strangerMayWrite)) return send(res, 200, []); // RLS hides the row: zero rows changed
-        Object.assign(target, await readJson(req));
-        return send(res, 200, [target]);
+        const targets = filterRows([...episodes.values()], url.searchParams);
+        if (targets.length === 0 || !(isOwner || strangerMayWrite)) return send(res, 200, []); // RLS hides the row, or a precondition failed: zero rows changed
+        const patch = await readJson(req);
+        const changed = [];
+        for (const target of targets) {
+          const next = { ...target, ...patch };
+          const violation = rowViolation(next);
+          if (violation) return send(res, 400, { code: "23514", message: violation });
+          episodes.set(target.id, next);
+          changed.push(next);
+        }
+        return send(res, 200, changed);
       }
       if (req.method === "DELETE" && table === "episodes") {
         if (!isOwner) return send(res, 403, { code: "42501" });
-        episodes.delete(decodeURIComponent((url.searchParams.get("id") || "").replace(/^eq\./, "")));
-        return send(res, 204);
+        const doomed = filterRows([...episodes.values()], url.searchParams);
+        for (const row of doomed) episodes.delete(row.id);
+        return /return=representation/.test(req.headers.prefer || "") ? send(res, 200, doomed) : send(res, 204);
       }
     }
 
@@ -221,26 +279,51 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     const list = /^\/storage\/v1\/object\/list\/([^/]+)$/.exec(p);
     if (list && req.method === "POST") {
       if (who.kind === "anon") return send(res, 400, { error: "Unauthorized" });
-      return send(res, 200, isOwner ? [...objects.keys()].map((name) => ({ name })) : []);
+      const body = await readJson(req);
+      if (!body.prefix) return send(res, 200, isOwner ? [...objects.keys()].map((name) => ({ name })) : []);
+      if (!isOwner) return send(res, 200, []);
+      // Real-shaped listing: the immediate children of the prefix (folders have id null).
+      const prefix = `${String(body.prefix).replace(/\/$/, "")}/`;
+      const children = new Map();
+      for (const [name, bytes] of objects) {
+        if (!name.startsWith(prefix)) continue;
+        const rest = name.slice(prefix.length);
+        const [head, ...tail] = rest.split("/");
+        if (tail.length > 0) children.set(head, { name: head, id: null });
+        else children.set(head, { name: head, id: `obj-${head}`, created_at: (objectMeta.get(name) || {}).createdAt || new Date(clock.now).toISOString(), metadata: { size: bytes.length } });
+      }
+      const sorted = [...children.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const offset = Number(body.offset || 0);
+      const limit = Math.min(Number(body.limit || 100), leaks.listCap || 100);
+      return send(res, 200, sorted.slice(offset, offset + limit));
     }
     const direct = /^\/storage\/v1\/object\/(?:(authenticated|public)\/)?([^/]+)\/(.+)$/.exec(p);
     if (direct && direct[2] === BUCKET) {
       const objectPath = decodeURIComponent(direct[3]);
       if (req.method === "GET") {
         if (direct[1] === "public") return leaks.publicBucket ? serveObject(req, res, undefined, objects.get(objectPath)) : send(res, 400, { error: "Bucket not found" });
-        if (!isOwner || !objects.has(objectPath)) return send(res, 400, { error: "Object not found" });
-        return serveObject(req, res, req.headers.range, objects.get(objectPath));
+        if (!isOwner || !objects.has(objectPath)) return send(res, 400, { statusCode: "404", error: "not_found", message: "Object not found" });
+        const stored = objects.get(objectPath);
+        const served = leaks.corruptDownload && stored.length > 8 ? Buffer.concat([stored.subarray(0, stored.length - 1), Buffer.from([stored[stored.length - 1] ^ 0xff])]) : stored;
+        return serveObject(req, res, req.headers.range, served);
       }
       if (req.method === "POST") {
         if (!isOwner && !(who.kind === "user" && leaks.strangerWrites)) return send(res, 403, { error: "new row violates row-level security policy" });
-        if (objects.has(objectPath)) return send(res, 409, { error: "Duplicate", message: "The resource already exists" });
-        objects.set(objectPath, await readBody(req));
+        const upsert = String(req.headers["x-upsert"]) === "true";
+        if (objects.has(objectPath) && !upsert) return send(res, 400, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
+        if (!/^audio\/mpeg/.test(req.headers["content-type"] || "")) return send(res, 415, { statusCode: "415", error: "invalid_mime_type", message: "mime type not supported" });
+        const body = await readBody(req);
+        if (body.length > maxObjectBytes) return send(res, 413, { statusCode: "413", error: "Payload too large" });
+        objects.set(objectPath, body);
+        objectMeta.set(objectPath, { createdAt: new Date(clock.now).toISOString() });
         return send(res, 200, { Key: `${BUCKET}/${objectPath}` });
       }
       if (req.method === "DELETE") {
         if (!isOwner) return send(res, 403, { error: "forbidden" });
+        if (!objects.has(objectPath)) return send(res, 400, { statusCode: "404", error: "not_found", message: "Object not found" });
         objects.delete(objectPath);
-        return send(res, 200, {});
+        objectMeta.delete(objectPath);
+        return send(res, 200, { message: "Successfully deleted" });
       }
     }
     return send(res, 404, { error: "not found" });
@@ -250,8 +333,8 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
   const url = `http://127.0.0.1:${server.address().port}`;
   selfUrl = url;
   return {
-    url, publishableKey, clock, log, episodes, objects, object: fallback, users,
-    recoveries, allowedRedirects, siteUrl, recoveryFragment, refreshTokens, rawUrls,
+    url, publishableKey, clock, log, episodes, objects, object: fallback, users, leaks,
+    recoveries, allowedRedirects, siteUrl, recoveryFragment, refreshTokens, rawUrls, objectMeta, writes, faults,
     config: { url, publishableKey, ownerEmail: "owner@example.test", ownerPassword: "owner-password-1", strangerEmail: "stranger@example.test", strangerPassword: "stranger-password-1" },
     // Time passes for the mock only; the checks' `sleep` hook calls this instead of waiting.
     sleep: async (ms) => clock.advance(ms),

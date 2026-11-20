@@ -160,20 +160,34 @@ needs_reapproval     the recording or a listener detail changed since approval; 
   contain **no symbolic links or Windows junctions**: the folder itself, `manifest.json`, `audio/` and every MP3 are checked
   without following links, and anything that resolves outside the package is rejected.
 
-### Proposed (stage 2c, a future uploader)
+### Implemented (stage 2c, issue #45): the owner-run publisher
 
-A package is a **snapshot of the published set**. Syncing a snapshot to the cloud is a diff:
+`npm run cloud-publish` (code in `server/cloudPublish/`, runbook in [supabase/README.md](../supabase/README.md)) syncs an approved,
+verified package to the private catalog and bucket. It is manual, opt-in and **plan-first**: it signs in as the one owner with the
+publishable key and a hidden password prompt, reads the complete remote catalog, and changes nothing until `apply` is given a plan
+that is identical to a fresh recomputation, less than an hour old, unedited and confirmed by typing its id. It was built and
+tested **offline against a local mock with synthetic episodes; no real episode has been uploaded**, and the first real upload
+needs its own owner authorisation.
 
-| Situation | Action, in this order (so a failure never leaves a dangling row) |
+| Situation | What the publisher does, in this order (so a failure never leaves a dangling row) |
 | --- | --- |
-| New episode | upload the MP3, verify size and hash, then insert the catalog row |
-| New revision of a published episode (republish) | upload the new MP3, update the row to point at it, then delete the old object after a grace period |
-| Episode in the cloud but not in the snapshot (unpublish, or revoked) | delete the row, then delete the object |
-| Interrupted run | safe to run again: object paths are content-addressed, steps are idempotent, leftovers (objects without a row) are cleaned on the next run |
-| Empty snapshot | refused unless explicitly confirmed, so a mistake cannot wipe the cloud |
+| New episode | upload the MP3 to `episodes/<id>/<revision>.mp3` (never an upsert), read it back and check size and SHA-256, then insert the catalog row |
+| New revision of a published episode | upload and verify the new object, then switch the row with a precondition on the old revision. **The old object is kept**; `gc` removes it later, after a grace period that counts from the object's upload time |
+| Same recording, new title or topics | update the catalog row only; no audio is sent |
+| Episode in the cloud but not in the snapshot | **a warning only**. Sync never deletes. Removing an episode is the separate, explicit `unpublish --id <id>` (also a reviewed plan; row first, then its objects through the Storage API) |
+| Interrupted run | safe to repeat: object paths are content-addressed, only verified objects are ever pointed at, and the next plan sees what already exists and applies only the rest |
+| Empty snapshot | publishes nothing and deletes nothing; `unpublish` of every published episode needs `--allow-empty-catalog` |
+| `poc-synthetic-tone` and any non-library record | protected: never touched by sync, `unpublish` or `gc` |
 
-Deleting an episode locally never deletes it in the cloud by itself; revoke it and sync a new snapshot.
+Before anything is planned, every package entry is re-checked against the **current local library and approvals** (study-ready real
+speech, audio hash, approved recording and exact listener details), so a hand-written or edited manifest, test audio or a revoked
+approval cannot be published even if it passes the package's own schema check.
 
+**The security boundary, said once more.** Windows and the iPhone use the **same Auth identity** and therefore hold the **same
+RLS permissions**. The listener page has no upload, edit or delete control, which is a UI precaution and **not API-level authorization
+isolation**. A separate publisher identity (issue #44) was proposed and declined by the owner. The accepted trade-off: protection
+comes from the approvals, the reviewed plan, the confirmation and the preconditions, and from keeping the phone's session private.
+Deleting an episode locally never deletes it in the cloud by itself.
 ## 6. The package contract (Implemented)
 
 ```json
@@ -204,7 +218,7 @@ of a package for those. Topic tags keep the honesty rule: they say what was *req
 | **1 (this PR)** | Design, offline approval/export/verify tool, tests | Owner reviews |
 | **2a** | Owner approves provider, plan (free or Pro), account owner and payment method | **Done 2026-11-19**: Vercel Hobby + Supabase Free (EU), one owner, e-mail/password, sign-up off, synthetic data only |
 | **2b** | Private bucket, `episodes` table, owner-only RLS, a static test page, and repeatable checks that a signed URL answers `Range` with `206`, that anonymous and other-user requests get nothing, and that signed URLs expire. **Offline part implemented (#41); the run against a real free project is the owner's step** (section 7b) | Owner creates the project and runs the checks |
-| **2c** | Desktop uploader (snapshot diff above), dry-run by default, owner login, never a master key | Owner approves the first real upload (one episode) |
+| **2c** | **Implemented offline (#45):** desktop publisher (section 5), plan by default, owner login, never a master key | Owner approves the first real upload (one episode) |
 | **2d** | Static PWA: login, catalog, matching, `<audio>` with a signed URL (refreshed on error), local resume/queue, Media Session, manifest and icon | Real iPhone acceptance |
 | **3** | Optional: cross-device resume/queue sync (tiny table), cached/offline listening, quality work | Separate decision |
 | **#30** | Phone generation | Explicitly later |
@@ -318,7 +332,7 @@ Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guideline
 | D1 | Provider: A (Vercel + Supabase) or B (Cloudflare) | **Decided 2026-11-19: A** (Vercel Hobby + Supabase Free, personal and non-commercial) |
 | D2 | Free plan (may pause after about a week of low activity) or Pro | **Decided: Free**, no paid service without a separate decision; restore from the dashboard if it pauses |
 | D3 | Sign-in method | **Decided: e-mail and password**, one owner, public sign-up off |
-| D4 | How the desktop uploads | Your own login session with RLS, not a service-role key |
+| D4 | How the desktop uploads | **Decided 2026-11-20: the owner's own login session (the same identity as the phone) with RLS, no service-role key.** A separate publisher identity (#44) was declined |
 | D5 | Where the phone gets its "current lesson" | An explicit local setting you choose; never inferred from the newest recording |
 | D6 | Publish transcripts too | No for v1 (audio and tags only) |
 | D7 | Old revisions after republishing | Delete after a short grace period |
@@ -328,9 +342,9 @@ Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guideline
 ## Known gaps and risks
 
 - Real iPhone behaviour (background audio, lock screen, Range through Supabase signed URLs) is **unproven**; the real-project run of stage 2b settles Range from a desktop client, and only stage 2d can prove the phone.
-- Stage 2b is written offline: the SQL and its RLS are tested on a real local PostgreSQL, the checks against a mock, but **no real Supabase project has been created or contacted**. Do not read a green offline run as proof about the provider (section 7b lists what is still open).
+- Stage 2b was also run live by the owner on a synthetic tone (27 of 27 checks). Stage 2c (the publisher) is different: it was written and tested only offline against a mock with synthetic episodes, so the first real publication is the first time it meets the real service. Do not read a green offline run as proof about the provider.
 - The test page's CSP allows `https://*.supabase.co`, so a different project's host would also be permitted; tighten it to your exact host if that matters.
-- The owner-write migration lets the phone session (the same account) insert and delete episodes and objects, which is wider than a read-only listener. It is a separate file so it can be skipped or rolled back alone; stage 2c should decide whether the uploader uses a different account.
+- The owner-write migration, together with the owner's decision to use ONE Auth identity, means the phone's session has the same permissions as the Windows publisher, including insert, update and delete. A listening-only page is a UI precaution, not API-level authorization isolation. This is accepted, not hidden; see section 5.
 - Provider limits and prices change; the figures above were read from the official pages on 2026-11-19 and must be re-checked at decision time. The Vercel Hobby non-commercial wording was not fully retrievable from the official page.
 - Signed URLs are bearer URLs and cannot be revoked one by one; only a key rotation revokes them all (and the CDN cache may keep serving a copy until purged). Short expiry is the main control.
 - `verify` checks for links with `lstat` and then confirms the real path stays inside the package, but a person who can already write into the package folder could still swap a file between the check and the read. The package folder is trusted local storage, not a defence against a hostile local user.
