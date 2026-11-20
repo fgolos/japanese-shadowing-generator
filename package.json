@@ -13,6 +13,7 @@
     "test:eval": "node --test \"evaluation/tests/*.test.js\"",
     "library:reset": "node scripts/library-reset.js",
     "publication": "node scripts/publication.js",
+    "cloud-poc": "node scripts/cloud-poc.js",
     "eval:dry-run": "node evaluation/src/cli.js dry-run",
     "eval:run": "node evaluation/src/cli.js run",
     "eval:report": "node evaluation/src/cli.js report",

@@ -19,3 +19,6 @@ evaluation/private-assets/*
 
 # Local Copilot review evidence
 copilot-review-logs/
+
+# Cloud listening proof of concept: the owner's own project values (public, but personal) and local test media.
+cloud-poc/config.js

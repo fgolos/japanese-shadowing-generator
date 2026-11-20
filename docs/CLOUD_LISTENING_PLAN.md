@@ -6,6 +6,9 @@ offline slice that proves the *publication boundary* locally. The next stage sta
 owner approves the provider and any account or payment step (see
 [Decisions for the owner](#decisions-for-the-owner)).
 
+Stage 2b (issue #41) adds a free-tier Supabase proof of concept: see [section 7b](#7b-stage-2b-the-supabase-proof-of-concept)
+and the runbook in [supabase/README.md](../supabase/README.md). It is written and tested offline; **no real project has been created or contacted yet**.
+
 Labels used below: **Implemented** (in this PR, tested), **Proposed** (a design, not built),
 **Needs approval** (an owner decision first).
 
@@ -199,13 +202,58 @@ of a package for those. Topic tags keep the honesty rule: they say what was *req
 | Stage | Scope | Gate |
 | --- | --- | --- |
 | **1 (this PR)** | Design, offline approval/export/verify tool, tests | Owner reviews |
-| **2a** | Owner approves provider, plan (free or Pro), account owner and payment method | **Owner decision** |
-| **2b** | Create the project by hand: Auth with sign-ups off, private bucket, `episodes` table, RLS. **Prove with curl** that a signed URL answers `Range` with `206`, and that an anonymous request gets `401/403` | Owner approves creating resources |
+| **2a** | Owner approves provider, plan (free or Pro), account owner and payment method | **Done 2026-11-19**: Vercel Hobby + Supabase Free (EU), one owner, e-mail/password, sign-up off, synthetic data only |
+| **2b** | Private bucket, `episodes` table, owner-only RLS, a static test page, and repeatable checks that a signed URL answers `Range` with `206`, that anonymous and other-user requests get nothing, and that signed URLs expire. **Offline part implemented (#41); the run against a real free project is the owner's step** (section 7b) | Owner creates the project and runs the checks |
 | **2c** | Desktop uploader (snapshot diff above), dry-run by default, owner login, never a master key | Owner approves the first real upload (one episode) |
 | **2d** | Static PWA: login, catalog, matching, `<audio>` with a signed URL (refreshed on error), local resume/queue, Media Session, manifest and icon | Real iPhone acceptance |
 | **3** | Optional: cross-device resume/queue sync (tiny table), cached/offline listening, quality work | Separate decision |
 | **#30** | Phone generation | Explicitly later |
 
+## 7b. Stage 2b: the Supabase proof of concept
+
+Owner decisions, 2026-11-19: Vercel Hobby for a static listener, Supabase Free in an EU region, one owner account with
+e-mail/password and public sign-up disabled, private Storage with strict RLS and signed URLs, free tier and **synthetic data only**.
+
+**Implemented and tested offline** (nothing contacts Supabase):
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| Migrations and rollbacks | `supabase/migrations`, `supabase/rollback` | Read side and owner-write side are separate files. Default deny: RLS on, `anon` has no grants or policies, every policy is `to authenticated` and requires the caller to be the single row in `public.app_owner` |
+| Owner identity | `public.app_owner` | One row (a `singleton` unique constraint), written only from the SQL editor. A stranger can read neither it nor anything else, so the "am I the owner" test in every policy fails for them without a security-definer function |
+| Catalog | `public.episodes` | The flattened manifest entry (section 6); `audio_path` must equal `episodes/<id>/<revision>.mp3` and `revision` must be the start of `audio_sha256`, enforced by the database |
+| Bucket | `listening-audio` | Private, MP3 only, 50 MB; owner may insert and delete objects, never update (objects are immutable) |
+| Static test client | `cloud-poc/` | Plain HTML and one tiny client over `fetch`: no third-party code, no bundler. Holds the publishable key only and refuses a secret or service-role key. Strict CSP, no inline code, text inserted as text |
+| Checks | `npm run cloud-poc -- verify` | Runs against a real project with the publishable key and two test users; also tested against a local mock that can be made leaky |
+
+How the proof is structured: the two paths into a private object (above) are checked separately, as an anonymous client and as
+a signed-in stranger. The owner's own unsigned read is checked too, so a "refused" result cannot be a misconfiguration that
+refuses everyone. The signed-URL checks send **no session header** (the URL alone is the credential), then try a tampered
+token and the token reused for another object. Expiry uses two URLs signed for slightly different lifetimes: a URL that was never
+fetched must be refused after it expires (a hard check), while a URL that was already fetched is only *reported* if it is still
+served, because a CDN copy may legitimately outlive the token (an `INFO`, as the documentation warns).
+
+**Verified on a real PostgreSQL** (local, throw-away, with a stand-in for the Supabase roles): anonymous callers are refused,
+a signed-in stranger sees and changes nothing, the owner can manage the catalog and bucket, the constraints reject a row that
+points at the wrong path, the rollbacks leave nothing behind, and the migrations apply again. This verifies the SQL and the RLS
+logic. It does **not** verify Supabase's own Storage service, Auth, CDN or API gateway.
+
+**Not verified until the owner runs it against a real project** (steps in [supabase/README.md](../supabase/README.md)):
+
+- That the Storage API answers `Range` with `206` and an exact `Content-Range` through a signed URL, and the CDN does too.
+- The exact refusal status codes of the real gateway (the checks accept any non-2xx or an empty result, which is the security
+  property; they do not pin a code).
+- That the real endpoints and payloads match what the checks assume. They follow the documented HTTP API that `supabase-js` uses
+  (`/auth/v1/token`, `/rest/v1/<table>`, `/storage/v1/object/sign|authenticated|public|list/...`), but a publishable key sent only
+  as an `apikey` header, with no bearer token for anonymous calls, is how the new key format is documented to work and should
+  be confirmed by the first run.
+- Signed-URL expiry on the real service, and whether a used URL is still served after expiry (reported, not asserted).
+- Sign-up really off, the stranger really empty-handed, and the free-plan limits and pause behaviour as they apply to this account.
+- Nothing about iPhone Safari: Range from a real device, seeking, lock screen and expiry mid-episode are stage 2d.
+
+Two official facts that shape the proof: a private object can be reached **only** with a signed URL or with the user's
+Authorization header on the `/object/authenticated/` route, and you cannot revoke individual signed URLs, though deleting,
+moving or renaming the underlying object invalidates that object's URLs. Because paths here carry the content revision, removing
+a revision removes access to it.
 ## 8. Privacy and security checklist (for stage 2)
 
 - [ ] Sign-ups disabled; exactly one account; strong password or passkey; e-mail confirmation on.
@@ -266,19 +314,22 @@ Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guideline
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Provider: A (Vercel + Supabase) or B (Cloudflare) | A |
-| D2 | Free plan (may pause after about a week of low activity) or Pro | Start free, accept restoring from the dashboard; move to Pro if it pauses |
-| D3 | Sign-in method | E-mail magic link or password with sign-ups off |
+| D1 | Provider: A (Vercel + Supabase) or B (Cloudflare) | **Decided 2026-11-19: A** (Vercel Hobby + Supabase Free, personal and non-commercial) |
+| D2 | Free plan (may pause after about a week of low activity) or Pro | **Decided: Free**, no paid service without a separate decision; restore from the dashboard if it pauses |
+| D3 | Sign-in method | **Decided: e-mail and password**, one owner, public sign-up off |
 | D4 | How the desktop uploads | Your own login session with RLS, not a service-role key |
 | D5 | Where the phone gets its "current lesson" | An explicit local setting you choose; never inferred from the newest recording |
 | D6 | Publish transcripts too | No for v1 (audio and tags only) |
 | D7 | Old revisions after republishing | Delete after a short grace period |
-| D8 | Who owns the account and pays, and which region | Owner's own account; a region close to you |
+| D8 | Who owns the account and pays, and which region | **Decided: the owner's own account, an EU region, nothing paid** |
 | D9 | Approval stays a CLI step, or gets a button in the desktop app | CLI for now (it prints exactly what is approved) |
 
 ## Known gaps and risks
 
-- Real iPhone behaviour (background audio, lock screen, Range through Supabase signed URLs) is **unproven**; only stage 2b/2d can prove it.
+- Real iPhone behaviour (background audio, lock screen, Range through Supabase signed URLs) is **unproven**; the real-project run of stage 2b settles Range from a desktop client, and only stage 2d can prove the phone.
+- Stage 2b is written offline: the SQL and its RLS are tested on a real local PostgreSQL, the checks against a mock, but **no real Supabase project has been created or contacted**. Do not read a green offline run as proof about the provider (section 7b lists what is still open).
+- The test page's CSP allows `https://*.supabase.co`, so a different project's host would also be permitted; tighten it to your exact host if that matters.
+- The owner-write migration lets the phone session (the same account) insert and delete episodes and objects, which is wider than a read-only listener. It is a separate file so it can be skipped or rolled back alone; stage 2c should decide whether the uploader uses a different account.
 - Provider limits and prices change; the figures above were read from the official pages on 2026-11-19 and must be re-checked at decision time. The Vercel Hobby non-commercial wording was not fully retrievable from the official page.
 - Signed URLs are bearer URLs and cannot be revoked one by one; only a key rotation revokes them all (and the CDN cache may keep serving a copy until purged). Short expiry is the main control.
 - `verify` checks for links with `lstat` and then confirms the real path stays inside the package, but a person who can already write into the package folder could still swap a file between the check and the read. The package folder is trusted local storage, not a defence against a hostile local user.

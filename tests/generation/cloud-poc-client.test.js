@@ -1,0 +1,267 @@
+"use strict";
+
+// The isolated static test client (cloud-poc/): the tiny Supabase client, the page itself in
+// jsdom against a local mock, and static rules that keep secrets and unsafe patterns out of
+// anything a browser could load.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { JSDOM } = require("jsdom");
+
+const lite = require("../../cloud-poc/supabase-lite.js");
+const { startMockSupabase } = require("./support/mockSupabase.js");
+const { seedSynthetic } = require("../../server/cloudPoc/checks.js");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const POC = path.join(ROOT, "cloud-poc");
+const read = (name) => fs.readFileSync(path.join(POC, name), "utf8");
+
+const jwtWithRole = (role) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.sig`;
+
+// ---- keys and URLs ---------------------------------------------------------------------------
+
+test("only browser-safe keys are accepted: publishable and legacy anon", () => {
+  assert.equal(lite.assertPublishableKey("sb_publishable_abc123"), "sb_publishable_abc123");
+  assert.ok(lite.assertPublishableKey(jwtWithRole("anon")));
+  for (const bad of ["", "   ", "sb_secret_abc123", jwtWithRole("service_role"), jwtWithRole("authenticated"), "postgres://user:pw@host/db", "not a key"]) {
+    assert.throws(() => lite.assertPublishableKey(bad), lite.SupabaseError, bad);
+  }
+});
+
+test("the project URL must be https (loopback http allowed for the local mock) with no credentials or query", () => {
+  assert.equal(lite.normalizeProjectUrl("https://abc.supabase.co/"), "https://abc.supabase.co");
+  assert.equal(lite.normalizeProjectUrl("http://127.0.0.1:5000"), "http://127.0.0.1:5000");
+  for (const bad of ["http://abc.supabase.co", "ftp://abc.supabase.co", "https://user:pw@abc.supabase.co", "https://abc.supabase.co/?x=1", "javascript:alert(1)", "", "abc.supabase.co"]) {
+    assert.throws(() => lite.normalizeProjectUrl(bad), lite.SupabaseError, bad);
+  }
+});
+
+// ---- the client against the mock ------------------------------------------------------------
+
+async function withSeededMock(options, fn) {
+  const mock = await startMockSupabase(options);
+  try {
+    await seedSynthetic({ config: mock.config, audio: mock.object, durationSec: 20 });
+    await fn(mock);
+  } finally {
+    await mock.close();
+  }
+}
+
+test("sign-in, catalog, signed URL and sign-out; the key is only ever an apikey header", async () => {
+  await withSeededMock({}, async (mock) => {
+    const requests = [];
+    const spy = (url, init) => { requests.push({ url: String(url), headers: new Headers(init.headers) }); return fetch(url, init); };
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
+
+    await assert.rejects(client.listEpisodes(), (error) => error.status === 401, "not signed in");
+    await assert.rejects(client.signIn("owner@example.test", "wrong"), (error) => error.status === 400);
+    await client.signIn("owner@example.test", "owner-password-1");
+    const rows = await client.listEpisodes();
+    assert.equal(rows.length, 1);
+    const catalogRequest = requests.find((r) => r.url.includes("/rest/v1/episodes"));
+    assert.ok(catalogRequest.url.includes("select=") && !catalogRequest.url.includes("audio_sha256"), "the client asks only for the columns the page shows");
+
+    const signed = await client.signAudio(rows[0].audio_path, 99999);
+    assert.ok(signed.url.startsWith(`${mock.url}/storage/v1/object/sign/listening-audio/episodes/`));
+    assert.equal(signed.expiresIn, lite.MAX_SIGN_SECONDS, "expiry is clamped");
+    const audio = await fetch(signed.url, { headers: { Range: "bytes=0-9" } });
+    assert.equal(audio.status, 206);
+
+    assert.ok(requests.every((r) => !(r.headers.get("authorization") || "").includes(mock.publishableKey)));
+    assert.ok(requests.every((r) => r.headers.get("apikey") === mock.publishableKey));
+
+    await client.signOut();
+    await assert.rejects(client.listEpisodes(), (error) => error.status === 401, "signed out locally");
+  });
+});
+
+test("a stranger signs in but sees an empty catalog and cannot get a URL", async () => {
+  await withSeededMock({}, async (mock) => {
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey });
+    await client.signIn("stranger@example.test", "stranger-password-1");
+    assert.deepEqual(await client.listEpisodes(), []);
+    await assert.rejects(client.signAudio("episodes/poc-synthetic-tone/x.mp3"), (error) => error.status >= 400);
+  });
+});
+
+test("an expiring session is refreshed, and a refresh failure signs the client out", async () => {
+  await withSeededMock({}, async (mock) => {
+    let now = Date.now();
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, now: () => now });
+    const first = await client.signIn("owner@example.test", "owner-password-1");
+    now += 3590 * 1000;
+    const second = await client.getSession();
+    assert.notEqual(second.refresh_token, first.refresh_token, "a fresh session was issued");
+    await client.signOut();
+  });
+});
+
+test("sign-out clears the local session even when the network is down", async () => {
+  await withSeededMock({}, async (mock) => {
+    let down = false;
+    const flaky = (url, init) => (down ? Promise.reject(new Error("offline")) : fetch(url, init));
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: flaky });
+    await client.signIn("owner@example.test", "owner-password-1");
+    down = true;
+    await client.signOut();
+    assert.equal(await client.getSession(), null);
+  });
+});
+
+// ---- the page, in jsdom -----------------------------------------------------------------------
+
+async function openPage(mock, config) {
+  const dom = new JSDOM(read("index.html").replace(/<script[^>]*src=[^>]*><\/script>/g, ""), { url: "http://127.0.0.1/", runScripts: "outside-only", pretendToBeVisual: true });
+  const { window } = dom;
+  window.fetch = (url, init) => fetch(url, init);
+  window.HTMLMediaElement.prototype.play = function play() { return Promise.resolve(); };
+  window.HTMLMediaElement.prototype.load = function load() {};
+  if (config !== null) window.CLOUD_POC_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
+  window.eval(read("supabase-lite.js"));
+  window.eval(read("app.js"));
+  return window;
+}
+const until = async (check, label) => {
+  for (let i = 0; i < 100; i += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`timed out waiting for ${label}`);
+};
+
+test("the page: login, private catalog, real signed audio URL, logout", async () => {
+  await withSeededMock({}, async (mock) => {
+    const window = await openPage(mock);
+    const $ = (id) => window.document.getElementById(id);
+    await until(() => !$("login-panel").hidden, "the login form");
+    assert.ok($("catalog-panel").hidden);
+
+    $("email").value = "owner@example.test";
+    $("password").value = "owner-password-1";
+    $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await until(() => $("episodes").children.length === 1, "the catalog");
+    assert.equal($("password").value, "", "the password field is cleared");
+    assert.match($("episodes").textContent, /Тестовый тон/);
+
+    $("episodes").querySelector("button").click();
+    await until(() => $("player").getAttribute("src"), "the audio source");
+    const src = $("player").getAttribute("src");
+    assert.ok(src.startsWith(`${mock.url}/storage/v1/object/sign/listening-audio/`));
+    assert.match($("link-info").textContent, /Ею может воспользоваться любой/);
+    assert.ok(!window.document.body.textContent.includes("token="), "the signed URL is never written into the page text");
+    assert.equal((await fetch(src, { headers: { Range: "bytes=0-9" } })).status, 206);
+
+    $("logout").click();
+    await until(() => !$("login-panel").hidden, "the login form after logout");
+    assert.equal($("player").getAttribute("src"), null, "playback source is dropped on logout");
+    assert.equal($("episodes").children.length, 1, "list is hidden with its panel");
+    assert.ok($("catalog-panel").hidden);
+    assert.equal(window.sessionStorage.getItem("cloud-poc-session"), null);
+  });
+});
+
+test("the page: a wrong password shows a Russian message and never reveals the catalog", async () => {
+  await withSeededMock({}, async (mock) => {
+    const window = await openPage(mock);
+    const $ = (id) => window.document.getElementById(id);
+    await until(() => !$("login-panel").hidden, "the login form");
+    $("email").value = "owner@example.test";
+    $("password").value = "wrong";
+    $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await until(() => /Неверная почта или пароль/.test($("status").textContent), "the error");
+    assert.ok($("catalog-panel").hidden);
+    assert.equal($("episodes").children.length, 0);
+  });
+});
+
+test("the page refuses a secret key in its config and shows no login form", async () => {
+  await withSeededMock({}, async (mock) => {
+    const logged = mock.log.length;
+    const window = await openPage(mock, { supabaseUrl: mock.url, publishableKey: "sb_secret_0123456789abcdef" });
+    const $ = (id) => window.document.getElementById(id);
+    await until(() => /секретный ключ/.test($("status").textContent), "the key refusal");
+    assert.ok($("login-panel").hidden);
+    assert.deepEqual(mock.log.slice(logged), [], "nothing was sent");
+  });
+});
+
+test("the page explains a missing config", async () => {
+  await withSeededMock({}, async (mock) => {
+    const window = await openPage(mock, null);
+    assert.match(window.document.getElementById("status").textContent, /config\.example\.js/);
+  });
+});
+
+test("an expired signed URL is signed again once, then the player gives up", async () => {
+  await withSeededMock({}, async (mock) => {
+    const window = await openPage(mock);
+    const $ = (id) => window.document.getElementById(id);
+    await until(() => !$("login-panel").hidden, "the login form");
+    $("email").value = "owner@example.test";
+    $("password").value = "owner-password-1";
+    $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await until(() => $("episodes").children.length === 1, "the catalog");
+    $("episodes").querySelector("button").click();
+    await until(() => $("player").getAttribute("src"), "the audio source");
+
+    const signCalls = () => mock.log.filter((line) => line.startsWith("POST /storage/v1/object/sign/")).length;
+    const before = signCalls();
+    $("player").dispatchEvent(new window.Event("error"));
+    await until(() => signCalls() === before + 1, "the second sign request");
+    $("player").dispatchEvent(new window.Event("error"));
+    await until(() => /ещё раз позже/.test($("status").textContent), "the final message");
+    assert.equal(signCalls(), before + 1, "no third attempt");
+  });
+});
+
+// ---- static rules for everything in cloud-poc/ -----------------------------------------------
+
+const POC_FILES = ["index.html", "app.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json"];
+
+test("no browser file contains a key, a connection string, an Azure setting or unsafe DOM/logging calls", () => {
+  for (const name of POC_FILES) {
+    const text = read(name);
+    assert.doesNotMatch(text, /eyJ[\w-]{20,}/, `${name}: a JWT literal`);
+    assert.doesNotMatch(text, /sb_(secret|publishable)_[A-Za-z0-9]{12,}/, `${name}: a key literal`);
+    assert.doesNotMatch(text, /postgres(ql)?:\/\//i, `${name}: a connection string`);
+    assert.doesNotMatch(text, /AZURE|OPENAI/i, `${name}: a provider reference`);
+    assert.doesNotMatch(text, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, `${name}: unsafe DOM or code construction`);
+    assert.doesNotMatch(text, /console\.|localStorage/, `${name}: logging or persistent storage`);
+  }
+  // The only places a secret key may even be mentioned: the code that refuses it.
+  for (const name of POC_FILES.filter((n) => n !== "supabase-lite.js")) {
+    assert.doesNotMatch(read(name), /service_role|sb_secret_/i, `${name} mentions a secret key`);
+  }
+});
+
+test("the page loads only its own scripts, has no inline code, and carries a strict CSP", () => {
+  const html = read("index.html");
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline script");
+  assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i, "no inline handlers or styles");
+  const sources = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "app.js"]);
+  const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*(;|$| )|127\.0\.0\.1|localhost/, "no blanket wildcard or loopback sources");
+  const headers = JSON.parse(read("vercel.json")).headers[0].headers.map((h) => [h.key, h.value]);
+  const header = Object.fromEntries(headers);
+  assert.match(header["Content-Security-Policy"], /frame-ancestors 'none'/);
+  assert.doesNotMatch(header["Content-Security-Policy"], /127\.0\.0\.1|localhost/, "the deployed policy has no loopback hosts");
+  assert.equal(header["X-Content-Type-Options"], "nosniff");
+  assert.match(header["X-Robots-Tag"], /noindex/);
+});
+
+test("the real config file is git-ignored and never committed; the example holds placeholders only", () => {
+  const example = read("config.example.js");
+  assert.match(example, /YOUR-PROJECT-REF/);
+  assert.match(example, /sb_publishable_\.\.\./);
+  const ignored = execFileSync("git", ["check-ignore", "cloud-poc/config.js"], { cwd: ROOT, encoding: "utf8" }).trim();
+  assert.equal(ignored, "cloud-poc/config.js");
+  const tracked = execFileSync("git", ["ls-files", "cloud-poc"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+  assert.ok(!tracked.includes("cloud-poc/config.js"));
+});

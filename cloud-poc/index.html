@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- No inline script or style, no third-party origin: only this folder and the project's own
+       Supabase host. (vercel.json sends the same policy as an HTTP header, plus frame-ancestors.) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://*.supabase.co; media-src https://*.supabase.co; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Личный плеер: проверка доступа</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main>
+    <h1>Личный плеер: проверка доступа</h1>
+    <p class="note">Тестовая страница. Здесь только синтетические записи, без личных уроков.</p>
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="login-panel" hidden>
+      <h2>Вход</h2>
+      <form id="login-form" autocomplete="on">
+        <label for="email">Электронная почта</label>
+        <input id="email" name="email" type="email" autocomplete="username" required>
+        <label for="password">Пароль</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Войти</button>
+      </form>
+    </section>
+
+    <section id="catalog-panel" hidden>
+      <div class="bar">
+        <h2>Записи</h2>
+        <button id="logout" type="button">Выйти</button>
+      </div>
+      <ul id="episodes"></ul>
+      <p id="empty" hidden>Записей нет. Войдите под учётной записью владельца.</p>
+      <audio id="player" controls preload="none"></audio>
+      <p id="link-info" class="note"></p>
+    </section>
+  </main>
+  <script src="config.js"></script>
+  <script src="supabase-lite.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
