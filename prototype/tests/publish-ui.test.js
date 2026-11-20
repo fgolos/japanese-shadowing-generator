@@ -72,6 +72,7 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
   const ids = {};
   ids.real = (await libraryStore.saveLessonPackage(pkg({ title: "Говорю сам: ～たら", audio: mp3(3) }))).lessonId;
   ids.test = (await libraryStore.saveLessonPackage(pkg({ title: "Тестовый тон", audio: mp3(4), real: false }))).lessonId;
+  ids.second = (await libraryStore.saveLessonPackage(pkg({ title: "Второе занятие: ～ても", audio: mp3(9) }))).lessonId;
   let dom = null;
   try {
     dom = await JSDOM.fromURL(`${origin}/app/#/lessons`, {
@@ -90,6 +91,7 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
     const { document } = dom.window;
     const app = await waitFor(() => dom.window.LearningApp, "the app to start");
     await waitFor(() => app.data.loaded || app.data.loadError, "the library to load");
+    const passwordSignInsAtStart = mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
     const page = {
       signInsAtStart: mock.log.filter((line) => line.startsWith("POST /auth")).length,
       origin, ids, calls, mock, dom, document, base, libraryStore, libraryRoot, env,
@@ -113,7 +115,41 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
         field.value = password;
         field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       },
-      nonGetCalls: () => calls.filter((c) => c.method !== "GET")
+      nonGetCalls: () => calls.filter((c) => c.method !== "GET"),
+      publishCalls: () => calls.filter((c) => c.url.includes("/api/publish")).map((c) => `${c.method} ${c.url.split("?")[0]}`),
+      passwordSignIns: () => mock.rawUrls.filter((url) => url.includes("grant_type=password")).length - passwordSignInsAtStart,
+      catalogReads: () => mock.log.filter((line) => line === "GET /rest/v1/episodes").length,
+      barText: () => { const bar = document.getElementById("cloudBar"); return bar ? bar.textContent.replace(/\s+/g, " ") : ""; },
+      async seeBar(pattern) { await waitFor(() => pattern.test(page.barText()), `${pattern} in the account bar; now: ${page.barText()}`); },
+      barButtons: () => [...document.querySelectorAll("#cloudBar button")].map((b) => b.textContent.trim()),
+      async clickBar(label) {
+        const button = await waitFor(() => [...document.querySelectorAll("#cloudBar button:not([disabled])")].find((b) => b.textContent.trim() === label), `bar button «${label}»`);
+        button.click();
+        return button;
+      },
+      badge(id) {
+        const el = document.querySelector(`[data-episode="${id}"] .cloud-badge`);
+        return el ? { state: el.getAttribute("data-cloud"), text: el.textContent.trim(), stale: el.classList.contains("is-stale"), title: el.getAttribute("title") || "" } : null;
+      },
+      async seeBadge(id, state) { await waitFor(() => (page.badge(id) || {}).state === state, `badge ${state} on ${id}; now ${JSON.stringify(page.badge(id))}`); },
+      async fillPassword(password) {
+        const field = await waitFor(() => document.getElementById("pubPassword"), "the password field");
+        field.value = password;
+        field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      },
+      // The whole dialog journey for one episode: approve if needed, sign in if needed, plan, publish, close.
+      async publishViaDialog(id) {
+        await page.openFor(id);
+        await waitFor(() => /Утвердить для публикации|Составить план|Войти и составить план/.test(page.buttons().join("|")), "the review or ready step");
+        if (page.buttons().includes("Утвердить для публикации")) await page.clickButton("Утвердить для публикации");
+        await waitFor(() => /Составить план|Войти и составить план/.test(page.buttons().join("|")), "the ready step");
+        if (document.getElementById("pubPassword")) await page.fillPassword(PASSWORD);
+        else await page.clickButton("Составить план");
+        await page.clickButton("Опубликовать на iPhone");
+        await page.see(/Готово: опубликовано и проверено/);
+        await page.clickButton("Закрыть");
+        await waitFor(() => !page.dialog(), "the dialog to close");
+      }
     };
     await fn(page);
   } finally {
@@ -131,7 +167,9 @@ test("the button appears only on real-speech episodes, on the desktop, and openi
     assert.ok(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.real}"]`));
     assert.equal(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.test}"]`), null, "a test/scaffold episode has no publish button");
     assert.equal(page.nonGetCalls().length, 0, "listing the library sends nothing");
-    assert.deepEqual(page.calls.filter((c) => c.url.includes("/api/publish")), [], "no publish call before a click");
+    await page.seeBar(/вход не выполнен/);
+    assert.deepEqual(page.publishCalls(), ["GET /api/publish/config", "GET /api/publish/cloud-status"], "loading the library only reads the local server: no sign-in, no Supabase");
+    assert.equal(page.mock.log.filter((line) => line.startsWith("POST /auth")).length, page.signInsAtStart, "and Supabase has not been contacted");
 
     await page.openFor(page.ids.real);
     await page.see(/Ещё не утверждено для публикации/);
@@ -179,7 +217,9 @@ test("the whole journey: approve, sign in, review the plan, confirm, watch it pu
     assert.ok(page.mock.episodes.has("poc-synthetic-tone"), "the synthetic fixture is preserved");
     assert.deepEqual(page.mock.writes.map((w) => (w.path.startsWith("/storage/") ? "storage" : "catalog")), ["storage", "catalog"], "bytes before the pointer");
     assert.ok(page.mock.writes.every((w) => w.method !== "DELETE"), "nothing deleted");
-    assert.ok([...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the owner session was ended");
+    assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the owner stays signed in for the next episode");
+    await page.seeBadge(page.ids.real, "published");
+    assert.equal(page.badge(page.ids.real).stale, false, "a status read in this sign-in is live");
 
     // Nothing sensitive in the page, the address bar or browser storage.
     const { window } = page.dom;
@@ -195,7 +235,11 @@ test("the whole journey: approve, sign in, review the plan, confirm, watch it pu
     await page.clickButton("Закрыть");
     await waitFor(() => !page.dialog(), "the dialog to close");
     assert.equal(page.document.getElementById("app").hasAttribute("inert"), false);
-    assert.equal(page.document.activeElement, opener, "focus goes back to the button");
+    // The list was redrawn behind the dialog (the new status), so the original button is gone: focus is on its replacement.
+    assert.equal(page.document.activeElement.getAttribute("data-action"), "publish", "focus goes back to the button");
+    assert.equal(page.document.activeElement.getAttribute("data-id"), page.ids.real);
+    assert.equal(opener.isConnected, false);
+    await page.seeBar(/вы вошли как owner@example\.test/);
   });
 });
 
@@ -299,7 +343,9 @@ test("a second publication of an unchanged episode says there is nothing to uplo
 
     page.mock.writes.length = 0;
     await page.openFor(page.ids.real);
-    await page.signInAndPlan();
+    await page.see(/Вы вошли в облако как owner@example\.test/);
+    assert.equal(page.document.getElementById("pubPassword"), null, "no password field: the owner is signed in");
+    await page.clickButton("Составить план");
     await page.see(/Уже опубликовано, и всё совпадает/);
     assert.ok(!page.buttons().includes("Опубликовать на iPhone"), "no publish button when there is nothing to publish");
     await page.clickButton("Проверить звук в облаке");
@@ -308,21 +354,25 @@ test("a second publication of an unchanged episode says there is nothing to uplo
   });
 });
 
-test("Escape closes the dialog and ends the signed-in session; the password form does not survive", async () => {
+test("Escape closes the dialog and drops the reviewed plan with its package copy, but keeps the owner signed in", async () => {
   await withApp(async (page) => {
     await page.openFor(page.ids.real);
     await page.clickButton("Утвердить для публикации");
     await page.signInAndPlan();
     await page.see(/Новая запись/);
+    const uiDir = path.join(page.base, "publication", "ui");
+    assert.equal(fs.readdirSync(uiDir).length, 1);
     page.document.dispatchEvent(new page.dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await waitFor(() => !page.dialog(), "the dialog to close");
-    await waitFor(() => page.calls.some((c) => c.url === "/api/publish/cancel"), "the session to be cancelled");
-    await waitFor(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the owner session to end");
+    await waitFor(() => page.calls.some((c) => c.url === "/api/publish/cancel"), "the plan to be cancelled");
+    await waitFor(() => fs.readdirSync(uiDir).length === 0, "the package copy to be removed");
+    assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the sign-in is kept for the next episode");
+    await page.seeBar(/вы вошли как owner@example\.test/);
     assert.deepEqual(page.mock.writes, [], "closing publishes nothing");
   });
 });
 
-test("the dialog cannot be closed while sign-in and planning are in flight, so no signed-in session is left behind", async () => {
+test("the dialog cannot be closed while sign-in and planning are in flight", async () => {
   await withApp(async (page) => {
     await page.openFor(page.ids.real);
     await page.clickButton("Утвердить для публикации");
@@ -340,7 +390,8 @@ test("the dialog cannot be closed while sign-in and planning are in flight, so n
     await page.see(/Новая запись/);
     await page.clickButton("Отмена");
     await waitFor(() => !page.dialog(), "the dialog to close");
-    await waitFor(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the session to end after the plan was shown and cancelled");
+    await page.seeBar(/вы вошли как owner@example\.test/);
+    assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked));
   });
 });
 
@@ -348,6 +399,9 @@ test("on a phone-sized screen there is no publish button at all", async () => {
   await withApp(async (page) => {
     await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the card");
     assert.equal(page.document.querySelector('[data-action="publish"]'), null);
+    assert.equal(page.document.querySelector(".cloud-badge"), null, "no cloud status on a phone");
+    assert.equal(page.document.getElementById("cloudBar").hidden, true, "and no account bar");
+    assert.deepEqual(page.publishCalls(), [], "a phone never calls the publish endpoints");
   }, { width: 390 });
 });
 
@@ -364,8 +418,137 @@ test("another page or machine cannot use the endpoints the dialog uses", async (
   });
 });
 
+test("before any sign-in the account bar says so and every real episode is «Не проверено», never «Не опубликовано»", async () => {
+  await withApp(async (page) => {
+    await page.seeBar(/Облако iPhone: вход не выполнен\. Статусы не проверены\./);
+    assert.deepEqual(page.barButtons(), ["Войти в облако"]);
+    await page.seeBadge(page.ids.real, "unknown");
+    assert.equal(page.badge(page.ids.real).text, "Не проверено");
+    assert.equal(page.badge(page.ids.second).state, "unknown");
+    assert.equal(page.catalogReads(), 0, "nothing was asked of the cloud");
+  });
+});
+
+test("signing in from the account bar checks the cloud once and shows live statuses; the password never stays", async () => {
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    await page.fillPassword("not-the-password");
+    await page.see(/Не удалось войти: проверьте пароль/);
+    assert.equal(page.document.getElementById("pubPassword").value, "", "the field was emptied");
+    assert.ok(!page.dom.serialize().includes("not-the-password"));
+    assert.equal(page.catalogReads(), 0);
+
+    const reads = page.catalogReads();
+    await page.fillPassword(PASSWORD);
+    await waitFor(() => !page.dialog(), "the dialog to close after signing in");
+    await page.seeBar(/вы вошли как owner@example\.test\. Статусы проверены в \d\d:\d\d\./);
+    assert.deepEqual(page.barButtons(), ["Обновить статусы", "Выйти из облака"]);
+    assert.equal(page.catalogReads(), reads + 1, "one catalog read for the whole library");
+    for (const id of [page.ids.real, page.ids.second]) {
+      await page.seeBadge(id, "not_published");
+      assert.deepEqual([page.badge(id).text, page.badge(id).stale], ["Не опубликовано", false]);
+    }
+    assert.ok(!page.dom.serialize().includes(PASSWORD), "the password is nowhere in the page");
+    assert.deepEqual(page.mock.writes, [], "signing in and checking write nothing");
+  });
+});
+
+test("one password serves two different episodes in a row, and both end up «Опубликовано»", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    await page.publishViaDialog(page.ids.second);
+    assert.equal(page.passwordSignIns(), 1, "a single password sign-in for both");
+    assert.deepEqual([...page.mock.episodes.keys()].sort(), ["poc-synthetic-tone", page.ids.real, page.ids.second].sort());
+    await page.seeBadge(page.ids.real, "published");
+    await page.seeBadge(page.ids.second, "published");
+    assert.ok(page.mock.writes.every((w) => w.method !== "DELETE" && w.upsert !== "true"));
+    assert.ok(page.mock.episodes.has("poc-synthetic-tone"), "the synthetic fixture is preserved");
+  });
+});
+
+test("switching episodes inside one sign-in starts from the next episode's own approval", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    await page.openFor(page.ids.second);
+    await page.see(/Ещё не утверждено для публикации/);
+    assert.ok(page.buttons().includes("Утвердить для публикации"), "the second episode is not approved because the first was");
+    assert.ok(!page.buttons().includes("Составить план"), "no plan before its own approval");
+    await page.clickButton("Утвердить для публикации");
+    await page.see(/Вы вошли в облако как/);
+    assert.equal(page.document.getElementById("pubPassword"), null);
+    await page.clickButton("Закрыть");
+    await waitFor(() => !page.dialog(), "close");
+    assert.ok(!page.mock.episodes.has(page.ids.second), "nothing was published for it");
+  });
+});
+
+test("statuses: published, changed after publication, not published, and an old result is labelled with the time of its check", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    await page.seeBadge(page.ids.real, "published");
+    await page.seeBadge(page.ids.second, "not_published");
+
+    // Renamed locally after publication: the cloud has another version.
+    await page.libraryStore.updateLesson(page.ids.real, { displayName: "Переименовано после публикации" });
+    const reads = page.catalogReads();
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+    assert.equal(page.catalogReads(), reads + 1, "one catalog read per refresh, however many episodes");
+    assert.match(page.badge(page.ids.real).text, /^Изменено после публикации$/);
+    assert.match(page.badge(page.ids.real).title, /отличается название/);
+    assert.equal(page.badge(page.ids.second).state, "not_published");
+
+    // The cloud cannot be reached: the old result stays, but it is no longer presented as live.
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", times: 1, drop: true });
+    await page.clickBar("Обновить статусы");
+    await page.seeBar(/Нет связи с облаком: показаны данные последней проверки/);
+    await page.seeBar(/Статусы устарели: последняя проверка в \d\d:\d\d\./);
+    assert.equal(page.badge(page.ids.real).state, "different");
+    assert.equal(page.badge(page.ids.real).stale, true);
+    assert.match(page.badge(page.ids.real).text, /· проверено в \d\d:\d\d$/);
+    assert.match(page.badge(page.ids.real).title, /результат прошлой проверки/);
+
+    // Explicit sign-out: still historical, never live, and the sign-in is really ended.
+    await page.clickBar("Выйти из облака");
+    await page.seeBar(/вход не выполнен\. Статусы устарели/);
+    assert.deepEqual(page.barButtons(), ["Войти в облако"]);
+    assert.equal(page.badge(page.ids.second).stale, true);
+    assert.ok([...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the Supabase session was ended");
+
+    // A new sign-in alone does not turn the old result live; the fresh check does.
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    await page.fillPassword(PASSWORD);
+    await waitFor(() => !page.dialog(), "the dialog to close");
+    await page.seeBar(/Статусы проверены в/);
+    assert.equal(page.badge(page.ids.real).stale, false);
+  });
+});
+
+test("an episode that is not for the cloud is marked as such, never as published", async () => {
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.fillPassword(PASSWORD);
+    await waitFor(() => !page.dialog(), "close");
+    page.document.getElementById("showTest").click();
+    await page.seeBadge(page.ids.test, "not_publishable");
+    assert.equal(page.badge(page.ids.test).text, "Не для облака");
+    assert.equal(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.test}"]`), null);
+  });
+});
+
+test("an unconfigured install shows no account bar and no cloud badges", async () => {
+  await withApp(async (page) => {
+    await waitFor(() => page.publishCalls().length >= 1, "the setup question");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(page.document.getElementById("cloudBar").hidden, true);
+    assert.equal(page.document.querySelector(".cloud-badge"), null);
+  }, { configured: false });
+});
+
 test("the dialog code never stores anything, never uses timers that run forever, and has no delete or unpublish", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "app", "publish-panel.js"), "utf8");
+  const source = ["publish-panel.js", "cloud-library.js"].map((name) => fs.readFileSync(path.join(__dirname, "..", "app", name), "utf8")).join("\n");
   assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB|document\.cookie|XMLHttpRequest|setInterval|eval\(|new Function|console\./);
   assert.doesNotMatch(source, /DELETE|\/api\/publish\/(unpublish|delete|gc)|Удалить/);
   assert.doesNotMatch(source, /service_role|sb_secret_/);

@@ -193,8 +193,13 @@ Deleting an episode locally never deletes it in the cloud by itself.
 
 The learning app's «Опубликовать на iPhone» dialog drives the same approval, export, plan, apply and verify code for **one chosen
 episode** (`server/cloudPublish/uiService.js`, `uiRoutes.js`, `uiGuard.js`; guide in [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)).
-It adds no backend, account or migration. The owner password is typed into the dialog, sent once over loopback and used only to sign in;
-the Supabase session is held in server memory (15 minutes idle at most) and ended with the dialog. Because the server listens on all
+It adds no backend, account or migration. The owner password is typed into the dialog, sent once over loopback and used only to sign in.
+Since issue #51 the Supabase session is **one per app run**, held in server memory only (30 minutes idle or 8 hours in total, never ended under a
+running job, ended by «Выйти из облака» or a restart), so several episodes can be published in turn without a second password; each episode keeps
+its own approval, reviewed plan and confirmation. The same session makes **one** authenticated catalog read per refresh and compares it with the
+local episodes to show «Опубликовано / Изменено после публикации / Не опубликовано / Не проверено» in «Мои занятия»; the last result is kept in
+memory only and is labelled historical after logout, expiry or a failed refresh. Persistent login across restarts is not implemented (it would need
+a separately reviewed, opt-in design). Because the server listens on all
 interfaces, every `/api/publish/*` request must come from a loopback peer with a `localhost`/`127.0.0.1`/`[::1]` Host, a same-origin
 `Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete, unpublish or garbage-collection
 route. The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.

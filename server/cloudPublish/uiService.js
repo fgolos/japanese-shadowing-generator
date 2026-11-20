@@ -8,9 +8,11 @@
 //   plan/apply -> cloudPublish/publisher (planOperation, applyPlanFile, verifyRemote): provenance, hash,
 //                 stale-plan, immutable-object and confirmation rules are exactly the CLI's
 //
-// What it adds: one signed-in owner session held IN MEMORY for one reviewed publication. The password is
-// used once to sign in and is never kept, logged, returned or written; the session (and the package copy
-// it made) is dropped when the publication succeeds, is cancelled, or after SESSION_TTL_MS of inactivity.
+// What it adds: ONE signed-in owner session per app run, held IN MEMORY, so several episodes can be published or
+// verified one after another (each with its own approval, reviewed plan and confirmation) after a single sign-in.
+// The password is used once and is never kept, logged, returned or written; the tokens never leave this process.
+// The sign-in ends by logout, idle time, an absolute lifetime or server stop, but never under a running job.
+// It also keeps the last cloud catalog read (in memory) to show which local episodes are published.
 // Sync never deletes: there is no unpublish here, and the synthetic test fixture is never touched.
 
 const crypto = require("node:crypto");
@@ -22,8 +24,12 @@ const { LESSON_ID_PATTERN } = require("../publication/approvalStore");
 const { createRemote } = require("./remote");
 const { CODES, PublishError, hashOf, formatBytes, UUID_PATTERN } = require("./common");
 const { openOwnerSession, planOperation, applyPlanFile, verifyRemote } = require("./publisher");
+const { rowDiffs } = require("./plan");
 
-const SESSION_TTL_MS = 15 * 60 * 1000;
+// The owner sign-in: idle and absolute lifetimes. A plan that is reviewed but not run keeps its package copy for OPERATION_TTL_MS.
+const OWNER_IDLE_MS = 30 * 60 * 1000;
+const OWNER_MAX_MS = 8 * 60 * 60 * 1000;
+const OPERATION_TTL_MS = 15 * 60 * 1000;
 const JOB_KEEP_MS = 10 * 60 * 1000;
 const MAX_PASSWORD_ATTEMPTS = 5;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
@@ -62,14 +68,20 @@ function readConfig(env) {
   return { url, key, email, missing, listenerUrl };
 }
 
-// sessionTtlMs and jobKeepMs exist so tests can use short timers; the defaults are the real values.
-function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, sessionTtlMs = SESSION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
+// The *Ms options exist so tests can use short timers; the defaults are the real values.
+function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, ownerIdleMs = OWNER_IDLE_MS, ownerMaxMs = OWNER_MAX_MS, operationTtlMs = OPERATION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const publicationRoot = path.dirname(approvalStore.filePath);
   const uiRoot = path.join(publicationRoot, UI_DIR);
   const planDir = path.join(publicationRoot, "plans");
-  const sessions = new Map();
+  const operations = new Map();
   const jobs = new Map();
+  let owner = null; // { remote, target, email, openedAt, lastUsedAt, busy, dead, timer }: the one signed-in owner
+  let signingIn = false;
+  let epochs = 0; // numbers each sign-in, so a catalog read is known to belong to one of them
+  let snapshot = null; // the last live catalog read: { rows, at, epoch }
+  let snapshotError = null;
+  let refreshing = null;
   let failures = [];
   let planning = false;
 
@@ -159,41 +171,88 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     return statusView(await inspectOne(lessonId));
   }
 
-  // ---- sessions -------------------------------------------------------------------------------------
+  // ---- the owner's cloud sign-in: one per app run, in memory only ------------------------------------
+  //
+  // The password signs in once; the Supabase session (access and refresh tokens) stays in `owner.remote`,
+  // in this process's memory, and nowhere else. It ends by an explicit logout, after an idle period, after an
+  // absolute lifetime, or when the server stops. A plan, an upload, a verification or a catalog refresh keeps
+  // it busy: logout is refused and expiry waits until the work is over, so a publication in progress never
+  // loses its sign-in or its package copy. Token refresh is done by the shared client before each call.
 
-  async function removePackage(dir) {
-    if (!dir || !isInside(uiRoot, dir)) return; // only a folder this service made
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => null);
+  const alive = (o) => Boolean(o) && !o.dead && clock() - o.openedAt < ownerMaxMs && (o.busy > 0 || clock() - o.lastUsedAt < ownerIdleMs);
+  const isoAt = (ms) => new Date(ms).toISOString();
+
+  function armOwnerTimer(o) {
+    clearTimeout(o.timer);
+    o.timer = null;
+    if (owner !== o || o.busy > 0) return;
+    const due = Math.min(o.lastUsedAt + ownerIdleMs, o.openedAt + ownerMaxMs);
+    o.timer = setTimeout(() => {
+      o.timer = null;
+      if (owner !== o || o.busy > 0) return;
+      if (alive(o)) armOwnerTimer(o); else closeOwner(o).catch(() => null);
+    }, Math.max(10, due - clock()));
+    if (o.timer.unref) o.timer.unref();
   }
 
-  async function closeSession(id) {
-    const session = sessions.get(id);
-    if (!session) return;
-    sessions.delete(id);
-    clearTimeout(session.timer);
-    await session.remote.signOut();
-    await removePackage(session.packageDir);
+  async function closeOwner(o) {
+    if (!o || owner !== o) return;
+    owner = null;
+    clearTimeout(o.timer);
+    await Promise.all([...operations.keys()].map(removeOperation));
+    await o.remote.signOut();
   }
 
-  // A session that is planning or publishing is never idle: its sign-in and package copy must outlive the work,
-  // however long it takes. The idle clock is stopped while busy and starts again when the work ends.
-  const isBusy = (session) => session.running || session.planning;
-
-  function touch(session) {
-    clearTimeout(session.timer);
-    session.timer = null;
-    if (isBusy(session)) return;
-    session.expiresAt = clock() + sessionTtlMs;
-    session.timer = setTimeout(() => { if (!isBusy(session)) closeSession(session.id); }, sessionTtlMs);
-    if (session.timer.unref) session.timer.unref();
+  // Work on this sign-in has ended: start the idle clock again, or end the sign-in if it is no longer valid.
+  function afterBusy(o) {
+    if (owner !== o || o.busy > 0) return;
+    o.lastUsedAt = clock();
+    if (o.dead || clock() - o.openedAt >= ownerMaxMs) { closeOwner(o).catch(() => null); return; }
+    armOwnerTimer(o);
   }
 
-  function sessionFor(sessionId, lessonId) {
-    const session = sessions.get(String(sessionId || ""));
-    if (!session || (!isBusy(session) && session.expiresAt < clock()) || (lessonId && session.lessonId !== lessonId)) {
-      throw new PublishError(CODES.SESSION, "The sign-in expired. Enter the password again.");
+  function liveOwner() {
+    const o = owner;
+    if (alive(o)) return o;
+    if (o && o.busy === 0) closeOwner(o).catch(() => null);
+    throw new PublishError(CODES.SESSION, "The cloud sign-in has ended. Sign in again.");
+  }
+
+  // Runs `fn` with the owner session, counting it as busy meanwhile. A lost Supabase session (the refresh failed)
+  // ends the sign-in once the work is over and is reported as an ended sign-in, never as a password problem.
+  async function useOwner(fn) {
+    const o = liveOwner();
+    o.busy += 1;
+    clearTimeout(o.timer);
+    o.timer = null;
+    try {
+      return await fn(o);
+    } catch (error) {
+      throw noteAuthLoss(o, error);
+    } finally {
+      o.busy -= 1;
+      afterBusy(o);
     }
-    return session;
+  }
+
+  function noteAuthLoss(o, error) {
+    if (error && error.code === CODES.AUTH) {
+      o.dead = true;
+      return new PublishError(CODES.SESSION, "The cloud sign-in is no longer valid.");
+    }
+    return error;
+  }
+
+  function sessionView() {
+    if (!alive(owner)) return { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null };
+    const busy = owner.busy > 0;
+    return {
+      signedIn: true,
+      email: owner.email,
+      busy,
+      idleExpiresAt: busy ? null : isoAt(owner.lastUsedAt + ownerIdleMs),
+      maxExpiresAt: isoAt(owner.openedAt + ownerMaxMs)
+    };
   }
 
   function checkAttempts() {
@@ -201,7 +260,130 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     if (failures.length >= MAX_PASSWORD_ATTEMPTS) throw new PublishError(CODES.LOCKED, "Too many failed sign-ins.");
   }
 
-  const closeAll = async () => { await Promise.all([...sessions.keys()].map(closeSession)); };
+  // The password is used for this one sign-in and dropped. Signed in already: nothing to do.
+  async function login({ password }) {
+    const cfg = requireConfig();
+    if (alive(owner)) return sessionView();
+    if (signingIn) throw new PublishError(CODES.BUSY, "A sign-in is already in progress.");
+    checkAttempts();
+    signingIn = true;
+    try {
+      if (owner && owner.busy === 0) await closeOwner(owner);
+      const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl });
+      let target;
+      try {
+        target = await openOwnerSession({ remote, email: cfg.email, password });
+      } catch (error) {
+        if (error && (error.code === CODES.AUTH || error.code === CODES.NOT_OWNER)) failures.push(clock());
+        throw error;
+      }
+      owner = { epoch: (epochs += 1), remote, target, email: cfg.email, openedAt: clock(), lastUsedAt: clock(), busy: 0, dead: false, timer: null };
+      armOwnerTimer(owner);
+      return sessionView();
+    } finally {
+      signingIn = false;
+    }
+  }
+
+  async function logout() {
+    if (!owner) return sessionView();
+    if (owner.busy > 0) throw new PublishError(CODES.BUSY, "A publication is in progress; sign out when it has finished.");
+    await closeOwner(owner);
+    return sessionView();
+  }
+
+  const closeAll = async () => {
+    await closeOwner(owner);
+    await Promise.all([...operations.keys()].map(removeOperation));
+  };
+
+  // ---- cloud status of the local episodes ---------------------------------------------------------------
+  //
+  // One catalog read (remote.listCatalog pages through the whole catalog and proves it is complete) per refresh,
+  // compared with every local episode in memory. The last read is kept in memory only: after sign-out, expiry
+  // or a failed refresh it is still shown, but marked as historical with its time, never as live truth.
+
+  async function refreshSnapshot(o) {
+    const rows = await o.remote.listCatalog();
+    snapshot = { rows: new Map(rows.map((row) => [row.id, row])), at: clock(), epoch: o.epoch };
+    snapshotError = null;
+  }
+
+  async function refreshStatuses() {
+    if (!refreshing) {
+      refreshing = useOwner(refreshSnapshot)
+        .catch((error) => {
+          // Not being signed in is not a failed check: the status simply stays as it was (and is shown as historical).
+          if (error && error.code !== CODES.SESSION) snapshotError = { code: (error && error.code) || "PUBLISH_UNEXPECTED", at: clock() };
+        })
+        .finally(() => { refreshing = null; });
+    }
+    await refreshing;
+    return cloudStatus();
+  }
+
+  async function cloudStatus() {
+    const locals = await inspectEpisodes({ libraryStore, approvalStore });
+    const fresh = Boolean(snapshot && alive(owner) && snapshot.epoch === owner.epoch && !snapshotError);
+    const episodes = {};
+    for (const local of locals) {
+      if (local.status === STATUS.NOT_STUDY_READY || local.status === STATUS.AUDIO_MISSING) {
+        episodes[local.id] = { state: "not_publishable", differs: [] };
+      } else if (!snapshot) {
+        episodes[local.id] = { state: "unknown", differs: [] };
+      } else {
+        const cloud = snapshot.rows.get(local.id);
+        if (!cloud) {
+          episodes[local.id] = { state: "not_published", differs: [] };
+        } else {
+          const differs = rowDiffs(cloud, { id: local.id, revision: local.revision, metadata: local.metadata, audio: { bytes: local.bytes, sha256: local.sha256 } });
+          episodes[local.id] = { state: differs.length === 0 ? "published" : "different", differs };
+        }
+      }
+    }
+    return {
+      session: sessionView(),
+      check: { fresh, at: snapshot ? isoAt(snapshot.at) : null, error: snapshotError ? snapshotError.code : null },
+      episodes
+    };
+  }
+
+  // ---- operations: one reviewed plan for one chosen episode ------------------------------------------------
+  //
+  // An operation owns the package copy and the saved plan of ONE episode. It is bound to that episode and to its
+  // reviewed plan id, not to the sign-in, so the owner can move on to another episode without signing in again.
+
+  async function removePackage(dir) {
+    if (!dir || !isInside(uiRoot, dir)) return; // only a folder this service made
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => null);
+  }
+
+  async function removeOperation(id) {
+    const op = operations.get(id);
+    if (!op) return;
+    operations.delete(id);
+    clearTimeout(op.timer);
+    await removePackage(op.packageDir);
+  }
+
+  // An idle operation (reviewed but not run, or failed and waiting for a retry) drops its package copy after a while.
+  function armOperation(op) {
+    clearTimeout(op.timer);
+    op.timer = null;
+    if (op.running || op.planning || operations.get(op.id) !== op) return;
+    op.timer = setTimeout(() => { if (!op.running && !op.planning) removeOperation(op.id); }, operationTtlMs);
+    if (op.timer.unref) op.timer.unref();
+  }
+
+  function operationFor(operationId, lessonId) {
+    const op = operations.get(String(operationId || ""));
+    if (!op || (lessonId && op.lessonId !== lessonId)) {
+      throw new PublishError(CODES.SESSION, "This plan is no longer available. Make a new plan.");
+    }
+    return op;
+  }
+
+  const anyRunning = () => [...operations.values()].some((op) => op.running);
 
   // ---- plan (read-only on the cloud) ------------------------------------------------------------------
 
@@ -227,8 +409,8 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     };
   }
 
-  // password: the first time (it is used for sign-in and dropped). sessionId: a retry within the TTL.
-  // One plan at a time: overlapping requests (a second tab, a double click) are refused, never interleaved.
+  // Needs the owner to be signed in (login). `operationId` (optional) re-plans an earlier operation of the same episode,
+  // which is how a retry works. One plan at a time: overlapping requests (a second tab, a double click) are refused.
   async function plan(request) {
     if (planning) throw new PublishError(CODES.BUSY, "Another plan is being prepared.");
     planning = true;
@@ -239,84 +421,77 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     }
   }
 
-  async function planOnce({ lessonId, password, sessionId }) {
+  async function planOnce({ lessonId, operationId }) {
     requireLessonId(lessonId);
     const cfg = requireConfig();
+    liveOwner(); // not signed in: nothing else is looked at
     const row = await inspectOne(lessonId);
     if (row.status !== STATUS.APPROVED) {
       throw new PublishError(CODES.NEEDS_APPROVAL, "This episode is not approved in its current form.");
     }
-
-    let session = null;
-    let opened = false;
-    if (sessionId) {
-      session = sessionFor(sessionId, lessonId);
-    } else {
-      checkAttempts();
-      // A session that is uploading must never be closed by another request, even one with a wrong password.
-      if ([...sessions.values()].some((s) => s.running)) {
-        throw new PublishError(CODES.BUSY, "A publication is already running.");
+    return useOwner(async (o) => {
+      if (anyRunning()) throw new PublishError(CODES.BUSY, "A publication is already running.");
+      let op = operationId ? operationFor(operationId, lessonId) : null;
+      const created = !op;
+      if (created) {
+        // One reviewed plan at a time: an earlier idle one (another episode, or a closed dialog) is dropped.
+        await Promise.all([...operations.keys()].map(removeOperation));
+        op = { id: crypto.randomBytes(24).toString("hex"), lessonId, packageDir: null, planFile: null, planId: null, running: false, planning: false, timer: null };
+        operations.set(op.id, op);
       }
-      const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl });
-      let target;
+      op.planning = true;
+      op.planFile = null;
+      op.planId = null; // an old plan can no longer be started while a new one is being made
+      clearTimeout(op.timer);
       try {
-        target = await openOwnerSession({ remote, email: cfg.email, password });
+        await removePackage(op.packageDir);
+        op.packageDir = path.join(uiRoot, `${lessonId}-${clock()}-${crypto.randomBytes(3).toString("hex")}`);
+        await exportPackage({ libraryStore, approvalStore, outDir: op.packageDir, onlyIds: [lessonId] });
+        const planned = await planOperation({
+          kind: "sync", remote: o.remote, email: cfg.email, session: o.target, libraryStore, approvalStore,
+          packageDir: op.packageDir, planDir, now: clock
+        });
+        op.planFile = planned.file;
+        op.planId = planned.plan.planId;
+        return { operationId: op.id, ...planView(planned.plan, o.target) };
       } catch (error) {
-        if (error && (error.code === CODES.AUTH || error.code === CODES.NOT_OWNER)) failures.push(clock());
+        if (created) await removeOperation(op.id);
         throw error;
+      } finally {
+        op.planning = false;
+        armOperation(op);
       }
-      // Only after a successful sign-in: end any older, idle session (one publication at a time).
-      await closeAll();
-      session = { id: crypto.randomBytes(24).toString("hex"), lessonId, remote, target, packageDir: null, planFile: null, planId: null, running: false, planning: true, timer: null };
-      sessions.set(session.id, session);
-      opened = true;
-    }
-    if (session.running) throw new PublishError(CODES.BUSY, "A publication is already running.");
-    session.planning = true;
-    touch(session); // stops the idle clock while planning
-
-    try {
-      await removePackage(session.packageDir);
-      session.packageDir = path.join(uiRoot, `${lessonId}-${clock()}-${crypto.randomBytes(3).toString("hex")}`);
-      await exportPackage({ libraryStore, approvalStore, outDir: session.packageDir, onlyIds: [lessonId] });
-      const planned = await planOperation({
-        kind: "sync", remote: session.remote, email: cfg.email, session: session.target, libraryStore, approvalStore,
-        packageDir: session.packageDir, planDir, now: clock
-      });
-      session.planFile = planned.file;
-      session.planId = planned.plan.planId;
-      session.planning = false;
-      touch(session);
-      return { sessionId: session.id, ...planView(planned.plan, session.target) };
-    } catch (error) {
-      session.planning = false;
-      if (opened) await closeSession(session.id);
-      else touch(session); // a failed retry keeps the sign-in, subject to the normal idle timeout
-      throw error;
-    }
+    });
   }
 
   // ---- apply / verify (the only things that can change the cloud, and only for a reviewed plan) -----
 
-  function startJob({ sessionId, planId, kind }) {
-    const session = sessionFor(sessionId);
+  function startJob({ operationId, planId, kind }) {
+    const o = liveOwner();
+    const op = operationFor(operationId);
     if (!["apply", "verify"].includes(kind)) throw new PublishError(CODES.USAGE, "Unknown operation.");
-    if (session.running || planning) throw new PublishError(CODES.BUSY, "A publication or plan is already in progress.");
-    if (!session.planId || planId !== session.planId) {
+    if (op.running || op.planning || planning || anyRunning()) throw new PublishError(CODES.BUSY, "A publication or plan is already in progress.");
+    if (!op.planId || planId !== op.planId) {
       throw new PublishError(CODES.STALE_PLAN, "This is not the plan that was reviewed.");
     }
     const cfg = requireConfig();
-    session.running = true;
-    touch(session);
-    const job = { id: crypto.randomBytes(12).toString("hex"), sessionId: session.id, kind, state: "running", steps: [], result: null, error: null };
+    op.running = true;
+    clearTimeout(op.timer);
+    o.busy += 1; // the sign-in cannot end, and logout is refused, until this job has finished
+    clearTimeout(o.timer);
+    o.timer = null;
+    const job = { id: crypto.randomBytes(12).toString("hex"), operationId: op.id, kind, state: "running", steps: [], result: null, error: null };
     jobs.set(job.id, job);
 
-    const common = { remote: session.remote, email: cfg.email, session: session.target, libraryStore, approvalStore, packageDir: session.packageDir, now: clock };
+    const common = { remote: o.remote, email: cfg.email, session: o.target, libraryStore, approvalStore, packageDir: op.packageDir, now: clock };
     (async () => {
+      // The final state is published only after the sign-in and the operation have been released (see `finally`), so a
+      // client that sees "done" or "error" can immediately log out, switch episode or retry.
+      let outcome = "error";
       try {
         if (kind === "apply") {
           const applied = await applyPlanFile({
-            ...common, planFile: session.planFile,
+            ...common, planFile: op.planFile,
             // The owner's explicit click carried exactly the plan id that was shown: that is the typed confirmation.
             confirm: async () => planId,
             log: (line) => {
@@ -329,16 +504,23 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         const audit = await verifyRemote(common);
         job.steps.push("final_check");
         job.result = { ...(job.result || { applied: false, nothingToDo: false }), verified: audit.problems.length === 0 && audit.checked.length > 0, checked: audit.checked.length, problems: audit.problems.slice(0, 5) };
-        job.state = "done";
-        if (job.result.verified && kind === "apply") await closeSession(session.id);
+        // The cloud has just been read and possibly changed: the status of every episode is refreshed from the live catalog.
+        await refreshSnapshot(o).catch((error) => { snapshotError = { code: (error && error.code) || "PUBLISH_UNEXPECTED", at: clock() }; });
+        if (job.result.verified && kind === "apply") await removeOperation(op.id);
+        outcome = "done";
       } catch (error) {
-        job.state = "error";
-        job.error = { code: (error && error.code) || "PUBLISH_UNEXPECTED", detail: String((error && error.message) || "").slice(0, 400) };
-      } finally {
-        if (sessions.get(session.id)) {
-          session.running = false;
-          touch(session); // idle clock restarts, so a failed job can still be retried within the normal timeout
+        const lost = noteAuthLoss(o, error);
+        // The cloud may have been changed before the failure: re-read it, or else mark the old status as no longer live.
+        if (!(lost && lost.code === CODES.SESSION)) {
+          await refreshSnapshot(o).catch((refreshError) => { snapshotError = { code: (refreshError && refreshError.code) || "PUBLISH_UNEXPECTED", at: clock() }; });
         }
+        job.error = { code: (lost && lost.code) || "PUBLISH_UNEXPECTED", detail: String((lost && lost.message) || "").slice(0, 400) };
+      } finally {
+        op.running = false;
+        armOperation(op); // a failed job keeps its operation for a retry, subject to the normal idle timeout
+        o.busy -= 1;
+        afterBusy(o);
+        job.state = outcome;
         // The result is kept for polling only from the moment the job has finished, never while it runs.
         const keep = setTimeout(() => jobs.delete(job.id), jobKeepMs);
         if (keep.unref) keep.unref();
@@ -353,13 +535,14 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     return { id: found.id, kind: found.kind, state: found.state, steps: found.steps.slice(), result: found.result, error: found.error };
   }
 
-  async function cancel(sessionId) {
-    const session = sessions.get(String(sessionId || ""));
-    if (session && isBusy(session)) throw new PublishError(CODES.BUSY, "A publication is in progress and cannot be cancelled.");
-    await closeSession(String(sessionId || ""));
+  // Ends one idle operation (closing the dialog) and removes its package copy. Refused while it is planning or running.
+  async function cancel(operationId) {
+    const op = operations.get(String(operationId || ""));
+    if (op && (op.running || op.planning)) throw new PublishError(CODES.BUSY, "A publication is in progress and cannot be cancelled.");
+    await removeOperation(String(operationId || ""));
   }
 
-  return { describeConfig, episodeStatus, approve, plan, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
+  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
 }
 
-module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, SESSION_TTL_MS };
+module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS };

@@ -4,10 +4,11 @@
 // through the reviewed publication steps of the local server (/api/publish/*): look at it, approve it,
 // sign in as the owner, review the plan, confirm, watch it publish and verify.
 //
-// Nothing is automatic: every step that changes something is its own button. The password is read from the
-// field at the moment of the click, sent once, and the field is emptied; it is never kept in a variable,
-// storage, URL or the page. The server keeps the signed-in session in its memory for this one publication.
-// No delete or unpublish exists here. All visible text is Russian; Japanese is learning content.
+// Nothing is automatic: every step that changes something is its own button. The owner signs in once per app run
+// (cloud-library.js holds that state; the password is read from the field at the moment of the click, sent once,
+// and the field is emptied; it is never kept in a variable, storage, URL or the page). The server keeps the
+// signed-in session in its memory, so the next episode needs no password; each episode still gets its own
+// approval, reviewed plan and confirmation. No delete or unpublish exists here. All visible text is Russian.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -16,8 +17,7 @@
     root.PublishPanel = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const TOKEN_HEADER = "X-Publish-Token";
-  const POLL_MS = 400;
+    const POLL_MS = 400;
 
   const CHANGE_LABELS = Object.freeze({
     audio: "звук", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
@@ -60,48 +60,18 @@
     const doc = options.doc;
     const esc = options.esc;
     const appEl = options.appEl;
-    const callFetch = options.fetchImpl;
+    const cloud = options.cloud;
+    const request = cloud.request;
     const topicLabel = options.topicLabel || function (id) { return id; };
     const goalLabels = options.goalLabels || {};
     const timers = options.timers || { set: function (fn, ms) { return setTimeout(fn, ms); }, clear: function (id) { clearTimeout(id); } };
 
     let overlay = null;
     let opener = null;
+    let openerSelector = null;
     let pollTimer = null;
     let config = null;
-    let token = null;
-    const view = { step: "closed", lessonId: null, episode: null, plan: null, sessionId: null, job: null, error: null, busy: "", message: "" };
-
-    // ---- talking to the local server -------------------------------------------------------------------
-
-    async function request(method, path, body) {
-      const headers = {};
-      if (token) headers[TOKEN_HEADER] = token;
-      if (body !== undefined) headers["Content-Type"] = "application/json";
-      let response;
-      try {
-        response = await callFetch(path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      } catch (_error) {
-        throw { code: "LOCAL_UNREACHABLE", userMessage: "Нет связи с приложением на этом компьютере. Запущен ли сервер (npm run dev)?" };
-      }
-      let payload = null;
-      try { payload = await response.json(); } catch (_error) { payload = null; }
-      if (!response.ok || !payload || payload.status === "error") {
-        throw {
-          code: (payload && payload.code) || "LOCAL_ERROR",
-          userMessage: (payload && payload.userMessage) || "Не удалось выполнить действие. Ничего не изменено.",
-          detail: (payload && payload.detail) || ""
-        };
-      }
-      return payload;
-    }
-
-    async function loadConfig() {
-      const payload = await request("GET", "/api/publish/config");
-      config = payload;
-      token = payload.token;
-      return payload;
-    }
+    const view = { step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
 
     // ---- views -------------------------------------------------------------------------------------------
 
@@ -131,7 +101,7 @@
       return "<p class=\"pub-status pub-warn\">Это занятие нельзя опубликовать: " + (ep.reason === "test_audio" ? "тестовая запись без настоящей озвучки" : "у него нет звука") + ".</p>";
     }
 
-    function cloudLine() {
+    function cloudLine(ep) {
       if (view.plan) {
         const action = view.plan.entry && view.plan.entry.action;
         const text = action === "unchanged" ? "опубликовано, совпадает"
@@ -140,7 +110,8 @@
           : "опубликовано, данные отличаются";
         return "<p class=\"fine\">В облаке: " + esc(text) + ".</p>";
       }
-      return "<p class=\"fine\">В облаке: проверим после входа. Пока ничего не отправляется.</p>";
+      const known = cloud.describe(ep.id);
+      return "<p class=\"fine\">" + (known && known.state !== "unknown" ? "Статус в облаке: " + esc(known.text) + "." : "В облаке: пока не проверено.") + " Пока ничего не отправляется.</p>";
     }
 
     function setupHtml() {
@@ -162,17 +133,34 @@
         + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
     }
 
-    function readyHtml(ep) {
-      return statusLine(ep) + episodeSummary(ep) + cloudLine()
-        + "<form class=\"pub-form\" data-pub-form=\"plan\" autocomplete=\"off\">"
-        + "<p>Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль используется один раз, нигде не сохраняется и не показывается.</p>"
+    function passwordForm(submitLabel, busyLabel, intro) {
+      return "<form class=\"pub-form\" data-pub-form=\"plan\" autocomplete=\"off\">"
+        + "<p>" + intro + "</p>"
         + "<label for=\"pubPassword\" class=\"label\">Пароль</label>"
         + "<input id=\"pubPassword\" class=\"input\" type=\"password\" autocomplete=\"new-password\" autocapitalize=\"off\" spellcheck=\"false\" required>"
-        + "<p class=\"fine\">Дальше вы увидите план. Пока ничего не отправляется и не меняется.</p>"
-        + "<div class=\"actions\"><button type=\"submit\" class=\"btn btn-primary\"" + (view.busy ? " disabled" : "") + ">" + (view.busy === "plan" ? "Составляем план…" : "Войти и составить план") + "</button>"
+        + "<div class=\"actions\"><button type=\"submit\" class=\"btn btn-primary\"" + (view.busy ? " disabled" : "") + ">" + (view.busy ? busyLabel : submitLabel) + "</button>"
         + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\"" + (view.busy ? " disabled" : "") + ">Закрыть</button></div></form>";
     }
 
+    function readyHtml(ep) {
+      const session = cloud.state.session;
+      const head = statusLine(ep) + episodeSummary(ep) + cloudLine(ep);
+      if (cloud.signedIn()) {
+        return head
+          + "<p>Вы вошли в облако как <strong>" + esc(session.email) + "</strong>. Пароль второй раз не нужен: можно составить план для этого занятия.</p>"
+          + "<p class=\"fine\">Дальше вы увидите план. Пока ничего не отправляется и не меняется.</p>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"replan\"" + (view.busy ? " disabled" : "") + ">" + (view.busy === "plan" ? "Составляем план…" : "Составить план") + "</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"logout\"" + (view.busy ? " disabled" : "") + ">Выйти из облака</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\"" + (view.busy ? " disabled" : "") + ">Закрыть</button></div>";
+      }
+      return head + passwordForm("Войти и составить план", "Входим…",
+        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. Дальше вы увидите план; пока ничего не отправляется и не меняется.");
+    }
+
+    function loginHtml() {
+      return passwordForm("Войти в облако", "Входим…",
+        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. После входа статусы занятий проверятся по облаку, а публиковать можно без пароля.");
+    }
     function planHtml(ep, plan) {
       const entry = plan.entry;
       const blocked = plan.blockers.length > 0;
@@ -223,7 +211,7 @@
 
     function errorHtml() {
       const err = view.error;
-      const retry = Boolean(view.sessionId) && RETRY_CODES.indexOf(err.code) !== -1;
+      const retry = Boolean(view.operationId) && RETRY_CODES.indexOf(err.code) !== -1;
       return "<div class=\"notice notice-error\" role=\"alert\"><p>" + esc(err.userMessage) + "</p>"
         + (err.detail ? "<details><summary class=\"fine\">Технические подробности</summary><p class=\"fine\">" + esc(err.detail) + "</p></details>" : "") + "</div>"
         + "<div class=\"actions\">"
@@ -240,6 +228,7 @@
         case "setup": return setupHtml();
         case "review": return reviewHtml(ep);
         case "ready": return readyHtml(ep);
+        case "login": return loginHtml();
         case "plan": return planHtml(ep, view.plan);
         case "running": return runningHtml();
         case "done": return doneHtml();
@@ -251,7 +240,7 @@
       if (!overlay) return;
       const title = view.episode ? view.episode.title : "";
       overlay.innerHTML = "<div class=\"pub-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pubTitle\" tabindex=\"-1\">"
-        + "<h2 id=\"pubTitle\" tabindex=\"-1\">Опубликовать на iPhone</h2>"
+        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
         + (title ? "<p class=\"pub-sub\">" + esc(title) + "</p>" : "")
         + (view.message ? "<p class=\"fine\" role=\"status\">" + esc(view.message) + "</p>" : "")
         + body() + "</div>";
@@ -274,8 +263,9 @@
 
     async function load() {
       try {
-        const cfg = await loadConfig();
-        if (!cfg.configured) { show("setup"); return; }
+        await cloud.load();
+        config = cloud.config();
+        if (!config || !config.configured) { if (!config) throw { userMessage: cloud.state.message }; show("setup"); return; }
         const payload = await request("GET", "/api/publish/episodes/" + encodeURIComponent(view.lessonId));
         view.episode = payload.episode;
         show(payload.episode.state === "approved" ? "ready" : "review", { busy: "" });
@@ -290,7 +280,7 @@
       try {
         const payload = await request("POST", "/api/publish/approve", { lessonId: ep.id, revision: ep.revision, metadataHash: ep.metadataHash });
         view.episode = payload.episode;
-        show("ready", { busy: "", message: "Утверждено. Теперь можно войти и составить план." });
+        show("ready", { busy: "", message: cloud.signedIn() ? "Утверждено. Теперь можно составить план." : "Утверждено. Теперь можно войти и составить план." });
       } catch (error) {
         // A stale review (the episode changed while it was open) shows the fresh values again.
         if (error && error.code === "PUBLISH_REVIEW_STALE") {
@@ -302,23 +292,60 @@
       }
     }
 
+    // `password` only when signing in; with the owner already signed in, planning needs none.
     async function plan(password) {
-      show("ready", { busy: "plan", message: "" });
+      if (!password && !cloud.signedIn()) {
+        show("ready", { busy: "", message: "Вход в облако закончился. Войдите заново." });
+        return;
+      }
+      show("ready", { busy: password ? "login" : "plan", message: "" });
       try {
-        const payload = await request("POST", "/api/publish/plan", { lessonId: view.lessonId, password: password, sessionId: password ? undefined : view.sessionId });
+        if (password) {
+          await cloud.login(password);
+          await cloud.refresh(); // the first live check of the cloud: every card's status
+          view.busy = "plan";
+          render();
+        }
+        const payload = await request("POST", "/api/publish/plan", { lessonId: view.lessonId, operationId: view.operationId || undefined });
         view.plan = payload.plan;
-        view.sessionId = payload.plan.sessionId;
+        view.operationId = payload.plan.operationId;
         show("plan", { busy: "", message: "" });
       } catch (error) {
         if (error && SIGN_IN_CODES.indexOf(error.code) !== -1) {
           show("ready", { busy: "", message: error.userMessage });
           return;
         }
-        if (error && error.code === "PUBLISH_SESSION") view.sessionId = null;
+        if (error && error.code === "PUBLISH_SESSION") {
+          view.operationId = null;
+          await cloud.load(); // the sign-in has ended: the form comes back
+          show("ready", { busy: "", message: error.userMessage });
+          return;
+        }
         fail(error);
       }
     }
 
+    // The sign-in dialog opened from the account bar (no episode).
+    async function signInOnly(password) {
+      show("login", { busy: "login", message: "" });
+      try {
+        await cloud.login(password);
+        await cloud.refresh();
+        await close(true);
+      } catch (error) {
+        show("login", { busy: "", message: (error && error.userMessage) || "Не удалось войти." });
+      }
+    }
+
+    async function signOut() {
+      show("ready", { busy: "logout", message: "" });
+      try {
+        await cloud.logout();
+        show("ready", { busy: "", message: cloud.signedIn() ? cloud.state.message : "Вы вышли из облака." });
+      } catch (error) {
+        show("ready", { busy: "", message: (error && error.userMessage) || "Не удалось выйти." });
+      }
+    }
     function stopPolling() {
       if (pollTimer !== null) { timers.clear(pollTimer); pollTimer = null; }
     }
@@ -326,7 +353,7 @@
     async function startJob(kind) {
       show("running", { job: { kind: kind, state: "running", steps: [], result: null }, busy: "" });
       try {
-        const started = await request("POST", "/api/publish/jobs", { sessionId: view.sessionId, planId: view.plan.planId, kind: kind });
+        const started = await request("POST", "/api/publish/jobs", { operationId: view.operationId, planId: view.plan.planId, kind: kind });
         poll(started.jobId);
       } catch (error) {
         fail(error);
@@ -347,10 +374,12 @@
             return;
           }
           if (job.state === "done") {
-            if (job.result && job.result.verified && job.kind === "apply") view.sessionId = null; // the server ended the session
+            if (job.result && job.result.verified && job.kind === "apply") view.operationId = null; // the server removed the finished plan
+            cloud.load(); // the server has already re-read the cloud: the cards show the new status
             show("done");
             return;
           }
+          cloud.load(); // a failed job may have ended the sign-in
           fail({ code: job.error && job.error.code, userMessage: errorText(job.error), detail: job.error && job.error.detail });
         } catch (error) {
           fail(error);
@@ -368,7 +397,8 @@
         PUBLISH_PRECONDITION: "Данные в облаке изменились, пока шла публикация. Дальше ничего не менялось. Составьте план заново.",
         PUBLISH_PACKAGE_CHANGED: "Файл звука изменился во время публикации. Ничего не отправлено. Составьте план заново.",
         PUBLISH_HTTP: "Supabase не смог выполнить запрос. Повторите позже, это безопасно.",
-        PUBLISH_DENIED: "Supabase отказал в доступе. Проверьте, что вы вошли как владелец."
+        PUBLISH_DENIED: "Supabase отказал в доступе. Проверьте, что вы вошли как владелец.",
+        PUBLISH_SESSION: "Вход в облако закончился во время работы. Войдите заново и составьте план: ничего лишнего не изменено."
       };
       return known[error && error.code] || "Публикация не завершена. Ничего лишнего не изменено; составьте план заново и повторите.";
     }
@@ -380,22 +410,25 @@
     }
 
     async function close(force) {
-      // Not while an upload runs, nor while a request is in flight (it would leave a signed-in session behind).
+      // Not while an upload runs, nor while a request is in flight (the server would be left with a half-made plan).
       if (!overlay || ((view.step === "running" || view.busy) && !force)) return;
       stopPolling();
-      const sessionId = view.sessionId;
+      const operationId = view.operationId;
       overlay.remove();
       overlay = null;
       if (appEl) { appEl.removeAttribute("inert"); appEl.removeAttribute("aria-hidden"); }
       doc.removeEventListener("keydown", onKey, true);
       view.step = "closed";
-      if (opener && opener.isConnected !== false && typeof opener.focus === "function") opener.focus({ preventScroll: true });
+      // The list behind the dialog may have been redrawn (a new cloud status): find the same control again.
+      const back = opener && opener.isConnected !== false ? opener : (openerSelector ? doc.querySelector(openerSelector) : null);
+      if (back && typeof back.focus === "function") back.focus({ preventScroll: true });
       opener = null;
-      if (sessionId && token) {
-        // End the signed-in session on the server (and remove the package copy it made).
-        try { await request("POST", "/api/publish/cancel", { sessionId: sessionId }); } catch (_error) { /* it also expires by itself */ }
+      openerSelector = null;
+      if (operationId) {
+        // Drop the reviewed plan and its package copy on the server. The owner stays signed in for the next episode.
+        try { await request("POST", "/api/publish/cancel", { operationId: operationId }); } catch (_error) { /* it also expires by itself */ }
       }
-      view.sessionId = null;
+      view.operationId = null;
     }
 
     function onKey(event) {
@@ -416,10 +449,11 @@
       else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
     }
 
-    function open(lessonId, openerElement) {
-      if (overlay) return;
+    function mount(lessonId, openerElement) {
       opener = openerElement || doc.activeElement;
-      Object.assign(view, { step: "loading", lessonId: lessonId, episode: null, plan: null, sessionId: null, job: null, error: null, busy: "", message: "" });
+      const action = opener && opener.getAttribute ? opener.getAttribute("data-action") : null;
+      openerSelector = action && action.indexOf("cloud-") === 0 ? "#cloudBar button:not([disabled])" : action ? "[data-action=\"" + action + "\"]" + (opener.getAttribute("data-id") ? "[data-id=\"" + opener.getAttribute("data-id") + "\"]" : "") : null;
+      Object.assign(view, { step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
       overlay = doc.createElement("div");
       overlay.className = "pub-overlay";
       overlay.setAttribute("data-publish-overlay", "");
@@ -435,6 +469,7 @@
         else if (action === "apply") startJob("apply");
         else if (action === "verify") startJob("verify");
         else if (action === "replan") plan("");
+        else if (action === "logout") signOut();
         else if (action === "restart") { view.plan = null; view.error = null; show("loading", { busy: "", message: "" }); load(); }
       });
       overlay.addEventListener("submit", function (event) {
@@ -443,13 +478,31 @@
         const password = field ? field.value : "";
         if (!password) return;
         field.value = ""; // the password lives only in this local variable, for this one call
-        plan(password);
+        if (view.step === "login") signInOnly(password);
+        else plan(password);
       });
+    }
+
+    function open(lessonId, openerElement) {
+      if (overlay) return;
+      mount(lessonId, openerElement);
       render();
       load();
     }
 
-    return { open: open, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
+    // The sign-in dialog from the account bar: no episode, just the password and the first status check.
+    async function openLogin(openerElement) {
+      if (overlay) return;
+      mount(null, openerElement);
+      render();
+      await cloud.load();
+      config = cloud.config();
+      if (!config || !config.configured) show("setup");
+      else if (cloud.signedIn()) await close(true);
+      else show("login", { busy: "" });
+    }
+
+    return { open: open, openLogin: openLogin, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
   }
 
   return { create, STEP_LABELS, CHANGE_LABELS };

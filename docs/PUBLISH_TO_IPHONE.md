@@ -1,8 +1,8 @@
-# Publish to iPhone from the Windows app (issue #46)
+# Publish to iPhone from the Windows app (issues #46 and #51)
 
-Open a saved episode in the learning app on your PC, review it, approve it, sign in as the owner, check the plan,
-confirm, and watch it publish and verify. No PowerShell is needed for the normal flow. Nothing is automatic: every
-step that changes anything is its own button.
+Open the learning app on your PC, see which of your episodes are already in the cloud, sign in to the cloud once, and then
+review, approve and publish episode after episode. No PowerShell is needed for the normal flow. Nothing is automatic:
+every step that changes anything is its own button.
 
 It is a front end for the code that already exists (approval, package export and verification, and the plan/apply/verify
 logic of `npm run cloud-publish`). It adds no cloud backend, no account and no database change.
@@ -22,37 +22,90 @@ row-level security protects the data. Never put the secret or service-role key h
 or service-role value. Optional: `CLOUD_LISTENER_URL` (default `https://japanese-shadowing-listener.vercel.app`),
 the link shown after publishing.
 
-## The flow, step by step
+## «Мои занятия»: the account bar and cloud status (issue #51)
+
+On a wide (desktop) window, «Мои занятия» shows a compact bar and a badge on every episode:
+
+| Bar | Meaning |
+| --- | --- |
+| «Облако iPhone: вход не выполнен. Статусы не проверены.» + «Войти в облако» | The default after every start of the app. Nothing has been asked of the cloud. |
+| «…вы вошли как fgolos@gmail.com. Статусы проверены в 14:05.» + «Обновить статусы», «Выйти из облака» | Signed in, and the badges below come from a catalog read made in this sign-in. |
+| «Статусы устарели: последняя проверка в 14:05.» | Not signed in any more, or the last refresh failed: the badges are the result of that earlier check. |
+
+| Badge | Meaning |
+| --- | --- |
+| «Опубликовано» | The cloud has this recording **and** the same listener details (title, lesson, topics, format, length, coverage note). |
+| «Изменено после публикации» | The cloud has the episode, but another recording or other details (hover shows what differs). Publish again to update it. |
+| «Не опубликовано» | The cloud catalog has no entry for it. |
+| «Не проверено» | The cloud has not been checked in this app run. This is **not** the same as not published. |
+| «Не для облака» | A test recording or an episode without audio: it can never be published. |
+| «… · проверено в 14:05» (dashed) | The result of an earlier check, not the current state of the cloud. |
+
+How the status is made: **one** authenticated read of the whole catalog (the same completeness-proven read that publishing uses, so
+a partial list can never produce a wrong badge), compared in memory with every local episode. The recording is compared by its
+SHA-256 revision, so a replaced MP3 shows as «Изменено». Audio is not downloaded: the badge reflects the **catalog**; use
+«Проверить звук в облаке» in the dialog to read an episode's audio back and verify it.
+
+The last result is kept **in server memory only** (never in a file or in the browser). It survives logout, expiry and a failed
+refresh, labelled as historical with the time of its check, and it is gone when the app restarts (then: «Не проверено»).
+After a publication or a verification the status is refreshed from the live catalog immediately.
+
+## One sign-in per app run (issue #51)
+
+- «Войти в облако» (or the password field of the first publication) signs in as the single owner account. The password is sent once
+  to your own PC (loopback), used for that one sign-in and not kept. After that, you can publish or verify **several different
+  episodes** with no password. Each episode still needs its own approval, its own reviewed plan and its own confirmation.
+- The Supabase session (access and refresh tokens) lives **only in server memory**. It is never written to a file, `localStorage`,
+  a cookie, a URL, a log or an environment variable, and the browser never receives it. The browser holds only the per-run local
+  token that the security guard below requires.
+- Bounded lifetime: **30 minutes without activity** or **8 hours in total**, whichever comes first; also when the app stops.
+  Restarting the app (or Windows) always means signing in again. There is no persistent login.
+- «Выйти из облака» signs out at Supabase (the refresh token stops working) and forgets the session.
+- **Never under a running job.** A plan, an upload, a verification or a status refresh keeps the sign-in busy: logout and cancel are
+  refused (`PUBLISH_BUSY`), the idle and the absolute limits wait, and they end the sign-in right after the work is over. A failed job
+  keeps the sign-in (and its plan, for a retry) until the normal idle limit.
+- The access token is refreshed by the Supabase client shortly before it expires. If Supabase has ended the session meanwhile
+  (for example a sign-out elsewhere), the sign-in ends cleanly and the screen asks for the password again; the error is never
+  presented as a wrong password.
+- The page knows the expiry times: when they pass, the bar and the badges switch to «вход не выполнен» and the historical labels by themselves (and the
+  page asks the server again), and again when you come back to the tab. A job that fails after the cloud may have changed re-reads the catalog; if that
+  fails too, the statuses are marked as historical rather than live.
+- Five wrong passwords in ten minutes lock sign-in for a while.
+
+## Publishing, step by step
 
 1. Run `npm run dev` and open <http://localhost:3000/> (use `localhost` or `127.0.0.1`, not the PC's network name).
-   The dialog exists only on a wide (desktop) window.
 2. Open «Мои занятия». Real-speech episodes have a button «Опубликовать на iPhone» (so does the player). Test
    recordings and text-only episodes do not.
 3. **Review.** You see the title, lesson, format, topics, duration and file size, and whether it is approved.
    «Утвердить для публикации» approves **this recording** and **exactly these details**. Change the audio, title or
    topics later and the approval no longer applies; the dialog says what changed. The listed topics are what you
    *requested*, not proof that they were spoken.
-4. **Sign in.** Type the owner password into the dialog and press «Войти и составить план». The password is sent once to
-   your own PC (loopback), used to sign in to Supabase, and is not kept. It is not stored in a file, the page,
-   the address bar, browser storage or a log. The field is marked so that browsers should not offer to save it; if yours still asks "Save password?", choose "Never" (the page cannot control the browser's own password manager).
+4. **Sign in** (only if you are not signed in yet): type the owner password and press «Войти и составить план». If you are signed
+   in, press «Составить план»; no password is asked. The field is marked so that browsers should not offer to save it; if yours
+   still asks "Save password?", choose "Never" (the page cannot control the browser's own password manager).
 5. **Plan** (nothing has changed yet). Destination, title, file size, what will change, whether audio leaves this PC, how many
    other recordings are in the cloud (they are not touched), the free-tier storage use, and any blocker.
 6. **Confirm.** «Опубликовать на iPhone» sends exactly the plan you saw. If the episode, its approval or the cloud changed
    meanwhile, the plan is refused as stale and nothing is sent.
 7. **Progress and result.** The audio is uploaded and read back (size and SHA-256 checked) before the catalog row points
-   at it; then a final check compares the cloud with what you approved. A link to the iPhone listener appears only after
-   that check passes.
+   at it; then a final check compares the cloud with what you approved, and the badges are refreshed. A link to the iPhone
+   listener appears only after that check passes.
 8. On the iPhone open the listener, sign in with the same account and play it.
+9. For the next episode, repeat from step 2: no password.
 
-Closing the dialog, pressing Escape, or finishing ends the signed-in session and removes the temporary package copy.
-Closing is blocked while an upload is running.
+Closing the dialog or pressing Escape drops the reviewed plan and removes its temporary package copy; you stay signed in. Closing is
+blocked while an upload is running.
 
 ## Errors and retries
 
 | You see | Meaning | What to do |
 | --- | --- | --- |
-| «Не удалось войти» | Wrong password. Five failures in ten minutes lock sign-in for a while. | Retype it. |
-| «Нет связи с Supabase» | A network or service problem. A half-uploaded file is never pointed at. | «Повторить»: it re-plans on the open session, no password again. |
+| «Не удалось войти» | Wrong password. | Retype it. |
+| «Нет связи с Supabase» | A network or service problem. A half-uploaded file is never pointed at. | «Повторить»: it re-plans on the open sign-in, no password again. |
+| «Нет связи с облаком: показаны данные последней проверки» | A status refresh failed; the old badges stay, marked as historical. | «Обновить статусы» again. |
+| «Вход в облако закончился» | Idle or absolute limit, or Supabase ended the session. | «Войти в облако». Nothing was changed. |
+| «Сейчас идёт публикация… выйти и отменить пока нельзя» | A job is running. | Wait for it to finish. |
 | «План устарел» | The episode, approval or cloud changed after the plan. Nothing was sent. | «Повторить» or «Проверить заново». |
 | «Изменилось после утверждения» | Audio, title or topics changed. | Review and approve again. |
 | «Публикация ещё не настроена» | The three `.env` lines are missing. | See the setup above. |
@@ -63,50 +116,63 @@ Closing is blocked while an upload is running.
 - **Loopback only, fail closed.** `/api/publish/*` answers only a client on this PC, only with a `Host` of
   `localhost`, `127.0.0.1` or `[::1]` (this stops DNS rebinding), no proxy headers, a same-origin browser request,
   an `Origin` that equals the page's own, a JSON content type on every change, and a per-run random token that the app's page
-  fetches once and keeps in memory. A page on another site, another machine or a form post is refused (403). The server still
-  listens on all interfaces like the rest of the app; the protection is these per-request checks, which fail closed.
-- **No credentials at rest.** No password, token or recovery value is written to a file, `localStorage`, a URL, a log, a
-  subprocess argument or an environment variable. The Supabase session lives only in server memory (15 minutes of
-  inactivity at most; the idle clock is stopped while a plan or an upload runs and restarts when it ends, so a slow upload
-  never loses its sign-in or package copy) and is signed out when the dialog ends.
+  fetches once and keeps in memory. A page on another site, another machine or a form post is refused (403). This covers every
+  route, including login, logout and the status refresh. The server still listens on all interfaces like the rest of the app; the
+  protection is these per-request checks, which fail closed. There is **no global session a stranger could ride**: without the
+  token, the headers and the loopback peer, a signed-in server is as closed as a signed-out one.
+- **No credentials at rest.** No password, token or recovery value is written to a file, `localStorage`, a cookie, a URL, a log, a
+  subprocess argument or an environment variable (see the sign-in section for the lifetime of the in-memory session).
 - **Same protections as the CLI.** It calls the same planner and applier: preconditions, plan freshness, hash checks,
-  provenance re-checks before the first upload and before the catalog switch, content-addressed objects, no upsert.
-- **One thing at a time.** While a publication is uploading, or a plan is being prepared, any other sign-in or plan is refused
-  (`PUBLISH_BUSY`) and never closes the running one. Cancelling a session that is planning or publishing is refused (PUBLISH_BUSY), and the dialog cannot be closed during a request. Progress of a running job stays available for as long as it runs; a finished result is kept for 10 minutes and then dropped.
+  provenance re-checks before the first upload and before the catalog switch, content-addressed objects, no upsert. A signed-in
+  session changes none of this: the owner is re-proven before every operation, and a plan belongs to one episode and one plan id,
+  not to the sign-in.
+- **One thing at a time.** While a publication is uploading, or a plan is being prepared, any other plan is refused
+  (`PUBLISH_BUSY`) and never disturbs the running one. Progress of a running job stays available for as long as it runs; a
+  finished result is kept for 10 minutes and then dropped.
 - **Only the chosen episode** is exported and planned, never every approved one.
 - **No delete.** There is no unpublish, garbage-collection or delete control or route. Removing a recording from the cloud is
-  still the explicit CLI command.
+  still the explicit CLI command (an unpublish screen is issue #52).
 - **What is published:** the MP3 and the allow-listed listener details only. Source inputs, transcripts, images and
   diagnostics never leave this PC.
 - **The honest limit.** Windows and the iPhone share one Auth identity and so the same RLS permissions. This dialog and the
   phone's read-only look are UI behavior, **not** API-level authorization isolation. Anything holding the owner's session
   could call the Supabase API directly. The accepted trade-off (issue #44 was declined) is keeping that session private.
-- A local web page is trusted code on your PC. Anyone who can run code as you on this PC, or read `.env` and
-  know your password, can publish. That is outside what this feature can defend against.
+  Staying signed in for hours makes that session live longer in this process's memory than a one-publication session did; the
+  idle and absolute limits and «Выйти из облака» bound it.
+- A local web page is trusted code on your PC. Anyone who can run code as you on this PC (and so read this process's memory), or read
+  `.env` and know your password, can publish. That is outside what this feature can defend against.
 
 ## Not included (on purpose)
 
-Unpublish and garbage collection in the UI, automatic or background sync, publishing from the phone, a second account,
-and any database migration. The library on this PC stays the source of truth.
+Persistent sign-in across restarts (if ever wanted: a separately reviewed, opt-in Windows Credential Manager or DPAPI design; never a
+plaintext password), unpublish and garbage collection in the UI (issue #52), automatic or background sync, publishing from the
+phone, a second account, and any database migration. The library on this PC stays the source of truth.
 
 ## Tests (offline: mock Supabase, disposable library; no paid or real call)
 
 - `tests/generation/publish-ui.test.js`: the guard and the endpoints: refusals (wrong host, origin, content type, token,
-  proxy), explicit approval (bound to the exact reviewed recording and details) and stale reviews, one-at-a-time locking, plan is read-only, lockout, only the chosen episode, bytes before pointer, exact
-  plan id, idempotent re-publish, details-only update, stale plans, dropped connection and retry, corrupt read-back,
-  unreachable cloud, no delete routes, session expiry, password never persisted.
-- `prototype/tests/publish-ui.test.js`: the dialog end to end in jsdom against the real server: journey, wrong password,
-  unconfigured, re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests.
+  proxy) on every route including login and logout, login and logout, one sign-in for several episodes, plans bound to their episode,
+  explicit approval (bound to the exact reviewed recording and details) and stale reviews, one-at-a-time locking, parallel tabs, plan is
+  read-only, lockout, only the chosen episode, bytes before pointer, exact plan id, idempotent re-publish, details-only update, stale
+  plans, dropped connection and retry, corrupt read-back, unreachable cloud, no delete routes; cloud status reconciliation (one catalog
+  read, published/different/not published/not for the cloud), historical labelling after a failed refresh and after logout; token
+  refresh and a lost refresh; idle and absolute expiry; busy protection of jobs, plans and refreshes; job record retention; no password
+  or token persisted.
+- `prototype/tests/cloud-library.test.js`: the page-side state: a sign-in past its idle or absolute time is not shown as current, and the page asks the server again at expiry.
+- `prototype/tests/publish-ui.test.js`: the account bar, the badges and the dialog end to end in jsdom against the real server:
+  journey, two episodes with one password, switching episodes, statuses and historical labels, wrong password, unconfigured,
+  re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests.
 
 ## Acceptance (Windows PowerShell, owner)
 
 ```powershell
 cd $HOME\source\git\japanese-shadowing-generator
-# 1. add the three .env lines above (editor of your choice), then:
+# 1. the three .env lines above are in place, then:
 npm run dev
-# 2. open http://localhost:3000/  ->  Мои занятия  ->  an approved real episode  ->  «Опубликовать на iPhone»
-#    approve, enter the owner password, read the plan, confirm, wait for «Готово: опубликовано и проверено»
-# 3. open https://japanese-shadowing-listener.vercel.app on the iPhone, sign in, play, seek
+# 2. open http://localhost:3000/  ->  Мои занятия: the bar says «вход не выполнен», cards say «Не проверено»
+# 3. «Войти в облако», type the owner password: statuses become Опубликовано / Не опубликовано
+# 4. an approved real episode -> «Опубликовано» ones need nothing; for another: «Опубликовать на iPhone» -> plan -> confirm (no password)
+# 5. «Выйти из облака»: badges stay but say «проверено в ЧЧ:ММ»; Ctrl+C and npm run dev again: «Не проверено»
 ```
 
 Nothing has been published from this feature by the automated tests. The first real publication from the dialog is yours.
