@@ -62,7 +62,8 @@ function readConfig(env) {
   return { url, key, email, missing, listenerUrl };
 }
 
-function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now }) {
+// sessionTtlMs and jobKeepMs exist so tests can use short timers; the defaults are the real values.
+function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, sessionTtlMs = SESSION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const publicationRoot = path.dirname(approvalStore.filePath);
   const uiRoot = path.join(publicationRoot, UI_DIR);
@@ -174,16 +175,22 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     await removePackage(session.packageDir);
   }
 
+  // A session that is planning or publishing is never idle: its sign-in and package copy must outlive the work,
+  // however long it takes. The idle clock is stopped while busy and starts again when the work ends.
+  const isBusy = (session) => session.running || session.planning;
+
   function touch(session) {
     clearTimeout(session.timer);
-    session.expiresAt = clock() + SESSION_TTL_MS;
-    session.timer = setTimeout(() => { closeSession(session.id); }, SESSION_TTL_MS);
+    session.timer = null;
+    if (isBusy(session)) return;
+    session.expiresAt = clock() + sessionTtlMs;
+    session.timer = setTimeout(() => { if (!isBusy(session)) closeSession(session.id); }, sessionTtlMs);
     if (session.timer.unref) session.timer.unref();
   }
 
   function sessionFor(sessionId, lessonId) {
     const session = sessions.get(String(sessionId || ""));
-    if (!session || session.expiresAt < clock() || (lessonId && session.lessonId !== lessonId)) {
+    if (!session || (!isBusy(session) && session.expiresAt < clock()) || (lessonId && session.lessonId !== lessonId)) {
       throw new PublishError(CODES.SESSION, "The sign-in expired. Enter the password again.");
     }
     return session;
@@ -260,11 +267,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
       }
       // Only after a successful sign-in: end any older, idle session (one publication at a time).
       await closeAll();
-      session = { id: crypto.randomBytes(24).toString("hex"), lessonId, remote, target, packageDir: null, planFile: null, planId: null, running: false };
+      session = { id: crypto.randomBytes(24).toString("hex"), lessonId, remote, target, packageDir: null, planFile: null, planId: null, running: false, planning: true, timer: null };
       sessions.set(session.id, session);
       opened = true;
     }
     if (session.running) throw new PublishError(CODES.BUSY, "A publication is already running.");
+    session.planning = true;
+    touch(session); // stops the idle clock while planning
 
     try {
       await removePackage(session.packageDir);
@@ -276,10 +285,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
       });
       session.planFile = planned.file;
       session.planId = planned.plan.planId;
+      session.planning = false;
       touch(session);
       return { sessionId: session.id, ...planView(planned.plan, session.target) };
     } catch (error) {
+      session.planning = false;
       if (opened) await closeSession(session.id);
+      else touch(session); // a failed retry keeps the sign-in, subject to the normal idle timeout
       throw error;
     }
   }
@@ -298,8 +310,6 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     touch(session);
     const job = { id: crypto.randomBytes(12).toString("hex"), sessionId: session.id, kind, state: "running", steps: [], result: null, error: null };
     jobs.set(job.id, job);
-    const timer = setTimeout(() => jobs.delete(job.id), JOB_KEEP_MS);
-    if (timer.unref) timer.unref();
 
     const common = { remote: session.remote, email: cfg.email, session: session.target, libraryStore, approvalStore, packageDir: session.packageDir, now: clock };
     (async () => {
@@ -325,7 +335,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         job.state = "error";
         job.error = { code: (error && error.code) || "PUBLISH_UNEXPECTED", detail: String((error && error.message) || "").slice(0, 400) };
       } finally {
-        if (sessions.get(session.id)) session.running = false;
+        if (sessions.get(session.id)) {
+          session.running = false;
+          touch(session); // idle clock restarts, so a failed job can still be retried within the normal timeout
+        }
+        // The result is kept for polling only from the moment the job has finished, never while it runs.
+        const keep = setTimeout(() => jobs.delete(job.id), jobKeepMs);
+        if (keep.unref) keep.unref();
       }
     })();
     return { jobId: job.id };
@@ -338,6 +354,8 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   }
 
   async function cancel(sessionId) {
+    const session = sessions.get(String(sessionId || ""));
+    if (session && isBusy(session)) throw new PublishError(CODES.BUSY, "A publication is in progress and cannot be cancelled.");
     await closeSession(String(sessionId || ""));
   }
 

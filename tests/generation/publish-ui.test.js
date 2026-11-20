@@ -112,7 +112,8 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
   } finally {
     await new Promise((resolve) => { server.close(resolve); server.closeAllConnections && server.closeAllConnections(); });
     await mock.close();
-    await fsp.rm(base, { recursive: true, force: true });
+    // The server's close handler is still removing its package copy; retry if Windows says the folder is busy.
+    await fsp.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
 
@@ -607,6 +608,158 @@ test("a sign-in session expires after inactivity and the package copy goes with 
     await mock.close();
     await fsp.rm(base, { recursive: true, force: true });
   }
+});
+
+// ---- lifecycle: sessions and job records of long-running work -------------------------------------------
+// A service with short timers and the mock Supabase hold gate: work is held far longer than either timer.
+
+const TTL = 120;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (check, what) => { for (let i = 0; i < 400; i += 1) { if (await check()) return; await sleep(10); } assert.fail(`timed out: ${what}`); };
+
+async function withShortTimers(fn) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-ui-life-"));
+  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const approvalStore = createApprovalStore({ libraryRoot: path.join(base, "library") });
+  const mock = await startMockSupabase();
+  const uiDir = path.join(base, "publication", "ui");
+  try {
+    await seedSynthetic({ config: mock.config, audio: mp3(5, 800) });
+    const service = createPublishService({
+      libraryStore, approvalStore, sessionTtlMs: TTL, jobKeepMs: TTL,
+      env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
+    });
+    const id = (await libraryStore.saveLessonPackage(pkg({ title: "Real", audio: mp3(3) }))).lessonId;
+    await approveEpisode({ libraryStore, approvalStore, lessonId: id });
+    const hold = (match) => {
+      let release;
+      const gate = { match, times: 1, hold: new Promise((resolve) => { release = resolve; }) };
+      mock.faults.push(gate);
+      return { gate, release, entered: () => until(() => gate.entered, "the request to reach the hold gate") };
+    };
+    const upload = (method, p) => method === "POST" && p.startsWith("/storage/v1/object/listening-audio/episodes/");
+    const signedIn = () => [...mock.refreshTokens.values()].filter((entry) => !entry.revoked).length;
+    const packages = () => (fs.existsSync(uiDir) ? fs.readdirSync(uiDir).length : 0);
+    await fn({ service, mock, id, hold, upload, signedIn, packages, base });
+    await service.closeAll();
+  } finally {
+    await mock.close();
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+}
+
+test("an uploading publication keeps its sign-in and package past the idle timeout, refuses cancel, and is cleaned up after success", async () => {
+  await withShortTimers(async ({ service, id, hold, upload, signedIn, packages }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    const gate = hold(upload);
+    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    await gate.entered();
+    await sleep(TTL * 4); // far beyond the idle timeout
+    assert.equal(signedIn(), 1, "still signed in");
+    assert.equal(packages(), 1, "the package copy is still there");
+    assert.equal(service.job(jobId).state, "running");
+    await assert.rejects(service.cancel(planned.sessionId), (error) => error.code === "PUBLISH_BUSY");
+    assert.equal(signedIn(), 1, "a refused cancel ends nothing");
+    assert.equal(packages(), 1);
+
+    gate.release();
+    await until(() => service.job(jobId).state !== "running", "the job to finish");
+    const job = service.job(jobId);
+    assert.deepEqual([job.state, job.result.verified], ["done", true], JSON.stringify(job));
+    await until(() => signedIn() === 0 && packages() === 0, "cleanup after success");
+  });
+});
+
+test("a failed job keeps its session for a retry until the normal idle timeout, which then cleans it up", async () => {
+  await withShortTimers(async ({ service, mock, id, upload, signedIn, packages }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    mock.faults.push({ match: upload, times: 1, drop: true });
+    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    await until(() => service.job(jobId).state === "error", "the job to fail");
+    assert.equal(service.job(jobId).error.code, "PUBLISH_NETWORK");
+    assert.equal(signedIn(), 1, "the session survives a failed job");
+
+    // Within the idle timeout the retry works without a password (this also restarts the idle clock).
+    await sleep(TTL / 3);
+    const retry = await service.plan({ lessonId: id, sessionId: planned.sessionId });
+    const again = service.startJob({ sessionId: retry.sessionId, planId: retry.planId, kind: "apply" });
+    await until(() => service.job(again.jobId).state !== "running", "the retry to finish");
+    assert.equal(service.job(again.jobId).state, "done");
+    await until(() => signedIn() === 0 && packages() === 0, "cleanup after the verified retry");
+  });
+});
+
+test("a failed job that is not retried expires: sign-out and package removal happen after the idle timeout, not before", async () => {
+  await withShortTimers(async ({ service, mock, id, upload, signedIn, packages }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    mock.faults.push({ match: upload, times: 1, drop: true });
+    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    await until(() => service.job(jobId).state === "error", "the job to fail");
+    assert.equal(signedIn(), 1);
+    assert.equal(packages(), 1);
+    await until(() => signedIn() === 0 && packages() === 0, "idle expiry");
+    await assert.rejects(service.plan({ lessonId: id, sessionId: planned.sessionId }), (error) => error.code === "PUBLISH_SESSION");
+  });
+});
+
+test("planning is protected like publishing: the idle timeout cannot end a session mid-plan, and cancel is refused until it finishes", async () => {
+  await withShortTimers(async ({ service, mock, id, hold, signedIn, packages }) => {
+    const first = await service.plan({ lessonId: id, password: PASSWORD });
+    const gate = hold((method, p) => method === "GET" && p === "/rest/v1/episodes");
+    const replanning = service.plan({ lessonId: id, sessionId: first.sessionId });
+    await gate.entered();
+    await sleep(TTL * 4);
+    assert.equal(signedIn(), 1, "the session survived the idle timeout during the plan");
+    assert.equal(packages(), 1);
+    await assert.rejects(service.cancel(first.sessionId), (error) => error.code === "PUBLISH_BUSY");
+    gate.release();
+    const second = await replanning;
+    assert.equal(second.sessionId, first.sessionId);
+    const started = service.startJob({ sessionId: second.sessionId, planId: second.planId, kind: "apply" });
+    await until(() => service.job(started.jobId).state !== "running", "the job to finish");
+    assert.equal(service.job(started.jobId).state, "done");
+    void mock;
+  });
+});
+
+test("cancel on an idle session still ends it at once, and a session is cleaned up when idle time runs out", async () => {
+  await withShortTimers(async ({ service, id, signedIn, packages }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    await service.cancel(planned.sessionId);
+    assert.deepEqual([signedIn(), packages()], [0, 0]);
+
+    const idle = await service.plan({ lessonId: id, password: PASSWORD });
+    assert.equal(signedIn(), 1);
+    await until(() => signedIn() === 0 && packages() === 0, "idle expiry");
+    await assert.rejects(service.plan({ lessonId: id, sessionId: idle.sessionId }), (error) => error.code === "PUBLISH_SESSION");
+  });
+});
+
+test("a long-running job stays available for polling; its result is kept only after it finishes, then cleaned up", async () => {
+  await withShortTimers(async ({ service, id, hold, upload }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    const gate = hold(upload);
+    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    await gate.entered();
+    await sleep(TTL * 5); // five times the retention period, with the job still running
+    assert.equal(service.job(jobId).state, "running", "a running job is never reported as unknown");
+
+    gate.release();
+    await until(() => service.job(jobId).state !== "running", "the job to finish");
+    assert.equal(service.job(jobId).state, "done", "the result is available right after the job ends");
+    await until(() => { try { service.job(jobId); return false; } catch (error) { return error.code === "PUBLISH_SESSION"; } }, "the finished record to be cleaned up");
+  });
+});
+
+test("a failed job record is also kept for a while after it ends and then cleaned up", async () => {
+  await withShortTimers(async ({ service, mock, id, upload }) => {
+    const planned = await service.plan({ lessonId: id, password: PASSWORD });
+    mock.faults.push({ match: upload, times: 1, drop: true });
+    const { jobId } = service.startJob({ sessionId: planned.sessionId, planId: planned.planId, kind: "apply" });
+    await until(() => service.job(jobId).state === "error", "the job to fail");
+    assert.equal(service.job(jobId).error.code, "PUBLISH_NETWORK");
+    await until(() => { try { service.job(jobId); return false; } catch (error) { return error.code === "PUBLISH_SESSION"; } }, "the failed record to be cleaned up");
+  });
 });
 
 test("the password is used once: not in any file, response, URL, header, log line or the saved plan", async () => {

@@ -67,11 +67,12 @@ Closing is blocked while an upload is running.
   listens on all interfaces like the rest of the app; the protection is these per-request checks, which fail closed.
 - **No credentials at rest.** No password, token or recovery value is written to a file, `localStorage`, a URL, a log, a
   subprocess argument or an environment variable. The Supabase session lives only in server memory (15 minutes of
-  inactivity at most) and is signed out when the dialog ends.
+  inactivity at most; the idle clock is stopped while a plan or an upload runs and restarts when it ends, so a slow upload
+  never loses its sign-in or package copy) and is signed out when the dialog ends.
 - **Same protections as the CLI.** It calls the same planner and applier: preconditions, plan freshness, hash checks,
   provenance re-checks before the first upload and before the catalog switch, content-addressed objects, no upsert.
 - **One thing at a time.** While a publication is uploading, or a plan is being prepared, any other sign-in or plan is refused
-  (`PUBLISH_BUSY`) and never closes the running one. The dialog cannot be closed during a request.
+  (`PUBLISH_BUSY`) and never closes the running one. Cancelling a session that is planning or publishing is refused (PUBLISH_BUSY), and the dialog cannot be closed during a request. Progress of a running job stays available for as long as it runs; a finished result is kept for 10 minutes and then dropped.
 - **Only the chosen episode** is exported and planned, never every approved one.
 - **No delete.** There is no unpublish, garbage-collection or delete control or route. Removing a recording from the cloud is
   still the explicit CLI command.
