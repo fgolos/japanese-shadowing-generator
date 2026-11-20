@@ -1875,11 +1875,14 @@
   function readCreateHandoff(search) {
     const params = new URLSearchParams(String(search || ""));
     const list = function (name) { return String(params.get(name) || "").split(",").map(function (id) { return id.trim(); }).filter(Boolean); };
+    // Optional: a suggested format and a marker that the request comes from a Home suggestion. Both only
+    // shape the prepared form; the controller checks the format against the known ones.
+    const extras = { format: String(params.get("format") || "").trim(), fromIdea: params.get("from") === "home" };
     if (params.has("current")) {
-      return { currentTopicIds: list("current"), reviewTopicIds: list("review") };
+      return Object.assign({ currentTopicIds: list("current"), reviewTopicIds: list("review") }, extras);
     }
     if (params.has("topics")) {
-      return { lessonNumber: Number(params.get("lesson")), topicIds: list("topics") };
+      return Object.assign({ lessonNumber: Number(params.get("lesson")), topicIds: list("topics") }, extras);
     }
     return null;
   }

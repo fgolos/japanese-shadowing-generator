@@ -40,15 +40,25 @@
   // generator prepares its form from them. No selection gives the plain generator link.
   function buildCreateUrl(selection) {
     const source = selection || {};
+    // `format` and `from=home` only prepare the form (a suggestion from Home); the generator page validates them.
+    const extras = (query) => {
+      if (source.format) {
+        query.set("format", source.format);
+      }
+      if (source.fromIdea) {
+        query.set("from", "home");
+      }
+      return query;
+    };
     if (source.mixedReview) {
-      const query = new URLSearchParams({
+      const query = extras(new URLSearchParams({
         current: source.mixedReview.currentTopicIds.join(","),
         review: source.mixedReview.reviewTopicIds.join(",")
-      });
+      }));
       return `/create?${query}`;
     }
     if (source.lessonNumber && source.topicIds && source.topicIds.length > 0) {
-      const query = new URLSearchParams({ lesson: String(source.lessonNumber), topics: source.topicIds.join(",") });
+      const query = extras(new URLSearchParams({ lesson: String(source.lessonNumber), topics: source.topicIds.join(",") }));
       return `/create?${query}`;
     }
     return "/create";

@@ -25,6 +25,8 @@
 (function (globalScope) {
   const COURSE_NAME = "Minna no Nihongo";
   const DEFAULT_PRACTICE_FORMAT = "active_production_drill";
+  // The formats a hand-over link may select: the ones the generator form offers (never "auto", which is the form's own default).
+  const HANDOFF_FORMATS = Object.freeze(["active_production_drill", "guided_grammar_lesson", "progressive_sentence_drill", "dialogue_practice"]);
   const DEFAULT_PRACTICE_LENGTH = "normal";
   const LESSON_STATUS_LABELS = Object.freeze({ studying: "изучаю" });
   const MIN_LESSON = 1;
@@ -390,6 +392,7 @@
     mixedRefreshed: "Запрос смешанного повторения обновлён. Пока ничего не создано.",
     mixedUnchanged: "Запрос смешанного повторения уже подготовлен.",
     handoff: "Запрос подготовлен из тем, выбранных в разделе «Практика». Проверьте его и нажмите «Создать занятие». Ничего ещё не создано.",
+    handoffIdea: "Запрос подготовлен по предложению с главной страницы. Проверьте его, при желании измените текст, формат и длину, и только потом нажмите «Создать занятие». Ничего ещё не создано.",
     handoffInvalid: "Не удалось подготовить запрос: темы из ссылки не найдены в каталоге или относятся к разным урокам. Выберите темы в карточке ниже.",
     notTagged: "Темы в библиотеку сохранены не будут: для этого урока не отмечена ни одна самостоятельная грамматическая тема (слова-помощники и правила сами по себе не считаются).",
     migrated: "Ваши сохранённые данные об обучении обновлены: «пройденные уроки» теперь определяются по текущему уроку, а введённый вами фокус сохранён (точные совпадения стали темами). Нажмите «Изменить» и «Сохранить», чтобы записать это."
@@ -892,9 +895,15 @@
         languageForCues: "ru"
       });
       if (prepared) {
+        // A suggested format (from a Home suggestion) replaces the default one. Only for an ordinary request and only
+        // a format the form really offers: a Mixed Review is always the drill, and an unknown value is ignored.
+        if (!mixed && HANDOFF_FORMATS.indexOf(data.format) !== -1 && typeof form.setFormat === "function") {
+          form.setFormat(data.format);
+        }
         // An ordinary request with no standalone grammar target saves no library tags: say so.
         const untagged = !mixed && !currentTopics.some(function (topic) { return topic.kind === "target"; });
-        setStatus(untagged ? MESSAGES.handoff + " " + MESSAGES.notTagged : MESSAGES.handoff);
+        const message = data.fromIdea === true ? MESSAGES.handoffIdea : MESSAGES.handoff;
+        setStatus(untagged ? message + " " + MESSAGES.notTagged : message);
       }
       return prepared;
     }
