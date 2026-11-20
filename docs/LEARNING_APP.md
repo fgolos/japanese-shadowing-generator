@@ -42,9 +42,9 @@ scaffolds have nothing to play.
 
 ## Screens
 
-- **Главная**: the episode to continue (from the saved position), the current lesson, quick paths,
-  more to listen to, the queue and a way to the generator. With no study-ready episode it says so
-  and points to the generator. No fictional cards.
+- **Главная**: the episode to continue (from the saved position), the current lesson, **«Что создать
+  дальше»** (below), quick paths, more to listen to, the queue and a way to the generator. With no
+  study-ready episode it says so and points to the generator. No fictional cards.
 - **Практика**: *По уроку* (a lesson and its catalog topics, current lesson preselected) and
   *Повторение* (Mixed Review from the Study Context's current and earlier topics). Results come from
   `GET /api/library/episodes?topics=...&ready=true` or `?current=...&review=...&ready=true`, grouped
@@ -56,6 +56,41 @@ scaffolds have nothing to play.
 - **Плеер**: play/pause, ±15 s, seek, speed, previous/next, favourite and the queue (add, reorder,
   remove, clear). A mini player shows on the other screens. Media Session metadata and controls are
   set where the browser supports them; this is **not verified on iPhone**.
+
+## Home: ideas for the next podcast («Что создать дальше»)
+
+Two or three ideas for what to create next, shown on a desktop-width window (creating is a desktop
+action, so a phone does not show them). They are computed in the browser by `prototype/app/next-ideas.js`
+from three things the app already has: the saved **Study Context** (current lesson, chosen topics, chosen
+review topics), the verified **catalog**, and the lean metadata of the **study-ready** episodes. No model
+call, no new endpoint, no stored state.
+
+| Idea | Built from | Opens |
+| --- | --- | --- |
+| **Текущий урок**: "Практика урока 25: ～たら, ～ても" | the grammar targets chosen for the current lesson, least-recorded first | `/create?lesson=…&topics=…&from=home` |
+| **Повторение**: a Mixed Review, or an ordinary review of one earlier lesson | the review topics you chose; with none chosen, the nearest earlier lesson with grammar topics, **labelled as a fallback** | `/create?current=…&review=…&from=home` or `/create?lesson=…&topics=…&from=home` |
+| **Разговор**: "Диалог: …" | the same current topics (or the reviewed lesson when no current topic is chosen) | `/create?lesson=…&topics=…&format=dialogue_practice&from=home` |
+
+How they are chosen:
+
+- A topic is a **gap** when no study-ready episode was *created with* it (a dialogue idea checks dialogues only). Ideas
+  that fill a gap come first; with equal gaps the order is current lesson, review, conversation. At most three ideas, at most
+  two topic names in a title (then «и ещё N»).
+- Only **study-ready** episodes count. A mock tone or a text-only scaffold is never coverage.
+- Wording is honest: «нет занятий по теме» means the topic was never *chosen at creation*. The server stores what was
+  requested, not what was proven to be spoken, and Home says "это не проверка, что она прозвучала". Nothing is called
+  learned, mastered or covered.
+- Nothing is invented. Topics come from your Study Context or, for the review fallback, from the catalog; a lesson the
+  catalog has no verified topics for gets one explanation instead of an idea, a missing Study Context gets one "укажите,
+  на каком вы уроке" step, a focus of only supporting words or usage rules asks for a grammar topic, and a starter
+  (never saved) Study Context is flagged.
+- An empty library works: every topic is a gap, and the empty-library message stays.
+
+Each idea has a Russian title, one sentence on why, the format, and «Подготовить запрос». The link opens the **existing**
+`/create` page with the request text, format and library tags prepared **and editable**; the status line there says it was
+prepared from a Home suggestion. **Nothing is generated and nothing is paid until you press «Создать занятие» on that page.**
+The link's `format` is honoured only if it is one of the four offered formats (never `auto`, a retired format or any other
+text), and a Mixed Review is always the drill. Opening an idea does not change the saved Study Context.
 
 ## How the player works
 
@@ -86,6 +121,7 @@ streams from the file instead of base64 inside JSON, so seeking works.
 
 - `/create?lesson=25&topics=mn-25-tara,mn-25-temo` for an ordinary request
 - `/create?current=...&review=...` for a Mixed Review
+- an optional `format=dialogue_practice` (or another of the four offered formats) and `from=home` (the request comes from a Home idea)
 
 The generator validates the ids against the catalog, prepares its usual editable request and its
 library tags (the same flow as the Study Context shortcut), and says so. It **does not change the saved
@@ -100,6 +136,7 @@ shows only "Создание занятий доступно на компьют
 | `index.html`, `app.css` | page shell and styles (visual direction from `/ux-preview/`, no demo code) |
 | `learning-format.js` | pure Russian text helpers |
 | `learning-api.js` | the only code that calls the server; search query and generator link builders |
+| `next-ideas.js` | pure logic for the Home ideas (no DOM, no network) |
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
 | `app.js` | the views and event wiring (plain DOM, no framework) |
 
@@ -114,7 +151,10 @@ the server's validated results.
 - `prototype/tests/learning-player.test.js`: the player against a fake audio element.
 - `prototype/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
-  handoff, Russian-only copy.
+  handoff, Russian-only copy, and the Home ideas end to end (the idea's own link opened on the real `/create`
+  page: prepared and editable, no generation, an explicit click needed).
+- `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
+  fallbacks, missing context, wording).
 
 They use fake MP3 bytes and a fake media element. They check the wiring and the transport, **not** that
 a given browser or iPhone decodes the audio.
@@ -141,6 +181,10 @@ npm run dev
    press "Слушать очередь с начала" and let the first one end: the next starts on its own.
 7. **Handoff:** in "Практика" press "Создать занятие": the generator opens with the request and library
    tags prepared, and nothing is generated until you press «Создать занятие».
+8. **Home ideas (no CLI needed):** open <http://localhost:3000/> in a wide window. Under "Сейчас в учебнике" you see
+   "Что создать дальше" with two or three cards. Press «Подготовить запрос» on "Диалог: …": `/create` opens with the
+   format «Диалоги», the request text and the library tags already filled in, and the status line says it comes from a
+   Home suggestion. Edit anything you like, or just go back. Nothing is created until you press «Создать занятие».
 
 Until step 3 has been done with a real Azure MP3, **real-audio acceptance is pending**: the automated
 tests cannot prove it.

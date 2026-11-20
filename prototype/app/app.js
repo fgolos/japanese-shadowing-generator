@@ -78,6 +78,8 @@
     loaded: false,
     loadError: false,
     studyContext: null,
+    studyContextIsSeed: false, // the Study Context is still the starter value, never saved by the owner
+    catalogLoaded: false,      // false when /api/minna-catalog failed (different from a lesson without topics)
     runtime: null,          // { appMode, label, warning } from /api/runtime-modes, or null
     topics: new Map(),      // catalog topic id -> { ...topic, lessonNumber }
     lessons: []             // [{ lessonNumber, topics }] only lessons that list topics
@@ -217,6 +219,46 @@
       return "<p class=\"boundary\">Создание занятий доступно на компьютере. Здесь можно слушать уже готовые.</p>";
     }
     return "<a class=\"btn btn-quiet\" data-create href=\"" + esc(Api.buildCreateUrl(selection)) + "\">" + icon("create") + "<span>" + esc(label || "Создать занятие") + "</span></a>";
+  }
+
+  // "Что создать дальше": up to three ideas for the next podcast, from the Study Context, the verified
+  // catalog and what the saved real-speech episodes were created with. An idea only OPENS the generator
+  // page with a prepared, editable request; nothing is generated until the learner presses the
+  // generate button there. Hidden on a phone (creating is a desktop action).
+  function ideasSection() {
+    if (!isDesktop()) {
+      return "";
+    }
+    const result = globalScope.NextIdeas.suggestNext({
+      context: data.studyContext,
+      topics: data.topics,
+      lessons: data.lessons,
+      records: allRecords(),
+      isSeed: data.studyContextIsSeed,
+      catalogLoaded: data.catalogLoaded
+    });
+    const items = result.ideas.map(function (idea) {
+      // Only a non-default format is put in the link: the generator's default for a lesson request is already the drill.
+      const href = idea.href || Api.buildCreateUrl(Object.assign({}, idea.selection, {
+        format: idea.format && idea.format !== globalScope.NextIdeas.FORMAT_DRILL ? idea.format : "",
+        fromIdea: true
+      }));
+      return "<li class=\"card idea idea-" + esc(idea.kind) + "\" data-idea=\"" + esc(idea.id) + "\">"
+        + "<p class=\"eyebrow\">" + esc(idea.kindLabel) + "</p>"
+        + "<h3 class=\"idea-title\">" + rich(idea.title) + "</h3>"
+        + "<p class=\"idea-why\">" + esc(idea.why) + "</p>"
+        + (idea.formatLabel ? "<p class=\"fine\">Формат: " + esc(idea.formatLabel) + "</p>" : "")
+        + "<div class=\"actions\"><a class=\"btn " + (idea.kind === "setup" ? "btn-quiet" : "btn-primary") + "\" data-idea-link href=\"" + esc(href) + "\">"
+        + (idea.kind === "setup" ? "" : icon("create")) + "<span>" + esc(idea.cta || "Подготовить запрос") + "</span></a></div></li>";
+    }).join("");
+    const notes = result.notes.map(function (note) { return "<p class=\"fine\">" + esc(note) + "</p>"; }).join("");
+    const hasCreateIdea = result.ideas.some(function (idea) { return idea.kind !== "setup"; });
+    return "<section class=\"ideas\" aria-labelledby=\"ideas-h\"><h2 id=\"ideas-h\">Что создать дальше</h2>"
+      + "<p class=\"fine\">Предложения строятся по вашему уроку, вашим темам и готовым занятиям. «Нет занятий по теме» значит, что тему ни разу не выбирали при создании. Это не проверка, что она прозвучала, и не оценка вашего знания.</p>"
+      + notes
+      + "<ol class=\"ideas-list\">" + items + "</ol>"
+      + (hasCreateIdea ? "<p class=\"fine\">Откроется страница создания с готовым запросом, который можно изменить. Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там.</p>" : "")
+      + "</section>";
   }
 
   function loadFailedHtml() {
@@ -433,7 +475,7 @@
       + "<div class=\"actions\">" + createLink(null, "Открыть страницу создания") + "</div></section>";
 
     return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
-      + modeNotice() + hero + lessonCard + quick + continueSection + queueCard + createCard + "</div>";
+      + modeNotice() + hero + lessonCard + ideasSection() + quick + continueSection + queueCard + createCard + "</div>";
   }
 
   // ---------------------------------------------------------------------------
@@ -1138,6 +1180,8 @@
       : null;
     // The study context and the catalog are helpful but not required to listen.
     data.studyContext = results[0].status === "fulfilled" ? results[0].value.studyContext : null;
+    data.studyContextIsSeed = results[0].status === "fulfilled" && results[0].value.isSeed === true;
+    data.catalogLoaded = results[1].status === "fulfilled";
     indexCatalog(results[1].status === "fulfilled" ? results[1].value : null);
     if (results[2].status === "fulfilled") {
       data.records = new Map((results[2].value.episodes || []).map(function (record) { return [record.id, record]; }));
