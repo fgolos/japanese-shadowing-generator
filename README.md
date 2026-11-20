@@ -34,6 +34,11 @@ reviewed plan for private listening on an iPhone: architecture options, trust bo
 real-speech episodes, and checklists. Nothing is deployed. `npm run publication -- list` is an offline tool
 that approves episodes and writes a local package folder; it never uploads anything.
 
+**Private Supabase proof of concept (stage 2b, nothing deployed).** [supabase/README.md](supabase/README.md) is the runbook for a small,
+free-tier, synthetic-data-only proof: reviewed SQL migrations with owner-only row-level security and a private bucket, an isolated test page in
+`cloud-poc/`, and `npm run cloud-poc -- verify`, which checks anonymous and stranger access, signed-URL `Range` (206) and expiry against a real
+project once you have created one. It is tested offline (including on a throw-away local PostgreSQL); no Supabase project exists yet.
+
 **UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
 "learning companion" lives at `/ux-preview/` (run `npm run dev`, then open
 <http://localhost:3000/ux-preview/>). It uses clearly labelled demo data, simulated

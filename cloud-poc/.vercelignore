@@ -1,0 +1,8 @@
+# Keep stray files out of a `vercel deploy` of this folder (the CLI does not read .gitignore).
+# config.js is deliberately NOT listed: it holds only the public project URL and publishable key.
+.env
+.env.*
+*.md
+*.pem
+*.key
+node_modules
