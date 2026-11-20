@@ -97,6 +97,41 @@ After a publication or a verification the status is refreshed from the live cata
 Closing the dialog or pressing Escape drops the reviewed plan and removes its temporary package copy; you stay signed in. Closing is
 blocked while an upload is running.
 
+## Removing one episode from the cloud («Удалить из облака», issue #52)
+
+Removes **one** episode from your private Supabase, **without touching the local recording**. The local episode, its audio, its
+metadata and its approval stay exactly as they are, so it can be published again the ordinary way. It is a different button
+(red outline) from «Опубликовать на iPhone», offered only in «Мои занятия», only on the desktop, and only for an episode that the
+**live** cloud check of the current sign-in shows as published (or changed after publication). After sign-out or expiry the button
+disappears until the statuses are checked again.
+
+1. Press «Удалить из облака» on the episode. Signed in: the plan appears at once; otherwise the password is asked first (once per app run).
+2. **Read-only plan.** Title, episode id, destination, whether the catalog row will be removed, and how many audio files (current and
+   older versions) and how many bytes will be removed. It states «Локальное занятие останется на компьютере». It warns that removal cannot be undone, that the
+   iPhone stops listing the episode after it refreshes, that signed links issued earlier may keep working until they expire, and that
+   copies already on devices are not cleared. Nothing has been removed yet.
+3. **Dedicated confirmation.** The delete button stays disabled until you type `УДАЛИТЬ`; the server refuses the job without that word too.
+4. **Last published episode.** The plan is blocked by default (the CLI's `--allow-empty-catalog` guard). The dialog shows why and offers a separate
+   «Понимаю, удалить последнее занятие…» step, which makes a new plan with that permission; you still type the word. The synthetic
+   `poc-synthetic-tone` record is never a target and never counts as an episode.
+5. **Result.** The same apply as the CLI re-plans from the live cloud and refuses unless the plan is identical (otherwise «План устарел», nothing
+   removed), removes the **catalog row first**, then only this episode's audio files (re-reading the catalog before each, so a file a row points
+   at is never removed), and then reads the cloud again to confirm nothing is left. The badge becomes «Не опубликовано».
+6. **Partial failure.** If the connection or Supabase fails midway, the dialog says it may be partial and lists what did happen (for example «Запись
+   убрана из каталога»); no success is claimed. «Составить план заново» (no password) plans only what is left and finishes safely. Planning
+   an episode that is already gone says there is nothing to remove.
+
+Only the exact UUID of a local library episode can be chosen: anything else (including `poc-synthetic-tone`, malformed ids and
+test recordings) is refused before Supabase is asked anything. It is not garbage collection, bulk removal or synchronization.
+
+### Testing it safely first (before any real removal)
+
+1. Use a disposable library and the mock Supabase of the test suite (`npm test`); it deletes nothing real.
+2. For a manual look with real settings but nothing at stake, open the dialog and read the plan, then press «Отмена»: a plan is read-only
+   and cancelling removes nothing. Never type `УДАЛИТЬ` on a real episode until you separately decide to.
+3. For a real removal, pick a throwaway episode you published for the purpose, note its id from the plan, and re-check afterwards that the
+   other episodes and `poc-synthetic-tone` are still listed on the iPhone and that the local episode is still in «Мои занятия».
+
 ## Errors and retries
 
 | You see | Meaning | What to do |
@@ -130,8 +165,8 @@ blocked while an upload is running.
   (`PUBLISH_BUSY`) and never disturbs the running one. Progress of a running job stays available for as long as it runs; a
   finished result is kept for 10 minutes and then dropped.
 - **Only the chosen episode** is exported and planned, never every approved one.
-- **No delete.** There is no unpublish, garbage-collection or delete control or route. Removing a recording from the cloud is
-  still the explicit CLI command (an unpublish screen is issue #52).
+- **Removal is one episode, separately.** «Удалить из облака» (see below) is the only removal: there is no delete-everything,
+  garbage-collection or overwrite route. It reuses the CLI's `unpublish` plan and apply, behind this same guard and owner session.
 - **What is published:** the MP3 and the allow-listed listener details only. Source inputs, transcripts, images and
   diagnostics never leave this PC.
 - **The honest limit.** Windows and the iPhone share one Auth identity and so the same RLS permissions. This dialog and the
@@ -145,7 +180,7 @@ blocked while an upload is running.
 ## Not included (on purpose)
 
 Persistent sign-in across restarts (if ever wanted: a separately reviewed, opt-in Windows Credential Manager or DPAPI design; never a
-plaintext password), unpublish and garbage collection in the UI (issue #52), automatic or background sync, publishing from the
+plaintext password), garbage collection and bulk removal in the UI, automatic or background sync, publishing from the
 phone, a second account, and any database migration. The library on this PC stays the source of truth.
 
 ## Tests (offline: mock Supabase, disposable library; no paid or real call)
@@ -154,14 +189,18 @@ phone, a second account, and any database migration. The library on this PC stay
   proxy) on every route including login and logout, login and logout, one sign-in for several episodes, plans bound to their episode,
   explicit approval (bound to the exact reviewed recording and details) and stale reviews, one-at-a-time locking, parallel tabs, plan is
   read-only, lockout, only the chosen episode, bytes before pointer, exact plan id, idempotent re-publish, details-only update, stale
-  plans, dropped connection and retry, corrupt read-back, unreachable cloud, no delete routes; cloud status reconciliation (one catalog
+  plans, dropped connection and retry, corrupt read-back, unreachable cloud, only the one-episode removal route; cloud status reconciliation (one catalog
   read, published/different/not published/not for the cloud), historical labelling after a failed refresh and after logout; token
   refresh and a lost refresh; idle and absolute expiry; busy protection of jobs, plans and refreshes; job record retention; no password
-  or token persisted.
+  or token persisted. **Removal (#52):** exact single episode with several audio revisions, catalog row before objects, unchanged local
+  library and approvals (byte-for-byte), the confirmation word, plan kinds that cannot be swapped, stale plans, the last-episode guard
+  and its explicit opt-in, protected and malformed ids, extra request fields, ended or lost sign-in, partial failure with a safe re-plan,
+  nothing-to-do, referenced objects never removed, hostile requests, busy protection, republishing afterwards.
 - `prototype/tests/cloud-library.test.js`: the page-side state: a sign-in past its idle or absolute time is not shown as current, and the page asks the server again at expiry.
 - `prototype/tests/publish-ui.test.js`: the account bar, the badges and the dialog end to end in jsdom against the real server:
   journey, two episodes with one password, switching episodes, statuses and historical labels, wrong password, unconfigured,
-  re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests.
+  re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests; removal: visibility of the
+  button, the read-only plan, the confirmation word, the full removal and badge, the last-episode step, stale and partial failures, expired sign-in.
 
 ## Acceptance (Windows PowerShell, owner)
 

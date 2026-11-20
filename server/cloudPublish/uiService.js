@@ -13,7 +13,10 @@
 // The password is used once and is never kept, logged, returned or written; the tokens never leave this process.
 // The sign-in ends by logout, idle time, an absolute lifetime or server stop, but never under a running job.
 // It also keeps the last cloud catalog read (in memory) to show which local episodes are published.
-// Sync never deletes: there is no unpublish here, and the synthetic test fixture is never touched.
+// Sync never deletes. The one removal is "unpublish ONE episode" (issue #52): the same reviewed `unpublish` plan
+// and `applyPlanFile` as the CLI (exact UUID selection, stale-plan check, catalog row first, then only that
+// episode's objects, last-episode guard), behind its own plan, typed confirmation and job. The local library and the
+// approvals are never touched, and the synthetic test fixture is never a target.
 
 const crypto = require("node:crypto");
 const fsp = require("node:fs/promises");
@@ -22,9 +25,9 @@ const path = require("node:path");
 const { inspectEpisodes, approveEpisode, exportPackage, STATUS } = require("../publication/publicationPackage");
 const { LESSON_ID_PATTERN } = require("../publication/approvalStore");
 const { createRemote } = require("./remote");
-const { CODES, PublishError, hashOf, formatBytes, UUID_PATTERN } = require("./common");
+const { CODES, PublishError, hashOf, formatBytes, objectPathOf, UUID_PATTERN } = require("./common");
 const { openOwnerSession, planOperation, applyPlanFile, verifyRemote } = require("./publisher");
-const { rowDiffs } = require("./plan");
+const { rowDiffs, computeUnpublishPlan } = require("./plan");
 
 // The owner sign-in: idle and absolute lifetimes. A plan that is reviewed but not run keeps its package copy for OPERATION_TTL_MS.
 const OWNER_IDLE_MS = 30 * 60 * 1000;
@@ -35,9 +38,13 @@ const MAX_PASSWORD_ATTEMPTS = 5;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const DEFAULT_LISTENER_URL = "https://japanese-shadowing-listener.vercel.app";
 const UI_DIR = "ui";
+// What the owner types to start a removal. The screen shows it; the server insists on it.
+const REMOVE_CONFIRMATION = "УДАЛИТЬ";
 
 // Progress steps, from the lines the shared apply code logs. Only fixed step names leave this module.
 const STEP_PATTERNS = Object.freeze([
+  [/^catalog row removed/, "row_removed"],
+  [/^object removed/, "object_removed"],
   [/^uploaded: /, "uploaded"],
   [/^already present: /, "already_present"],
   [/^verified size and SHA-256/, "verified_upload"],
@@ -375,9 +382,10 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     if (op.timer.unref) op.timer.unref();
   }
 
-  function operationFor(operationId, lessonId) {
+  // `kind` ("sync" | "unpublish") keeps a publication plan and a removal plan from ever being mistaken for each other.
+  function operationFor(operationId, lessonId, kind) {
     const op = operations.get(String(operationId || ""));
-    if (!op || (lessonId && op.lessonId !== lessonId)) {
+    if (!op || (lessonId && op.lessonId !== lessonId) || (kind && op.kind !== kind)) {
       throw new PublishError(CODES.SESSION, "This plan is no longer available. Make a new plan.");
     }
     return op;
@@ -431,12 +439,12 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     }
     return useOwner(async (o) => {
       if (anyRunning()) throw new PublishError(CODES.BUSY, "A publication is already running.");
-      let op = operationId ? operationFor(operationId, lessonId) : null;
+      let op = operationId ? operationFor(operationId, lessonId, "sync") : null;
       const created = !op;
       if (created) {
         // One reviewed plan at a time: an earlier idle one (another episode, or a closed dialog) is dropped.
         await Promise.all([...operations.keys()].map(removeOperation));
-        op = { id: crypto.randomBytes(24).toString("hex"), lessonId, packageDir: null, planFile: null, planId: null, running: false, planning: false, timer: null };
+        op = { id: crypto.randomBytes(24).toString("hex"), kind: "sync", lessonId, packageDir: null, planFile: null, planId: null, running: false, planning: false, timer: null };
         operations.set(op.id, op);
       }
       op.planning = true;
@@ -464,15 +472,107 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     });
   }
 
-  // ---- apply / verify (the only things that can change the cloud, and only for a reviewed plan) -----
+  // ---- unpublish plan (read-only on the cloud): ONE episode, the CLI's own `unpublish` plan -------------------------
 
-  function startJob({ operationId, planId, kind }) {
+  function removalView(plan, target, local) {
+    const entry = plan.entries[0] || null;
+    const currentPath = entry && entry.revision ? objectPathOf(entry.id, entry.revision) : null;
+    const objects = entry ? entry.objects : [];
+    const known = objects.filter((object) => Number.isFinite(object.size));
+    const bytes = known.reduce((sum, object) => sum + object.size, 0);
+    const emptiesCatalog = [...plan.blockers, ...plan.warnings].some((item) => item.kind === "empties_catalog");
+    return {
+      planId: plan.planId,
+      destination: new URL(target.origin).host,
+      id: local.id,
+      title: (entry && entry.title) || local.record.title,
+      revision: entry ? entry.revision : null,
+      hasCatalogRow: Boolean(entry && entry.deleteRow),
+      audio: {
+        total: objects.length,
+        current: objects.filter((object) => object.path === currentPath).length,
+        old: objects.filter((object) => object.path !== currentPath).length,
+        bytes,
+        sizeText: formatBytes(bytes),
+        sizeKnown: known.length === objects.length
+      },
+      emptiesCatalog,
+      allowEmptyCatalog: Boolean(plan.request.allowEmptyCatalog),
+      blockers: plan.blockers.map((b) => ({ kind: b.kind, detail: String(b.detail).slice(0, 300) })),
+      nothingToDo: plan.entries.length === 0
+    };
+  }
+
+  // Needs the owner to be signed in. `operationId` (optional) re-plans an earlier removal of the same episode, which is
+  // how a retry after a failure or a stale plan works. `allowEmptyCatalog` is the owner's separate, explicit choice to
+  // remove the LAST published episode; it is never assumed. The local episode must exist and is only read.
+  async function planUnpublish(request) {
+    if (planning) throw new PublishError(CODES.BUSY, "Another plan is being prepared.");
+    planning = true;
+    try {
+      return await planUnpublishOnce(request);
+    } finally {
+      planning = false;
+    }
+  }
+
+  async function planUnpublishOnce({ lessonId, operationId, allowEmptyCatalog }) {
+    requireLessonId(lessonId);
+    const cfg = requireConfig();
+    liveOwner();
+    const local = await inspectOne(lessonId);
+    if (local.status === STATUS.NOT_STUDY_READY) throw new PublishError(CODES.USAGE, "A test recording is never in the cloud.");
+    return useOwner(async (o) => {
+      if (anyRunning()) throw new PublishError(CODES.BUSY, "A publication is already running.");
+      let op = operationId ? operationFor(operationId, lessonId, "unpublish") : null;
+      const created = !op;
+      if (created) {
+        await Promise.all([...operations.keys()].map(removeOperation));
+        op = { id: crypto.randomBytes(24).toString("hex"), kind: "unpublish", lessonId, packageDir: null, planFile: null, planId: null, running: false, planning: false, timer: null };
+        operations.set(op.id, op);
+      }
+      op.planning = true;
+      op.planFile = null;
+      op.planId = null;
+      clearTimeout(op.timer);
+      try {
+        const planned = await planOperation({
+          kind: "unpublish", remote: o.remote, email: cfg.email, session: o.target, libraryStore, approvalStore,
+          ids: [lessonId], allowEmptyCatalog: allowEmptyCatalog === true, planDir, now: clock
+        });
+        // Fail closed: the plan must name exactly the chosen episode and nothing else.
+        const { plan: made } = planned;
+        if (made.operation !== "unpublish" || made.request.ids.length !== 1 || made.request.ids[0] !== lessonId || made.entries.some((e) => e.id !== lessonId)) {
+          throw new PublishError(CODES.BLOCKED, "The removal plan does not name exactly the chosen episode.");
+        }
+        op.planFile = planned.file;
+        op.planId = made.planId;
+        return { operationId: op.id, ...removalView(made, o.target, local) };
+      } catch (error) {
+        if (created) await removeOperation(op.id);
+        throw error;
+      } finally {
+        op.planning = false;
+        armOperation(op);
+      }
+    });
+  }
+
+  // ---- apply / verify / unpublish (the only things that can change the cloud, and only for a reviewed plan) -----
+
+  const confirmedRemoval = (typed) => String(typed || "").trim().toUpperCase() === REMOVE_CONFIRMATION;
+
+  function startJob({ operationId, planId, kind, confirmation }) {
     const o = liveOwner();
     const op = operationFor(operationId);
-    if (!["apply", "verify"].includes(kind)) throw new PublishError(CODES.USAGE, "Unknown operation.");
+    if (!["apply", "verify", "unpublish"].includes(kind)) throw new PublishError(CODES.USAGE, "Unknown operation.");
+    if ((kind === "unpublish") !== (op.kind === "unpublish")) throw new PublishError(CODES.USAGE, "This plan is not for that operation.");
     if (op.running || op.planning || planning || anyRunning()) throw new PublishError(CODES.BUSY, "A publication or plan is already in progress.");
     if (!op.planId || planId !== op.planId) {
       throw new PublishError(CODES.STALE_PLAN, "This is not the plan that was reviewed.");
+    }
+    if (kind === "unpublish" && !confirmedRemoval(confirmation)) {
+      throw new PublishError(CODES.NOT_CONFIRMED, "The removal was not confirmed.");
     }
     const cfg = requireConfig();
     op.running = true;
@@ -489,24 +589,43 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
       // client that sees "done" or "error" can immediately log out, switch episode or retry.
       let outcome = "error";
       try {
-        if (kind === "apply") {
-          const applied = await applyPlanFile({
-            ...common, planFile: op.planFile,
-            // The owner's explicit click carried exactly the plan id that was shown: that is the typed confirmation.
-            confirm: async () => planId,
-            log: (line) => {
-              const hit = STEP_PATTERNS.find(([pattern]) => pattern.test(String(line)));
-              if (hit) job.steps.push(hit[1]);
-            }
-          });
-          job.result = { applied: applied.applied, nothingToDo: !applied.applied };
-        }
-        const audit = await verifyRemote(common);
-        job.steps.push("final_check");
-        job.result = { ...(job.result || { applied: false, nothingToDo: false }), verified: audit.problems.length === 0 && audit.checked.length > 0, checked: audit.checked.length, problems: audit.problems.slice(0, 5) };
+        const logStep = (line) => {
+          const hit = STEP_PATTERNS.find(([pattern]) => pattern.test(String(line)));
+          if (hit) job.steps.push(hit[1]);
+        };
         // The cloud has just been read and possibly changed: the status of every episode is refreshed from the live catalog.
-        await refreshSnapshot(o).catch((error) => { snapshotError = { code: (error && error.code) || "PUBLISH_UNEXPECTED", at: clock() }; });
-        if (job.result.verified && kind === "apply") await removeOperation(op.id);
+        const rereadCatalog = () => refreshSnapshot(o).catch((error) => { snapshotError = { code: (error && error.code) || "PUBLISH_UNEXPECTED", at: clock() }; });
+        if (kind === "unpublish") {
+          // The CLI's own apply: it re-plans from the live cloud, refuses a plan that is no longer identical to the reviewed
+          // one, and removes the catalog row first. The typed confirmation was checked before this job started.
+          const applied = await applyPlanFile({ ...common, planFile: op.planFile, confirm: async () => planId, log: logStep });
+          // Read the cloud again: the episode must have no catalog row and no stored audio left.
+          const after = await computeUnpublishPlan({ ids: [op.lessonId], allowEmptyCatalog: true, remote: o.remote, target: { origin: o.remote.baseUrl, ownerUserId: o.target.ownerUserId } });
+          const gone = after.plan.entries.length === 0;
+          if (gone) job.steps.push("final_check");
+          job.result = {
+            removed: applied.applied, nothingToDo: !applied.applied, verified: gone,
+            rowsRemoved: applied.result ? applied.result.rowsRemoved.length : 0,
+            objectsRemoved: applied.result ? applied.result.objectsRemoved.length : 0
+          };
+          await rereadCatalog();
+          if (gone) await removeOperation(op.id);
+        } else {
+          if (kind === "apply") {
+            const applied = await applyPlanFile({
+              ...common, planFile: op.planFile,
+              // The owner's explicit click carried exactly the plan id that was shown: that is the typed confirmation.
+              confirm: async () => planId,
+              log: logStep
+            });
+            job.result = { applied: applied.applied, nothingToDo: !applied.applied };
+          }
+          const audit = await verifyRemote(common);
+          job.steps.push("final_check");
+          job.result = { ...(job.result || { applied: false, nothingToDo: false }), verified: audit.problems.length === 0 && audit.checked.length > 0, checked: audit.checked.length, problems: audit.problems.slice(0, 5) };
+          await rereadCatalog();
+          if (job.result.verified && kind === "apply") await removeOperation(op.id);
+        }
         outcome = "done";
       } catch (error) {
         const lost = noteAuthLoss(o, error);
@@ -542,7 +661,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     await removeOperation(String(operationId || ""));
   }
 
-  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
+  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
 }
 
-module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS };
+module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS, REMOVE_CONFIRMATION };

@@ -201,8 +201,10 @@ local episodes to show «Опубликовано / Изменено после 
 memory only and is labelled historical after logout, expiry or a failed refresh. Persistent login across restarts is not implemented (it would need
 a separately reviewed, opt-in design). Because the server listens on all
 interfaces, every `/api/publish/*` request must come from a loopback peer with a `localhost`/`127.0.0.1`/`[::1]` Host, a same-origin
-`Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete, unpublish or garbage-collection
-route. The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.
+`Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete-everything, garbage-collection or overwrite
+route; the only removal is «Удалить из облака» for **one** episode (issue #52), which reuses the `unpublish` plan and apply above (exact UUID, stale-plan
+check, row first, last-episode guard, `poc-synthetic-tone` protected), needs a typed confirmation, and never touches the local library.
+The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.
 ## 6. The package contract (Implemented)
 
 ```json

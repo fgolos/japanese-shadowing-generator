@@ -8,7 +8,9 @@
 // (cloud-library.js holds that state; the password is read from the field at the moment of the click, sent once,
 // and the field is emptied; it is never kept in a variable, storage, URL or the page). The server keeps the
 // signed-in session in its memory, so the next episode needs no password; each episode still gets its own
-// approval, reviewed plan and confirmation. No delete or unpublish exists here. All visible text is Russian.
+// approval, reviewed plan and confirmation. «Удалить из облака» (issue #52) is a second, separate dialog mode: it removes ONE
+// episode from the cloud through the server's reviewed unpublish plan, after a read-only plan and a typed confirmation, and
+// never touches the local episode. All visible text is Russian.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -51,6 +53,27 @@
     object_conflict: "В облаке по этому пути уже лежит другой файл. Он не будет перезаписан."
   });
 
+  const REMOVE_STEP_LABELS = Object.freeze({
+    row_removed: "Запись убрана из каталога: iPhone её больше не покажет",
+    object_removed: "Файл звука удалён из хранилища",
+    final_check: "Итоговая проверка: в облаке не осталось ни записи, ни звука этого занятия"
+  });
+
+  // What the owner types to confirm a removal. The server insists on the same word.
+  const REMOVE_CONFIRMATION = "УДАЛИТЬ";
+
+  const REMOVE_ERROR_TEXT = Object.freeze({
+    PUBLISH_STALE_PLAN: "План устарел: данные в облаке изменились, пока вы смотрели. Ничего не удалено. Составьте план заново.",
+    PUBLISH_PRECONDITION: "Данные в облаке изменились во время удаления. Дальше ничего не удалялось. Составьте план заново: он учтёт, что уже сделано.",
+    PUBLISH_BLOCKED: "План заблокирован. Ничего не удалено.",
+    PUBLISH_NETWORK: "Нет связи с Supabase. Удаление могло выполниться частично. Составьте план заново: он учтёт, что уже сделано.",
+    PUBLISH_HTTP: "Supabase не смог выполнить запрос. Удаление могло выполниться частично. Составьте план заново: он учтёт, что уже сделано.",
+    PUBLISH_DENIED: "Supabase отказал в доступе. Проверьте, что вы вошли как владелец. Удаление могло выполниться частично.",
+    PUBLISH_INCOMPLETE_LISTING: "Не удалось получить полный список файлов в облаке. Дальше ничего не удалялось. Повторите.",
+    PUBLISH_SESSION: "Вход в облако закончился во время удаления. Войдите заново и составьте план: он учтёт, что уже сделано.",
+    PUBLISH_NOT_CONFIRMED: "Подтверждение введено неверно. Ничего не удалено."
+  });
+
   // Errors a new plan on the still-open session can fix; every other error starts again from the fresh episode status.
   const RETRY_CODES = ["PUBLISH_NETWORK", "PUBLISH_STALE_PLAN", "PUBLISH_HTTP", "PUBLISH_PRECONDITION", "PUBLISH_VERIFY_FAILED", "PUBLISH_PACKAGE_CHANGED"];
   // Sign-in problems keep the password form on screen with the message.
@@ -68,10 +91,10 @@
 
     let overlay = null;
     let opener = null;
-    let openerSelector = null;
+    let openerSelectors = [];
     let pollTimer = null;
     let config = null;
-    const view = { step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
+    const view = { mode: "publish", step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
 
     // ---- views -------------------------------------------------------------------------------------------
 
@@ -190,8 +213,10 @@
     }
 
     function runningHtml() {
-      const steps = (view.job && view.job.steps || []).map(function (key) { return "<li>" + esc(STEP_LABELS[key] || key) + "</li>"; }).join("");
-      return "<p role=\"status\">" + (view.job && view.job.kind === "verify" ? "Проверяем звук в облаке…" : "Публикуем…") + " Не закрывайте страницу.</p>"
+      const removing = view.job && view.job.kind === "unpublish";
+      const labels = removing ? REMOVE_STEP_LABELS : STEP_LABELS;
+      const steps = (view.job && view.job.steps || []).map(function (key) { return "<li>" + esc(labels[key] || key) + "</li>"; }).join("");
+      return "<p role=\"status\">" + (removing ? "Удаляем из облака…" : view.job && view.job.kind === "verify" ? "Проверяем звук в облаке…" : "Публикуем…") + " Не закрывайте страницу.</p>"
         + "<ol class=\"pub-steps\" aria-live=\"polite\">" + steps + "</ol>";
     }
 
@@ -211,6 +236,7 @@
 
     function errorHtml() {
       const err = view.error;
+      if (view.mode === "remove") return removeErrorHtml(err);
       const retry = Boolean(view.operationId) && RETRY_CODES.indexOf(err.code) !== -1;
       return "<div class=\"notice notice-error\" role=\"alert\"><p>" + esc(err.userMessage) + "</p>"
         + (err.detail ? "<details><summary class=\"fine\">Технические подробности</summary><p class=\"fine\">" + esc(err.detail) + "</p></details>" : "") + "</div>"
@@ -221,9 +247,105 @@
         + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
     }
 
+    // ---- «Удалить из облака» views -------------------------------------------------------------------------
+
+    function plural(n, one, few, many) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return one;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+      return many;
+    }
+
+    function removeLoginHtml() {
+      return passwordForm("Войти и составить план удаления", "Входим…",
+        "Чтобы убрать занятие из облака, нужно войти как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. Дальше вы увидите план удаления; пока ничего не удаляется.");
+    }
+
+    function removePlanDetails(plan) {
+      const audio = plan.audio;
+      const audioText = audio.total === 0
+        ? "файлов звука этого занятия в облаке нет"
+        : audio.total + " " + plural(audio.total, "файл", "файла", "файлов") + ", " + (audio.sizeKnown ? esc(audio.sizeText) : "размер неизвестен")
+          + " <span class=\"fine\">(текущая версия: " + audio.current + ", прежних версий: " + audio.old + ")</span>";
+      return "<dl class=\"pub-list\">"
+        + row("Занятие", esc(plan.title))
+        + row("Номер", "<code>" + esc(plan.id) + "</code>")
+        + row("Куда", esc(plan.destination) + " <span class=\"fine\">(ваше частное хранилище Supabase)</span>")
+        + row("Запись в каталоге", plan.hasCatalogRow ? "будет удалена" : "её уже нет, осталось убрать только звук")
+        + row("Звук в облаке", audioText)
+        + "</dl>"
+        + "<p class=\"notice\" role=\"status\"><strong>Локальное занятие останется на компьютере:</strong> звук, данные и утверждение не изменятся. Его можно опубликовать снова.</p>"
+        + "<p class=\"fine\">Затрагивается только это занятие. Другие записи в облаке, включая тестовую запись проекта, не удаляются.</p>";
+    }
+
+    function removePlanHtml(plan) {
+      if (plan.nothingToDo) {
+        return "<dl class=\"pub-list\">" + row("Занятие", esc(plan.title)) + row("Номер", "<code>" + esc(plan.id) + "</code>") + "</dl>"
+          + "<p class=\"pub-status pub-ok\" role=\"status\">В облаке уже нет ни записи, ни звука этого занятия. Удалять нечего.</p>"
+          + "<p>Локальное занятие осталось на компьютере.</p>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
+      }
+      const blockedByLast = plan.emptiesCatalog && !plan.allowEmptyCatalog;
+      const otherBlockers = plan.blockers.filter(function (b) { return b.kind !== "empties_catalog"; });
+      if (blockedByLast && otherBlockers.length === 0) {
+        return removePlanDetails(plan)
+          + "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Это последнее опубликованное занятие.</strong> Если убрать его, на iPhone не останется ни одного занятия. По умолчанию это запрещено. Ничего не удалено.</p></div>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-danger\" data-pub=\"rm-allow-empty\"" + (view.busy ? " disabled" : "") + ">Понимаю, удалить последнее занятие…</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Отмена</button></div>";
+      }
+      if (plan.blockers.length > 0) {
+        return removePlanDetails(plan)
+          + "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Удалить сейчас нельзя.</strong> Ничего не удалено.</p></div>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"rm-replan\">Составить план заново</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
+      }
+      return removePlanDetails(plan)
+        + "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Удаление нельзя отменить.</strong> Будут удалены запись в каталоге и звук этого занятия в облаке. iPhone перестанет показывать его после обновления списка. Ссылки на звук, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
+        + (plan.emptiesCatalog ? "<p><strong>Это последнее опубликованное занятие.</strong> После удаления на iPhone не останется ни одного занятия. Вы подтвердили это отдельно.</p>" : "") + "</div>"
+        + "<p class=\"fine\">План № " + esc(plan.planId) + ". Он действует, пока облако не изменилось: перед удалением план проверяется заново.</p>"
+        + "<form class=\"pub-form\" data-pub-form=\"remove\" autocomplete=\"off\">"
+        + "<label for=\"pubConfirm\" class=\"label\">Чтобы удалить, введите слово <strong>" + REMOVE_CONFIRMATION + "</strong></label>"
+        + "<input id=\"pubConfirm\" class=\"input\" type=\"text\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" required>"
+        + "<div class=\"actions\"><button type=\"submit\" class=\"btn btn-danger\" data-pub-delete disabled>Удалить из облака</button>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Отмена</button></div></form>";
+    }
+
+    function removedHtml() {
+      const job = view.job;
+      const result = job.result || {};
+      const steps = "<ol class=\"pub-steps\">" + job.steps.map(function (key) { return "<li>" + esc(REMOVE_STEP_LABELS[key] || key) + "</li>"; }).join("") + "</ol>";
+      if (result.verified !== true) {
+        return "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Удаление выполнено, но проверка не подтвердила, что в облаке ничего не осталось.</strong> Составьте план заново: он покажет, что осталось.</p></div>"
+          + steps
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"rm-replan\">Составить план заново</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
+      }
+      return "<p class=\"pub-status pub-ok\" role=\"status\">" + (result.removed ? "Готово: занятие удалено из облака." : "В облаке уже ничего не оставалось.") + "</p>"
+        + steps
+        + "<p>Локальное занятие осталось на компьютере. Статус в облаке теперь «Не опубликовано»: при желании занятие можно опубликовать снова.</p>"
+        + "<p class=\"fine\">iPhone перестанет показывать занятие после обновления списка. Ссылки, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
+    }
+
+    function removeErrorHtml(err) {
+      const done = view.job && view.job.steps && view.job.steps.length > 0
+        ? "<p class=\"fine\">Что успело выполниться:</p><ol class=\"pub-steps\">" + view.job.steps.map(function (key) { return "<li>" + esc(REMOVE_STEP_LABELS[key] || key) + "</li>"; }).join("") + "</ol>"
+        : "";
+      return "<div class=\"notice notice-error\" role=\"alert\"><p>" + esc(err.userMessage) + "</p>"
+        + (err.detail ? "<details><summary class=\"fine\">Технические подробности</summary><p class=\"fine\">" + esc(err.detail) + "</p></details>" : "") + "</div>"
+        + done
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"rm-replan\">Составить план заново</button>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
+    }
+
     function body() {
       const ep = view.episode;
       switch (view.step) {
+        case "remove-login": return removeLoginHtml();
+        case "remove-planning": return "<p role=\"status\">Составляем план удаления… Ничего не удаляется.</p>";
+        case "remove-plan": return removePlanHtml(view.plan);
+        case "removed": return removedHtml();
         case "loading": return "<p role=\"status\">Загрузка…</p>";
         case "setup": return setupHtml();
         case "review": return reviewHtml(ep);
@@ -238,9 +360,9 @@
 
     function render() {
       if (!overlay) return;
-      const title = view.episode ? view.episode.title : "";
+      const title = view.episode ? view.episode.title : (view.plan ? view.plan.title : "");
       overlay.innerHTML = "<div class=\"pub-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pubTitle\" tabindex=\"-1\">"
-        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
+        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.mode === "remove" ? "Удалить из облака" : view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
         + (title ? "<p class=\"pub-sub\">" + esc(title) + "</p>" : "")
         + (view.message ? "<p class=\"fine\" role=\"status\">" + esc(view.message) + "</p>" : "")
         + body() + "</div>";
@@ -346,6 +468,69 @@
         show("ready", { busy: "", message: (error && error.userMessage) || "Не удалось выйти." });
       }
     }
+    // «Удалить из облака»: signed in already, the plan is made at once (read-only); otherwise the password comes first.
+    async function removeLoad() {
+      try {
+        await cloud.load();
+        config = cloud.config();
+        if (!config || !config.configured) { if (!config) throw { userMessage: cloud.state.message }; show("setup"); return; }
+        if (!cloud.signedIn()) { show("remove-login", { busy: "" }); return; }
+        await removePlan({});
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    // `password` only when signing in; `allowEmpty` only after the owner's separate choice to remove the last published episode.
+    async function removePlan(options) {
+      const wanted = options || {};
+      if (!wanted.password && !cloud.signedIn()) {
+        show("remove-login", { busy: "", message: "Вход в облако закончился. Войдите заново." });
+        return;
+      }
+      show(wanted.password ? "remove-login" : "remove-planning", { busy: wanted.password ? "login" : "plan", message: "", job: null });
+      try {
+        if (wanted.password) {
+          await cloud.login(wanted.password);
+          await cloud.refresh(); // the first live check of the cloud: every card's status
+          show("remove-planning", { busy: "plan" });
+        }
+        const payload = await request("POST", "/api/publish/unpublish-plan", { lessonId: view.lessonId, operationId: view.operationId || undefined, allowEmptyCatalog: wanted.allowEmpty === true });
+        view.plan = payload.plan;
+        view.operationId = payload.plan.operationId;
+        if (payload.plan.nothingToDo) cloud.refresh(); // the card still says "published": ask the cloud again
+        show("remove-plan", { busy: "", message: "" });
+      } catch (error) {
+        if (error && SIGN_IN_CODES.indexOf(error.code) !== -1) {
+          show("remove-login", { busy: "", message: error.userMessage });
+          return;
+        }
+        if (error && error.code === "PUBLISH_SESSION") {
+          view.operationId = null;
+          await cloud.load(); // the sign-in has ended: the form comes back
+          show("remove-login", { busy: "", message: error.userMessage });
+          return;
+        }
+        fail(error);
+      }
+    }
+
+    // The typed confirmation is checked here for the owner's benefit and again by the server, which refuses without it.
+    async function startRemoval(typed) {
+      if (String(typed).trim().toUpperCase() !== REMOVE_CONFIRMATION) {
+        view.message = "Чтобы удалить, введите слово " + REMOVE_CONFIRMATION + ".";
+        render();
+        return;
+      }
+      show("running", { job: { kind: "unpublish", state: "running", steps: [], result: null }, busy: "", message: "" });
+      try {
+        const started = await request("POST", "/api/publish/jobs", { operationId: view.operationId, planId: view.plan.planId, kind: "unpublish", confirmation: typed });
+        poll(started.jobId);
+      } catch (error) {
+        fail(error);
+      }
+    }
+
     function stopPolling() {
       if (pollTimer !== null) { timers.clear(pollTimer); pollTimer = null; }
     }
@@ -374,13 +559,23 @@
             return;
           }
           if (job.state === "done") {
+            if (job.kind === "unpublish") {
+              if (job.result && job.result.verified) view.operationId = null; // the server removed the finished plan
+              cloud.load(); // the server has already re-read the cloud: the card shows «Не опубликовано»
+              show("removed");
+              return;
+            }
             if (job.result && job.result.verified && job.kind === "apply") view.operationId = null; // the server removed the finished plan
             cloud.load(); // the server has already re-read the cloud: the cards show the new status
             show("done");
             return;
           }
           cloud.load(); // a failed job may have ended the sign-in
-          fail({ code: job.error && job.error.code, userMessage: errorText(job.error), detail: job.error && job.error.detail });
+          fail({
+            code: job.error && job.error.code,
+            userMessage: job.kind === "unpublish" ? (REMOVE_ERROR_TEXT[job.error && job.error.code] || "Удаление не завершено. Оно могло выполниться частично. Составьте план заново: он учтёт, что уже сделано.") : errorText(job.error),
+            detail: job.error && job.error.detail
+          });
         } catch (error) {
           fail(error);
         }
@@ -419,11 +614,12 @@
       if (appEl) { appEl.removeAttribute("inert"); appEl.removeAttribute("aria-hidden"); }
       doc.removeEventListener("keydown", onKey, true);
       view.step = "closed";
-      // The list behind the dialog may have been redrawn (a new cloud status): find the same control again.
-      const back = opener && opener.isConnected !== false ? opener : (openerSelector ? doc.querySelector(openerSelector) : null);
+      // The list behind the dialog may have been redrawn (a new cloud status): find the same control again, or the next best one.
+      let back = opener && opener.isConnected !== false ? opener : null;
+      for (let i = 0; !back && i < openerSelectors.length; i += 1) back = doc.querySelector(openerSelectors[i]);
       if (back && typeof back.focus === "function") back.focus({ preventScroll: true });
       opener = null;
-      openerSelector = null;
+      openerSelectors = [];
       if (operationId) {
         // Drop the reviewed plan and its package copy on the server. The owner stays signed in for the next episode.
         try { await request("POST", "/api/publish/cancel", { operationId: operationId }); } catch (_error) { /* it also expires by itself */ }
@@ -449,11 +645,17 @@
       else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
     }
 
-    function mount(lessonId, openerElement) {
+    function mount(lessonId, openerElement, mode) {
       opener = openerElement || doc.activeElement;
       const action = opener && opener.getAttribute ? opener.getAttribute("data-action") : null;
-      openerSelector = action && action.indexOf("cloud-") === 0 ? "#cloudBar button:not([disabled])" : action ? "[data-action=\"" + action + "\"]" + (opener.getAttribute("data-id") ? "[data-id=\"" + opener.getAttribute("data-id") + "\"]" : "") : null;
-      Object.assign(view, { step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
+      const itemId = opener && opener.getAttribute ? opener.getAttribute("data-id") : null;
+      if (action === "unpublish" && itemId) {
+        // After a removal this button is gone (the card no longer says "published"): focus goes to the same card's publish button.
+        openerSelectors = ["[data-action=\"unpublish\"][data-id=\"" + itemId + "\"]", "[data-action=\"publish\"][data-id=\"" + itemId + "\"]"];
+      } else {
+        openerSelectors = action && action.indexOf("cloud-") === 0 ? ["#cloudBar button:not([disabled])"] : action ? ["[data-action=\"" + action + "\"]" + (itemId ? "[data-id=\"" + itemId + "\"]" : "")] : [];
+      }
+      Object.assign(view, { mode: mode || "publish", step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
       overlay = doc.createElement("div");
       overlay.className = "pub-overlay";
       overlay.setAttribute("data-publish-overlay", "");
@@ -469,16 +671,30 @@
         else if (action === "apply") startJob("apply");
         else if (action === "verify") startJob("verify");
         else if (action === "replan") plan("");
+        else if (action === "rm-replan") removePlan({});
+        else if (action === "rm-allow-empty") removePlan({ allowEmpty: true });
         else if (action === "logout") signOut();
         else if (action === "restart") { view.plan = null; view.error = null; show("loading", { busy: "", message: "" }); load(); }
       });
+      // The destructive button is enabled only while the confirmation word is typed.
+      overlay.addEventListener("input", function (event) {
+        if (!event.target || event.target.id !== "pubConfirm") return;
+        const button = overlay.querySelector("[data-pub-delete]");
+        if (button) button.disabled = String(event.target.value).trim().toUpperCase() !== REMOVE_CONFIRMATION;
+      });
       overlay.addEventListener("submit", function (event) {
         event.preventDefault();
+        if (view.step === "remove-plan") {
+          const confirmation = overlay.querySelector("#pubConfirm");
+          if (confirmation) startRemoval(confirmation.value);
+          return;
+        }
         const field = overlay.querySelector("#pubPassword");
         const password = field ? field.value : "";
         if (!password) return;
         field.value = ""; // the password lives only in this local variable, for this one call
-        if (view.step === "login") signInOnly(password);
+        if (view.mode === "remove") removePlan({ password: password });
+        else if (view.step === "login") signInOnly(password);
         else plan(password);
       });
     }
@@ -488,6 +704,14 @@
       mount(lessonId, openerElement);
       render();
       load();
+    }
+
+    // «Удалить из облака» for one published episode. The local episode is never touched.
+    function openRemove(lessonId, openerElement) {
+      if (overlay) return;
+      mount(lessonId, openerElement, "remove");
+      render();
+      removeLoad();
     }
 
     // The sign-in dialog from the account bar: no episode, just the password and the first status check.
@@ -502,8 +726,8 @@
       else show("login", { busy: "" });
     }
 
-    return { open: open, openLogin: openLogin, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
+    return { open: open, openRemove: openRemove, openLogin: openLogin, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
   }
 
-  return { create, STEP_LABELS, CHANGE_LABELS };
+  return { create, STEP_LABELS, CHANGE_LABELS, REMOVE_CONFIRMATION };
 });

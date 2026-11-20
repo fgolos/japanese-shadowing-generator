@@ -209,6 +209,14 @@
       : "";
   }
 
+  // «Удалить из облака»: only in «Мои занятия», only for an episode the live cloud check shows as published. It is a
+  // different, clearly marked button from any local action, and it opens a plan: nothing is removed by this click.
+  function removeButton(record) {
+    return publishPanel && isDesktop() && record.studyReady && cloud.canRemove(record.id)
+      ? "<button type=\"button\" class=\"btn btn-danger\" data-action=\"unpublish\" data-id=\"" + esc(record.id) + "\" title=\"Убирает занятие только из облака. Локальное занятие останется на компьютере.\">Удалить из облака</button>"
+      : "";
+  }
+
   function applyDevice() {
     const effective = (globalScope.innerWidth || 0) >= DESKTOP_MIN_WIDTH ? "desktop" : "phone";
     const changed = appEl.getAttribute("data-device") !== effective;
@@ -294,7 +302,7 @@
           ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
           : "")
         + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>"
-        + (opts.publish ? publishButton(record, "btn btn-quiet") : "");
+        + (opts.publish ? publishButton(record, "btn btn-quiet") + removeButton(record) : "");
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
       + "<div class=\"ep-head\">" + goalBadge(record) + (opts.publish ? cloudBadge(record) : "")
@@ -1168,6 +1176,11 @@
       case "publish":
         if (publishPanel && isDesktop()) {
           publishPanel.open(id, target);
+        }
+        break;
+      case "unpublish":
+        if (publishPanel && isDesktop()) {
+          publishPanel.openRemove(id, target);
         }
         break;
       case "cloud-login":

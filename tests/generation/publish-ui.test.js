@@ -601,16 +601,18 @@ test("an unreachable or unavailable cloud gives a Russian message and an unchang
   });
 });
 
-test("the screen has no way to delete, overwrite or unpublish anything in the cloud", async () => {
+test("the screen still has no delete-everything, garbage-collection or overwrite route; the only removal is one episode, with its own plan", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Real");
     await world.publish(id);
-    for (const url of ["/api/publish/unpublish", "/api/publish/delete", "/api/publish/gc"]) {
-      assert.equal((await world.call("POST", url, { body: { lessonId: id } })).status, 404);
+    for (const url of ["/api/publish/unpublish", "/api/publish/delete", "/api/publish/gc", "/api/publish/unpublish-all"]) {
+      assert.equal((await world.call("POST", url, { body: { lessonId: id } })).status, 404, url);
     }
     for (const method of ["DELETE", "PUT", "PATCH"]) {
-      const refused = await world.call(method, `/api/publish/episodes/${id}`, { body: {} });
-      assert.ok([404, 405].includes(refused.status), `${method} -> ${refused.status}`);
+      for (const url of [`/api/publish/episodes/${id}`, "/api/publish/unpublish-plan", "/api/publish/jobs"]) {
+        const refused = await world.call(method, url, { body: { lessonId: id } });
+        assert.ok([404, 405].includes(refused.status), `${method} ${url} -> ${refused.status}`);
+      }
     }
     assert.ok(world.mock.writes.every((w) => w.method !== "DELETE"));
     assert.ok(world.cloudIds().includes(id) && world.cloudIds().includes("poc-synthetic-tone"));
@@ -1125,7 +1127,460 @@ test("the password is used once: not in any file, response, URL, header, log lin
   });
 });
 
+// ---- unpublish ONE episode (issue #52) ------------------------------------------------------------------------
+// Always the mock Supabase and a disposable library. Nothing here can reach a real project.
+
+const CONFIRM = "УДАЛИТЬ";
+const OLD_REVISIONS = ["1111111111111111", "2222222222222222"];
+const removalPlan = (world, id, extra = {}) => world.call("POST", "/api/publish/unpublish-plan", { body: { lessonId: id, ...extra } });
+const startRemoval = (world, plan, extra = {}) => world.call("POST", "/api/publish/jobs", { body: { operationId: plan.operationId, planId: plan.planId, kind: "unpublish", confirmation: CONFIRM, ...extra } });
+
+async function planRemoval(world, id, extra) {
+  if (!(await world.cloud()).session.signedIn) assert.equal((await world.login()).status, 200);
+  const planned = await removalPlan(world, id, extra);
+  assert.equal(planned.status, 200, planned.text);
+  return planned.json.plan;
+}
+
+async function removeNow(world, id, extra) {
+  const plan = await planRemoval(world, id, extra);
+  const started = await startRemoval(world, plan);
+  assert.equal(started.status, 202, started.text);
+  return { plan, job: await world.finish(started.json.jobId) };
+}
+
+// Older revisions of an episode's audio, which a changed recording leaves behind in Storage.
+function addOldRevisions(world, id) {
+  for (const revision of OLD_REVISIONS) addObject(world, `episodes/${id}/${revision}.mp3`, mp3(13, 500));
+}
+
+// A fixed creation time: the plan hashes the listing, so an object that "looks newer" on every read would make every plan stale.
+function addObject(world, objectPath, bytes) {
+  world.mock.objects.set(objectPath, bytes);
+  world.mock.objectMeta.set(objectPath, { createdAt: "2026-01-01T00:00:00.000Z" });
+}
+
+// Everything local that must survive a cloud removal: the library files and the approvals.
+function fingerprint(world) {
+  const hash = require("node:crypto").createHash("sha256");
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      const file = path.join(dir, name);
+      if (fs.statSync(file).isDirectory()) walk(file); else hash.update(path.relative(world.libraryRoot, file)).update(fs.readFileSync(file));
+    }
+  };
+  walk(world.libraryRoot);
+  if (fs.existsSync(world.approvalStore.filePath)) hash.update(fs.readFileSync(world.approvalStore.filePath));
+  return hash.digest("hex");
+}
+
+const deletes = (world) => world.mock.writes.filter((w) => w.method === "DELETE");
+const objectPathsOf = (world, id) => [...world.mock.objects.keys()].filter((p) => p.startsWith(`episodes/${id}/`)).sort();
+
+// A second published episode, so that removing the chosen one is not the "last published episode" case.
+async function publishKeeper(world) {
+  const keeper = await world.episode("Keeper", mp3(21));
+  await world.publish(keeper);
+  return keeper;
+}
+
+test("removing one episode takes out its catalog row first and ALL its audio revisions, and nothing else, and leaves the local library as it was", async () => {
+  await withWorld(async (world) => {
+    const chosen = await world.episode("Chosen", mp3(3));
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(chosen);
+    await world.publish(other);
+    addOldRevisions(world, chosen);
+    addObject(world, "episodes/not-a-managed-folder/keep.mp3", mp3(2, 100)); // an unmanaged folder is never touched
+    const row = world.mock.episodes.get(chosen);
+    const keptObjects = [...world.mock.objects.keys()].filter((p) => !p.startsWith(`episodes/${chosen}/`)).sort();
+    const before = fingerprint(world);
+    const approvalBefore = await world.status(chosen);
+
+    world.mock.writes.length = 0;
+    const plan = await planRemoval(world, chosen);
+    assert.deepEqual(world.mock.writes, [], "a plan is read-only");
+    assert.equal(plan.id, chosen);
+    assert.equal(plan.title, "Chosen");
+    assert.equal(plan.destination, new URL(world.mock.url).host);
+    assert.equal(plan.revision, row.revision);
+    assert.equal(plan.hasCatalogRow, true);
+    assert.deepEqual([plan.audio.total, plan.audio.current, plan.audio.old, plan.audio.sizeKnown], [3, 1, 2, true]);
+    assert.equal(plan.audio.bytes, [...objectPathsOf(world, chosen)].reduce((sum, p) => sum + world.mock.objects.get(p).length, 0));
+    assert.deepEqual([plan.emptiesCatalog, plan.allowEmptyCatalog, plan.nothingToDo, plan.blockers], [false, false, false, []]);
+
+    const started = await startRemoval(world, plan);
+    assert.equal(started.status, 202, started.text);
+    const job = await world.finish(started.json.jobId);
+    assert.equal(job.state, "done", JSON.stringify(job));
+    assert.deepEqual(job.result, { removed: true, nothingToDo: false, verified: true, rowsRemoved: 1, objectsRemoved: 3 });
+    assert.deepEqual(job.steps, ["row_removed", "object_removed", "object_removed", "object_removed", "final_check"]);
+
+    const sent = deletes(world);
+    assert.equal(sent.length, 4);
+    assert.equal(sent[0].path, "/rest/v1/episodes", "the catalog row goes first");
+    assert.ok(sent.slice(1).every((w) => w.path.startsWith(`/storage/v1/object/listening-audio/episodes/${chosen}/`)), "then only this episode's audio");
+    assert.ok(world.mock.writes.every((w) => w.method === "DELETE"), "no upload, no overwrite, no other change");
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", other].sort());
+    assert.deepEqual([...world.mock.objects.keys()].sort(), keptObjects, "every other object, including the unmanaged one, is untouched");
+
+    assert.equal(fingerprint(world), before, "the local library and its approvals are byte-for-byte unchanged");
+    assert.deepEqual(await world.status(chosen), approvalBefore, "still approved, same revision");
+    assert.equal((await world.status(chosen)).state, "approved");
+    const status = await world.cloud();
+    assert.deepEqual([status.episodes[chosen].state, status.episodes[other].state, status.check.fresh], ["not_published", "published", true]);
+    assert.equal((await world.cloud()).session.signedIn, true, "the owner stays signed in");
+
+    // The finished plan cannot be run again, and the same episode can be published again the ordinary way.
+    assert.equal((await startRemoval(world, plan)).status, 409);
+    const again = await world.publish(chosen);
+    assert.deepEqual([again.job.state, again.job.result.verified], ["done", true]);
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", chosen, other].sort());
+  });
+});
+
+test("the removal runs only after the exact confirmation word, and a wrong one starts nothing", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    await publishKeeper(world);
+    const plan = await planRemoval(world, id);
+    world.mock.writes.length = 0;
+    for (const confirmation of ["", "DELETE", "УДАЛИТЬ!", "да", undefined, 5, {}, "x".repeat(100)]) {
+      const refused = await startRemoval(world, plan, { confirmation });
+      assert.deepEqual([refused.status, refused.json.code], [400, "PUBLISH_NOT_CONFIRMED"], JSON.stringify(confirmation));
+    }
+    assert.equal(deletes(world).length, 0);
+    assert.ok(world.mock.episodes.has(id));
+    const ok = await startRemoval(world, plan, { confirmation: " удалить " }); // case and spaces do not matter
+    const finished = await world.finish(ok.json.jobId);
+    assert.equal(finished.state, "done", JSON.stringify(finished));
+    assert.ok(!world.mock.episodes.has(id));
+  });
+});
+
+test("a removal plan is not a publication plan, and neither can be started as the other", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    const syncPlan = (await world.plan(id)).json.plan;
+    const removal = await planRemoval(world, id); // replaces the idle publication plan
+    world.mock.writes.length = 0;
+    for (const body of [
+      { operationId: removal.operationId, planId: removal.planId, kind: "apply" },
+      { operationId: removal.operationId, planId: removal.planId, kind: "verify" },
+      { operationId: syncPlan.operationId, planId: syncPlan.planId, kind: "unpublish", confirmation: CONFIRM }
+    ]) {
+      const refused = await world.call("POST", "/api/publish/jobs", { body });
+      assert.ok([400, 409].includes(refused.status), JSON.stringify(body));
+    }
+    const wrongKind = await removalPlan(world, id, { operationId: syncPlan.operationId });
+    assert.deepEqual([wrongKind.status, wrongKind.json.code], [409, "PUBLISH_SESSION"]);
+    assert.equal((await world.call("POST", "/api/publish/jobs", { body: { operationId: removal.operationId, planId: "0".repeat(12), kind: "unpublish", confirmation: CONFIRM } })).status, 409, "the plan id must be the reviewed one");
+    assert.deepEqual(world.mock.writes, []);
+    assert.ok(world.mock.episodes.has(id));
+  });
+});
+
+test("a plan that went stale (the cloud changed after it was reviewed) deletes nothing; a new plan shows the change and then works", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    await publishKeeper(world);
+    const plan = await planRemoval(world, id);
+    addObject(world, `episodes/${id}/3333333333333333.mp3`, mp3(17, 400)); // appeared after the review
+    world.mock.writes.length = 0;
+    const started = await startRemoval(world, plan);
+    assert.equal(started.status, 202);
+    const job = await world.finish(started.json.jobId);
+    assert.equal(job.state, "error");
+    assert.equal(job.error.code, "PUBLISH_STALE_PLAN");
+    assert.deepEqual(job.steps, []);
+    assert.deepEqual(world.mock.writes, [], "nothing was deleted");
+    assert.ok(world.mock.episodes.has(id));
+
+    const fresh = await planRemoval(world, id, { operationId: plan.operationId }); // a retry on the same operation
+    assert.equal(fresh.audio.total, 2, "the new plan sees the extra object");
+    assert.notEqual(fresh.planId, plan.planId);
+    assert.equal((await startRemoval(world, plan)).status, 409, "the old plan id no longer starts anything");
+    const done = await world.finish((await startRemoval(world, fresh)).json.jobId);
+    assert.deepEqual([done.state, done.result.verified, done.result.objectsRemoved], ["done", true, 2]);
+    assert.deepEqual(objectPathsOf(world, id), []);
+  });
+});
+
+test("the last published episode is protected: it needs a separate, explicit choice, and the synthetic test record stays either way", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Only one");
+    await world.publish(id);
+    world.mock.writes.length = 0;
+    const blocked = await planRemoval(world, id);
+    assert.deepEqual([blocked.emptiesCatalog, blocked.allowEmptyCatalog, blocked.blockers.map((b) => b.kind)], [true, false, ["empties_catalog"]]);
+    const refused = await startRemoval(world, blocked);
+    assert.equal(refused.status, 202);
+    const job = await world.finish(refused.json.jobId);
+    assert.deepEqual([job.state, job.error.code], ["error", "PUBLISH_BLOCKED"]);
+    assert.deepEqual(world.mock.writes, [], "nothing was removed");
+    assert.ok(world.mock.episodes.has(id));
+
+    // Only a real `true` counts as the owner's choice.
+    for (const allowEmptyCatalog of ["true", 1, "yes", {}]) {
+      const plan = (await removalPlan(world, id, { operationId: blocked.operationId, allowEmptyCatalog })).json.plan;
+      assert.equal(plan.allowEmptyCatalog, false, JSON.stringify(allowEmptyCatalog));
+    }
+    const allowed = await planRemoval(world, id, { operationId: blocked.operationId, allowEmptyCatalog: true });
+    assert.deepEqual([allowed.emptiesCatalog, allowed.allowEmptyCatalog, allowed.blockers], [true, true, []]);
+    const done = await world.finish((await startRemoval(world, allowed)).json.jobId);
+    assert.deepEqual([done.state, done.result.verified], ["done", true]);
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone"], "the synthetic record stays");
+  });
+});
+
+test("only a published, managed, local real episode can be chosen; the synthetic record and malformed ids are refused before the cloud is touched", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    const scaffold = (await world.libraryStore.saveLessonPackage({ ...pkg({ title: "Test tone", audio: mp3(4), speech: "mock", generation: "mock" }) })).lessonId;
+    const unknown = "00000000-0000-4000-8000-0000000000aa";
+    world.mock.writes.length = 0;
+    const readsBefore = world.mock.log.length;
+    await world.login();
+    const cases = [
+      ["poc-synthetic-tone", 400], ["../etc/passwd", 400], [id.toUpperCase(), 400], ["", 400], [id + "x", 400], ["a".repeat(70), 400],
+      [unknown, 404], [scaffold, 400]
+    ];
+    for (const [lessonId, status] of cases) {
+      const refused = await removalPlan(world, lessonId);
+      assert.equal(refused.status, status, `${lessonId} -> ${refused.text}`);
+    }
+    assert.equal((await world.call("POST", "/api/publish/unpublish-plan", { body: { lessonId: ["x"] } })).status, 400);
+    assert.equal((await world.call("POST", "/api/publish/unpublish-plan", { body: {} })).status, 400);
+    assert.deepEqual(world.mock.writes, []);
+    assert.ok(world.mock.episodes.has("poc-synthetic-tone") && world.mock.episodes.has(id));
+    // None of the refusals asked Supabase anything (the episode checks are local).
+    assert.deepEqual(world.mock.log.slice(readsBefore).filter((line) => line.startsWith("GET /rest/v1/episodes") || line.startsWith("POST /storage")), []);
+  });
+});
+
+test("extra fields in the request cannot widen the removal: only the chosen episode is planned and removed", async () => {
+  await withWorld(async (world) => {
+    const chosen = await world.episode("Chosen", mp3(3));
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(chosen);
+    await world.publish(other);
+    const otherObjects = objectPathsOf(world, other);
+    const plan = await planRemoval(world, chosen, { ids: [other], lessonIds: [other], all: true, prefix: "episodes/" });
+    assert.equal(plan.id, chosen);
+    const started = await startRemoval(world, plan, { lessonId: other, ids: [other] });
+    assert.equal((await world.finish(started.json.jobId)).state, "done");
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", other].sort());
+    assert.deepEqual(objectPathsOf(world, other), otherObjects);
+  });
+});
+
+test("without a live sign-in nothing is planned or removed, and a sign-in that ends before the click removes nothing", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    const plan = await planRemoval(world, id);
+    await world.logout();
+    world.mock.writes.length = 0;
+    const late = await startRemoval(world, plan);
+    assert.deepEqual([late.status, late.json.code], [409, "PUBLISH_SESSION"]);
+    assert.match(late.json.userMessage, /Войдите заново/);
+    const noSession = await removalPlan(world, id);
+    assert.deepEqual([noSession.status, noSession.json.code], [409, "PUBLISH_SESSION"]);
+    assert.deepEqual(world.mock.writes, []);
+    assert.ok(world.mock.episodes.has(id));
+  });
+});
+
+test("when the Supabase sign-in is lost, the removal stops with an ended sign-in, nothing is deleted, and a new sign-in recovers", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    await publishKeeper(world);
+    const plan = await planRemoval(world, id);
+    for (const entry of world.mock.refreshTokens.values()) entry.revoked = true; // Supabase ended the session elsewhere
+    await sleep(1600); // the 31 s access token is inside its refresh margin
+    world.mock.writes.length = 0;
+    const started = await startRemoval(world, plan);
+    assert.equal(started.status, 202);
+    const job = await world.finish(started.json.jobId);
+    assert.deepEqual([job.state, job.error.code], ["error", "PUBLISH_SESSION"]);
+    assert.deepEqual(world.mock.writes, [], "nothing was deleted");
+    assert.equal((await world.cloud()).session.signedIn, false, "the sign-in ended cleanly, not as a password problem");
+    assert.ok(world.mock.episodes.has(id));
+    const next = await removeNow(world, id);
+    assert.equal(next.job.state, "done");
+  }, { mockOptions: { accessTokenSeconds: 31 } });
+});
+
+test("an unexpected Supabase error before the first deletion changes nothing and a retry finishes", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    const keeper = await publishKeeper(world);
+    addOldRevisions(world, id);
+    const plan = await planRemoval(world, id);
+    world.mock.faults.push({ match: (method, p) => method === "DELETE" && p === "/rest/v1/episodes", times: 1, status: 500 });
+    const started = await startRemoval(world, plan);
+    const failed = await world.finish(started.json.jobId);
+    assert.deepEqual([failed.state, failed.error.code], ["error", "PUBLISH_HTTP"]);
+    assert.deepEqual(failed.steps, []);
+    assert.ok(world.mock.episodes.has(id));
+    assert.equal(objectPathsOf(world, id).length, 3, "no audio was touched");
+    assert.equal((await world.cloud()).episodes[id].state, "published", "the status was re-read and is still true");
+
+    const fresh = await planRemoval(world, id, { operationId: plan.operationId });
+    const done = await world.finish((await startRemoval(world, fresh)).json.jobId);
+    assert.deepEqual([done.state, done.result.verified], ["done", true]);
+    assert.deepEqual([...world.cloudIds()], ["poc-synthetic-tone", keeper].sort());
+    assert.deepEqual(objectPathsOf(world, id), []);
+  });
+});
+
+test("a failure after the catalog row is gone is reported as partial; the re-plan sees only what is left and finishes safely", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(id);
+    await world.publish(other);
+    addOldRevisions(world, id);
+    const plan = await planRemoval(world, id);
+    // The connection drops on the first storage deletion, after the catalog row was already removed.
+    world.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/"), times: 1, drop: true });
+    const failed = await world.finish((await startRemoval(world, plan)).json.jobId);
+    assert.deepEqual([failed.state, failed.error.code], ["error", "PUBLISH_NETWORK"]);
+    assert.deepEqual(failed.steps, ["row_removed"], "the job tells exactly what was done");
+    assert.ok(!world.mock.episodes.has(id), "catalog first: the phone no longer lists it");
+    assert.equal(objectPathsOf(world, id).length, 3, "the audio is still there");
+    assert.equal((await world.cloud()).episodes[id].state, "not_published", "the status already tells the truth");
+    assert.ok(world.mock.episodes.has(other));
+
+    const fresh = await planRemoval(world, id, { operationId: plan.operationId });
+    assert.deepEqual([fresh.hasCatalogRow, fresh.audio.total, fresh.nothingToDo], [false, 3, false], "the new plan is only about what is left");
+    const done = await world.finish((await startRemoval(world, fresh)).json.jobId);
+    assert.equal(done.state, "done");
+    assert.deepEqual(done.steps, ["object_removed", "object_removed", "object_removed", "final_check"], "the row is not removed twice");
+    assert.deepEqual([done.result.rowsRemoved, done.result.objectsRemoved, done.result.verified], [0, 3, true]);
+    assert.deepEqual(objectPathsOf(world, id), []);
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", other].sort());
+
+    // A third try finds nothing to do and deletes nothing.
+    world.mock.writes.length = 0;
+    const empty = await planRemoval(world, id);
+    assert.equal(empty.nothingToDo, true);
+    const nothing = await world.finish((await startRemoval(world, empty)).json.jobId);
+    assert.deepEqual([nothing.state, nothing.result.removed, nothing.result.nothingToDo, nothing.result.verified], ["done", false, true, true]);
+    assert.deepEqual(world.mock.writes, []);
+  });
+});
+
+test("an audio object that a catalog row points at is never removed, even if the reviewed plan named it", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(id);
+    await world.publish(other);
+    const plan = await planRemoval(world, id);
+    const mine = world.mock.episodes.get(id);
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const gate = { match: (method, p) => method === "DELETE" && p === "/rest/v1/episodes", times: 1, hold };
+    world.mock.faults.push(gate);
+    const started = await startRemoval(world, plan);
+    for (let i = 0; i < 200 && !gate.entered; i += 1) await sleep(10);
+    assert.ok(gate.entered, "the apply re-checked the plan and is about to remove the row");
+    // After that re-check, another catalog row starts pointing at this episode's audio file.
+    world.mock.episodes.set(other, { ...world.mock.episodes.get(other), audio_path: mine.audio_path });
+    release();
+    const job = await world.finish(started.json.jobId);
+    assert.deepEqual([job.state, job.error.code], ["error", "PUBLISH_PRECONDITION"]);
+    assert.deepEqual(job.steps, ["row_removed"], "only the row was removed; the audio the catalog points at survived");
+    assert.ok(world.mock.objects.has(mine.audio_path));
+    assert.ok(world.mock.episodes.has(other));
+  });
+});
+
+test("hostile requests to the removal endpoints are refused before anything happens", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    await publishKeeper(world);
+    const plan = await planRemoval(world, id);
+    world.mock.writes.length = 0;
+    const attempts = [
+      { headers: { host: "evil.example" } },
+      { headers: { host: "localhost.evil.example:3000", origin: "http://localhost.evil.example:3000" } },
+      { headers: { origin: "https://evil.example" } },
+      { headers: { origin: undefined } },
+      { headers: { "sec-fetch-site": "cross-site" } },
+      { headers: { "content-type": "text/plain" } },
+      { headers: { "content-type": "application/x-www-form-urlencoded" } },
+      { headers: { "x-publish-token": undefined } },
+      { headers: { "x-publish-token": "0".repeat(64) } },
+      { headers: { "x-forwarded-for": "8.8.8.8" } }
+    ];
+    const requests = [
+      ["/api/publish/unpublish-plan", { lessonId: id }],
+      ["/api/publish/jobs", { operationId: plan.operationId, planId: plan.planId, kind: "unpublish", confirmation: CONFIRM }]
+    ];
+    for (const attempt of attempts) {
+      for (const [url, body] of requests) {
+        const refused = await world.call("POST", url, { body, ...attempt });
+        assert.equal(refused.status, 403, `${url} ${JSON.stringify(attempt)}`);
+        assert.equal(refused.json.code, "PUBLISH_FORBIDDEN");
+        assert.doesNotMatch(refused.text, new RegExp(world.token));
+      }
+    }
+    // A removal is never reachable through a plain read, and the reviewed plan is still intact afterwards.
+    assert.equal((await world.call("GET", "/api/publish/unpublish-plan")).status, 404);
+    assert.deepEqual(world.mock.writes, []);
+    assert.ok(world.mock.episodes.has(id));
+    const done = await world.finish((await startRemoval(world, plan)).json.jobId);
+    assert.equal(done.state, "done", "the untouched plan still works for the real page");
+  });
+});
+
+test("while a removal is running, another plan, a second job and a logout are refused", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(id);
+    await world.publish(other);
+    const plan = await planRemoval(world, id);
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const gate = { match: (method, p) => method === "DELETE" && p === "/rest/v1/episodes", times: 1, hold };
+    world.mock.faults.push(gate);
+    const started = await startRemoval(world, plan);
+    assert.equal(started.status, 202);
+    for (let i = 0; i < 200 && !gate.entered; i += 1) await sleep(10);
+    assert.ok(gate.entered, "the deletion is in flight");
+    assert.equal((await removalPlan(world, other)).json.code, "PUBLISH_BUSY");
+    assert.equal((await startRemoval(world, plan)).json.code, "PUBLISH_BUSY");
+    assert.equal((await world.logout()).json.code, "PUBLISH_BUSY");
+    assert.equal((await world.call("POST", "/api/publish/cancel", { body: { operationId: plan.operationId } })).json.code, "PUBLISH_BUSY");
+    release();
+    assert.equal((await world.finish(started.json.jobId)).state, "done");
+    assert.ok(world.mock.episodes.has(other), "the other episode was never touched");
+  });
+});
+
+test("the owner sign-in that ends while a removal plan waits removes nothing (service level)", async () => {
+  await withShortTimers(async ({ service, mock, id, signIn }) => {
+    await signIn();
+    const plan = await service.planUnpublish({ lessonId: id });
+    assert.equal(plan.nothingToDo, true, "this episode is not in the cloud: the plan says so");
+    await sleep(TTL * 2);
+    assert.throws(() => service.startJob({ operationId: plan.operationId, planId: plan.planId, kind: "unpublish", confirmation: CONFIRM }), (error) => error.code === "PUBLISH_SESSION");
+    assert.deepEqual(mock.writes.filter((w) => w.method === "DELETE"), []);
+  });
+});
+
 test("the publish code never starts a process, never reads a password from the environment or storage, and never talks to a model", () => {
+
   const root = path.join(__dirname, "..", "..");
   const files = ["server/cloudPublish/uiService.js", "server/cloudPublish/uiRoutes.js", "server/cloudPublish/uiGuard.js"];
   for (const file of files) {

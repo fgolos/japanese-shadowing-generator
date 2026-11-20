@@ -199,6 +199,8 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .btn-quiet { background: #fff; color: var(--indigo-dark); border-color: #b9c4e0; }
 .btn-quiet:hover { background: var(--indigo-soft); }
 .btn-quiet[aria-disabled="true"] { color: var(--muted); border-color: var(--line); background: #f6f3ec; }
+.btn-danger { background: #fff; color: #8d2f1f; border-color: var(--vermilion); }
+.btn-danger:hover { background: var(--vermilion-soft); }
 .btn-link { background: none; color: var(--indigo-dark); text-decoration: underline; min-height: 44px; border: 0; font: inherit; font-weight: 600; cursor: pointer; justify-self: start; }
 .btn-small { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
 .btn-hero {

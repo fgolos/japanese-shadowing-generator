@@ -219,6 +219,13 @@
       return { state: entry.state, text: text, title: title.trim(), historical: historical };
     }
 
+    // «Удалить из облака» is offered only for an episode the live catalog read of this sign-in shows as published:
+    // a historical status is not enough to start a destructive action.
+    function canRemove(episodeId) {
+      const entry = state.configured && fresh() ? state.episodes[episodeId] : null;
+      return Boolean(entry) && (entry.state === "published" || entry.state === "different");
+    }
+
     // One line for the account bar.
     function summary() {
       const at = state.check.at ? timeLabel(state.check.at, clock()) : "";
@@ -227,7 +234,7 @@
       return "Статусы не проверены.";
     }
 
-    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, state, config: function () { return config; } };
+    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, state, config: function () { return config; } };
   }
 
   return { create, STATE_TEXT, DIFF_LABELS, timeLabel };
