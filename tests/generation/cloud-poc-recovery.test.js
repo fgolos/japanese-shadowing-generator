@@ -222,6 +222,19 @@ test("rate limits and unavailable e-mail delivery give a clear Russian message, 
   }
 });
 
+test("an unreachable project (wrong address in config.js) is reported as a connection problem, not as broken e-mail", async () => {
+  await withMock({}, async (mock) => {
+    const page = openPage(mock, "index.html", `${ORIGIN}/`, { wrapFetch: () => Promise.reject(new TypeError("Failed to fetch")) });
+    await until(() => !page.$("login-panel").hidden || page.$("status").textContent !== "", "the page");
+    page.$("forgot").click();
+    page.$("recovery-email").value = OWNER;
+    page.$("recovery-form").dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    await until(() => /config\.js/.test(page.$("status").textContent), "the connection message");
+    assert.doesNotMatch(page.$("status").textContent, /почтовая служба/);
+    assert.equal(page.$("recovery-send").disabled, false);
+  });
+});
+
 test("a page served from an address that could not be a valid callback sends no request", async () => {
   await withMock({}, async (mock) => {
     const page = openPage(mock, "index.html", "http://example.com/");

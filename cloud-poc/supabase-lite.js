@@ -158,6 +158,7 @@
   function recoveryRequestFailure(error) {
     const code = String(error && error.code || "");
     if ((error && error.status) === 429 || /rate_limit/.test(code)) return "rate_limited";
+    if (error && error.code === "network") return "network";
     return "unavailable";
   }
 

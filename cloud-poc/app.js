@@ -27,6 +27,7 @@
     recoverySending: "Отправляем письмо…",
     recoverySent: "Если для этого адреса есть учётная запись, письмо отправлено. Проверьте почту, в том числе папку «Спам».",
     recoveryRateLimited: "Слишком много писем за короткое время. Подождите немного (при встроенной почте Supabase примерно два письма в час) и попробуйте снова.",
+    recoveryNetwork: "Не удалось связаться с Supabase. Проверьте адрес проекта в cloud-poc/config.js (он должен быть вида https://<ref>.supabase.co, не пример) и интернет, затем обновите страницу.",
     recoveryUnavailable: "Письмо отправить не удалось: почтовая служба недоступна или не разрешила отправку. Попробуйте позже и проверьте настройки почты в панели Supabase.",
     recoveryBadOrigin: "Эту страницу нельзя использовать для восстановления: адрес должен быть https или http://127.0.0.1."
   };
@@ -175,7 +176,10 @@
       } catch (error) {
         button.disabled = false;
         if (error.code === "bad_redirect") setStatus(text.recoveryBadOrigin, true);
-        else setStatus(lite.recoveryRequestFailure(error) === "rate_limited" ? text.recoveryRateLimited : text.recoveryUnavailable, true);
+        else {
+          const kind = lite.recoveryRequestFailure(error);
+          setStatus(kind === "rate_limited" ? text.recoveryRateLimited : kind === "network" ? text.recoveryNetwork : text.recoveryUnavailable, true);
+        }
       }
     });
     client.getSession().then((session) => (session ? showCatalog() : showLogin()), () => showLogin());
