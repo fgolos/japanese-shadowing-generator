@@ -27,16 +27,33 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
   const objects = new Map();
   const served = new Set(); // signed URLs already used once (for the CDN-copy leak)
   const log = [];
-
+  const rawUrls = []; // full request targets (path and query), for "no token in any URL" checks
   const header = b64({ alg: "HS256", typ: "JWT" });
   const jwt = (payload) => `${header}.${b64(payload)}.mocksig`;
   const unixNow = () => Math.floor(clock.now / 1000);
+  let selfUrl = "";
+  const siteUrl = "http://localhost:3000"; // Supabase's default "Site URL"
+  const allowedRedirects = []; // the dashboard's Redirect URLs allow-list
+  const recoveries = []; // every recovery e-mail "sent": { email, redirectTo, link }
 
-  function issue(user) {
+  function issue(user, { expiresIn = 3600, iss } = {}) {
     const rt = crypto.randomBytes(8).toString("hex");
     refreshTokens.set(rt, { user, revoked: false });
-    const exp = unixNow() + 3600;
-    return { access_token: jwt({ sub: user.id, role: "authenticated", exp, rt }), refresh_token: rt, expires_in: 3600, expires_at: exp, user: { id: user.id, email: user.email } };
+    const exp = unixNow() + expiresIn;
+    return {
+      access_token: jwt({ sub: user.id, role: "authenticated", aud: "authenticated", iss: iss || `${selfUrl}/auth/v1`, exp, rt }),
+      refresh_token: rt, expires_in: expiresIn, expires_at: exp, user: { id: user.id, email: user.email }
+    };
+  }
+
+  // The URL fragment Supabase puts on the redirect after verifying a recovery link.
+  function recoveryFragment(email, options = {}) {
+    const session = issue(users.get(email), options);
+    const params = new URLSearchParams({
+      access_token: session.access_token, expires_at: String(session.expires_at), expires_in: String(session.expires_in),
+      refresh_token: session.refresh_token, token_type: "bearer", type: options.type || "recovery"
+    });
+    return { fragment: `#${params}`, session };
   }
 
   // Who is calling: the user behind a valid bearer token, or anonymous.
@@ -47,7 +64,8 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     const payload = parts.length === 3 && parts[2] === "mocksig" ? unb64(parts[1]) : null;
     if (!payload || payload.exp < unixNow()) return { kind: "anon", invalid: true };
     const user = [...users.values()].find((u) => u.id === payload.sub);
-    return user ? { kind: "user", user, rt: payload.rt } : { kind: "anon" };
+    const session = refreshTokens.get(payload.rt);
+    return user ? { kind: "user", user, rt: payload.rt, sessionEnded: Boolean(session && session.revoked) } : { kind: "anon" };
   }
 
   const send = (res, status, body, headers = {}) => {
@@ -82,6 +100,7 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     const isOwner = who.kind === "user" && who.user.owner;
     const p = url.pathname;
     log.push(`${req.method} ${p}`);
+    rawUrls.push(req.url);
 
     // ---- Auth ----
     if (p === "/auth/v1/signup" && req.method === "POST") {
@@ -101,8 +120,44 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
     }
     if (p === "/auth/v1/logout" && req.method === "POST") {
       if (who.kind !== "user") return send(res, 401, { msg: "no session" });
-      if (!leaks.logoutKeepsRefresh && refreshTokens.get(who.rt)) refreshTokens.get(who.rt).revoked = true;
+      if (!leaks.logoutKeepsRefresh) {
+        if (url.searchParams.get("scope") === "global") {
+          for (const entry of refreshTokens.values()) if (entry.user === who.user) entry.revoked = true;
+        } else if (refreshTokens.get(who.rt)) {
+          refreshTokens.get(who.rt).revoked = true;
+        }
+      }
       return send(res, 204);
+    }
+    if (p.startsWith("/auth/v1/admin")) return send(res, 403, { error_code: "not_admin", msg: "User not allowed" });
+
+    // ---- Password recovery (the documented e-mail flow) ----
+    if (p === "/auth/v1/recover" && req.method === "POST") {
+      const body = await readJson(req);
+      if (leaks.recoveryRateLimited) return send(res, 429, { error_code: "over_email_send_rate_limit", msg: "email rate limit exceeded" });
+      if (leaks.recoveryMailDown) return send(res, 500, { error_code: "unexpected_failure", msg: "Error sending recovery email" });
+      const user = users.get(String(body.email));
+      const redirectTo = url.searchParams.get("redirect_to") || "";
+      if (user) {
+        // An address that is not on the allow-list silently falls back to the Site URL.
+        const target = allowedRedirects.includes(redirectTo) ? redirectTo : siteUrl;
+        recoveries.push({ email: user.email, redirectTo, link: `${target}${recoveryFragment(user.email).fragment}` });
+      }
+      return send(res, 200, {}); // the same answer whether or not the address has an account
+    }
+    if (p === "/auth/v1/user") {
+      if (who.kind !== "user") return send(res, 401, { error_code: "bad_jwt", msg: "invalid JWT" });
+      if (who.sessionEnded) return send(res, 403, { error_code: "session_not_found", msg: "Session from session_id claim in JWT does not exist" });
+      if (req.method === "GET") return send(res, 200, { id: who.user.id, email: who.user.email });
+      if (req.method === "PUT") {
+        const body = await readJson(req);
+        const password = String(body.password || "");
+        if (leaks.passwordUpdateFails) return send(res, 500, { error_code: "unexpected_failure", msg: "Database error updating user" });
+        if (password === who.user.password) return send(res, 422, { error_code: "same_password", msg: "New password should be different from the old password." });
+        if (password.length < 6 || (leaks.weakList || []).includes(password)) return send(res, 422, { error_code: "weak_password", msg: "Password is known to be weak" });
+        who.user.password = password;
+        return send(res, 200, { id: who.user.id, email: who.user.email });
+      }
     }
 
     // ---- Catalog over REST (row-level security as the policies define it) ----
@@ -193,8 +248,10 @@ async function startMockSupabase({ leaks = {}, publishableKey = "sb_publishable_
 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
+  selfUrl = url;
   return {
     url, publishableKey, clock, log, episodes, objects, object: fallback, users,
+    recoveries, allowedRedirects, siteUrl, recoveryFragment, refreshTokens, rawUrls,
     config: { url, publishableKey, ownerEmail: "owner@example.test", ownerPassword: "owner-password-1", strangerEmail: "stranger@example.test", strangerPassword: "stranger-password-1" },
     // Time passes for the mock only; the checks' `sleep` hook calls this instead of waiting.
     sleep: async (ms) => clock.advance(ms),

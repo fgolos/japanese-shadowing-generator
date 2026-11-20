@@ -220,7 +220,7 @@ test("an expired signed URL is signed again once, then the player gives up", asy
 
 // ---- static rules for everything in cloud-poc/ -----------------------------------------------
 
-const POC_FILES = ["index.html", "app.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json"];
+const POC_FILES = ["index.html", "app.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
 
 test("no browser file contains a key, a connection string, an Azure setting or unsafe DOM/logging calls", () => {
   for (const name of POC_FILES) {

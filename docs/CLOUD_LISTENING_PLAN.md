@@ -223,6 +223,7 @@ e-mail/password and public sign-up disabled, private Storage with strict RLS and
 | Catalog | `public.episodes` | The flattened manifest entry (section 6); `audio_path` must equal `episodes/<id>/<revision>.mp3` and `revision` must be the start of `audio_sha256`, enforced by the database |
 | Bucket | `listening-audio` | Private, MP3 only, 50 MB; owner may insert and delete objects, never update (objects are immutable) |
 | Static test client | `cloud-poc/` | Plain HTML and one tiny client over `fetch`: no third-party code, no bundler. Holds the publishable key only and refuses a secret or service-role key. Strict CSP, no inline code, text inserted as text |
+| Owner password recovery | `cloud-poc/reset-password.html` | The official e-mail recovery (implicit flow) with the publishable key only: an explicit click requests the e-mail, the redirect can only be this app's own reset page, the URL fragment is removed from the address bar first, the token is checked locally and by Supabase Auth, kept in memory only, and discarded after a global sign-out. It changes the password of the existing user, so the UUID and the `app_owner` row are untouched; sign-up stays off. Runbook in [supabase/README.md](../supabase/README.md) |
 | Checks | `npm run cloud-poc -- verify` | Runs against a real project with the publishable key and two test users; also tested against a local mock that can be made leaky |
 
 How the proof is structured: the two paths into a private object (above) are checked separately, as an anonymous client and as

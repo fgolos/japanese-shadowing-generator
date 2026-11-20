@@ -295,6 +295,10 @@ test("the local page server serves only the page's own files, with the security 
     assert.match(page.headers.get("content-security-policy"), /default-src 'none'/);
     assert.equal(page.headers.get("x-content-type-options"), "nosniff");
     assert.equal((await fetch(`${base}/app.js`)).status, 200);
+    const reset = await fetch(`${base}/reset-password.html`);
+    assert.equal(reset.status, 200);
+    assert.match(reset.headers.get("content-security-policy"), /default-src 'none'/);
+    assert.equal((await fetch(`${base}/reset-password.js`)).status, 200);
     for (const denied of ["/vercel.json", "/..%2Fpackage.json", "/%2e%2e/package.json", "/nope.js", "/%E0%A4%A", "/supabase-lite.js/x"]) {
       assert.equal((await fetch(`${base}${denied}`)).status, 404, denied);
     }

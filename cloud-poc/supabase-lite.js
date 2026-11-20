@@ -74,6 +74,103 @@
 
   const encodePath = (path) => String(path).split("/").map(encodeURIComponent).join("/");
 
+  // ---- password recovery (the documented e-mail flow: implicit, client-only) -------------------
+  // Supabase e-mails a link; opening it verifies the one-time token on Supabase's side and redirects
+  // the browser to the allow-listed redirect URL with the session in the URL FRAGMENT
+  // (#access_token=...&type=recovery). Fragments are never sent to a server, and the page removes
+  // it from the address bar as its first action.
+  const RECOVERY_PATH = "/reset-password.html";
+  const MIN_PASSWORD_LENGTH = 12;
+  const MAX_PASSWORD_BYTES = 72; // bcrypt's limit
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  // Where the e-mail link may send the browser: this app's own reset page, over https (or loopback
+  // http for a local test), with nothing else attached. Never built from user input.
+  function assertRecoveryRedirect(value) {
+    let url;
+    try {
+      url = new URL(String(value));
+    } catch {
+      throw new SupabaseError("Адрес возврата задан неверно.", 0, "bad_redirect");
+    }
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    const schemeOk = url.protocol === "https:" || (loopback && url.protocol === "http:");
+    if (!schemeOk || url.username || url.password || url.search || url.hash || url.pathname !== RECOVERY_PATH) {
+      throw new SupabaseError("Адрес возврата не разрешён.", 0, "bad_redirect");
+    }
+    return url.origin + url.pathname;
+  }
+
+  const recoveryRedirectUrl = (origin) => assertRecoveryRedirect(`${origin}${RECOVERY_PATH}`);
+
+  function decodeJwtPayload(token) {
+    try {
+      const parts = String(token).split(".");
+      if (parts.length !== 3 || !parts.every((p) => /^[A-Za-z0-9_-]+$/.test(p))) return null;
+      const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const json = typeof atob === "function" ? atob(payload) : Buffer.from(payload, "base64").toString("binary");
+      const data = JSON.parse(json);
+      return data && typeof data === "object" ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Reads the recovery session from the URL fragment. Pure: returns { ok: true, accessToken, userId }
+  // or { ok: false, reason } with reason "missing" | "expired" | "invalid". The refresh token is
+  // deliberately dropped here: it is not needed to change the password and must not be kept.
+  // `projectOrigin` (optional) pins the token's issuer, so a link from another project is refused.
+  function parseRecoveryFragment(hash, search, nowMs, projectOrigin) {
+    const fragment = String(hash || "").replace(/^#/, "");
+    const query = String(search || "").replace(/^\?/, "");
+    if (!fragment) return { ok: false, reason: query ? "invalid" : "missing" };
+    let params;
+    try {
+      params = new URLSearchParams(fragment);
+    } catch {
+      return { ok: false, reason: "invalid" };
+    }
+    if (params.has("error") || params.has("error_code") || params.has("error_description")) {
+      return { ok: false, reason: params.get("error_code") === "otp_expired" ? "expired" : "invalid" };
+    }
+    if (query || params.getAll("access_token").length !== 1 || params.getAll("type").length !== 1) return { ok: false, reason: "invalid" };
+    if (params.get("type") !== "recovery" || String(params.get("token_type") || "").toLowerCase() !== "bearer") return { ok: false, reason: "invalid" };
+    const accessToken = params.get("access_token");
+    const claims = decodeJwtPayload(accessToken);
+    if (!claims || typeof claims.sub !== "string" || !UUID.test(claims.sub) || claims.role !== "authenticated") return { ok: false, reason: "invalid" };
+    if (projectOrigin && claims.iss !== `${projectOrigin}/auth/v1`) return { ok: false, reason: "invalid" };
+    if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) return { ok: false, reason: "invalid" };
+    if (claims.exp * 1000 <= nowMs) return { ok: false, reason: "expired" };
+    return { ok: true, accessToken, userId: claims.sub };
+  }
+
+  // null when acceptable, otherwise "short" | "long" | "mismatch". Nothing about the password is returned.
+  function passwordProblem(password, confirmation) {
+    const text = String(password == null ? "" : password);
+    if (text.length < MIN_PASSWORD_LENGTH) return "short";
+    const bytes = typeof TextEncoder === "function" ? new TextEncoder().encode(text).length : text.length;
+    if (bytes > MAX_PASSWORD_BYTES) return "long";
+    if (text !== String(confirmation == null ? "" : confirmation)) return "mismatch";
+    return null;
+  }
+
+  // Server answers reduced to a fixed vocabulary; the pages show their own text, never the server's.
+  function recoveryRequestFailure(error) {
+    const code = String(error && error.code || "");
+    if ((error && error.status) === 429 || /rate_limit/.test(code)) return "rate_limited";
+    return "unavailable";
+  }
+
+  function passwordUpdateFailure(error) {
+    const code = String(error && error.code || "");
+    const status = error && error.status;
+    if (code === "same_password") return "same_password";
+    if (code === "weak_password") return "weak_password";
+    if (status === 401 || status === 403) return "expired";
+    if (status === 429 || /rate_limit/.test(code)) return "rate_limited";
+    return "other";
+  }
+
   function createClient({ url, publishableKey, fetchImpl, store, now }) {
     const base = normalizeProjectUrl(url);
     const key = assertPublishableKey(publishableKey);
@@ -172,8 +269,38 @@
       return { url: `${base}${relative}`, expiresAt: clock() + seconds * 1000, expiresIn: seconds };
     }
 
-    return { signIn, signOut, getSession, listEpisodes, signAudio, request, baseUrl: base };
+    // Asks Supabase to e-mail a recovery link. It answers the same whether or not the address has an
+    // account (so it cannot be used to find out who is registered), and never creates one.
+    async function requestRecovery(email, redirectTo) {
+      const target = assertRecoveryRedirect(redirectTo);
+      await request("POST", `/auth/v1/recover?redirect_to=${encodeURIComponent(target)}`, { body: { email: String(email).trim() } });
+    }
+
+    // The user behind a recovery token, as Supabase Auth sees it: proves the token is live and real.
+    async function recoveryUser(token) {
+      const user = await request("GET", "/auth/v1/user", { token });
+      if (!user || typeof user.id !== "string") throw new SupabaseError("Неожиданный ответ сервера.", 0, "bad_user");
+      return { id: user.id };
+    }
+
+    // The documented authenticated call for changing a password: PUT /auth/v1/user with the session token.
+    async function updatePassword(token, password) {
+      const user = await request("PUT", "/auth/v1/user", { token, body: { password: String(password) } });
+      return { id: user && user.id };
+    }
+
+    // scope "global" ends every session of this user (the recovery one and any older one).
+    async function signOutToken(token, scope) {
+      const chosen = scope === "global" ? "global" : "local";
+      await request("POST", `/auth/v1/logout?scope=${chosen}`, { token });
+    }
+
+    return { signIn, signOut, getSession, listEpisodes, signAudio, requestRecovery, recoveryUser, updatePassword, signOutToken, request, baseUrl: base };
   }
 
-  return { createClient, assertPublishableKey, normalizeProjectUrl, SupabaseError, BUCKET, DEFAULT_SIGN_SECONDS, MAX_SIGN_SECONDS, CATALOG_COLUMNS };
+  return {
+    createClient, assertPublishableKey, normalizeProjectUrl, SupabaseError, BUCKET, DEFAULT_SIGN_SECONDS, MAX_SIGN_SECONDS, CATALOG_COLUMNS,
+    assertRecoveryRedirect, recoveryRedirectUrl, parseRecoveryFragment, passwordProblem, recoveryRequestFailure, passwordUpdateFailure,
+    RECOVERY_PATH, MIN_PASSWORD_LENGTH, MAX_PASSWORD_BYTES
+  };
 });

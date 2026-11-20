@@ -23,7 +23,12 @@
     loadFailed: "Не удалось загрузить список записей.",
     playFailed: "Не удалось получить ссылку на аудио.",
     audioFailed: "Запись не открылась. Запрашиваем новую ссылку…",
-    audioFailedFinal: "Запись не открылась. Попробуйте ещё раз позже."
+    audioFailedFinal: "Запись не открылась. Попробуйте ещё раз позже.",
+    recoverySending: "Отправляем письмо…",
+    recoverySent: "Если для этого адреса есть учётная запись, письмо отправлено. Проверьте почту, в том числе папку «Спам».",
+    recoveryRateLimited: "Слишком много писем за короткое время. Подождите немного (при встроенной почте Supabase примерно два письма в час) и попробуйте снова.",
+    recoveryUnavailable: "Письмо отправить не удалось: почтовая служба недоступна или не разрешила отправку. Попробуйте позже и проверьте настройки почты в панели Supabase.",
+    recoveryBadOrigin: "Эту страницу нельзя использовать для восстановления: адрес должен быть https или http://127.0.0.1."
   };
 
   const config = window.CLOUD_POC_CONFIG;
@@ -145,6 +150,33 @@
     $("logout").addEventListener("click", async () => {
       await client.signOut();
       showLogin(text.signedOut);
+    });
+
+    // Password recovery: nothing is sent until the owner presses the button, and the link can only
+    // lead back to this app's own reset page.
+    $("forgot").addEventListener("click", () => {
+      const form = $("recovery-form");
+      form.hidden = !form.hidden;
+      if (!form.hidden) {
+        $("recovery-email").value = $("email").value;
+        $("recovery-email").focus();
+      }
+    });
+    $("recovery-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("recovery-send");
+      button.disabled = true;
+      setStatus(text.recoverySending);
+      try {
+        await client.requestRecovery($("recovery-email").value, lite.recoveryRedirectUrl(window.location.origin));
+        setStatus(text.recoverySent);
+        // A pause before another request: the built-in mail service allows very few messages an hour.
+        setTimeout(() => { button.disabled = false; }, 60000);
+      } catch (error) {
+        button.disabled = false;
+        if (error.code === "bad_redirect") setStatus(text.recoveryBadOrigin, true);
+        else setStatus(lite.recoveryRequestFailure(error) === "rate_limited" ? text.recoveryRateLimited : text.recoveryUnavailable, true);
+      }
     });
     client.getSession().then((session) => (session ? showCatalog() : showLogin()), () => showLogin());
   }

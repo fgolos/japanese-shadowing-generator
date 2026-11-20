@@ -12,6 +12,7 @@ episodes**: only one synthetic test tone. Design and reasoning live in
 | Rollback SQL | [rollback/](rollback) | Written and tested (apply, roll back, re-apply) |
 | Static test page (login, private catalog, signed audio) | [../cloud-poc/](../cloud-poc) | Written, tested in jsdom against a local mock |
 | Owner-run security and Range checks | `npm run cloud-poc -- verify` | Written, tested against a local mock **including leaky variants** |
+| Owner password recovery (`reset-password.html`) | [section below](#forgot-the-owner-password-recovery-without-touching-the-account) | Written, tested in jsdom against a local mock. Real e-mail not sent |
 | A real Supabase project | your account | **Not created. Needs you** (steps 1 to 6 below) |
 | Any check against a real project | | **Not run.** Nothing in the repository has contacted Supabase |
 
@@ -125,6 +126,68 @@ Content-Security-Policy (`default-src 'none'`, scripts only from the page itself
 `https://*.supabase.co`), `no-store`, `noindex` and `frame-ancestors 'none'`. Tighten `*.supabase.co` to your exact host if
 you like.
 
+## Forgot the owner password: recovery without touching the account
+
+Use this when the owner's Auth user exists but the password is unknown. It uses only Supabase's official e-mail recovery
+([password reset](https://supabase.com/docs/guides/auth/passwords), [redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls))
+and the publishable key. It never edits `auth.users` in SQL, never recreates the user, never enables sign-up and needs no
+secret or service-role key, so **the user's UUID, and with it the `public.app_owner` row, stay exactly as they are**.
+
+**How it works.** You press a button on the test page; Supabase e-mails a one-time link; opening it makes Supabase Auth verify the
+token and send the browser to `reset-password.html` with a short-lived recovery session in the URL *fragment*. The page copies
+it into a variable and removes it from the address bar immediately, asks Supabase Auth to confirm it, shows two password fields,
+changes the password with the authenticated `PUT /auth/v1/user` call, then ends **all** of the account's sessions (global
+sign-out) and drops the token. The token is never stored, logged, shown or put in a request URL.
+
+### Dashboard steps (once, before the first request)
+
+1. Open the project, then **Authentication > URL Configuration > Redirect URLs > Add URL**, and add this **exact** address (no
+   wildcard), then **Save**:
+
+   ```text
+   http://127.0.0.1:5174/reset-password.html
+   ```
+
+   Supabase only honours a redirect that is on this list. If it is missing, the e-mail link silently falls back to the
+   **Site URL** (by default `http://localhost:3000`) and puts the recovery session in the address there. If a link ever opens
+   somewhere other than `127.0.0.1:5174`, close the tab and do not use that link; fix the list and request a new e-mail.
+2. Leave **Authentication > Sign In / Providers > Allow new users to sign up** **off**. Nothing in this flow needs it.
+3. E-mail delivery: the project's built-in e-mail service is limited to
+   [2 e-mails per hour](https://supabase.com/docs/guides/auth/rate-limits) and is meant for testing, so it may also restrict
+   recipients. If nothing arrives, check the spam folder and **Authentication > Emails**; if the page says delivery is
+   unavailable or rate-limited, wait an hour or configure custom SMTP. Do not retry in a loop.
+4. Optional: before you start, note the owner's **User UID** shown in **Authentication > Users** (click the user), so you can
+   compare it afterwards. Nothing in this flow needs SQL.
+
+### Windows PowerShell and browser steps
+
+```powershell
+cd <path to this repository>
+if (-not (Test-Path cloud-poc\config.js)) { Copy-Item cloud-poc\config.example.js cloud-poc\config.js }   # then edit it: project URL and publishable key
+npm run cloud-poc -- serve        # http://127.0.0.1:5174/  (keep this window open)
+```
+
+1. In **the same browser** open <http://127.0.0.1:5174/>, press **Забыли пароль?**, type the owner's e-mail address and press
+   **Отправить письмо для восстановления**. Nothing is sent before this click. You see "письмо отправлено" whether or not the
+   address has an account (Supabase does not reveal that).
+2. Open the e-mail and click the link **once**. Do not paste it anywhere else. The address bar shows
+   `http://127.0.0.1:5174/reset-password.html` with nothing after it.
+3. Type the new password twice (12 or more characters, at most 72 bytes) and press **Сменить пароль**. The page says the password
+   was changed and the temporary session was closed.
+4. Press **Перейти ко входу** and sign in with the new password. The catalog shows the owner's episodes (if any), which proves
+   it is the same owner. **Authentication > Users** shows the same User UID as before (recovery changes the password of the existing user; it never creates one).
+5. Continue with the checks above (`npm run cloud-poc -- seed`, `verify`), entering the new password through `Read-Host`
+   as shown there.
+6. Optional tidy-up: remove the Redirect URL from the dashboard when you no longer need recovery.
+
+If the page says the link is invalid or expired, it was already used, too old, copied incompletely or from another project:
+request a new e-mail. If you did not request an e-mail, ignore it. If a recovery e-mail or link may have been seen by someone
+else, request a fresh one and complete it; that ends every earlier session.
+
+What the offline tests cover is in `tests/generation/cloud-poc-recovery.test.js` (against a mock of Supabase Auth). **Not yet
+verified against the real service:** that your project's e-mail template still uses `{{ .ConfirmationURL }}` (the default, which
+produces the fragment this page reads), the real e-mail delivery and rate limits, and the password rules (Supabase's minimum
+length and leaked-password checks) as configured for your project.
 ## Offline tests (no Supabase, no network)
 
 ```powershell

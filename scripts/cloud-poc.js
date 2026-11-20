@@ -64,6 +64,7 @@ function loadConfig() {
 function serve(port) {
   createStaticServer(POC_DIR).listen(port, "127.0.0.1", () => {
     console.log(`Test page: http://127.0.0.1:${port}/  (Ctrl+C to stop)`);
+    console.log(`Password recovery callback to allow-list in Supabase: http://127.0.0.1:${port}/reset-password.html`);
     if (!fs.existsSync(path.join(POC_DIR, "config.js"))) console.log("cloud-poc/config.js is missing: copy config.example.js and fill in your project URL and publishable key.");
   });
 }

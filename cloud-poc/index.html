@@ -26,6 +26,13 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="submit">Войти</button>
       </form>
+      <p><button id="forgot" type="button" class="link">Забыли пароль?</button></p>
+      <form id="recovery-form" hidden autocomplete="on">
+        <p class="note">Письмо со ссылкой придёт на адрес владельца. Ссылка одноразовая и действует недолго.</p>
+        <label for="recovery-email">Электронная почта владельца</label>
+        <input id="recovery-email" name="email" type="email" autocomplete="username" required>
+        <button id="recovery-send" type="submit">Отправить письмо для восстановления</button>
+      </form>
     </section>
 
     <section id="catalog-panel" hidden>

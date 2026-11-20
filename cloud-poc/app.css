@@ -13,3 +13,5 @@ li small { opacity: 0.75; }
 audio { width: 100%; margin-top: 1rem; }
 [hidden] { display: none !important; }
 #status.error { color: #b00020; }
+button.link { border: 0; background: none; text-decoration: underline; padding: 0.25rem 0; min-height: 2.75rem; cursor: pointer; }
+a.button { display: inline-block; padding: 0.6rem; min-height: 1.5rem; border: 1px solid currentColor; border-radius: 0.25rem; }
