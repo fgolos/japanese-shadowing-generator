@@ -119,6 +119,15 @@ async function confirmRowMatches(remote, entry, message) {
   if (!row || rowDiffs(row, entry).length > 0) throw new PublishError(CODES.PRECONDITION, `${message} Nothing further was changed; run plan again.`);
 }
 
+// The catalog may have changed while the owner was reading the plan. Immediately before an object is removed,
+// the catalog is read again, and a path that any row now points at stops everything (fail closed).
+async function assertUnreferenced(remote, path) {
+  const rows = await remote.listCatalog();
+  if (rows.some((row) => row.audio_path === path)) {
+    throw new PublishError(CODES.PRECONDITION, `The catalog now points at ${path}, so it was NOT removed. Nothing further was changed; run plan again.`);
+  }
+}
+
 async function executeUnpublish({ plan, remote, log = noop }) {
   const result = { rowsRemoved: [], objectsRemoved: [] };
   for (const item of plan.entries) {
@@ -133,6 +142,7 @@ async function executeUnpublish({ plan, remote, log = noop }) {
       }
     }
     for (const object of item.objects) {
+      await assertUnreferenced(remote, object.path);
       await remote.deleteObject(object.path);
       result.objectsRemoved.push(object.path);
       log(`object removed: ${object.path}`);
@@ -144,6 +154,7 @@ async function executeUnpublish({ plan, remote, log = noop }) {
 async function executeGc({ plan, remote, log = noop }) {
   const result = { objectsRemoved: [] };
   for (const item of plan.entries) {
+    await assertUnreferenced(remote, item.path);
     await remote.deleteObject(item.path);
     result.objectsRemoved.push(item.path);
     log(`object removed: ${item.path}`);

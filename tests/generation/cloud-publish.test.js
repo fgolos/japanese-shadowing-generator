@@ -494,6 +494,73 @@ test("a new recording becomes a new immutable object and a pointer switch; the o
   });
 });
 
+test("verify fails when the published title or topics differ from the approval, even though the MP3 is identical", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("p");
+    await world.publish(dir);
+    assert.equal((await world.run(["verify", "--package", dir])).code, 0, "a faithful publication verifies");
+
+    const row = world.mock.episodes.get(id);
+    const audio = world.mock.objects.get(row.audio_path);
+    world.mock.episodes.set(id, { ...row, title: "A title nobody approved", requested_topic_ids: ["mn-25-tara"], coverage_verified: true });
+    const result = await world.run(["verify", "--package", dir]);
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.text, new RegExp(`PROBLEM  ${id}: the published .*title.*requestedTopicIds.*coverage.* differ from the approved package`));
+    assert.doesNotMatch(result.text, /All \d+ published episode/);
+    assert.equal(sha256Hex(audio), row.audio_sha256, "the audio itself is unchanged");
+    assert.deepEqual(world.mock.writes.filter((w) => w.method !== "POST"), [], "verify wrote nothing");
+  });
+});
+
+test("gc re-reads the catalog just before each delete: an object a row now points at survives, and no reference breaks", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    await world.publish(await world.exportTo("one"));
+    const first = { ...world.mock.episodes.get(id) };
+    await world.libraryStore.replaceLessonPackage(id, pkg({ title: "Lesson A", audio: mp3(31) }));
+    await approveEpisode({ libraryStore: world.libraryStore, approvalStore: world.approvalStore, lessonId: id });
+    await world.publish(await world.exportTo("two"));
+    const second = { ...world.mock.episodes.get(id) };
+    const later = () => Date.now() + 8 * 24 * 3600 * 1000;
+
+    const planned = await world.run(["gc"], { now: later });
+    assert.match(planned.text, /1 unreferenced object\(s\)/);
+    assert.ok(planned.text.includes(first.audio_path));
+    const writesBefore = world.mock.writes.length;
+    // While the owner reads the plan, the catalog is switched back to the old revision.
+    const result = await world.run(["apply", "--plan", planned.planFile], {
+      now: later,
+      confirm: async (planId) => { world.mock.episodes.set(id, { ...first }); return planId; }
+    });
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.text, /now points at .* so it was NOT removed/);
+    assert.equal(world.mock.writes.length, writesBefore, "no delete was sent");
+    assert.ok(world.mock.objects.has(first.audio_path), "the newly referenced object survived");
+    assert.ok(world.mock.objects.has(second.audio_path));
+    for (const row of world.mock.episodes.values()) assert.ok(world.mock.objects.has(row.audio_path), `${row.id} still points at an existing object`);
+  });
+});
+
+test("an unpublish that resumes after an interrupted run also refuses to remove an object a row now points at", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    await world.publish(await world.exportTo("one"));
+    const row = { ...world.mock.episodes.get(id) };
+    world.mock.episodes.delete(id); // the row is gone (an interrupted unpublish); its object remains
+    const planned = await world.run(["unpublish", "--id", id]);
+    assert.equal(planned.code, 0, planned.text);
+    const writesBefore = world.mock.writes.length;
+    const result = await world.run(["apply", "--plan", planned.planFile], {
+      confirm: async (planId) => { world.mock.episodes.set(id, { ...row }); return planId; }
+    });
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.text, /NOT removed/);
+    assert.equal(world.mock.writes.length, writesBefore);
+    assert.ok(world.mock.objects.has(row.audio_path));
+  });
+});
+
 test("a title or topic change with the same recording updates the catalog row only: no upload", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Lesson A", mp3(3));

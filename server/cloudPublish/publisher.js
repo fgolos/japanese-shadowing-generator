@@ -17,7 +17,7 @@ const path = require("node:path");
 
 const { CODES, PublishError, PLAN_MAX_AGE_MS, planIdOf, formatBytes, sha256Hex } = require("./common");
 const {
-  computeSyncPlan, computeUnpublishPlan, computeGcPlan, parsePlanFile, describePlan
+  computeSyncPlan, computeUnpublishPlan, computeGcPlan, parsePlanFile, describePlan, rowDiffs
 } = require("./plan");
 const { executeSync, executeUnpublish, executeGc, operationCount } = require("./apply");
 
@@ -135,7 +135,10 @@ async function verifyRemote({ remote, email, promptPassword, libraryStore, appro
     for (const entry of loaded.episodes) {
       const row = byId.get(entry.id);
       if (!row) { problems.push(`${entry.id}: not published`); continue; }
+      // Everything the listener sees must be what was approved: the recording AND every allow-listed detail.
+      const diffs = rowDiffs(row, entry);
       if (row.revision !== entry.revision) { problems.push(`${entry.id}: the cloud has revision ${row.revision}, the package ${entry.revision}`); continue; }
+      if (diffs.length > 0) { problems.push(`${entry.id}: the published ${diffs.join(", ")} differ from the approved package`); continue; }
       try {
         const bytes = await remote.downloadObject(row.audio_path, entry.audio.bytes + 1);
         if (bytes.length === entry.audio.bytes && sha256Hex(bytes) === entry.audio.sha256) checked.push(entry.id);
