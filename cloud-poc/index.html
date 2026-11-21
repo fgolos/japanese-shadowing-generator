@@ -83,7 +83,8 @@
 
       <details class="about">
         <summary>Как это работает</summary>
-        <p>Записи приватные. Чтобы воспроизвести запись, плеер просит у облака временную защищённую ссылку (на 10 минут) и сам обновляет её, не сбивая место, на котором вы остановились. Ссылка нигде не сохраняется и не показывается. Здесь только звук: ни текста занятий, ни данных для подсветки.</p>
+        <p>Записи приватные. Чтобы воспроизвести запись, плеер просит у облака временную защищённую ссылку (на 10 минут) и сам обновляет её, не сбивая место, на котором вы остановились. Ссылка нигде не сохраняется и не показывается.</p>
+        <p>«Слушать с текстом» показывает японский текст занятия с фуриганой (её можно скрыть) и подсвечивает фразу, которая сейчас звучит; нажатие на фразу перематывает к ней. Текст читается из вашего частного облака только после входа и только для открытого занятия, а при выходе удаляется со страницы. Если текста или данных о времени нет либо они не подходят к этой записи, плеер так и скажет и продолжит просто играть звук.</p>
         <p>Если запись перестанет открываться, вернитесь к списку и нажмите «Обновить».</p>
       </details>
     </section>
@@ -106,6 +107,11 @@
       <div class="now-inner">
         <button id="np-close" type="button" class="btn btn-secondary btn-back"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-down"></use></svg><span>К списку</span></button>
 
+        <div class="now-tabs" role="group" aria-label="Что показывать">
+          <button id="np-tab-listen" type="button" class="tab" aria-pressed="true">Слушать</button>
+          <button id="np-tab-text" type="button" class="tab" aria-pressed="false">Слушать с текстом</button>
+        </div>
+
         <div class="now-head">
           <div class="art" aria-hidden="true">聞</div>
           <div class="now-titles">
@@ -113,6 +119,17 @@
             <p id="np-meta" class="chips"></p>
           </div>
         </div>
+
+        <section id="np-text" class="np-text" aria-label="Текст занятия" hidden>
+          <div class="text-bar">
+            <button id="np-furigana" type="button" class="btn btn-secondary btn-small" aria-pressed="true" hidden>Фуригана: вкл.</button>
+          </div>
+          <div id="np-text-notice" class="notice notice-info" role="status" hidden>
+            <p id="np-text-notice-text"></p>
+            <div class="notice-actions"><button id="np-text-retry" type="button" class="btn btn-secondary btn-small" hidden>Повторить</button></div>
+          </div>
+          <ol id="np-lines" class="lines"></ol>
+        </section>
 
         <div class="now-body">
           <div id="np-notice" class="notice" role="alert" hidden>
@@ -146,6 +163,9 @@
   </main>
   <script src="config.js"></script>
   <script src="supabase-lite.js"></script>
+  <script src="sync.js"></script>
+  <script src="transcript-core.js"></script>
+  <script src="transcript.js"></script>
   <script src="player.js"></script>
   <script src="app.js"></script>
 </body>

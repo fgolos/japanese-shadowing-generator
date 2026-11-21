@@ -551,6 +551,7 @@ function makePage(mock, options, opened) {
   for (const [key, value] of Object.entries(options.storage || {})) window.sessionStorage.setItem(key, value);
   window.CLOUD_POC_CONFIG = options.config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
   window.eval(read("supabase-lite.js"));
+  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(shared));
   window.eval(read("player.js"));
   window.eval(read("app.js"));
   const $ = (id) => window.document.getElementById(id);
@@ -1194,6 +1195,274 @@ test("the page and its stylesheet carry no third-party origin, font, analytics o
   assert.doesNotMatch(css, /@import|@font-face|url\(/i, "no web font, no image, no import");
   assert.doesNotMatch(html, /<link[^>]+(?:preconnect|prefetch|dns-prefetch)|gtag|analytics|googletag|plausible|segment/i);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>|\sstyle\s*=|\son\w+\s*=/i);
-  // The listener sends no text of the lessons, so its page names no such thing either.
-  assert.doesNotMatch(read("app.js") + read("player.js"), /transcript|furigana|ruby|sync\.json|timings?|source_inputs|diagnostics/i);
+  // The catalog page names no text or diagnostic column: the text is a separate request, made only when the text view is open.
+  assert.doesNotMatch(read("app.js") + read("player.js") + read("supabase-lite.js"), /sync\.json|source_inputs|diagnostics|script_text|generation-result/i);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The text view (issue #62): Japanese text with furigana, following the recording, honest when something is missing
+// ---------------------------------------------------------------------------------------------------------------
+
+const STEPS = [
+  { id: "a", role: "speaker_female_ja", text: "<ruby>私<rt>わたし</rt></ruby>は<ruby>学生<rt>がくせい</rt></ruby>です。", repeatCount: 1 },
+  { id: "b", role: "speaker_male_ja", text: "<ruby>水<rt>みず</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます。", repeatCount: 1 },
+  { id: "c", role: "narrator_ru", text: "Повторите.", repeatCount: 1 }
+];
+// The mock recording is 300 s long; these timings end at 300 s, so they fit it.
+const FITTING = [
+  { sourceStepId: "a", startMs: 0, speechEndMs: 90000, endMs: 100000 },
+  { sourceStepId: "b", startMs: 100000, speechEndMs: 190000, endMs: 200000 },
+  { sourceStepId: "c", startMs: 200000, speechEndMs: 290000, endMs: 300000 }
+];
+
+// Publishes a text for an episode the way the publisher does: a row per episode and audio revision.
+function addTranscript(mock, row, { steps = STEPS, instances = FITTING, hasSync = Boolean(instances), revision = row.revision, rowRevision = revision, mutate } = {}) {
+  const document = {
+    status: "ok", revision, kind: "real", hasSync, episode: { sections: [{ id: "s1", type: "setup", steps }] },
+    sync: hasSync ? { durationMs: 300000, instances } : null
+  };
+  if (mutate) mutate(document);
+  const body = JSON.stringify(document);
+  mock.transcripts.set(`${row.id}|${rowRevision}`, {
+    episode_id: row.id, revision: rowRevision, body, body_bytes: Buffer.byteLength(body, "utf8"),
+    body_sha256: crypto.createHash("sha256").update(body, "utf8").digest("hex"), has_sync: hasSync
+  });
+}
+
+// A page with the first episode playing and the sheet open on its text view.
+async function withTextPage(setup, fn, options = {}) {
+  await withPage(options, async (page) => {
+    const row = [...page.mock.episodes.values()].find((r) => r.id === "lesson-25");
+    if (setup) setup(page.mock, row);
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.$("np-tab-text").click();
+    await fn(page, row);
+  });
+}
+const lineOf = (page, id) => page.$("np-lines").querySelector(`[data-step="${id}"]`);
+const textRequests = (page) => page.net.requests.filter((line) => line.includes("/rest/v1/episode_transcripts"));
+
+test("the listening view asks for no text; the text view fetches the text of exactly this recording, once, with the session", async () => {
+  await withPage({}, async (page) => {
+    addTranscript(page.mock, page.mock.episodes.get("lesson-25"));
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(10);
+    assert.deepEqual(textRequests(page), [], "nothing is asked for while only listening");
+    assert.equal(page.$("np-text").hidden, true);
+
+    page.$("np-tab-text").click();
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    const row = page.mock.episodes.get("lesson-25");
+    assert.deepEqual(textRequests(page), [`GET /rest/v1/episode_transcripts?select=revision,has_sync,body&episode_id=eq.lesson-25&revision=eq.${row.revision}&limit=1`]);
+    assert.ok(page.mock.rawUrls.every((url) => !/token=|access_token|eyJ/.test(url)), "no token in any URL");
+    page.$("np-tab-listen").click();
+    page.$("np-tab-text").click();
+    page.tick(20);
+    assert.equal(textRequests(page).length, 1, "switching views does not fetch the same text again");
+    assert.equal(page.mock.writes.length, 0);
+  });
+});
+
+test("the lines show furigana that can be hidden and shown; the choice is remembered", async () => {
+  await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    const first = text(lineOf(page, "a"));
+    assert.match(first, /私わたし|わたし/);
+    assert.equal(lineOf(page, "a").querySelectorAll("ruby").length, 2);
+    assert.deepEqual([...lineOf(page, "a").querySelectorAll("rt")].map((rt) => rt.textContent), ["わたし", "がくせい"]);
+    assert.equal(page.$("np-lines").classList.contains("no-furigana"), false);
+    assert.equal(page.$("np-furigana").hidden, false);
+    assert.equal(page.$("np-furigana").getAttribute("aria-pressed"), "true");
+
+    page.$("np-furigana").click();
+    assert.equal(page.$("np-lines").classList.contains("no-furigana"), true, "the readings are hidden by the stylesheet rule");
+    assert.equal(page.$("np-furigana").getAttribute("aria-pressed"), "false");
+    assert.equal(page.window.localStorage.getItem("cloud-poc-furigana"), "0");
+    page.$("np-furigana").click();
+    assert.equal(page.$("np-lines").classList.contains("no-furigana"), false);
+    assert.equal(page.window.localStorage.getItem("cloud-poc-furigana"), "1");
+    assert.match(read("app.css"), /\.lines\.no-furigana rt \{ display: none; \}/);
+  });
+});
+
+test("the current line is highlighted as the recording plays, and a tap on a line jumps to it and plays", async () => {
+  await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    const active = () => [...page.$("np-lines").querySelectorAll(".line.active")].map((button) => button.dataset.step);
+    assert.deepEqual(active(), [], "nothing is current before the first line starts");
+
+    page.tick(10);
+    assert.deepEqual(active(), ["a"]);
+    assert.equal(lineOf(page, "a").getAttribute("aria-current"), "true");
+    page.tick(150);
+    assert.deepEqual(active(), ["b"]);
+    assert.equal(lineOf(page, "a").hasAttribute("aria-current"), false, "one current line at a time");
+    page.tick(250);
+    assert.deepEqual(active(), ["c"]);
+
+    // A tap jumps to the start of that line.
+    lineOf(page, "b").click();
+    assert.equal(page.audio().currentTime, 100);
+    assert.equal(page.audio().paused, false, "still playing");
+    // Paused: a deliberate tap also starts the sound there.
+    page.$("np-toggle").click();
+    assert.equal(page.audio().paused, true);
+    const plays = page.media.plays;
+    lineOf(page, "a").click();
+    assert.equal(page.audio().currentTime, 0);
+    await until(() => !page.audio().paused, "playback after a tap");
+    assert.equal(page.media.plays, plays + 1);
+    assert.equal(page.signCalls(), 1, "no new link was needed");
+
+    // The player's own controls work as before.
+    page.$("np-forward").click();
+    assert.equal(page.audio().currentTime, 15);
+    page.$("np-back").click();
+    assert.equal(page.audio().currentTime, 0);
+  });
+});
+
+test("furigana markup is drawn safely: only ruby elements are made, nothing else becomes an element or runs", async () => {
+  const hostile = [{ id: "a", role: "speaker_female_ja", text: "<ruby>私<rt>わたし</rt></ruby><img src=x onerror=\"window.pwned=1\"><script>window.pwned=2</script><b>bold</b>", repeatCount: 1 }];
+  await withTextPage((mock, row) => addTranscript(mock, row, { steps: hostile, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 290000, endMs: 300000 }] }), async (page) => {
+    await until(() => page.$("np-lines").children.length === 1, "the line");
+    const line = lineOf(page, "a");
+    assert.equal(line.querySelectorAll("img, script, b, [onerror]").length, 0, "no element other than ruby was made");
+    assert.equal(line.querySelectorAll("ruby").length, 1);
+    assert.equal(page.window.pwned, undefined, "nothing ran");
+    assert.doesNotMatch(line.innerHTML, /onerror|<img|<script/);
+  });
+});
+
+test("no published text: the player says so in Russian and carries on playing", async () => {
+  await withTextPage(null, async (page) => {
+    await until(() => /текст не опубликован/.test(text(page.$("np-text-notice"))), "the message");
+    assert.equal(page.$("np-lines").children.length, 0);
+    assert.equal(page.audio().paused, false, "the audio is not affected");
+    page.tick(10);
+    assert.equal(page.$("np-lines").querySelectorAll(".active").length, 0);
+  });
+});
+
+test("text made for another recording is never shown or followed", async () => {
+  const other = "b".repeat(16);
+  await withTextPage((mock, row) => addTranscript(mock, row, { mutate: (document) => { document.revision = other; } }), async (page) => {
+    await until(() => /другой версии записи/.test(text(page.$("np-text-notice"))), "the message");
+    assert.equal(page.$("np-lines").children.length, 0, "not a single line of it is drawn");
+    page.tick(10);
+    assert.equal(page.audio().paused, false);
+  });
+  // A row stored under another revision is simply not found for this one.
+  await withTextPage((mock, row) => addTranscript(mock, row, { rowRevision: other }), async (page) => {
+    await until(() => /текст не опубликован/.test(text(page.$("np-text-notice"))), "the message");
+    assert.equal(page.$("np-lines").children.length, 0);
+  });
+});
+
+test("text without timings is read but never highlighted or jumped to, and says why", async () => {
+  await withTextPage((mock, row) => addTranscript(mock, row, { instances: null, hasSync: false }), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    assert.match(text(page.$("np-text-notice")), /нет проверенных данных о времени/);
+    assert.ok([...page.$("np-lines").querySelectorAll(".line")].every((button) => button.disabled), "no line can be pressed");
+    page.tick(10);
+    page.tick(150);
+    assert.equal(page.$("np-lines").querySelectorAll(".active").length, 0, "no false highlight");
+    const before = page.audio().currentTime;
+    lineOf(page, "c").click();
+    assert.equal(page.audio().currentTime, before, "a press moves nothing");
+  });
+});
+
+test("timings that do not fit this recording are dropped, not guessed", async () => {
+  const short = [{ sourceStepId: "a", startMs: 0, speechEndMs: 8000, endMs: 10000 }, { sourceStepId: "b", startMs: 10000, speechEndMs: 18000, endMs: 20000 }];
+  await withTextPage((mock, row) => addTranscript(mock, row, { instances: short }), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    page.tick(5);
+    await until(() => /не подходят к этому звуку/.test(text(page.$("np-text-notice"))), "the message");
+    assert.equal(page.$("np-lines").querySelectorAll(".active").length, 0);
+    assert.ok([...page.$("np-lines").querySelectorAll(".line")].every((button) => button.disabled));
+  });
+});
+
+test("damaged timing records are not trusted: the text is shown without highlighting", async () => {
+  const damaged = [{ sourceStepId: "a", startMs: 0, speechEndMs: 90000, endMs: 100000 }, { sourceStepId: "b", startMs: 200000, speechEndMs: 150000, endMs: 100000 }, { sourceStepId: "ghost", startMs: 1, speechEndMs: 2, endMs: 3 }];
+  await withTextPage((mock, row) => addTranscript(mock, row, { instances: damaged }), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    assert.match(text(page.$("np-text-notice")), /повреждены/);
+    page.tick(10);
+    assert.equal(page.$("np-lines").querySelectorAll(".active").length, 0);
+  });
+});
+
+test("a lost connection says so with a retry; the audio keeps playing and the retry brings the text", async () => {
+  await withPage({}, async (page) => {
+    addTranscript(page.mock, page.mock.episodes.get("lesson-25"));
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.net.offline = true;
+    page.$("np-tab-text").click();
+    await until(() => /нет связи/.test(text(page.$("np-text-notice"))), "the message");
+    assert.equal(page.$("np-text-retry").hidden, false);
+    assert.equal(page.audio().paused, false);
+    page.net.offline = false;
+    page.$("np-text-retry").click();
+    await until(() => page.$("np-lines").children.length === 3, "the lines after the retry");
+    assert.equal(page.$("np-text-notice").hidden, true);
+  });
+});
+
+test("signing out removes the text from the page itself, not just from view", async () => {
+  await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    page.tick(10);
+    assert.match(page.window.document.documentElement.outerHTML, /わたし/);
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the login form");
+    const html = page.window.document.documentElement.outerHTML;
+    assert.equal(page.$("np-lines").children.length, 0);
+    assert.doesNotMatch(html, /わたし|がくせい|Повторите/, "no line of the text is left anywhere in the page");
+    assert.equal(page.$("np-text-notice").hidden, true);
+    assert.equal(page.$("np-furigana").hidden, true);
+  });
+});
+
+test("a text that arrives after signing out is dropped; a text for the episode left behind never lands on the next one", async () => {
+  await withPage({}, async (page) => {
+    addTranscript(page.mock, page.mock.episodes.get("lesson-25"));
+    addTranscript(page.mock, page.mock.episodes.get("review-23"), { steps: [{ id: "a", role: "speaker_female_ja", text: "二番目の文", repeatCount: 1 }], instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 590000, endMs: 600000 }] });
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    // The answer for the first episode is held back, and the owner signs out while it is on its way.
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episode_transcripts", status: 200, times: 1, hold: held });
+    page.$("np-tab-text").click();
+    await until(() => page.mock.faults[0].entered, "the request to be on its way");
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the login form");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(page.$("np-lines").children.length, 0, "the late answer was dropped");
+    assert.doesNotMatch(page.window.document.documentElement.outerHTML, /わたし/);
+  });
+});
+
+test("the choice of view is remembered, and stored values are display choices only", async () => {
+  await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
+    await until(() => page.$("np-lines").children.length === 3, "the lines");
+    assert.equal(page.window.localStorage.getItem("cloud-poc-view"), "text");
+    assert.equal(page.$("now").dataset.view, "text");
+    page.$("np-tab-listen").click();
+    assert.equal(page.window.localStorage.getItem("cloud-poc-view"), "listen");
+    assert.equal(page.$("np-text").hidden, true);
+    assert.equal(page.$("np-tab-listen").getAttribute("aria-pressed"), "true");
+    const stored = [...Array(page.window.localStorage.length).keys()].map((i) => `${page.window.localStorage.key(i)}=${page.window.localStorage.getItem(page.window.localStorage.key(i))}`);
+    assert.deepEqual(stored.sort(), ["cloud-poc-view=listen"], "no text, id, token or title in local storage");
+  });
 });

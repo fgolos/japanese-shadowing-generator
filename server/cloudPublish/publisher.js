@@ -20,6 +20,7 @@ const {
   computeSyncPlan, computeUnpublishPlan, computeGcPlan, parsePlanFile, describePlan, rowDiffs
 } = require("./plan");
 const { executeSync, executeUnpublish, executeGc, operationCount } = require("./apply");
+const { buildEntryTranscript } = require("./transcript");
 
 // Signs in, proves the account is the project's owner, and returns the target. The caller owns the session
 // from then on and must sign out (the desktop screen keeps it in memory for one reviewed publication).
@@ -96,10 +97,15 @@ async function planOperation({ kind, remote, email, promptPassword, session, lib
 function banner(plan) {
   if (plan.operation === "sync") {
     const files = plan.totals.objectsToUpload;
-    return files > 0
+    const texts = plan.totals.textsToPublish;
+    const lines = files > 0
       ? [`REAL AUDIO WILL LEAVE THIS PC: ${files} MP3 file(s), ${formatBytes(plan.totals.uploadBytes)}, to ${plan.target.origin} (private bucket).`,
          "Continue only if you have separately authorised publishing these recordings."]
       : ["No audio will be uploaded; only catalog entries change."];
+    if (texts > 0) {
+      lines.push(`REAL TEXT WILL LEAVE THIS PC: the Japanese lines with furigana and timings of ${texts} episode(s), ${formatBytes(plan.totals.textBytes)}, to ${plan.target.origin} (private table, owner only).`);
+    }
+    return lines;
   }
   return ["THESE REMOVALS CANNOT BE UNDONE (the cloud copy is rebuilt from your PC, so no local file is touched)."];
 }
@@ -150,6 +156,7 @@ async function verifyRemote({ remote, email, promptPassword, session, librarySto
   return withOwnerSession({ remote, email, promptPassword, session }, async (target) => {
     const { plan, loaded, remoteRows } = await computeSyncPlan({ packageDir, libraryStore, approvalStore, remote, target });
     const byId = new Map(remoteRows.map((row) => [row.id, row]));
+    const textTable = await remote.listTranscripts();
     const checked = [];
     const problems = [];
     for (const entry of loaded.episodes) {
@@ -161,11 +168,28 @@ async function verifyRemote({ remote, email, promptPassword, session, librarySto
       if (diffs.length > 0) { problems.push(`${entry.id}: the published ${diffs.join(", ")} differ from the approved package`); continue; }
       try {
         const bytes = await remote.downloadObject(row.audio_path, entry.audio.bytes + 1);
-        if (bytes.length === entry.audio.bytes && sha256Hex(bytes) === entry.audio.sha256) checked.push(entry.id);
-        else problems.push(`${entry.id}: the stored audio differs from the approved recording`);
+        if (bytes.length !== entry.audio.bytes || sha256Hex(bytes) !== entry.audio.sha256) {
+          problems.push(`${entry.id}: the stored audio differs from the approved recording`);
+          continue;
+        }
       } catch (error) {
         problems.push(`${entry.id}: ${error.message}`);
+        continue;
       }
+      // The text, when the library has one for this exact recording: it must be published and be the very text.
+      const text = await buildEntryTranscript({ libraryStore, entry });
+      if (text.state === "ready") {
+        if (!textTable.available) { problems.push(`${entry.id}: the text table is missing in Supabase`); continue; }
+        try {
+          const stored = await remote.downloadTranscript(entry.id, entry.revision);
+          if (!stored) { problems.push(`${entry.id}: the text is not published`); continue; }
+          if (stored.body_sha256 !== text.sha256 || sha256Hex(String(stored.body)) !== text.sha256) { problems.push(`${entry.id}: the published text differs from the approved text`); continue; }
+        } catch (error) {
+          problems.push(`${entry.id}: ${error.message}`);
+          continue;
+        }
+      }
+      checked.push(entry.id);
     }
     return { plan, checked, problems };
   });

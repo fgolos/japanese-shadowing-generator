@@ -1,5 +1,5 @@
--- Undo 20261120000100_private_catalog.sql. Run 20261120000200_owner_write_down.sql first if the
--- write side was applied.
+-- Undo 20261120000100_private_catalog.sql. Run 20261121000100_episode_transcripts_down.sql (its table points at
+-- public.episodes) and 20261120000200_owner_write_down.sql first if those were applied.
 --
 -- Do NOT delete storage objects or the bucket row with SQL: Supabase documents that this orphans the
 -- files instead of removing them. Empty and delete the bucket first in the dashboard (Storage >

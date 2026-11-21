@@ -27,6 +27,7 @@ const { LESSON_ID_PATTERN } = require("../publication/approvalStore");
 const { createRemote } = require("./remote");
 const { CODES, PublishError, hashOf, formatBytes, objectPathOf, UUID_PATTERN } = require("./common");
 const { openOwnerSession, planOperation, applyPlanFile, verifyRemote } = require("./publisher");
+const { buildEntryTranscript } = require("./transcript");
 const { rowDiffs, computeUnpublishPlan } = require("./plan");
 
 // The owner sign-in: idle and absolute lifetimes. A plan that is reviewed but not run keeps its package copy for OPERATION_TTL_MS.
@@ -53,7 +54,11 @@ const STEP_PATTERNS = Object.freeze([
   [/^catalog row added/, "catalog_added"],
   [/^catalog switched/, "catalog_switched"],
   [/^catalog details updated/, "details_updated"],
-  [/^catalog (row|details) already/, "catalog_unchanged"]
+  [/^catalog (row|details) already/, "catalog_unchanged"],
+  [/^text (added|replaced)/, "text_published"],
+  [/^text already/, "text_unchanged"],
+  [/^older text removed/, "text_older_removed"],
+  [/^text removed/, "text_removed"]
 ]);
 
 const isInside = (parent, child) => {
@@ -314,7 +319,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
 
   async function refreshSnapshot(o) {
     const rows = await o.remote.listCatalog();
-    snapshot = { rows: new Map(rows.map((row) => [row.id, row])), at: clock(), epoch: o.epoch };
+    const texts = await o.remote.listTranscripts();
+    snapshot = {
+      rows: new Map(rows.map((row) => [row.id, row])),
+      texts: { available: texts.available, byKey: new Map(texts.rows.map((row) => [`${row.episode_id}|${row.revision}`, row])) },
+      at: clock(),
+      epoch: o.epoch
+    };
     snapshotError = null;
   }
 
@@ -333,26 +344,35 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
 
   async function cloudStatus() {
     const locals = await inspectEpisodes({ libraryStore, approvalStore });
-    const fresh = Boolean(snapshot && alive(owner) && snapshot.epoch === owner.epoch && !snapshotError);
+    const snap = snapshot; // a refresh may replace it while the texts below are read
     const episodes = {};
     for (const local of locals) {
       if (local.status === STATUS.NOT_STUDY_READY || local.status === STATUS.AUDIO_MISSING) {
         episodes[local.id] = { state: "not_publishable", differs: [] };
-      } else if (!snapshot) {
+      } else if (!snap) {
         episodes[local.id] = { state: "unknown", differs: [] };
       } else {
-        const cloud = snapshot.rows.get(local.id);
+        const cloud = snap.rows.get(local.id);
         if (!cloud) {
           episodes[local.id] = { state: "not_published", differs: [] };
         } else {
-          const differs = rowDiffs(cloud, { id: local.id, revision: local.revision, metadata: local.metadata, audio: { bytes: local.bytes, sha256: local.sha256 } });
+          const entry = { id: local.id, revision: local.revision, metadata: local.metadata, audio: { bytes: local.bytes, sha256: local.sha256 } };
+          const differs = rowDiffs(cloud, entry);
+          // The text on the phone must be the text this recording has locally. Without the text table there is no text at all.
+          if (differs.length === 0) {
+            const text = await buildEntryTranscript({ libraryStore, entry });
+            const stored = snap.texts.byKey.get(`${local.id}|${local.revision}`);
+            if (text.state === "ready" && (!snap.texts.available || !stored || stored.body_sha256 !== text.sha256 || Boolean(stored.has_sync) !== text.hasSync)) differs.push("text");
+          }
           episodes[local.id] = { state: differs.length === 0 ? "published" : "different", differs };
         }
       }
     }
+    // Judged after the slow part: the sign-in may have ended while the texts were read.
+    const fresh = Boolean(snap && alive(owner) && snap.epoch === owner.epoch && !snapshotError);
     return {
       session: sessionView(),
-      check: { fresh, at: snapshot ? isoAt(snapshot.at) : null, error: snapshotError ? snapshotError.code : null },
+      check: { fresh, at: snap ? isoAt(snap.at) : null, error: snapshotError ? snapshotError.code : null },
       episodes
     };
   }
@@ -407,6 +427,17 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         id: entry.id, title: entry.title, action: entry.action, changes: entry.changes, bytes: entry.bytes,
         objectState: entry.object ? entry.object.state : null
       },
+      // The text of the episode: what the phone will show and follow. `leavesPc` is true when text will be sent now.
+      text: entry && entry.transcript && {
+        action: entry.transcript.action,
+        reason: entry.transcript.reason || null,
+        lines: entry.transcript.lines || 0,
+        hasSync: Boolean(entry.transcript.hasSync),
+        sizeText: formatBytes(entry.transcript.bytes || 0),
+        olderRemoved: Array.isArray(entry.transcript.superseded) ? entry.transcript.superseded.length : 0,
+        leavesPc: entry.transcript.action === "new" || entry.transcript.action === "replace"
+      },
+      timingsNotVerified: plan.warnings.some((w) => w.kind === "timings_not_verified" || w.kind === "timings_missing"),
       audioLeavesPc: plan.totals.objectsToUpload > 0,
       uploadBytes: plan.totals.uploadBytes,
       uploadText: formatBytes(plan.totals.uploadBytes),
@@ -490,6 +521,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
       title: (entry && entry.title) || local.record.title,
       revision: entry ? entry.revision : null,
       hasCatalogRow: Boolean(entry && entry.deleteRow),
+      textCount: entry ? entry.textRevisions.length : 0,
       audio: {
         total: objects.length,
         current: objects.filter((object) => object.path === currentPath).length,
@@ -629,7 +661,10 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
               confirm: async () => planId,
               log: logStep
             });
-            job.result = { applied: applied.applied, nothingToDo: !applied.applied };
+            job.result = {
+              applied: applied.applied, nothingToDo: !applied.applied,
+              textPublished: applied.result ? applied.result.textPublished.length + applied.result.textUpdated.length : 0
+            };
           }
           const audit = await verifyRemote(common);
           job.steps.push("final_check");

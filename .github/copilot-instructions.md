@@ -61,6 +61,11 @@ CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows pa
   desktop-only actions (`isDesktop()`).
 - Planner brief rules must be data in `GENERATION_BRIEF_CONTRACTS`: the prompt renders from it.
 - Minna topics live only in `server/data/minna-catalog.json`.
+- `cloud-poc/sync.js` and `cloud-poc/transcript-core.js` are **copies** of `prototype/scripts/` (the listener deploys as a folder of
+  its own). After editing an original run `node scripts/sync-cloud-poc-shared.js`; a test fails when a copy drifts.
+- The episode's text for the iPhone lives in `public.episode_transcripts` (`supabase/migrations/20261121000100_...`), keyed by episode
+  and **audio revision**; the publisher builds it from the same stored version as the audio (`server/cloudPublish/transcript.js`).
+  A mock Supabase test that needs no text table passes `{ noTranscriptTable: true }`.
 - Security boundary of the cloud features: Windows and iPhone share one Auth identity, so a read-only phone UI is
   **not** API-level isolation. Say so wherever it matters; never claim otherwise. `/api/publish/*` is guarded per
   request (loopback peer, Host, Origin, content type, per-run token) because the server listens on all interfaces.

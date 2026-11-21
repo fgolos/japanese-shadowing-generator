@@ -379,17 +379,19 @@ test("publishing sends only the chosen episode, uploads before the catalog row, 
     const { planned, job } = await world.publish(chosen);
     assert.equal(job.state, "done", JSON.stringify(job));
     assert.deepEqual([job.result.applied, job.result.verified, job.result.checked, job.result.problems], [true, true, 1, []]);
-    assert.deepEqual(job.steps.filter((s) => s !== "final_check"), ["uploaded", "verified_upload", "catalog_added"]);
+    assert.deepEqual(job.steps.filter((s) => s !== "final_check"), ["uploaded", "verified_upload", "catalog_added", "text_published"]);
     assert.equal(job.steps.at(-1), "final_check");
+    assert.equal(job.result.textPublished, 1);
 
     assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone", chosen].sort(), "the other approved episode was NOT published");
     assert.ok(!world.cloudIds().includes(other));
     const row = world.mock.episodes.get(chosen);
     assert.equal(row.audio_path, `episodes/${chosen}/${row.revision}.mp3`);
     assert.equal(world.mock.objects.get(row.audio_path).length, (await world.status(chosen)).bytes);
+    assert.deepEqual([...world.mock.transcripts.keys()], [`${chosen}|${row.revision}`], "the text of the chosen episode only");
 
-    const order = world.mock.writes.map((w) => (w.path.startsWith("/storage/") ? "storage" : "catalog"));
-    assert.deepEqual(order, ["storage", "catalog"], "bytes before the pointer");
+    const order = world.mock.writes.map((w) => (w.path.startsWith("/storage/") ? "storage" : w.path.includes("transcripts") ? "text" : "catalog"));
+    assert.deepEqual(order, ["storage", "catalog", "text"], "bytes before the pointer, the text after its catalog row");
     assert.ok(world.mock.writes.every((w) => w.method !== "DELETE" && w.upsert !== "true"), "no delete, no overwrite");
     assert.ok(world.mock.episodes.has("poc-synthetic-tone"), "the synthetic fixture is preserved");
 
@@ -519,6 +521,49 @@ test("a changed title is a details-only update: no audio is sent again", async (
     assert.equal(job.state, "done");
     assert.equal(world.mock.episodes.get(id).title, "Renamed");
     assert.equal(world.mock.writes.slice(writes).filter((w) => w.path.startsWith("/storage/")).length, 0);
+  });
+});
+
+test("an episode published before text existed shows as changed (text); a text-only plan sends no audio and the card turns published", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    assert.equal((await world.refresh()).episodes[id].state, "published");
+
+    world.mock.transcripts.clear(); // the cloud as it was before the text feature
+    const stale = await world.refresh();
+    assert.deepEqual([stale.episodes[id].state, stale.episodes[id].differs], ["different", ["text"]]);
+
+    const writes = world.mock.writes.length;
+    const { planned, job } = await world.publish(id);
+    const plan = planned.json.plan;
+    assert.equal(plan.entry.action, "text_only");
+    assert.deepEqual(plan.entry.changes, ["text"]);
+    assert.equal(plan.audioLeavesPc, false);
+    assert.deepEqual([plan.text.action, plan.text.leavesPc, plan.text.lines, plan.text.hasSync], ["new", true, 1, true]);
+    assert.equal(job.state, "done", JSON.stringify(job));
+    assert.equal(job.result.textPublished, 1);
+    assert.ok(job.steps.includes("text_published"));
+    assert.equal(job.result.verified, true);
+    assert.deepEqual(world.mock.writes.slice(writes).map((w) => `${w.method} ${w.path}`), ["POST /rest/v1/episode_transcripts"], "only the text was written");
+    assert.equal((await world.refresh()).episodes[id].state, "published");
+    // The plan and the plan view never carry the text itself.
+    assert.doesNotMatch(JSON.stringify(planned.json), /TRANSCRIPT-MARKER/);
+  });
+});
+
+test("removing an episode from the cloud also removes its text", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    assert.equal(world.mock.transcripts.size, 1);
+    const planned = await world.call("POST", "/api/publish/unpublish-plan", { body: { lessonId: id, allowEmptyCatalog: true } });
+    assert.equal(planned.json.plan.textCount, 1, JSON.stringify(planned.json));
+    const started = await world.call("POST", "/api/publish/jobs", { body: { operationId: planned.json.plan.operationId, planId: planned.json.plan.planId, kind: "unpublish", confirmation: "УДАЛИТЬ" } });
+    const job = await world.finish(started.json.jobId);
+    assert.equal(job.state, "done", JSON.stringify(job));
+    assert.equal(job.result.verified, true);
+    assert.equal(world.mock.transcripts.size, 0);
   });
 });
 

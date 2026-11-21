@@ -7,6 +7,8 @@
 const crypto = require("node:crypto");
 
 const BUCKET = "listening-audio";
+// The text table's own size limit (supabase/migrations/..._episode_transcripts.sql: body of at most 1,000,000 characters).
+const TRANSCRIPT_MAX_BYTES = 1000000;
 // The bucket's own limit (supabase/migrations/..._private_catalog.sql). The publisher refuses to try more.
 const MAX_OBJECT_BYTES = 52428800;
 // Supabase Free: 1 GB of file storage. Decimal gigabyte, the smaller of the two readings.
@@ -49,7 +51,8 @@ const CODES = Object.freeze({
   BUSY: "PUBLISH_BUSY",
   SESSION: "PUBLISH_SESSION",
   FORBIDDEN: "PUBLISH_FORBIDDEN",
-  LOCKED: "PUBLISH_LOCKED"
+  LOCKED: "PUBLISH_LOCKED",
+  MIGRATION: "PUBLISH_MIGRATION"
 });
 
 class PublishError extends Error {
@@ -92,6 +95,6 @@ const formatBytes = (bytes) => {
 };
 
 module.exports = {
-  BUCKET, MAX_OBJECT_BYTES, FREE_STORAGE_BYTES, QUOTA_WARN_RATIO, PLAN_MAX_AGE_MS, PLAN_ID_LENGTH, PLAN_KIND, PLAN_SCHEMA_VERSION,
+  BUCKET, TRANSCRIPT_MAX_BYTES, MAX_OBJECT_BYTES, FREE_STORAGE_BYTES, QUOTA_WARN_RATIO, PLAN_MAX_AGE_MS, PLAN_ID_LENGTH, PLAN_KIND, PLAN_SCHEMA_VERSION,
   UUID_PATTERN, CODES, PublishError, isManagedId, canonicalJson, sha256Hex, hashOf, planIdOf, looksLikeMp3, objectPathOf, formatBytes
 };

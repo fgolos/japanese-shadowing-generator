@@ -199,6 +199,8 @@ test("the whole journey: approve, sign in, review the plan, confirm, watch it pu
     assert.match(text, /Файл\s*\d/, "the size");
     assert.match(text, /Новая запись/);
     assert.match(text, /уйдёт с компьютера/);
+    assert.match(text, /Текст этого занятия \(.+\) уйдёт с компьютера в вашу частную таблицу/, "the owner is told the text leaves the PC");
+    assert.match(text, /Текст\s*будет опубликован: \d+ фраз/);
     assert.match(text, /Ничего не удаляется/);
     assert.match(text, /тестовая запись проекта остаётся как есть/);
     assert.equal(page.mock.writes.length, 0, "a plan changes nothing in the cloud");
@@ -211,11 +213,13 @@ test("the whole journey: approve, sign in, review the plan, confirm, watch it pu
     assert.equal(link.getAttribute("href"), LISTENER);
     assert.equal(link.getAttribute("rel"), "noopener noreferrer");
     assert.match(page.dialogText(), /Звук загружен в облако/);
+    assert.match(page.dialogText(), /Текст занятия .* загружен в облако/);
     assert.match(page.dialogText(), /Итоговая проверка/);
 
     assert.ok(page.mock.episodes.has(page.ids.real));
     assert.ok(page.mock.episodes.has("poc-synthetic-tone"), "the synthetic fixture is preserved");
-    assert.deepEqual(page.mock.writes.map((w) => (w.path.startsWith("/storage/") ? "storage" : "catalog")), ["storage", "catalog"], "bytes before the pointer");
+    assert.ok([...page.mock.transcripts.keys()].some((key) => key.startsWith(`${page.ids.real}|`)), "the text of the episode is in the cloud");
+    assert.deepEqual(page.mock.writes.map((w) => (w.path.startsWith("/storage/") ? "storage" : w.path.includes("transcripts") ? "text" : "catalog")), ["storage", "catalog", "text"], "bytes before the pointer, the text after its catalog row");
     assert.ok(page.mock.writes.every((w) => w.method !== "DELETE"), "nothing deleted");
     assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the owner stays signed in for the next episode");
     await page.seeBadge(page.ids.real, "published");

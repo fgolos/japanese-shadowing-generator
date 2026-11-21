@@ -143,6 +143,7 @@ async function openPage(mock, config) {
   window.HTMLMediaElement.prototype.load = function load() {};
   if (config !== null) window.CLOUD_POC_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
   window.eval(read("supabase-lite.js"));
+  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(shared));
   window.eval(read("player.js"));
   window.eval(read("app.js"));
   return window;
@@ -154,6 +155,46 @@ const until = async (check, label) => {
   }
   assert.fail(`timed out waiting for ${label}`);
 };
+
+test("the text of a recording is read with the session only, for that exact revision, and is the owner's alone", async () => {
+  await withSeededMock({}, async (mock) => {
+    const body = JSON.stringify({ status: "ok", revision: "a".repeat(16) });
+    mock.episodes.set("ep-1", { id: "ep-1", revision: "a".repeat(16), title: "T", audio_path: "episodes/ep-1/" + "a".repeat(16) + ".mp3" });
+    const crypto = require("node:crypto");
+    mock.transcripts.set(`ep-1|${"a".repeat(16)}`, {
+      episode_id: "ep-1", revision: "a".repeat(16), body, body_bytes: Buffer.byteLength(body), body_sha256: crypto.createHash("sha256").update(body).digest("hex"), has_sync: true
+    });
+    const requests = [];
+    const spy = (url, init) => { requests.push({ url: String(url), headers: new Headers(init.headers) }); return fetch(url, init); };
+
+    const anonymous = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
+    await assert.rejects(anonymous.getTranscript("ep-1", "a".repeat(16)), (error) => error.status === 401 && error.code === "not_signed_in");
+    assert.deepEqual(requests, [], "without a session nothing is even asked");
+
+    const owner = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
+    await owner.signIn("owner@example.test", "owner-password-1");
+    const row = await owner.getTranscript("ep-1", "a".repeat(16));
+    assert.deepEqual(Object.keys(row).sort(), ["body", "has_sync", "revision"]);
+    assert.equal(JSON.parse(row.body).revision, "a".repeat(16));
+    assert.equal(await owner.getTranscript("ep-1", "b".repeat(16)), null, "another revision has no row");
+    assert.equal(await owner.getTranscript("ep-2", "a".repeat(16)), null);
+    const asked = requests.filter((r) => r.url.includes("/rest/v1/episode_transcripts"));
+    assert.ok(asked.every((r) => /^Bearer /.test(r.headers.get("authorization")) && r.headers.get("apikey") === mock.publishableKey));
+    assert.ok(asked.every((r) => !/token=|access_token/.test(r.url)), "the session is never in a URL");
+
+    const stranger = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
+    await stranger.signIn("stranger@example.test", "stranger-password-1");
+    assert.equal(await stranger.getTranscript("ep-1", "a".repeat(16)), null, "a signed-in stranger gets nothing");
+  });
+});
+
+test("a project without the text table answers 404: the client reports it as a status the page treats as 'no text'", async () => {
+  await withSeededMock({ noTranscriptTable: true }, async (mock) => {
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey });
+    await client.signIn("owner@example.test", "owner-password-1");
+    await assert.rejects(client.getTranscript("ep-1", "a".repeat(16)), (error) => error.status === 404 && error.code === "PGRST205");
+  });
+});
 
 test("the page: login, private catalog, real signed audio URL, logout", async () => {
   await withSeededMock({}, async (mock) => {
@@ -220,7 +261,9 @@ test("the page explains a missing config", async () => {
 
 // ---- static rules for everything in cloud-poc/ -----------------------------------------------
 
-const POC_FILES = ["index.html", "app.js", "player.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
+const POC_FILES = ["index.html", "app.js", "player.js", "transcript.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
+// Only these may keep two harmless display choices (furigana on or off, listening view or text view) in localStorage.
+const MAY_STORE_DISPLAY_CHOICES = ["app.js", "transcript.js"];
 
 test("no browser file contains a key, a connection string, an Azure setting or unsafe DOM/logging calls", () => {
   for (const name of POC_FILES) {
@@ -230,7 +273,8 @@ test("no browser file contains a key, a connection string, an Azure setting or u
     assert.doesNotMatch(text, /postgres(ql)?:\/\//i, `${name}: a connection string`);
     assert.doesNotMatch(text, /AZURE|OPENAI/i, `${name}: a provider reference`);
     assert.doesNotMatch(text, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, `${name}: unsafe DOM or code construction`);
-    assert.doesNotMatch(text, /console\.|localStorage/, `${name}: logging or persistent storage`);
+    assert.doesNotMatch(text, /console\./, `${name}: logging`);
+    if (!MAY_STORE_DISPLAY_CHOICES.includes(name)) assert.doesNotMatch(text, /localStorage/, `${name}: persistent storage`);
   }
   // The only places a secret key may even be mentioned: the code that refuses it.
   for (const name of POC_FILES.filter((n) => n !== "supabase-lite.js")) {
@@ -243,7 +287,7 @@ test("the page loads only its own scripts, has no inline code, and carries a str
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline script");
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i, "no inline handlers or styles");
   const sources = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "player.js", "app.js"]);
+  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "sync.js", "transcript-core.js", "transcript.js", "player.js", "app.js"]);
   const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self'(;|$)/);
