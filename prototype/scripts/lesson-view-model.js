@@ -837,6 +837,7 @@
     deriveEpisodeSectionLabel,
     buildLessonRenderModel,
     buildTranscriptRenderModel,
+    normalizeEpisodePreviewLesson,
     normalizeGeneratedResponse,
     buildDeveloperReviewModel
   };

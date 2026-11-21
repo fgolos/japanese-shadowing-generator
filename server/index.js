@@ -19,6 +19,8 @@ const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
+const { buildTranscriptPayload } = require("./generation/transcriptView");
+const { checkLocalRequest } = require("./cloudPublish/uiGuard");
 const { createApprovalStore } = require("./publication/approvalStore");
 const { createPublishService } = require("./cloudPublish/uiService");
 const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
@@ -459,6 +461,36 @@ function createAppServer(options) {
         try {
           const audio = await libraryStore.getLessonAudioFile(lessonId);
           serveAudioFile(req, res, audio.filePath, audio.byteLength);
+        } catch (error) {
+          if (!sendLibraryApiError(res, error)) {
+            throw error;
+          }
+        }
+        return;
+      }
+
+      // The text of one episode and its timings for the Learning App's player: the narrow, local-only twin of the
+      // audio route. No audio, no saved inputs, no settings or diagnostics (see generation/transcriptView.js).
+      // It needs the same proof of being local as the publish routes (loopback peer, own Host and Origin).
+      const lessonTranscriptMatch = /^\/api\/library\/lessons\/([^/]+)\/transcript$/.exec(url.pathname);
+      if (lessonTranscriptMatch && req.method === "GET") {
+        if (!checkLocalRequest(req, { needsToken: false, isWrite: false }).ok) {
+          sendJson(res, 403, {
+            status: "error",
+            retryable: false,
+            errorCodes: ["LOCAL_ONLY"],
+            userMessage: "Текст занятия доступен только на этом компьютере."
+          });
+          return;
+        }
+        let lessonId;
+        try {
+          lessonId = decodeURIComponent(lessonTranscriptMatch[1]);
+        } catch (_error) {
+          lessonId = "";
+        }
+        try {
+          sendJson(res, 200, buildTranscriptPayload(await libraryStore.readLessonTranscript(lessonId)));
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;

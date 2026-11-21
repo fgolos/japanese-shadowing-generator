@@ -1530,6 +1530,50 @@ function createLibraryStore(options) {
     }
   }
 
+  // The text of an episode and its timings, and nothing else: no audio, no settings, no diagnostics, no saved
+  // inputs. Read from the active version only. `sync` is null when the version has none or it cannot be read.
+  async function readLessonTranscript(lessonId) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+
+        const versions = await readPackageVersions(lessonDir);
+        const packageDir = resolveVersionDir(lessonDir, versions.activeVersionId);
+        const metadata = JSON.parse(await fsp.readFile(path.join(packageDir, "metadata.json"), "utf8"));
+        const storageKind = normalizeStorageKind(metadata);
+        if (storageKind !== STORAGE_KINDS.EPISODE_PREVIEW && storageKind !== STORAGE_KINDS.EPISODE_REAL) {
+          throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `Unsupported or invalid storageKind: ${storageKind}`);
+        }
+        const generationResult = JSON.parse(await fsp.readFile(path.join(packageDir, "generation-result.json"), "utf8"));
+
+        let sync = null;
+        if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
+          try {
+            sync = JSON.parse(await fsp.readFile(path.join(packageDir, "sync.json"), "utf8"));
+          } catch (_error) {
+            sync = null;
+          }
+        }
+
+        return {
+          lessonId: validatedId,
+          storageKind,
+          episode: generationResult && generationResult.episode ? generationResult.episode : null,
+          sync,
+          customDisplayName: await readCustomDisplayName(validatedId)
+        };
+      });
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to read lesson transcript: ${error && error.message}`);
+    }
+  }
+
   // Whether an episode exists (folder and index entry) and has a version retained
   // for restore, without reading its content. Lets a caller fail early instead of
   // generating content for an episode that cannot receive it.
@@ -1974,6 +2018,7 @@ function createLibraryStore(options) {
     getLessonVersionState,
     listLessons,
     readLesson,
+    readLessonTranscript,
     readLessonSourceInputs,
     getLessonAudioFile,
     deleteLesson,

@@ -29,6 +29,7 @@
   <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/shell.css">
+  <link rel="stylesheet" href="styles/transcript.css">
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
@@ -302,6 +303,7 @@
 
         <!-- Shown only together with the player (see main.css): a text-only episode has neither. -->
         <div class="episode-actions-group">
+          <button id="openInPlayerBtn" class="button compact" type="button" title="Открыть это занятие в плеере приложения (с очередью и синхронным текстом). Звук здесь встанет на паузу.">Открыть в новом плеере</button>
           <a id="audioDownload" class="button compact download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Скачать MP3" title="Скачать MP3">⬇ MP3</a>
           <a id="scriptDownload" class="button compact download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Скачать текст" title="Скачать текст">⬇ TXT</a>
           <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Переименовать занятие" title="Переименовать">✎ Переименовать</button>
@@ -354,6 +356,8 @@
   <script src="scripts/sync.js"></script>
   <script src="scripts/study-context.js"></script>
   <script src="scripts/lesson-view-model.js"></script>
+  <script src="scripts/transcript-core.js"></script>
+  <script src="scripts/playback-lock.js"></script>
   <script src="scripts/app.js"></script>
 </body>
 </html>

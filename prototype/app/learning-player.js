@@ -233,6 +233,27 @@
       return true;
     }
 
+    // Show an episode at a given place WITHOUT playing it: the hand-over from the local episode page, which has
+    // paused its own audio first. Choosing an episode brings the mini player back, like starting one does; the
+    // place becomes the saved place of that episode (and the resume place, for a study-ready one).
+    function openAt(id, startAt) {
+      const record = playableRecord(id);
+      if (!record) {
+        return false;
+      }
+      if (currentId) {
+        savePosition();
+      }
+      if (playing) {
+        audio.pause();
+      }
+      showMini();
+      setSource(id, startAt);
+      playing = false;
+      emit();
+      return true;
+    }
+
     function pause() {
       audio.pause();
       playing = false;
@@ -535,6 +556,7 @@
       },
       playEpisode,
       prepareResume,
+      openAt,
       play,
       pause,
       dismissMini,

@@ -94,6 +94,8 @@
         const query = buildSearchQuery(params);
         return getJson(`/api/library/episodes${query ? `?${query}` : ""}`);
       },
+      // The text of one episode and its timings (no audio, no saved inputs). Local-only; read-only.
+      getTranscript: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/transcript`),
       setFavorite: (lessonId, isFavorite) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
