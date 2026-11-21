@@ -217,6 +217,14 @@
       : "";
   }
 
+  // «Проверить остатки в облаке»: for an episode the live check shows as not published. That status only says the catalog
+  // has no row; audio left by an interrupted removal is found by this explicit, read-only check of this one episode.
+  function leftoversButton(record) {
+    return publishPanel && isDesktop() && record.studyReady && cloud.canCheckLeftovers(record.id)
+      ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"leftovers\" data-id=\"" + esc(record.id) + "\" title=\"Только проверка: остались ли в облаке запись или файлы звука этого занятия. Ничего не удаляется.\">Проверить остатки в облаке</button>"
+      : "";
+  }
+
   function applyDevice() {
     const effective = (globalScope.innerWidth || 0) >= DESKTOP_MIN_WIDTH ? "desktop" : "phone";
     const changed = appEl.getAttribute("data-device") !== effective;
@@ -302,7 +310,7 @@
           ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
           : "")
         + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>"
-        + (opts.publish ? publishButton(record, "btn btn-quiet") + removeButton(record) : "");
+        + (opts.publish ? publishButton(record, "btn btn-quiet") + removeButton(record) + leftoversButton(record) : "");
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
       + "<div class=\"ep-head\">" + goalBadge(record) + (opts.publish ? cloudBadge(record) : "")
@@ -1181,6 +1189,11 @@
       case "unpublish":
         if (publishPanel && isDesktop()) {
           publishPanel.openRemove(id, target);
+        }
+        break;
+      case "leftovers":
+        if (publishPanel && isDesktop()) {
+          publishPanel.openRemove(id, target, { recovery: true });
         }
         break;
       case "cloud-login":

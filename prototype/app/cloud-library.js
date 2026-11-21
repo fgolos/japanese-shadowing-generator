@@ -226,6 +226,14 @@
       return Boolean(entry) && (entry.state === "published" || entry.state === "different");
     }
 
+    // «Проверить остатки в облаке» is offered for an episode the live catalog read shows as NOT published. "Not published"
+    // only means there is no catalog row: an interrupted removal may have left audio files behind, and the catalog cannot
+    // show that. The check itself (one episode, on request) is what looks at Storage; nothing is listed for every card.
+    function canCheckLeftovers(episodeId) {
+      const entry = state.configured && fresh() ? state.episodes[episodeId] : null;
+      return Boolean(entry) && entry.state === "not_published";
+    }
+
     // One line for the account bar.
     function summary() {
       const at = state.check.at ? timeLabel(state.check.at, clock()) : "";
@@ -234,7 +242,7 @@
       return "Статусы не проверены.";
     }
 
-    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, state, config: function () { return config; } };
+    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers, state, config: function () { return config; } };
   }
 
   return { create, STATE_TEXT, DIFF_LABELS, timeLabel };

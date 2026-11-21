@@ -400,6 +400,7 @@ test("on a phone-sized screen there is no publish button at all", async () => {
     await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the card");
     assert.equal(page.document.querySelector('[data-action="publish"]'), null);
     assert.equal(page.document.querySelector('[data-action="unpublish"]'), null, "and no cloud removal either");
+    assert.equal(page.document.querySelector('[data-action="leftovers"]'), null, "nor the leftovers check");
     assert.equal(page.document.querySelector(".cloud-badge"), null, "no cloud status on a phone");
     assert.equal(page.document.getElementById("cloudBar").hidden, true, "and no account bar");
     assert.deepEqual(page.publishCalls(), [], "a phone never calls the publish endpoints");
@@ -556,6 +557,7 @@ test("the dialog code never stores anything, never uses timers that run forever,
   const app = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
   assert.match(app, /case "publish":\s+if \(publishPanel && isDesktop\(\)\)/, "the action is desktop-only");
   assert.match(app, /case "unpublish":\s+if \(publishPanel && isDesktop\(\)\)/, "and so is the removal");
+  assert.match(app, /case "leftovers":\s+if \(publishPanel && isDesktop\(\)\)/, "and the leftovers check");
 });
 
 // ---- «Удалить из облака» (issue #52) ---------------------------------------------------------------------------
@@ -801,5 +803,165 @@ test("an expired sign-in asks for the password before any removal plan, and plan
     await page.fillPassword(PASSWORD);
     await page.see(/Звук в облаке/);
     assert.ok(!page.dom.serialize().includes(PASSWORD));
+  });
+});
+
+// ---- resuming an interrupted removal: «Проверить остатки в облаке» (PR #54 review) ----------------------------------
+
+const leftoversCard = (page, id) => page.document.querySelector(`button[data-action="leftovers"][data-id="${id}"]`);
+const storageListings = (page) => page.mock.log.filter((line) => line.startsWith("POST /storage/v1/object/list/")).length;
+const cloudFilesOf = (page, id) => [...page.mock.objects.keys()].filter((p) => p.startsWith(`episodes/${id}/`)).sort();
+
+// Everything local that a cloud removal must leave alone: each episode's state and audio identity, the audio files, the approvals.
+async function localState(page) {
+  const { inspectEpisodes } = require("../../server/publication/publicationPackage");
+  const rows = (await inspectEpisodes({ libraryStore: page.libraryStore, approvalStore: page.approvalStore })).map((r) => [r.id, r.status, r.revision, r.sha256, r.bytes, JSON.stringify(r.metadata)]);
+  const audio = fs.readdirSync(page.libraryRoot, { recursive: true }).filter((f) => /\.(mp3|wav)$/.test(String(f))).sort()
+    .map((f) => [String(f), fs.statSync(path.join(page.libraryRoot, String(f))).size]);
+  return JSON.stringify({ rows, audio, approvals: fs.readFileSync(page.approvalStore.filePath, "utf8") });
+}
+
+test("an interrupted removal can be finished later: after closing the dialog and refreshing, the card's check shows exactly the files that are left and removes only them", async () => {
+  await withApp(async (page) => {
+    await publishTwo(page);
+    const id = page.ids.real;
+    for (const revision of ["1111111111111111", "2222222222222222"]) {
+      page.mock.objects.set(`episodes/${id}/${revision}.mp3`, mp3(13, 500));
+      page.mock.objectMeta.set(`episodes/${id}/${revision}.mp3`, { createdAt: "2026-01-01T00:00:00.000Z" });
+    }
+    const local = await localState(page);
+    const otherRow = JSON.stringify(page.mock.episodes.get(page.ids.second));
+    const otherFiles = cloudFilesOf(page, page.ids.second);
+    const syntheticRow = JSON.stringify(page.mock.episodes.get("poc-synthetic-tone"));
+    const syntheticFiles = cloudFilesOf(page, "poc-synthetic-tone");
+    assert.equal(leftoversCard(page, id), null, "a published episode has «Удалить из облака», not the check");
+
+    // The removal stops on the second file: the catalog row and one file are gone, two files are stranded.
+    await openRemoval(page, id);
+    await page.see(/Звук в облаке\s*3 файла/);
+    let seen = 0;
+    page.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/") && (seen += 1) === 2, times: 1, drop: true });
+    await typeConfirmation(page);
+    await page.clickButton("Удалить из облака");
+    await page.see(/Удаление могло выполниться частично/);
+    assert.match(page.dialogText(), /Это окно можно закрыть\..*«Проверить остатки в облаке»/, "the dialog says how to come back");
+    const left = cloudFilesOf(page, id);
+    assert.equal(left.length, 2, "two audio files are stranded");
+    assert.ok(!page.mock.episodes.has(id));
+
+    // The owner closes the failed dialog; the reviewed plan is dropped with it.
+    await page.clickButton("Закрыть");
+    await waitFor(() => !page.dialog(), "the dialog to close");
+    await page.seeBadge(id, "not_published");
+    assert.equal(removeCard(page, id), null, "«Удалить из облака» is gone with the catalog row");
+
+    // Refreshing the library reads the catalog only: no Storage listing for every card.
+    const listings = storageListings(page);
+    const reads = page.catalogReads();
+    await page.clickBar("Обновить статусы");
+    await waitFor(() => page.catalogReads() > reads, "the status refresh");
+    await page.seeBadge(id, "not_published");
+    assert.equal(page.badge(id).stale, false);
+    assert.equal(storageListings(page), listings, "a refresh does not scan Storage");
+    assert.equal(cloudFilesOf(page, id).length, 2, "and «Не опубликовано» is not proof that nothing is stored");
+
+    // The sign-in ends (as after a restart): no check is offered; signing in again brings it back.
+    await page.clickBar("Выйти из облака");
+    await waitFor(() => !leftoversCard(page, id), "the check to go away without a live sign-in");
+    await page.clickBar("Войти в облако");
+    await page.fillPassword(PASSWORD);
+    await waitFor(() => !page.dialog(), "the sign-in dialog to close");
+    const check = await waitFor(() => leftoversCard(page, id), "«Проверить остатки в облаке» on the affected card");
+    assert.equal(check.textContent.trim(), "Проверить остатки в облаке");
+    assert.equal(leftoversCard(page, page.ids.second), null, "the still published episode keeps «Удалить из облака» instead");
+    assert.ok(removeCard(page, page.ids.second));
+
+    // The explicit, read-only check of this one episode.
+    page.mock.writes.length = 0;
+    check.click();
+    await page.see(/В облаке остались данные этого занятия/);
+    const text = page.dialogText();
+    assert.match(text, /^Остатки в облаке/, "a check, not a deletion, by its title");
+    assert.match(text, /Говорю сам/);
+    assert.ok(text.includes(id), "the episode id");
+    assert.match(text, /Куда\s*127\.0\.0\.1:\d+/);
+    assert.match(text, /Запись в каталоге\s*её уже нет, осталось убрать только звук/);
+    assert.match(text, /Звук в облаке\s*2 файла/);
+    const listed = [...page.dialog().querySelectorAll(".pub-files code")].map((el) => el.textContent).sort();
+    assert.deepEqual(listed, left.map((p) => path.posix.basename(p)), "exactly the stranded files, by name");
+    assert.doesNotMatch(text, /текущая версия|прежняя версия/, "without a catalog row no file is called current");
+    for (const file of [...otherFiles, ...syntheticFiles]) assert.ok(!text.includes(path.posix.basename(file)), "no other episode's file is in the plan");
+    assert.match(text, /Локальное занятие останется на компьютере/);
+    assert.match(text, /Удаление нельзя отменить\. Будут удалены только оставшиеся файлы звука/, "the warning is about the files, not about a row that no longer exists");
+    assert.doesNotMatch(text, /последнее опубликованное занятие/);
+    assert.equal(deleteButton(page).disabled, true, "the same typed confirmation as any removal");
+    assert.equal(deleteWrites(page).length, 0, "the check deletes nothing");
+
+    await typeConfirmation(page);
+    await page.clickButton("Удалить из облака");
+    await page.see(/Готово: остатки занятия удалены из облака/);
+    assert.match(page.dialogText(), /Итоговая проверка: в облаке не осталось ни записи, ни звука/);
+    assert.doesNotMatch(page.dialogText(), /Запись убрана из каталога|iPhone перестанет показывать/, "there was no row to remove");
+
+    assert.deepEqual(page.mock.writes.map((w) => `${w.method} ${w.path}`).sort(), left.map((p) => `DELETE /storage/v1/object/listening-audio/${p}`), "only the stranded files were removed");
+    assert.deepEqual(cloudFilesOf(page, id), [], "no audio of the episode is left");
+    assert.ok(!page.mock.episodes.has(id), "and no catalog row");
+    assert.equal(JSON.stringify(page.mock.episodes.get(page.ids.second)), otherRow, "the unrelated episode's row is untouched");
+    assert.deepEqual(cloudFilesOf(page, page.ids.second), otherFiles, "and so is its audio");
+    assert.equal(JSON.stringify(page.mock.episodes.get("poc-synthetic-tone")), syntheticRow, "the synthetic record is untouched");
+    assert.deepEqual(cloudFilesOf(page, "poc-synthetic-tone"), syntheticFiles);
+    assert.equal(await localState(page), local, "local audio, metadata and approvals are unchanged");
+
+    await page.clickButton("Закрыть");
+    await waitFor(() => !page.dialog(), "the dialog to close");
+    await page.seeBadge(id, "not_published");
+    assert.equal(page.badge(page.ids.second).state, "published");
+    assert.equal(page.document.activeElement.getAttribute("data-action"), "leftovers", "focus goes back to the check");
+
+    // Checking again finds nothing and offers nothing to delete.
+    page.mock.writes.length = 0;
+    leftoversCard(page, id).click();
+    await page.see(/Остатков нет: в облаке нет ни записи в каталоге, ни файлов звука этого занятия\. Удалять нечего/);
+    assert.equal(page.document.getElementById("pubConfirm"), null);
+    assert.equal(deleteButton(page), null);
+    assert.deepEqual(page.mock.writes, []);
+  });
+});
+
+test("the check on an episode that was never in the cloud is a harmless no-op, and it is offered only with a live sign-in for a real not published episode", async () => {
+  await withApp(async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.second}"]`), "the card");
+    assert.equal(page.document.querySelector('[data-action="leftovers"]'), null, "not signed in: no check");
+    await page.publishViaDialog(page.ids.real);
+    await page.seeBadge(page.ids.real, "published");
+    await page.seeBadge(page.ids.second, "not_published");
+    page.document.getElementById("showTest").click();
+    await page.seeBadge(page.ids.test, "not_publishable");
+    assert.ok(leftoversCard(page, page.ids.second), "a real, not published episode can be checked");
+    assert.equal(leftoversCard(page, page.ids.real), null, "a published one has «Удалить из облака» instead");
+    assert.equal(leftoversCard(page, page.ids.test), null, "a test recording is never in the cloud");
+
+    const cloudBefore = JSON.stringify([[...page.mock.episodes.entries()], [...page.mock.objects.keys()]]);
+    const local = await localState(page);
+    const signIns = page.passwordSignIns();
+    page.mock.writes.length = 0;
+    leftoversCard(page, page.ids.second).click();
+    await page.see(/Остатков нет: в облаке нет ни записи в каталоге, ни файлов звука этого занятия\. Удалять нечего/);
+    const text = page.dialogText();
+    assert.match(text, /^Остатки в облаке/);
+    assert.match(text, /Второе занятие/);
+    assert.ok(text.includes(page.ids.second));
+    assert.match(text, /Локальное занятие осталось на компьютере/);
+    assert.equal(page.document.getElementById("pubConfirm"), null, "nothing to confirm");
+    assert.equal(deleteButton(page), null, "and no delete button");
+    assert.deepEqual(page.buttons(), ["Закрыть"]);
+    assert.equal(page.passwordSignIns(), signIns, "no password asked");
+    await page.clickButton("Закрыть");
+    await waitFor(() => !page.dialog(), "the dialog to close");
+    assert.deepEqual(page.mock.writes, [], "nothing was written or deleted");
+    assert.equal(JSON.stringify([[...page.mock.episodes.entries()], [...page.mock.objects.keys()]]), cloudBefore);
+    assert.equal(await localState(page), local);
+    await page.seeBadge(page.ids.second, "not_published");
+    assert.equal(page.badge(page.ids.real).state, "published");
   });
 });

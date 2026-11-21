@@ -1579,6 +1579,136 @@ test("the owner sign-in that ends while a removal plan waits removes nothing (se
   });
 });
 
+// ---- resuming an interrupted removal (PR #54 review) ---------------------------------------------------------------
+// "Not published" only means the catalog has no row. These tests leave audio behind and come back for it later.
+
+// The second Storage deletion fails: the catalog row and one file are gone, the other files are left behind.
+const failSecondStorageDelete = (world) => {
+  let seen = 0;
+  world.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/") && (seen += 1) === 2, times: 1, drop: true });
+};
+
+// A service as a restarted app would have it: no sign-in, no plan, no job and no catalog read in memory.
+function restartedService(world) {
+  return createPublishService({
+    libraryStore: world.libraryStore, approvalStore: world.approvalStore,
+    env: { SUPABASE_URL: world.mock.url, SUPABASE_PUBLISHABLE_KEY: world.mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
+  });
+}
+
+async function finishServiceJob(service, jobId) {
+  await until(() => service.job(jobId).state !== "running", "the job to finish");
+  return service.job(jobId);
+}
+
+test("an interrupted removal is resumed after a restart: the plan names only the files that are left, and finishing it touches nothing else", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    const other = await world.episode("Other", mp3(9));
+    await world.publish(id);
+    await world.publish(other);
+    addOldRevisions(world, id);
+    const keptObjects = [...world.mock.objects.keys()].filter((p) => !p.startsWith(`episodes/${id}/`)).sort();
+    const otherRow = JSON.stringify(world.mock.episodes.get(other));
+    const syntheticRow = JSON.stringify(world.mock.episodes.get("poc-synthetic-tone"));
+    const local = fingerprint(world);
+
+    const plan = await planRemoval(world, id);
+    assert.equal(plan.audio.files.length, 3);
+    failSecondStorageDelete(world);
+    const failed = await world.finish((await startRemoval(world, plan)).json.jobId);
+    assert.deepEqual([failed.state, failed.error.code], ["error", "PUBLISH_NETWORK"]);
+    assert.deepEqual(failed.steps, ["row_removed", "object_removed"]);
+    const left = objectPathsOf(world, id);
+    assert.equal(left.length, 2, "two audio files are stranded");
+    assert.ok(!world.mock.episodes.has(id));
+    // The owner closes the dialog (the reviewed plan is dropped) and the app is restarted.
+    await world.call("POST", "/api/publish/cancel", { body: { operationId: plan.operationId } });
+
+    const service = restartedService(world);
+    try {
+      assert.equal((await service.cloudStatus()).episodes[id].state, "unknown", "nothing is remembered across the restart");
+      await assert.rejects(service.planUnpublish({ lessonId: id }), (error) => error.code === "PUBLISH_SESSION", "and nothing is checked without a sign-in");
+      await service.login({ password: PASSWORD });
+      const status = await service.refreshStatuses();
+      assert.deepEqual([status.episodes[id].state, status.check.fresh], ["not_published", true], "the catalog says not published, although audio is still stored");
+
+      world.mock.writes.length = 0;
+      const resumed = await service.planUnpublish({ lessonId: id });
+      assert.deepEqual(world.mock.writes, [], "the check is read-only");
+      assert.deepEqual([resumed.id, resumed.hasCatalogRow, resumed.revision, resumed.nothingToDo], [id, false, null, false]);
+      assert.deepEqual([resumed.audio.total, resumed.audio.current, resumed.audio.sizeKnown], [2, 0, true]);
+      assert.deepEqual(resumed.audio.files.map((file) => file.name).sort(), left.map((p) => path.posix.basename(p)), "exactly the files that are left, by name");
+      assert.ok(resumed.audio.files.every((file) => file.current === false && typeof file.sizeText === "string"));
+      assert.equal(resumed.audio.bytes, left.reduce((sum, p) => sum + world.mock.objects.get(p).length, 0));
+      assert.deepEqual([resumed.emptiesCatalog, resumed.blockers], [false, []]);
+
+      // The same confirmation as any removal: nothing starts without the word.
+      assert.throws(() => service.startJob({ operationId: resumed.operationId, planId: resumed.planId, kind: "unpublish", confirmation: "" }), (error) => error.code === "PUBLISH_NOT_CONFIRMED");
+      assert.deepEqual(world.mock.writes, []);
+      const { jobId } = service.startJob({ operationId: resumed.operationId, planId: resumed.planId, kind: "unpublish", confirmation: CONFIRM });
+      const done = await finishServiceJob(service, jobId);
+      assert.equal(done.state, "done", JSON.stringify(done));
+      assert.deepEqual(done.result, { removed: true, nothingToDo: false, verified: true, rowsRemoved: 0, objectsRemoved: 2 });
+      assert.deepEqual(done.steps, ["object_removed", "object_removed", "final_check"]);
+
+      assert.deepEqual(world.mock.writes.map((w) => `${w.method} ${decodeURIComponent(w.path)}`).sort(), left.map((p) => `DELETE /storage/v1/object/listening-audio/${p}`), "only the stranded files were removed, and no catalog row");
+      assert.deepEqual(objectPathsOf(world, id), []);
+      assert.ok(!world.mock.episodes.has(id));
+      assert.deepEqual([...world.mock.objects.keys()].sort(), keptObjects, "every other object is untouched");
+      assert.equal(JSON.stringify(world.mock.episodes.get(other)), otherRow, "the unrelated episode is untouched");
+      assert.equal(JSON.stringify(world.mock.episodes.get("poc-synthetic-tone")), syntheticRow, "the synthetic record is untouched");
+      assert.equal(fingerprint(world), local, "local audio, metadata and approvals are byte-for-byte unchanged");
+      assert.equal((await world.status(id)).state, "approved");
+      assert.equal((await service.cloudStatus()).episodes[id].state, "not_published");
+    } finally {
+      await service.closeAll();
+    }
+  });
+});
+
+test("checking an episode with no catalog row and no stored audio is a harmless no-op", async () => {
+  await withWorld(async (world) => {
+    const published = await world.episode("Published", mp3(3));
+    const never = await world.episode("Never published", mp3(9));
+    await world.publish(published);
+    const cloudBefore = JSON.stringify([[...world.mock.episodes.entries()], [...world.mock.objects.keys()]]);
+    const local = fingerprint(world);
+    world.mock.writes.length = 0;
+
+    const plan = await planRemoval(world, never);
+    assert.deepEqual([plan.id, plan.nothingToDo, plan.hasCatalogRow, plan.audio.total, plan.audio.files, plan.blockers], [never, true, false, 0, [], []]);
+    const job = await world.finish((await startRemoval(world, plan)).json.jobId);
+    assert.deepEqual([job.state, job.result.removed, job.result.nothingToDo, job.result.verified, job.result.objectsRemoved], ["done", false, true, true, 0]);
+    assert.deepEqual(job.steps, ["final_check"]);
+    assert.deepEqual(world.mock.writes, [], "nothing was written or deleted");
+    assert.equal(JSON.stringify([[...world.mock.episodes.entries()], [...world.mock.objects.keys()]]), cloudBefore);
+    assert.equal(fingerprint(world), local);
+    assert.equal((await world.cloud()).episodes[published].state, "published");
+  });
+});
+
+test("leftover audio of the only episode can be cleaned up: with its row already gone, the last-episode guard has nothing to protect", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Only one");
+    await world.publish(id);
+    addOldRevisions(world, id);
+    const plan = await planRemoval(world, id, { allowEmptyCatalog: true }); // the owner's explicit choice for the last episode
+    failSecondStorageDelete(world);
+    const failed = await world.finish((await startRemoval(world, plan)).json.jobId);
+    assert.deepEqual([failed.state, failed.steps], ["error", ["row_removed", "object_removed"]]);
+    await world.call("POST", "/api/publish/cancel", { body: { operationId: plan.operationId } });
+
+    const resumed = await planRemoval(world, id); // no allowEmptyCatalog: no published episode is being removed any more
+    assert.deepEqual([resumed.hasCatalogRow, resumed.audio.total, resumed.emptiesCatalog, resumed.blockers], [false, 2, false, []]);
+    const done = await world.finish((await startRemoval(world, resumed)).json.jobId);
+    assert.deepEqual([done.state, done.result.verified, done.result.objectsRemoved], ["done", true, 2]);
+    assert.deepEqual(objectPathsOf(world, id), []);
+    assert.deepEqual(world.cloudIds(), ["poc-synthetic-tone"]);
+    assert.ok([...world.mock.objects.keys()].some((p) => p.startsWith("episodes/poc-synthetic-tone/")), "the synthetic audio stays");
+  });
+});
+
 test("the publish code never starts a process, never reads a password from the environment or storage, and never talks to a model", () => {
 
   const root = path.join(__dirname, "..", "..");

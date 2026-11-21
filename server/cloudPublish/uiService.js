@@ -40,6 +40,8 @@ const DEFAULT_LISTENER_URL = "https://japanese-shadowing-listener.vercel.app";
 const UI_DIR = "ui";
 // What the owner types to start a removal. The screen shows it; the server insists on it.
 const REMOVE_CONFIRMATION = "УДАЛИТЬ";
+// How many of an episode's cloud files the removal plan names one by one (the count and total size cover all of them).
+const MAX_LISTED_FILES = 50;
 
 // Progress steps, from the lines the shared apply code logs. Only fixed step names leave this module.
 const STEP_PATTERNS = Object.freeze([
@@ -494,7 +496,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         old: objects.filter((object) => object.path !== currentPath).length,
         bytes,
         sizeText: formatBytes(bytes),
-        sizeKnown: known.length === objects.length
+        sizeKnown: known.length === objects.length,
+        // Exactly what would be removed, by name: after an interrupted removal the catalog row is gone and only these say what is left.
+        files: objects.slice(0, MAX_LISTED_FILES).map((object) => ({
+          name: path.posix.basename(object.path),
+          sizeText: Number.isFinite(object.size) ? formatBytes(object.size) : null,
+          current: object.path === currentPath
+        }))
       },
       emptiesCatalog,
       allowEmptyCatalog: Boolean(plan.request.allowEmptyCatalog),
@@ -506,6 +514,9 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   // Needs the owner to be signed in. `operationId` (optional) re-plans an earlier removal of the same episode, which is
   // how a retry after a failure or a stale plan works. `allowEmptyCatalog` is the owner's separate, explicit choice to
   // remove the LAST published episode; it is never assumed. The local episode must exist and is only read.
+  // It does not depend on the episode's cloud status: an episode with no catalog row ("not published") may still have
+  // audio left by an interrupted removal, and this same plan is how the screen checks for it and resumes (a server
+  // restart loses nothing, because the plan is made from the live cloud each time).
   async function planUnpublish(request) {
     if (planning) throw new PublishError(CODES.BUSY, "Another plan is being prepared.");
     planning = true;

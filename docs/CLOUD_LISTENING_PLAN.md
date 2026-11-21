@@ -204,6 +204,8 @@ interfaces, every `/api/publish/*` request must come from a loopback peer with a
 `Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete-everything, garbage-collection or overwrite
 route; the only removal is «Удалить из облака» for **one** episode (issue #52), which reuses the `unpublish` plan and apply above (exact UUID, stale-plan
 check, row first, last-episode guard, `poc-synthetic-tone` protected), needs a typed confirmation, and never touches the local library.
+Because the row goes first, an interrupted removal leaves a "not published" episode with audio still stored; «Проверить остатки в облаке» opens the
+same plan for that one episode as a read-only check, on request only (no Storage scan per card), so the removal can be finished after a restart.
 The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.
 ## 6. The package contract (Implemented)
 

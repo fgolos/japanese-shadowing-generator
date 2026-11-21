@@ -106,8 +106,8 @@ metadata and its approval stay exactly as they are, so it can be published again
 disappears until the statuses are checked again.
 
 1. Press «Удалить из облака» on the episode. Signed in: the plan appears at once; otherwise the password is asked first (once per app run).
-2. **Read-only plan.** Title, episode id, destination, whether the catalog row will be removed, and how many audio files (current and
-   older versions) and how many bytes will be removed. It states «Локальное занятие останется на компьютере». It warns that removal cannot be undone, that the
+2. **Read-only plan.** Title, episode id, destination, whether the catalog row will be removed, and the audio files that will be removed:
+   how many, how many bytes, and each file by name (current and older versions). It states «Локальное занятие останется на компьютере». It warns that removal cannot be undone, that the
    iPhone stops listing the episode after it refreshes, that signed links issued earlier may keep working until they expire, and that
    copies already on devices are not cleared. Nothing has been removed yet.
 3. **Dedicated confirmation.** The delete button stays disabled until you type `УДАЛИТЬ`; the server refuses the job without that word too.
@@ -119,16 +119,38 @@ disappears until the statuses are checked again.
    at is never removed), and then reads the cloud again to confirm nothing is left. The badge becomes «Не опубликовано».
 6. **Partial failure.** If the connection or Supabase fails midway, the dialog says it may be partial and lists what did happen (for example «Запись
    убрана из каталога»); no success is claimed. «Составить план заново» (no password) plans only what is left and finishes safely. Planning
-   an episode that is already gone says there is nothing to remove.
+   an episode that is already gone says there is nothing to remove. If you close that dialog instead, see the next section.
 
 Only the exact UUID of a local library episode can be chosen: anything else (including `poc-synthetic-tone`, malformed ids and
 test recordings) is refused before Supabase is asked anything. It is not garbage collection, bulk removal or synchronization.
+
+### Finishing an interrupted removal later («Проверить остатки в облаке»)
+
+The catalog row is removed first, so a removal that stops midway leaves the episode «Не опубликовано» while some of its audio files
+are still stored. **«Не опубликовано» only means the catalog has no row; it is not proof that nothing is stored.** The catalog cannot show
+leftover files, and the app does not list Storage for every card, so «Удалить из облака» is no longer offered for that episode.
+The way back is a separate, non-destructive button on the same card:
+
+1. Sign in («Войти в облако»). This also works after closing the failed dialog, refreshing the statuses or restarting the app: nothing about
+   the interrupted removal is kept in memory, the check reads the live cloud.
+2. On the affected episode (status «Не опубликовано») press **«Проверить остатки в облаке»**. It is offered for a real-speech episode that the
+   live check shows as not published; a published one has «Удалить из облака» instead.
+3. **Read-only check of this one episode.** It is the same exact-episode plan as a removal. If nothing is left, it says «Остатков нет… Удалять
+   нечего» and offers nothing to delete. Otherwise it lists exactly what remains: whether a catalog row exists, and each leftover audio file
+   by name and size. Nothing has been removed yet.
+4. **The same confirmation and the same safe removal.** Type `УДАЛИТЬ`; the plan is re-checked against the live cloud (a changed cloud means
+   «План устарел», nothing removed), only this episode's files are removed, and the cloud is read again to confirm that nothing is left.
+
+It finds leftovers of the one episode you chose and nothing else. There is still no garbage collection, no bulk cleanup and no automatic scan.
+Leftover files of an episode that no longer exists in the local library are not reachable from the app; that remains the CLI's explicit
+`unpublish --id` or `gc`.
 
 ### Testing it safely first (before any real removal)
 
 1. Use a disposable library and the mock Supabase of the test suite (`npm test`); it deletes nothing real.
 2. For a manual look with real settings but nothing at stake, open the dialog and read the plan, then press «Отмена»: a plan is read-only
-   and cancelling removes nothing. Never type `УДАЛИТЬ` on a real episode until you separately decide to.
+   and cancelling removes nothing. Never type `УДАЛИТЬ` on a real episode until you separately decide to. «Проверить остатки в облаке» on a
+   not published episode is equally safe to try: it only reads, and with nothing left it offers nothing to delete.
 3. For a real removal, pick a throwaway episode you published for the purpose, note its id from the plan, and re-check afterwards that the
    other episodes and `poc-synthetic-tone` are still listed on the iPhone and that the local episode is still in «Мои занятия».
 
@@ -165,8 +187,9 @@ test recordings) is refused before Supabase is asked anything. It is not garbage
   (`PUBLISH_BUSY`) and never disturbs the running one. Progress of a running job stays available for as long as it runs; a
   finished result is kept for 10 minutes and then dropped.
 - **Only the chosen episode** is exported and planned, never every approved one.
-- **Removal is one episode, separately.** «Удалить из облака» (see below) is the only removal: there is no delete-everything,
+- **Removal is one episode, separately.** «Удалить из облака» (see above) is the only removal: there is no delete-everything,
   garbage-collection or overwrite route. It reuses the CLI's `unpublish` plan and apply, behind this same guard and owner session.
+  «Проверить остатки в облаке» is that same plan opened as a read-only check, not a second way to delete.
 - **What is published:** the MP3 and the allow-listed listener details only. Source inputs, transcripts, images and
   diagnostics never leave this PC.
 - **The honest limit.** Windows and the iPhone share one Auth identity and so the same RLS permissions. This dialog and the
@@ -195,12 +218,16 @@ phone, a second account, and any database migration. The library on this PC stay
   or token persisted. **Removal (#52):** exact single episode with several audio revisions, catalog row before objects, unchanged local
   library and approvals (byte-for-byte), the confirmation word, plan kinds that cannot be swapped, stale plans, the last-episode guard
   and its explicit opt-in, protected and malformed ids, extra request fields, ended or lost sign-in, partial failure with a safe re-plan,
-  nothing-to-do, referenced objects never removed, hostile requests, busy protection, republishing afterwards.
+  nothing-to-do, referenced objects never removed, hostile requests, busy protection, republishing afterwards. **Resuming an interrupted
+  removal:** after a restart (a fresh service with nothing in memory) the plan names only the files that are left and removes only them,
+  the no-op check of an episode that has nothing in the cloud, and leftovers of the only episode (the last-episode guard does not block them).
 - `prototype/tests/cloud-library.test.js`: the page-side state: a sign-in past its idle or absolute time is not shown as current, and the page asks the server again at expiry.
 - `prototype/tests/publish-ui.test.js`: the account bar, the badges and the dialog end to end in jsdom against the real server:
   journey, two episodes with one password, switching episodes, statuses and historical labels, wrong password, unconfigured,
   re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests; removal: visibility of the
-  button, the read-only plan, the confirmation word, the full removal and badge, the last-episode step, stale and partial failures, expired sign-in.
+  button, the read-only plan, the confirmation word, the full removal and badge, the last-episode step, stale and partial failures, expired sign-in;
+  resuming: fail after the catalog row, close the dialog, refresh (no Storage scan), sign out and in, reopen through «Проверить остатки в облаке»,
+  the exact leftover files, confirm, verify that the other episode, `poc-synthetic-tone` and the local library are untouched; the no-op check.
 
 ## Acceptance (Windows PowerShell, owner)
 

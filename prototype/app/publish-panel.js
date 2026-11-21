@@ -10,7 +10,9 @@
 // signed-in session in its memory, so the next episode needs no password; each episode still gets its own
 // approval, reviewed plan and confirmation. «Удалить из облака» (issue #52) is a second, separate dialog mode: it removes ONE
 // episode from the cloud through the server's reviewed unpublish plan, after a read-only plan and a typed confirmation, and
-// never touches the local episode. All visible text is Russian.
+// never touches the local episode. «Проверить остатки в облаке» opens that same mode as a read-only check for an episode
+// with no catalog row, so an interrupted removal can be finished later (after closing the dialog or restarting the app).
+// All visible text is Russian.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -94,7 +96,8 @@
     let openerSelectors = [];
     let pollTimer = null;
     let config = null;
-    const view = { mode: "publish", step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
+    // `recovery`: the removal dialog opened as «Проверить остатки в облаке» (same plan and confirmation, check-first wording).
+    const view = { mode: "publish", recovery: false, step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
 
     // ---- views -------------------------------------------------------------------------------------------
 
@@ -258,17 +261,28 @@
     }
 
     function removeLoginHtml() {
+      if (view.recovery) {
+        return passwordForm("Войти и проверить облако", "Входим…",
+          "Чтобы проверить, что осталось в облаке, нужно войти как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. Проверка только читает облако; ничего не удаляется.");
+      }
       return passwordForm("Войти и составить план удаления", "Входим…",
         "Чтобы убрать занятие из облака, нужно войти как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. Дальше вы увидите план удаления; пока ничего не удаляется.");
     }
 
     function removePlanDetails(plan) {
       const audio = plan.audio;
+      // Without a catalog row nothing says which file was the current version, so the files are listed without that label.
+      const versions = plan.hasCatalogRow ? " <span class=\"fine\">(текущая версия: " + audio.current + ", прежних версий: " + audio.old + ")</span>" : "";
+      const files = audio.files || [];
+      const fileList = files.length === 0 ? "" : "<ul class=\"pub-files\">" + files.map(function (file) {
+        return "<li><code>" + esc(file.name) + "</code> <span class=\"fine\">" + (file.sizeText ? esc(file.sizeText) : "размер неизвестен")
+          + (plan.hasCatalogRow ? ", " + (file.current ? "текущая версия" : "прежняя версия") : "") + "</span></li>";
+      }).join("") + "</ul>" + (audio.total > files.length ? "<span class=\"fine\">и ещё " + (audio.total - files.length) + "</span>" : "");
       const audioText = audio.total === 0
         ? "файлов звука этого занятия в облаке нет"
-        : audio.total + " " + plural(audio.total, "файл", "файла", "файлов") + ", " + (audio.sizeKnown ? esc(audio.sizeText) : "размер неизвестен")
-          + " <span class=\"fine\">(текущая версия: " + audio.current + ", прежних версий: " + audio.old + ")</span>";
-      return "<dl class=\"pub-list\">"
+        : audio.total + " " + plural(audio.total, "файл", "файла", "файлов") + ", " + (audio.sizeKnown ? esc(audio.sizeText) : "размер неизвестен") + versions + fileList;
+      return (view.recovery ? "<p class=\"pub-status pub-warn\" role=\"status\">В облаке остались данные этого занятия. Ниже точный список. Пока ничего не удалено.</p>" : "")
+        + "<dl class=\"pub-list\">"
         + row("Занятие", esc(plan.title))
         + row("Номер", "<code>" + esc(plan.id) + "</code>")
         + row("Куда", esc(plan.destination) + " <span class=\"fine\">(ваше частное хранилище Supabase)</span>")
@@ -282,7 +296,7 @@
     function removePlanHtml(plan) {
       if (plan.nothingToDo) {
         return "<dl class=\"pub-list\">" + row("Занятие", esc(plan.title)) + row("Номер", "<code>" + esc(plan.id) + "</code>") + "</dl>"
-          + "<p class=\"pub-status pub-ok\" role=\"status\">В облаке уже нет ни записи, ни звука этого занятия. Удалять нечего.</p>"
+          + "<p class=\"pub-status pub-ok\" role=\"status\">" + (view.recovery ? "Остатков нет: в облаке нет ни записи в каталоге, ни файлов звука этого занятия. Удалять нечего." : "В облаке уже нет ни записи, ни звука этого занятия. Удалять нечего.") + "</p>"
           + "<p>Локальное занятие осталось на компьютере.</p>"
           + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
       }
@@ -301,7 +315,11 @@
           + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
       }
       return removePlanDetails(plan)
-        + "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Удаление нельзя отменить.</strong> Будут удалены запись в каталоге и звук этого занятия в облаке. iPhone перестанет показывать его после обновления списка. Ссылки на звук, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
+        + "<div class=\"notice notice-error\" role=\"alert\"><p><strong>Удаление нельзя отменить.</strong> "
+        + (plan.hasCatalogRow
+          ? "Будут удалены запись в каталоге и звук этого занятия в облаке. iPhone перестанет показывать его после обновления списка."
+          : "Будут удалены только оставшиеся файлы звука этого занятия в облаке. Записи в каталоге уже нет, поэтому iPhone это занятие и так не показывает.")
+        + " Ссылки на звук, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
         + (plan.emptiesCatalog ? "<p><strong>Это последнее опубликованное занятие.</strong> После удаления на iPhone не останется ни одного занятия. Вы подтвердили это отдельно.</p>" : "") + "</div>"
         + "<p class=\"fine\">План № " + esc(plan.planId) + ". Он действует, пока облако не изменилось: перед удалением план проверяется заново.</p>"
         + "<form class=\"pub-form\" data-pub-form=\"remove\" autocomplete=\"off\">"
@@ -321,10 +339,10 @@
           + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"rm-replan\">Составить план заново</button>"
           + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
       }
-      return "<p class=\"pub-status pub-ok\" role=\"status\">" + (result.removed ? "Готово: занятие удалено из облака." : "В облаке уже ничего не оставалось.") + "</p>"
+      return "<p class=\"pub-status pub-ok\" role=\"status\">" + (!result.removed ? "В облаке уже ничего не оставалось." : view.recovery ? "Готово: остатки занятия удалены из облака." : "Готово: занятие удалено из облака.") + "</p>"
         + steps
         + "<p>Локальное занятие осталось на компьютере. Статус в облаке теперь «Не опубликовано»: при желании занятие можно опубликовать снова.</p>"
-        + "<p class=\"fine\">iPhone перестанет показывать занятие после обновления списка. Ссылки, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
+        + "<p class=\"fine\">" + (result.rowsRemoved > 0 ? "iPhone перестанет показывать занятие после обновления списка. " : "") + "Ссылки, выданные раньше, могут работать до конца своего срока; копии на устройствах это не очищает.</p>"
         + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
     }
 
@@ -335,6 +353,8 @@
       return "<div class=\"notice notice-error\" role=\"alert\"><p>" + esc(err.userMessage) + "</p>"
         + (err.detail ? "<details><summary class=\"fine\">Технические подробности</summary><p class=\"fine\">" + esc(err.detail) + "</p></details>" : "") + "</div>"
         + done
+        // A removal that stopped midway can be finished later, also after this dialog is closed or the app is restarted.
+        + (view.job ? "<p class=\"fine\">Это окно можно закрыть. Чтобы закончить позже, войдите в облако и нажмите на карточке этого занятия «Удалить из облака» или, если статус уже «Не опубликовано», «Проверить остатки в облаке».</p>" : "")
         + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"rm-replan\">Составить план заново</button>"
         + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
     }
@@ -343,7 +363,7 @@
       const ep = view.episode;
       switch (view.step) {
         case "remove-login": return removeLoginHtml();
-        case "remove-planning": return "<p role=\"status\">Составляем план удаления… Ничего не удаляется.</p>";
+        case "remove-planning": return "<p role=\"status\">" + (view.recovery ? "Проверяем, что осталось в облаке…" : "Составляем план удаления…") + " Ничего не удаляется.</p>";
         case "remove-plan": return removePlanHtml(view.plan);
         case "removed": return removedHtml();
         case "loading": return "<p role=\"status\">Загрузка…</p>";
@@ -362,7 +382,7 @@
       if (!overlay) return;
       const title = view.episode ? view.episode.title : (view.plan ? view.plan.title : "");
       overlay.innerHTML = "<div class=\"pub-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pubTitle\" tabindex=\"-1\">"
-        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.mode === "remove" ? "Удалить из облака" : view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
+        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.mode === "remove" ? (view.recovery ? "Остатки в облаке" : "Удалить из облака") : view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
         + (title ? "<p class=\"pub-sub\">" + esc(title) + "</p>" : "")
         + (view.message ? "<p class=\"fine\" role=\"status\">" + esc(view.message) + "</p>" : "")
         + body() + "</div>";
@@ -498,7 +518,7 @@
         const payload = await request("POST", "/api/publish/unpublish-plan", { lessonId: view.lessonId, operationId: view.operationId || undefined, allowEmptyCatalog: wanted.allowEmpty === true });
         view.plan = payload.plan;
         view.operationId = payload.plan.operationId;
-        if (payload.plan.nothingToDo) cloud.refresh(); // the card still says "published": ask the cloud again
+        if (payload.plan.nothingToDo && cloud.canRemove(view.lessonId)) cloud.refresh(); // the card still says "published": ask the cloud again
         show("remove-plan", { busy: "", message: "" });
       } catch (error) {
         if (error && SIGN_IN_CODES.indexOf(error.code) !== -1) {
@@ -655,7 +675,7 @@
       } else {
         openerSelectors = action && action.indexOf("cloud-") === 0 ? ["#cloudBar button:not([disabled])"] : action ? ["[data-action=\"" + action + "\"]" + (itemId ? "[data-id=\"" + itemId + "\"]" : "")] : [];
       }
-      Object.assign(view, { mode: mode || "publish", step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
+      Object.assign(view, { mode: mode || "publish", recovery: false, step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
       overlay = doc.createElement("div");
       overlay.className = "pub-overlay";
       overlay.setAttribute("data-publish-overlay", "");
@@ -706,10 +726,13 @@
       load();
     }
 
-    // «Удалить из облака» for one published episode. The local episode is never touched.
-    function openRemove(lessonId, openerElement) {
+    // «Удалить из облака» for one published episode. The local episode is never touched. With `recovery` it is opened as
+    // «Проверить остатки в облаке»: the same read-only plan for an episode that has no catalog row, with the same
+    // confirmation before anything it finds is removed.
+    function openRemove(lessonId, openerElement, options) {
       if (overlay) return;
       mount(lessonId, openerElement, "remove");
+      view.recovery = Boolean(options && options.recovery);
       render();
       removeLoad();
     }
