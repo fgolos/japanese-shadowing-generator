@@ -23,6 +23,10 @@ the iPhone can show the text and follow it. What you see in the dialog:
 - **Replacing a recording** publishes the new text under the new audio revision before the catalog switches to it, then removes the
   older text. **Removing an episode** removes its text with it (the database does that) and the final check proves none is left.
 - An episode with no text lines is published as audio only, as before.
+- If the cloud already has a text for the recording but the library can no longer read or vouch for it, the plan warns
+  (`text_unverifiable`), leaves the text as it is, `verify` reports a problem and the card shows «Изменено после публикации»
+  («опубликованный текст не удалось сверить с библиотекой»). It is never called verified and never removed without your say-so
+  («Удалить из облака» removes it with the episode).
 - If the migration has not been applied yet, the plan says so («В Supabase ещё нет таблицы для текста…») and changes nothing.
 
 Data model and access: [../supabase/README.md](../supabase/README.md#episode-text-issue-62). The phone side:

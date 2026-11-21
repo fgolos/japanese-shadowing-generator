@@ -795,6 +795,33 @@ test("timings with even one damaged record are not published, and neither are ti
   });
 });
 
+test("a text that was published but can no longer be read locally is not called verified, and is not removed behind your back", async () => {
+  await withWorld(async (world) => {
+    await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("one");
+    await world.publish(dir);
+    assert.equal((await world.run(["verify", "--package", dir])).code, 0);
+
+    const original = world.libraryStore.readLessonTranscript;
+    world.libraryStore.readLessonTranscript = async () => { throw new Error("the stored text is unreadable"); };
+    try {
+      world.mock.writes.length = 0;
+      const planned = await world.run(["--package", await world.exportTo("two")]);
+      assert.match(planned.text, /warning: text_unverifiable .*cannot be checked against the library/);
+      assert.match(planned.text, /0 text-only, 1 unchanged/, "nothing is planned: the text is left as it is");
+      assert.equal(world.mock.transcripts.size, 1, "the published text is still there");
+
+      const audit = await world.run(["verify", "--package", dir]);
+      assert.equal(audit.code, 1, audit.text);
+      assert.match(audit.text, /PROBLEM  .*: the published text cannot be checked against the library/);
+      assert.doesNotMatch(audit.text, /All \d+ published episode/);
+      assert.deepEqual(world.mock.writes, [], "neither the plan nor verify wrote anything");
+    } finally {
+      world.libraryStore.readLessonTranscript = original;
+    }
+  });
+});
+
 test("a title or topic change with the same recording updates the catalog row only: no upload", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Lesson A", mp3(3));

@@ -363,6 +363,8 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
             const text = await buildEntryTranscript({ libraryStore, entry });
             const stored = snap.texts.byKey.get(`${local.id}|${local.revision}`);
             if (text.state === "ready" && (!snap.texts.available || !stored || stored.body_sha256 !== text.sha256 || Boolean(stored.has_sync) !== text.hasSync)) differs.push("text");
+            // A published text the library can no longer vouch for is not "published and matching".
+            else if (text.state !== "ready" && stored) differs.push("text_unverified");
           }
           episodes[local.id] = { state: differs.length === 0 ? "published" : "different", differs };
         }

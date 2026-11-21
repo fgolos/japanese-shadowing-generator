@@ -552,6 +552,25 @@ test("an episode published before text existed shows as changed (text); a text-o
   });
 });
 
+test("a published text the library can no longer vouch for is shown as changed, not as published", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Real");
+    await world.publish(id);
+    assert.equal((await world.refresh()).episodes[id].state, "published");
+    const original = world.libraryStore.readLessonTranscript;
+    world.libraryStore.readLessonTranscript = async () => { throw new Error("unreadable"); };
+    try {
+      const status = await world.refresh();
+      assert.deepEqual([status.episodes[id].state, status.episodes[id].differs], ["different", ["text_unverified"]]);
+      const planned = await world.plan(id);
+      assert.equal(planned.json.plan.text.action, "unverifiable");
+      assert.equal(planned.json.plan.nothingToDo, true);
+    } finally {
+      world.libraryStore.readLessonTranscript = original;
+    }
+  });
+});
+
 test("removing an episode from the cloud also removes its text", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Real");

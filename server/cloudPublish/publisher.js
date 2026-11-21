@@ -188,6 +188,10 @@ async function verifyRemote({ remote, email, promptPassword, session, librarySto
           problems.push(`${entry.id}: ${error.message}`);
           continue;
         }
+      } else if (textTable.rows.some((r) => r.episode_id === entry.id && r.revision === entry.revision)) {
+        // Published, but the library can no longer vouch for it: never reported as verified.
+        problems.push(`${entry.id}: the published text cannot be checked against the library (${text.detail})`);
+        continue;
       }
       checked.push(entry.id);
     }

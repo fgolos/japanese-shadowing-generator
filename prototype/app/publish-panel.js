@@ -24,7 +24,7 @@
     const POLL_MS = 400;
 
   const CHANGE_LABELS = Object.freeze({
-    audio: "звук", text: "текст на iPhone", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
+    audio: "звук", text: "текст на iPhone", text_unverified: "опубликованный текст не удалось сверить с библиотекой", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
     currentTopicIds: "темы урока", reviewTopicIds: "темы повторения", requestedTopicIds: "темы",
     coverage: "сведения о покрытии тем", durationSec: "длительность", createdAt: "дата создания",
     details_not_recorded: "подробности утверждения не были записаны"
@@ -198,6 +198,7 @@
     function textSummary(plan) {
       const t = plan.text;
       if (t.action === "none") return "текста для публикации нет: опубликуется только звук";
+      if (t.action === "unverifiable") return "в облаке уже есть текст этой записи, но сверить его с библиотекой не удаётся; он остаётся как есть и не считается проверенным";
       const lines = t.lines + " " + plural(t.lines, "фраза", "фразы", "фраз");
       const timing = t.hasSync ? "с проверенным временем для подсветки" : "без подсветки (время не проверено или отсутствует)";
       if (t.action === "unchanged") return "уже опубликован и совпадает (" + esc(lines) + ")";
@@ -223,7 +224,7 @@
           ? "<p class=\"notice pub-leaves\" role=\"status\"><strong>Звук этого занятия (" + esc(plan.uploadText) + ") уйдёт с компьютера в ваше частное хранилище.</strong> Продолжайте, только если вы разрешили публиковать эту запись.</p>"
           : "<p class=\"fine\">Звук заново не отправляется.</p>")
         + (plan.text && plan.text.leavesPc
-          ? "<p class=\"notice pub-leaves\" role=\"status\"><strong>Текст этого занятия (" + esc(plan.text.sizeText) + ": японские фразы с фуриганой и время для подсветки) уйдёт с компьютера в вашу частную таблицу Supabase.</strong> Читать его сможет только вы, войдя в свою учётную запись.</p>"
+          ? "<p class=\"notice pub-leaves\" role=\"status\"><strong>Текст этого занятия (" + esc(plan.text.sizeText) + ": японские фразы с фуриганой и время для подсветки) уйдёт с компьютера в вашу частную таблицу Supabase.</strong> Читать его сможете только вы, войдя в свою учётную запись.</p>"
           : "")
         + (plan.timingsNotVerified ? "<p class=\"notice\" role=\"status\">Время фраз не удалось проверить по этому звуку, поэтому текст будет без подсветки и без перехода по касанию. Звук это не затрагивает.</p>" : "")
         + "<p class=\"fine\">" + (plan.otherPublished > 0 ? "Других записей в облаке: " + esc(plan.otherPublished) + ". Они не затрагиваются. " : "") + "Ничего не удаляется" + (plan.text && plan.text.olderRemoved > 0 ? ", кроме текста прежней версии звука (он убирается после перехода на новую)" : "") + (plan.protectedRecords > 0 ? ", тестовая запись проекта остаётся как есть" : "") + ".</p>"

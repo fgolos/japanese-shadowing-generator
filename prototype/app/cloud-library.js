@@ -29,7 +29,7 @@
   });
 
   const DIFF_LABELS = Object.freeze({
-    audio: "звук", text: "текст на iPhone", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
+    audio: "звук", text: "текст на iPhone", text_unverified: "опубликованный текст не удалось сверить с библиотекой", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
     currentTopicIds: "темы урока", reviewTopicIds: "темы повторения", requestedTopicIds: "темы",
     coverage: "сведения о покрытии тем", durationSec: "длительность", createdAt: "дата создания"
   });
