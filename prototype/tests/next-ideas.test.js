@@ -6,7 +6,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { suggestNext, pickByGap } = require("../app/next-ideas.js");
+const { suggestNext, pickByGap, lessonsPhrase } = require("../app/next-ideas.js");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 
 const catalog = getMinnaCatalog().catalog;
@@ -33,10 +33,44 @@ test("an empty library still gives up to three distinct ideas, each with a Russi
   }
   const ideasById = byId({ ideas });
   assert.deepEqual(ideasById.current.selection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
-  assert.match(ideasById.current.title, /Практика урока 25: ～たら, ～ても/);
-  assert.match(ideasById.current.why, /нет ни одного.*～たら, ～ても/);
+  assert.equal(ideasById.current.title, "Практика урока 25");
+  assert.deepEqual(ideasById.current.topicGroups, [{ label: "Темы", topics: ["～たら", "～ても"] }]);
+  assert.equal(ideasById.current.why, "Занятий, созданных по этим темам, ещё нет.");
   assert.equal(ideasById.dialogue.format, "dialogue_practice");
+  assert.equal(ideasById.dialogue.title, "Диалог по уроку 25");
   assert.deepEqual(ideasById.dialogue.selection.topicIds, ["mn-25-tara", "mn-25-temo"]);
+});
+
+test("a title is short and names lessons, never grammar patterns; every chosen topic is still listed under it", () => {
+  const contexts = [
+    CONTEXT,
+    { ...CONTEXT, reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional", "mn-24-kuremasu", "mn-24-te-form-give-receive"] },
+    { currentLesson: 25, currentFocusTopicIds: [], reviewTopicIds: ["mn-23-toki-tense", "mn-24-kuremasu", "mn-24-wa-ga-v"] }
+  ];
+  let checked = 0;
+  for (const context of contexts) {
+    for (const idea of run({ context }).ideas.filter((entry) => entry.kind !== "setup")) {
+      assert.ok(idea.title.length <= 40, `short: ${idea.title}`);
+      assert.doesNotMatch(idea.title, /[\u3000-\u30FF\u4E00-\u9FFF\uFF00-\uFFEF]|:/u, `no grammar pattern in the heading: ${idea.title}`);
+      assert.match(idea.title, /урок(а|у|ов) \d+/, idea.title);
+      // Nothing is hidden by the shorter heading: the listed topics are exactly the ones the request is built from.
+      const listed = idea.topicGroups.flatMap((group) => group.topics);
+      const full = idea.topicIds.map((id) => topics.get(id).ja || topics.get(id).ru);
+      assert.equal(listed.length, full.length, idea.title);
+      listed.forEach((label, index) => assert.ok(full[index].startsWith(label.replace(/…$/, "")), `${label} is ${full[index]}`));
+      assert.ok(idea.topicGroups.every((group) => /\p{Script=Cyrillic}/u.test(group.label)));
+      checked += 1;
+    }
+  }
+  assert.ok(checked >= 7);
+});
+
+test("lesson numbers in a title: one lesson, a run of consecutive lessons as a range, anything else as a list", () => {
+  assert.equal(lessonsPhrase([24]), "урока 24");
+  assert.equal(lessonsPhrase([25, 24]), "уроков 24–25");
+  assert.equal(lessonsPhrase([23, 25, 24, 23]), "уроков 23–25");
+  assert.equal(lessonsPhrase([23, 25]), "уроков 23 и 25", "a gap is not papered over with a range");
+  assert.equal(lessonsPhrase([20, 23, 25]), "уроков 20, 23 и 25");
 });
 
 test("a topic counts as covered only through a study-ready episode that was CREATED with it, so only the other topic is a gap", () => {
@@ -79,7 +113,10 @@ test("chosen review topics make a Mixed Review idea: the current targets plus th
   assert.deepEqual(review.selection, {
     mixedReview: { currentTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"] }
   });
-  assert.match(review.why, /готовых занятий по теме V-словарная форма と、～ нет/);
+  assert.equal(review.title, "Повторение уроков 23 и 25");
+  assert.deepEqual(review.topicGroups.map((group) => [group.label, group.topics.length]), [["Прошлые темы", 2], ["Урок 25", 2]]);
+  assert.match(review.why, /Занятий, созданных по теме V-словарная форма と、～, ещё нет/);
+  assert.match(review.why, /смешает их с темами урока 25/);
   assert.equal(review.gapCount, 1);
 });
 

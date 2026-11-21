@@ -12,6 +12,8 @@
 //   was requested, not what was proven to be spoken, and the wording says so.
 // - An idea is never invented: a topic comes from the Study Context (current focus, chosen review
 //   topics) or, as a clearly labelled fallback, from the catalog's nearest earlier lesson.
+// Presentation: a title is short and names lessons («Повторение уроков 24–25»); the topics themselves are
+// listed in `topicGroups`, all of them, so nothing is hidden by the shorter heading.
 // All visible text is Russian; Japanese appears only as learning content (topic labels).
 
 (function (root, factory) {
@@ -53,10 +55,30 @@
     const text = String((topic && (topic.ja || topic.ru || topic.id)) || "").replace(/\s+/g, " ").trim();
     return text.length > MAX_LABEL_LENGTH ? `${text.slice(0, MAX_LABEL_LENGTH - 1).trimEnd()}…` : text;
   };
-  // At most two names, then "и ещё N": a long textbook heading must not turn a title into a paragraph.
+  // At most two names, then "и ещё N": a reason that names topics must not turn into a paragraph.
   const MAX_NAMES = 2;
   const names = (topics) => topics.slice(0, MAX_NAMES).map(labelOf).join(", ") + (topics.length > MAX_NAMES ? ` и ещё ${topics.length - MAX_NAMES}` : "");
   const topicWord = (count) => (count === 1 ? "теме" : "темам");
+
+  // A title names lessons, never grammar patterns: "урока 24", "уроков 24–25" (consecutive lessons) or "уроков 20, 23 и 25".
+  function lessonsPhrase(numbers) {
+    const list = [...new Set(numbers)].sort((a, b) => a - b);
+    if (list.length === 1) return `урока ${list[0]}`;
+    const consecutive = list.every((number, index) => index === 0 || number === list[index - 1] + 1);
+    return consecutive
+      ? `уроков ${list[0]}–${list[list.length - 1]}`
+      : `уроков ${list.slice(0, -1).join(", ")} и ${list[list.length - 1]}`;
+  }
+
+  // The topics of an idea, for the supporting line under its short title. Every chosen topic is listed, none is dropped.
+  const topicGroup = (label, topics) => ({ label, topics: topics.map(labelOf) });
+
+  // "Nothing was created with these topics": for all of them, or for the named ones when only some are missing.
+  // `subject` is «Занятий» or «Диалогов». "Created with" is all the app knows; it never says a topic was heard or learned.
+  function gapSentence(gaps, chosen, subject) {
+    const which = gaps.length === chosen.length ? "этим темам" : `${topicWord(gaps.length)} ${names(gaps)}`;
+    return `${subject}, созданных по ${which}, ещё нет.`;
+  }
 
   // How many study-ready episodes were created with each topic, overall and as dialogues.
   function coverageOf(records) {
@@ -98,7 +120,7 @@
   });
 
   function setupIdea(id, title, why, cta, href) {
-    return { id, kind: "setup", kindLabel: KIND_LABELS.setup, title, why, cta, href, gapCount: 0, topicIds: [], selection: null, format: null, formatLabel: "" };
+    return { id, kind: "setup", kindLabel: KIND_LABELS.setup, title, why, cta, href, gapCount: 0, topicIds: [], topicGroups: [], selection: null, format: null, formatLabel: "" };
   }
 
   // input: { context, topics: Map(id -> { id, kind, ja, ru, lessonNumber }), lessons: [{ lessonNumber, topics }],
@@ -161,10 +183,11 @@
       const used = recordsUsing(records, chosen.map((topic) => topic.id), false);
       ideas.push({
         id: "current", kind: "current", kindLabel: KIND_LABELS.current,
-        title: `Практика урока ${lesson}: ${names(chosen)}`,
+        title: `Практика урока ${lesson}`,
+        topicGroups: [topicGroup("Темы", chosen)],
         why: gaps.length > 0
-          ? `Среди готовых занятий нет ни одного, созданного по ${topicWord(gaps.length)} ${names(gaps)}.`
-          : `По этим темам уже есть готовые занятия (${used}). Новое даст другие примеры, а прежние можно послушать в «Практике».`,
+          ? gapSentence(gaps, chosen, "Занятий")
+          : `По этим темам уже есть готовые занятия (${used}). Новое даст другие примеры.`,
         topicIds: chosen.map((topic) => topic.id), gapCount: gaps.length,
         selection: lessonSelection(lesson, chosen), format: FORMAT_DRILL, formatLabel: FORMAT_LABELS[FORMAT_DRILL]
       });
@@ -183,10 +206,9 @@
       const current = currentPick.chosen;
       ideas.push({
         id: "review", kind: "review", kindLabel: KIND_LABELS.review,
-        title: `Повторение: ${names(review.chosen)} и урок ${lesson}`,
-        why: review.gaps.length > 0
-          ? `Вы отметили эти прошлые темы для повторения, а готовых занятий по ${topicWord(review.gaps.length)} ${names(review.gaps)} нет. Занятие смешает их с темами урока ${lesson}.`
-          : `Вы отметили эти прошлые темы для повторения. Занятие смешает их с темами урока ${lesson} вперемешку, чтобы выбирать грамматику по смыслу.`,
+        title: `Повторение ${lessonsPhrase(review.chosen.map((topic) => topic.lessonNumber).concat(lesson))}`,
+        topicGroups: [topicGroup("Прошлые темы", review.chosen), topicGroup(`Урок ${lesson}`, current)],
+        why: `Прошлые темы вы отметили для повторения. ${review.gaps.length > 0 ? `${gapSentence(review.gaps, review.chosen, "Занятий")} ` : ""}Занятие смешает их с темами урока ${lesson}.`,
         topicIds: review.chosen.map((topic) => topic.id).concat(current.map((topic) => topic.id)), gapCount: review.gaps.length,
         selection: { mixedReview: { currentTopicIds: current.map((topic) => topic.id), reviewTopicIds: review.chosen.map((topic) => topic.id) } },
         format: FORMAT_DRILL, formatLabel: `${FORMAT_LABELS[FORMAT_DRILL]}, смешанное повторение`
@@ -198,10 +220,9 @@
       const review = pickByGap(reviewTargets.filter((topic) => topic.lessonNumber === reviewLesson), counts, MAX_REVIEW_TOPICS, 2);
       ideas.push({
         id: "review", kind: "review", kindLabel: KIND_LABELS.review,
-        title: `Повторение урока ${reviewLesson}: ${names(review.chosen)}`,
-        why: review.gaps.length > 0
-          ? `Вы отметили эти темы для повторения, а готовых занятий по ${topicWord(review.gaps.length)} ${names(review.gaps)} нет.`
-          : "Вы отметили эти темы для повторения. Новое занятие вернёт их в речь.",
+        title: `Повторение урока ${reviewLesson}`,
+        topicGroups: [topicGroup("Темы", review.chosen)],
+        why: `Вы отметили эти темы для повторения. ${review.gaps.length > 0 ? gapSentence(review.gaps, review.chosen, "Занятий") : "Новое занятие вернёт их в речь."}`,
         topicIds: review.chosen.map((topic) => topic.id), gapCount: review.gaps.length,
         selection: lessonSelection(reviewLesson, review.chosen), format: FORMAT_DRILL, formatLabel: FORMAT_LABELS[FORMAT_DRILL]
       });
@@ -214,10 +235,11 @@
         const review = pickByGap(targets, counts, MAX_REVIEW_TOPICS, 2);
         ideas.push({
           id: "review", kind: "review", kindLabel: KIND_LABELS.review,
-          title: `Повторение урока ${earlier.lessonNumber}: ${names(review.chosen)}`,
-          why: `Вы пока не отметили темы для повторения, поэтому предлагаем ближайший прошлый урок. ${review.gaps.length > 0
-            ? `Готовых занятий по ${topicWord(review.gaps.length)} ${names(review.gaps)} нет.`
-            : "Готовые занятия по этим темам уже есть, но повторение не помешает."} Свои темы можно отметить на странице создания (кнопка «Изменить»).`,
+          title: `Повторение урока ${earlier.lessonNumber}`,
+          topicGroups: [topicGroup("Темы", review.chosen)],
+          why: `Вы пока не отметили темы для повторения, поэтому это ближайший прошлый урок. ${review.gaps.length > 0
+            ? gapSentence(review.gaps, review.chosen, "Занятий")
+            : "Готовые занятия по этим темам уже есть."} Свои темы отмечаются на странице создания (кнопка «Изменить»).`,
           topicIds: review.chosen.map((topic) => topic.id), gapCount: review.gaps.length,
           selection: lessonSelection(earlier.lessonNumber, review.chosen), format: FORMAT_DRILL, formatLabel: FORMAT_LABELS[FORMAT_DRILL]
         });
@@ -238,9 +260,10 @@
       const existing = recordsUsing(records, pick.chosen.map((topic) => topic.id), true);
       ideas.push({
         id: "dialogue", kind: "dialogue", kindLabel: KIND_LABELS.dialogue,
-        title: `Диалог: ${names(pick.chosen)}`,
+        title: `Диалог по уроку ${dialogueLesson}`,
+        topicGroups: [topicGroup("Темы", pick.chosen)],
         why: pick.gaps.length > 0
-          ? `Среди готовых занятий нет диалога по ${topicWord(pick.gaps.length)} ${names(pick.gaps)}. Это живой разговор, где грамматика звучит в понятной ситуации.`
+          ? `${gapSentence(pick.gaps, pick.chosen, "Диалогов")} Это живой разговор, где грамматика звучит в понятной ситуации.`
           : `Диалоги по этим темам уже есть (${existing}). Новый даст другую ситуацию и другие реплики.`,
         topicIds: pick.chosen.map((topic) => topic.id), gapCount: pick.gaps.length,
         selection: lessonSelection(dialogueLesson, pick.chosen, FORMAT_DIALOGUE), format: FORMAT_DIALOGUE, formatLabel: FORMAT_LABELS[FORMAT_DIALOGUE]
@@ -257,5 +280,5 @@
     return { ideas: ranked.slice(0, MAX_IDEAS), notes };
   }
 
-  return { suggestNext, coverageOf, pickByGap, plural, MAX_IDEAS, FORMAT_DIALOGUE, FORMAT_DRILL, KIND_LABELS, FORMAT_LABELS };
+  return { suggestNext, coverageOf, pickByGap, lessonsPhrase, plural, MAX_IDEAS, FORMAT_DIALOGUE, FORMAT_DRILL, KIND_LABELS, FORMAT_LABELS };
 });

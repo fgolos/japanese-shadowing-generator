@@ -226,8 +226,9 @@ test("a clean library shows a truthful empty state with a way to the generator, 
 test("Home shows the current lesson from the Study Context and only real, study-ready episodes", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
-    assert.match(page.text(), /Урок 25: ～たら, ～ても/);
-    assert.match(page.text(), /3 готовых занятия/);
+    assert.equal(page.document.getElementById("lesson-h").textContent, "Урок 25", "a short heading");
+    assert.deepEqual(page.titles(".lesson-card .chip"), ["～たら", "～ても"], "the lesson's topics are listed under it");
+    assert.match(page.text(), /Все занятия: 3/);
     const titles = page.titles("article h3");
     assert.ok(titles.includes("Говорю сам: ～たら и ～ても"));
     assert.ok(!titles.includes("Тестовый тон") && !titles.includes("Только текст"), "mock tone and text-only never appear");
@@ -571,6 +572,205 @@ test("keyboard focus stays put: the mini player button keeps focus when play sta
   });
 });
 
+// ---------------------------------------------------------------------------------------------
+// Issue #49, phase A: the mini player can be hidden, outline icons are visible, the brand leads Home.
+// ---------------------------------------------------------------------------------------------
+
+const mini = (page) => page.document.getElementById("mini");
+const miniShown = (page) => !mini(page).hidden && mini(page).innerHTML !== "";
+const toastText = (page) => page.document.getElementById("toast").textContent;
+
+test("the mini player has a close button that pauses and hides it, and keeps the place, the queue and the episode", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.both;
+    page.click(`article[data-episode="${page.ids.review}"] [data-action="queue-add"]`);
+    page.click(`article[data-episode="${page.ids.tara}"] [data-action="queue-add"]`);
+    page.click(`article[data-episode="${id}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    assert.ok(miniShown(page));
+
+    // A real button, last in the bar, with a name; the cross is decoration and is actually drawn.
+    const controls = [...mini(page).querySelectorAll("a, button")];
+    assert.deepEqual(controls.map((el) => el.getAttribute("aria-label")), [`Открыть плеер: ${page.app.data.records.get(id).title}`, "Пауза", "Скрыть плеер"]);
+    const close = page.document.getElementById("miniClose");
+    assert.deepEqual([close.tagName, close.type, close.disabled, close.getAttribute("title")], ["BUTTON", "button", false, "Скрыть плеер"]);
+    assert.ok(!close.hasAttribute("tabindex"), "reachable with Tab like any button");
+    const cross = close.querySelector("svg");
+    assert.deepEqual([cross.getAttribute("aria-hidden"), cross.getAttribute("focusable"), cross.classList.contains("icon-line")], ["true", "false", true]);
+
+    page.audio().currentTime = 37;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    assert.equal(page.audio().paused, false);
+    close.focus();
+    close.click();
+
+    assert.equal(page.audio().paused, true, "the audio is paused, not left playing unseen");
+    assert.deepEqual([mini(page).hidden, mini(page).innerHTML, page.document.getElementById("app").hasAttribute("data-has-mini")], [true, "", false], "gone at once");
+    assert.equal(page.document.activeElement, page.main(), "keyboard focus lands on the page, not on a removed button");
+    assert.match(toastText(page), /Плеер скрыт, место сохранено\. Продолжить можно на Главной\./);
+    const saved = page.saved();
+    assert.deepEqual([saved.positions[id], saved.resumeId, saved.completed, saved.miniDismissed], [37, id, {}, true], "the place is kept and nothing is marked as listened");
+    assert.deepEqual(saved.queue, [page.ids.review, page.ids.tara], "the queue is untouched");
+    assert.ok(page.app.data.records.has(id), "the episode is still in the library");
+    assert.deepEqual(page.calls.filter((call) => call.method !== "GET"), [], "nothing was sent to the server");
+
+    // It stays hidden while moving around, and Home offers to continue from the same place.
+    await page.go("#/practice/lesson");
+    assert.equal(miniShown(page), false);
+    await page.go("#/home");
+    assert.equal(miniShown(page), false);
+    assert.match(page.text(), /Продолжить с 00:37/);
+    assert.equal(page.media.plays, 1, "nothing started again");
+
+    // The full player is still there, with the episode loaded and paused.
+    await page.go("#/player");
+    assert.equal(page.document.getElementById("now-h").textContent, page.app.data.records.get(id).title);
+    assert.equal(page.document.getElementById("playBtn").getAttribute("aria-label"), "Играть");
+    assert.equal(page.document.querySelectorAll(".queue-list .q-item").length, 2);
+  });
+});
+
+test("a hidden mini player stays hidden after a reload, and comes back when the episode is resumed from Home", async () => {
+  await withApp({
+    ...seeded,
+    localStorage: (ids) => ({ version: 1, positions: { [ids.both]: 37 }, completed: {}, queue: [ids.review], resumeId: ids.both, speed: 1, miniDismissed: true })
+  }, async (page) => {
+    await page.loaded();
+    const id = page.ids.both;
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${id}/audio`), "the resume episode to be restored for the full player");
+    assert.equal(miniShown(page), false, "restoring the previous episode does not bring the bar back");
+    assert.match(page.text(), /Продолжить с 00:37/, "Home still offers to continue");
+    assert.equal(page.media.plays, 0);
+    await page.go("#/lessons");
+    assert.equal(miniShown(page), false);
+    assert.equal(page.saved().miniDismissed, true);
+    assert.deepEqual(page.saved().queue, [page.ids.review]);
+
+    await page.go("#/home");
+    page.click('[data-action="resume"]');
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    assert.equal(page.dom.window.location.hash, "#/player");
+    assert.equal(page.audio().currentTime, 37, "from the saved place");
+    assert.equal(page.media.plays, 1);
+    await page.go("#/home");
+    assert.ok(miniShown(page), "resuming shows the mini player again");
+    assert.equal(page.saved().miniDismissed, false);
+    assert.equal(page.document.getElementById("miniBtn").getAttribute("aria-label"), "Пауза");
+  });
+
+  // Without the dismissal, the same reload shows the bar as before: normal resume behaviour is unchanged.
+  await withApp({
+    ...seeded,
+    localStorage: (ids) => ({ version: 1, positions: { [ids.both]: 37 }, completed: {}, queue: [], resumeId: ids.both, speed: 1 })
+  }, async (page) => {
+    await page.loaded();
+    await waitFor(() => miniShown(page), "the mini player with the resume episode");
+    assert.equal(page.document.getElementById("miniBtn").getAttribute("aria-label"), "Играть");
+    assert.equal(page.media.plays, 0);
+  });
+});
+
+test("after hiding, starting another episode, playing the same one again or a headset button shows the mini player again", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const hide = async () => {
+      page.click("#miniClose");
+      assert.equal(miniShown(page), false);
+    };
+    page.click(`article[data-episode="${page.ids.both}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    await hide();
+
+    // A different episode.
+    page.click(`article[data-episode="${page.ids.tara}"] [data-action="play"]`);
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${page.ids.tara}/audio`) && page.audio().readyState === 1, "the other episode");
+    assert.ok(miniShown(page));
+    assert.match(mini(page).textContent, /Разбираю: ～たら/);
+    await hide();
+
+    // The same episode, from its card.
+    page.click(`article[data-episode="${page.ids.tara}"] [data-action="play"]`);
+    await waitFor(() => miniShown(page), "the mini player for the same episode");
+    await hide();
+    assert.equal(page.audio().paused, true);
+
+    // Something outside the page starts the sound (a headset or lock-screen button): it must not play unseen.
+    page.audio().play();
+    assert.ok(miniShown(page), "what plays is shown");
+    assert.equal(page.document.getElementById("miniBtn").getAttribute("aria-label"), "Пауза");
+    assert.equal(page.saved().miniDismissed, false);
+  });
+});
+
+test("on a phone-sized screen the mini player can be hidden too, and the page gives the space back", async () => {
+  await withApp({ ...seeded, width: 400 }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.click(`article[data-episode="${page.ids.both}"] [data-action="play"]`);
+    await waitFor(() => page.audio().readyState === 1, "the audio metadata");
+    const app = page.document.getElementById("app");
+    assert.equal(app.getAttribute("data-has-mini"), "true");
+    page.click("#miniClose");
+    assert.equal(miniShown(page), false);
+    assert.equal(app.hasAttribute("data-has-mini"), false);
+    assert.equal(page.audio().paused, true);
+  });
+});
+
+test("outline icons are drawn: the request buttons show their plus, with no phantom control beside them", async () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "..", "app", "app.css"), "utf8");
+  const icons = [...app.matchAll(/^ {4}(\w+): "<path d=\\"([^"\\]+)\\"\/>",?$/gm)].map((match) => ({ name: match[1], path: match[2] }));
+  assert.ok(icons.length >= 12, `found ${icons.length} icons`);
+  const lineIcons = JSON.parse(/const LINE_ICONS = Object\.freeze\((\[[^\]]*\])\)/.exec(app)[1]);
+  // An icon with no closed shape has nothing to fill: it must be declared as a line icon, or a button that fills its icons shows a blank.
+  const openOnly = icons.filter((entry) => !/z/i.test(entry.path)).map((entry) => entry.name);
+  assert.deepEqual(openOnly.sort(), [...lineIcons].sort());
+  assert.ok(openOnly.includes("create") && openOnly.includes("close"));
+  assert.match(css, /svg\.icon\.icon-line\s*\{[^}]*fill:\s*none;[^}]*stroke:\s*currentColor;[^}]*stroke-width:/, "line icons are stroked wherever they sit");
+
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    const links = [...page.document.querySelectorAll("a[data-idea-link]")];
+    assert.ok(links.length >= 2);
+    for (const link of links) {
+      const svgs = link.querySelectorAll("svg");
+      assert.equal(svgs.length, 1);
+      assert.ok(svgs[0].classList.contains("icon-line"), "the plus is a stroked icon");
+      assert.equal(svgs[0].getAttribute("aria-hidden"), "true");
+      assert.equal(link.textContent.trim(), "Подготовить запрос", "the link is named by its text");
+      const card = link.closest("[data-idea]");
+      assert.equal(card.querySelectorAll("a, button, input, [tabindex]").length, 1, "one control per idea: no extra hit target");
+    }
+    assert.ok(page.document.querySelector('#nav a[href="/create"] svg.icon-line'));
+    // Filled icons are not turned into outlines.
+    assert.equal(page.document.querySelector('[data-action="play"] svg.icon-line'), null);
+    await page.go("#/practice/lesson");
+    await waitFor(() => page.document.querySelector("a[data-create] svg.icon-line"), "the create link's plus on the practice page");
+  });
+});
+
+test("the brand in the sidebar is one link to Home, and the active section is still marked only in the navigation", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const brand = page.document.querySelector("#nav a.brand");
+    assert.deepEqual([brand.getAttribute("href"), brand.querySelector(".brand-name").textContent, brand.hasAttribute("aria-current")], ["#/home", "Мой японский", false]);
+    assert.equal(brand.querySelector(".brand-mark").getAttribute("aria-hidden"), "true", "the logo tile is decoration; the link is named by the app's name");
+    assert.equal(page.document.querySelectorAll("#nav .brand").length, 1);
+    assert.deepEqual(page.titles('#nav [aria-current="page"]'), ["Мои занятия"]);
+
+    brand.click();
+    await waitFor(() => page.dom.window.location.hash === "#/home", "Home");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(page.main().getAttribute("data-view"), "home");
+    assert.deepEqual(page.titles('#nav [aria-current="page"]'), ["Главная"]);
+  });
+});
+
 test("the production routes are untouched, and the generator page links to the new app", async () => {
   await withApp({}, async (page) => {
     for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
@@ -743,6 +943,7 @@ test("Home names the one resolved mode and warns that demo recordings are test a
 const ideaCards = (page) => [...page.document.querySelectorAll("[data-idea]")].map((card) => ({
   id: card.getAttribute("data-idea"),
   title: card.querySelector(".idea-title").textContent.trim(),
+  topics: [...card.querySelectorAll(".idea-topics .chip")].map((chip) => chip.textContent.trim()),
   text: card.textContent.replace(/\s+/g, " "),
   href: card.querySelector("a[data-idea-link]").getAttribute("href")
 }));
@@ -757,24 +958,40 @@ test("Home offers two or three ideas built from the saved lesson and the real re
     // The seeded library: current lesson is covered twice; nothing is a dialogue; no earlier topic is recorded.
     assert.deepEqual(cards.map((card) => card.id), ["review", "dialogue", "current"], "real gaps first");
     const [review, dialogue, current] = cards;
-    assert.match(review.title, /Повторение урока 24:/);
+    // Short headings that name lessons; the grammar patterns are listed under them, not inside them.
+    assert.deepEqual([review.title, dialogue.title, current.title], ["Повторение урока 24", "Диалог по уроку 25", "Практика урока 25"]);
+    assert.deepEqual(current.topics, ["～たら", "～ても"]);
+    assert.deepEqual(dialogue.topics, ["～たら", "～ても"]);
+    assert.equal(review.topics.length, 3, "all three topics of the review request are shown");
     assert.match(review.text, /пока не отметили темы для повторения/);
-    assert.match(dialogue.text, /нет диалога по темам ～たら, ～ても/);
+    assert.match(dialogue.text, /Диалогов, созданных по этим темам, ещё нет/);
     assert.match(dialogue.text, /Формат: Диалоги/);
-    assert.match(current.title, /Практика урока 25: ～たら, ～ても/);
     assert.match(current.text, /уже есть готовые занятия \(3\)/, "three study-ready episodes; the mock tone is not counted");
 
     assert.equal(dialogue.href, "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&format=dialogue_practice&from=home");
     assert.equal(current.href, "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&from=home");
     assert.match(review.href, /^\/create\?lesson=24&topics=mn-24-kuremasu/);
-    assert.match(page.text(), /Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там/);
-    assert.match(page.text(), /Это не проверка, что она прозвучала/, "requested, not proven");
+    // What a click does stays in plain sight; how the ideas are chosen is folded away but still there.
+    assert.ok(page.titles(".ideas > p.fine").some((text) => /Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там/.test(text)));
+    const help = page.document.querySelector(".ideas details.help");
+    assert.equal(help.open, false);
+    assert.equal(help.querySelector("summary").textContent, "Как выбираются предложения");
+    assert.match(help.textContent, /Это не проверка, что она прозвучала/, "requested, not proven");
 
-    // Home as before: the existing sections are all still there.
-    assert.match(page.text(), /Быстрая практика/);
+    // Home is the lesson, the ideas, what to listen to next and the queue. Nothing repeats the sidebar.
+    assert.doesNotMatch(page.text(), /Быстрая практика|Нужно что-то новое/);
+    assert.equal(page.document.querySelector("#main .tile"), null);
+    assert.equal(page.document.querySelector("#main a[data-create]"), null, "the sidebar already has «Создать занятие»");
     assert.match(page.text(), /Слушать дальше/);
-    assert.match(page.text(), /Нужно что-то новое\?/);
-    assert.equal(page.document.querySelector("a[data-create]").getAttribute("href"), "/create");
+    for (const href of ["#/home", "#/practice", "#/lessons", "/create", "/library"]) {
+      assert.ok(page.document.querySelector(`#nav a[href="${href}"]`), `the sidebar still leads to ${href}`);
+    }
+    assert.equal(page.document.querySelector('#main a.link[href="#/lessons"]').textContent, "Все занятия: 3");
+    page.click('[data-action="practice-lesson"]');
+    await waitFor(() => page.dom.window.location.hash === "#/practice/lesson", "the lesson's own practice button");
+    await page.go("#/practice/review");
+    assert.ok(page.document.querySelector('.tab[href="#/practice/review"][aria-current="page"]'), "the review practice is one tab away");
+    await page.go("#/home");
 
     // Showing the ideas is passive: no click, no playback, no generation, no write of any kind.
     assert.equal(page.media.plays, 0);
@@ -789,7 +1006,9 @@ test("an empty library still gets ideas, says nothing was recorded, and keeps th
     assert.match(page.text(), /Пока нет готовых занятий/);
     const cards = ideaCards(page);
     assert.ok(cards.length >= 2);
-    assert.match(cards.find((card) => card.id === "current").text, /Среди готовых занятий нет ни одного, созданного по темам ～たら, ～ても/);
+    const current = cards.find((card) => card.id === "current");
+    assert.deepEqual(current.topics, ["～たら", "～ても"]);
+    assert.match(current.text, /Занятий, созданных по этим темам, ещё нет/);
     assert.match(page.text(), /Данные об обучении пока стартовые/, "the unsaved starter lesson is flagged");
     assert.equal(page.document.querySelectorAll("article").length, 0, "no fictional episodes");
     assert.deepEqual(page.generateCalls(), []);
@@ -807,7 +1026,9 @@ test("saved review topics give a Mixed Review idea whose link carries the curren
   }, async (page) => {
     await page.loaded();
     const review = ideaCards(page).find((card) => card.id === "review");
-    assert.match(review.title, /^Повторение: .* и урок 25$/);
+    assert.equal(review.title, "Повторение уроков 23–25");
+    assert.equal(review.topics.length, 4, "two earlier topics and the two current ones, all shown");
+    assert.deepEqual(page.titles('[data-idea="review"] .idea-topics-label'), ["Прошлые темы", "Урок 25"]);
     const params = new URL(review.href, "http://x").searchParams;
     assert.deepEqual(params.get("current").split(","), ["mn-25-tara", "mn-25-temo"]);
     assert.ok(params.get("review").split(",").length >= 2);

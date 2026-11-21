@@ -96,12 +96,20 @@ a { color: var(--indigo-dark); }
   display: flex; align-items: center; gap: 12px;
   min-height: var(--tap); padding: 8px 12px;
   color: var(--muted); text-decoration: none; font-weight: 600; border-radius: 12px;
+  --icon-stroke: 1.8;
 }
 .nav-link[aria-current="page"] { color: var(--indigo-dark); }
-.nav-link .icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.nav-link .icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linejoin: round; stroke-linecap: round; }
 .nav-link[aria-current="page"] .icon { fill: var(--indigo-soft); }
 
+/* An icon made only of lines (a plus, a cross) has nothing to fill: wherever it sits, it is drawn with a stroke.
+   The selector outranks the per-container ".x .icon" rules, which only set a fill. */
+svg.icon.icon-line { fill: none; stroke: currentColor; stroke-width: var(--icon-stroke, 2); stroke-linecap: round; stroke-linejoin: round; }
+
 main { outline: none; padding: 20px 16px 24px; }
+/* The content area only receives focus from a script (after a screen change or when a focused control disappears).
+   It is not a control, so it gets no ring; the global :focus-visible rule would otherwise frame the whole page. */
+main:focus-visible { outline: none; box-shadow: none; }
 .app[data-device="phone"] main { padding-bottom: calc(96px + var(--safe-bottom)); }
 .app[data-device="phone"][data-has-mini="true"] main { padding-bottom: calc(176px + var(--safe-bottom)); }
 
@@ -119,12 +127,17 @@ main { outline: none; padding: 20px 16px 24px; }
 .app[data-device="desktop"] .nav-link[aria-current="page"] { background: var(--indigo-soft); }
 .app[data-device="desktop"] .nav-link:hover { background: #f1ece2; }
 .app[data-device="desktop"] main { padding: 32px 40px 24px; }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 12px; }
-.brand-mark {
-  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
-  background: var(--indigo); color: #fff; font-size: 1.4rem;
+/* The brand is a link Home: a compact logo tile and the app's name. */
+.brand {
+  display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 4px 12px;
+  border-radius: 12px; color: var(--ink); text-decoration: none;
 }
-.brand-name { font-size: 1.2rem; font-weight: 700; }
+.brand:hover { background: #f1ece2; }
+.brand-mark {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px;
+  background: var(--indigo); color: #fff; font-size: 1.125rem; line-height: 1;
+}
+.brand-name { font-size: 1.125rem; font-weight: 700; line-height: 1.2; }
 .mode-badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 999px; background: #fff4d6; color: #4a3a00; font-size: 0.8125rem; }
 .mode-badge[data-mode="live"] { background: #e3f2e6; color: #1d4d2a; }
 .nav-note { margin-top: auto; padding: 0 12px; color: var(--muted); font-size: 0.875rem; }
@@ -293,21 +306,18 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .group { display: grid; gap: 10px; margin-top: 8px; }
 .group-title { font-size: 1.125rem; color: var(--indigo-dark); padding-top: 4px; }
 
-.tiles { display: grid; gap: 10px; margin-top: 10px; }
-
-/* Home: ideas for the next podcast. Cards reuse .card, .eyebrow and .btn. */
-.ideas-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
-.idea { display: flex; flex-direction: column; gap: 6px; }
+/* Home: ideas for the next podcast. Cards reuse .card, .eyebrow, .chips and .btn. */
+.ideas { display: grid; gap: 10px; }
+.ideas-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.idea { display: flex; flex-direction: column; gap: 8px; }
 .idea-title { margin: 0; font-size: 1.125rem; color: var(--indigo-dark); }
-.idea-why { margin: 0; }
+.idea-topics { display: grid; gap: 4px; }
+.idea-topics-label { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+.idea-why { margin: 0; font-size: 0.9375rem; }
 .idea .actions { margin-top: auto; padding-top: 6px; }
-.tile {
-  display: grid; gap: 2px; text-align: left; min-height: 72px; padding: 14px 16px;
-  border: 1px solid var(--line); border-radius: var(--radius); background: #fff; font: inherit; color: var(--ink); cursor: pointer;
-}
-.tile strong { font-size: 1.125rem; }
-.tile span { color: var(--muted); font-size: 0.9375rem; }
-.tile:hover { border-color: #9fb0da; background: #f3f6fd; }
+/* Background detail that is one click away instead of always on screen. */
+.help summary { padding: 12px 0; color: var(--indigo-dark); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.help[open] summary { padding-bottom: 4px; }
 
 .scroller { display: flex; gap: 12px; overflow-x: auto; padding: 10px 2px 6px; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
 .scroller .card { flex: 0 0 82%; scroll-snap-align: start; }
@@ -367,6 +377,8 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .mini-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .mini-time { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .mini .icon-btn.big { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
+/* Hide the mini player: an ordinary round button with a cross, the last control in the bar. */
+.mini-close { flex: none; }
 
 .app[data-device="phone"] .mini {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 25;
@@ -401,12 +413,13 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .app[data-device="desktop"] .page { max-width: 1040px; }
 .app[data-device="desktop"] .page-home { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .app[data-device="desktop"] .page-home > .page-title,
+.app[data-device="desktop"] .page-home > .notice,
 .app[data-device="desktop"] .page-home > .ideas,
-.app[data-device="desktop"] .page-home > .quick,
 .app[data-device="desktop"] .page-home > .continue,
 .app[data-device="desktop"] .page-home > .queue-card { grid-column: 1 / -1; }
+/* Next to the taller Continue card, the lesson card keeps its own height instead of stretching into an empty box. */
+.app[data-device="desktop"] .page-home > .lesson-card { align-self: start; }
 .app[data-device="desktop"] .ideas-list { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.app[data-device="desktop"] .tiles { grid-template-columns: repeat(3, 1fr); }
 .app[data-device="desktop"] .scroller { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }
 .app[data-device="desktop"] .cards { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
 .app[data-device="desktop"] .scenarios { grid-template-columns: repeat(2, 1fr); }

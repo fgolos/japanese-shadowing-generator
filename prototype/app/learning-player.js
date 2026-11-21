@@ -6,12 +6,19 @@
 // <audio>, tests pass a fake one.
 //
 // What it remembers, in browser storage only (no sync, no server): the listening position
-// of each episode, which ones were finished, the queue, the resume episode and the speed.
+// of each episode, which ones were finished, the queue, the resume episode, the speed and
+// whether the learner has hidden the mini player.
 // Episodes are always referred to by their stable library id.
 //
 // It never starts playing by itself: only playEpisode / play / startQueue / next /
 // previous, which the UI calls from a tap, begin playback. Only study-ready episodes can be
 // queued; a test recording can be played on its own, never queued.
+//
+// Hiding the mini player (dismissMini) pauses and saves the position; it deletes nothing and
+// changes neither the resume episode nor the queue. It stays hidden, across reloads too, until
+// the learner starts playback again or switches to another episode: loading the resume episode
+// after a reload (prepareResume) is not such a start, and anything that plays brings it back,
+// so sound never continues with no visible control.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -33,7 +40,7 @@
   });
 
   function emptyState() {
-    return { version: 1, positions: {}, completed: {}, queue: [], resumeId: null, speed: 1 };
+    return { version: 1, positions: {}, completed: {}, queue: [], resumeId: null, speed: 1, miniDismissed: false };
   }
 
   function createStore(storage) {
@@ -128,13 +135,23 @@
         queue: ids.map((id) => deps.getEpisode(id)),
         queueIndex: currentId ? ids.indexOf(currentId) : -1,
         resumeId: resume,
-        resumePosition: resume ? (saved.positions[resume] || 0) : 0
+        resumePosition: resume ? (saved.positions[resume] || 0) : 0,
+        miniDismissed: saved.miniDismissed === true
       };
     }
 
     function emit() {
       const state = getState();
       listeners.forEach((listener) => listener(state));
+    }
+
+    // The learner started playback or chose another episode: the mini player is wanted again.
+    function showMini() {
+      if (store.load().miniDismissed === true) {
+        store.update((state) => {
+          state.miniDismissed = false;
+        });
+      }
     }
 
     function savePosition() {
@@ -169,6 +186,7 @@
 
     function startPlayback() {
       playing = true;
+      showMini();
       const attempt = audio.play();
       if (attempt && typeof attempt.catch === "function") {
         attempt.catch((reason) => {
@@ -222,6 +240,24 @@
       emit();
     }
 
+    // Hide the mini player: pause (so nothing plays unseen) and keep the place. The episode stays
+    // loaded, so the full player still shows it; the resume episode and the queue are untouched.
+    function dismissMini() {
+      if (!currentId) {
+        return false;
+      }
+      store.update((state) => {
+        state.miniDismissed = true;
+      });
+      if (playing) {
+        audio.pause();
+        playing = false;
+      }
+      savePosition();
+      emit();
+      return true;
+    }
+
     function play() {
       if (!currentId) {
         return;
@@ -271,6 +307,7 @@
       }
       const wasPlaying = playing;
       savePosition();
+      showMini();
       setSource(nextId, store.load().positions[nextId] || 0);
       if (wasPlaying) {
         startPlayback();
@@ -294,6 +331,7 @@
       }
       const wasPlaying = playing;
       savePosition();
+      showMini();
       setSource(ids[index - 1], store.load().positions[ids[index - 1]] || 0);
       if (wasPlaying) {
         startPlayback();
@@ -444,7 +482,13 @@
     });
 
     audio.addEventListener("play", () => {
+      // A "play" that arrives after the element was paused again is stale news.
+      if (audio.paused === true) {
+        return;
+      }
+      // Whatever started it (a tap here, a headset button, the lock screen): what plays is shown.
       playing = true;
+      showMini();
       emit();
     });
 
@@ -493,6 +537,7 @@
       prepareResume,
       play,
       pause,
+      dismissMini,
       toggle,
       seek,
       skip,

@@ -18,6 +18,7 @@ recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 | Minna topics (`GET /api/minna-catalog`) and your current lesson (`GET /api/study-context`) | The queue and its order |
 | The MP3 bytes (`GET /api/library/lessons/:id/audio`, with Range) | "Listened" marks and the playback speed |
 | Exact/partial matches, computed and validated by the server | Practice selection while the page is open |
+| | Whether you have hidden the mini player |
 
 Browser storage key: `learningApp.v1` (localStorage). Clearing site data forgets it; nothing is
 lost on the server. The position is **not** shared between desktop and phone. That needs the later
@@ -42,9 +43,11 @@ scaffolds have nothing to play.
 
 ## Screens
 
-- **Главная**: the episode to continue (from the saved position), the current lesson, **«Что создать
-  дальше»** (below), quick paths, more to listen to, the queue and a way to the generator. With no
-  study-ready episode it says so and points to the generator. No fictional cards.
+- **Главная**: the episode to continue (from the saved position), the current lesson with its chosen topics,
+  **«Что создать дальше»** (below), more to listen to and the queue. It does not repeat the sidebar: there are no
+  navigation tiles, and on a computer no second link to the creation page (the sidebar has «Создать занятие»; a phone,
+  which has none, is told that creating happens on the computer). With no study-ready episode it says so and points to
+  the generator. No fictional cards.
 - **Практика**: *По уроку* (a lesson and its catalog topics, current lesson preselected) and
   *Повторение* (Mixed Review from the Study Context's current and earlier topics). Results come from
   `GET /api/library/episodes?topics=...&ready=true` or `?current=...&review=...&ready=true`, grouped
@@ -54,8 +57,13 @@ scaffolds have nothing to play.
 - **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters, sort, grouped
   by lesson. Filtering is on the lean list in the browser.
 - **Плеер**: play/pause, ±15 s, seek, speed, previous/next, favourite and the queue (add, reorder,
-  remove, clear). A mini player shows on the other screens. Media Session metadata and controls are
+  remove, clear). A mini player shows on the other screens and can be hidden with its «Скрыть плеер» button
+  (see "Hiding the mini player" below). Media Session metadata and controls are
   set where the browser supports them; this is **not verified on iPhone**.
+
+The sidebar's brand (the logo tile and «Мой японский») is one link to Home. Icons drawn only with lines (the plus
+of «Создать занятие» and «Подготовить запрос», the cross of «Скрыть плеер») are marked as such in `app.js`
+(`LINE_ICONS`) and stroked wherever they are used; a button that only fills its icons would show them as a blank.
 
 ## Home: ideas for the next podcast («Что создать дальше»)
 
@@ -67,28 +75,36 @@ call, no new endpoint, no stored state.
 
 | Idea | Built from | Opens |
 | --- | --- | --- |
-| **Текущий урок**: "Практика урока 25: ～たら, ～ても" | the grammar targets chosen for the current lesson, least-recorded first | `/create?lesson=…&topics=…&from=home` |
-| **Повторение**: a Mixed Review, or an ordinary review of one earlier lesson | the review topics you chose; with none chosen, the nearest earlier lesson with grammar topics, **labelled as a fallback** | `/create?current=…&review=…&from=home` or `/create?lesson=…&topics=…&from=home` |
-| **Разговор**: "Диалог: …" | the same current topics (or the reviewed lesson when no current topic is chosen) | `/create?lesson=…&topics=…&format=dialogue_practice&from=home` |
+| **Текущий урок**: «Практика урока 25» | the grammar targets chosen for the current lesson, least-recorded first | `/create?lesson=…&topics=…&from=home` |
+| **Повторение**: «Повторение уроков 23–25» (a Mixed Review) or «Повторение урока 24» (one earlier lesson) | the review topics you chose; with none chosen, the nearest earlier lesson with grammar topics, **labelled as a fallback** | `/create?current=…&review=…&from=home` or `/create?lesson=…&topics=…&from=home` |
+| **Разговор**: «Диалог по уроку 25» | the same current topics (or the reviewed lesson when no current topic is chosen) | `/create?lesson=…&topics=…&format=dialogue_practice&from=home` |
+
+How they are shown:
+
+- A **title is short and names lessons**, never grammar patterns. Consecutive lessons are a range («уроков 23–25»);
+  lessons with a gap are listed («уроков 23 и 25»), so a range never implies a lesson that is not in the request.
+- **Every topic of the request is listed under the title** as chips (for a Mixed Review in two groups: «Прошлые темы»
+  and «Урок N»). Shortening the heading hides nothing.
+- This is presentation only: the selection of topics, the ranking, the link and the prepared request are unchanged.
 
 How they are chosen:
 
 - A topic is a **gap** when no study-ready episode was *created with* it (a dialogue idea checks dialogues only). Ideas
-  that fill a gap come first; with equal gaps the order is current lesson, review, conversation. At most three ideas, at most
-  two topic names in a title (then «и ещё N»).
+  that fill a gap come first; with equal gaps the order is current lesson, review, conversation. At most three ideas.
 - Only **study-ready** episodes count. A mock tone or a text-only scaffold is never coverage.
-- Wording is honest: «нет занятий по теме» means the topic was never *chosen at creation*. The server stores what was
-  requested, not what was proven to be spoken, and Home says "это не проверка, что она прозвучала". Nothing is called
-  learned, mastered or covered.
+- Wording is honest: «занятий, созданных по теме, ещё нет» means the topic was never *chosen at creation*. The server
+  stores what was requested, not what was proven to be spoken; the folded note «Как выбираются предложения» under the
+  cards says "это не проверка, что она прозвучала". Nothing is called learned, mastered or covered.
 - Nothing is invented. Topics come from your Study Context or, for the review fallback, from the catalog; a lesson the
   catalog has no verified topics for gets one explanation instead of an idea, a missing Study Context gets one "укажите,
   на каком вы уроке" step, a focus of only supporting words or usage rules asks for a grammar topic, and a starter
   (never saved) Study Context is flagged.
 - An empty library works: every topic is a gap, and the empty-library message stays.
 
-Each idea has a Russian title, one sentence on why, the format, and «Подготовить запрос». The link opens the **existing**
+Each idea has a short Russian title, its topics, one or two sentences on why, the format, and «Подготовить запрос». The link opens the **existing**
 `/create` page with the request text, format and library tags prepared **and editable**; the status line there says it was
-prepared from a Home suggestion. **Nothing is generated and nothing is paid until you press «Создать занятие» on that page.**
+prepared from a Home suggestion. **Nothing is generated and nothing is paid until you press «Создать занятие» on that page**
+(this sentence stays visible under the cards).
 The link's `format` is honoured only if it is one of the four offered formats (never `auto`, a retired format or any other
 text), and a Mixed Review is always the drill. Opening an idea does not change the saved Study Context.
 
@@ -96,7 +112,8 @@ text), and a Mixed Review is always the drill. Opening an idea does not change t
 
 `prototype/app/learning-player.js` drives the page's one `<audio>` element and reacts to its real
 events: `loadedmetadata`, `timeupdate`, `ended`, `error`. There is no timer. It never plays on its
-own: only a tap starts playback. After a reload the resume episode is shown paused.
+own: only a tap starts playback. After a reload the resume episode is loaded paused, and shown in the mini
+player unless you had hidden it.
 
 - Position is saved at most every 2 seconds and on pause/seek.
 - The queue advances on the genuine `ended` event. A recording that fails to load is reported in
@@ -106,6 +123,26 @@ own: only a tap starts playback. After a reload the resume episode is shown paus
   the developer view keeps its own position but never replaces your last real lesson.
 - If a recording fails to load, it is skipped inside a queue (and never retried automatically, so there
   is no loop). Pressing Play on it again is a deliberate retry: one new load attempt.
+
+### Hiding the mini player
+
+The mini player's last control is «Скрыть плеер» (a round button with a cross, reachable with Tab, activated with
+Enter or Space, also on a phone).
+
+- **What it does:** pauses the audio if it is playing, saves the position and removes the bar at once. Keyboard focus
+  moves to the page content and a status message says the place is kept.
+- **What it does not do:** it deletes nothing, does not mark the episode as listened, and changes neither the resume
+  episode nor the queue. Home still offers «Продолжить с mm:ss», and the full player (`#/player`) still shows the
+  episode, paused.
+- **How long it lasts:** it stays hidden in this browser, **across reloads too**, until you start playback again or
+  switch to another episode. Loading the resume episode after a reload is not a start, so a bar you dismissed does not
+  come back by itself.
+- **What brings it back:** «Продолжить» on Home, «Слушать» on any card (the same episode or another one), the queue,
+  play in the full player, next/previous to another episode, and any play that reaches the audio element from outside
+  the page (a headset or lock-screen button). The last one is deliberate: whatever is playing always has a visible
+  control, so sound never continues unseen.
+- The flag is `miniDismissed` in the same browser storage entry as the positions and the queue (`learningApp.v1`).
+  A store written before this feature has no such key and behaves as before.
 
 ## The audio endpoint
 
@@ -150,15 +187,17 @@ the server's validated results.
 
 - `tests/generation/library-audio-endpoint.test.js`: real HTTP: headers, HEAD, Range 200/206/416, id
   validation, 404s, new version after regeneration, study-ready classification, `ready=true`.
-- `prototype/tests/learning-player.test.js`: the player against a fake audio element.
+- `prototype/tests/learning-player.test.js`: the player against a fake audio element, including hiding the mini
+  player (what is kept, what brings it back, what does not, a reload).
 - `prototype/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
-  handoff, Russian-only copy, and the Home ideas end to end (the idea's own link opened on the real `/create`
-  page: prepared and editable, no generation, an explicit click needed).
+  handoff, Russian-only copy, the Home ideas end to end (the idea's own link opened on the real `/create`
+  page: prepared and editable, no generation, an explicit click needed), hiding the mini player (pause, place, queue,
+  reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
 - `prototype/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
 - `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
-  fallbacks, missing context, wording).
+  fallbacks, missing context, wording, short titles with every topic still listed).
 
 They use fake MP3 bytes and a fake media element. They check the wiring and the transport, **not** that
 a given browser or iPhone decodes the audio.
@@ -181,12 +220,15 @@ npm run dev
 4. **Seek and speed:** use the slider, ±15 s and the speed button on the player.
 5. **Resume:** pause, then reload the page. Home shows "Продолжить с mm:ss"; the audio is not playing.
    Press it: playback continues from that point.
+   **Hide the mini player:** while something plays, press the round «Скрыть плеер» button at the right of the bottom bar.
+   The sound stops and the bar disappears; Home still shows "Продолжить с mm:ss". Reload: the bar stays hidden. Press
+   "Продолжить" (or "Слушать" on any card): it is back.
 6. **Queue:** add two or three real episodes with "В очередь", open the player, reorder with the arrows,
    press "Слушать очередь с начала" and let the first one end: the next starts on its own.
 7. **Handoff:** in "Практика" press "Создать занятие": the generator opens with the request and library
    tags prepared, and nothing is generated until you press «Создать занятие».
 8. **Home ideas (no CLI needed):** open <http://localhost:3000/> in a wide window. Under "Сейчас в учебнике" you see
-   "Что создать дальше" with two or three cards. Press «Подготовить запрос» on "Диалог: …": `/create` opens with the
+   "Что создать дальше" with two or three cards. Press «Подготовить запрос» on «Диалог по уроку …»: `/create` opens with the
    format «Диалоги», the request text and the library tags already filled in, and the status line says it comes from a
    Home suggestion. Edit anything you like, or just go back. Nothing is created until you press «Создать занятие».
 
