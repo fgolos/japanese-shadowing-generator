@@ -232,7 +232,9 @@
       try {
         return await refresh(session);
       } catch (error) {
-        sessionStore.clear();
+        // A refusal from the server ends the session. No answer at all (the phone is offline) does not: the refresh
+        // token is still good, and the next attempt, with a connection, will use it.
+        if (!(error && error.code === "network")) sessionStore.clear();
         throw error;
       }
     }

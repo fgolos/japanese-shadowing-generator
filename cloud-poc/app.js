@@ -1,40 +1,77 @@
 "use strict";
 
-// Isolated proof-of-concept page: owner login, the private catalog and one signed audio URL.
-// All text goes in as plain text (never parsed as markup), the signed URL is kept only in the audio
-// element, and the only thing stored is the tab-lifetime session in sessionStorage.
+// The private iPhone listener: owner sign-in, the private catalog, and a player over short-lived signed audio links.
+// All text goes in as plain text (never parsed as markup); the signed URL is held only by the audio element; the only
+// things stored are the tab-lifetime session and, for the next visit, an episode id, its revision and a number of seconds.
+// Playback rules (renewing a link without losing the place, one request at a time, no autoplay) live in player.js.
 
 (function () {
   const lite = window.SupabaseLite;
+  const Player = window.ListenerPlayer;
   const $ = (id) => document.getElementById(id);
   const statusLine = $("status");
-  const player = $("player");
+  const audio = $("player");
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
-  const sessionStore = {
-    get() { try { return JSON.parse(window.sessionStorage.getItem("cloud-poc-session")); } catch { return null; } },
-    set(value) { window.sessionStorage.setItem("cloud-poc-session", JSON.stringify(value)); },
-    clear() { window.sessionStorage.removeItem("cloud-poc-session"); }
-  };
+  function sessionBox(key) {
+    return {
+      get() { try { return JSON.parse(window.sessionStorage.getItem(key)); } catch { return null; } },
+      set(value) { window.sessionStorage.setItem(key, JSON.stringify(value)); },
+      clear() { window.sessionStorage.removeItem(key); }
+    };
+  }
+  const sessionStore = sessionBox("cloud-poc-session");
+  const progressStore = sessionBox("cloud-poc-progress");
 
   const text = {
     configMissing: "Нет настроек. Скопируйте config.example.js в config.js и впишите адрес проекта и публичный ключ.",
     signedOut: "Вы вышли.",
+    sessionEnded: "Сессия закончилась. Войдите снова: место в записи сохранено.",
     signingIn: "Входим…",
-    loadFailed: "Не удалось загрузить список записей.",
-    playFailed: "Не удалось получить ссылку на аудио.",
-    audioFailed: "Запись не открылась. Запрашиваем новую ссылку…",
-    audioFailedFinal: "Запись не открылась. Попробуйте ещё раз позже.",
+    wrongLogin: "Неверная почта или пароль.",
+    loginNetwork: "Нет связи с облаком. Проверьте интернет и попробуйте снова.",
+    loginRate: "Слишком много попыток. Подождите немного и попробуйте снова.",
+    loginFailed: "Не удалось войти. Попробуйте ещё раз.",
+    loadFailed: "Не удалось загрузить список занятий.",
+    loadOffline: "Нет связи. Не удалось загрузить список занятий.",
+    refreshFailed: "Список не обновился: нет связи. Показан прежний.",
     recoverySending: "Отправляем письмо…",
     recoverySent: "Если для этого адреса есть учётная запись, письмо отправлено. Проверьте почту, в том числе папку «Спам».",
     recoveryRateLimited: "Слишком много писем за короткое время. Подождите немного (при встроенной почте Supabase примерно два письма в час) и попробуйте снова.",
     recoveryNetwork: "Не удалось связаться с Supabase. Проверьте адрес проекта в cloud-poc/config.js (он должен быть вида https://<ref>.supabase.co, не пример) и интернет, затем обновите страницу.",
     recoveryUnavailable: "Письмо отправить не удалось: почтовая служба недоступна или не разрешила отправку. Попробуйте позже и проверьте настройки почты в панели Supabase.",
-    recoveryBadOrigin: "Эту страницу нельзя использовать для восстановления: адрес должен быть https или http://127.0.0.1."
+    recoveryBadOrigin: "Эту страницу нельзя использовать для восстановления: адрес должен быть https или http://127.0.0.1.",
+    offlineShort: "Нет сети: загруженная часть доиграет, остальное появится, когда связь вернётся.",
+    busyLoading: "Открываем запись…",
+    busyRenewing: "Обновляем защищённую ссылку…",
+    busyBuffering: "Загрузка…",
+    tapToPlay: "Нажмите ▶, чтобы начать.",
+    ended: "Запись закончилась. Нажмите ▶, чтобы послушать снова.",
+    network: "Нет связи с облаком. Место в записи сохранено: нажмите «Повторить», когда сеть появится.",
+    link: "Не удалось получить защищённую ссылку на запись. Место сохранено. Повторите попытку.",
+    gone: "Эта запись больше недоступна в облаке: её удалили или заменили. Обновите список.",
+    broken: "Запись не воспроизводится. Место сохранено. Если это повторяется, запись могла повредиться: опубликуйте её заново с компьютера.",
+    removed: "Эта запись больше не опубликована. Она доиграет из уже открытой ссылки, но после обновления ссылки открыться не сможет.",
+    changed: "В облаке появилась новая версия этой записи. Эта продолжит играть как есть; новая откроется из списка и начнётся сначала."
   };
+
+  const GOALS = { speak: "Говорю сам", grammar: "Разбираю грамматику", shadow: "Слушаю и повторяю", dialogue: "Диалоги" };
 
   const config = window.CLOUD_POC_CONFIG;
   let client = null;
-  let shownRows = [];
+  let rows = [];
+  let player = null;
+  let nowOpen = false;
+  let loadingCatalog = false;
+  // Bumped whenever the owner signs out or the session ends. A catalog request that was started before that belongs to the
+  // old session: its answer is dropped, whatever it contains, so private titles never reach the page after sign-out.
+  let sessionEpoch = 0;
+  let dragging = false;
+  let shownEpisodeKey = "";
+  let sessionMetaKey = "";
+  let lastPositionStateAt = 0;
+  const cards = new Map();
+
   if (!config) {
     setStatus(text.configMissing, true);
   } else {
@@ -50,93 +87,489 @@
     statusLine.classList.toggle("error", Boolean(isError));
   }
 
-  const minutes = (seconds) => (Number.isFinite(Number(seconds)) ? `${Math.max(1, Math.round(Number(seconds) / 60))} мин` : "");
+  // ---- small formatting helpers ------------------------------------------------------------------
 
-  function describe(row) {
+  function clock(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = String(total % 60).padStart(2, "0");
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  }
+  const minutes = (seconds) => (Number.isFinite(Number(seconds)) && Number(seconds) > 0 ? `${Math.max(1, Math.round(Number(seconds) / 60))} мин` : "");
+  const isTestSound = (row) => row.id === "poc-synthetic-tone" || row.coverage_basis === "synthetic";
+
+  // What the catalog really holds: lesson, kind of practice, length. Raw topic ids are not shown.
+  function metaParts(row) {
     const parts = [];
     if (row.lesson_number) parts.push(`Урок ${row.lesson_number}`);
-    const topics = [...(row.current_topic_ids || []), ...(row.review_topic_ids || [])];
-    if (topics.length) parts.push(topics.join(", "));
+    if (GOALS[row.goal]) parts.push(GOALS[row.goal]);
+    if (isTestSound(row)) parts.push("Тестовый звук");
     const length = minutes(row.duration_sec);
     if (length) parts.push(length);
-    return parts.join(" · ");
+    return parts;
   }
 
-  async function play(row, isRetry) {
-    try {
-      const signed = await client.signAudio(row.audio_path);
-      player.dataset.path = row.audio_path;
-      player.dataset.retried = isRetry ? "1" : "";
-      player.src = signed.url;
-      $("link-info").textContent = `Ссылка действует до ${new Date(signed.expiresAt).toLocaleTimeString("ru-RU")}. Ею может воспользоваться любой, у кого она есть.`;
-      await player.play().catch(() => {});
-      setStatus("");
-    } catch (error) {
-      setStatus(error.status === 401 ? text.signedOut : text.playFailed, true);
-    }
+  function icon(name) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(SVG_NS, "use");
+    use.setAttribute("href", `#i-${name}`);
+    svg.append(use);
+    return svg;
   }
 
-  function render(rows) {
-    shownRows = rows;
-    const list = $("episodes");
-    list.replaceChildren();
-    $("empty").hidden = rows.length > 0;
-    for (const row of rows) {
-      const item = document.createElement("li");
-      const title = document.createElement("strong");
-      title.textContent = row.title;
-      const meta = document.createElement("small");
-      meta.textContent = describe(row);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Слушать";
-      button.addEventListener("click", () => play(row, false));
-      item.append(title, meta, button);
-      list.append(item);
-    }
+  // ---- screens ----------------------------------------------------------------------------------------
+
+  function showScreen(name) {
+    $("login-panel").hidden = name !== "login";
+    $("catalog-panel").hidden = name !== "library";
+    if (name !== "library") hideNow(true);
+    renderState();
   }
 
-  // The player reports an error when a signed URL has expired: sign again once, then stop.
-  async function onAudioError() {
-    if (!player.getAttribute("src")) return;
-    const path = player.dataset.path;
-    const row = shownRows.find((r) => r.audio_path === path);
-    if (!row) return;
-    if (player.dataset.retried === "1") {
-      setStatus(text.audioFailedFinal, true);
-      return;
-    }
-    setStatus(text.audioFailed);
-    await play(row, true);
+  function showLogin(message, isError) {
+    sessionEpoch += 1;
+    loadingCatalog = false;
+    rows = [];
+    cards.clear();
+    $("episodes").replaceChildren();
+    // Hidden is not gone: the titles of private episodes must not stay in the page's text either.
+    for (const id of ["mini-title", "mini-sub", "np-title", "np-meta", "np-notice-text", "np-status"]) $(id).replaceChildren();
+    shownEpisodeKey = "";
+    setLibraryState("none");
+    showScreen("login");
+    setStatus(message || "", Boolean(isError));
+  }
+
+  function sessionEnded() {
+    sessionStore.clear();
+    if (player) player.stop(false);
+    showLogin(text.sessionEnded, false);
+  }
+
+  function setLibraryState(state, message) {
+    $("loading").hidden = true;
+    $("skeleton").hidden = state !== "loading";
+    $("library-error").hidden = state !== "error";
+    $("empty").hidden = state !== "empty";
+    $("episodes").hidden = state === "loading" || state === "error" || state === "empty";
+    if (state === "error") $("library-error-text").textContent = message || text.loadFailed;
+    $("catalog-panel").setAttribute("aria-busy", state === "loading" ? "true" : "false");
   }
 
   async function showCatalog() {
-    $("login-panel").hidden = true;
-    $("catalog-panel").hidden = false;
+    setStatus("");
+    showScreen("library");
+    await loadCatalog();
+  }
+
+  async function loadCatalog() {
+    if (!client || loadingCatalog) return;
+    const epoch = sessionEpoch;
+    loadingCatalog = true;
+    const hadRows = rows.length > 0;
+    if (!hadRows) setLibraryState("loading");
+    $("reload").disabled = true;
     try {
-      render(await client.listEpisodes());
+      const list = await client.listEpisodes();
+      if (epoch !== sessionEpoch) return;
+      rows = list;
+      renderList();
+      player.reconcile(rows);
+      const last = player.lastEpisodeId();
+      if (last && !player.getState().episode) {
+        const row = rows.find((candidate) => candidate.id === last);
+        if (row) player.restore(row);
+      }
+      setLibraryState(rows.length ? "list" : "empty");
+      setStatus("");
     } catch (error) {
-      if (error.status === 401) {
-        showLogin(text.signedOut);
+      if (epoch !== sessionEpoch) return;
+      if (error.status === 401 || !sessionStore.get()) {
+        if (error.code === "network") {
+          setLibraryState(hadRows ? "list" : "error", text.loadOffline);
+        } else {
+          sessionEnded();
+        }
+      } else if (hadRows) {
+        setLibraryState("list");
+        setStatus(error.code === "network" ? text.refreshFailed : text.loadFailed, true);
       } else {
-        setStatus(text.loadFailed, true);
+        setLibraryState("error", error.code === "network" ? text.loadOffline : text.loadFailed);
+      }
+    } finally {
+      if (epoch === sessionEpoch) {
+        loadingCatalog = false;
+        $("reload").disabled = false;
       }
     }
   }
 
-  function showLogin(message) {
-    player.removeAttribute("src");
-    player.load();
-    $("link-info").textContent = "";
-    $("catalog-panel").hidden = true;
-    $("login-panel").hidden = false;
-    setStatus(message || "", false);
+  // ---- the list -----------------------------------------------------------------------------------------
+
+  function renderList() {
+    const list = $("episodes");
+    list.replaceChildren();
+    cards.clear();
+    for (const row of rows) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "episode";
+      button.dataset.id = row.id;
+
+      const mark = document.createElement("span");
+      mark.className = "episode-icon";
+      const playIcon = icon("play");
+      const pauseIcon = icon("pause");
+      pauseIcon.setAttribute("hidden", "");
+      mark.append(playIcon, pauseIcon);
+
+      const body = document.createElement("span");
+      body.className = "episode-text";
+      const title = document.createElement("span");
+      title.className = "episode-title";
+      title.textContent = row.title;
+      const meta = document.createElement("span");
+      meta.className = "episode-meta";
+      meta.textContent = metaParts(row).join(" · ");
+      const state = document.createElement("span");
+      state.className = "episode-state";
+      state.hidden = true;
+      const progress = document.createElement("progress");
+      progress.className = "episode-progress";
+      progress.hidden = true;
+      progress.setAttribute("aria-hidden", "true");
+      body.append(title, meta, state, progress);
+      button.append(mark, body);
+      button.addEventListener("click", () => onEpisodeTap(row));
+      item.append(button);
+      list.append(item);
+      cards.set(row.id, { button, playIcon, pauseIcon, meta, state, progress, row });
+    }
+    renderState();
+  }
+
+  function onEpisodeTap(row) {
+    const state = player.getState();
+    const sameLoaded = state.episode && state.episode.id === row.id && state.episode.revision === row.revision && state.hasRecording;
+    if (!sameLoaded) player.play(row);
+    openNow();
+  }
+
+  // The sheet is modal: what is behind it can be neither focused nor read out while it is open.
+  function setBackgroundInert(on) {
+    for (const id of ["login-panel", "catalog-panel", "mini", "status"]) {
+      if (on) $(id).setAttribute("inert", "");
+      else $(id).removeAttribute("inert");
+    }
+  }
+
+  // ---- the player sheet and the mini player -----------------------------------------------------------------
+
+  function openNow() {
+    if (!player.getState().episode) return;
+    if (!nowOpen) {
+      nowOpen = true;
+      try { window.history.pushState({ now: true }, ""); } catch { /* history unavailable */ }
+    }
+    $("now").hidden = false;
+    document.body.classList.add("sheet-open");
+    setBackgroundInert(true);
+    renderState();
+    $("np-toggle").focus();
+  }
+
+  // `quiet`: the screen is going away anyway (sign-out), no history step to undo and no focus to move.
+  function hideNow(quiet) {
+    if (!nowOpen && $("now").hidden) return;
+    nowOpen = false;
+    $("now").hidden = true;
+    document.body.classList.remove("sheet-open");
+    setBackgroundInert(false);
+    renderState();
+    if (!quiet) {
+      const state = player ? player.getState() : null;
+      const card = state && state.episode ? cards.get(state.episode.id) : null;
+      if (card) card.button.focus();
+    }
+  }
+
+  function closeNow() {
+    if (window.history.state && window.history.state.now) {
+      window.history.back();
+    } else {
+      hideNow(false);
+    }
+  }
+
+  // SVG elements have no `hidden` property, only the attribute: set that.
+  function setHidden(element, hidden) {
+    element.toggleAttribute("hidden", Boolean(hidden));
+  }
+
+  function setToggle(button, playing, label) {
+    button.setAttribute("aria-label", label);
+    setHidden(button.querySelector(".i-play"), playing);
+    setHidden(button.querySelector(".i-pause"), !playing);
+  }
+
+  function toggleLabel(state) {
+    if (state.failure && state.failure.retryable) return "Повторить";
+    if (state.playing) return "Пауза";
+    return state.ended ? "Слушать снова" : "Играть";
+  }
+
+  function busyText(state) {
+    if (state.busy === "renewing") return text.busyRenewing;
+    if (state.busy === "loading") return text.busyLoading;
+    if (state.busy === "buffering") return text.busyBuffering;
+    return "";
+  }
+
+  function renderNotice(state) {
+    const failure = state.failure;
+    const box = $("np-notice");
+    let message = "";
+    let info = false;
+    if (failure) {
+      message = text[failure.kind] || text.link;
+    } else if (state.catalogNote) {
+      message = text[state.catalogNote];
+      info = true;
+    }
+    const newer = state.catalogNote === "changed" && !failure && rows.find((row) => state.episode && row.id === state.episode.id);
+    box.hidden = !message;
+    box.classList.toggle("notice-info", info);
+    $("np-notice-text").textContent = message;
+    $("np-retry").hidden = !(failure && failure.retryable);
+    $("np-refresh").hidden = !(failure && failure.kind === "gone") && state.catalogNote !== "removed";
+    $("np-newer").hidden = !newer;
+  }
+
+  function renderNow(state) {
+    const episode = state.episode;
+    if (!episode) return;
+    const key = `${episode.id}:${episode.revision}`;
+    if (key !== shownEpisodeKey) {
+      shownEpisodeKey = key;
+      $("np-title").textContent = episode.title;
+      const chips = $("np-meta");
+      chips.replaceChildren();
+      for (const part of metaParts(episode)) {
+        const chip = document.createElement("span");
+        chip.className = isTestSound(episode) && part === "Тестовый звук" ? "chip chip-test" : "chip";
+        chip.textContent = part;
+        chips.append(chip);
+      }
+    }
+    const duration = Math.max(0, state.duration);
+    const seek = $("seek");
+    seek.disabled = duration <= 0;
+    seek.max = String(Math.max(1, Math.floor(duration)));
+    if (!dragging) {
+      seek.value = String(Math.min(Math.floor(state.position), Number(seek.max)));
+      paintSeek(seek, state.position, duration);
+    }
+    $("np-elapsed").textContent = clock(dragging ? Number(seek.value) : state.position);
+    $("np-remaining").textContent = duration > 0 ? `−${clock(duration - (dragging ? Number(seek.value) : state.position))}` : "";
+    setToggle($("np-toggle"), state.playing, toggleLabel(state));
+    renderNotice(state);
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const statusText = busyText(state) || (state.needsTap ? text.tapToPlay : (state.ended ? text.ended : (offline ? text.offlineShort : "")));
+    $("np-status").textContent = statusText;
+  }
+
+  function paintSeek(seek, position, duration) {
+    seek.style.setProperty("--fill", duration > 0 ? `${Math.min(100, Math.max(0, (position / duration) * 100))}%` : "0%");
+    seek.setAttribute("aria-valuetext", duration > 0 ? `${clock(position)} из ${clock(duration)}` : clock(position));
+  }
+
+  function renderMini(state) {
+    const episode = state.episode;
+    const libraryVisible = !$("catalog-panel").hidden;
+    const show = Boolean(episode) && libraryVisible && !nowOpen;
+    $("mini").hidden = !show;
+    $("app").classList.toggle("has-mini", show);
+    if (!show) return;
+    $("mini-title").textContent = episode.title;
+    $("mini-sub").textContent = state.failure ? "Не удалось открыть: нажмите, чтобы посмотреть" : (busyText(state) || `${clock(state.position)} из ${clock(state.duration)}`);
+    const progress = $("mini-progress");
+    progress.max = Math.max(1, Math.floor(state.duration));
+    progress.value = Math.min(Math.floor(state.position), progress.max);
+    setToggle($("mini-toggle"), state.playing, toggleLabel(state));
+  }
+
+  function renderCards(state) {
+    const currentId = state.episode ? state.episode.id : null;
+    for (const [id, card] of cards) {
+      const isCurrent = id === currentId;
+      const playing = isCurrent && state.playing;
+      card.button.setAttribute("aria-current", isCurrent ? "true" : "false");
+      card.button.classList.toggle("is-playing", playing);
+      setHidden(card.playIcon, playing);
+      setHidden(card.pauseIcon, !playing);
+      const place = isCurrent ? state.position : player.placeOf(card.row);
+      const total = Number(card.row.duration_sec) || 0;
+      let label = "";
+      if (isCurrent && state.busy && state.busy !== "buffering") label = busyText(state);
+      else if (isCurrent && state.failure) label = "Не удалось открыть";
+      else if (playing) label = "Играет";
+      else if (isCurrent && place >= 1) label = `Пауза · ${clock(place)}`;
+      else if (isCurrent) label = "Выбрано";
+      else if (place >= 1) label = `Продолжить с ${clock(place)}`;
+      card.state.hidden = !label;
+      card.state.textContent = label;
+      const showProgress = place >= 1 && total > 0;
+      card.progress.hidden = !showProgress;
+      if (showProgress) {
+        card.progress.max = Math.floor(total);
+        card.progress.value = Math.min(Math.floor(place), Math.floor(total));
+      }
+    }
+  }
+
+  // The lock-screen / system card must not outlive the signed-in screen: the title of a private episode would stay there.
+  function clearMediaSession() {
+    sessionMetaKey = "";
+    const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
+    if (!session) return;
+    try {
+      session.metadata = null;
+      session.playbackState = "none";
+      if (typeof session.setPositionState === "function") session.setPositionState();
+    } catch { /* nothing to clear */ }
+  }
+
+  function updateMediaSession(state) {
+    const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
+    if (!session) return;
+    if (!state.episode || $("catalog-panel").hidden) {
+      clearMediaSession();
+      return;
+    }
+    try {
+      const key = `${state.episode.id}:${state.episode.revision}`;
+      if (key !== sessionMetaKey && typeof window.MediaMetadata === "function") {
+        sessionMetaKey = key;
+        session.metadata = new window.MediaMetadata({ title: state.episode.title, artist: "Мой японский", album: "Занятия" });
+      }
+      session.playbackState = state.playing ? "playing" : "paused";
+      const now = Date.now();
+      if (state.duration > 0 && typeof session.setPositionState === "function" && now - lastPositionStateAt > 1000) {
+        lastPositionStateAt = now;
+        session.setPositionState({ duration: state.duration, position: Math.min(state.position, state.duration), playbackRate: 1 });
+      }
+    } catch { /* the lock-screen card is a convenience, never a reason to fail */ }
+  }
+
+  function bindMediaSession() {
+    const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
+    if (!session || typeof session.setActionHandler !== "function") return;
+    const handlers = {
+      play: () => { if (!player.getState().playing) player.toggle(); },
+      pause: () => { if (player.getState().playing) player.toggle(); },
+      seekbackward: (details) => player.skip(-((details && details.seekOffset) || Player.SKIP_SECONDS)),
+      seekforward: (details) => player.skip((details && details.seekOffset) || Player.SKIP_SECONDS),
+      seekto: (details) => { if (details && Number.isFinite(details.seekTime)) player.seek(details.seekTime); }
+    };
+    for (const [action, handler] of Object.entries(handlers)) {
+      try { session.setActionHandler(action, handler); } catch { /* an action this browser does not know */ }
+    }
+  }
+
+  function renderState() {
+    if (!player) return;
+    const state = player.getState();
+    renderCards(state);
+    renderMini(state);
+    if (!$("now").hidden) renderNow(state);
+    updateMediaSession(state);
+  }
+
+  // ---- controls ---------------------------------------------------------------------------------------------
+
+  function bindControls() {
+    $("mini-open").addEventListener("click", openNow);
+    $("mini-toggle").addEventListener("click", () => player.toggle());
+    $("np-close").addEventListener("click", closeNow);
+    $("np-toggle").addEventListener("click", () => player.toggle());
+    $("np-back").addEventListener("click", () => player.skip(-Player.SKIP_SECONDS));
+    $("np-forward").addEventListener("click", () => player.skip(Player.SKIP_SECONDS));
+    $("np-retry").addEventListener("click", () => player.retry());
+    $("np-refresh").addEventListener("click", () => loadCatalog());
+    $("np-newer").addEventListener("click", () => {
+      const state = player.getState();
+      const row = state.episode && rows.find((candidate) => candidate.id === state.episode.id);
+      if (row) player.play(row);
+    });
+    $("reload").addEventListener("click", () => loadCatalog());
+    $("library-retry").addEventListener("click", () => loadCatalog());
+
+    // The slider: while a finger is on it only the clock follows; the recording moves when it is released.
+    const seek = $("seek");
+    const release = () => { dragging = false; renderState(); };
+    seek.addEventListener("input", () => {
+      dragging = true;
+      const state = player.getState();
+      paintSeek(seek, Number(seek.value), state.duration);
+      $("np-elapsed").textContent = clock(Number(seek.value));
+      $("np-remaining").textContent = state.duration > 0 ? `−${clock(state.duration - Number(seek.value))}` : "";
+    });
+    seek.addEventListener("change", () => {
+      dragging = false;
+      player.seek(Number(seek.value));
+    });
+    seek.addEventListener("pointerup", () => setTimeout(release, 0));
+    seek.addEventListener("touchend", () => setTimeout(release, 0));
+    seek.addEventListener("blur", release);
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && nowOpen) closeNow();
+    });
+    window.addEventListener("popstate", () => { if (nowOpen) hideNow(false); });
+    // The place is saved as it moves; this also catches a tab put away or closed in between.
+    document.addEventListener("visibilitychange", () => { if (document.hidden) player.saveProgress(); });
+    window.addEventListener("pagehide", () => player.saveProgress());
+
+    const syncOnline = () => {
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      $("offline").hidden = !offline;
+      renderState();
+      if (!offline && !$("library-error").hidden) loadCatalog();
+    };
+    window.addEventListener("online", syncOnline);
+    window.addEventListener("offline", syncOnline);
+    syncOnline();
+  }
+
+  // ---- sign-in, sign-out, recovery -------------------------------------------------------------------------------
+
+  function loginMessage(error) {
+    if (error.status === 400) return text.wrongLogin;
+    if (error.status === 429) return text.loginRate;
+    if (error.code === "network") return text.loginNetwork;
+    return text.loginFailed;
   }
 
   if (client) {
-    player.addEventListener("error", onAudioError);
+    player = Player.create({
+      audio,
+      sign: (audioPath) => client.signAudio(audioPath),
+      store: progressStore,
+      onChange: renderState,
+      onAuthLost: sessionEnded
+    });
+    bindControls();
+    bindMediaSession();
+
     $("login-form").addEventListener("submit", async (event) => {
       event.preventDefault();
+      const submit = event.target.querySelector("button[type=submit]");
+      submit.disabled = true;
       setStatus(text.signingIn);
       try {
         await client.signIn($("email").value, $("password").value);
@@ -145,12 +578,19 @@
         await showCatalog();
       } catch (error) {
         $("password").value = "";
-        setStatus(error.status === 400 ? "Неверная почта или пароль." : error.message, true);
+        setStatus(loginMessage(error), true);
+      } finally {
+        submit.disabled = false;
       }
     });
     $("logout").addEventListener("click", async () => {
-      await client.signOut();
-      showLogin(text.signedOut);
+      sessionEpoch += 1; // a catalog request still on its way belongs to the session that is ending
+      player.stop(true);
+      // signOut() clears the local session before it waits for the server, so the private list can go at once: leaving the
+      // screen must not depend on a slow or hung network. The server-side logout is best effort and finishes by itself.
+      const ending = client.signOut();
+      showLogin(text.signedOut, false);
+      await ending.catch(() => {});
     });
 
     // Password recovery: nothing is sent until the owner presses the button, and the link can only
@@ -158,6 +598,7 @@
     $("forgot").addEventListener("click", () => {
       const form = $("recovery-form");
       form.hidden = !form.hidden;
+      $("forgot").setAttribute("aria-expanded", form.hidden ? "false" : "true");
       if (!form.hidden) {
         $("recovery-email").value = $("email").value;
         $("recovery-email").focus();
@@ -182,6 +623,6 @@
         }
       }
     });
-    client.getSession().then((session) => (session ? showCatalog() : showLogin()), () => showLogin());
+    client.getSession().then((session) => (session ? showCatalog() : showLogin()), (error) => (error && error.code === "network" ? showCatalog() : showLogin()));
   }
 })();

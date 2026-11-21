@@ -1,0 +1,1199 @@
+"use strict";
+
+// The iPhone listener (issue #59, phase C1): the playback controller (cloud-poc/player.js) with a fake audio element, and
+// the page (cloud-poc/index.html + app.js) in jsdom against the local Supabase mock and a fake media element.
+// No real Supabase, no real audio, no network beyond loopback. jsdom has no media engine, so the events below are the ones a
+// browser fires; real playback, widths and orientation are covered by the separate real-browser smoke run.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+
+const Player = require("../../cloud-poc/player.js");
+const { startMockSupabase } = require("./support/mockSupabase.js");
+
+const POC = path.resolve(__dirname, "..", "..", "cloud-poc");
+const read = (name) => fs.readFileSync(path.join(POC, name), "utf8");
+
+// ---------------------------------------------------------------------------------------------------------------
+// The controller
+// ---------------------------------------------------------------------------------------------------------------
+
+class FakeAudio {
+  constructor() {
+    this.listeners = {};
+    this.attrs = {};
+    this.currentTime = 0;
+    this.duration = NaN;
+    this.paused = true;
+    this.readyState = 0;
+    this.error = null;
+    this.plays = 0;
+    this.sources = [];
+    this.playResult = () => Promise.resolve();
+  }
+  set src(value) { this.attrs.src = value; this.sources.push(value); }
+  get src() { return this.attrs.src || ""; }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  addEventListener(type, listener) { (this.listeners[type] = this.listeners[type] || []).push(listener); }
+  fire(type) { (this.listeners[type] || []).forEach((listener) => listener()); }
+  load() { this.currentTime = 0; this.duration = NaN; this.readyState = 0; }
+  play() { this.plays += 1; this.paused = false; this.fire("play"); return this.playResult(); }
+  pause() { if (!this.paused) { this.paused = true; this.fire("pause"); } }
+  // What the browser does:
+  metadata(duration) { this.duration = duration; this.readyState = 1; this.fire("loadedmetadata"); }
+  canPlay() { this.readyState = 3; this.fire("canplay"); }
+  tick(seconds) { this.currentTime = seconds; this.fire("timeupdate"); }
+  fail(code) { this.error = { code }; this.fire("error"); }
+}
+
+const ROW = { id: "ep-1", revision: "aaaaaaaaaaaaaaaa", audio_path: "episodes/ep-1/aaaaaaaaaaaaaaaa.mp3", title: "Первое", duration_sec: 300 };
+const OTHER = { id: "ep-2", revision: "bbbbbbbbbbbbbbbb", audio_path: "episodes/ep-2/bbbbbbbbbbbbbbbb.mp3", title: "Второе", duration_sec: 200 };
+
+function setup(options = {}) {
+  const audio = new FakeAudio();
+  const clock = { t: 1_000_000 };
+  const signed = [];
+  const box = { value: options.saved || null };
+  const store = { get: () => box.value, set: (value) => { box.value = JSON.parse(JSON.stringify(value)); } };
+  const changes = [];
+  let authLost = 0;
+  let pending = null;
+  let signError = options.signError || null;
+  const player = Player.create({
+    audio, now: () => clock.t, store,
+    sign: (audioPath) => {
+      signed.push(audioPath);
+      if (options.hold) {
+        return new Promise((resolve, reject) => { pending = { resolve: () => resolve({ url: `signed://${audioPath}?n=${signed.length}`, expiresAt: clock.t + 600000 }), reject }; });
+      }
+      if (signError) return Promise.reject(signError());
+      return Promise.resolve({ url: `signed://${audioPath}?n=${signed.length}`, expiresAt: clock.t + 600000 });
+    },
+    onChange: (state) => changes.push(state),
+    onAuthLost: () => { authLost += 1; }
+  });
+  return { audio, clock, signed, store, box, changes, player, authLost: () => authLost, release: () => pending.resolve(), fail: (error) => pending.reject(error), failSigning: (make) => { signError = make; } };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+// A loaded, playing recording at `seconds`.
+async function playing(ctx, row, seconds) {
+  ctx.player.play(row);
+  await settle();
+  ctx.audio.metadata(row.duration_sec);
+  ctx.audio.canPlay();
+  ctx.audio.tick(seconds);
+}
+const err = (status, code, message) => Object.assign(new Error(message || code), { status, code });
+
+test("choosing or restoring an episode loads nothing and plays nothing: sound starts only from a tap", async () => {
+  const ctx = setup({ saved: { v: 1, last: "ep-1", items: { "ep-1": { rev: ROW.revision, t: 95 } } } });
+  assert.equal(ctx.player.lastEpisodeId(), "ep-1");
+  ctx.player.restore(ROW);
+  await settle();
+  const state = ctx.player.getState();
+  assert.deepEqual([state.episode.id, state.position, state.hasRecording, state.playing, state.needsTap], ["ep-1", 95, false, false, false]);
+  assert.deepEqual([ctx.signed.length, ctx.audio.plays, ctx.audio.getAttribute("src")], [0, 0, null], "no request, no source, no play()");
+
+  // A tap: the place is where it was left, and playback starts only when the recording can.
+  ctx.player.play(ROW);
+  await settle();
+  assert.equal(ctx.signed.length, 1);
+  assert.equal(ctx.audio.plays, 0, "not before the recording is there");
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 95, "resumes at the saved place");
+  assert.equal(ctx.audio.plays, 1);
+});
+
+test("an expired link is renewed for the SAME recording and the learner's place is kept (it used to start over)", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 120);
+  assert.equal(ctx.audio.plays, 1);
+
+  ctx.audio.fail(4); // the link ran out: the file no longer opens
+  await settle();
+  assert.deepEqual(ctx.signed, [ROW.audio_path, ROW.audio_path], "signed again, the same object, once");
+  assert.equal(ctx.audio.sources.length, 2);
+  assert.notEqual(ctx.audio.sources[0], ctx.audio.sources[1], "a new link");
+  assert.equal(ctx.player.getState().busy, "renewing");
+
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 120, "back where it was, not at 0:00");
+  assert.equal(ctx.audio.plays, 2, "and playing again, because it was playing");
+  ctx.audio.canPlay();
+  ctx.audio.tick(121);
+  assert.equal(ctx.player.getState().busy, null);
+  assert.equal(ctx.player.getState().failure, null);
+});
+
+test("a link that expires while paused is renewed without starting playback", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 90);
+  ctx.player.toggle(); // pause
+  assert.equal(ctx.audio.paused, true);
+  ctx.audio.fail(4);
+  await settle();
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 90);
+  assert.equal(ctx.audio.plays, 1, "no sound the learner did not ask for");
+});
+
+test("a failed renewal is told once and does not loop; «Повторить» is a deliberate new try that keeps the place", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 120);
+  ctx.audio.fail(4);
+  await settle();
+  ctx.audio.metadata(300);
+  ctx.audio.fail(4); // the new link does not work either, before anything played
+  await settle();
+  const failed = ctx.player.getState();
+  assert.deepEqual([failed.failure.kind, failed.failure.retryable, failed.playing, failed.position], ["broken", true, false, 120]);
+  assert.equal(ctx.signed.length, 2, "no third automatic attempt");
+
+  ctx.player.retry();
+  await settle();
+  assert.equal(ctx.signed.length, 3);
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 120, "the place survived the failure");
+  assert.equal(ctx.player.getState().failure, null);
+});
+
+test("real playback after a renewal re-arms it: the next expiry is renewed again", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 100);
+  ctx.audio.fail(4);
+  await settle();
+  ctx.audio.metadata(300);
+  ctx.audio.tick(103); // it really played
+  ctx.audio.fail(4);   // the next link expiry, ten minutes on
+  await settle();
+  assert.equal(ctx.signed.length, 3, "renewed a second time");
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 103);
+  assert.equal(ctx.player.getState().failure, null);
+});
+
+test("one signing request at a time: repeated errors and taps while renewing add nothing", async () => {
+  const ctx = setup({ hold: true });
+  ctx.player.play(ROW);
+  await settle();
+  ctx.release();
+  await settle();
+  ctx.audio.metadata(300);
+  ctx.audio.tick(50);
+  ctx.audio.fail(4);
+  await settle();
+  assert.equal(ctx.signed.length, 2, "the renewal is on its way");
+  ctx.audio.fail(4);
+  ctx.audio.fail(4);
+  ctx.player.toggle();
+  ctx.player.retry();
+  await settle();
+  assert.equal(ctx.signed.length, 2, "the request already on its way is reused, never doubled");
+  assert.equal(new Set(ctx.signed).size, 1, "always the same object");
+  ctx.release();
+  await settle();
+  assert.equal(ctx.audio.sources.length, 2, "one source for the renewal, not one per request");
+});
+
+test("an answer for an episode that was overtaken by another choice is dropped: one source, the newest choice", async () => {
+  const ctx = setup({ hold: true });
+  ctx.player.play(ROW);
+  await settle();
+  ctx.player.play(OTHER); // before the first answer arrives
+  await settle();
+  assert.deepEqual(ctx.signed, [ROW.audio_path], "the second choice waits: no parallel request");
+  ctx.release(); // the late answer for ROW arrives and is dropped
+  await settle();
+  assert.deepEqual(ctx.audio.sources, [], "ROW never reached the element");
+  assert.deepEqual(ctx.signed, [ROW.audio_path, OTHER.audio_path], "now the newest choice is signed");
+  ctx.release();
+  await settle();
+  assert.equal(ctx.player.getState().episode.id, "ep-2");
+  assert.deepEqual(ctx.audio.sources.map((src) => src.split("?")[0]), ["signed://" + OTHER.audio_path], "only the newest recording ever reached the element");
+});
+
+test("signing is strictly one request at a time, even for different recordings; of several quick taps only the first and the last are signed", async () => {
+  const THIRD = { id: "ep-3", revision: "cccccccccccccccc", audio_path: "episodes/ep-3/cccccccccccccccc.mp3", title: "Третье", duration_sec: 100 };
+  const audio = new FakeAudio();
+  let active = 0;
+  let maxActive = 0;
+  const calls = [];
+  const gates = [];
+  const player = Player.create({
+    audio, now: () => 1_000_000, store: null,
+    sign: (audioPath) => new Promise((resolve) => {
+      calls.push(audioPath);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      gates.push(() => { active -= 1; resolve({ url: `signed://${audioPath}`, expiresAt: 1_000_000 + 600000 }); });
+    })
+  });
+  player.play(ROW);
+  await settle();
+  player.play(OTHER);
+  player.play(THIRD);
+  await settle();
+  assert.deepEqual(calls, [ROW.audio_path], "one request in flight");
+  gates.shift()();
+  await settle();
+  assert.deepEqual(calls, [ROW.audio_path, THIRD.audio_path], "OTHER was skipped: it was overtaken before it was ever sent");
+  gates.shift()();
+  await settle();
+  assert.equal(maxActive, 1, "never two at once");
+  assert.deepEqual(audio.sources, ["signed://" + THIRD.audio_path]);
+  assert.equal(player.getState().episode.id, "ep-3");
+});
+
+test("a renewal that fails while the old recording is still sounding stops the sound, so what is heard matches the buttons; the place is kept", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 150);
+  assert.equal(ctx.audio.paused, false);
+  ctx.clock.t += 11 * 60 * 1000; // the link is out of date, but the buffered sound is still playing
+  ctx.failSigning(() => err(0, "network", "Нет связи"));
+  ctx.player.seek(200); // wants a fresh link first
+  await settle();
+  const state = ctx.player.getState();
+  assert.equal(state.failure.kind, "network");
+  assert.equal(ctx.audio.paused, true, "no sound under an error message");
+  assert.deepEqual([state.playing, state.wantsPlay], [false, false]);
+  assert.equal(state.position, 200, "the place the learner asked for is kept");
+
+  // «Повторить» carries on from there once signing works again.
+  ctx.failSigning(null);
+  ctx.player.retry();
+  await settle();
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 200);
+  assert.equal(ctx.audio.paused, false);
+});
+test("a link that is already (nearly) expired is renewed BEFORE it is used: play after a long pause, and seeking", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 150);
+  ctx.player.toggle(); // pause
+  ctx.clock.t += 11 * 60 * 1000; // the phone was in a pocket for eleven minutes
+  ctx.player.toggle();
+  await settle();
+  assert.equal(ctx.signed.length, 2, "a fresh link before pressing play");
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 150, "from the same place");
+  assert.equal(ctx.audio.plays, 2);
+
+  ctx.audio.tick(151);
+  ctx.clock.t += 11 * 60 * 1000;
+  ctx.player.seek(200);
+  await settle();
+  assert.equal(ctx.signed.length, 3, "seeking on an expired link signs first");
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 200, "and lands on the place that was asked for");
+});
+
+test("seeking and skipping: clamped, exact, and kept for the next visit; a place chosen before anything is loaded is used by the first play", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 100);
+  ctx.player.skip(15);
+  assert.equal(ctx.audio.currentTime, 115);
+  ctx.player.skip(-15);
+  ctx.player.skip(-500);
+  assert.equal(ctx.audio.currentTime, 0, "not before the start");
+  ctx.player.seek(10_000);
+  assert.equal(ctx.audio.currentTime, 300, "not past the end");
+  ctx.player.seek(77.9);
+  assert.equal(ctx.box.value.items["ep-1"].t, 77);
+
+  const idle = setup();
+  idle.player.restore(OTHER);
+  idle.player.seek(60);
+  assert.equal(idle.signed.length, 0, "no request for a slider move");
+  assert.equal(idle.box.value.items["ep-2"].t, 60);
+  idle.player.play(OTHER);
+  await settle();
+  idle.audio.metadata(200);
+  assert.equal(idle.audio.currentTime, 60);
+});
+
+test("a browser that ignores the place set before data arrives is corrected once it can play (iOS)", async () => {
+  const ctx = setup({ saved: { v: 1, last: "ep-1", items: { "ep-1": { rev: ROW.revision, t: 90 } } } });
+  ctx.player.play(ROW);
+  await settle();
+  ctx.audio.metadata(300);
+  ctx.audio.currentTime = 0; // ignored by the browser
+  ctx.audio.canPlay();
+  assert.equal(ctx.audio.currentTime, 90);
+});
+
+test("a refusal to start without a tap is not an error: the learner is asked to press play", async () => {
+  const ctx = setup();
+  ctx.audio.playResult = () => Promise.reject(Object.assign(new Error("blocked"), { name: "NotAllowedError" }));
+  ctx.player.play(ROW);
+  await settle();
+  ctx.audio.metadata(300);
+  await settle();
+  const state = ctx.player.getState();
+  assert.deepEqual([state.needsTap, state.failure, state.playing], [true, null, false]);
+  ctx.audio.playResult = () => Promise.resolve();
+  ctx.player.toggle();
+  assert.equal(ctx.player.getState().needsTap, false);
+});
+
+test("sign failures are told apart and none of them loses the place or plays anything", async () => {
+  const cases = [
+    [() => err(0, "network", "Нет связи"), "network", true],
+    [() => err(500, "", "boom"), "link", true],
+    [() => err(400, "", "Object not found"), "gone", false],
+    [() => err(404, "not_found", "Object not found"), "gone", false]
+  ];
+  for (const [make, kind, retryable] of cases) {
+    const ctx = setup({ saved: { v: 1, last: "ep-1", items: { "ep-1": { rev: ROW.revision, t: 42 } } }, signError: make });
+    ctx.player.play(ROW);
+    await settle();
+    const state = ctx.player.getState();
+    assert.deepEqual([state.failure.kind, state.failure.retryable, state.position, ctx.audio.plays, ctx.audio.getAttribute("src")], [kind, retryable, 42, 0, null], kind);
+  }
+});
+
+test("a session that ended during listening goes back to sign-in, drops the link and keeps the place for later", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 130);
+  ctx.failSigning(() => err(401, "not_signed_in", "Нужно войти."));
+  ctx.audio.fail(4); // the link expires, and the renewal is refused: the session is over
+  await settle();
+  assert.equal(ctx.authLost(), 1);
+  assert.equal(ctx.audio.getAttribute("src"), null, "the link is dropped");
+  assert.equal(ctx.player.getState().playing, false);
+  assert.equal(ctx.box.value.items["ep-1"].t, 130, "the place is kept for after the next sign-in");
+
+  // And a tap with no session at all is the same.
+  const first = setup({ signError: () => err(401, "not_signed_in", "Нужно войти.") });
+  first.player.play(ROW);
+  await settle();
+  assert.deepEqual([first.authLost(), first.audio.plays, first.audio.getAttribute("src")], [1, 0, null]);
+});
+
+test("a recording that cannot be decoded is reported as such, without renewing the link or skipping anywhere", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 20);
+  ctx.audio.fail(3);
+  await settle();
+  const state = ctx.player.getState();
+  assert.deepEqual([state.failure.kind, state.failure.retryable, state.position, state.episode.id], ["broken", true, 20, "ep-1"]);
+  assert.equal(ctx.signed.length, 1, "a new link would not help a damaged file");
+});
+
+test("the end of a recording stays on it: no jump to another episode, the saved place is cleared, play starts it again", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 299);
+  ctx.audio.paused = true;
+  ctx.audio.fire("ended");
+  const state = ctx.player.getState();
+  assert.deepEqual([state.ended, state.playing, state.position, state.episode.id], [true, false, 0, "ep-1"]);
+  assert.equal(ctx.box.value.items["ep-1"], undefined, "finished: the next visit starts at the beginning");
+  assert.equal(ctx.signed.length, 1);
+  ctx.player.toggle();
+  assert.equal(ctx.audio.currentTime, 0);
+  assert.equal(ctx.audio.plays, 2);
+});
+
+test("a pause the learner did not ask for (a headset, a call) is a pause: nothing starts by itself afterwards", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 60);
+  ctx.audio.pause(); // the system
+  assert.equal(ctx.player.getState().wantsPlay, false);
+  ctx.audio.fail(4); // the link then expires while paused
+  await settle();
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.plays, 1, "still only the one start the learner made");
+  assert.equal(ctx.audio.currentTime, 60);
+});
+
+test("the list refreshing never swaps the recording under the learner: removed and changed are said, the loaded one carries on", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 100);
+  const newer = { ...ROW, revision: "cccccccccccccccc", audio_path: "episodes/ep-1/cccccccccccccccc.mp3" };
+  ctx.player.reconcile([newer, OTHER]);
+  assert.equal(ctx.player.getState().catalogNote, "changed");
+  assert.equal(ctx.audio.sources.length, 1, "the element still holds the recording it had");
+
+  // An expiry now renews the recording that is loaded, not the newer one, and keeps the place.
+  ctx.audio.fail(4);
+  await settle();
+  assert.equal(ctx.signed[1], ROW.audio_path);
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 100);
+
+  ctx.player.reconcile([OTHER]);
+  assert.equal(ctx.player.getState().catalogNote, "removed");
+  ctx.player.reconcile([ROW, OTHER]);
+  assert.equal(ctx.player.getState().catalogNote, null);
+
+  // Choosing the newer version starts it from the beginning: another revision is another recording.
+  ctx.player.play(newer);
+  await settle();
+  ctx.audio.metadata(300);
+  assert.equal(ctx.audio.currentTime, 0);
+  assert.equal(ctx.signed[ctx.signed.length - 1], newer.audio_path);
+});
+
+test("what is kept for the next visit is an id, a revision and seconds: never a link, a title or a token", async () => {
+  const ctx = setup();
+  await playing(ctx, ROW, 61.7);
+  ctx.audio.tick(62);
+  ctx.player.saveProgress();
+  const raw = JSON.stringify(ctx.box.value);
+  assert.deepEqual(ctx.box.value, { v: 1, last: "ep-1", items: { "ep-1": { rev: ROW.revision, t: 62 } } });
+  assert.doesNotMatch(raw, /signed|token|http|Первое/);
+  // A different revision is not resumed from that place.
+  const next = setup({ saved: ctx.box.value });
+  assert.equal(next.player.placeOf({ ...ROW, revision: "dddddddddddddddd" }), 0);
+  assert.equal(next.player.placeOf(ROW), 62);
+  // The tail of a finished recording starts again from the beginning.
+  assert.equal(setup({ saved: { v: 1, last: null, items: { "ep-1": { rev: ROW.revision, t: 299 } } } }).player.placeOf(ROW), 0);
+  // Damaged storage is the same as none.
+  assert.equal(setup({ saved: { v: 9, items: "x" } }).player.placeOf(ROW), 0);
+});
+
+test("signing out forgets the place; stopping for a lost session keeps it", async () => {
+  const keep = setup();
+  await playing(keep, ROW, 33);
+  keep.player.stop(false);
+  assert.equal(keep.box.value.items["ep-1"].t, 33);
+  assert.equal(keep.audio.getAttribute("src"), null);
+
+  const forget = setup();
+  await playing(forget, ROW, 33);
+  forget.player.stop(true);
+  assert.deepEqual(forget.box.value, { v: 1, last: null, items: {} });
+  assert.equal(forget.player.getState().episode, null);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The page
+// ---------------------------------------------------------------------------------------------------------------
+
+const silent = Buffer.from("fake-mp3-bytes-for-the-listener-page-tests");
+
+function addEpisode(mock, id, extra = {}) {
+  const bytes = Buffer.concat([silent, Buffer.from(id + (extra.salt || ""))]);
+  const sha = crypto.createHash("sha256").update(bytes).digest("hex");
+  const revision = sha.slice(0, 16);
+  const row = {
+    id, revision, title: `Занятие ${id}`, goal: "shadow", intent: "lesson_topics", lesson_number: 25, current_topic_ids: ["mn-25-tara"], review_topic_ids: [],
+    requested_topic_ids: ["mn-25-tara"], coverage_basis: "requested_topics", coverage_verified: false, duration_sec: 300,
+    created_at: new Date(Date.now() - (extra.ageMin || 0) * 60000).toISOString(), audio_path: `episodes/${id}/${revision}.mp3`, audio_bytes: bytes.length, audio_sha256: sha, ...(extra.fields || {})
+  };
+  mock.episodes.set(id, row);
+  mock.objects.set(row.audio_path, bytes);
+  return row;
+}
+
+// A browser media element, as far as the page needs one.
+function installMedia(window, media) {
+  const proto = window.HTMLMediaElement.prototype;
+  const states = new WeakMap();
+  const st = (el) => {
+    if (!states.has(el)) states.set(el, { currentTime: 0, duration: NaN, paused: true, readyState: 0, error: null });
+    return states.get(el);
+  };
+  for (const key of ["currentTime", "duration", "paused", "readyState", "error"]) {
+    Object.defineProperty(proto, key, { configurable: true, get() { return st(this)[key]; }, set(value) { st(this)[key] = value; } });
+  }
+  proto.load = function load() {
+    const s = st(this);
+    s.currentTime = 0; s.duration = NaN; s.readyState = 0; s.error = null;
+    media.loads.push(this.getAttribute("src"));
+    if (!this.getAttribute("src")) return;
+    window.setTimeout(() => {
+      if (media.failLoads > 0) { media.failLoads -= 1; s.error = { code: 4 }; this.dispatchEvent(new window.Event("error")); return; }
+      s.duration = media.duration; s.readyState = 1;
+      this.dispatchEvent(new window.Event("loadedmetadata"));
+      s.readyState = 3;
+      this.dispatchEvent(new window.Event("canplay"));
+    }, 0);
+  };
+  proto.play = function play() {
+    media.plays += 1;
+    if (media.blockPlay) return Promise.reject(Object.assign(new Error("blocked"), { name: "NotAllowedError" }));
+    st(this).paused = false;
+    this.dispatchEvent(new window.Event("play"));
+    this.dispatchEvent(new window.Event("playing"));
+    return Promise.resolve();
+  };
+  proto.pause = function pause() {
+    if (!st(this).paused) { st(this).paused = true; this.dispatchEvent(new window.Event("pause")); }
+  };
+}
+
+function makePage(mock, options, opened) {
+  const dom = new JSDOM(read("index.html").replace(/<script[^>]*src=[^>]*><\/script>/g, ""), { url: "http://127.0.0.1/", runScripts: "outside-only", pretendToBeVisual: true });
+  const { window } = dom;
+  const media = { loads: [], plays: 0, duration: 300, failLoads: 0, blockPlay: false };
+  const net = { offline: false, requests: [], activeSigns: 0, maxSigns: 0 };
+  const skew = { ms: 0 };
+  installMedia(window, media);
+  window.fetch = (url, init) => {
+    net.requests.push(`${(init && init.method) || "GET"} ${String(url).replace(mock.url, "")}`);
+    if (net.offline) return Promise.reject(new TypeError("Failed to fetch"));
+    const isSign = /\/object\/sign\//.test(String(url)) && ((init && init.method) || "GET") === "POST";
+    if (!isSign) return fetch(url, init);
+    net.activeSigns += 1;
+    net.maxSigns = Math.max(net.maxSigns, net.activeSigns);
+    const done = () => { net.activeSigns -= 1; };
+    const request = fetch(url, init);
+    request.then(done, done);
+    return request;
+  };
+  const realNow = window.Date.now.bind(window.Date);
+  window.Date.now = () => realNow() + skew.ms;
+  for (const [key, value] of Object.entries(options.storage || {})) window.sessionStorage.setItem(key, value);
+  window.CLOUD_POC_CONFIG = options.config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
+  window.eval(read("supabase-lite.js"));
+  window.eval(read("player.js"));
+  window.eval(read("app.js"));
+  const $ = (id) => window.document.getElementById(id);
+  const page = {
+    window, mock, media, net, $, dom,
+    // The same tab opened again (a reload, or iOS bringing the page back): same server, same tab storage, a new window.
+    reopen() {
+      const kept = {};
+      for (let i = 0; i < window.sessionStorage.length; i += 1) kept[window.sessionStorage.key(i)] = window.sessionStorage.getItem(window.sessionStorage.key(i));
+      return makePage(mock, { ...options, storage: kept }, opened);
+    },
+    pass(ms) { skew.ms += ms; mock.clock.advance(ms); },
+    audio: () => $("player"),
+    cards: () => [...$("episodes").querySelectorAll("button.episode")],
+    tick(seconds) { $("player").currentTime = seconds; $("player").dispatchEvent(new window.Event("timeupdate")); },
+    async login(email = "owner@example.test", password = "owner-password-1") {
+      await until(() => !$("login-panel").hidden, "the login form");
+      $("email").value = email;
+      $("password").value = password;
+      $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    },
+    async library() {
+      await page.login();
+      await until(() => page.cards().length > 0, "the list");
+    },
+    signCalls: () => net.requests.filter((line) => line.startsWith("POST /storage/v1/object/sign/")).length, // this page's own requests
+    close: () => window.close()
+  };
+  opened.push(page);
+  return page;
+}
+
+async function withPage(options, fn) {
+  const mock = await startMockSupabase({});
+  addEpisode(mock, "lesson-25", { fields: { title: "Слушаю и повторяю: ～たら", goal: "shadow", lesson_number: 25 } });
+  addEpisode(mock, "review-23", { ageMin: 60, fields: { title: "Повторение: уроки 23–25", goal: "speak", lesson_number: 25, duration_sec: 600 } });
+  const opened = [];
+  try {
+    await fn(makePage(mock, options, opened));
+  } finally {
+    await new Promise((resolve) => setTimeout(resolve, 80)); // let what the pages started finish before their windows go
+    for (const page of opened) page.close();
+    await mock.close();
+  }
+}
+const until = async (check, label) => {
+  for (let i = 0; i < 300; i += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`timed out waiting for ${label}`);
+};
+const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
+
+test("the sign-in screen speaks to the owner: no proof-of-concept or synthetic-only wording, no form to a stranger's config error", async () => {
+  await withPage({}, async (page) => {
+    await until(() => !page.$("login-panel").hidden, "the login form");
+    const visible = text(page.window.document.body);
+    assert.doesNotMatch(visible + page.window.document.title, /проверка доступа|синтетическ|Тестовая страница|proof/i);
+    assert.match(page.window.document.title, /Мой японский/);
+    assert.match(text(page.$("login-panel")), /Личный плеер/);
+    assert.match(text(page.$("login-panel")), /Вход только для владельца/);
+    // The recovery path is still there, closed, and tells screen readers so.
+    assert.equal(page.$("recovery-form").hidden, true);
+    assert.equal(page.$("forgot").getAttribute("aria-expanded"), "false");
+    page.$("forgot").click();
+    assert.equal(page.$("forgot").getAttribute("aria-expanded"), "true");
+    assert.equal(page.$("recovery-form").hidden, false);
+    // Fields are those a phone's keyboard and password manager expect.
+    assert.deepEqual([page.$("email").getAttribute("autocomplete"), page.$("password").getAttribute("autocomplete"), page.$("email").getAttribute("inputmode")], ["username", "current-password", "email"]);
+  });
+});
+
+test("login, library, logout: the list shows what the catalog really holds, no raw topic ids, and nothing stays behind", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    assert.equal(page.$("password").value, "", "the password field is cleared");
+    assert.equal(page.cards().length, 2);
+    const first = text(page.cards()[0]);
+    assert.match(first, /Слушаю и повторяю/);
+    assert.match(first, /Урок 25 · Слушаю и повторяю · 5 мин/, "lesson, kind of practice, length");
+    assert.doesNotMatch(text(page.$("episodes")), /mn-25|tara/, "no raw topic ids");
+    assert.equal(page.$("mini").hidden, true, "nothing is chosen yet");
+    assert.ok(page.cards().every((card) => card.getAttribute("aria-current") === "false"));
+    assert.equal(page.$("empty").hidden, true);
+    assert.equal(page.audio().getAttribute("src"), null, "nothing was loaded by opening the list");
+    assert.equal(page.media.plays, 0);
+    assert.equal(page.signCalls(), 0, "no signing request until a tap");
+
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the login form after logout");
+    assert.equal(page.$("catalog-panel").hidden, true);
+    assert.equal(page.$("episodes").children.length, 0);
+    assert.match(text(page.$("status")), /Вы вышли/);
+    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null);
+    assert.equal(page.window.sessionStorage.getItem("cloud-poc-progress") === null || !/ep-|lesson-25/.test(page.window.sessionStorage.getItem("cloud-poc-progress")), true);
+  });
+});
+
+test("a wrong password, an offline phone and a throttled login each get their own Russian message and never reveal the list", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "wrong");
+    await until(() => /Неверная почта или пароль/.test(text(page.$("status"))), "the error");
+    assert.equal(page.$("catalog-panel").hidden, true);
+    assert.equal(page.$("login-form").querySelector("button").disabled, false, "the owner can try again");
+    page.net.offline = true;
+    page.$("email").value = "owner@example.test";
+    page.$("password").value = "x";
+    page.$("login-form").dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    await until(() => /Нет связи/.test(text(page.$("status"))), "the offline message");
+    assert.ok(page.$("status").classList.contains("error"));
+  });
+});
+
+test("a catalog with nothing in it says what to do; a stranger's account sees the same", async () => {
+  await withPage({}, async (page) => {
+    await page.login("stranger@example.test", "stranger-password-1");
+    await until(() => !page.$("empty").hidden, "the empty state");
+    assert.match(text(page.$("empty")), /Пока нет занятий/);
+    assert.match(text(page.$("empty")), /Опубликовать на iPhone/);
+    assert.equal(page.$("episodes").hidden, true);
+    assert.equal(page.$("mini").hidden, true);
+  });
+});
+
+test("a list that will not load says so with a retry; coming back online reloads it by itself; a refresh failure keeps the old list", async () => {
+  await withPage({}, async (page) => {
+    await page.login();
+    // The very first load fails (the phone has no signal).
+    page.net.offline = true;
+    await until(() => !page.$("library-error").hidden, "the error state");
+    assert.match(text(page.$("library-error")), /Нет связи/);
+    assert.equal(page.$("episodes").hidden, true);
+    // The system says the network is back.
+    page.net.offline = false;
+    page.window.dispatchEvent(new page.window.Event("online"));
+    await until(() => page.cards().length === 2, "the list after coming back online");
+    assert.equal(page.$("library-error").hidden, true);
+
+    // A later refresh fails: the list that is already there stays, and the owner is told.
+    page.net.offline = true;
+    page.$("reload").click();
+    await until(() => /Список не обновился/.test(text(page.$("status"))), "the refresh message");
+    assert.equal(page.cards().length, 2);
+    page.window.dispatchEvent(new page.window.Event("offline"));
+  });
+});
+
+test("the offline banner follows the connection and does not block anything", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    assert.equal(page.$("offline").hidden, true);
+    Object.defineProperty(page.window.navigator, "onLine", { configurable: true, value: false });
+    page.window.dispatchEvent(new page.window.Event("offline"));
+    assert.equal(page.$("offline").hidden, false);
+    assert.match(text(page.$("offline")), /Нет сети/);
+    Object.defineProperty(page.window.navigator, "onLine", { configurable: true, value: true });
+    page.window.dispatchEvent(new page.window.Event("online"));
+    assert.equal(page.$("offline").hidden, true);
+  });
+});
+
+test("a tap on an episode signs one link, opens the player and plays from the start; the link is never written into the page", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => page.audio().getAttribute("src"), "the audio source");
+    const src = page.audio().getAttribute("src");
+    assert.ok(src.startsWith(`${page.mock.url}/storage/v1/object/sign/listening-audio/episodes/lesson-25/`));
+    assert.equal(page.signCalls(), 1);
+    await until(() => !page.audio().paused, "playback");
+    assert.equal(page.media.plays, 1);
+
+    // The icons really swap (the SVG `hidden` property does not exist: it must be the attribute).
+    const shown = (svg) => !svg.hasAttribute("hidden");
+    assert.deepEqual([shown(page.$("np-toggle").querySelector(".i-play")), shown(page.$("np-toggle").querySelector(".i-pause"))], [false, true], "playing: the pause icon");
+    assert.deepEqual([shown(page.cards()[0].querySelector("svg")), shown(page.cards()[0].querySelectorAll("svg")[1])], [false, true], "the playing card shows pause too");
+    page.$("np-toggle").click();
+    assert.deepEqual([shown(page.$("np-toggle").querySelector(".i-play")), shown(page.$("np-toggle").querySelector(".i-pause"))], [true, false], "paused: the play icon");
+    page.$("np-toggle").click();
+    assert.equal(text(page.$("np-title")), "Слушаю и повторяю: ～たら");
+    assert.equal(page.$("np-toggle").getAttribute("aria-label"), "Пауза");
+    assert.equal(page.$("now").hidden, false, "the player opens");
+    assert.equal(page.$("mini").hidden, true, "the mini player is for the list, not over the full one");
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+    assert.equal(page.$("mini").hidden, false);
+    assert.equal(text(page.$("mini-title")), "Слушаю и повторяю: ～たら");
+    assert.equal(page.cards()[0].getAttribute("aria-current"), "true");
+    assert.ok(page.cards()[0].classList.contains("is-playing"));
+    assert.match(text(page.cards()[0]), /Играет/);
+    assert.equal(page.cards()[1].getAttribute("aria-current"), "false");
+
+    const html = page.window.document.documentElement.outerHTML;
+    assert.ok(!/token=|access_token|eyJ/.test(html.replace(src, "")), "no link or token in the page");
+    assert.ok(!text(page.window.document.body).includes("token="));
+  });
+});
+
+test("play, pause, ±15 s and the slider drive the one audio element; the clock and the slider follow it", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(100);
+    assert.equal(text(page.$("np-elapsed")), "1:40");
+    assert.equal(text(page.$("np-remaining")), "−3:20");
+    assert.equal(page.$("seek").value, "100");
+    assert.equal(page.$("seek").getAttribute("aria-valuetext"), "1:40 из 5:00");
+
+    page.$("np-forward").click();
+    assert.equal(page.audio().currentTime, 115);
+    page.$("np-back").click();
+    page.$("np-back").click();
+    assert.equal(page.audio().currentTime, 85);
+
+    // The slider: dragging moves the clock only; releasing moves the recording.
+    page.$("seek").value = "200";
+    page.$("seek").dispatchEvent(new page.window.Event("input"));
+    assert.equal(text(page.$("np-elapsed")), "3:20");
+    assert.equal(page.audio().currentTime, 85, "not moved while dragging");
+    page.tick(86); // playback goes on while the finger is down: the thumb is left alone
+    assert.equal(page.$("seek").value, "200");
+    page.$("seek").dispatchEvent(new page.window.Event("change"));
+    assert.equal(page.audio().currentTime, 200);
+
+    page.$("np-toggle").click();
+    assert.equal(page.audio().paused, true);
+    assert.equal(page.$("np-toggle").getAttribute("aria-label"), "Играть");
+    page.$("np-toggle").click();
+    assert.equal(page.audio().paused, false);
+    assert.equal(page.media.plays, 2, "pause and play are the same recording, not a new load");
+    assert.equal(page.signCalls(), 1);
+  });
+});
+
+test("an expired link in the middle of listening is renewed with the place kept (the old page restarted the recording)", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(170);
+    page.pass(2000); // a new link differs from the old one (the mock signs by the second)
+    const before = page.audio().getAttribute("src");
+
+    page.audio().error = { code: 4 };
+    page.audio().dispatchEvent(new page.window.Event("error"));
+    await until(() => page.signCalls() === 2, "the renewal");
+    await until(() => page.audio().getAttribute("src") !== before && page.audio().readyState >= 1, "the new link to load");
+    assert.equal(page.audio().currentTime, 170, "the same second, not 0:00");
+    assert.equal(page.audio().paused, false, "and playing again");
+    assert.equal(page.media.plays, 2);
+    assert.equal(page.$("np-notice").hidden, true, "nothing to apologise for");
+    assert.match(page.audio().getAttribute("src"), /episodes\/lesson-25\//, "the same recording");
+  });
+});
+
+test("a link that is already out of date is renewed before play after a long pause, and the place is kept", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(210);
+    page.$("np-toggle").click(); // pause
+    page.pass(12 * 60 * 1000);   // twelve minutes in a pocket: the link (ten minutes) has run out
+    page.$("np-toggle").click();
+    await until(() => page.signCalls() === 2, "the fresh link");
+    await until(() => page.audio().readyState >= 1 && !page.audio().paused, "playing again");
+    assert.equal(page.audio().currentTime, 210);
+    // The real (mock) storage accepts the new link and refuses the old one: the renewal was necessary and worked.
+    const fresh = page.audio().getAttribute("src");
+    assert.equal((await fetch(fresh, { headers: { Range: "bytes=0-9" } })).status, 206);
+  });
+});
+
+test("a renewal that fails again is shown with «Повторить», the place is kept, and pressing it carries on from there", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(66);
+    page.media.failLoads = 1; // the renewed link is refused as well
+    page.audio().error = { code: 4 };
+    page.audio().dispatchEvent(new page.window.Event("error"));
+    await until(() => !page.$("np-notice").hidden, "the notice");
+    assert.match(text(page.$("np-notice")), /Запись не воспроизводится/);
+    assert.equal(page.$("np-retry").hidden, false);
+    assert.equal(page.signCalls(), 2, "one automatic renewal and no more");
+    assert.equal(page.$("np-toggle").getAttribute("aria-label"), "Повторить");
+    assert.equal(text(page.$("np-elapsed")), "1:06", "the clock still shows the place");
+
+    page.$("np-retry").click();
+    await until(() => page.signCalls() === 3, "the deliberate retry");
+    await until(() => page.audio().readyState >= 1 && page.$("np-notice").hidden, "the recording again");
+    assert.equal(page.audio().currentTime, 66);
+    assert.equal(page.audio().paused, false);
+  });
+});
+
+test("the connection drops while the link is renewed: a clear message, the place kept, and it works again on «Повторить»", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(40);
+    page.net.offline = true;
+    page.audio().error = { code: 2 };
+    page.audio().dispatchEvent(new page.window.Event("error"));
+    await until(() => /Нет связи с облаком/.test(text(page.$("np-notice"))), "the offline notice");
+    assert.equal(page.$("np-retry").hidden, false);
+    assert.equal(text(page.$("np-elapsed")), "0:40");
+    page.net.offline = false;
+    page.$("np-retry").click();
+    await until(() => page.audio().readyState >= 1 && page.$("np-notice").hidden, "recovery");
+    assert.equal(page.audio().currentTime, 40);
+  });
+});
+
+test("the session ends while listening: back to sign-in with the place kept; signing in again offers to continue from there", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(125);
+    page.window.dispatchEvent(new page.window.Event("pagehide")); // saves the place
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+
+    // The server stops honouring the session: the next signing request is refused with 401.
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/sign/"), status: 401, times: 1, body: { msg: "invalid JWT" } });
+    page.audio().error = { code: 4 };
+    page.audio().dispatchEvent(new page.window.Event("error"));
+    await until(() => !page.$("login-panel").hidden, "the sign-in screen");
+    assert.match(text(page.$("status")), /Сессия закончилась/);
+    assert.match(text(page.$("status")), /место в записи сохранено/);
+    assert.equal(page.audio().getAttribute("src"), null, "the link is dropped");
+    assert.equal(page.$("mini").hidden, true);
+    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null);
+
+    await page.login();
+    await until(() => page.cards().length > 0, "the list again");
+    await until(() => /Пауза · 2:05/.test(text(page.cards()[0])), "the saved place on the episode");
+    assert.equal(page.$("mini").hidden, false, "the episode is chosen, paused");
+    assert.equal(page.audio().getAttribute("src"), null, "nothing was loaded or played by signing in");
+    assert.equal(page.media.plays, 1, "still only the one start from before");
+  });
+});
+
+test("reload, or iOS bringing the tab back: the last episode is chosen at its place, paused, with no request for audio", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[1].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(77);
+    page.window.dispatchEvent(new page.window.Event("pagehide"));
+    const progress = page.window.sessionStorage.getItem("cloud-poc-progress");
+    assert.deepEqual(Object.keys(JSON.parse(progress)).sort(), ["items", "last", "v"]);
+    assert.doesNotMatch(progress, /token|http|signed|Повторение/, "the place is only an id, a revision and seconds");
+
+    const again = page.reopen();
+    await until(() => again.cards().length === 2, "the list in the reopened tab (still signed in)");
+    await until(() => /Пауза · 1:17/.test(text(again.cards()[1])), "the saved place on the episode");
+    assert.equal(again.cards()[1].getAttribute("aria-current"), "true");
+    assert.equal(again.$("mini").hidden, false, "it is in the mini player, paused");
+    assert.equal(text(again.$("mini-sub")), "1:17 из 10:00");
+    assert.equal(again.media.plays, 0, "nothing plays by itself");
+    assert.equal(again.audio().getAttribute("src"), null, "no recording was loaded");
+    assert.equal(again.signCalls(), 0, "and no link was asked for");
+
+    // A tap carries on from there.
+    again.$("mini-toggle").click();
+    await until(() => again.audio().readyState >= 1 && !again.audio().paused, "playback");
+    assert.equal(again.audio().currentTime, 77);
+  });
+});
+test("an episode that was removed from the cloud is said so; refreshing the list drops it, and nothing else is affected", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(30);
+
+    page.mock.episodes.delete("lesson-25");
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/sign/"), status: 400, times: 5, body: { statusCode: "404", error: "not_found", message: "Object not found" } });
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+    page.$("reload").click();
+    await until(() => page.cards().length === 1, "the refreshed list");
+    page.$("mini-open").click();
+    assert.match(text(page.$("np-notice")), /больше не опубликована/);
+    assert.equal(page.$("np-refresh").hidden, false);
+
+    // The link runs out now: it cannot be renewed, and the message says why instead of "try again".
+    page.audio().error = { code: 4 };
+    page.audio().dispatchEvent(new page.window.Event("error"));
+    await until(() => /больше недоступна в облаке/.test(text(page.$("np-notice"))), "the gone notice");
+    assert.equal(page.$("np-retry").hidden, true, "retrying cannot help");
+    assert.match(text(page.cards()[0]), /Повторение/);
+    assert.equal(text(page.$("np-elapsed")), "0:30", "the place is still shown");
+  });
+});
+
+test("a new version of the chosen recording is offered, not swapped in: the old one carries on, the new one starts from the beginning", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(140);
+    const loaded = page.audio().getAttribute("src");
+    // The owner republishes the episode: same id, new revision.
+    addEpisode(page.mock, "lesson-25", { salt: "v2", fields: { title: "Слушаю и повторяю: ～たら", goal: "shadow", lesson_number: 25, duration_sec: 280 } });
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+    page.$("reload").click();
+    await until(() => page.mock.log.filter((line) => line.startsWith("GET /rest/v1/episodes")).length >= 2, "the refresh request");
+    page.$("mini-open").click();
+    await until(() => /новая версия этой записи/.test(text(page.$("np-notice"))), "the notice");
+    assert.equal(page.audio().getAttribute("src"), loaded, "the recording in the element did not change");
+    assert.equal(page.audio().paused, false, "and it is still playing");
+    assert.equal(page.$("np-newer").hidden, false);
+
+    page.$("np-newer").click();
+    await until(() => page.audio().getAttribute("src") !== loaded && page.audio().readyState >= 1, "the new version");
+    assert.equal(page.audio().currentTime, 0, "another revision is another recording");
+    assert.equal(page.$("np-notice").hidden, true);
+  });
+});
+
+test("two quick taps on different episodes never leave two recordings playing, and never two signing requests at once", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p.includes("/object/sign/") && p.includes("lesson-25"), status: 200, times: 1, hold: gate });
+    page.cards()[0].click(); // held at the server
+    await until(() => page.signCalls() === 1, "the first request");
+    page.cards()[1].click();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(page.signCalls(), 1, "the second choice waits for the first request instead of racing it");
+    assert.equal(page.net.maxSigns, 1);
+    release();
+    await until(() => page.audio().getAttribute("src") && /review-23/.test(page.audio().getAttribute("src")), "the newest choice");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.match(page.audio().getAttribute("src"), /review-23/, "the late answer for the first one was dropped");
+    assert.equal(page.net.maxSigns, 1, "never two at once");
+    assert.equal(page.media.loads.filter(Boolean).length, 1, "one source ever reached the element");
+    assert.equal(page.media.plays, 1);
+    assert.equal(page.cards()[1].getAttribute("aria-current"), "true");
+    assert.equal(page.cards()[0].getAttribute("aria-current"), "false");
+  });
+});
+
+test("a catalog request that was started before sign-out never fills the page after it, nor blocks the next sign-in's list", async () => {
+  await withPage({}, async (page) => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", status: 200, times: 1, hold: gate });
+    await page.login();
+    await until(() => page.mock.faults[0].entered, "the catalog request to be held");
+    assert.equal(page.$("episodes").children.length, 0);
+
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the sign-in screen");
+    release(); // the slow answer arrives after the owner has left
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(page.$("episodes").children.length, 0, "no private titles in the hidden list");
+    assert.doesNotMatch(page.$("catalog-panel").textContent, /Слушаю и повторяю|Повторение/);
+    assert.equal(page.$("login-panel").hidden, false);
+    assert.equal(page.$("catalog-panel").hidden, true);
+    assert.equal(page.$("mini").hidden, true);
+    assert.match(text(page.$("status")), /Вы вышли/, "and it did not overwrite the sign-out message");
+
+    // The same, for a request that outlives a session that ended, then a new sign-in in between.
+    let release2;
+    const gate2 = new Promise((resolve) => { release2 = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", status: 200, times: 1, hold: gate2 });
+    await page.login();
+    await until(() => page.mock.faults.find((f) => f.hold === gate2).entered, "the second held request");
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the sign-in screen again");
+    await page.login(); // a new session: its own request is not blocked by the old one
+    await until(() => page.cards().length === 2, "the new session's list");
+    release2();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(page.cards().length, 2, "the old answer changed nothing");
+  });
+});
+
+test("signing out leaves at once: with the server's logout call hung, the private list, mini player and sheet are already gone and stay gone", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+    assert.equal(page.$("mini").hidden, false);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/logout", status: 204, times: 1, hold: gate });
+    page.$("logout").click();
+    await until(() => page.mock.faults[0].entered, "the logout request to be on its way (and held)");
+
+    // The server has not answered, and the screen is already the sign-in one with nothing private left.
+    assert.equal(page.$("login-panel").hidden, false);
+    assert.equal(page.$("catalog-panel").hidden, true);
+    assert.equal(page.$("mini").hidden, true);
+    assert.equal(page.$("now").hidden, true);
+    assert.equal(page.$("episodes").children.length, 0);
+    assert.doesNotMatch(page.window.document.body.textContent, /Слушаю и повторяю|Повторение/);
+    assert.equal(page.audio().getAttribute("src"), null);
+    assert.match(text(page.$("status")), /Вы вышли/);
+    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null, "the local session is already cleared");
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(page.$("episodes").children.length, 0, "nothing came back when the server answered");
+    assert.equal(page.$("catalog-panel").hidden, true);
+  });
+});
+
+test("signing out, and a session that ends, clear the lock-screen card; no private title is left in the system's media controls", async () => {
+  await withPage({}, async (page) => {
+    const card = { metadata: null, playbackState: "none", position: "unset" };
+    const session = {
+      get metadata() { return card.metadata; }, set metadata(value) { card.metadata = value; },
+      get playbackState() { return card.playbackState; }, set playbackState(value) { card.playbackState = value; },
+      setActionHandler() {}, setPositionState(value) { card.position = value === undefined ? null : value; }
+    };
+    Object.defineProperty(page.window.navigator, "mediaSession", { configurable: true, value: session });
+    page.window.MediaMetadata = function MediaMetadata(init) { Object.assign(this, init); };
+    // The page reads navigator.mediaSession at call time, so it can be installed after the scripts ran.
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(30);
+    await until(() => card.metadata && card.metadata.title === "Слушаю и повторяю: ～たら", "the lock-screen title");
+    assert.equal(card.playbackState, "playing");
+
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "sign-out");
+    assert.equal(card.metadata, null, "the title is gone from the system card");
+    assert.equal(card.playbackState, "none");
+    assert.equal(card.position, null);
+
+    // And when the session simply ends in the middle of listening.
+    await page.library();
+    page.cards()[1].click();
+    await until(() => !page.audio().paused, "playback");
+    await until(() => card.metadata && /Повторение/.test(card.metadata.title), "the title again");
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/sign/"), status: 401, times: 1, body: { msg: "invalid JWT" } });
+    page.pass(12 * 60 * 1000);
+    page.$("np-toggle").click(); // pause
+    page.$("np-toggle").click(); // wants a fresh link: refused with 401
+    await until(() => !page.$("login-panel").hidden, "the sign-in screen after the session ended");
+    assert.equal(card.metadata, null, "cleared when the session ended too");
+    assert.equal(card.playbackState, "none");
+  });
+});
+test("when the browser refuses to start without a tap, the page asks for the tap instead of showing an error", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.media.blockPlay = true;
+    page.cards()[0].click();
+    await until(() => /Нажмите ▶/.test(text(page.$("np-status"))), "the hint");
+    assert.equal(page.$("np-notice").hidden, true, "not an error");
+    assert.equal(page.$("np-toggle").getAttribute("aria-label"), "Играть");
+    page.media.blockPlay = false;
+    page.$("np-toggle").click();
+    await until(() => !page.audio().paused, "playback after the tap");
+  });
+});
+
+test("the sheet is modal and reachable: it closes with its button, Escape and the back gesture, and focus returns to the list", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.$("now").hidden, "the sheet");
+    assert.equal(page.window.document.activeElement.id, "np-toggle");
+    assert.equal(page.$("catalog-panel").hasAttribute("inert"), true, "the list is inert behind the sheet");
+    assert.equal(page.$("now").getAttribute("role"), "dialog");
+    assert.equal(page.$("now").getAttribute("aria-modal"), "true");
+    page.window.document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => page.$("now").hidden, "Escape to close");
+    assert.equal(page.$("catalog-panel").hasAttribute("inert"), false);
+    assert.equal(page.window.document.activeElement, page.cards()[0], "focus is back on the episode");
+
+    page.$("mini-open").click();
+    await until(() => !page.$("now").hidden, "the sheet again");
+    page.window.history.back(); // the swipe-back gesture
+    await until(() => page.$("now").hidden, "the back gesture to close");
+  });
+});
+
+test("every control a finger uses is a real, named button; the slider and the icons carry names and the play state is announced", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.$("now").hidden, "the sheet");
+    for (const id of ["np-close", "np-back", "np-toggle", "np-forward", "reload", "logout", "mini-toggle", "mini-open"]) {
+      const el = page.$(id);
+      assert.equal(el.tagName, "BUTTON", id);
+      assert.ok((el.getAttribute("aria-label") || el.textContent).trim().length > 0, `${id} has a name`);
+    }
+    assert.equal(page.$("np-back").getAttribute("aria-label"), "Назад на 15 секунд");
+    assert.equal(page.$("np-forward").getAttribute("aria-label"), "Вперёд на 15 секунд");
+    assert.ok(page.$("seek").getAttribute("aria-label"));
+    assert.equal(page.$("np-status").getAttribute("aria-live"), "polite");
+    assert.equal(page.$("np-notice").getAttribute("role"), "alert");
+    assert.equal(page.$("status").getAttribute("aria-live"), "polite");
+    // Icons are decoration: hidden from assistive technology.
+    assert.ok([...page.window.document.querySelectorAll("svg.icon")].every((svg) => svg.getAttribute("aria-hidden") === "true"));
+  });
+});
+
+test("only what a listener needs ever leaves the page: the owner's login, the catalog columns, signed-link requests; nothing else", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.tick(10);
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "logout");
+    const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
+    assert.deepEqual(kinds, [
+      "GET /rest/v1/episodes",
+      "POST /auth/v1/logout",
+      "POST /auth/v1/token",
+      "POST /storage/v1/object/sign/listening-audio/episodes/…"
+    ]);
+    const catalog = page.net.requests.find((line) => line.startsWith("GET /rest/v1/episodes"));
+    assert.ok(!/transcript|sync|diagnostic|script|text/i.test(decodeURIComponent(catalog)), "the catalog request names no text, timing or diagnostic column");
+    assert.equal(page.mock.writes.length, 0, "the listener wrote nothing to the cloud");
+  });
+});
+
+test("the page and its stylesheet carry no third-party origin, font, analytics or inline code", () => {
+  const html = read("index.html");
+  const css = read("app.css");
+  assert.doesNotMatch(html + css, /https?:\/\/(?!\*\.supabase\.co)/i, "no origin other than the project's own Supabase host");
+  assert.doesNotMatch(css, /@import|@font-face|url\(/i, "no web font, no image, no import");
+  assert.doesNotMatch(html, /<link[^>]+(?:preconnect|prefetch|dns-prefetch)|gtag|analytics|googletag|plausible|segment/i);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>|\sstyle\s*=|\son\w+\s*=/i);
+  // The listener sends no text of the lessons, so its page names no such thing either.
+  assert.doesNotMatch(read("app.js") + read("player.js"), /transcript|furigana|ruby|sync\.json|timings?|source_inputs|diagnostics/i);
+});
