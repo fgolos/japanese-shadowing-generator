@@ -63,6 +63,9 @@
   let player = null;
   let nowOpen = false;
   let loadingCatalog = false;
+  // Bumped whenever the owner signs out or the session ends. A catalog request that was started before that belongs to the
+  // old session: its answer is dropped, whatever it contains, so private titles never reach the page after sign-out.
+  let sessionEpoch = 0;
   let dragging = false;
   let shownEpisodeKey = "";
   let sessionMetaKey = "";
@@ -128,6 +131,8 @@
   }
 
   function showLogin(message, isError) {
+    sessionEpoch += 1;
+    loadingCatalog = false;
     rows = [];
     cards.clear();
     $("episodes").replaceChildren();
@@ -160,12 +165,14 @@
 
   async function loadCatalog() {
     if (!client || loadingCatalog) return;
+    const epoch = sessionEpoch;
     loadingCatalog = true;
     const hadRows = rows.length > 0;
     if (!hadRows) setLibraryState("loading");
     $("reload").disabled = true;
     try {
       const list = await client.listEpisodes();
+      if (epoch !== sessionEpoch) return;
       rows = list;
       renderList();
       player.reconcile(rows);
@@ -177,6 +184,7 @@
       setLibraryState(rows.length ? "list" : "empty");
       setStatus("");
     } catch (error) {
+      if (epoch !== sessionEpoch) return;
       if (error.status === 401 || !sessionStore.get()) {
         if (error.code === "network") {
           setLibraryState(hadRows ? "list" : "error", text.loadOffline);
@@ -190,8 +198,10 @@
         setLibraryState("error", error.code === "network" ? text.loadOffline : text.loadFailed);
       }
     } finally {
-      loadingCatalog = false;
-      $("reload").disabled = false;
+      if (epoch === sessionEpoch) {
+        loadingCatalog = false;
+        $("reload").disabled = false;
+      }
     }
   }
 
@@ -419,9 +429,25 @@
     }
   }
 
+  // The lock-screen / system card must not outlive the signed-in screen: the title of a private episode would stay there.
+  function clearMediaSession() {
+    sessionMetaKey = "";
+    const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
+    if (!session) return;
+    try {
+      session.metadata = null;
+      session.playbackState = "none";
+      if (typeof session.setPositionState === "function") session.setPositionState();
+    } catch { /* nothing to clear */ }
+  }
+
   function updateMediaSession(state) {
     const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
-    if (!session || !state.episode) return;
+    if (!session) return;
+    if (!state.episode || $("catalog-panel").hidden) {
+      clearMediaSession();
+      return;
+    }
     try {
       const key = `${state.episode.id}:${state.episode.revision}`;
       if (key !== sessionMetaKey && typeof window.MediaMetadata === "function") {
@@ -555,6 +581,7 @@
       }
     });
     $("logout").addEventListener("click", async () => {
+      sessionEpoch += 1; // a catalog request still on its way belongs to the session that is ending
       player.stop(true);
       await client.signOut();
       showLogin(text.signedOut, false);

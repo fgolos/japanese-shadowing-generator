@@ -128,8 +128,17 @@
 
     // ---- signing: one request at a time ---------------------------------------------------------
 
-    function signOnce(path) {
+    // Never two signing requests at once, for the same recording or for different ones. The same path reuses the request on
+    // its way; a different path waits for it to finish and is then signed only if it is still the newest choice (`token`),
+    // so quick taps on several episodes cost one request for the first and one for the last, never a parallel pair.
+    const STALE = Object.freeze({ stale: true });
+
+    function signOnce(path, token) {
       if (inflight && inflight.path === path) return inflight.promise;
+      if (inflight) {
+        const noop = () => {};
+        return inflight.promise.then(noop, noop).then(() => (token !== generation ? STALE : signOnce(path, token)));
+      }
       const promise = Promise.resolve().then(() => deps.sign(path));
       const entry = { path, promise };
       inflight = entry;
@@ -170,7 +179,7 @@
       emit();
       let signed;
       try {
-        signed = await signOnce(row.audio_path);
+        signed = await signOnce(row.audio_path, token);
       } catch (error) {
         if (token !== generation) return;
         signing = false;
@@ -186,8 +195,12 @@
           if (deps.onAuthLost) deps.onAuthLost();
           return;
         }
+        // A renewal that failed while the old recording was still sounding: stop it, so what is heard matches the buttons
+        // (an error and «Повторить» on screen, silence in the ears). The place is kept.
+        const wasSounding = renewing && loaded && !audio.paused;
         playIntent = false;
         failure = kind;
+        if (wasSounding) audio.pause();
         emit();
         return;
       }

@@ -56,10 +56,11 @@ Warm paper background, navy accents and restrained red for the playback controls
 | **No autoplay** | Choosing or restoring an episode loads nothing and plays nothing. Sound starts only from a tap (`play`, `toggle`, `retry`). If the browser refuses a start, the page asks for a tap instead of showing an error. |
 | **The place is kept when a link is renewed** | The old retry signed a new URL and assigned it to the element, which starts the file over (reproduced in a real browser: 120 s → 1.4 s). Now the **same recording** is signed again, and the element goes back to the same second; it plays again only if it was playing. An iOS quirk (a place ignored before data arrives) is corrected once the element can play. |
 | **Renewal before use** | A link within 30 s of its end (a long pause, a pocketed phone) is renewed *before* play or a seek, not after an error. |
-| **One request at a time** | One audio element and one signing request in flight; repeated error events, taps and retries reuse it. An answer for an episode that was overtaken by another choice is dropped. |
-| **A bounded retry** | One automatic renewal in a row; real playback re-arms it. If the new link fails too, the page says so and waits for «Повторить» (a deliberate tap). No loop, no silent skip to another episode. |
+| **One request at a time** | One audio element and **one signing request in flight in total**. The same recording reuses the request on its way; a different one waits for it and is signed only if it is still the newest choice, so quick taps on three episodes cost two requests (first and last), never a parallel pair. An answer for an episode that was overtaken is dropped. |
+| **A bounded retry** | One automatic renewal in a row; real playback re-arms it. If the new link fails too, the page says so and waits for «Повторить» (a deliberate tap). No loop, no silent skip to another episode. A renewal that fails while the old recording is still sounding **pauses it**, so the sound always matches the buttons; the place is kept. |
 | **Failures are told apart** | no connection · the link could not be signed · the recording is gone (removed or replaced) · the file will not decode / play. The session ending sends the owner to sign-in with the place saved. |
 | **Changed or removed episodes** | A refreshed list never swaps the recording under the learner. A new revision is offered («Открыть новую версию»; it starts from the beginning: another revision is another recording); a removed one is said so, and its link cannot be renewed. |
+| **Sign-out and ended sessions** | A catalog request started before sign-out or before the session ended is dropped when it answers (a session epoch), so private titles never reach the page afterwards. The lock-screen / system media card (title, state, position) is cleared whenever the library is not shown. |
 | **What is kept** | In `sessionStorage` (`cloud-poc-progress`): an episode id, its revision and a number of seconds. Never a link, token, title or text. Signing out forgets it; losing the session keeps it for the next sign-in. |
 
 Not included (and why): playback speed. It was left out because it could not be verified in iOS Safari here; adding it later is
@@ -76,7 +77,7 @@ published or read (tests assert the page and the player name none of these).
 - `tests/generation/cloud-poc-listener.test.js` (41): the controller against a fake audio element, and the page in jsdom against
   the local Supabase mock: sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
   renewal paths with the place kept, a long pause, a failed renewal and «Повторить», connection loss, a session ended mid-listening,
-  reload, a removed and a replaced recording, two quick taps, no autoplay, the modal sheet and keyboard, button names, no secret
+  reload, a removed and a replaced recording, quick taps (never two signing requests at once), a catalog answer that arrives after sign-out, the lock-screen card cleared on sign-out and session end, no autoplay, the modal sheet and keyboard, button names, no secret
   or link in the page, nothing leaving the page but the expected requests, no third-party origin.
 - `tests/generation/cloud-poc-client.test.js` and `cloud-poc-recovery.test.js` (existing, adapted): the client, static security
   rules for every file (no keys, no `innerHTML`, no `console`, no inline code, strict CSP), password recovery end to end.
