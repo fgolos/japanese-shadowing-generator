@@ -60,7 +60,7 @@ Warm paper background, navy accents and restrained red for the playback controls
 | **A bounded retry** | One automatic renewal in a row; real playback re-arms it. If the new link fails too, the page says so and waits for «Повторить» (a deliberate tap). No loop, no silent skip to another episode. A renewal that fails while the old recording is still sounding **pauses it**, so the sound always matches the buttons; the place is kept. |
 | **Failures are told apart** | no connection · the link could not be signed · the recording is gone (removed or replaced) · the file will not decode / play. The session ending sends the owner to sign-in with the place saved. |
 | **Changed or removed episodes** | A refreshed list never swaps the recording under the learner. A new revision is offered («Открыть новую версию»; it starts from the beginning: another revision is another recording); a removed one is said so, and its link cannot be renewed. |
-| **Sign-out and ended sessions** | A catalog request started before sign-out or before the session ended is dropped when it answers (a session epoch), so private titles never reach the page afterwards. The lock-screen / system media card (title, state, position) is cleared whenever the library is not shown. |
+| **Sign-out and ended sessions** | Signing out switches to the sign-in screen **immediately**: the private list, the mini player and the sheet are gone before the server's logout call answers (it is best effort and may hang). A catalog request started before sign-out or before the session ended is dropped when it answers (a session epoch), so private titles never reach the page afterwards. The lock-screen / system media card (title, state, position) is cleared whenever the library is not shown. |
 | **What is kept** | In `sessionStorage` (`cloud-poc-progress`): an episode id, its revision and a number of seconds. Never a link, token, title or text. Signing out forgets it; losing the session keeps it for the next sign-in. |
 
 Not included (and why): playback speed. It was left out because it could not be verified in iOS Safari here; adding it later is
@@ -74,7 +74,7 @@ published or read (tests assert the page and the player name none of these).
 
 ## Tests
 
-- `tests/generation/cloud-poc-listener.test.js` (41): the controller against a fake audio element, and the page in jsdom against
+- `tests/generation/cloud-poc-listener.test.js` (46): the controller against a fake audio element, and the page in jsdom against
   the local Supabase mock: sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
   renewal paths with the place kept, a long pause, a failed renewal and «Повторить», connection loss, a session ended mid-listening,
   reload, a removed and a replaced recording, quick taps (never two signing requests at once), a catalog answer that arrives after sign-out, the lock-screen card cleared on sign-out and session end, no autoplay, the modal sheet and keyboard, button names, no secret

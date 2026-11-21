@@ -136,6 +136,9 @@
     rows = [];
     cards.clear();
     $("episodes").replaceChildren();
+    // Hidden is not gone: the titles of private episodes must not stay in the page's text either.
+    for (const id of ["mini-title", "mini-sub", "np-title", "np-meta", "np-notice-text", "np-status"]) $(id).replaceChildren();
+    shownEpisodeKey = "";
     setLibraryState("none");
     showScreen("login");
     setStatus(message || "", Boolean(isError));
@@ -583,8 +586,11 @@
     $("logout").addEventListener("click", async () => {
       sessionEpoch += 1; // a catalog request still on its way belongs to the session that is ending
       player.stop(true);
-      await client.signOut();
+      // signOut() clears the local session before it waits for the server, so the private list can go at once: leaving the
+      // screen must not depend on a slow or hung network. The server-side logout is best effort and finishes by itself.
+      const ending = client.signOut();
       showLogin(text.signedOut, false);
+      await ending.catch(() => {});
     });
 
     // Password recovery: nothing is sent until the owner presses the button, and the link can only

@@ -1039,6 +1039,39 @@ test("a catalog request that was started before sign-out never fills the page af
   });
 });
 
+test("signing out leaves at once: with the server's logout call hung, the private list, mini player and sheet are already gone and stay gone", async () => {
+  await withPage({}, async (page) => {
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    page.$("np-close").click();
+    await until(() => page.$("now").hidden, "the sheet to close");
+    assert.equal(page.$("mini").hidden, false);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/logout", status: 204, times: 1, hold: gate });
+    page.$("logout").click();
+    await until(() => page.mock.faults[0].entered, "the logout request to be on its way (and held)");
+
+    // The server has not answered, and the screen is already the sign-in one with nothing private left.
+    assert.equal(page.$("login-panel").hidden, false);
+    assert.equal(page.$("catalog-panel").hidden, true);
+    assert.equal(page.$("mini").hidden, true);
+    assert.equal(page.$("now").hidden, true);
+    assert.equal(page.$("episodes").children.length, 0);
+    assert.doesNotMatch(page.window.document.body.textContent, /Слушаю и повторяю|Повторение/);
+    assert.equal(page.audio().getAttribute("src"), null);
+    assert.match(text(page.$("status")), /Вы вышли/);
+    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null, "the local session is already cleared");
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(page.$("episodes").children.length, 0, "nothing came back when the server answered");
+    assert.equal(page.$("catalog-panel").hidden, true);
+  });
+});
+
 test("signing out, and a session that ends, clear the lock-screen card; no private title is left in the system's media controls", async () => {
   await withPage({}, async (page) => {
     const card = { metadata: null, playbackState: "none", position: "unset" };
