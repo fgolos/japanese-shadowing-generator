@@ -5,8 +5,9 @@ now runs on **real local data**: the saved episodes, the Minna catalog, the Stud
 real `<audio>` element. The demo at `/ux-preview/` and the generator page stay as they were.
 
 Open it with `npm run dev`, then <http://localhost:3000/> (since issue #36 the app is the front door;
-`/app/` still works). The creation page lives at `/create` and has a link back ("Слушать и искать
-занятия"); the app has "Создать занятие" links to it. The old table of saved episodes is at `/library`.
+`/app/` still works). The creation page lives at `/create`, the table of saved episodes at `/library` and the
+episode player with its synchronized text at `/episodes/:id`. Since issue #49 (phase B) all of them share the
+app's sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
 The app shows the one resolved `APP_MODE` (Home and the side panel) and, in demo mode, warns that new
 recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 
@@ -59,10 +60,13 @@ scaffolds have nothing to play.
 - **Плеер**: play/pause, ±15 s, seek, speed, previous/next, favourite and the queue (add, reorder,
   remove, clear). A mini player shows on the other screens and can be hidden with its «Скрыть плеер» button
   (see "Hiding the mini player" below). Media Session metadata and controls are
-  set where the browser supports them; this is **not verified on iPhone**.
+  set where the browser supports them; this is **not verified on iPhone**. On a desktop-width window
+  «Слушать с текстом» opens the episode page with the synchronized Japanese text at the same position
+  ([DESKTOP_UI.md](DESKTOP_UI.md)).
 
-The sidebar's brand (the logo tile and «Мой японский») is one link to Home. Icons drawn only with lines (the plus
-of «Создать занятие» and «Подготовить запрос», the cross of «Скрыть плеер») are marked as such in `app.js`
+The sidebar's brand (the logo tile and «Мой японский») is one link to Home. The sidebar and the icons are shared
+with the local pages (`prototype/scripts/app-shell.js`). Icons drawn only with lines (the plus
+of «Создать занятие» and «Подготовить запрос», the cross of «Скрыть плеер») are marked as such there
 (`LINE_ICONS`) and stroked wherever they are used; a button that only fills its icons would show them as a blank.
 
 ## Home: ideas for the next podcast («Что создать дальше»)
@@ -170,7 +174,8 @@ shows only "Создание занятий доступно на компьют
 
 | File | Role |
 | --- | --- |
-| `index.html`, `app.css` | page shell and styles (visual direction from `/ux-preview/`, no demo code) |
+| `index.html`, `app.css` | page shell and the app's own styles (visual direction from `/ux-preview/`, no demo code) |
+| `../styles/tokens.css`, `../styles/shell.css`, `../scripts/app-shell.js` | design tokens, the page frame with the sidebar and shared controls, and the icon set with the sidebar markup; shared with the local pages ([DESKTOP_UI.md](DESKTOP_UI.md)) |
 | `learning-format.js` | pure Russian text helpers |
 | `learning-api.js` | the only code that calls the server; search query and generator link builders |
 | `next-ideas.js` | pure logic for the Home ideas (no DOM, no network) |
@@ -198,6 +203,8 @@ the server's validated results.
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
 - `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
   fallbacks, missing context, wording, short titles with every topic still listed).
+- `prototype/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, the synchronized text of the
+  episode page and the hand-over from the player ([DESKTOP_UI.md](DESKTOP_UI.md)).
 
 They use fake MP3 bytes and a fake media element. They check the wiring and the transport, **not** that
 a given browser or iPhone decodes the audio.
@@ -245,5 +252,5 @@ tests cannot prove it.
 ## Deferred
 
 Automatic or background cloud sync, bulk cloud removal, and phone generation
-(Issue #30), a PWA or offline downloads, replacing the legacy generator page, and the Russian cleanup of
-the old pages.
+(Issue #30), a PWA or offline downloads, replacing the legacy generator page, and the synchronized text
+inside this app's own player (today it is on the episode page, see [DESKTOP_UI.md](DESKTOP_UI.md)).

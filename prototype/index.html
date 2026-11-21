@@ -24,24 +24,39 @@
       root.classList.add("route-library");
     })();
   </script>
-  <title>Создать занятие — японский шэдоуинг</title>
+  <title>Мой японский</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/shell.css">
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-  <main class="page" data-view="library">
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <!-- The same frame as the Learning App (/app/): sidebar on the left, the page on the right. -->
+  <div id="app" class="app" data-device="desktop">
+  <div class="shell">
+  <nav class="nav" id="nav" aria-label="Основная навигация"></nav>
+  <script src="scripts/app-shell.js"></script>
+  <script>
+    // First paint of the sidebar, before the page below is parsed. The page script then keeps the
+    // current section, the lesson number and the mode badge up to date.
+    document.getElementById("nav").innerHTML = window.AppShell.navHtml({
+      current: window.AppShell.sectionForPath(window.location.pathname),
+      desktop: true
+    });
+  </script>
+  <div class="content">
+  <main id="main" class="page" data-view="library" tabindex="-1">
     <!-- Library View: Browse and manage saved episodes -->
     <section id="libraryView" class="view library-view" aria-label="Список сохранённых занятий">
       <header class="header library-header">
-        <div class="header-left">
-          <a id="openLearningAppLink" class="button" href="/">Слушать и искать занятия</a>
+        <div class="title-wrap">
+          <h1 id="libraryHeaderTitle" class="page-title">Таблица занятий</h1>
         </div>
-        <div class="header-center">
-          <h1 id="libraryHeaderTitle">Сохранённые занятия</h1>
-        </div>
-        <div class="header-right">
-          <button id="generateNewBtn" class="button primary" type="button" aria-label="Перейти к созданию нового занятия">Создать</button>
+        <div class="header-actions">
+          <button id="generateNewBtn" class="button primary" type="button" aria-label="Перейти к созданию нового занятия">Создать занятие</button>
         </div>
       </header>
 
@@ -103,13 +118,12 @@
     <!-- Generate View: Create new episodes -->
     <section id="generateView" class="view generate-view" aria-label="Создание нового занятия" hidden>
       <header class="header generate-header">
-        <div class="header-left">
-          <button id="backToLibraryFromGenBtn" class="button icon-button" type="button" aria-label="Назад к сохранённым занятиям">Занятия</button>
+        <div class="title-wrap">
+          <h1 class="page-title">Создать занятие</h1>
         </div>
-        <div class="header-center">
-          <h1>Создать занятие</h1>
+        <div class="header-actions">
+          <button id="backToLibraryFromGenBtn" class="button back-button" type="button" aria-label="Назад к таблице занятий">Таблица занятий</button>
         </div>
-        <div class="header-right"></div>
       </header>
 
       <div class="generate-content">
@@ -240,14 +254,12 @@
     <!-- Play View: Listen to episode -->
     <section id="playView" class="view play-view" aria-label="Прослушивание занятия" hidden>
       <header class="header play-header">
-        <div class="header-left">
-          <button id="backToLibraryFromPlayBtn" class="button icon-button" type="button" aria-label="Назад к сохранённым занятиям">Занятия</button>
+        <button id="backToLibraryFromPlayBtn" class="button back-button" type="button" aria-label="Назад к таблице занятий">Таблица занятий</button>
+        <div class="title-wrap">
+          <h1 id="lessonTitle" class="page-title">Занятие</h1>
         </div>
-        <div class="header-center">
-          <h2 id="lessonTitle">Занятие</h2>
-        </div>
-        <div class="header-right">
-          <button id="playNewBtn" class="button primary" type="button" aria-label="Создать новое занятие">Создать</button>
+        <div class="header-actions">
+          <button id="playNewBtn" class="button" type="button" aria-label="Создать новое занятие">Создать занятие</button>
         </div>
       </header>
       <p id="repairStatus" class="status" hidden></p>
@@ -256,31 +268,45 @@
       <div class="play-content">
         <p id="audioNotice" class="sample-note" hidden></p>
 
+        <!-- The player stays in view while the text scrolls under it. -->
         <div id="playerWrap" class="player-wrap">
           <audio id="lessonAudio" preload="metadata"></audio>
 
           <div class="controls-row">
-            <button id="playPauseBtn" class="button play-pause-btn is-paused" type="button" aria-label="Воспроизвести" title="Воспроизвести / пауза">▶</button>
-            <button id="jumpBackBtn" class="button" type="button" aria-label="Назад на пять секунд" title="Назад на 5 секунд">-5 с</button>
-            <button id="jumpForwardBtn" class="button" type="button" aria-label="Вперёд на пять секунд" title="Вперёд на 5 секунд">+5 с</button>
+            <div class="transport">
+              <button id="jumpBackBtn" class="round-button" type="button" aria-label="Назад на пять секунд" title="Назад на 5 секунд">-5 с</button>
+              <button id="playPauseBtn" class="play-pause-btn is-paused" type="button" aria-label="Воспроизвести" title="Воспроизвести / пауза">▶</button>
+              <button id="jumpForwardBtn" class="round-button" type="button" aria-label="Вперёд на пять секунд" title="Вперёд на 5 секунд">+5 с</button>
+            </div>
+            <div class="seek-row">
+              <span id="currentTime">0:00</span>
+              <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Перемотка">
+              <span id="totalTime">0:00</span>
+            </div>
             <button id="speedBtn" class="button speed-btn" type="button" aria-label="Скорость воспроизведения" title="Скорость воспроизведения">1.0x</button>
-            <label for="autoplayToggle" class="autoplay-toggle" title="Запускать при открытии занятия">
-              <input id="autoplayToggle" type="checkbox" aria-label="Запускать при открытии занятия">
-              <span>Автозапуск</span>
-            </label>
-            <span id="currentTime">0:00</span>
-            <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Перемотка">
-            <span id="totalTime">0:00</span>
-            <a id="audioDownload" class="button download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Скачать MP3" title="Скачать MP3">⬇ MP3</a>
-            <a id="scriptDownload" class="button download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Скачать текст" title="Скачать текст">⬇ TXT</a>
-            <div class="episode-actions-group">
-              <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Переименовать занятие" title="Переименовать">✎ Переименовать</button>
-              <button id="episodeReuseInputsBtn" class="button compact" type="button" aria-label="Использовать исходные данные этого занятия в форме создания" title="Использовать исходные данные">Исходные данные</button>
-              <button id="episodeRestorePreviousBtn" class="button compact" type="button" aria-label="Вернуть предыдущую версию занятия" title="Вернуться к версии, которая была до повторного создания" hidden>Вернуть предыдущую версию</button>
-              <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Добавить в избранное" title="Избранное">☆</button>
-              <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Удалить занятие" title="Удалить">Удалить</button>
+            <div class="player-options">
+              <label for="autoplayToggle" class="autoplay-toggle" title="Запускать при открытии занятия">
+                <input id="autoplayToggle" type="checkbox" aria-label="Запускать при открытии занятия">
+                <span>Автозапуск</span>
+              </label>
+              <label for="followTranscriptToggle" class="autoplay-toggle" title="Прокручивать текст к фразе, которая сейчас звучит">
+                <input id="followTranscriptToggle" type="checkbox">
+                <span>Следить за текстом</span>
+              </label>
+              <button id="returnToCurrentBtn" class="button compact" type="button" hidden>К текущей фразе</button>
             </div>
           </div>
+        </div>
+
+        <!-- Shown only together with the player (see main.css): a text-only episode has neither. -->
+        <div class="episode-actions-group">
+          <a id="audioDownload" class="button compact download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Скачать MP3" title="Скачать MP3">⬇ MP3</a>
+          <a id="scriptDownload" class="button compact download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Скачать текст" title="Скачать текст">⬇ TXT</a>
+          <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Переименовать занятие" title="Переименовать">✎ Переименовать</button>
+          <button id="episodeReuseInputsBtn" class="button compact" type="button" aria-label="Использовать исходные данные этого занятия в форме создания" title="Использовать исходные данные">Исходные данные</button>
+          <button id="episodeRestorePreviousBtn" class="button compact" type="button" aria-label="Вернуть предыдущую версию занятия" title="Вернуться к версии, которая была до повторного создания" hidden>Вернуть предыдущую версию</button>
+          <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Добавить в избранное" title="Избранное">☆</button>
+          <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Удалить занятие" title="Удалить">Удалить</button>
         </div>
 
         <div id="transcriptPanel" class="transcript-panel" aria-label="Текст занятия">
@@ -293,10 +319,6 @@
         </details>
       </div>
     </section>
-
-    <div class="runtime-mode-badge-wrap" aria-live="polite">
-      <p id="runtimeModeBadge" class="runtime-mode-badge" hidden></p>
-    </div>
 
     <!-- Delete Confirmation Modal -->
     <div id="deleteConfirmModal" class="modal-overlay" hidden>
@@ -322,6 +344,9 @@
       </div>
     </div>
   </main>
+  </div>
+  </div>
+  </div>
 
   <script src="scripts/ru-messages.js"></script>
   <script src="scripts/sync.js"></script>

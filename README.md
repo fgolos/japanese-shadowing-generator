@@ -16,8 +16,9 @@ the offline and paid commands, and the review sheet.
 
 **Front door.** `npm run dev`, then <http://localhost:3000/> opens the learning app (Russian
 UI: Home, Practice, My lessons, player). The page for creating new episodes is at
-`/create` (reachable from the app's "Создать занятие"), the old table of saved
-episodes at `/library`. One setting, `APP_MODE=mock|live`, decides whether the
+`/create`, the table of saved episodes at `/library` and the episode player with its
+synchronized Japanese text at `/episodes/:id`; all of them share one sidebar and one look
+([docs/DESKTOP_UI.md](docs/DESKTOP_UI.md)). One setting, `APP_MODE=mock|live`, decides whether the
 app is a free demo or really calls Azure. See
 [docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).
 

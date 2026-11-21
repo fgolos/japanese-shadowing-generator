@@ -721,11 +721,12 @@ test("on a phone-sized screen the mini player can be hidden too, and the page gi
 });
 
 test("outline icons are drawn: the request buttons show their plus, with no phantom control beside them", async () => {
-  const app = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
-  const css = fs.readFileSync(path.join(__dirname, "..", "app", "app.css"), "utf8");
-  const icons = [...app.matchAll(/^ {4}(\w+): "<path d=\\"([^"\\]+)\\"\/>",?$/gm)].map((match) => ({ name: match[1], path: match[2] }));
+  // The icon set and its stroke rule are shared by every desktop page (scripts/app-shell.js, styles/shell.css).
+  const shell = require("../scripts/app-shell.js");
+  const css = fs.readFileSync(path.join(__dirname, "..", "styles", "shell.css"), "utf8");
+  const icons = Object.entries(shell.ICONS).map(([name, markup]) => ({ name, path: /^<path d="([^"]+)"\/>$/.exec(markup)[1] }));
   assert.ok(icons.length >= 12, `found ${icons.length} icons`);
-  const lineIcons = JSON.parse(/const LINE_ICONS = Object\.freeze\((\[[^\]]*\])\)/.exec(app)[1]);
+  const lineIcons = shell.LINE_ICONS;
   // An icon with no closed shape has nothing to fill: it must be declared as a line icon, or a button that fills its icons shows a blank.
   const openOnly = icons.filter((entry) => !/z/i.test(entry.path)).map((entry) => entry.name);
   assert.deepEqual(openOnly.sort(), [...lineIcons].sort());
@@ -781,7 +782,9 @@ test("the production routes are untouched, and the generator page links to the n
     assert.match(front, /<title>Мой японский<\/title>/);
     for (const route of ["/create", "/library"]) {
       const legacy = await (await fetch(`${page.origin}${route}`)).text();
-      assert.match(legacy, /href="\/"/, route);
+      // The way back to the app is the shared sidebar, rendered from scripts/app-shell.js
+      // (its links are checked in desktop-shell.ui.test.js).
+      assert.match(legacy, /<nav class="nav" id="nav"[^>]*><\/nav>\s*<script src="scripts\/app-shell\.js"><\/script>/, route);
       assert.match(legacy, /Создать занятие/, route);
     }
     const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");

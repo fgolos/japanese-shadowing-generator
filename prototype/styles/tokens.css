@@ -1,0 +1,36 @@
+/* Design tokens shared by every desktop page: the Learning App (/app/) and the local pages
+   /create, /library and /episodes/:id. Colours, radii, sizes and fonts are defined here only. */
+
+:root {
+  --paper: #faf7f2;
+  --card: #ffffff;
+  --ink: #1b2330;
+  --muted: #566070;
+  --line: #e3ddd2;
+  --indigo: #2b4a8b;
+  --indigo-dark: #1f3667;
+  --indigo-soft: #e8edf8;
+  --vermilion: #b8402c;
+  --vermilion-soft: #fbebe7;
+  --green: #2f6b4f;
+  --green-soft: #e6f2ec;
+  --backdrop: #ece7dd;
+  --paper-soft: #fcfaf6;
+  --paper-dim: #f6f3ec;
+  --paper-deep: #efe9dd;
+  --hover: #f1ece2;
+  --track: #e7e1d4;
+  --control-line: #b9c4e0;
+  --field-line: #b9b19f;
+  --vermilion-dark: #8d2f1f;
+  --amber-soft: #fff4d6;
+  --amber-ink: #4a3a00;
+  --radius: 16px;
+  --tap: 48px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Running text that mixes Russian and Japanese (the episode text): Latin and Cyrillic from the interface font,
+     kana and kanji from a Japanese one, never from a Chinese fallback. */
+  --mixed: "Segoe UI", Roboto, "Helvetica Neue", Arial, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --jp: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+}
