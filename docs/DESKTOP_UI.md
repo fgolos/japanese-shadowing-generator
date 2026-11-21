@@ -46,6 +46,23 @@ tab is named after the page («Таблица занятий · Мой япон�
 Phone-sized windows of the Learning App are unchanged (three sections in the bottom bar). The local pages are
 desktop pages; in a window narrower than 900 px their sidebar becomes a bar across the top.
 
+### While an episode is being created
+
+Creating an episode can be a paid call that cannot be taken back, and the Create page is the only place that shows
+its progress and receives the result. So while it runs:
+
+- **In-page ways out are stopped:** the sidebar's «Таблица занятий», the «Таблица занятий» button in the page
+  header, and browser Back and Forward. The form, the request and the progress stay on screen, nothing is
+  cancelled or sent again, and a notice under the title says why: «Занятие ещё создаётся, поэтому остаёмся на этой
+  странице. Когда оно будет готово, оно откроется само. Создание не прервано и заново не запускается.»
+- **Back and Forward** cannot be cancelled by a page, only undone: the Create page is put back as the newest history
+  entry (at most one entry is added, and the entries before it are untouched), so pressing Back again gives the
+  same answer instead of getting lost.
+- **Full-page ways out** (the sidebar's Главная, Практика, Мои занятия, the brand, reload, closing the tab) still
+  get the browser's own "leave this page?" question (`beforeunload`).
+- When the result is ready the episode opens by itself, as before. If it fails, the notice goes, the request stays
+  in the form to retry, and navigation is the ordinary one again. Without a running creation nothing is intercepted.
+
 ## The episode player with synchronized text (`/episodes/:id`)
 
 This player is a learning feature, not legacy to be removed. What it does, as audited before the change, and what
@@ -100,9 +117,11 @@ Supabase or the iPhone listener: the text is read from the local library only.
   first and using only defined tokens; the local pages in jsdom against the real server (sections, current state,
   in-place switching, tab names); the synchronized text (sections, furigana, unsafe markup, highlight through
   speech and pause, repeat dots, seek, end of audio, click-to-seek, controls and keys); «Следить за текстом»;
-  text-only episodes; the hand-over from the app's player.
+  text-only episodes; the hand-over from the app's player; and, with a held mock generation request, navigation
+  while an episode is being created (sidebar, header button, Back, Forward stopped with the notice and nothing lost
+  or repeated; the result opening by itself; a failure freeing the page; ordinary navigation afterwards).
 - A real-browser run (headless Edge, mock mode, a silent MP3 exactly as long as its sync data) covers what jsdom
-  cannot: real playback moving the highlight, real scrolling, the stuck player, widths 900, 1024 and 1440.
+  cannot: real playback moving the highlight, real scrolling, the stuck player, real history Back/Forward during a held generation, widths 900, 1024 and 1440.
 
 ## Manual acceptance
 
@@ -119,6 +138,9 @@ npm run dev
 4. Tick «Следить за текстом»: the text follows. Scroll with the wheel: «К текущей фразе» appears; press it.
 5. Open «Мои занятия», play an episode, open the player, press «Слушать с текстом»: the text page opens at the
    same place.
+6. Start creating an episode in demo mode (`APP_MODE=mock`) and, while «Занятие создаётся» is shown, press
+   «Таблица занятий» in the sidebar, the same button in the header, and the browser's Back: the form and the progress
+   stay and a notice explains why; when the episode is ready it opens by itself.
 
 ## Deferred
 

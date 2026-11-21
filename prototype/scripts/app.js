@@ -1107,6 +1107,7 @@
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
+    generationNavigationNotice: document.getElementById("generationNavigationNotice"),
     progressElapsedTimer: document.getElementById("progressElapsedTimer"),
     progressMilestoneLog: document.getElementById("progressMilestoneLog"),
     lessonTitle: document.getElementById("lessonTitle"),
@@ -1375,7 +1376,61 @@
     viewManager.setCurrentView("play");
   }
 
+  // While an episode is being created (a request that may be paid and cannot be taken back), the Create page
+  // is the only place that shows its progress and receives the result. Moving to another page of this document
+  // does not fire "beforeunload", so every in-page way out is stopped here instead: the form and the progress stay
+  // on screen, a notice says why, and nothing is cancelled or restarted. The result opens by itself when it is ready.
+  const GENERATION_NAVIGATION_NOTICE = "Занятие ещё создаётся, поэтому остаёмся на этой странице. "
+    + "Когда оно будет готово, оно откроется само. Создание не прервано и заново не запускается.";
+
+  function showGenerationNavigationNotice() {
+    if (!dom.generationNavigationNotice) {
+      return;
+    }
+    dom.generationNavigationNotice.textContent = GENERATION_NAVIGATION_NOTICE;
+    dom.generationNavigationNotice.hidden = false;
+    const bringIntoView = function () {
+      if (!dom.generationNavigationNotice.hidden && typeof dom.generationNavigationNotice.scrollIntoView === "function") {
+        dom.generationNavigationNotice.scrollIntoView({ block: "nearest" });
+      }
+    };
+    bringIntoView();
+    // After Back/Forward the browser puts the scroll position of the history entry back once the handler is done.
+    if (typeof globalScope.setTimeout === "function") {
+      globalScope.setTimeout(bringIntoView, 0);
+    }
+  }
+
+  function hideGenerationNavigationNotice() {
+    if (dom.generationNavigationNotice) {
+      dom.generationNavigationNotice.hidden = true;
+    }
+  }
+
+  // True (after telling the owner why) when a move to another page must not happen right now.
+  function isNavigationBlockedByGeneration() {
+    if (!state.isGenerating) {
+      return false;
+    }
+    showGenerationNavigationNotice();
+    return true;
+  }
+
+  // Browser Back/Forward cannot be cancelled, only undone. The Create page is put back as the newest history
+  // entry, which leaves the entries before it as they were.
+  function restoreCreateRouteAfterHistoryMove() {
+    const route = { view: "create", episodeId: state.route && state.route.episodeId ? state.route.episodeId : null };
+    if (globalScope.history && typeof globalScope.history.pushState === "function") {
+      globalScope.history.pushState({ view: route.view, episodeId: route.episodeId }, "", routeToPath(route));
+    }
+    showGenerationNavigationNotice();
+  }
+
   function openLibrary(options) {
+    if (isNavigationBlockedByGeneration()) {
+      return;
+    }
+
     const shouldPauseAudio = !(options && options.pauseAudio === false);
     if (shouldPauseAudio && dom.audio && !dom.audio.paused) {
       dom.audio.pause();
@@ -2112,6 +2167,12 @@
         ? event.state
         : pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
       const normalized = normalizeRoute(routeFromState);
+
+      // Only the Create page is allowed to be on screen while an episode is being created.
+      if (state.isGenerating && normalized.view !== "create") {
+        restoreCreateRouteAfterHistoryMove();
+        return;
+      }
 
       applyRoute(normalized, { skipHistoryPush: true });
 
@@ -4780,6 +4841,7 @@
     state.enteredTopic = text;
     state.isGenerating = true;
     updateGenerateButtonState();
+    hideGenerationNavigationNotice();
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
     resetProgressDisplay();
@@ -4930,6 +4992,7 @@
     } finally {
       stopProgressElapsedTimer();
       dom.progressPanel.hidden = true;
+      hideGenerationNavigationNotice();
       state.isGenerating = false;
       updateGenerateButtonState();
     }

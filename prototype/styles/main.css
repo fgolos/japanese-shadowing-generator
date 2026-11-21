@@ -615,6 +615,14 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
 }
 
 /* Generation progress */
+/* Why the page did not move while an episode is being created. */
+.navigation-notice {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  font-size: 0.9375rem;
+}
 .progress-panel-inline {
   padding: 12px 14px;
   border-radius: 12px;

@@ -418,6 +418,201 @@ test("leaving the page while an episode is being created asks first; otherwise t
 });
 
 // ---------------------------------------------------------------------------
+// Moving around the page while an episode is being created
+// ---------------------------------------------------------------------------
+
+// A generation request that stays open until the test lets it go. "go" answers it with the real (mock-mode)
+// server; "fail" answers it with an error. Every POST is recorded, so a duplicate request cannot go unnoticed.
+function holdGeneration(origin) {
+  const held = { requests: [] };
+  let answer;
+  const gate = new Promise((resolve) => { answer = resolve; });
+  held.go = () => answer("go");
+  held.fail = () => answer("fail");
+  held.intercept = (url, init) => {
+    if (/\/api\/generate-episode/.test(url) && init && init.method === "POST") {
+      held.requests.push(init.body);
+      return gate.then((mode) => (mode === "fail"
+        ? new Response(JSON.stringify({ status: "error", retryable: true, errorCodes: ["GENERATION_FAILED"] }), { status: 500, headers: { "content-type": "application/json" } })
+        : fetch(new URL(url, origin), init)));
+    }
+    return undefined;
+  };
+  return held;
+}
+
+async function startHeldGeneration(page, held, text) {
+  await waitFor(() => !page.$("#studyContextPracticeBtn").disabled, "the form");
+  page.$("#universalTextInput").value = text;
+  page.$("#universalTextInput").dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
+  page.$("#generateBtn").click();
+  await waitFor(() => held.requests.length === 1 && !page.$("#progressPanel").hidden, "the generation to start");
+}
+
+// The page finishes its start-up (the table is filled, then its own address is recorded) a moment after the form
+// is usable. A person cannot act that early; a test can, and would then be moving through history that is still
+// being written.
+async function pageStarted(page) {
+  await waitFor(() => page.$("#libraryList .library-table-topic-link"), "the page to finish starting");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+const NOTICE = "Занятие ещё создаётся, поэтому остаёмся на этой странице. Когда оно будет готово, оно откроется само. Создание не прервано и заново не запускается.";
+
+// What the owner sees: the Create page with its form and progress, and nothing else.
+function createPageIsStillShown(page, text) {
+  const root = page.document.documentElement;
+  assert.equal(page.dom.window.location.pathname, "/create");
+  assert.equal(page.$("#generateView").hidden, false, "the form stays");
+  // (A page opened straight at /create leaves the table's hidden flag alone and relies on the route class in CSS.)
+  assert.equal(page.$("#libraryView").classList.contains("is-active"), false);
+  assert.equal(page.$("#playView").hidden, true);
+  assert.ok(root.classList.contains("route-create") && !root.classList.contains("route-library"));
+  assert.equal(page.$("#progressPanel").hidden, false, "the progress stays");
+  assert.equal(page.$("#universalTextInput").value, text, "the request stays");
+  assert.equal(page.$("#generateBtn").disabled, true, "it cannot be started a second time");
+  assert.deepEqual(page.nav().filter((link) => link.current).map((link) => link.text), ["Создать занятие"]);
+  assert.equal(page.$("#generationNavigationNotice").hidden, false, "the owner is told why");
+  assert.equal(page.$("#generationNavigationNotice").textContent, NOTICE);
+}
+
+test("while an episode is being created, the sidebar, the header button and Back keep the Create page on screen with a notice", async () => {
+  await withServer(async ({ open, origin }) => {
+    const held = holdGeneration(origin);
+    // Start from the table, so there is an earlier page for Back to go to.
+    const page = await open("/library", { intercept: held.intercept });
+    await pageStarted(page);
+    page.$('#nav a[data-nav="create"]').click();
+    assert.equal(page.dom.window.location.pathname, "/create");
+    assert.equal(page.$("#generationNavigationNotice").hidden, true, "no notice while nothing is being created");
+
+    await startHeldGeneration(page, held, "Потренировать ～たら");
+    const text = "Потренировать ～たら";
+    const entries = page.dom.window.history.length;
+    assert.equal(page.$("#generationNavigationNotice").hidden, true, "the notice is for a blocked move, not for every generation");
+
+    // Sidebar: «Таблица занятий».
+    page.$('#nav a[data-nav="table"]').click();
+    createPageIsStillShown(page, text);
+    assert.equal(page.dom.window.history.length, entries, "no history entry for a move that did not happen");
+
+    // The header button on the Create page leads to the same place, and is stopped the same way.
+    page.$("#generationNavigationNotice").hidden = true;
+    page.$("#backToLibraryFromGenBtn").click();
+    createPageIsStillShown(page, text);
+    assert.equal(page.dom.window.history.length, entries);
+
+    // Pressing the open section again is still a no-op, and the notice stays out of it.
+    page.$("#generationNavigationNotice").hidden = true;
+    page.$('#nav a[data-nav="create"]').click();
+    assert.equal(page.$("#generationNavigationNotice").hidden, true);
+
+    // Browser Back goes to the table's address; the Create page is put back in front of it.
+    page.$("#generationNavigationNotice").hidden = true;
+    page.dom.window.history.back();
+    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Back");
+    createPageIsStillShown(page, text);
+    assert.equal(page.dom.window.history.length, entries, "the entries before it are as they were");
+
+    // Back again gives the same answer instead of piling up entries.
+    page.$("#generationNavigationNotice").hidden = true;
+    page.dom.window.history.back();
+    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after a second Back");
+    createPageIsStillShown(page, text);
+    assert.equal(page.dom.window.history.length, entries);
+
+    // Nothing was started again, and the one request is still the one that is waiting.
+    assert.equal(held.requests.length, 1);
+    const sent = JSON.parse(held.requests[0]);
+    assert.equal(sent.input.text, text);
+    assert.equal(sent.input.text === "" || held.requests.length > 1, false);
+
+    // The result arrives: it opens by itself, the notice is gone, and the episode is the one that was asked for.
+    held.go();
+    await waitFor(() => /^\/episodes\//.test(page.dom.window.location.pathname) && page.lines().length > 0, "the result");
+    assert.equal(held.requests.length, 1, "still one request");
+    assert.equal(page.$("#playView").hidden, false);
+    assert.equal(page.$("#generateView").hidden, true);
+    assert.equal(page.$("#generationNavigationNotice").hidden, true);
+    assert.equal(page.$("#progressPanel").hidden, true);
+    assert.deepEqual(page.nav().filter((link) => link.current), []);
+    assert.ok(page.$("#lessonTitle").textContent.trim().length > 0);
+    const episodeId = decodeURIComponent(page.dom.window.location.pathname.split("/").pop());
+    await waitFor(() => page.all("#libraryList .library-table-topic-link").some((link) => link.getAttribute("href").endsWith(episodeId)), "the new episode in the table");
+
+    // After completion navigation is the ordinary one again: in place, with its history.
+    page.$('#nav a[data-nav="table"]').click();
+    assert.equal(page.dom.window.location.pathname, "/library");
+    assert.equal(page.$("#libraryView").hidden, false);
+    assert.equal(page.$("#generationNavigationNotice").hidden, true);
+    page.dom.window.history.back();
+    await waitFor(() => page.dom.window.location.pathname === `/episodes/${encodeURIComponent(episodeId)}` && page.$("#playView").hidden === false, "Back to the episode");
+    page.$('#nav a[data-nav="create"]').click();
+    assert.equal(page.dom.window.location.pathname, "/create");
+    assert.equal(page.$("#generateView").hidden, false);
+    assert.equal(held.requests.length, 1, "navigating never made another request");
+  });
+});
+
+test("browser Forward away from the Create page is stopped the same way while an episode is being created", async () => {
+  await withServer(async ({ open, origin }) => {
+    const held = holdGeneration(origin);
+    const page = await open("/create", { intercept: held.intercept });
+    await pageStarted(page);
+
+    // /create -> /library -> back to /create, so that Forward leads to the table.
+    page.$('#nav a[data-nav="table"]').click();
+    assert.equal(page.dom.window.location.pathname, "/library");
+    page.dom.window.history.back();
+    await waitFor(() => page.dom.window.location.pathname === "/create" && page.$("#generateView").hidden === false, "Back to the form");
+
+    const text = "Вежливо заказать кофе";
+    await startHeldGeneration(page, held, text);
+    const entries = page.dom.window.history.length;
+    page.dom.window.history.forward();
+    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Forward");
+    createPageIsStillShown(page, text);
+    // Forward had already gone to the table's entry; the Create page is put in front of it, so Back is stopped too.
+    assert.equal(page.dom.window.history.length, entries + 1);
+    assert.equal(held.requests.length, 1);
+    page.$("#generationNavigationNotice").hidden = true;
+    page.dom.window.history.back();
+    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Back from there");
+    createPageIsStillShown(page, text);
+
+    held.go();
+    await waitFor(() => /^\/episodes\//.test(page.dom.window.location.pathname) && page.lines().length > 0, "the result");
+    assert.equal(held.requests.length, 1);
+  });
+});
+
+test("when a held generation fails, the form and the request are kept and the page can be left again", async () => {
+  await withServer(async ({ open, origin }) => {
+    const held = holdGeneration(origin);
+    const page = await open("/create", { intercept: held.intercept });
+    await pageStarted(page);
+    const text = "Использовать упражнение из учебника";
+    await startHeldGeneration(page, held, text);
+
+    page.$('#nav a[data-nav="table"]').click();
+    createPageIsStillShown(page, text);
+
+    held.fail();
+    await waitFor(() => !page.$("#errorPanel").hidden && page.$("#progressPanel").hidden, "the failure to show");
+    assert.equal(page.dom.window.location.pathname, "/create");
+    assert.equal(page.$("#universalTextInput").value, text, "the request is there to retry");
+    assert.equal(page.$("#generationNavigationNotice").hidden, true, "the notice goes with the generation");
+    assert.equal(page.$("#generateBtn").disabled, false);
+
+    // Nothing is running now, so leaving is the ordinary thing again.
+    page.$('#nav a[data-nav="table"]').click();
+    assert.equal(page.dom.window.location.pathname, "/library");
+    assert.equal(page.$("#libraryView").hidden, false);
+    assert.equal(held.requests.length, 1);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The synchronized text of the episode page
 // ---------------------------------------------------------------------------
 
