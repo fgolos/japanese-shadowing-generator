@@ -1,0 +1,72 @@
+# Copilot instructions: japanese-shadowing-generator
+
+A **personal, single-user hobby app** (Node.js, Windows + PowerShell 5.1) that generates Japanese audio practice
+episodes after Minna no Nihongo lessons and plays them on the desktop and, privately, on the owner's iPhone.
+There are no customers and no historical data to preserve: refactor, replace or remove obsolete code when it
+makes the result better, but avoid rewrites that are not needed. The success criterion is whether the app helps
+the owner speak Japanese more fluently, not code coverage or architectural elegance.
+
+## Hard rules (always, even if a prompt does not repeat them)
+
+- Never read, print, edit or commit `.env`. Never touch `runtime/library` (the owner's real episodes).
+- Tests and smoke runs use temporary folders and mock modes only. Isolate with `LIBRARY_ROOT`, `ARTIFACT_ROOT`,
+  `STUDY_CONTEXT_PATH` and `PUBLICATION_ROOT` pointing at temp folders.
+- No paid or provider calls (Azure speech, models) unless the prompt explicitly authorises one named call.
+- No real uploads to Supabase and no deployments unless the prompt explicitly says so. Single owner account only:
+  never add a second identity, never use a service-role or secret key.
+- **Never merge a PR.** Open it and leave it for review. Do not commit to `master`; work on a branch and open a PR
+  that says `Part of #N` (or `Closes #N` only when the prompt says so).
+- Leave unrelated untracked files (for example `cloud-poc/.gitignore`) alone. Stage files by name, never `git add -A`.
+
+## Commands (all three must pass before a PR)
+
+```
+npm run check:mojibake
+npm test            # prototype suite, then generation suite
+npm run test:eval
+```
+
+CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows paths, symlink privileges or file locks.
+
+## Workflow
+
+- Big or risky issues (security, auth, session lifetime, storage, architecture): **post a short plan and wait for
+  approval before writing code.** Small, well-specified issues: just implement.
+- For "implement issue #N" use the `issue-to-pr` skill; for "address the review on PR #N" use `address-review`.
+- Finish with an independent review pass (the `code-review` agent; for `server/cloudPublish/**` also
+  `security-reviewer`) and fix real findings before opening the PR.
+- UI changes: run a real-browser smoke test with `node scripts/smoke-harness.js` (mock Supabase, synthetic library)
+  and report what you saw. Only leave to the owner what truly needs the real iPhone, real Azure or real Supabase.
+- One session per issue. Put lasting knowledge into docs and this file rather than relying on chat history.
+- The owner drives work from ChatGPT-written GitHub issues; see `docs/AI_WORKFLOW.md`. Read the issue and PR comments with `gh` instead of relying on pasted text.
+
+## Windows / PowerShell 5.1 gotchas
+
+- No `&&`, `||`, `?.`, `??`. Chain with `;` and check `$?` or `$LASTEXITCODE`.
+- `-Encoding utf8` writes a BOM and `utf8NoBOM` is invalid in 5.1. Create and edit files with the editor tools,
+  not shell redirection. Commit messages and PR bodies go in a file (`git commit -F`, `gh pr create --body-file`).
+- Russian text must stay valid UTF-8 (`npm run check:mojibake` guards this). UI copy is Russian-first.
+
+## Repository gotchas
+
+- `APP_MODE` (`server/config/runtimeMode.js`) refuses to start if `.env` still contradicts it. `.env` is read at
+  start, so removing an environment variable in PowerShell is not enough.
+- Some prototype tests regex-match exact `prototype/app/app.js` function bodies (for example `openCreateEpisode`,
+  `openGeneratedEpisode`). Editing such a function means updating its regex test.
+- jsdom UI tests listen on port 0; the OS can pick a fetch-blocked port ("URL uses a disallowed port"). Rerun.
+- On Windows a few tests flake on file locks (`evaluation/tests/rejudge.test.js`, `study-context-store.test.js`,
+  temp-folder removal). Rerun once before investigating. A hung or cancelled CI job: rerun it once and say so.
+- When tests add objects straight to `mockSupabase.objects`, also set `objectMeta` `createdAt`.
+- Static test forbids `setInterval` in app code: use `setTimeout` polling. Phone width (< 900 px) must hide
+  desktop-only actions (`isDesktop()`).
+- Planner brief rules must be data in `GENERATION_BRIEF_CONTRACTS`: the prompt renders from it.
+- Minna topics live only in `server/data/minna-catalog.json`.
+- Security boundary of the cloud features: Windows and iPhone share one Auth identity, so a read-only phone UI is
+  **not** API-level isolation. Say so wherever it matters; never claim otherwise. `/api/publish/*` is guarded per
+  request (loopback peer, Host, Origin, content type, per-run token) because the server listens on all interfaces.
+
+## Where things are
+
+`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `cloud-poc/` iPhone listener (static),
+`server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `prototype/tests/`
+suites, `docs/` design notes (`LEARNING_APP.md`, `PUBLISH_TO_IPHONE.md`, `CLOUD_LISTENING_PLAN.md`).
