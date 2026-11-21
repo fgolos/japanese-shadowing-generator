@@ -40,11 +40,16 @@
     forward: "<path d=\"M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z\"/>",
     prev: "<path d=\"M6 5h2v14H6zM20 5v14L9 12z\"/>",
     next: "<path d=\"M16 5h2v14h-2zM4 5l11 7L4 19z\"/>",
-    star: "<path d=\"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 17l-5.6 3 1.3-6.2L3 9.5l6.3-.7z\"/>"
+    star: "<path d=\"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 17l-5.6 3 1.3-6.2L3 9.5l6.3-.7z\"/>",
+    close: "<path d=\"M6 6l12 12M18 6 6 18\"/>"
   };
 
+  // Icons drawn only with lines have no area to fill, so a container that just fills its icons shows nothing at all.
+  // They carry their own class and are stroked wherever they are used (see .icon-line in app.css).
+  const LINE_ICONS = Object.freeze(["create", "close"]);
+
   function icon(name) {
-    return "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">" + ICONS[name] + "</svg>";
+    return "<svg class=\"icon" + (LINE_ICONS.includes(name) ? " icon-line" : "") + "\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">" + ICONS[name] + "</svg>";
   }
 
   // Japanese runs get lang="ja" so they use a Japanese font and a roomier line height.
@@ -357,10 +362,18 @@
         format: idea.format && idea.format !== globalScope.NextIdeas.FORMAT_DRILL ? idea.format : "",
         fromIdea: true
       }));
+      // The title stays short; the topics it is about are listed right under it, every one of them.
+      const groups = idea.topicGroups || [];
+      const topics = groups.map(function (group) {
+        return "<div class=\"idea-topics\">" + (groups.length > 1 ? "<span class=\"idea-topics-label\">" + esc(group.label) + "</span>" : "")
+          + "<ul class=\"chips\" aria-label=\"" + esc(group.label) + "\">"
+          + group.topics.map(function (label) { return "<li class=\"chip\">" + rich(label) + "</li>"; }).join("") + "</ul></div>";
+      }).join("");
       return "<li class=\"card idea idea-" + esc(idea.kind) + "\" data-idea=\"" + esc(idea.id) + "\">"
         + "<p class=\"eyebrow\">" + esc(idea.kindLabel) + "</p>"
         + "<h3 class=\"idea-title\">" + rich(idea.title) + "</h3>"
-        + "<p class=\"idea-why\">" + esc(idea.why) + "</p>"
+        + topics
+        + "<p class=\"idea-why\">" + rich(idea.why) + "</p>"
         + (idea.formatLabel ? "<p class=\"fine\">Формат: " + esc(idea.formatLabel) + "</p>" : "")
         + "<div class=\"actions\"><a class=\"btn " + (idea.kind === "setup" ? "btn-quiet" : "btn-primary") + "\" data-idea-link href=\"" + esc(href) + "\">"
         + (idea.kind === "setup" ? "" : icon("create")) + "<span>" + esc(idea.cta || "Подготовить запрос") + "</span></a></div></li>";
@@ -368,10 +381,12 @@
     const notes = result.notes.map(function (note) { return "<p class=\"fine\">" + esc(note) + "</p>"; }).join("");
     const hasCreateIdea = result.ideas.some(function (idea) { return idea.kind !== "setup"; });
     return "<section class=\"ideas\" aria-labelledby=\"ideas-h\"><h2 id=\"ideas-h\">Что создать дальше</h2>"
-      + "<p class=\"fine\">Предложения строятся по вашему уроку, вашим темам и готовым занятиям. «Нет занятий по теме» значит, что тему ни разу не выбирали при создании. Это не проверка, что она прозвучала, и не оценка вашего знания.</p>"
       + notes
       + "<ol class=\"ideas-list\">" + items + "</ol>"
+      // What a click does and does not do stays in plain sight; how the ideas are chosen is one click away.
       + (hasCreateIdea ? "<p class=\"fine\">Откроется страница создания с готовым запросом, который можно изменить. Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там.</p>" : "")
+      + "<details class=\"help\"><summary>Как выбираются предложения</summary>"
+      + "<p class=\"fine\">По вашему уроку, вашим темам и готовым занятиям. «Ещё нет» значит только, что тему ни разу не выбирали при создании занятия. Это не проверка, что она прозвучала, и не оценка вашего знания.</p></details>"
       + "</section>";
   }
 
@@ -417,7 +432,8 @@
         + icon(ROUTES[name].icon) + "<span>" + esc(ROUTES[name].title) + "</span></a>";
     });
     const lesson = data.studyContext ? data.studyContext.currentLesson : null;
-    navEl.innerHTML = "<div class=\"brand\"><span class=\"brand-mark\" lang=\"ja\" aria-hidden=\"true\">日</span><span class=\"brand-name\">Мой японский</span></div>"
+    // The brand is the way Home: one link holding the logo tile and the app's name.
+    navEl.innerHTML = "<a class=\"brand\" href=\"#/home\" title=\"На главную\"><span class=\"brand-mark\" lang=\"ja\" aria-hidden=\"true\">日</span><span class=\"brand-name\">Мой японский</span></a>"
       + "<div class=\"nav-links\">" + items.join("")
       + (isDesktop() ? "<a class=\"nav-link\" href=\"/create\">" + icon("create") + "<span>Создать занятие</span></a>" : "") + "</div>"
       + "<p class=\"nav-note\">Minna no Nihongo, 2-е издание" + (lesson ? "<br>Урок " + lesson + " сейчас" : "") + "<br><a href=\"/library\">Таблица занятий</a>" + modeLine() + "</p>";
@@ -546,7 +562,7 @@
         + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"resume\" data-id=\"" + esc(resume.id) + "\">" + icon("play")
         + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : "Слушать") + "</span></button>"
         + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(resume.id) + "\">С начала</button>" : "")
-        + "<p class=\"fine\">Место, где вы остановились, хранится только в этом браузере. Между устройствами оно не переносится.</p>"
+        + "<p class=\"fine\">Место сохраняется только в этом браузере.</p>"
         + "</section>";
     } else if (ready.length === 0) {
       hero = "<section class=\"card\">" + emptyLibraryHtml() + "</section>";
@@ -554,28 +570,25 @@
 
     let lessonCard = "";
     if (context) {
-      const focus = (context.currentFocusTopicIds || []).map(topicText).join(", ");
+      // A short heading; the lesson's chosen topics are listed under it instead of inside it.
+      const focusIds = context.currentFocusTopicIds || [];
       lessonCard = "<section class=\"card lesson-card\" aria-labelledby=\"lesson-h\">"
         + "<p class=\"eyebrow\">Сейчас в учебнике</p>"
-        + "<h2 id=\"lesson-h\">Урок " + esc(context.currentLesson) + (focus ? ": " + focus : "") + "</h2>"
-        + (focus ? "" : "<p>Темы урока не выбраны. Выберите их в карточке учебного контекста на странице создания или прямо в разделе «Практика».</p>")
-        + "<p class=\"fine\">Пройденные уроки считаются «встречавшимися», а не «выученными».</p>"
-        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"quick\" data-value=\"lesson\">Практиковать урок " + esc(context.currentLesson) + "</button></div>"
+        + "<h2 id=\"lesson-h\">Урок " + esc(context.currentLesson) + "</h2>"
+        + (focusIds.length > 0
+          ? "<ul class=\"chips\" aria-label=\"Темы урока\">" + focusIds.map(function (id) { return "<li class=\"chip\">" + topicText(id) + "</li>"; }).join("") + "</ul>"
+          : "<p>Темы урока не выбраны. Выберите их в карточке учебного контекста на странице создания или прямо в разделе «Практика».</p>")
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"practice-lesson\">Практиковать урок " + esc(context.currentLesson) + "</button></div>"
         + "</section>";
     }
-
-    const quick = "<section aria-labelledby=\"quick-h\" class=\"quick\"><h2 id=\"quick-h\">Быстрая практика</h2><div class=\"tiles\">"
-      + "<button type=\"button\" class=\"tile\" data-action=\"quick\" data-value=\"lesson\"><strong>По уроку</strong><span>Занятия по темам, которые вы выберете</span></button>"
-      + "<button type=\"button\" class=\"tile\" data-action=\"quick\" data-value=\"review\"><strong>Повторение</strong><span>Текущий урок и прошлые темы вперемешку</span></button>"
-      + "<button type=\"button\" class=\"tile\" data-action=\"lessons\"><strong>Мои занятия</strong><span>" + ready.length + " " + F.pluralRu(ready.length, "готовое занятие", "готовых занятия", "готовых занятий") + "</span></button>"
-      + "</div></section>";
 
     const continueRow = ready.filter(function (record) { return !resume || record.id !== resume.id; })
       .filter(function (record) { return statusOf(record) !== "done"; })
       .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })
       .slice(0, 3);
     const continueSection = continueRow.length > 0
-      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2><a class=\"link\" href=\"#/lessons\">Все занятия</a></div>"
+      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2>"
+        + "<a class=\"link\" href=\"#/lessons\">Все занятия: " + ready.length + "</a></div>"
         + "<div class=\"scroller\">" + continueRow.map(function (record) { return episodeCard(record, { compact: true }); }).join("") + "</div></section>"
       : "";
 
@@ -587,12 +600,14 @@
         + "<a class=\"btn btn-quiet\" href=\"#/player\">Открыть очередь</a></div></section>"
       : "";
 
-    const createCard = "<section class=\"card\" aria-labelledby=\"home-create\"><h2 id=\"home-create\">Нужно что-то новое?</h2>"
+    // On a computer the sidebar's «Создать занятие» and the ideas above already lead to the creation page, so Home does
+    // not repeat them. A phone has neither, and is told where creating happens.
+    const createCard = isDesktop() ? "" : "<section class=\"card\" aria-labelledby=\"home-create\"><h2 id=\"home-create\">Нужно что-то новое?</h2>"
       + "<p>Новые занятия создаются на компьютере: выберите темы в «Практике» и нажмите «Создать занятие» либо откройте страницу создания.</p>"
       + "<div class=\"actions\">" + createLink(null, "Открыть страницу создания") + "</div></section>";
 
     return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
-      + modeNotice() + hero + lessonCard + ideasSection() + quick + continueSection + queueCard + createCard + "</div>";
+      + modeNotice() + hero + lessonCard + ideasSection() + continueSection + queueCard + createCard + "</div>";
   }
 
   // ---------------------------------------------------------------------------
@@ -972,10 +987,11 @@
       + "</div></section>" + queueSection + "</div>";
   }
 
-  // The mini player appears on every screen except the full player.
+  // The mini player appears on every screen except the full player, unless the learner has hidden it. Hidden, it stays
+  // hidden until playback is started again (learning-player.js decides that), and the full player still works.
   function renderMini() {
     const state = player.getState();
-    if (!state.current || ui.route.name === "player") {
+    if (!state.current || ui.route.name === "player" || state.miniDismissed) {
       miniEl.hidden = true;
       miniEl.innerHTML = "";
       appEl.removeAttribute("data-has-mini");
@@ -988,7 +1004,8 @@
     miniEl.innerHTML = "<div class=\"mini-bar\" aria-hidden=\"true\"><span id=\"miniBar\" style=\"width:" + (duration ? Math.round(state.position / duration * 100) : 0) + "%\"></span></div>"
       + "<a class=\"mini-open\" href=\"#/player\" aria-label=\"Открыть плеер: " + esc(record.title) + "\"><span class=\"mini-title\">" + rich(record.title) + "</span>"
       + "<span class=\"mini-time\" id=\"miniTime\">" + F.formatTime(state.position) + " / " + F.formatTime(duration) + "</span></a>"
-      + "<button type=\"button\" class=\"icon-btn big\" id=\"miniBtn\" data-action=\"toggle\" aria-label=\"" + (state.playing ? "Пауза" : "Играть") + "\">" + icon(state.playing ? "pause" : "play") + "</button>";
+      + "<button type=\"button\" class=\"icon-btn big\" id=\"miniBtn\" data-action=\"toggle\" aria-label=\"" + (state.playing ? "Пауза" : "Играть") + "\">" + icon(state.playing ? "pause" : "play") + "</button>"
+      + "<button type=\"button\" class=\"icon-btn mini-close\" id=\"miniClose\" data-action=\"mini-close\" aria-label=\"Скрыть плеер\" title=\"Скрыть плеер\">" + icon("close") + "</button>";
   }
 
   // Cheap per-event update: no re-render, so focus and the slider are not disturbed.
@@ -996,6 +1013,7 @@
   let lastPlaying = null;
   let lastQueueKey = "";
   let lastErrorKey = "";
+  let lastMiniDismissed = false;
   function onPlayerChange(state) {
     const queueKey = state.queue.map(function (entry) { return entry.id; }).join(",");
     const errorKey = state.error ? state.error.id + state.error.message : "";
@@ -1006,6 +1024,7 @@
       lastPlaying = state.playing;
       lastQueueKey = queueKey;
       lastErrorKey = errorKey;
+      lastMiniDismissed = state.miniDismissed;
       if (ui.route.name === "player") {
         renderMain();
       }
@@ -1016,6 +1035,14 @@
         toast(state.error.message);
       }
       return;
+    }
+    if (state.miniDismissed !== lastMiniDismissed) {
+      // The mini player was hidden, or is wanted again because something started playing (a tap, a headset button).
+      // Only the bar is redrawn; focus moves to the page only if it was on a control that is now gone.
+      lastMiniDismissed = state.miniDismissed;
+      const selector = miniEl.contains(doc.activeElement) ? focusSelector() : null;
+      renderMini();
+      restoreFocus(selector);
     }
     if (state.playing !== lastPlaying) {
       lastPlaying = state.playing;
@@ -1133,6 +1160,16 @@
       case "toggle":
         player.toggle();
         break;
+      case "mini-close":
+        // Pauses and keeps the place; nothing is deleted. Home is redrawn so «Продолжить» shows where it stopped.
+        if (player.dismissMini()) {
+          const state = player.getState();
+          rerender();
+          toast(state.resumeId && state.resumeId === state.currentId
+            ? "Плеер скрыт, место сохранено. Продолжить можно на Главной."
+            : "Плеер скрыт, место сохранено.");
+        }
+        break;
       case "skip":
         player.skip(Number(value));
         break;
@@ -1175,11 +1212,8 @@
           go("#/player");
         }
         break;
-      case "quick":
-        go(value === "review" ? "#/practice/review" : "#/practice/lesson");
-        break;
-      case "lessons":
-        go("#/lessons");
+      case "practice-lesson":
+        go("#/practice/lesson");
         break;
       case "publish":
         if (publishPanel && isDesktop()) {

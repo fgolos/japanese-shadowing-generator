@@ -292,6 +292,129 @@ test("a test tone alone leaves nothing to resume, and an old saved test resume i
   assert.equal(old.storage.raw().resumeId, null);
 });
 
+// ---- hiding the mini player (issue #49) ---------------------------------------------------------------------------
+// The rule: hiding pauses and keeps everything; it stays hidden, across reloads too, until the learner starts playback
+// or switches episode. Loading the resume episode after a reload is not such a start.
+
+const reopen = (storage) => {
+  const audio = new FakeAudio();
+  return { audio, player: createPlayer({ audio, storage, audioUrl: (id) => `/audio/${id}`, getEpisode: (id) => RECORDS[id] || null }) };
+};
+
+test("hiding the mini player pauses, keeps the place, the resume episode, the queue and the listened marks, and deletes nothing", () => {
+  const saved = { version: 1, positions: { b: 12 }, completed: { c: true }, queue: ["b", "c"], resumeId: null, speed: 1.25 };
+  const { audio, player, storage } = setup({ saved });
+  assert.equal(player.getState().miniDismissed, false, "a store saved before this feature is simply not hidden");
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  audio.tickTo(37.4);
+  assert.equal(audio.paused, false);
+
+  assert.equal(player.dismissMini(), true);
+  assert.equal(audio.paused, true, "nothing keeps playing unseen");
+  const state = player.getState();
+  assert.deepEqual([state.miniDismissed, state.playing, state.currentId, state.position], [true, false, "a", 37.4], "the episode stays loaded where it was");
+  assert.deepEqual([state.resumeId, state.resumePosition], ["a", 37], "Home can still offer to continue");
+  assert.deepEqual(state.queue.map((record) => record.id), ["b", "c"]);
+  assert.deepEqual(storage.raw(), {
+    version: 1, positions: { a: 37, b: 12 }, completed: { c: true }, queue: ["b", "c"], resumeId: "a", speed: 1.25, miniDismissed: true
+  }, "only the place and the hidden flag were written: nothing is finished, removed or reordered");
+  assert.equal(audio.plays, 1);
+});
+
+test("hiding a paused mini player works too, and with nothing loaded there is nothing to hide", () => {
+  const empty = setup();
+  assert.equal(empty.player.dismissMini(), false);
+  assert.equal(empty.player.getState().miniDismissed, false);
+  assert.equal(empty.storage.raw(), null, "nothing was written");
+
+  const { audio, player, storage } = setup();
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  audio.tickTo(20);
+  player.pause();
+  assert.equal(player.dismissMini(), true);
+  assert.deepEqual([player.getState().miniDismissed, storage.raw().positions.a, storage.raw().resumeId], [true, 20, "a"]);
+});
+
+test("a hidden mini player stays hidden across a reload: restoring the resume episode is not a reason to show it", () => {
+  const first = setup();
+  first.player.playEpisode("a");
+  first.audio.loadMetadata(100);
+  first.audio.tickTo(37);
+  first.player.dismissMini();
+
+  const { audio, player } = reopen(first.storage);
+  player.reconcile();
+  assert.equal(player.prepareResume(), true, "the full player still gets the episode, paused");
+  audio.loadMetadata(100);
+  const state = player.getState();
+  assert.deepEqual([state.miniDismissed, state.currentId, state.playing, state.position, state.resumeId], [true, "a", false, 37, "a"]);
+  assert.equal(audio.plays, 0);
+
+  // What does not count as starting playback keeps it hidden.
+  player.seek(50);
+  player.skip(-15);
+  player.setSpeed(1.5);
+  player.enqueue("b");
+  player.dequeue("b");
+  player.pause();
+  assert.equal(player.previous(), true, "restarting the same episode from its start");
+  assert.equal(player.getState().miniDismissed, true);
+  assert.equal(first.storage.raw().miniDismissed, true);
+});
+
+test("starting or resuming playback, or switching episode, shows the mini player again", () => {
+  const cases = {
+    "the same episode is played from a card": (p) => p.playEpisode("a"),
+    "play is pressed in the full player": (p) => p.play(),
+    "the toggle is pressed": (p) => p.toggle(),
+    "a different episode is started": (p) => p.playEpisode("b"),
+    "the queue is started": (p) => p.startQueue(),
+    "the next episode is chosen while paused": (p) => p.next()
+  };
+  for (const [name, start] of Object.entries(cases)) {
+    const { audio, player, storage } = setup({ saved: { version: 1, positions: {}, completed: {}, queue: ["a", "b"], resumeId: null, speed: 1 } });
+    player.playEpisode("a");
+    audio.loadMetadata(100);
+    audio.tickTo(10);
+    player.dismissMini();
+    assert.equal(player.getState().miniDismissed, true, name);
+    start(player);
+    assert.equal(player.getState().miniDismissed, false, name);
+    assert.equal(storage.raw().miniDismissed, false, `${name}: and it is remembered`);
+    assert.deepEqual(storage.raw().queue, ["a", "b"], `${name}: the queue is as it was`);
+  }
+});
+
+test("whatever starts the sound brings the mini player back, so audio never plays with no visible control", () => {
+  const { audio, player } = setup();
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  player.dismissMini();
+
+  // A late "play" event for an element that has been paused again is stale and changes nothing.
+  audio.fire("play");
+  assert.deepEqual([player.getState().miniDismissed, player.getState().playing], [true, false]);
+
+  // A headset or lock-screen button starts the element directly, without this player's own play().
+  audio.paused = false;
+  audio.fire("play");
+  assert.deepEqual([player.getState().miniDismissed, player.getState().playing], [false, true]);
+});
+
+test("subscribers hear about hiding and showing, so the screen can follow", () => {
+  const { audio, player } = setup();
+  const seen = [];
+  player.subscribe((state) => seen.push(state.miniDismissed));
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  player.dismissMini();
+  assert.equal(seen.at(-1), true);
+  player.play();
+  assert.equal(seen.at(-1), false);
+});
+
 test("a load error outside a queue just stops, with a message", () => {
   const { audio, player } = setup();
   player.playEpisode("a");
