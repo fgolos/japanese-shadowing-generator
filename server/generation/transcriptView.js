@@ -27,6 +27,9 @@ function buildTranscriptPayload(record) {
   return {
     status: "ok",
     lessonId: source.lessonId,
+    // Which stored version of the episode these lines and timings belong to. The page compares it with the
+    // revision of the audio it has loaded, and uses the timings only when they are the same.
+    revision: typeof source.revision === "string" ? source.revision : null,
     title: (custom || generated).slice(0, 300),
     // "real": has audio and timings; "text_only": a text scaffold, nothing to play.
     kind: source.storageKind === "episode_real_package" ? "real" : "text_only",

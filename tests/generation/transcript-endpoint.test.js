@@ -115,7 +115,7 @@ test("an episode's transcript is its text and timings only: no audio, no saved r
     assert.ok(raw.length < 3000, `a lean answer, not a package (${raw.length} bytes)`);
 
     const body = JSON.parse(raw);
-    assert.deepEqual(Object.keys(body).sort(), ["episode", "hasSync", "kind", "lessonId", "status", "sync", "title"]);
+    assert.deepEqual(Object.keys(body).sort(), ["episode", "hasSync", "kind", "lessonId", "revision", "status", "sync", "title"]);
     assert.deepEqual([body.status, body.lessonId, body.kind, body.hasSync, body.title], ["ok", lessonId, "real", true, "Слушаю и повторяю"]);
     assert.deepEqual(body.episode.sections.map((section) => [section.id, section.type, section.steps.map((step) => step.id)]),
       [["intro", "brief_intro", ["intro-1"]], ["repeat", "progressive_sentences", ["repeat-1"]]]);
@@ -255,5 +255,127 @@ test("the route sends nothing to any other service and is not a way to the audio
     assert.deepEqual(seen, []);
     const source = fs.readFileSync(path.join(__dirname, "..", "..", "server", "generation", "transcriptView.js"), "utf8");
     assert.ok(!/supabase|azure|fetch\(|https?:\/\//i.test(source.replace(/\/\/.*$/gm, "")));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Revisions: the audio a page loaded and the timings it reads must be the same stored version.
+// ---------------------------------------------------------------------------------------------------------------
+
+// Two versions of one episode: other sentences and other timings, the very same length of audio.
+function versionOf(label, sentence, sync) {
+  return realPackage("Одно занятие", {
+    generationResult: { kind: "episode_v1_podcast_drill_real", formatVersion: "episode_v1", episode: {
+      format: "podcast_drill", episode_type: "progressive_grammar_drill", title: "Одно занятие", topic: "t", language: "ja",
+      sections: [{ id: "main", type: "progressive_sentences", steps: [
+        { id: "line-1", role: "speaker_female_ja", interaction: "repeat", text: sentence, repeatCount: 1, pauseAfterMs: 4000 }
+      ] }]
+    } },
+    sync,
+    audioBuffer: Buffer.from(`${label}-audio-bytes`.padEnd(40, "."))
+  });
+}
+const SYNC_A = { durationMs: 12000, instances: [{ instanceId: "a1", sourceStepId: "line-1", startMs: 0, speechEndMs: 2000, endMs: 6000 }] };
+const SYNC_B = { durationMs: 12000, instances: [{ instanceId: "b1", sourceStepId: "line-1", startMs: 3000, speechEndMs: 5000, endMs: 9000 }] };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const getJson = async (target) => { const response = await fetch(target); return { status: response.status, body: await response.json().catch(() => null), response }; };
+const getAudio = async (origin, id, query) => {
+  const response = await fetch(`${origin}/api/library/lessons/${id}/audio${query || ""}`);
+  return { status: response.status, revision: response.headers.get("x-episode-revision"), text: response.status === 200 ? await response.text() : null };
+};
+const catalogRevision = async (origin, id) => (await getJson(`${origin}/api/library/episodes`)).body.episodes.find((entry) => entry.id === id).audioRevision;
+
+test("the audio and the text of a revision are asked for by that revision: another active version never answers for it", async () => {
+  await withServer(async ({ origin, store }) => {
+    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
+    assert.equal(await catalogRevision(origin, lessonId), "initial", "the catalog names the revision the audio will come from");
+
+    await store.replaceLessonPackage(lessonId, versionOf("B", "みずをください", SYNC_B));
+    const revB = await catalogRevision(origin, lessonId);
+    assert.match(revB, UUID);
+
+    // No revision: the active one (as before), and it says which.
+    const active = await getAudio(origin, lessonId);
+    assert.deepEqual([active.status, active.revision, active.text.startsWith("B-audio")], [200, revB, true]);
+    // A pinned revision: exactly that one, active or not.
+    const pinnedA = await getAudio(origin, lessonId, "?rev=initial");
+    assert.deepEqual([pinnedA.status, pinnedA.revision, pinnedA.text.startsWith("A-audio")], [200, "initial", true]);
+    const pinnedB = await getAudio(origin, lessonId, `?rev=${revB}`);
+    assert.deepEqual([pinnedB.status, pinnedB.revision, pinnedB.text.startsWith("B-audio")], [200, revB, true]);
+
+    // The text, the same way: A's timings come only with A's text, whatever is active.
+    const textA = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=initial`)).body;
+    assert.equal(textA.revision, "initial");
+    assert.match(textA.episode.sections[0].steps[0].text, /あめ/);
+    assert.deepEqual(textA.sync.instances.map((entry) => entry.startMs), [0]);
+    const textB = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=${revB}`)).body;
+    assert.equal(textB.revision, revB);
+    assert.match(textB.episode.sections[0].steps[0].text, /みず/);
+    assert.deepEqual(textB.sync.instances.map((entry) => entry.startMs), [3000]);
+    const unpinned = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript`)).body;
+    assert.equal(unpinned.revision, revB, "without a revision it is the active one, and says so");
+  });
+});
+
+test("a revision that is no longer stored is refused with 410, for the audio and the text alike; restoring brings the older one back", async () => {
+  await withServer(async ({ origin, store }) => {
+    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
+    await store.replaceLessonPackage(lessonId, versionOf("B", "みずをください", SYNC_B));
+    const revB = await catalogRevision(origin, lessonId);
+    await store.replaceLessonPackage(lessonId, versionOf("C", "おちゃをください", SYNC_A));
+    const revC = await catalogRevision(origin, lessonId);
+
+    // Only the active and the previous version are kept: A is gone, so is its text.
+    for (const target of [`/api/library/lessons/${lessonId}/audio?rev=initial`, `/api/library/lessons/${lessonId}/transcript?rev=initial`]) {
+      const gone = await getJson(origin + target);
+      assert.equal(gone.status, 410, target);
+      assert.deepEqual(gone.body.errorCodes, ["LIBRARY_REVISION_NOT_FOUND"]);
+      assert.ok(!JSON.stringify(gone.body).includes("あめ"), "a refusal carries no text");
+    }
+    assert.equal((await getAudio(origin, lessonId, `?rev=${revB}`)).text.slice(0, 7), "B-audio", "the previous version is still served");
+
+    // Restoring the previous version makes B active again; C is now the retained one, and both are served.
+    await store.restorePreviousLessonVersion(lessonId);
+    assert.equal(await catalogRevision(origin, lessonId), revB);
+    assert.equal((await getAudio(origin, lessonId)).revision, revB);
+    assert.equal((await getAudio(origin, lessonId, `?rev=${revC}`)).text.slice(0, 7), "C-audio");
+    assert.equal((await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=${revC}`)).body.revision, revC);
+    assert.equal((await getAudio(origin, lessonId, `?rev=${revB}`)).text.slice(0, 7), "B-audio", "the same revision, the same bytes after a restore");
+
+    // Restore once more: C active, B retained, and a revision that came back is the same revision.
+    await store.restorePreviousLessonVersion(lessonId);
+    assert.equal(await catalogRevision(origin, lessonId), revC);
+  });
+});
+
+test("a revision is a stored version id and nothing else: malformed values are 400, unknown ones 410, and no path is ever built from it", async () => {
+  await withServer(async ({ origin, port, store }) => {
+    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
+    for (const bad of ["", "abc", "..", "..%2F..%2Fetc", "initial%00", "INITIAL", "11111111-1111-1111-1111-11111111111", "a".repeat(500)]) {
+      for (const route of ["audio", "transcript"]) {
+        const refused = await rawGet(port, `/api/library/lessons/${lessonId}/${route}?rev=${bad}`, { Host: `127.0.0.1:${port}` });
+        assert.equal(refused.status, 400, `${route} rev=${bad}`);
+        assert.ok(!refused.body.includes("root:") && !refused.body.includes("あめ"));
+      }
+    }
+    // Valid but unknown: gone. And a valid revision of an episode that does not exist is just not found.
+    const unknown = "11111111-1111-4111-8111-111111111111";
+    assert.equal((await getAudio(origin, lessonId, `?rev=${unknown}`)).status, 410);
+    assert.equal((await getJson(`${origin}/api/library/lessons/${UNKNOWN_UUID}/transcript?rev=initial`)).status, 404);
+    assert.equal((await getAudio(origin, UNKNOWN_UUID, "?rev=initial")).status, 404);
+  });
+});
+
+test("only a playable episode has an audio revision in the catalog; the publication record is untouched by it", async () => {
+  await withServer(async ({ origin, store }) => {
+    const real = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
+    const textOnly = await store.saveLessonPackage(textOnlyPackage("Только текст"));
+    const list = (await getJson(`${origin}/api/library/episodes`)).body.episodes;
+    assert.equal(list.find((entry) => entry.id === real.lessonId).audioRevision, "initial");
+    assert.equal("audioRevision" in list.find((entry) => entry.id === textOnly.lessonId), false);
+    const { toLibraryRecord } = require("../../server/generation/libraryEpisodeView");
+    const entry = (await store.listLessons()).find((candidate) => candidate.lessonId === real.lessonId);
+    assert.equal("audioRevision" in toLibraryRecord(entry), false, "other callers get the record exactly as before");
   });
 });

@@ -28,7 +28,9 @@
     noText: "В этом занятии нет текста для показа. Звук работает как обычно.",
     noSync: "У этого занятия нет данных о времени. Текст показан без подсветки, и нажатие на фразу не перематывает звук.",
     damaged: "Часть данных о времени повреждена и пропущена. Подсветка может отсутствовать у некоторых фраз.",
-    stale: "Данные о времени не подходят к этому звуку (занятие могли создать заново). Текст показан без подсветки, и нажатие на фразу не перематывает звук."
+    stale: "Данные о времени не подходят к этому звуку (занятие могли создать заново). Текст показан без подсветки, и нажатие на фразу не перематывает звук.",
+    unproven: "Не удалось убедиться, что текст и время относятся именно к этой записи (занятие могли создать заново). Текст показан без подсветки, и нажатие на фразу не перематывает звук.",
+    revisionGone: "Эта запись занятия уже заменена другой версией (его создали заново или вернули прежнюю версию), поэтому текст с подсветкой не показан. Обновите страницу, чтобы слушать актуальную версию."
   });
 
   function esc(value) {
@@ -77,19 +79,39 @@
       return Boolean(mounted && mounted.id === id && mounted.container.isConnected !== false && doc.contains(mounted.container));
     }
 
+    // The revision of the recording the player has really loaded (read from the URL it gave the audio element).
+    function loadedRevision() {
+      const state = deps.player.getState();
+      return state && typeof state.audioRevision === "string" && state.audioRevision ? state.audioRevision : null;
+    }
+
     // --- loading ---------------------------------------------------------------------------
 
-    function startLoad(id) {
-      const current = { id, status: "loading", token: Symbol(id) };
+    // The text and timings are asked for by the revision of the recording that is loaded, not for "whatever is active
+    // now": a regeneration or a restore in another tab can change the active version while this audio keeps playing.
+    function startLoad(id, revision) {
+      const current = { id, rev: revision || null, status: "loading", token: Symbol(id) };
       entry = current;
-      deps.api.getTranscript(id).then(function (payload) {
+      deps.api.getTranscript(id, current.rev).then(function (payload) {
         if (entry !== current) {
+          return;
+        }
+        // The recording may have been replaced while the request was out: ask again for the one that is loaded now.
+        if (loadedRevision() !== current.rev && deps.player.getState().currentId === id) {
+          startLoad(id, loadedRevision());
+          if (stillMounted(id)) {
+            paint();
+          }
           return;
         }
         const clean = core.sanitizeTranscriptPayload(payload);
         if (!clean.ok) {
           current.status = "error";
           current.error = clean.reason === "no_text" ? "noText" : "malformed";
+        } else if (current.rev && payload.revision !== current.rev) {
+          // Asked for one revision, answered with another: never use its timings.
+          current.status = "error";
+          current.error = "revisionGone";
         } else {
           current.status = "ready";
           current.title = clean.title;
@@ -97,6 +119,9 @@
           current.hasSync = clean.hasSync && clean.instances.length > 0;
           current.syncDamaged = clean.syncDamaged;
           current.stale = false;
+          // Timings are trusted only for the exact recording they were made with. Without a revision on the loaded
+          // audio there is nothing to compare, so the text is shown, but never as cues.
+          current.unproven = !current.rev || payload.revision !== current.rev;
           // The shared view model groups the lines by section and merges repeated ones, as the local page does.
           const lesson = lessonModel.normalizeEpisodePreviewLesson({ title: clean.title, sections: clean.episode.sections.map(function (section) {
             return { id: section.id, type: section.type, steps: section.steps };
@@ -111,7 +136,7 @@
           return;
         }
         current.status = "error";
-        current.error = error && error.status === 404 ? "notFound" : "network";
+        current.error = error && error.status === 410 ? "revisionGone" : (error && error.status === 404 ? "notFound" : "network");
         if (stillMounted(id)) {
           paint();
         }
@@ -121,12 +146,15 @@
     // --- drawing ---------------------------------------------------------------------------
 
     function syncUsable() {
-      return Boolean(entry && entry.status === "ready" && entry.hasSync && !entry.stale);
+      return Boolean(entry && entry.status === "ready" && entry.hasSync && !entry.stale && !entry.unproven);
     }
 
     function notice() {
       if (!entry || entry.status !== "ready") {
         return "";
+      }
+      if (entry.unproven && entry.hasSync) {
+        return MESSAGES.unproven;
       }
       if (!entry.hasSync) {
         return MESSAGES.noSync;
@@ -162,13 +190,21 @@
         container.innerHTML = "<p class=\"notice notice-error\" role=\"alert\">" + esc(MESSAGES[entry.error] || MESSAGES.network) + "</p>"
           + (entry.error === "network" || entry.error === "malformed"
             ? "<div class=\"actions\"><button type=\"button\" class=\"btn btn-quiet btn-small\" data-transcript-retry>Повторить</button></div>"
-            : "");
+            : (entry.error === "revisionGone"
+              ? "<div class=\"actions\"><button type=\"button\" class=\"btn btn-quiet btn-small\" data-transcript-reload>Обновить страницу</button></div>"
+              : ""));
         mounted.body = null;
         const retry = container.querySelector("[data-transcript-retry]");
         if (retry) {
           retry.addEventListener("click", function () {
-            startLoad(mounted.id);
+            startLoad(mounted.id, loadedRevision());
             paint();
+          });
+        }
+        const reload = container.querySelector("[data-transcript-reload]");
+        if (reload) {
+          reload.addEventListener("click", function () {
+            win.location.reload();
           });
         }
         return;
@@ -263,7 +299,18 @@
 
     // Called on every change of the player. Cheap: it draws only when the line or the repetition changes.
     function update(state) {
-      if (!mounted || !mounted.body || !entry || entry.status !== "ready" || !state || state.currentId !== mounted.id) {
+      if (!mounted || !entry || !state || state.currentId !== mounted.id) {
+        return;
+      }
+      // The recording given to the audio element changed under the same episode (another version was loaded):
+      // what is shown belongs to the old one, so it is read again for the new one before any cue is drawn.
+      const liveRevision = typeof state.audioRevision === "string" && state.audioRevision ? state.audioRevision : null;
+      if (entry.rev !== liveRevision) {
+        startLoad(mounted.id, liveRevision);
+        paint();
+        return;
+      }
+      if (!mounted.body || entry.status !== "ready") {
         return;
       }
       if (entry.hasSync && !entry.stale) {
@@ -297,11 +344,11 @@
       if (!container || !id) {
         return;
       }
-      const sameEpisode = Boolean(entry && entry.id === id);
+      const sameEpisode = Boolean(entry && entry.id === id && entry.rev === loadedRevision());
       mounted = { id, container, body: null };
       if (!sameEpisode) {
         suspended = false;
-        startLoad(id);
+        startLoad(id, loadedRevision());
       }
       paint();
     }
@@ -320,7 +367,7 @@
       update,
       isFollowing: function () { return follow; },
       isSuspended: function () { return suspended; },
-      state: function () { return entry ? { id: entry.id, status: entry.status, error: entry.error || null, stale: Boolean(entry.stale), hasSync: Boolean(entry.hasSync) } : null; }
+      state: function () { return entry ? { id: entry.id, revision: entry.rev, status: entry.status, error: entry.error || null, stale: Boolean(entry.stale), unproven: Boolean(entry.unproven), hasSync: Boolean(entry.hasSync) } : null; }
     };
   }
 

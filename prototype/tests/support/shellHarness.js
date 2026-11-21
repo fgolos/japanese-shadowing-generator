@@ -283,7 +283,7 @@ async function withServer(fn) {
   }
 
   try {
-    await fn({ origin, ids, open, base });
+    await fn({ origin, ids, open, base, store });
   } finally {
     // Let every page finish what it started (its start-up makes several requests in a row) before closing it:
     // a closed jsdom window has no document or history left for a late continuation to use.

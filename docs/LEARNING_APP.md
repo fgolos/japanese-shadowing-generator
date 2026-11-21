@@ -139,12 +139,39 @@ What «Слушать с текстом» shows is the logic of the episode page
   not the episode page's (0.8 / 1 / 1.2 / 1.5).
 - If the text cannot be shown, the sound goes on and a Russian notice says why: the text is missing or damaged,
   the episode has no timings (text without highlight), the timings do not fit this audio (more than 5 s off the end of
-  the recording, e.g. it was regenerated; highlight and seeking are switched off), or the request failed (with «Повторить»).
+  the recording; highlight and seeking are switched off), they cannot be proven to belong to this recording (see
+  "Text and audio are the same version" below), or the request failed (with «Повторить»).
   A text-only episode shows its text and nothing to play.
+
+### Text and audio are the same version
+
+An episode can be made again, or an earlier version restored, in another tab while this one is still playing the old
+recording, and two versions can have the same length, so a duration check proves nothing. The two are therefore tied
+by the stored version's id (its *revision*), not by guesswork:
+
+- The lean list (`GET /api/library/episodes`) gives each playable episode an `audioRevision`: the id of its active
+  stored version, read from the small version pointers (never the MP3s).
+- The player asks for its audio as `/audio?rev=<revision>` and reads the revision back **from the URL it gave the audio
+  element**, not from the list, which may be newer. A later catalog never rewrites it.
+- The transcript is asked for as `/transcript?rev=<that revision>` and its answer must name the same revision.
+  A version that is active meanwhile cannot answer for it.
+- The server keeps the active and the previous version. Asking for either gives exactly that version (so a tab that
+  was playing the previous one keeps correct text and timings, and a restore brings the same revision, with the same
+  bytes, back). Asking for any other valid revision gives `410` («Эта версия занятия уже заменена другой.»), a malformed
+  one `400`; no path is ever built from it. With no `?rev=` both endpoints answer with the active version, as before
+  (the episode page uses that).
+- If the proof is missing the text may be shown but **never as cues**: no highlight and a press on a line does not seek.
+  A revision that is gone shows only the explanation «Эта запись занятия уже заменена другой версией…» with «Обновить
+  страницу» (a reload plays the active version). If the revision the player holds changes under the same episode, or an
+  answer arrives for a recording that has been replaced, the view asks again for the loaded one and drops the stale answer.
+- The MP3 is not downloaded or hashed in the browser for any of this.
+- Not covered: the episode page (`/episodes/:id`) reads the active version for both audio and text, and the hand-over
+  of a position between the two pages is a second count, not a revision check.
 
 ### The transcript endpoint
 
-`GET /api/library/lessons/:lessonId/transcript` returns only the title, the lines of the episode (sections, roles,
+`GET /api/library/lessons/:lessonId/transcript[?rev=<revision>]` returns only the title, the `revision` of the stored
+version, the lines of the episode (sections, roles,
 text with furigana) and the timings (`instanceId`, `sourceStepId`, `startMs`, `speechEndMs`, `endMs`). It is a
 whitelist (`server/generation/transcriptView.js`): no audio (not even as base64), no saved generation inputs, settings,
 diagnostics or study metadata. It is read-only and, like the publication endpoints, accepted only from this computer
@@ -197,8 +224,9 @@ Enter or Space, also on a phone).
 
 ## The audio endpoint
 
-`GET|HEAD /api/library/lessons/:lessonId/audio` streams the active version's MP3 as `audio/mpeg`
-with `Accept-Ranges: bytes`. Single ranges return `206` with `Content-Range`; an unsatisfiable or
+`GET|HEAD /api/library/lessons/:lessonId/audio[?rev=<revision>]` streams an MP3 as `audio/mpeg`
+with `Accept-Ranges: bytes`: the active version's, or with `?rev=` exactly that stored version (the response names it
+in `X-Episode-Revision`; a revision no longer stored gives `410`, a malformed one `400`). Single ranges return `206` with `Content-Range`; an unsatisfiable or
 malformed range returns `416`; a malformed id returns `400`; an unknown episode or one without audio
 returns `404`. Only the episode UUID is read from the request. No filesystem path is exposed. It
 streams from the file instead of base64 inside JSON, so seeking works.
@@ -260,10 +288,17 @@ the server's validated results.
   hostile markup, a late response for an episode already left, the hand-over both ways and the one-voice lock.
 - `prototype/tests/transcript-core.test.js`, `prototype/tests/playback-lock.test.js`,
   `tests/generation/transcript-endpoint.test.js`: the shared transcript logic (ruby, repeat dots, highlight, data
-  limits), the lock, and the endpoint (whitelist, guard, ids, damaged files).
+  limits), the lock, and the endpoint (whitelist, guard, ids, damaged files, revisions: pinned audio and text, 410
+  for a version no longer stored, 400 for malformed ones, restore).
+- `prototype/tests/audio-revision.ui.test.js`: two versions of one episode with different sentences and timings and the
+  same length of audio. Version A plays, B becomes active, then the text mode is entered: B's timings cannot highlight
+  or seek A's audio; after a reload B is in step; restoring an older version; a version that is no longer stored says
+  so with no cues; audio without a revision and an answer for another revision get no cues; the races in the text view
+  (a late answer for a replaced recording, a recording replaced with no event in between).
 - A real-browser run (headless Edge, mock mode, a silent MP3 as long as its sync data, widths 900, 1024 and 1440)
   covers real media events: the highlight through speech and pause, seeking, real scrolling, the queue, reload and the
-  hand-over.
+  hand-over; and, with a disposable library whose episode is replaced and restored while a tab plays, the revision
+  checks above.
 
 They use fake MP3 bytes and a fake media element. They check the wiring and the transport, **not** that
 a given browser or iPhone decodes the audio.
@@ -288,6 +323,9 @@ npm run dev
    the line being spoken is highlighted. Click a line: it plays from there. Tick «Следить за текстом», scroll by hand,
    press «К текущей фразе». Press «Слушать»: still the same place, still playing. «Страница занятия» and «Открыть в
    новом плеере» pass the position to each other and only one of them plays.
+   **Versions (disposable library only):** play an episode, then regenerate it (mock mode) in another tab; in the
+   playing tab press «Слушать с текстом»: the text is still the one that matches the sound. After a reload the new
+   version's sound and text go together. If it was replaced twice, the old tab says so and offers «Обновить страницу».
 5. **Resume:** pause, then reload the page. Home shows "Продолжить с mm:ss"; the audio is not playing.
    Press it: playback continues from that point.
    **Hide the mini player:** while something plays, press the round «Скрыть плеер» button at the right of the bottom bar.

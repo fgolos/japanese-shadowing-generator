@@ -424,7 +424,8 @@ function createAppServer(options) {
         }
         try {
           const entries = await libraryStore.listLessons();
-          sendJson(res, 200, { status: "ok", ...searchLibrary(entries, parsed.params, minnaCatalog) });
+          const revisions = await libraryStore.listLessonRevisions();
+          sendJson(res, 200, { status: "ok", ...searchLibrary(entries, { ...parsed.params, revisions }, minnaCatalog) });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -459,8 +460,9 @@ function createAppServer(options) {
           lessonId = "";
         }
         try {
-          const audio = await libraryStore.getLessonAudioFile(lessonId);
-          serveAudioFile(req, res, audio.filePath, audio.byteLength);
+          // `?rev=` pins the revision the page was told about: that exact audio, or 410, never another version.
+          const audio = await libraryStore.getLessonAudioFile(lessonId, url.searchParams.has("rev") ? url.searchParams.get("rev") : null);
+          serveAudioFile(req, res, audio.filePath, audio.byteLength, audio.revision);
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -490,7 +492,9 @@ function createAppServer(options) {
           lessonId = "";
         }
         try {
-          sendJson(res, 200, buildTranscriptPayload(await libraryStore.readLessonTranscript(lessonId)));
+          // `?rev=` asks for the text of the exact revision of the audio the player has loaded.
+          const rev = url.searchParams.has("rev") ? url.searchParams.get("rev") : null;
+          sendJson(res, 200, buildTranscriptPayload(await libraryStore.readLessonTranscript(lessonId, rev)));
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -1004,6 +1008,17 @@ function sendLibraryApiError(res, error) {
     return true;
   }
 
+  if (code === "LIBRARY_REVISION_NOT_FOUND") {
+    sendJson(res, 410, {
+      status: "error",
+      retryable: false,
+      errorCodes: [code],
+      userMessage: "Эта версия занятия уже заменена другой.",
+      errorMessage
+    });
+    return true;
+  }
+
   if (code === "LIBRARY_SOURCE_INPUTS_NOT_FOUND") {
     sendJson(res, 404, {
       status: "error",
@@ -1363,8 +1378,8 @@ function parseByteRange(rangeHeader, size) {
 
 // Streams one MP3 with single-range support (what an audio element needs to seek).
 // 200 full, 206 partial, 416 for an unsatisfiable or malformed range; HEAD sends headers only.
-function serveAudioFile(req, res, filePath, size) {
-  const baseHeaders = { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Cache-Control": "private, no-cache" };
+function serveAudioFile(req, res, filePath, size, revision) {
+  const baseHeaders = { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Cache-Control": "private, no-cache", ...(revision ? { "X-Episode-Revision": revision } : {}) };
   // RFC 9110: a last-byte-pos at or past the end means "to the end"; only a start past the
   // end is unsatisfiable. Players that ask for fixed-size chunks rely on this.
   let rangeHeader = req.headers.range;

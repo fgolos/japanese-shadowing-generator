@@ -20,8 +20,8 @@ const MODE = "learningApp.playerMode";
 const FOLLOW = "jsg.playback.followTranscript";
 const LOADING = "Загружаю текст…";
 
-const transcriptUrl = (id) => `/api/library/lessons/${id}/transcript`;
-const isTranscript = (entry) => /\/transcript$/.test(entry.url);
+const transcriptUrl = (id, revision = "initial") => `/api/library/lessons/${id}/transcript?rev=${revision}`;
+const isTranscript = (entry) => /\/transcript(\?|$)/.test(entry.url);
 
 const savedState = (ids, extra) => JSON.stringify({
   version: 1, positions: { [ids.drill]: 9 }, completed: {}, queue: [ids.drill, ids.second], resumeId: ids.drill, speed: 1, ...(extra || {})
@@ -78,7 +78,7 @@ function finish(page) {
 const respond = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 
 const goodPayload = (overrides) => ({
-  status: "ok", lessonId: "x", title: "T", kind: "real", hasSync: true,
+  status: "ok", lessonId: "x", revision: "initial", title: "T", kind: "real", hasSync: true,
   episode: { sections: [{ id: "s", type: "progressive_sentences", steps: [
     { id: "a", role: "speaker_female_ja", interaction: "repeat", text: "<ruby>水<rt>みず</rt></ruby>", repeatCount: 1, pauseAfterMs: 5000 },
     { id: "b", role: "narrator_ru", interaction: "listen", text: "Вода", repeatCount: 1, pauseAfterMs: 0 }
@@ -729,7 +729,7 @@ test("using the text player talks only to this computer: GET requests for the li
     const urls = [...new Set(page.fetches.map((entry) => entry.url.replace(ids.drill, ":id").replace(ids.second, ":id")))].sort();
     assert.deepEqual(urls, [
       "/api/library/episodes",
-      "/api/library/lessons/:id/transcript",
+      "/api/library/lessons/:id/transcript?rev=initial",
       "/api/minna-catalog",
       "/api/runtime-modes",
       "/api/study-context"
