@@ -1,0 +1,20 @@
+---
+applyTo: "prototype/**"
+---
+
+# Learning app (`prototype/app/`) rules
+
+- Plain DOM and plain scripts loaded from `index.html`; no framework, no build step, no new dependencies.
+- All visible text is Russian. Japanese appears only as learning content. The Russian-copy scanner test
+  (`learning-app.ui.test.js`) fails on stray English; the product name `iPhone` is allowed.
+- Never write secrets, tokens or passwords to `localStorage`, `sessionStorage`, cookies or the address bar.
+- No `setInterval` (a static test forbids it); poll with `setTimeout`.
+- Desktop-only actions (create, publish, cloud status) must be hidden when `isDesktop()` is false (< 900 px) and must
+  not call `/api/publish/*` on a phone-width layout.
+- `app.js` functions pinned by tests (`openCreateEpisode`, `openGeneratedEpisode`) are matched by regex in
+  `prototype/tests/app.*.test.js`; update the regex together with the function.
+- Interactive overlays: focus trap, Escape, `inert` on the page behind, focus returned to the opener (or to its
+  replacement if the list was redrawn).
+- Home must make no non-GET request on load.
+- New UI behaviour needs a jsdom test in `prototype/tests/` and, before the PR, a real-browser smoke run
+  (`node scripts/smoke-harness.js`).
