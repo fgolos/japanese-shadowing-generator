@@ -27,6 +27,8 @@
   const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
   const DEFAULT_PRACTICE_LENGTH = "normal";
   const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
+  // "Следить за текстом": scroll the transcript to the line being spoken. Off unless the learner turns it on.
+  const FOLLOW_TRANSCRIPT_STORAGE_KEY = "jsg.playback.followTranscript";
 
   function resolveResponseKind(normalizedResponse) {
     const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
@@ -1009,11 +1011,14 @@
     },
     autoScrollEnabled: false,
     manualScrollSuspendedByUser: false,
-    isProgrammaticScroll: false,
     manualScrollIntent: false,
     activeSegmentInPause: false,
     autoplayOnOpen: false,
     requestAutoPlay: false,
+    // A position (seconds) handed over in the URL (?t=) by the Learning App's player; used once.
+    pendingStartSeconds: null,
+    // { appMode, label, warning } as resolved by the server; shown in the sidebar.
+    runtimeMode: null,
     pendingDeleteEpisodeId: null,
     pendingDeleteEpisodeIds: [],
     pendingDeleteEpisodeCount: 1,
@@ -1066,7 +1071,7 @@
     lessonView: document.getElementById("playView"),
     libraryPanel: document.getElementById("libraryView"),
     libraryHeaderTitle: document.getElementById("libraryHeaderTitle"),
-    runtimeModeBadge: document.getElementById("runtimeModeBadge"),
+    nav: document.getElementById("nav"),
     libraryFooterSummary: document.getElementById("libraryFooterSummary"),
     librarySearch: document.getElementById("librarySearch"),
     librarySortHeaders: document.querySelectorAll(".library-sort-btn"),
@@ -1102,6 +1107,7 @@
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
+    generationNavigationNotice: document.getElementById("generationNavigationNotice"),
     progressElapsedTimer: document.getElementById("progressElapsedTimer"),
     progressMilestoneLog: document.getElementById("progressMilestoneLog"),
     lessonTitle: document.getElementById("lessonTitle"),
@@ -1118,6 +1124,7 @@
     jumpForwardBtn: document.getElementById("jumpForwardBtn"),
     speedBtn: document.getElementById("speedBtn"),
     autoplayToggle: document.getElementById("autoplayToggle"),
+    followTranscriptToggle: document.getElementById("followTranscriptToggle"),
     transcriptList: document.getElementById("transcriptList"),
     transcriptPanel: document.getElementById("transcriptPanel"),
     autoScrollStatus: document.getElementById("autoScrollStatus"),
@@ -1302,12 +1309,47 @@
     root.classList.add("route-episode");
   }
 
+  // The sidebar is the one the Learning App shows (scripts/app-shell.js, loaded before this script; absent only
+  // in a bare test page). This page only tells it which section is open, the current lesson and the resolved
+  // mode, and names the browser tab after the page.
+  const appShell = globalScope.AppShell || null;
+  let lastNavHtml = null;
+  function updateShell() {
+    // A page that is being closed has no document any more; its unfinished requests may still land here.
+    const doc = globalScope.document;
+    if (!doc) {
+      return;
+    }
+    const view = state.route ? state.route.view : "library";
+    const heading = view === "create"
+      ? "Создать занятие"
+      : (view === "episode" ? String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim() || "Занятие" : "Таблица занятий");
+    doc.title = heading + " · Мой японский";
+
+    if (!appShell) {
+      return;
+    }
+    const context = studyContextController ? studyContextController.getState().context : null;
+    const html = appShell.navHtml({
+      current: view === "create" ? "create" : (view === "episode" ? "" : "table"),
+      desktop: true,
+      lesson: context ? context.currentLesson : null,
+      runtime: state.runtimeMode
+    });
+    // Rewritten only when something changed, so a focused link keeps its focus.
+    if (html !== lastNavHtml) {
+      dom.nav.innerHTML = html;
+      lastNavHtml = html;
+    }
+  }
+
   // options.skipHistoryPush = true  → don't touch history at all
   // options.historyMode = "replace" → use replaceState instead of pushState
   function applyRoute(routeLike, options) {
     const nextRoute = normalizeRoute(routeLike);
     state.route = nextRoute;
     applyDocumentRouteClass(nextRoute);
+    updateShell();
 
     const skipHistoryPush = options && options.skipHistoryPush;
     if (!skipHistoryPush && typeof globalScope.history !== "undefined") {
@@ -1334,7 +1376,61 @@
     viewManager.setCurrentView("play");
   }
 
+  // While an episode is being created (a request that may be paid and cannot be taken back), the Create page
+  // is the only place that shows its progress and receives the result. Moving to another page of this document
+  // does not fire "beforeunload", so every in-page way out is stopped here instead: the form and the progress stay
+  // on screen, a notice says why, and nothing is cancelled or restarted. The result opens by itself when it is ready.
+  const GENERATION_NAVIGATION_NOTICE = "Занятие ещё создаётся, поэтому остаёмся на этой странице. "
+    + "Когда оно будет готово, оно откроется само. Создание не прервано и заново не запускается.";
+
+  function showGenerationNavigationNotice() {
+    if (!dom.generationNavigationNotice) {
+      return;
+    }
+    dom.generationNavigationNotice.textContent = GENERATION_NAVIGATION_NOTICE;
+    dom.generationNavigationNotice.hidden = false;
+    const bringIntoView = function () {
+      if (!dom.generationNavigationNotice.hidden && typeof dom.generationNavigationNotice.scrollIntoView === "function") {
+        dom.generationNavigationNotice.scrollIntoView({ block: "nearest" });
+      }
+    };
+    bringIntoView();
+    // After Back/Forward the browser puts the scroll position of the history entry back once the handler is done.
+    if (typeof globalScope.setTimeout === "function") {
+      globalScope.setTimeout(bringIntoView, 0);
+    }
+  }
+
+  function hideGenerationNavigationNotice() {
+    if (dom.generationNavigationNotice) {
+      dom.generationNavigationNotice.hidden = true;
+    }
+  }
+
+  // True (after telling the owner why) when a move to another page must not happen right now.
+  function isNavigationBlockedByGeneration() {
+    if (!state.isGenerating) {
+      return false;
+    }
+    showGenerationNavigationNotice();
+    return true;
+  }
+
+  // Browser Back/Forward cannot be cancelled, only undone. The Create page is put back as the newest history
+  // entry, which leaves the entries before it as they were.
+  function restoreCreateRouteAfterHistoryMove() {
+    const route = { view: "create", episodeId: state.route && state.route.episodeId ? state.route.episodeId : null };
+    if (globalScope.history && typeof globalScope.history.pushState === "function") {
+      globalScope.history.pushState({ view: route.view, episodeId: route.episodeId }, "", routeToPath(route));
+    }
+    showGenerationNavigationNotice();
+  }
+
   function openLibrary(options) {
+    if (isNavigationBlockedByGeneration()) {
+      return;
+    }
+
     const shouldPauseAudio = !(options && options.pauseAudio === false);
     if (shouldPauseAudio && dom.audio && !dom.audio.paused) {
       dom.audio.pause();
@@ -1771,27 +1867,35 @@
     return Number(rate).toFixed(1) + "x";
   }
 
-  function readAutoplayPreference() {
+  function readStoredFlag(key) {
     try {
       if (!globalScope.localStorage) {
         return false;
       }
-      const raw = String(globalScope.localStorage.getItem(AUTOPLAY_STORAGE_KEY) || "").trim().toLowerCase();
+      const raw = String(globalScope.localStorage.getItem(key) || "").trim().toLowerCase();
       return raw === "1" || raw === "true" || raw === "on";
     } catch (_error) {
       return false;
     }
   }
 
-  function writeAutoplayPreference(value) {
+  function writeStoredFlag(key, value) {
     try {
       if (!globalScope.localStorage) {
         return;
       }
-      globalScope.localStorage.setItem(AUTOPLAY_STORAGE_KEY, value ? "1" : "0");
+      globalScope.localStorage.setItem(key, value ? "1" : "0");
     } catch (_error) {
       // Best-effort persistence; continue with in-memory state.
     }
+  }
+
+  function readAutoplayPreference() {
+    return readStoredFlag(AUTOPLAY_STORAGE_KEY);
+  }
+
+  function writeAutoplayPreference(value) {
+    writeStoredFlag(AUTOPLAY_STORAGE_KEY, value);
   }
 
   function applyAutoplayPreference(value) {
@@ -1802,6 +1906,61 @@
       dom.autoplayToggle.setAttribute("aria-label", enabled ? "Автозапуск включён" : "Автозапуск выключен");
       dom.autoplayToggle.title = enabled ? "Автозапуск включён" : "Автозапуск выключен";
     }
+  }
+
+  // "Следить за текстом". While it is on, the text scrolls to each line as it starts. Scrolling the page by
+  // hand suspends that (the learner is reading something else) until "К текущей фразе" or a click on a line.
+  function applyFollowTranscriptPreference(value) {
+    state.autoScrollEnabled = Boolean(value);
+    state.manualScrollSuspendedByUser = false;
+    if (dom.followTranscriptToggle) {
+      dom.followTranscriptToggle.checked = state.autoScrollEnabled;
+    }
+    updateFollowTranscriptControls();
+  }
+
+  function updateFollowTranscriptControls() {
+    if (dom.returnToCurrentBtn) {
+      dom.returnToCurrentBtn.hidden = !(state.autoScrollEnabled && state.manualScrollSuspendedByUser);
+    }
+  }
+
+  function suspendFollowTranscript() {
+    if (!state.autoScrollEnabled || state.manualScrollSuspendedByUser || !state.route || state.route.view !== "episode") {
+      return;
+    }
+    state.manualScrollSuspendedByUser = true;
+    updateFollowTranscriptControls();
+  }
+
+  function resumeFollowTranscript() {
+    state.manualScrollSuspendedByUser = false;
+    updateFollowTranscriptControls();
+    if (state.autoScrollEnabled) {
+      scrollToActiveSegment();
+    }
+  }
+
+  // The play button shows what a press will do, with the same icons as the Learning App's player.
+  function renderPlayPauseButton(isPlaying) {
+    if (appShell) {
+      dom.playPauseBtn.innerHTML = appShell.icon(isPlaying ? "pause" : "play");
+    } else {
+      dom.playPauseBtn.textContent = isPlaying ? "⏸" : "▶";
+    }
+    dom.playPauseBtn.setAttribute("aria-label", isPlaying ? "Поставить на паузу" : "Воспроизвести");
+    dom.playPauseBtn.title = isPlaying ? "Пауза" : "Воспроизвести";
+    dom.playPauseBtn.classList.toggle("is-playing", isPlaying);
+    dom.playPauseBtn.classList.toggle("is-paused", !isPlaying);
+  }
+
+  function decoratePlayerControls() {
+    if (!appShell) {
+      return;
+    }
+    renderPlayPauseButton(false);
+    dom.jumpBackBtn.innerHTML = appShell.icon("back") + "<span class=\"skip-num\" aria-hidden=\"true\">5</span>";
+    dom.jumpForwardBtn.innerHTML = appShell.icon("forward") + "<span class=\"skip-num\" aria-hidden=\"true\">5</span>";
   }
 
   function setPlaybackRate(rate) {
@@ -1923,10 +2082,19 @@
     });
     studyContextController = controller;
     studyContextLoadPromise = controller.load();
+
+    // The sidebar shows the current lesson. It follows the card's summary line, which the controller
+    // rewrites whenever the study context is loaded or saved.
+    const summary = document.getElementById("studyContextSummary");
+    if (summary && typeof globalScope.MutationObserver === "function") {
+      new globalScope.MutationObserver(updateShell).observe(summary, { childList: true, characterData: true, subtree: true });
+    }
   }
 
   async function initialize() {
     applyAutoplayPreference(readAutoplayPreference());
+    applyFollowTranscriptPreference(readStoredFlag(FOLLOW_TRANSCRIPT_STORAGE_KEY));
+    decoratePlayerControls();
     bindEvents();
     initializeStudyContext();
     setPlaybackRate(1);
@@ -1935,6 +2103,15 @@
     const createHandoff = readCreateHandoff(globalScope.location ? globalScope.location.search : "");
     const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
     const isEpisodeReload = initialRoute.view === "episode" && Boolean(initialRoute.episodeId);
+    if (isEpisodeReload) {
+      // "/episodes/<id>?t=95": the Learning App's player hands over where the learner was listening.
+      // It applies to this opening only, so it is taken out of the address: a reload starts from the beginning.
+      const startSeconds = Number(new URLSearchParams(globalScope.location ? globalScope.location.search : "").get("t"));
+      state.pendingStartSeconds = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : null;
+      if (state.pendingStartSeconds !== null && globalScope.history && typeof globalScope.history.replaceState === "function") {
+        globalScope.history.replaceState(globalScope.history.state, "", globalScope.location.pathname);
+      }
+    }
 
     // Record initial route in state/UI without creating a duplicate history entry.
     applyRoute(initialRoute, { skipHistoryPush: true });
@@ -1962,34 +2139,25 @@
     }
   }
 
+  // The one resolved APP_MODE, shown in the sidebar. Only a developer override mixes services,
+  // and then the badge says so instead of pretending to be a single mode.
   async function refreshRuntimeModeBadge() {
-    if (!dom.runtimeModeBadge) {
-      return;
-    }
-
+    let runtime = null;
     try {
       const response = await fetch("/api/runtime-modes");
-      if (!response.ok) {
-        dom.runtimeModeBadge.hidden = true;
-        return;
+      const payload = response.ok ? await response.json() : null;
+      if (payload && payload.status === "ok") {
+        runtime = {
+          appMode: String(payload.appMode || ""),
+          label: String(payload.appModeLabel || "").trim() || "режим не определён",
+          warning: String(payload.modeWarning || "").trim()
+        };
       }
-
-      const payload = await response.json();
-      if (!payload || payload.status !== "ok") {
-        dom.runtimeModeBadge.hidden = true;
-        return;
-      }
-
-      // The badge shows the one resolved APP_MODE. Only a developer override mixes services,
-      // and then the badge says so instead of pretending to be a single mode.
-      const label = String(payload.appModeLabel || "").trim();
-      dom.runtimeModeBadge.textContent = label || "Текущий режим не определён";
-      dom.runtimeModeBadge.title = String(payload.modeWarning || "").trim();
-      dom.runtimeModeBadge.dataset.appMode = String(payload.appMode || "");
-      dom.runtimeModeBadge.hidden = false;
     } catch (_error) {
-      dom.runtimeModeBadge.hidden = true;
+      runtime = null;
     }
+    state.runtimeMode = runtime;
+    updateShell();
   }
 
   function bindEvents() {
@@ -1999,6 +2167,12 @@
         ? event.state
         : pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
       const normalized = normalizeRoute(routeFromState);
+
+      // Only the Create page is allowed to be on screen while an episode is being created.
+      if (state.isGenerating && normalized.view !== "create") {
+        restoreCreateRouteAfterHistoryMove();
+        return;
+      }
 
       applyRoute(normalized, { skipHistoryPush: true });
 
@@ -2307,6 +2481,61 @@
       });
     }
 
+    if (dom.followTranscriptToggle) {
+      dom.followTranscriptToggle.addEventListener("change", function () {
+        const enabled = Boolean(dom.followTranscriptToggle.checked);
+        applyFollowTranscriptPreference(enabled);
+        writeStoredFlag(FOLLOW_TRANSCRIPT_STORAGE_KEY, enabled);
+        if (enabled) {
+          scrollToActiveSegment();
+        }
+      });
+    }
+
+    if (dom.returnToCurrentBtn) {
+      dom.returnToCurrentBtn.addEventListener("click", resumeFollowTranscript);
+    }
+
+    // Scrolling by hand (wheel, touch, the paging keys) means the learner is reading elsewhere.
+    globalScope.addEventListener("wheel", suspendFollowTranscript, { passive: true });
+    globalScope.addEventListener("touchmove", suspendFollowTranscript, { passive: true });
+    document.addEventListener("keydown", function (event) {
+      if (["PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+        suspendFollowTranscript();
+      }
+    });
+
+    // The sidebar offers ways out of this page. While an episode is being created (possibly a paid call),
+    // leaving would lose its progress and its result on screen, so the browser asks first.
+    globalScope.addEventListener("beforeunload", function (event) {
+      if (state.isGenerating) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+
+    // The two local sections open in place, exactly like the buttons in the page headers. Every other
+    // sidebar link is an ordinary navigation to the Learning App.
+    dom.nav.addEventListener("click", function (event) {
+      const link = event.target && typeof event.target.closest === "function" ? event.target.closest("a[data-nav]") : null;
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const section = link.getAttribute("data-nav");
+      if (section !== "create" && section !== "table") {
+        return;
+      }
+      event.preventDefault();
+      if (link.getAttribute("aria-current") === "page") {
+        return;
+      }
+      if (section === "create") {
+        openCreateEpisode();
+      } else {
+        openLibrary();
+      }
+    });
+
     dom.seekBar.addEventListener("input", function () {
       if (!Number.isFinite(dom.audio.duration) || dom.audio.duration <= 0) {
         return;
@@ -2321,24 +2550,21 @@
     dom.audio.addEventListener("seeked", syncNow);
 
     dom.audio.addEventListener("play", function () {
-      dom.playPauseBtn.textContent = "⏸";
-      dom.playPauseBtn.setAttribute("aria-label", "Поставить на паузу");
-      dom.playPauseBtn.title = "Пауза";
-      dom.playPauseBtn.classList.remove("is-paused");
-      dom.playPauseBtn.classList.add("is-playing");
+      renderPlayPauseButton(true);
     });
 
     dom.audio.addEventListener("pause", function () {
-      dom.playPauseBtn.textContent = "▶";
-      dom.playPauseBtn.setAttribute("aria-label", "Воспроизвести");
-      dom.playPauseBtn.title = "Воспроизвести";
-      dom.playPauseBtn.classList.remove("is-playing");
-      dom.playPauseBtn.classList.add("is-paused");
+      renderPlayPauseButton(false);
     });
 
     dom.audio.addEventListener("loadedmetadata", function () {
       state.audioReady = Number.isFinite(dom.audio.duration) && dom.audio.duration > 0;
       dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
+      // Continue from the position the Learning App's player handed over (once, and never past the end).
+      if (state.audioReady && Number.isFinite(state.pendingStartSeconds) && state.pendingStartSeconds > 0) {
+        dom.audio.currentTime = Math.min(state.pendingStartSeconds, Math.max(0, dom.audio.duration - 1));
+      }
+      state.pendingStartSeconds = null;
       updateTranscriptButtonInteractivity();
       syncNow();
       void tryAutoPlayAfterLoad();
@@ -3107,6 +3333,9 @@
     const shouldAutoplay = options && typeof options === "object" && typeof options.autoplay === "boolean"
       ? options.autoplay
       : state.autoplayOnOpen;
+    // A start position from the URL belongs to this one opening only, whether or not it has audio.
+    const startSeconds = state.pendingStartSeconds;
+    state.pendingStartSeconds = null;
 
     setLibraryStatus("Открываю занятие...");
     clearErrors();
@@ -3207,6 +3436,7 @@
 
       state.audioReady = false;
       state.requestAutoPlay = shouldAutoplay;
+      state.pendingStartSeconds = startSeconds;
       dom.audio.src = normalizedResponse.audio.src;
       dom.audio.load();
 
@@ -3434,6 +3664,7 @@
 
       dom.lessonTitle.textContent = newName;
       dom.lessonTitle.style.display = "";
+      updateShell();
       await refreshLibraryLessons();
       setLibraryStatus("Занятие переименовано: " + newName);
     } catch (_error) {
@@ -3790,7 +4021,6 @@
     setPreviousVersionAvailability(false);
     showEpisodeActionStatus("");
     state.manualScrollSuspendedByUser = false;
-    state.isProgrammaticScroll = false;
     state.manualScrollIntent = false;
     state.activeSegmentInPause = false;
     state.requestAutoPlay = false;
@@ -3945,6 +4175,9 @@
         dom.audio.currentTime = targetMs / 1000;
         state.activeSegmentId = line.sourceSegmentId;
         state.activeSegmentInPause = false;
+        // Choosing a line by hand is a way back to the current phrase: following the text resumes.
+        state.manualScrollSuspendedByUser = false;
+        updateFollowTranscriptControls();
         updateTranscriptHighlight();
         syncNow();
 
@@ -4608,6 +4841,7 @@
     state.enteredTopic = text;
     state.isGenerating = true;
     updateGenerateButtonState();
+    hideGenerationNavigationNotice();
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
     resetProgressDisplay();
@@ -4758,6 +4992,7 @@
     } finally {
       stopProgressElapsedTimer();
       dom.progressPanel.hidden = true;
+      hideGenerationNavigationNotice();
       state.isGenerating = false;
       updateGenerateButtonState();
     }
@@ -4842,27 +5077,13 @@
   }
 
   function scrollToActiveSegment() {
-    if (!state.activeSegmentId) {
+    const active = state.activeSegmentId ? dom.transcriptList.querySelector(".segment-button.active") : null;
+    if (!active || typeof active.scrollIntoView !== "function") {
       return;
     }
 
-    const buttons = dom.transcriptList.querySelectorAll(".segment-button");
-    let active = null;
-    buttons.forEach(function (button) {
-      if (button.dataset.segmentId === state.activeSegmentId) {
-        active = button;
-      }
-    });
-
-    if (!active) {
-      return;
-    }
-
-    state.isProgrammaticScroll = true;
-    active.scrollIntoView({ block: "center", behavior: "smooth" });
-    window.setTimeout(function () {
-      state.isProgrammaticScroll = false;
-    }, 250);
+    const reduceMotion = Boolean(globalScope.matchMedia && globalScope.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    active.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
   }
 
   function onGlobalKeyDown(event) {

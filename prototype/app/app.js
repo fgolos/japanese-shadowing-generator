@@ -22,35 +22,15 @@
   const MAX_CHIPS = 3;
 
   const ROUTES = Object.freeze({
-    home: { title: "Главная", icon: "home" },
-    practice: { title: "Практика", icon: "practice" },
-    lessons: { title: "Мои занятия", icon: "library" },
-    player: { title: "Плеер", icon: "player" }
+    home: { title: "Главная" },
+    practice: { title: "Практика" },
+    lessons: { title: "Мои занятия" },
+    player: { title: "Плеер" }
   });
 
-  const ICONS = {
-    home: "<path d=\"M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>",
-    practice: "<path d=\"M12 3a7 7 0 0 0-4 12.7V18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 3zM9.5 21h5\"/>",
-    library: "<path d=\"M5 4h4v16H5zM10 4h4v16h-4zM15.5 5.5l3.8-1 3 14.6-3.8 1z\"/>",
-    player: "<path d=\"M8 5v14l11-7z\"/>",
-    create: "<path d=\"M12 5v14M5 12h14\"/>",
-    play: "<path d=\"M8 5v14l11-7z\"/>",
-    pause: "<path d=\"M7 5h4v14H7zM13 5h4v14h-4z\"/>",
-    back: "<path d=\"M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z\"/>",
-    forward: "<path d=\"M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z\"/>",
-    prev: "<path d=\"M6 5h2v14H6zM20 5v14L9 12z\"/>",
-    next: "<path d=\"M16 5h2v14h-2zM4 5l11 7L4 19z\"/>",
-    star: "<path d=\"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 17l-5.6 3 1.3-6.2L3 9.5l6.3-.7z\"/>",
-    close: "<path d=\"M6 6l12 12M18 6 6 18\"/>"
-  };
-
-  // Icons drawn only with lines have no area to fill, so a container that just fills its icons shows nothing at all.
-  // They carry their own class and are stroked wherever they are used (see .icon-line in app.css).
-  const LINE_ICONS = Object.freeze(["create", "close"]);
-
-  function icon(name) {
-    return "<svg class=\"icon" + (LINE_ICONS.includes(name) ? " icon-line" : "") + "\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">" + ICONS[name] + "</svg>";
-  }
+  // The icon set and the sidebar are shared with the local desktop pages (scripts/app-shell.js).
+  const shell = globalScope.AppShell;
+  const icon = shell.icon;
 
   // Japanese runs get lang="ja" so they use a Japanese font and a roomier line height.
   const JAPANESE_RUN = /([\u3000-\u30FF\u4E00-\u9FFF\uFF00-\uFFEF\u301C]+)/;
@@ -409,11 +389,6 @@
   // Navigation and routing
   // ---------------------------------------------------------------------------
 
-  // The one resolved mode (APP_MODE), as the server reports it. Shown so a demo recording is never mistaken for a real one.
-  function modeLine() {
-    return data.runtime && data.runtime.label ? "<br><span class=\"mode-badge\" data-mode=\"" + esc(data.runtime.appMode) + "\">Сейчас: " + esc(data.runtime.label) + "</span>" : "";
-  }
-
   function modeNotice() {
     const runtime = data.runtime;
     if (!runtime || runtime.appMode === "live") {
@@ -426,17 +401,13 @@
   }
 
   function renderNav() {
-    const items = ["home", "practice", "lessons"].map(function (name) {
-      const active = ui.route.name === name;
-      return "<a class=\"nav-link\" href=\"#/" + name + "\"" + (active ? " aria-current=\"page\"" : "") + ">"
-        + icon(ROUTES[name].icon) + "<span>" + esc(ROUTES[name].title) + "</span></a>";
+    navEl.innerHTML = shell.navHtml({
+      current: ui.route.name,
+      inApp: true,
+      desktop: isDesktop(),
+      lesson: data.studyContext ? data.studyContext.currentLesson : null,
+      runtime: data.runtime
     });
-    const lesson = data.studyContext ? data.studyContext.currentLesson : null;
-    // The brand is the way Home: one link holding the logo tile and the app's name.
-    navEl.innerHTML = "<a class=\"brand\" href=\"#/home\" title=\"На главную\"><span class=\"brand-mark\" lang=\"ja\" aria-hidden=\"true\">日</span><span class=\"brand-name\">Мой японский</span></a>"
-      + "<div class=\"nav-links\">" + items.join("")
-      + (isDesktop() ? "<a class=\"nav-link\" href=\"/create\">" + icon("create") + "<span>Создать занятие</span></a>" : "") + "</div>"
-      + "<p class=\"nav-note\">Minna no Nihongo, 2-е издание" + (lesson ? "<br>Урок " + lesson + " сейчас" : "") + "<br><a href=\"/library\">Таблица занятий</a>" + modeLine() + "</p>";
   }
 
   function parseHash() {
@@ -984,7 +955,22 @@
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"speed\" id=\"speedBtn\">Скорость " + speedLabel(state.speed) + "</button>"
       + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + esc(record.id) + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное\">" + icon("star") + "</button>"
       + publishButton(record, "btn btn-quiet")
+      + textPlayerLink(record, state.position)
       + "</div></section>" + queueSection + "</div>";
+  }
+
+  // The synchronized Japanese text lives on the episode page (/episodes/:id): each line lights up as it is spoken
+  // and a click on a line plays from it. The link hands over the current position, so listening continues from
+  // the same place. Desktop only, like the other local pages.
+  function textPlayerUrl(id, position) {
+    const seconds = Math.floor(Number(position) || 0);
+    return "/episodes/" + encodeURIComponent(id) + (seconds > 0 ? "?t=" + seconds : "");
+  }
+
+  function textPlayerLink(record, position) {
+    return isDesktop()
+      ? "<a class=\"btn btn-quiet\" data-text-player href=\"" + esc(textPlayerUrl(record.id, position)) + "\" title=\"Открыть это занятие с синхронным текстом\">Слушать с текстом</a>"
+      : "";
   }
 
   // The mini player appears on every screen except the full player, unless the learner has hidden it. Hidden, it stays
@@ -1259,6 +1245,13 @@
   }
 
   doc.addEventListener("click", function (event) {
+    // The player screen is not re-rendered on every tick, so the link to the text page takes the position at the click.
+    const textLink = event.target.closest ? event.target.closest("a[data-text-player]") : null;
+    const playing = textLink ? player.getState() : null;
+    if (playing && playing.current) {
+      textLink.setAttribute("href", textPlayerUrl(playing.current.id, playing.position));
+      return;
+    }
     const target = event.target.closest ? event.target.closest("[data-action]") : null;
     if (!target || target.disabled) {
       return;

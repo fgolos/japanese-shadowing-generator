@@ -68,7 +68,7 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("value=\"dialogue_practice\""));
   assert.ok(html.includes("value=\"guided_grammar_lesson\""));
   assert.ok(html.includes("value=\"active_production_drill\""));
-  assert.ok(html.includes("Сохранённые занятия"));
+  assert.ok(html.includes("Таблица занятий"));
   assert.ok(html.includes("id=\"lessonTitle\""));
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
@@ -153,7 +153,8 @@ test("create and episode headers expose the saved-episodes list action", () => {
 
   assert.ok(html.includes("id=\"backToLibraryFromGenBtn\""));
   assert.ok(html.includes("id=\"backToLibraryFromPlayBtn\""));
-  assert.ok(html.includes(">Занятия<"));
+  // Named like the sidebar section they lead to.
+  assert.equal((html.match(/id="backToLibraryFrom(?:Gen|Play)Btn"[^>]*>Таблица занятий</g) || []).length, 2);
 });
 
 test("progressive sentence drill option is visible", () => {

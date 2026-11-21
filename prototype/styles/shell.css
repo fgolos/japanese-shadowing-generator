@@ -1,0 +1,148 @@
+/* The page frame shared by every desktop page: base typography, focus ring, the sidebar with the brand and
+   navigation, and the content column. Needs tokens.css. The Learning App adds app.css; the local pages
+   (/create, /library, /episodes/:id) add main.css. The layout switches on [data-device]. */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--backdrop);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+.jp, [lang="ja"] { font-family: var(--jp); line-height: 1.7; }
+.jp-lg { font-size: 1.3rem; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.skip-link {
+  position: absolute; left: 8px; top: -60px; z-index: 100;
+  background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 8px;
+}
+.skip-link:focus { top: 8px; }
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #fff;
+}
+
+a { color: var(--indigo-dark); }
+
+/* ------------------------------------------------------------------ app frame */
+
+.app {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--paper);
+}
+
+.app[data-device="phone"] {
+  max-width: 430px;
+  margin: 0 auto;
+}
+
+@media (min-width: 520px) {
+  .app[data-device="phone"] { box-shadow: 0 0 0 1px var(--line), 0 12px 48px rgba(27, 35, 48, 0.18); }
+}
+
+.shell { display: block; }
+
+/* phone navigation: bottom bar */
+.app[data-device="phone"] .nav {
+  position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+  width: min(100%, 430px); z-index: 30;
+  background: var(--card); border-top: 1px solid var(--line);
+  padding-bottom: var(--safe-bottom);
+}
+.app[data-device="phone"] .brand,
+.app[data-device="phone"] .nav-note { display: none; }
+.app[data-device="phone"] .nav-links { display: grid; grid-template-columns: repeat(3, 1fr); }
+.app[data-device="phone"] .nav-link { flex-direction: column; gap: 2px; min-height: 64px; justify-content: center; font-size: 0.8125rem; }
+
+.nav-link {
+  display: flex; align-items: center; gap: 12px;
+  min-height: var(--tap); padding: 8px 12px;
+  color: var(--muted); text-decoration: none; font-weight: 600; border-radius: 12px;
+  --icon-stroke: 1.8;
+}
+.nav-link[aria-current="page"] { color: var(--indigo-dark); }
+.nav-link .icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linejoin: round; stroke-linecap: round; }
+.nav-link[aria-current="page"] .icon { fill: var(--indigo-soft); }
+
+/* An icon made only of lines (a plus, a cross) has nothing to fill: wherever it sits, it is drawn with a stroke.
+   The selector outranks the per-container ".x .icon" rules, which only set a fill. */
+svg.icon.icon-line { fill: none; stroke: currentColor; stroke-width: var(--icon-stroke, 2); stroke-linecap: round; stroke-linejoin: round; }
+
+main { outline: none; padding: 20px 16px 24px; }
+/* The content area only receives focus from a script (after a screen change or when a focused control disappears).
+   It is not a control, so it gets no ring; the global :focus-visible rule would otherwise frame the whole page. */
+main:focus-visible { outline: none; box-shadow: none; }
+.app[data-device="phone"] main { padding-bottom: calc(96px + var(--safe-bottom)); }
+.app[data-device="phone"][data-has-mini="true"] main { padding-bottom: calc(176px + var(--safe-bottom)); }
+
+/* desktop: sidebar + content */
+.app[data-device="desktop"] .shell {
+  display: grid; grid-template-columns: 248px minmax(0, 1fr);
+  max-width: 1280px; margin: 0 auto; min-height: 100vh;
+}
+.app[data-device="desktop"] .nav {
+  position: sticky; top: 0; align-self: start; height: 100vh;
+  padding: 24px 16px; border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 24px;
+}
+.app[data-device="desktop"] .nav-links { display: flex; flex-direction: column; gap: 4px; }
+.app[data-device="desktop"] .nav-link[aria-current="page"] { background: var(--indigo-soft); }
+.app[data-device="desktop"] .nav-link:hover { background: var(--hover); }
+.app[data-device="desktop"] main { padding: 32px 40px 24px; }
+/* The brand is a link Home: a compact logo tile and the app's name. */
+.brand {
+  display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 4px 12px;
+  border-radius: 12px; color: var(--ink); text-decoration: none;
+}
+.brand:hover { background: var(--hover); }
+.brand-mark {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px;
+  background: var(--indigo); color: #fff; font-size: 1.125rem; line-height: 1;
+}
+.brand-name { font-size: 1.125rem; font-weight: 700; line-height: 1.2; }
+.mode-badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber-ink); font-size: 0.8125rem; }
+.mode-badge[data-mode="live"] { background: #e3f2e6; color: #1d4d2a; }
+.nav-note { margin-top: auto; padding: 0 12px; color: var(--muted); font-size: 0.875rem; }
+
+.content { min-width: 0; display: flex; flex-direction: column; }
+.app[data-device="desktop"] .content { min-height: 100vh; }
+.app[data-device="desktop"] main { flex: 1; }
+
+/* ------------------------------------------------------------------ shared controls */
+
+/* One look for the same things on every page. The Learning App names them .btn / .btn-primary / .btn-quiet /
+   .btn-danger; the local pages keep their older names (.button, .button.primary, .button-delete), which their
+   scripts and tests rely on. A plain .button is the quiet variant. */
+.page-title { font-size: 1.75rem; line-height: 1.2; font-weight: 700; }
+
+.btn, .button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: var(--tap); padding: 0 18px; border-radius: 12px; border: 1px solid transparent;
+  font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; text-align: center;
+}
+.btn-primary, .button.primary, .button.button-confirm { background: var(--indigo); color: #fff; }
+.btn-primary:hover, .button.primary:hover, .button.button-confirm:hover { background: var(--indigo-dark); }
+.btn-quiet, .button { background: #fff; color: var(--indigo-dark); border-color: var(--control-line); }
+.btn-quiet:hover, .button:hover { background: var(--indigo-soft); }
+.btn-danger, .button-delete { background: #fff; color: var(--vermilion-dark); border-color: var(--vermilion); }
+.btn-danger:hover, .button-delete:hover { background: var(--vermilion-soft); }
+
+.input, .select, .textarea {
+  width: 100%; min-height: var(--tap); padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--field-line); background: #fff; font: inherit; color: var(--ink);
+}
