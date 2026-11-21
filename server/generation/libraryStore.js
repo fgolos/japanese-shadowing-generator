@@ -25,7 +25,8 @@ const LIBRARY_ERROR_CODES = {
   LESSON_REPLACE_FAILED: "LIBRARY_LESSON_REPLACE_FAILED",
   LESSON_RESTORE_FAILED: "LIBRARY_LESSON_RESTORE_FAILED",
   PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND",
-  AUDIO_NOT_FOUND: "LIBRARY_AUDIO_NOT_FOUND"
+  AUDIO_NOT_FOUND: "LIBRARY_AUDIO_NOT_FOUND",
+  REVISION_NOT_FOUND: "LIBRARY_REVISION_NOT_FOUND"
 };
 
 // Saved source inputs are an OPTIONAL part of an episode package: the request the
@@ -702,6 +703,22 @@ async function readPackageVersions(lessonDir) {
     throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, "Episode version pointer is invalid.");
   }
   return { activeVersionId: parsed.activeVersionId, previousVersionId };
+}
+
+// Which version a request means. No revision asked for: the active one. A revision asked for (the one an audio
+// element was told to load) is served only while it is still the active or the retained previous version, so the
+// answer is that exact revision or an explicit refusal, never another one that happens to be active now.
+function selectVersionId(versions, revision) {
+  if (revision === undefined || revision === null) {
+    return versions.activeVersionId;
+  }
+  if (!isValidVersionId(revision)) {
+    throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, "Episode revision is invalid.");
+  }
+  if (revision !== versions.activeVersionId && revision !== versions.previousVersionId) {
+    throw createError(LIBRARY_ERROR_CODES.REVISION_NOT_FOUND, "That revision of the episode is no longer stored.");
+  }
+  return revision;
 }
 
 // The switch between versions: one small file replaced by an atomic rename.
@@ -1530,6 +1547,53 @@ function createLibraryStore(options) {
     }
   }
 
+  // The text of an episode and its timings, and nothing else: no audio, no settings, no diagnostics, no saved
+  // inputs. Read from the active version, or from the exact `revision` when one is asked for (the revision of the
+  // audio the player has loaded). `sync` is null when the version has none or it cannot be read.
+  async function readLessonTranscript(lessonId, revision) {
+    try {
+      const validatedId = validateLessonId(lessonId);
+      const lessonDir = getLessonDir(validatedId);
+
+      return await withLessonLock(validatedId, async () => {
+        await assertLessonDirExists(lessonDir, validatedId);
+
+        const versions = await readPackageVersions(lessonDir);
+        const versionId = selectVersionId(versions, revision);
+        const packageDir = resolveVersionDir(lessonDir, versionId);
+        const metadata = JSON.parse(await fsp.readFile(path.join(packageDir, "metadata.json"), "utf8"));
+        const storageKind = normalizeStorageKind(metadata);
+        if (storageKind !== STORAGE_KINDS.EPISODE_PREVIEW && storageKind !== STORAGE_KINDS.EPISODE_REAL) {
+          throw createError(LIBRARY_ERROR_CODES.INVALID_INPUT, `Unsupported or invalid storageKind: ${storageKind}`);
+        }
+        const generationResult = JSON.parse(await fsp.readFile(path.join(packageDir, "generation-result.json"), "utf8"));
+
+        let sync = null;
+        if (storageKind === STORAGE_KINDS.EPISODE_REAL) {
+          try {
+            sync = JSON.parse(await fsp.readFile(path.join(packageDir, "sync.json"), "utf8"));
+          } catch (_error) {
+            sync = null;
+          }
+        }
+
+        return {
+          lessonId: validatedId,
+          revision: versionId,
+          storageKind,
+          episode: generationResult && generationResult.episode ? generationResult.episode : null,
+          sync,
+          customDisplayName: await readCustomDisplayName(validatedId)
+        };
+      });
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to read lesson transcript: ${error && error.message}`);
+    }
+  }
+
   // Whether an episode exists (folder and index entry) and has a version retained
   // for restore, without reading its content. Lets a caller fail early instead of
   // generating content for an episode that cannot receive it.
@@ -1805,10 +1869,11 @@ function createLibraryStore(options) {
     };
   }
 
-  // Where the active version's MP3 is, for byte-range streaming. Returns the file and its
-  // size only (the caller never sees the library layout); an episode without audio, such as
+  // Where an MP3 is, for byte-range streaming: the active version's, or the exact `revision` asked for while it is
+  // still stored (a player pins the revision it was told about, so a regeneration cannot swap the bytes under it).
+  // Returns the file and its size only (the caller never sees the library layout); an episode without audio, such as
   // a text-only scaffold, raises AUDIO_NOT_FOUND.
-  async function getLessonAudioFile(lessonId) {
+  async function getLessonAudioFile(lessonId, revision) {
     try {
       const validatedId = validateLessonId(lessonId);
       const lessonDir = getLessonDir(validatedId);
@@ -1816,7 +1881,8 @@ function createLibraryStore(options) {
       return await withLessonLock(validatedId, async () => {
         await assertLessonDirExists(lessonDir, validatedId);
         const versions = await readPackageVersions(lessonDir);
-        const filePath = path.join(resolveVersionDir(lessonDir, versions.activeVersionId), "audio.mp3");
+        const versionId = selectVersionId(versions, revision);
+        const filePath = path.join(resolveVersionDir(lessonDir, versionId), "audio.mp3");
         let info;
         try {
           info = await fsp.stat(filePath);
@@ -1829,13 +1895,40 @@ function createLibraryStore(options) {
         if (!info.isFile()) {
           throw createError(LIBRARY_ERROR_CODES.AUDIO_NOT_FOUND, `Lesson ${validatedId} has no audio.`);
         }
-        return { lessonId: validatedId, filePath, byteLength: info.size };
+        return { lessonId: validatedId, revision: versionId, filePath, byteLength: info.size };
       });
     } catch (error) {
       if (error && error.code && String(error.code).startsWith("LIBRARY_")) {
         throw error;
       }
       throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to locate lesson audio: ${error && error.message}`);
+    }
+  }
+
+  // The active revision of each episode, { lessonId: revision }, read from the small version pointers only. The
+  // lean library view hands it to the player, which pins its audio (and asks for its text) by that revision.
+  // An episode whose pointer cannot be read simply has no entry: nothing is then claimed about its revision.
+  async function listLessonRevisions() {
+    try {
+      const index = await readIndex();
+      const revisions = {};
+      for (const entry of index.lessons || []) {
+        const lessonId = String(entry && entry.lessonId || "").trim();
+        if (!lessonId || (entry && entry.deletedAt)) {
+          continue;
+        }
+        try {
+          revisions[lessonId] = (await readPackageVersions(getLessonDir(lessonId))).activeVersionId;
+        } catch (_error) {
+          // Unreadable or invalid pointer: no revision is claimed.
+        }
+      }
+      return revisions;
+    } catch (error) {
+      if (error && error.code && error.code.startsWith("LIBRARY_")) {
+        throw error;
+      }
+      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, `Failed to list lesson revisions: ${error && error.message}`);
     }
   }
 
@@ -1973,7 +2066,9 @@ function createLibraryStore(options) {
     restorePreviousLessonVersion,
     getLessonVersionState,
     listLessons,
+    listLessonRevisions,
     readLesson,
+    readLessonTranscript,
     readLessonSourceInputs,
     getLessonAudioFile,
     deleteLesson,

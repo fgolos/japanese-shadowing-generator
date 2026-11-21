@@ -15,9 +15,11 @@ The current checkpoint is a four-episode pilot for one textbook lesson. See
 the offline and paid commands, and the review sheet.
 
 **Front door.** `npm run dev`, then <http://localhost:3000/> opens the learning app (Russian
-UI: Home, Practice, My lessons, player). The page for creating new episodes is at
-`/create`, the table of saved episodes at `/library` and the episode player with its
-synchronized Japanese text at `/episodes/:id`; all of them share one sidebar and one look
+UI: Home, Practice, My lessons, player). The player listens in two ways over one audio element:
+«Слушать» and «Слушать с текстом» (synchronized Japanese text with furigana, see
+[docs/LEARNING_APP.md](docs/LEARNING_APP.md)). The page for creating new episodes is at
+`/create`, the table of saved episodes at `/library` and the older episode page with its
+synchronized text, kept as a fallback, at `/episodes/:id`; all of them share one sidebar and one look
 ([docs/DESKTOP_UI.md](docs/DESKTOP_UI.md)). One setting, `APP_MODE=mock|live`, decides whether the
 app is a free demo or really calls Azure. See
 [docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).

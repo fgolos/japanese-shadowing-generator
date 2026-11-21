@@ -68,7 +68,9 @@ function positiveNumberOrNull(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-function toLibraryRecord(entry) {
+// `audioRevision` (optional) is the active audio revision of this episode, from the version pointers. Only the
+// player's lean view passes it; other callers (publication) get the record exactly as before.
+function toLibraryRecord(entry, audioRevision) {
   const study = readStudyMetadata(entry && entry.study);
   const format = String(entry && entry.canonicalEpisodeType || "").trim() || null;
   const goal = (format && GOAL_BY_FORMAT[format]) || null;
@@ -103,7 +105,8 @@ function toLibraryRecord(entry) {
     isFavorite: entry.isFavorite === true,
     playCount: Number.isFinite(Number(stats.playCount)) ? Number(stats.playCount) : 0,
     generationMode: stats.generationMode || null,
-    speechMode: stats.speechMode || null
+    speechMode: stats.speechMode || null,
+    ...(playable && typeof audioRevision === "string" && audioRevision ? { audioRevision } : {})
   };
 }
 
@@ -194,6 +197,7 @@ function parseLibrarySearchQuery(searchParams, catalogIndex) {
 //   studyReadyOnly    keep only study-ready episodes (real speech, not a mock run)
 //   topicIds          ordinary practice: the chosen catalog topic ids
 //   mixedReview       { currentTopicIds, reviewTopicIds } for an actual Mixed Review search
+//   revisions         optional { lessonId: activeRevision }, shown on each record as `audioRevision`
 // The ids must already be validated against the catalog by the caller.
 function searchLibrary(entries, params, catalogIndex) {
   const options = params || {};
@@ -201,7 +205,7 @@ function searchLibrary(entries, params, catalogIndex) {
   const records = sortNewestFirst(
     (entries || [])
       .filter((entry) => entry && !entry.deletedAt && entry.lessonId)
-      .map(toLibraryRecord)
+      .map((entry) => toLibraryRecord(entry, options.revisions ? options.revisions[entry.lessonId] : undefined))
   ).filter((record) => (!options.playableOnly || record.playable)
     && (!options.studyReadyOnly || record.studyReady)
     && (goal === "any" || record.goal === goal)

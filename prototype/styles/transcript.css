@@ -1,0 +1,210 @@
+/* The synchronized Japanese text: sections, one button per line, furigana, who speaks, the line being spoken, the
+   learner's pause and the repetition dots. Shared by the local episode page (main.css) and the Learning App's player
+   (app.css); the markup comes from scripts/transcript-core.js. Needs tokens.css. */
+
+/* The text of the episode. Each line is a button: pressing it plays from that line. */
+.transcript-panel {
+  padding: 8px 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.transcript-wrapper {
+  display: flex;
+  flex-direction: column;
+}
+
+.transcript-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 4px;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.section-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.segment-item {
+  margin: 0;
+}
+
+.segment-button {
+  display: block;
+  width: 100%;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  /* A line scrolled to by "Следить за текстом" stops clear of the stuck player. */
+  scroll-margin-top: 120px;
+}
+
+.segment-button:hover {
+  background: var(--paper-dim);
+}
+
+.segment-button:disabled {
+  cursor: default;
+  color: var(--ink);
+}
+
+.segment-button:disabled:hover {
+  background: transparent;
+}
+
+.segment-left-rail {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-width: 0;
+}
+
+.segment-text-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.segment-text {
+  min-width: 0;
+  font-family: var(--mixed);
+  font-size: 1.25rem;
+  line-height: 1.9;
+}
+
+/* Furigana */
+.segment-text ruby {
+  ruby-align: space-around;
+}
+
+.segment-text rt {
+  color: var(--indigo);
+  font-size: 0.55em;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: 0;
+}
+
+/* The line that is being spoken now... */
+.segment-button.active {
+  background: var(--indigo-soft);
+  box-shadow: inset 4px 0 0 var(--indigo);
+  font-weight: 600;
+}
+
+/* ...and the pause after it, when it is the learner's turn to repeat. */
+.segment-button.active-call {
+  background: var(--amber-soft);
+  box-shadow: inset 4px 0 0 var(--vermilion);
+}
+
+/* Who speaks the line */
+.segment-role-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  font-family: var(--ui);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.segment-role-icon[data-debug]:hover::after,
+.segment-button:focus-visible .segment-role-icon[data-debug]::after {
+  content: attr(data-debug);
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: max-content;
+  max-width: min(28rem, 60vw);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 6px 24px rgba(27, 35, 48, 0.18);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+}
+
+.segment-role-speaker_female_ja {
+  background: var(--vermilion-soft);
+  color: var(--vermilion-dark);
+}
+
+.segment-role-speaker_male_ja {
+  background: var(--indigo-soft);
+  color: var(--indigo-dark);
+}
+
+.segment-role-narrator_ja {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+/* One dot per repetition of a line the learner repeats. */
+.segment-repeat-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.segment-repeat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.segment-repeat-dot.is-pending {
+  background: var(--track);
+}
+
+.segment-repeat-dot.is-active {
+  background: var(--indigo);
+  transform: scale(1.15);
+}
+
+.segment-repeat-dot.is-active-pause {
+  background: var(--vermilion);
+  transform: scale(1.3);
+}
+
+.segment-repeat-dot.is-done {
+  background: var(--green);
+}

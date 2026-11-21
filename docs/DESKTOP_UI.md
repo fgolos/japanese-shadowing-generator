@@ -7,8 +7,9 @@ Issue #49, phase B. The desktop experience has two documents:
 | `/`, `/app/` | `prototype/app/index.html` | the Learning App: Главная, Практика, Мои занятия, Плеер ([LEARNING_APP.md](LEARNING_APP.md)) |
 | `/create`, `/library`, `/episodes/:id` | `prototype/index.html` | the local pages: the generator form, the table of saved episodes, the episode player with its synchronized text |
 
-Phase B gives both the same frame and the same look. It does **not** merge them into one document and does
-**not** move the text player into the Learning App's player: see "Deferred" below.
+Phase B gives both the same frame and the same look. It does **not** merge them into one document. Phase B2 (issue
+#57) then brought the synchronized text into the Learning App's player as a second mode, «Слушать с текстом»: see
+[LEARNING_APP.md](LEARNING_APP.md#listening-with-the-text-issue-57). The page described below stays as the fallback.
 
 ## The shared pieces
 
@@ -20,7 +21,7 @@ Phase B gives both the same frame and the same look. It does **not** merge them 
 
 `prototype/app/app.css` (Learning App) and `prototype/styles/main.css` (local pages) are loaded after them and
 hold only what their own pages add. The Learning App looks exactly as it did after phase A, except for the sidebar
-section and the «Слушать с текстом» link described below; this was checked by comparing full-page screenshots of
+section and the «Слушать с текстом» link of that time (now a mode, see below); this was checked by comparing full-page screenshots of
 `master` and of this change pixel by pixel (Home, Practice, My lessons and the player, at 1440, 900 and 600 px).
 Before/after pictures of the local pages are in `docs/screenshots/issue-49-phase-b/`.
 
@@ -98,12 +99,19 @@ Phase B does not silently turn it back on. It adds a checkbox next to «Авто
 - Scrolling by hand (wheel, touch, Page Up/Down, Home/End) suspends it and shows **«К текущей фразе»**; that
   button, or a click on any line, resumes it. Dragging the scrollbar is not detected.
 
-### From the Learning App's player to the text
+### From the Learning App's player and back
 
-On a desktop-width window the app's player screen has **«Слушать с текстом»**. It opens `/episodes/:id?t=<seconds>`:
-the episode page continues from the same position (paused unless «Автозапуск» is on) and removes `?t=` from the
-address, so a reload starts from 0:00 as before. The way back is the sidebar. The two players do not share a
-position afterwards: the app remembers where *it* stopped.
+Since phase B2 the app's player has the text itself (**«Слушать с текстом»**), and the two players hand each other
+the position:
+
+- The app's **«Страница занятия»** pauses its own audio and opens `/episodes/:id?t=<seconds>`; the episode page
+  continues from that position (paused unless «Автозапуск» is on) and removes `?t=` from the address.
+- The episode page's **«Открыть в новом плеере»** (first in its row of actions) pauses its audio and opens
+  `/?play=<id>&t=<seconds>&mode=text#/player`; the app opens that episode at that position, paused, with the text,
+  and removes the query from the address. An unknown id is ignored.
+- Only one of the two (or two tabs of either) makes sound at a time: starting playback in one pauses the other (a
+  `BroadcastChannel`, with a `storage`-event fallback; only the episode id and a time are exchanged).
+- Both read the same remembered choice for «Следить за текстом».
 
 ## Not changed
 
@@ -136,17 +144,17 @@ npm run dev
    after a line you repeat it turns amber and its dot turns red.
 3. Scroll down: the player stays at the top. Click any line: it plays from there.
 4. Tick «Следить за текстом»: the text follows. Scroll with the wheel: «К текущей фразе» appears; press it.
-5. Open «Мои занятия», play an episode, open the player, press «Слушать с текстом»: the text page opens at the
-   same place.
+5. Open «Мои занятия», play an episode, open the player, press «Слушать с текстом» (the player's second mode; the
+   text appears under a compact player). «Страница занятия» opens this page at the same place, and «Открыть в новом
+   плеере» brings you back.
 6. Start creating an episode in demo mode (`APP_MODE=mock`) and, while «Занятие создаётся» is shown, press
    «Таблица занятий» in the sidebar, the same button in the header, and the browser's Back: the form and the progress
    stay and a notice explains why; when the episode is ready it opens by itself.
 
 ## Deferred
 
-- **Text inside the Learning App's player** (one player instead of two). It needs the transcript code taken out of
-  the local page's script, a lean endpoint for text and timings, and one shared playback position. The local player
-  stays until that replacement is accepted.
+- **Removing this page.** The app's player now has the text (issue #57), but `/episodes/:id` stays as the fallback,
+  with all its management actions, until the owner explicitly accepts the new player.
 - The table scrolls sideways inside its card in windows narrower than about 1150 px.
 - Cancelling a rename with Escape logs a harmless error in the browser console (older than this work).
 - **Phase C (iPhone):** the listener's own look, and any text or timings on the phone. Publishing transcripts or

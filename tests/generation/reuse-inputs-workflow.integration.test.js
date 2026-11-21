@@ -92,7 +92,7 @@ function openApp(baseUrl, pathname) {
     return Promise.resolve();
   };
 
-  for (const script of ["ru-messages.js", "sync.js", "lesson-view-model.js", "app.js"]) {
+  for (const script of ["ru-messages.js", "sync.js", "lesson-view-model.js", "transcript-core.js", "app.js"]) {
     window.eval(fs.readFileSync(path.join(PROTOTYPE_ROOT, "scripts", script), "utf8"));
   }
 

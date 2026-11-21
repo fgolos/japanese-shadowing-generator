@@ -388,7 +388,7 @@ test("playing a card loads the real audio URL and plays; progress is saved and H
     resumeId = page.ids.both;
     page.click(`article[data-episode="${resumeId}"] [data-action="play"]`);
     await waitFor(() => page.audio().readyState === 1, "the audio metadata");
-    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio`), page.audio().src);
+    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio?rev=initial`), page.audio().src);
     assert.equal(page.media.plays, 1);
     assert.equal(page.document.getElementById("mini").hidden, false, "the mini player appears");
 
@@ -461,10 +461,10 @@ test("the queue: add, reorder, remove, and sequential play on the genuine ended 
     assert.deepEqual(order(), [page.ids.both, page.ids.review]);
     page.click('[data-action="queue-start"]');
     await waitFor(() => page.audio().readyState === 1, "the first episode");
-    assert.ok(page.audio().src.endsWith(`${page.ids.both}/audio`));
+    assert.ok(page.audio().src.endsWith(`${page.ids.both}/audio?rev=initial`));
 
     page.finishAudio();
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.review}/audio`), "the next queued episode");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.review}/audio?rev=initial`), "the next queued episode");
     assert.equal(page.saved().completed[page.ids.both], true);
     await waitFor(() => page.audio().readyState === 1, "the second episode");
     page.finishAudio();
@@ -504,7 +504,7 @@ test("an audio that cannot be loaded is reported in Russian, skipped inside a qu
     await page.go("#/player");
     page.click('[data-action="queue-start"]');
 
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.tara}/audio`), "the next episode after the failure");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tara}/audio?rev=initial`), "the next episode after the failure");
     assert.match(document_text(page), /Не удалось загрузить запись/);
     await waitFor(() => page.audio().readyState === 1, "the working episode");
     assert.equal(page.app.player.getState().playing, true);
@@ -639,7 +639,7 @@ test("a hidden mini player stays hidden after a reload, and comes back when the 
   }, async (page) => {
     await page.loaded();
     const id = page.ids.both;
-    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${id}/audio`), "the resume episode to be restored for the full player");
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${id}/audio?rev=initial`), "the resume episode to be restored for the full player");
     assert.equal(miniShown(page), false, "restoring the previous episode does not bring the bar back");
     assert.match(page.text(), /Продолжить с 00:37/, "Home still offers to continue");
     assert.equal(page.media.plays, 0);
@@ -686,7 +686,7 @@ test("after hiding, starting another episode, playing the same one again or a he
 
     // A different episode.
     page.click(`article[data-episode="${page.ids.tara}"] [data-action="play"]`);
-    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${page.ids.tara}/audio`) && page.audio().readyState === 1, "the other episode");
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${page.ids.tara}/audio?rev=initial`) && page.audio().readyState === 1, "the other episode");
     assert.ok(miniShown(page));
     assert.match(mini(page).textContent, /Разбираю: ～たら/);
     await hide();
@@ -859,7 +859,7 @@ test("real lesson, then a test tone, then a reload: Home still offers the real l
     test.checked = true;
     page.fire(test, "change");
     page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio`), "the test tone");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio?rev=initial`), "the test tone");
     page.app.player.pause();
     saved = page.saved();
     assert.equal(saved.resumeId, page.ids.both);

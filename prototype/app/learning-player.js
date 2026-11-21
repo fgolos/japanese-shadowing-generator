@@ -39,6 +39,19 @@
     playFailed: "Не удалось начать воспроизведение."
   });
 
+  // The revision a recording URL names (?rev=...), or null.
+  function revisionOfUrl(url) {
+    const match = /[?&]rev=([^&#]+)/.exec(String(url || ""));
+    if (!match) {
+      return null;
+    }
+    try {
+      return decodeURIComponent(match[1]);
+    } catch (_error) {
+      return null;
+    }
+  }
+
   function emptyState() {
     return { version: 1, positions: {}, completed: {}, queue: [], resumeId: null, speed: 1, miniDismissed: false };
   }
@@ -83,9 +96,9 @@
     };
   }
 
-  // deps: { audio, storage, audioUrl(id), getEpisode(id) -> record | null }
+  // deps: { audio, storage, audioUrl(id, revision), getEpisode(id) -> record | null }
   // getEpisode returns the lean library record ({ id, title, durationSec, playable,
-  // studyReady, ... }) or null when it is unknown (deleted or not loaded).
+  // studyReady, audioRevision, ... }) or null when it is unknown (deleted or not loaded).
   function createPlayer(deps) {
     const audio = deps.audio;
     const store = createStore(deps.storage);
@@ -99,6 +112,10 @@
     let error = null;
     let pendingSeek = null;
     let lastSavedAt = 0;
+    // The stored revision of the recording that was really given to the audio element (read back from its URL), or
+    // null when the URL names none. Whatever belongs to the recording (its timings) must match THIS, never the
+    // revision the catalog lists now.
+    let loadedRevision = null;
     let speed = SPEEDS.includes(store.load().speed) ? store.load().speed : 1;
 
     function playableRecord(id) {
@@ -131,6 +148,7 @@
         duration: duration || (currentId && deps.getEpisode(currentId) ? Number(deps.getEpisode(currentId).durationSec) || 0 : 0),
         playing,
         speed,
+        audioRevision: loadedRevision,
         error,
         queue: ids.map((id) => deps.getEpisode(id)),
         queueIndex: currentId ? ids.indexOf(currentId) : -1,
@@ -175,7 +193,10 @@
       duration = 0;
       error = null;
       pendingSeek = position > 0 ? position : null;
-      audio.src = deps.audioUrl(id);
+      const record = deps.getEpisode(id);
+      const url = deps.audioUrl(id, record && record.audioRevision ? record.audioRevision : null);
+      loadedRevision = revisionOfUrl(url);
+      audio.src = url;
       if (typeof audio.load === "function") {
         audio.load();
       }
@@ -228,6 +249,27 @@
         return false;
       }
       setSource(saved.resumeId, saved.positions[saved.resumeId] || 0);
+      playing = false;
+      emit();
+      return true;
+    }
+
+    // Show an episode at a given place WITHOUT playing it: the hand-over from the local episode page, which has
+    // paused its own audio first. Choosing an episode brings the mini player back, like starting one does; the
+    // place becomes the saved place of that episode (and the resume place, for a study-ready one).
+    function openAt(id, startAt) {
+      const record = playableRecord(id);
+      if (!record) {
+        return false;
+      }
+      if (currentId) {
+        savePosition();
+      }
+      if (playing) {
+        audio.pause();
+      }
+      showMini();
+      setSource(id, startAt);
       playing = false;
       emit();
       return true;
@@ -535,6 +577,7 @@
       },
       playEpisode,
       prepareResume,
+      openAt,
       play,
       pause,
       dismissMini,

@@ -316,3 +316,42 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .cloud-different { background: var(--vermilion-soft); color: var(--vermilion-dark); }
 .cloud-unknown, .cloud-not_publishable { background: #fff; border: 1px dashed #b9a76a; color: #6b5b1f; }
 .cloud-badge.is-stale { border: 1px dashed currentColor; }
+
+/* ---- «Слушать» / «Слушать с текстом» (issue #57) ---- */
+.mode-switch { grid-column: 1 / -1; }
+.follow-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 0.9375rem; cursor: pointer; user-select: none; }
+.follow-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--indigo); }
+.transcript-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+.transcript-tools [hidden] { display: none !important; }
+.transcript-notice { margin: 0; }
+.transcript .transcript-wrapper { margin-top: 4px; }
+
+/* Reading along: one column. The player becomes a compact band that stays at the top while the text scrolls under it;
+   a ring of the page colour hides the lines passing around its corners. */
+.app[data-device="desktop"] .page-player[data-mode="text"] { display: flex; flex-direction: column; gap: 20px; max-width: 880px; }
+.page-player[data-mode="text"] .mode-switch { align-self: flex-start; }
+.app[data-device="desktop"] .page-player[data-mode="text"] .now { top: 8px; }
+.page-player[data-mode="text"] .now {
+  position: sticky; top: 8px; z-index: 6; text-align: left; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 16px; padding: 12px 16px;
+  box-shadow: 0 0 0 8px var(--paper), 0 8px 24px rgba(27, 35, 48, 0.14);
+}
+.page-player[data-mode="text"] .now .art,
+.page-player[data-mode="text"] .now .ep-head,
+.page-player[data-mode="text"] .now .chips { display: none; }
+.page-player[data-mode="text"] .now-title { flex: 1 1 100%; font-size: 1.125rem; }
+.page-player[data-mode="text"] .seek { flex: 1 1 100%; }
+.page-player[data-mode="text"] .seek input[type="range"] { height: 32px; }
+.page-player[data-mode="text"] .controls { flex: 0 0 auto; width: auto; justify-content: flex-start; }
+/* Next to the controls when there is room, on a row of its own when there is not. */
+.page-player[data-mode="text"] .secondary { flex: 1 1 auto; justify-content: flex-end; }
+.page-player[data-mode="text"] .play-btn { width: 56px; height: 56px; }
+.page-player[data-mode="text"] .play-btn .icon { width: 28px; height: 28px; }
+.page-player[data-mode="text"] .icon-btn.big { width: 44px; height: 44px; }
+.page-player[data-mode="text"] .segment-button { scroll-margin-top: 330px; scroll-margin-bottom: 40px; }
+
+/* Narrow desktop windows: the player and the queue stack instead of squeezing the controls. */
+@media (max-width: 960px) {
+  .app[data-device="desktop"] .page-player:not([data-mode="text"]) { grid-template-columns: minmax(0, 1fr); }
+  .app[data-device="desktop"] .page-player:not([data-mode="text"]) .now { position: static; }
+}

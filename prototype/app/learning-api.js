@@ -11,8 +11,10 @@
     root.LearningApi = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  function audioUrl(lessonId) {
-    return `/api/library/lessons/${encodeURIComponent(lessonId)}/audio`;
+  // With a revision the URL names one exact stored version of the recording: the server serves those bytes or
+  // refuses, and never another version that became the active one meanwhile.
+  function audioUrl(lessonId, revision) {
+    return `/api/library/lessons/${encodeURIComponent(lessonId)}/audio${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`;
   }
 
   // Query for GET /api/library/episodes. `topics` for an ordinary search, or
@@ -94,6 +96,8 @@
         const query = buildSearchQuery(params);
         return getJson(`/api/library/episodes${query ? `?${query}` : ""}`);
       },
+      // The text of one episode and its timings (no audio, no saved inputs). Local-only; read-only.
+      getTranscript: (lessonId, revision) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/transcript${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`),
       setFavorite: (lessonId, isFavorite) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },

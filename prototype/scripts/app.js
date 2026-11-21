@@ -6,6 +6,20 @@
   const ruPlural = RuMessages.ruPlural;
   const describePracticeFormatRu = RuMessages.describePracticeFormat;
 
+  // The transcript's pure parts (safe furigana, badges, timing lookups, DOM and highlight) are shared with the
+  // Learning App's player: scripts/transcript-core.js.
+  const TranscriptCore = globalScope.TranscriptCore || require("./transcript-core.js");
+  const {
+    buildTranscriptRoleBadge,
+    buildTranscriptRepeatBadge,
+    renderSafeRubyText,
+    buildRepeatProgressBySource,
+    buildTranscriptDebugEntries,
+    parseSegmentIds,
+    getFirstInstanceForAnySources,
+    findCurrentPlaybackInstanceIncludingPause
+  } = TranscriptCore;
+
   const PRACTICE_FORMATS = Object.freeze({
     AUTO: "auto",
     TRANSFORMATION_DRILL: "transformation_drill",
@@ -388,344 +402,6 @@
     return (value / 1000).toFixed(2).replace(/\.00$/, "") + " с";
   }
 
-  function toFriendlyTranscriptRole(role) {
-    const normalized = String(role || "").trim();
-    if (!normalized) {
-      return "";
-    }
-
-    const roleMap = {
-      speaker_female_ja: "Женский голос",
-      speaker_male_ja: "Мужской голос",
-      narrator_en: "Диктор",
-      narrator_ru: "Диктор",
-      narrator_ja: "Диктор"
-    };
-
-    if (Object.prototype.hasOwnProperty.call(roleMap, normalized)) {
-      return roleMap[normalized];
-    }
-
-    return normalized
-      .split("_")
-      .filter(Boolean)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ");
-  }
-
-  function buildTranscriptRoleBadge(line) {
-    const rawRole = String(line && line.role || "").trim();
-    const role = toFriendlyTranscriptRole(rawRole);
-    if (role) {
-      const iconMap = {
-        speaker_female_ja: "F",
-        speaker_male_ja: "M",
-        narrator_en: "EN",
-        narrator_ru: "RU",
-        narrator_ja: "日"
-      };
-
-      return {
-        icon: iconMap[rawRole] || "◉",
-        label: role,
-        roleClass: rawRole || "unknown"
-      };
-    }
-
-    return {
-      icon: "◉",
-      label: "Голос",
-      roleClass: "unknown"
-    };
-  }
-
-  function buildTranscriptRepeatBadge(line) {
-    const interaction = String(line && line.interaction || "").trim();
-    const repeatCount = Number(line && line.repeatCount);
-    const pauseAfterMs = Number(line && line.pauseAfterMs);
-    const requestedPauseAfterMs = Number(line && line.requestedPauseAfterMs);
-    const actualPauseAfterMs = Number(line && line.actualPauseAfterMs);
-    const hasLearnerPause = (Number.isFinite(pauseAfterMs) && pauseAfterMs > 0)
-      || (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0)
-      || (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0);
-    const interactionTokens = interaction
-      .split(/[\s/,|]+/)
-      .map(function (token) { return String(token || "").trim(); })
-      .filter(Boolean);
-    const isLearnerResponseInteraction = interactionTokens.includes("repeat")
-      || interactionTokens.includes("shadow")
-      || interactionTokens.includes("answer");
-
-    if (isLearnerResponseInteraction && hasLearnerPause) {
-      return {
-        count: Math.max(1, Number.isFinite(repeatCount) && repeatCount > 0 ? Math.floor(repeatCount) : 1),
-        visible: true
-      };
-    }
-
-    return {
-      count: 0,
-      visible: false
-    };
-  }
-
-  function appendSanitizedRubyNodes(targetParent, sourceParent, inRubyContext, state, ownerDocument) {
-    const nodes = sourceParent && sourceParent.childNodes ? sourceParent.childNodes : [];
-
-    for (const node of nodes) {
-      if (!node) {
-        continue;
-      }
-
-      if (node.nodeType === 3) {
-        targetParent.appendChild(ownerDocument.createTextNode(node.nodeValue || ""));
-        continue;
-      }
-
-      if (node.nodeType !== 1) {
-        continue;
-      }
-
-      const tagName = String(node.tagName || "").toLowerCase();
-
-      if (tagName === "ruby") {
-        const rubyElement = ownerDocument.createElement("ruby");
-        appendSanitizedRubyNodes(rubyElement, node, true, state, ownerDocument);
-        targetParent.appendChild(rubyElement);
-        state.hasRubyMarkup = true;
-        continue;
-      }
-
-      if (tagName === "rt" || tagName === "rp") {
-        if (!inRubyContext) {
-          targetParent.appendChild(ownerDocument.createTextNode(node.textContent || ""));
-          continue;
-        }
-
-        const rubyChild = ownerDocument.createElement(tagName);
-        appendSanitizedRubyNodes(rubyChild, node, true, state, ownerDocument);
-        if (!rubyChild.childNodes.length) {
-          rubyChild.textContent = node.textContent || "";
-        }
-        targetParent.appendChild(rubyChild);
-        continue;
-      }
-
-      targetParent.appendChild(ownerDocument.createTextNode(node.textContent || ""));
-    }
-  }
-
-  function renderSafeRubyText(container, value) {
-    if (!container) {
-      return;
-    }
-
-    const text = String(value || "");
-    const ownerDocument = container.ownerDocument || (typeof document !== "undefined" ? document : null);
-
-    while (container.firstChild) {
-      container.removeChild(container.firstChild);
-    }
-
-    if (!ownerDocument || typeof ownerDocument.createElement !== "function") {
-      container.textContent = text;
-      return;
-    }
-
-    const maybeRuby = /<\/?(?:ruby|rt|rp)\b/i.test(text);
-    if (!maybeRuby) {
-      container.textContent = text;
-      return;
-    }
-
-    const template = ownerDocument.createElement("template");
-    template.innerHTML = text;
-
-    const fragment = ownerDocument.createDocumentFragment();
-    const state = { hasRubyMarkup: false };
-    appendSanitizedRubyNodes(fragment, template.content || template, false, state, ownerDocument);
-
-    if (!state.hasRubyMarkup) {
-      container.textContent = text;
-      return;
-    }
-
-    container.appendChild(fragment);
-  }
-
-  function buildRepeatProgressBySource(syncInstances, currentMs) {
-    const progress = new Map();
-    if (!Array.isArray(syncInstances) || !Number.isFinite(currentMs)) {
-      return progress;
-    }
-
-    for (const instance of syncInstances) {
-      const sourceId = String(
-        (instance && (instance.sourceSegmentId || instance.sourceStepId)) || ""
-      ).trim();
-      if (!sourceId) {
-        continue;
-      }
-
-      const startMs = Number(instance && instance.startMs);
-      const speechEndMs = Number(instance && instance.speechEndMs);
-      const endMs = Number(instance && instance.endMs);
-      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-        continue;
-      }
-
-      if (!progress.has(sourceId)) {
-        progress.set(sourceId, {
-          total: 0,
-          completed: 0,
-          activeIndex: -1,
-          activeInPause: false
-        });
-      }
-
-      const sourceProgress = progress.get(sourceId);
-      const occurrenceIndex = sourceProgress.total;
-      sourceProgress.total += 1;
-
-      if (currentMs >= endMs) {
-        sourceProgress.completed += 1;
-        continue;
-      }
-
-      if (sourceProgress.activeIndex < 0 && currentMs >= startMs && currentMs < endMs) {
-        sourceProgress.activeIndex = occurrenceIndex;
-        sourceProgress.activeInPause = Number.isFinite(speechEndMs) && currentMs >= speechEndMs;
-      }
-    }
-
-    return progress;
-  }
-
-  function parseSegmentIds(value) {
-    if (typeof value !== "string") {
-      return [];
-    }
-
-    return value
-      .split(",")
-      .map(function (part) { return String(part || "").trim(); })
-      .filter(Boolean);
-  }
-
-  function getFirstInstanceForAnySources(syncInstances, sourceIds) {
-    if (!Array.isArray(sourceIds) || sourceIds.length === 0) {
-      return null;
-    }
-
-    let best = null;
-    for (const sourceId of sourceIds) {
-      const instance = ShadowingSync.getFirstInstanceForSource(syncInstances, sourceId);
-      if (!instance || !Number.isFinite(instance.startMs)) {
-        continue;
-      }
-      if (!best || Number(instance.startMs) < Number(best.startMs)) {
-        best = instance;
-      }
-    }
-
-    return best;
-  }
-
-  function isSegmentIdActive(activeSegmentId, segmentIds) {
-    const normalizedActive = String(activeSegmentId || "").trim();
-    if (!normalizedActive) {
-      return false;
-    }
-    return Array.isArray(segmentIds) && segmentIds.includes(normalizedActive);
-  }
-
-  function buildRepeatProgressForSources(syncInstances, currentMs, sourceIds, repeatCount) {
-    const total = Number(repeatCount) > 0 ? Number(repeatCount) : 0;
-    if (!Array.isArray(sourceIds) || sourceIds.length === 0 || !Array.isArray(syncInstances) || total <= 0 || !Number.isFinite(currentMs)) {
-      return { completed: 0, activeIndex: -1, activeInPause: false };
-    }
-
-    const allowed = new Set(sourceIds);
-    const matched = [];
-    for (const instance of syncInstances) {
-      const sourceId = String((instance && (instance.sourceSegmentId || instance.sourceStepId)) || "").trim();
-      if (!sourceId || !allowed.has(sourceId)) {
-        continue;
-      }
-      matched.push(instance);
-    }
-
-    let completed = 0;
-    let activeIndex = -1;
-    let activeInPause = false;
-    for (let index = 0; index < matched.length; index += 1) {
-      const instance = matched[index] || {};
-      const startMs = Number(instance.startMs);
-      const speechEndMs = Number(instance.speechEndMs);
-      const endMs = Number(instance.endMs);
-      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-        continue;
-      }
-
-      if (currentMs >= endMs) {
-        completed += 1;
-        continue;
-      }
-
-      if (activeIndex < 0 && currentMs >= startMs && currentMs < endMs) {
-        activeIndex = index;
-        activeInPause = Number.isFinite(speechEndMs) && currentMs >= speechEndMs;
-      }
-    }
-
-    return {
-      completed: Math.min(completed, total),
-      activeIndex,
-      activeInPause
-    };
-  }
-
-  function buildTranscriptDebugEntries(line) {
-    const entries = [];
-    const role = String(line && line.role || "").trim();
-    const friendlyRole = toFriendlyTranscriptRole(role);
-    const interaction = String(line && line.interaction || "").trim();
-    const repeatCount = Number(line && line.repeatCount);
-    const requestedPauseAfterMs = Number(line && line.requestedPauseAfterMs);
-    const actualPauseAfterMs = Number(line && line.actualPauseAfterMs);
-    const pauseAfterMs = Number(line && line.pauseAfterMs);
-
-    if (role) {
-      entries.push("Роль: " + role + (friendlyRole ? " (" + friendlyRole + ")" : ""));
-    }
-    if (interaction) {
-      entries.push("Тип реплики: " + interaction);
-    }
-    if (Number.isFinite(repeatCount) && repeatCount > 1) {
-      entries.push("Повторов: x" + repeatCount);
-    }
-
-    const pauseEntries = [];
-    if (Number.isFinite(requestedPauseAfterMs) && requestedPauseAfterMs > 0) {
-      pauseEntries.push("запрошено " + requestedPauseAfterMs + " мс");
-    }
-    if (Number.isFinite(actualPauseAfterMs) && actualPauseAfterMs > 0) {
-      pauseEntries.push("фактически " + actualPauseAfterMs + " мс");
-    }
-    if (!pauseEntries.length && Number.isFinite(pauseAfterMs) && pauseAfterMs > 0) {
-      pauseEntries.push("пауза " + pauseAfterMs + " мс");
-    }
-    if (pauseEntries.length > 0) {
-      entries.push("Пауза: " + pauseEntries.join(", "));
-    }
-
-    if (line && line.metaLabel) {
-      entries.push("Исходная метка: " + line.metaLabel);
-    }
-
-    return entries;
-  }
-
   function normalizeLibraryLessonResponse(payload) {
     const input = payload && typeof payload === "object" ? payload : {};
     // Wrapper metadata ONLY - no fallback to canonical fields
@@ -942,7 +618,19 @@
     return itemFiles.length > 0 ? [itemFiles[0]] : [];
   }
 
+  // Where the Learning App's player opens an episode at a place, in the transcript mode (see applyHandoff in app/app.js).
+  function buildLearningPlayerUrl(lessonId, seconds) {
+    const query = new URLSearchParams({ play: String(lessonId || "") });
+    const whole = Math.floor(Number(seconds));
+    if (Number.isFinite(whole) && whole > 0) {
+      query.set("t", String(whole));
+    }
+    query.set("mode", "text");
+    return "/?" + query.toString() + "#/player";
+  }
+
   const appApi = {
+    buildLearningPlayerUrl,
     PRACTICE_FORMATS,
     REFERENCE_IMAGE_MAX_COUNT,
     REFERENCE_IMAGE_MAX_TOTAL_BYTES,
@@ -1125,6 +813,7 @@
     speedBtn: document.getElementById("speedBtn"),
     autoplayToggle: document.getElementById("autoplayToggle"),
     followTranscriptToggle: document.getElementById("followTranscriptToggle"),
+    openInPlayerBtn: document.getElementById("openInPlayerBtn"),
     transcriptList: document.getElementById("transcriptList"),
     transcriptPanel: document.getElementById("transcriptPanel"),
     autoScrollStatus: document.getElementById("autoScrollStatus"),
@@ -1933,6 +1622,20 @@
     updateFollowTranscriptControls();
   }
 
+  // Hand this episode over to the Learning App's player (the one that keeps the queue and the place): this page's
+  // audio is paused first and the place goes in the address, so the two never play at once and nothing is lost.
+  function openInLearningPlayer() {
+    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
+    if (!lessonId) {
+      return;
+    }
+    const seconds = hasLoadedAudio() ? Math.floor(dom.audio.currentTime) : 0;
+    if (!dom.audio.paused) {
+      dom.audio.pause();
+    }
+    globalScope.location.assign(buildLearningPlayerUrl(lessonId, seconds));
+  }
+
   function resumeFollowTranscript() {
     state.manualScrollSuspendedByUser = false;
     updateFollowTranscriptControls();
@@ -2096,6 +1799,10 @@
     applyFollowTranscriptPreference(readStoredFlag(FOLLOW_TRANSCRIPT_STORAGE_KEY));
     decoratePlayerControls();
     bindEvents();
+    // One voice at a time: starting this page's audio pauses the Learning App's player open in another tab, and the other way round.
+    if (globalScope.PlaybackLock && dom.audio) {
+      globalScope.PlaybackLock.create({ audio: dom.audio, win: globalScope });
+    }
     initializeStudyContext();
     setPlaybackRate(1);
 
@@ -2494,6 +2201,10 @@
 
     if (dom.returnToCurrentBtn) {
       dom.returnToCurrentBtn.addEventListener("click", resumeFollowTranscript);
+    }
+
+    if (dom.openInPlayerBtn) {
+      dom.openInPlayerBtn.addEventListener("click", openInLearningPlayer);
     }
 
     // Scrolling by hand (wheel, touch, the paging keys) means the learner is reading elsewhere.
@@ -3966,40 +3677,6 @@
     return [];
   }
 
-  function findCurrentPlaybackInstanceIncludingPause(syncInstances, currentMs) {
-    if (!Array.isArray(syncInstances) || syncInstances.length === 0 || !Number.isFinite(currentMs)) {
-      return null;
-    }
-
-    let left = 0;
-    let right = syncInstances.length - 1;
-
-    while (left <= right) {
-      const mid = Math.floor((left + right) / 2);
-      const instance = syncInstances[mid] || {};
-      const startMs = Number(instance.startMs);
-      const endMs = Number(instance.endMs);
-
-      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-        return null;
-      }
-
-      if (currentMs < startMs) {
-        right = mid - 1;
-      } else if (currentMs >= endMs) {
-        left = mid + 1;
-      } else {
-        const sourceSegmentId = String((instance.sourceSegmentId || instance.sourceStepId) || "").trim();
-        return {
-          ...instance,
-          sourceSegmentId: sourceSegmentId || null
-        };
-      }
-    }
-
-    return null;
-  }
-
   function resetLoadedLessonState() {
     dom.audio.pause();
     dom.audio.removeAttribute("src");
@@ -4068,175 +3745,58 @@
     }
   }
 
+  // The transcript itself (sections, furigana, badges, repetition dots) is drawn by the shared scripts/transcript-core.js,
+  // the same code the Learning App's player uses. This page only says what pressing a line does.
   function renderTranscript() {
-    dom.transcriptList.innerHTML = "";
-
-    const appendSegmentItem = function (list, line) {
-      if (!line || !line.sourceSegmentId) {
-        return;
-      }
-
-      const item = document.createElement("li");
-      item.className = "segment-item";
-
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "segment-button";
-      button.dataset.segmentId = line.sourceSegmentId;
-      button.dataset.segmentIds = (Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0)
-        ? line.sourceSegmentIds.join(",")
-        : String(line.sourceSegmentId || "");
-      button.dataset.interaction = String(line.interaction || "").trim();
-      const label = line.text || "";
-      const roleBadge = buildTranscriptRoleBadge(line);
-      const repeatBadge = buildTranscriptRepeatBadge(line);
-
-      const leftRail = document.createElement("span");
-      leftRail.className = "segment-left-rail";
-
-      const icon = document.createElement("span");
-      icon.className = "segment-role-icon segment-role-" + roleBadge.roleClass;
-      icon.textContent = roleBadge.icon;
-      icon.setAttribute("aria-hidden", "true");
-      leftRail.appendChild(icon);
-
-      const ariaLabelParts = ["Фраза: ", label || ""];
-      if (roleBadge.label) {
-        ariaLabelParts.push(". ", roleBadge.label);
-      }
-      if (repeatBadge.visible) {
-        ariaLabelParts.push(". Повторов: ", String(repeatBadge.count));
-      }
-      const debugEntries = buildTranscriptDebugEntries(line);
-      if (debugEntries.length > 0) {
-        const debugId = "segment-debug-" + String(line.sourceSegmentId || "segment").replace(/[^a-zA-Z0-9_-]/g, "-");
-        const debugText = debugEntries.join(" • ");
-
-        const debugDescription = document.createElement("span");
-        debugDescription.className = "sr-only";
-        debugDescription.id = debugId;
-        debugDescription.textContent = debugText;
-        button.appendChild(debugDescription);
-        button.setAttribute("aria-describedby", debugId);
-        icon.dataset.debug = debugText;
-        icon.title = debugText;
-      }
-
-      const textWrap = document.createElement("span");
-      textWrap.className = "segment-text-wrap";
-
-      const textSpan = document.createElement("span");
-      textSpan.className = "segment-text";
-      renderSafeRubyText(textSpan, label);
-      textWrap.appendChild(textSpan);
-
-      if (repeatBadge.visible) {
-        const repeatWrap = document.createElement("span");
-        repeatWrap.className = "segment-repeat-dots";
-        repeatWrap.dataset.segmentId = line.sourceSegmentId;
-        repeatWrap.dataset.segmentIds = (Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0)
-          ? line.sourceSegmentIds.join(",")
-          : String(line.sourceSegmentId || "");
-        repeatWrap.dataset.repeatCount = String(repeatBadge.count);
-        repeatWrap.setAttribute("aria-hidden", "true");
-
-        for (let dotIndex = 0; dotIndex < repeatBadge.count; dotIndex += 1) {
-          const dot = document.createElement("span");
-          dot.className = "segment-repeat-dot is-pending";
-          dot.dataset.repeatIndex = String(dotIndex);
-          repeatWrap.appendChild(dot);
-        }
-
-        textWrap.appendChild(repeatWrap);
-      }
-
-      leftRail.appendChild(textWrap);
-      button.appendChild(leftRail);
-
-      button.setAttribute("aria-label", ariaLabelParts.join(""));
-
-      button.addEventListener("click", async function () {
-        if (!hasLoadedAudio()) {
-          return;
-        }
-
-        const targetInstance = getFirstInstanceForAnySources(
-          state.syncInstances,
-          Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0
-            ? line.sourceSegmentIds
-            : [line.sourceSegmentId]
-        );
-        if (!targetInstance || !Number.isFinite(targetInstance.startMs)) {
-          return;
-        }
-
-        // Seek slightly inside the target segment to avoid boundary rounding selecting the previous row.
-        const targetMs = Math.max(0, Number(targetInstance.startMs) + 1);
-        dom.audio.currentTime = targetMs / 1000;
-        state.activeSegmentId = line.sourceSegmentId;
-        state.activeSegmentInPause = false;
-        // Choosing a line by hand is a way back to the current phrase: following the text resumes.
-        state.manualScrollSuspendedByUser = false;
-        updateFollowTranscriptControls();
-        updateTranscriptHighlight();
-        syncNow();
-
-        if (dom.audio.paused) {
-          try {
-            await dom.audio.play();
-          } catch (_error) {
-            // Playback can be blocked by browser policy; user can press Play manually.
-          }
-        }
-      });
-
-      item.appendChild(button);
-
-      list.appendChild(item);
-    };
-
-    for (const section of state.transcriptSections) {
-      // Render section heading
-      const heading = document.createElement("h4");
-      heading.className = "section-heading";
-      heading.textContent = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
-      dom.transcriptList.appendChild(heading);
-
-      // Create per-section list without line numbering
-      const list = document.createElement("ul");
-      list.className = "transcript-list";
-
-      for (const line of section.transcriptLines || []) {
-        appendSegmentItem(list, line);
-      }
-
-      dom.transcriptList.appendChild(list);
-    }
-
-    // Render trailing lines (if any) in their own list without numbering
-    if (state.transcriptTrailingLines.length > 0) {
-      const trailingList = document.createElement("ul");
-      trailingList.className = "transcript-list";
-
-      for (const line of state.transcriptTrailingLines) {
-        appendSegmentItem(trailingList, line);
-      }
-
-      dom.transcriptList.appendChild(trailingList);
-    }
+    TranscriptCore.renderTranscript(dom.transcriptList, {
+      sections: state.transcriptSections,
+      trailingLines: state.transcriptTrailingLines
+    }, {
+      deriveSectionLabel: LessonViewModel.deriveSectionLabel,
+      onSelect: selectTranscriptLine
+    });
 
     updateTranscriptButtonInteractivity();
     updateTranscriptHighlight();
   }
 
+  async function selectTranscriptLine(line) {
+    if (!hasLoadedAudio()) {
+      return;
+    }
+
+    const targetInstance = getFirstInstanceForAnySources(
+      state.syncInstances,
+      Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0
+        ? line.sourceSegmentIds
+        : [line.sourceSegmentId]
+    );
+    if (!targetInstance || !Number.isFinite(targetInstance.startMs)) {
+      return;
+    }
+
+    // Seek slightly inside the target segment to avoid boundary rounding selecting the previous row.
+    const targetMs = Math.max(0, Number(targetInstance.startMs) + 1);
+    dom.audio.currentTime = targetMs / 1000;
+    state.activeSegmentId = line.sourceSegmentId;
+    state.activeSegmentInPause = false;
+    // Choosing a line by hand is a way back to the current phrase: following the text resumes.
+    state.manualScrollSuspendedByUser = false;
+    updateFollowTranscriptControls();
+    updateTranscriptHighlight();
+    syncNow();
+
+    if (dom.audio.paused) {
+      try {
+        await dom.audio.play();
+      } catch (_error) {
+        // Playback can be blocked by browser policy; user can press Play manually.
+      }
+    }
+  }
+
   function updateTranscriptButtonInteractivity() {
-    const buttons = dom.transcriptList.querySelectorAll(".segment-button");
-    const clickable = hasLoadedAudio() && state.syncInstances.length > 0;
-    buttons.forEach(function (button) {
-      const sourceSegmentIds = parseSegmentIds(button.dataset.segmentIds || button.dataset.segmentId);
-      const hasMapping = Boolean(getFirstInstanceForAnySources(state.syncInstances, sourceSegmentIds));
-      button.disabled = !(clickable && hasMapping);
-    });
+    TranscriptCore.setLinesEnabled(dom.transcriptList, state.syncInstances, hasLoadedAudio() && state.syncInstances.length > 0);
   }
 
   function buildGeneratedScriptFallback(lessonModel) {
@@ -5036,43 +4596,9 @@
   }
 
   function updateTranscriptHighlight() {
-    const buttons = dom.transcriptList.querySelectorAll(".segment-button");
-    buttons.forEach(function (button) {
-      const segmentIds = parseSegmentIds(button.dataset.segmentIds || button.dataset.segmentId);
-      const isActive = isSegmentIdActive(state.activeSegmentId, segmentIds);
-      const isCallToAction = isActive
-        && state.activeSegmentInPause
-        && /repeat/.test(String(button.dataset.interaction || ""));
-      button.classList.toggle("active", isActive);
-      button.classList.toggle("active-call", isCallToAction);
-      if (isActive) {
-        button.setAttribute("aria-current", "true");
-      } else {
-        button.removeAttribute("aria-current");
-      }
-    });
-
-    const currentMs = Number(dom.audio && dom.audio.currentTime) * 1000;
-    const repeatGroups = dom.transcriptList.querySelectorAll(".segment-repeat-dots");
-    repeatGroups.forEach(function (group) {
-      const segmentIds = parseSegmentIds(group.dataset.segmentIds || group.dataset.segmentId);
-      const repeatCount = Number(group.dataset.repeatCount || 0);
-      const sourceProgress = buildRepeatProgressForSources(state.syncInstances, currentMs, segmentIds, repeatCount);
-      const activeIndex = sourceProgress.activeIndex;
-      const activeInPause = sourceProgress.activeInPause;
-      const completed = sourceProgress.completed;
-
-      const dots = group.querySelectorAll(".segment-repeat-dot");
-      dots.forEach(function (dot) {
-        const dotIndex = Number(dot.dataset.repeatIndex || -1);
-        const isActiveDot = dotIndex === activeIndex;
-        const isDoneDot = dotIndex >= 0 && dotIndex < completed;
-
-        dot.classList.toggle("is-active", isActiveDot && !activeInPause);
-        dot.classList.toggle("is-active-pause", isActiveDot && activeInPause);
-        dot.classList.toggle("is-done", !isActiveDot && isDoneDot);
-        dot.classList.toggle("is-pending", !isActiveDot && !isDoneDot);
-      });
+    TranscriptCore.updateHighlight(dom.transcriptList, state.syncInstances, Number(dom.audio && dom.audio.currentTime) * 1000, {
+      id: state.activeSegmentId,
+      inPause: state.activeSegmentInPause
     });
   }
 
