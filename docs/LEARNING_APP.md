@@ -193,13 +193,15 @@ npm run dev
 9. **Publish to iPhone (desktop only, optional):** in «Мои занятия» a bar shows the cloud sign-in («Войти в облако» / «Выйти из облака» / «Обновить статусы»)
    and each episode has a cloud badge (Опубликовано, Изменено после публикации, Не опубликовано, Не проверено); a real-speech episode has «Опубликовать на iPhone».
    It needs the `.env` setup and your password once per app run; follow [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md). Nothing is sent until you
-   confirm a plan you have read.
+   confirm a plan you have read. A published episode also has a red-outline «Удалить из облака»: it shows a read-only plan and needs a typed
+   confirmation, removes only that episode from the cloud, and leaves the local episode untouched. A not published episode has «Проверить остатки
+   в облаке» instead: a read-only check for files an interrupted removal may have left, with the same confirmation before anything is removed.
 
 Until step 3 has been done with a real Azure MP3, **real-audio acceptance is pending**: the automated
 tests cannot prove it.
 
 ## Deferred
 
-Automatic or background cloud sync, unpublish from the UI, and phone generation
+Automatic or background cloud sync, bulk cloud removal, and phone generation
 (Issue #30), a PWA or offline downloads, replacing the legacy generator page, and the Russian cleanup of
 the old pages.

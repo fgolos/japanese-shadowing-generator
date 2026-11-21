@@ -34,6 +34,7 @@ const USER_MESSAGES = Object.freeze({
   [CODES.TOO_LARGE]: "Файл слишком большой для частного хранилища (предел 50 МБ).",
   [CODES.BUSY]: "Сейчас идёт публикация или подготовка плана. Дождитесь окончания: выйти и отменить пока нельзя.",
   [CODES.USAGE]: "Неверный запрос.",
+  [CODES.NOT_CONFIRMED]: "Подтверждение не введено. Ничего не удалено.",
   [CODES.FORBIDDEN]: "Этот запрос разрешён только странице приложения на этом компьютере.",
   [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: "Это тестовая запись или занятие без звука. Публиковать можно только занятия с настоящей озвучкой.",
   [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: "Файл звука этого занятия не найден в библиотеке.",
@@ -45,7 +46,7 @@ const USER_MESSAGES = Object.freeze({
 });
 
 const STATUS_BY_CODE = Object.freeze({
-  [CODES.AUTH]: 401, [CODES.NOT_OWNER]: 403, [CODES.LOCKED]: 429, [CODES.SESSION]: 409, [CODES.STALE_PLAN]: 409,
+  [CODES.AUTH]: 401, [CODES.NOT_OWNER]: 403, [CODES.LOCKED]: 429, [CODES.SESSION]: 409, [CODES.STALE_PLAN]: 409, [CODES.NOT_CONFIRMED]: 400,
   [CODES.REVIEW_STALE]: 409, [CODES.BUSY]: 409, [CODES.NEEDS_APPROVAL]: 409, [CODES.PRECONDITION]: 409, [CODES.CONFIG]: 412,
   [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
   [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: 409, [CODES.NETWORK]: 502, [CODES.HTTP]: 502
@@ -156,8 +157,13 @@ function createPublishRoutes({ service, token = newToken() }) {
           send(res, 200, { status: "ok", plan: result });
           return true;
         }
+        if (url.pathname === "/api/publish/unpublish-plan") {
+          const result = await service.planUnpublish({ lessonId: str(body.lessonId, 64), operationId: str(body.operationId, 100), allowEmptyCatalog: body.allowEmptyCatalog === true });
+          send(res, 200, { status: "ok", plan: result });
+          return true;
+        }
         if (url.pathname === "/api/publish/jobs") {
-          send(res, 202, { status: "ok", ...service.startJob({ operationId: str(body.operationId, 100), planId: str(body.planId, 64), kind: str(body.kind, 20) }) });
+          send(res, 202, { status: "ok", ...service.startJob({ operationId: str(body.operationId, 100), planId: str(body.planId, 64), kind: str(body.kind, 20), confirmation: str(body.confirmation, 40) }) });
           return true;
         }
         if (url.pathname === "/api/publish/cancel") {

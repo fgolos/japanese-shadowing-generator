@@ -199,6 +199,8 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .btn-quiet { background: #fff; color: var(--indigo-dark); border-color: #b9c4e0; }
 .btn-quiet:hover { background: var(--indigo-soft); }
 .btn-quiet[aria-disabled="true"] { color: var(--muted); border-color: var(--line); background: #f6f3ec; }
+.btn-danger { background: #fff; color: #8d2f1f; border-color: var(--vermilion); }
+.btn-danger:hover { background: var(--vermilion-soft); }
 .btn-link { background: none; color: var(--indigo-dark); text-decoration: underline; min-height: 44px; border: 0; font: inherit; font-weight: 600; cursor: pointer; justify-self: start; }
 .btn-small { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
 .btn-hero {
@@ -439,6 +441,7 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .pub-leaves { background: var(--vermilion-soft); color: #8d2f1f; }
 .pub-form { display: grid; gap: 8px; }
 .pub-steps { margin: 0; padding-left: 1.25rem; display: grid; gap: 4px; }
+.pub-files { margin: 4px 0 0; padding-left: 1.1rem; display: grid; gap: 2px; }
 .pub-code { background: var(--indigo-soft); padding: 10px 12px; border-radius: 10px; overflow-x: auto; margin: 0; font-size: 0.875rem; }
 .pub-dialog p { margin: 0; }
 @media (max-width: 520px) { .pub-row { grid-template-columns: 1fr; gap: 0; } }
