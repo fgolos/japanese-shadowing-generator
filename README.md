@@ -41,6 +41,7 @@ that approves episodes and writes a local package folder; it never uploads anyth
 free-tier, synthetic-data-only proof: reviewed SQL migrations with owner-only row-level security and a private bucket, an isolated test page in
 `cloud-poc/`, and `npm run cloud-poc -- verify`, which checks anonymous and stranger access, signed-URL `Range` (206) and expiry against a real
 project once you have created one. It was also run live on a synthetic tone, and is tested offline (including on a throw-away local PostgreSQL).
+The listener page in `cloud-poc/` is the owner's private iPhone player (mobile-first, sound only): [docs/IPHONE_LISTENER.md](docs/IPHONE_LISTENER.md).
 
 **Cloud publisher (stage 2c, manual, plan-first).** `npm run cloud-publish` sends the episodes you approved to the private catalog and bucket from the Windows PC, signing in as the one owner. It plans by default (read-only), applies only a plan you reviewed and typed back, never deletes implicitly, and re-checks every package entry against the local library and approvals. Both devices share one Auth identity, so the phone has the same API permissions; its read-only look is a UI precaution, not authorization isolation. Tested offline with synthetic episodes only; no real episode has been uploaded. Runbook: [supabase/README.md](supabase/README.md).
 

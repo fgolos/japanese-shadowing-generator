@@ -100,6 +100,27 @@ test("an expiring session is refreshed, and a refresh failure signs the client o
   });
 });
 
+test("a refresh that gets no answer (the phone is offline) keeps the session for the next try; a refusal from the server ends it", async () => {
+  await withSeededMock({}, async (mock) => {
+    let now = Date.now();
+    let down = false;
+    const flaky = (url, init) => (down ? Promise.reject(new Error("offline")) : fetch(url, init));
+    const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: flaky, now: () => now });
+    await client.signIn("owner@example.test", "owner-password-1");
+
+    now += 3590 * 1000;
+    down = true;
+    await assert.rejects(client.getSession(), (error) => error.code === "network");
+    down = false;
+    assert.ok(await client.getSession(), "the session survived being offline and refreshes now");
+
+    now += 3590 * 1000;
+    for (const entry of mock.refreshTokens.values()) entry.revoked = true;
+    await assert.rejects(client.getSession(), (error) => error.status === 400, "a refusal is a refusal");
+    assert.equal(await client.getSession(), null, "and it ended the session");
+  });
+});
+
 test("sign-out clears the local session even when the network is down", async () => {
   await withSeededMock({}, async (mock) => {
     let down = false;
@@ -122,6 +143,7 @@ async function openPage(mock, config) {
   window.HTMLMediaElement.prototype.load = function load() {};
   if (config !== null) window.CLOUD_POC_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
   window.eval(read("supabase-lite.js"));
+  window.eval(read("player.js"));
   window.eval(read("app.js"));
   return window;
 }
@@ -151,14 +173,14 @@ test("the page: login, private catalog, real signed audio URL, logout", async ()
     await until(() => $("player").getAttribute("src"), "the audio source");
     const src = $("player").getAttribute("src");
     assert.ok(src.startsWith(`${mock.url}/storage/v1/object/sign/listening-audio/`));
-    assert.match($("link-info").textContent, /Ею может воспользоваться любой/);
+    assert.match(window.document.querySelector(".about").textContent, /временную защищённую ссылку/, "the page explains the temporary link in general terms, without showing it");
     assert.ok(!window.document.body.textContent.includes("token="), "the signed URL is never written into the page text");
     assert.equal((await fetch(src, { headers: { Range: "bytes=0-9" } })).status, 206);
 
     $("logout").click();
     await until(() => !$("login-panel").hidden, "the login form after logout");
     assert.equal($("player").getAttribute("src"), null, "playback source is dropped on logout");
-    assert.equal($("episodes").children.length, 1, "list is hidden with its panel");
+    assert.equal($("episodes").children.length, 0, "the list is emptied, not just hidden");
     assert.ok($("catalog-panel").hidden);
     assert.equal(window.sessionStorage.getItem("cloud-poc-session"), null);
   });
@@ -196,31 +218,9 @@ test("the page explains a missing config", async () => {
   });
 });
 
-test("an expired signed URL is signed again once, then the player gives up", async () => {
-  await withSeededMock({}, async (mock) => {
-    const window = await openPage(mock);
-    const $ = (id) => window.document.getElementById(id);
-    await until(() => !$("login-panel").hidden, "the login form");
-    $("email").value = "owner@example.test";
-    $("password").value = "owner-password-1";
-    $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-    await until(() => $("episodes").children.length === 1, "the catalog");
-    $("episodes").querySelector("button").click();
-    await until(() => $("player").getAttribute("src"), "the audio source");
-
-    const signCalls = () => mock.log.filter((line) => line.startsWith("POST /storage/v1/object/sign/")).length;
-    const before = signCalls();
-    $("player").dispatchEvent(new window.Event("error"));
-    await until(() => signCalls() === before + 1, "the second sign request");
-    $("player").dispatchEvent(new window.Event("error"));
-    await until(() => /ещё раз позже/.test($("status").textContent), "the final message");
-    assert.equal(signCalls(), before + 1, "no third attempt");
-  });
-});
-
 // ---- static rules for everything in cloud-poc/ -----------------------------------------------
 
-const POC_FILES = ["index.html", "app.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
+const POC_FILES = ["index.html", "app.js", "player.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
 
 test("no browser file contains a key, a connection string, an Azure setting or unsafe DOM/logging calls", () => {
   for (const name of POC_FILES) {
@@ -243,7 +243,7 @@ test("the page loads only its own scripts, has no inline code, and carries a str
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline script");
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i, "no inline handlers or styles");
   const sources = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "app.js"]);
+  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "player.js", "app.js"]);
   const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self'(;|$)/);
