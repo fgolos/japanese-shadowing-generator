@@ -23,9 +23,8 @@ const readline = require("node:readline");
 const { createLibraryStore } = require("../server/generation/libraryStore");
 const { createApprovalStore, resolvePublicationRoot } = require("../server/publication/approvalStore");
 const { createRemote } = require("../server/cloudPublish/remote");
-const { CODES, PublishError } = require("../server/cloudPublish/common");
+const { CODES, PublishError, makeScrubber } = require("../server/cloudPublish/common");
 const { planOperation, applyPlanFile, verifyRemote } = require("../server/cloudPublish/publisher");
-const { makeScrubber } = require("../server/cloudPoc/checks");
 
 const USAGE = [
   "Usage:",

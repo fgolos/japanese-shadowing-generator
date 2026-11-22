@@ -20,9 +20,9 @@ const { createApprovalStore } = require("../../server/publication/approvalStore"
 const { approveEpisode, exportPackage } = require("../../server/publication/publicationPackage");
 const { createRemote } = require("../../server/cloudPublish/remote");
 const { buildSyncPlan, normaliseIds, rowProblems, entryToRow } = require("../../server/cloudPublish/plan");
-const { CODES, MAX_OBJECT_BYTES, sha256Hex, looksLikeMp3 } = require("../../server/cloudPublish/common");
+const { CODES, MAX_OBJECT_BYTES, sha256Hex, looksLikeMp3, makeScrubber } = require("../../server/cloudPublish/common");
 const publisher = require("../../scripts/cloud-publish");
-const { seedSynthetic } = require("../../server/cloudPoc/checks");
+const { seedSynthetic } = require("./support/syntheticFixture");
 const { startMockSupabase } = require("./support/mockSupabase");
 
 const catalog = getMinnaCatalog();
@@ -119,6 +119,12 @@ async function withWorld(fn, mockOptions) {
 
 const rest = (writes) => writes.filter((w) => w.path.startsWith("/rest/"));
 const storage = (writes) => writes.filter((w) => w.path.startsWith("/storage/"));
+
+test("the scrubber removes known secrets, signed-URL tokens and JWTs from error text", () => {
+  const scrub = makeScrubber(["correct-horse-battery"]);
+  const out = scrub("failed for correct-horse-battery at /object/sign/x?token=abc.def.ghi&y=1 with eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig");
+  assert.doesNotMatch(out, /correct-horse|abc\.def|eyJ/);
+});
 
 // ---- plan is the default, and read-only ------------------------------------------------------------
 
@@ -1240,8 +1246,8 @@ test("remote client: never an upsert, redirects refused, oversized answers refus
 test("the listener page offers no upload, edit or delete, and the docs say plainly that this is not API-level isolation", () => {
   const root = path.join(__dirname, "..", "..");
   const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
-  const html = read("cloud-poc/index.html");
-  const code = ["cloud-poc/app.js", "cloud-poc/supabase-lite.js"].map(read).join("\n");
+  const html = read("listener/index.html");
+  const code = ["listener/js/app.js", "listener/js/supabase-lite.js"].map(read).join("\n");
   assert.doesNotMatch(html, /type="file"|<input[^>]*accept=|upload|удалить|редактир|загруз/i);
   assert.doesNotMatch(code, /["']PATCH["']|["']DELETE["']|x-upsert|\/rest\/v1\/episodes["'`]\s*,\s*\{[^}]*POST|createObjectURL|FormData|input\[type=file\]/);
   // The only storage call the page makes is signing a URL for playback.

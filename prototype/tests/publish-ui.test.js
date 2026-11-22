@@ -19,7 +19,7 @@ const { createStudyContextStore } = require("../../server/studyContextStore");
 const { createApprovalStore } = require("../../server/publication/approvalStore");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
-const { seedSynthetic } = require("../../server/cloudPoc/checks");
+const { seedSynthetic } = require("../../tests/generation/support/syntheticFixture");
 const { startMockSupabase } = require("../../tests/generation/support/mockSupabase");
 
 const PASSWORD = "owner-password-1";

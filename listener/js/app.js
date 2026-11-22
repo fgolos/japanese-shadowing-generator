@@ -24,8 +24,8 @@
       clear() { window.sessionStorage.removeItem(key); }
     };
   }
-  const sessionStore = sessionBox("cloud-poc-session");
-  const progressStore = sessionBox("cloud-poc-progress");
+  const sessionStore = sessionBox("listener-session");
+  const progressStore = sessionBox("listener-progress");
 
   const text = {
     configMissing: "Нет настроек. Скопируйте config.example.js в config.js и впишите адрес проекта и публичный ключ.",
@@ -42,7 +42,7 @@
     recoverySending: "Отправляем письмо…",
     recoverySent: "Если для этого адреса есть учётная запись, письмо отправлено. Проверьте почту, в том числе папку «Спам».",
     recoveryRateLimited: "Слишком много писем за короткое время. Подождите немного (при встроенной почте Supabase примерно два письма в час) и попробуйте снова.",
-    recoveryNetwork: "Не удалось связаться с Supabase. Проверьте адрес проекта в cloud-poc/config.js (он должен быть вида https://<ref>.supabase.co, не пример) и интернет, затем обновите страницу.",
+    recoveryNetwork: "Не удалось связаться с Supabase. Проверьте адрес проекта в listener/config.js (он должен быть вида https://<ref>.supabase.co, не пример) и интернет, затем обновите страницу.",
     recoveryUnavailable: "Письмо отправить не удалось: почтовая служба недоступна или не разрешила отправку. Попробуйте позже и проверьте настройки почты в панели Supabase.",
     recoveryBadOrigin: "Эту страницу нельзя использовать для восстановления: адрес должен быть https или http://127.0.0.1.",
     offlineShort: "Нет сети: загруженная часть доиграет, остальное появится, когда связь вернётся.",
@@ -61,7 +61,7 @@
 
   const GOALS = { speak: "Говорю сам", grammar: "Разбираю грамматику", shadow: "Слушаю и повторяю", dialogue: "Диалоги" };
 
-  const config = window.CLOUD_POC_CONFIG;
+  const config = window.LISTENER_CONFIG;
   let client = null;
   let rows = [];
   let player = null;
@@ -129,14 +129,12 @@
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
   }
   const minutes = (seconds) => (Number.isFinite(Number(seconds)) && Number(seconds) > 0 ? `${Math.max(1, Math.round(Number(seconds) / 60))} мин` : "");
-  const isTestSound = (row) => row.id === "poc-synthetic-tone" || row.coverage_basis === "synthetic";
 
   // What the catalog really holds: lesson, kind of practice, length. Raw topic ids are not shown.
   function metaParts(row) {
     const parts = [];
     if (row.lesson_number) parts.push(`Урок ${row.lesson_number}`);
     if (GOALS[row.goal]) parts.push(GOALS[row.goal]);
-    if (isTestSound(row)) parts.push("Тестовый звук");
     const length = minutes(row.duration_sec);
     if (length) parts.push(length);
     return parts;
@@ -395,7 +393,7 @@
       chips.replaceChildren();
       for (const part of metaParts(episode)) {
         const chip = document.createElement("span");
-        chip.className = isTestSound(episode) && part === "Тестовый звук" ? "chip chip-test" : "chip";
+        chip.className = "chip";
         chip.textContent = part;
         chips.append(chip);
       }

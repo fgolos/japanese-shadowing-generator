@@ -1,12 +1,12 @@
 "use strict";
 
-// A deliberately tiny Supabase client for the private-listening proof of concept: e-mail/password
+// A deliberately tiny Supabase client for the private iPhone listener: e-mail/password
 // sign-in, the owner's catalog read and one signed audio URL, over plain fetch. No third-party
 // code runs in the page, so there is nothing to pin, bundle or audit besides this file.
 //
 // It holds ONLY the publishable key. Keys that would bypass row-level security are refused on
 // sight, so pasting the wrong key into the config can never silently put it in a browser.
-// `fetchImpl` and `store` are injectable so the tests (and the owner-run verifier) need no browser.
+// `fetchImpl` and `store` are injectable so the tests (and the publisher) need no browser.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {

@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Read-only security and lifecycle reviewer for the local publishing service and the iPhone listener (server/cloudPublish, cloud-poc, supabase). Reports high-confidence findings only.
+description: Read-only security and lifecycle reviewer for the local publishing service and the iPhone listener (server/cloudPublish, listener, supabase). Reports high-confidence findings only.
 tools: ["read", "search"]
 ---
 

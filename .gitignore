@@ -20,8 +20,8 @@ evaluation/private-assets/*
 # Local Copilot review evidence
 copilot-review-logs/
 
-# Cloud listening proof of concept: the owner's own project values (public, but personal) and local test media.
-cloud-poc/config.js
+# The iPhone listener: the owner's own project values (public, but personal).
+listener/config.js
 # The Vercel link of the listener (project and org ids, created by `vercel link`) and any env file pulled next to it.
-cloud-poc/.vercel
-cloud-poc/.env*
+listener/.vercel
+listener/.env*

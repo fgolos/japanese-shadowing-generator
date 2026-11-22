@@ -177,7 +177,7 @@ needs its own owner authorisation.
 | Episode in the cloud but not in the snapshot | **a warning only**. Sync never deletes. Removing an episode is the separate, explicit `unpublish --id <id>` (also a reviewed plan; row first, then its objects through the Storage API) |
 | Interrupted run | safe to repeat: object paths are content-addressed, only verified objects are ever pointed at, and the next plan sees what already exists and applies only the rest |
 | Empty snapshot | publishes nothing and deletes nothing; `unpublish` of every published episode needs `--allow-empty-catalog` |
-| `poc-synthetic-tone` and any non-library record | protected: never touched by sync, `unpublish` or `gc` |
+| Any record whose id is not a library episode id (for example one added by hand) | protected: never touched by sync, `unpublish` or `gc` |
 
 Before anything is planned, every package entry is re-checked against the **current local library and approvals** (study-ready real
 speech, audio hash, approved recording and exact listener details), so a hand-written or edited manifest, test audio or a revoked
@@ -203,7 +203,7 @@ a separately reviewed, opt-in design). Because the server listens on all
 interfaces, every `/api/publish/*` request must come from a loopback peer with a `localhost`/`127.0.0.1`/`[::1]` Host, a same-origin
 `Origin`, a JSON content type and the per-run token, otherwise it is refused. There is no delete-everything, garbage-collection or overwrite
 route; the only removal is «Удалить из облака» for **one** episode (issue #52), which reuses the `unpublish` plan and apply above (exact UUID, stale-plan
-check, row first, last-episode guard, `poc-synthetic-tone` protected), needs a typed confirmation, and never touches the local library.
+check, row first, last-episode guard, non-library records protected), needs a typed confirmation, and never touches the local library.
 Because the row goes first, an interrupted removal leaves a "not published" episode with audio still stored; «Проверить остатки в облаке» opens the
 same plan for that one episode as a read-only check, on request only (no Storage scan per card), so the removal can be finished after a restart.
 The shared-identity limit above is unchanged: this is a convenience front end, not authorization isolation.
@@ -261,11 +261,11 @@ e-mail/password and public sign-up disabled, private Storage with strict RLS and
 | Owner identity | `public.app_owner` | One row (a `singleton` unique constraint), written only from the SQL editor. A stranger can read neither it nor anything else, so the "am I the owner" test in every policy fails for them without a security-definer function |
 | Catalog | `public.episodes` | The flattened manifest entry (section 6); `audio_path` must equal `episodes/<id>/<revision>.mp3` and `revision` must be the start of `audio_sha256`, enforced by the database |
 | Bucket | `listening-audio` | Private, MP3 only, 50 MB; owner may insert and delete objects, never update (objects are immutable) |
-| Static test client | `cloud-poc/` | Plain HTML and one tiny client over `fetch`: no third-party code, no bundler. Holds the publishable key only and refuses a secret or service-role key. Strict CSP, no inline code, text inserted as text. Since issue #59 it is also the owner's mobile listener (player, library, recovery of expired links); see [IPHONE_LISTENER.md](IPHONE_LISTENER.md) |
-| Owner password recovery | `cloud-poc/reset-password.html` | The official e-mail recovery (implicit flow) with the publishable key only: an explicit click requests the e-mail, the redirect can only be this app's own reset page, the URL fragment is removed from the address bar first, the token is checked locally and by Supabase Auth, kept in memory only, and discarded after a global sign-out. It changes the password of the existing user, so the UUID and the `app_owner` row are untouched; sign-up stays off. Runbook in [supabase/README.md](../supabase/README.md) |
-| Checks | `npm run cloud-poc -- verify` | Runs against a real project with the publishable key and two test users; also tested against a local mock that can be made leaky |
+| Listener page | `listener/` (called `cloud-poc/` until the proof of concept grew into the listener) | Plain HTML and one tiny client over `fetch`: no third-party code, no bundler. Holds the publishable key only and refuses a secret or service-role key. Strict CSP, no inline code, text inserted as text. Since issue #59 it is also the owner's mobile listener (player, library, recovery of expired links); see [IPHONE_LISTENER.md](IPHONE_LISTENER.md) |
+| Owner password recovery | `listener/reset-password.html` | The official e-mail recovery (implicit flow) with the publishable key only: an explicit click requests the e-mail, the redirect can only be this app's own reset page, the URL fragment is removed from the address bar first, the token is checked locally and by Supabase Auth, kept in memory only, and discarded after a global sign-out. It changes the password of the existing user, so the UUID and the `app_owner` row are untouched; sign-up stays off. Runbook in [supabase/README.md](../supabase/README.md) |
+| Checks (**retired**) | was `npm run cloud-poc -- verify` | An owner-run command that ran against a real project with the publishable key and two test users, also tested against a local mock that could be made leaky. It was removed together with its synthetic test tone once the listener was in real use; it remains in git history. The paragraph below records what it proved |
 
-How the proof is structured: the two paths into a private object (above) are checked separately, as an anonymous client and as
+How the proof was structured (historical): the two paths into a private object (above) were checked separately, as an anonymous client and as
 a signed-in stranger. The owner's own unsigned read is checked too, so a "refused" result cannot be a misconfiguration that
 refuses everyone. The signed-URL checks send **no session header** (the URL alone is the credential), then try a tampered
 token and the token reused for another object. Expiry uses two URLs signed for slightly different lifetimes: a URL that was never

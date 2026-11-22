@@ -1,7 +1,7 @@
 "use strict";
 
-// The iPhone listener (issue #59, phase C1): the playback controller (cloud-poc/player.js) with a fake audio element, and
-// the page (cloud-poc/index.html + app.js) in jsdom against the local Supabase mock and a fake media element.
+// The iPhone listener (issue #59, phase C1): the playback controller (listener/js/player.js) with a fake audio element, and
+// the page (listener/index.html + js/app.js) in jsdom against the local Supabase mock and a fake media element.
 // No real Supabase, no real audio, no network beyond loopback. jsdom has no media engine, so the events below are the ones a
 // browser fires; real playback, widths and orientation are covered by the separate real-browser smoke run.
 
@@ -12,11 +12,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM } = require("jsdom");
 
-const Player = require("../../cloud-poc/player.js");
+const Player = require("../../listener/js/player.js");
 const { startMockSupabase } = require("./support/mockSupabase.js");
 
-const POC = path.resolve(__dirname, "..", "..", "cloud-poc");
-const read = (name) => fs.readFileSync(path.join(POC, name), "utf8");
+const LISTENER = path.resolve(__dirname, "..", "..", "listener");
+const read = (name) => fs.readFileSync(path.join(LISTENER, name), "utf8");
 
 // ---------------------------------------------------------------------------------------------------------------
 // The controller
@@ -549,11 +549,11 @@ function makePage(mock, options, opened) {
   const realNow = window.Date.now.bind(window.Date);
   window.Date.now = () => realNow() + skew.ms;
   for (const [key, value] of Object.entries(options.storage || {})) window.sessionStorage.setItem(key, value);
-  window.CLOUD_POC_CONFIG = options.config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
-  window.eval(read("supabase-lite.js"));
-  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(shared));
-  window.eval(read("player.js"));
-  window.eval(read("app.js"));
+  window.LISTENER_CONFIG = options.config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
+  window.eval(read("js/supabase-lite.js"));
+  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
+  window.eval(read("js/player.js"));
+  window.eval(read("js/app.js"));
   const $ = (id) => window.document.getElementById(id);
   const page = {
     window, mock, media, net, $, dom,
@@ -646,8 +646,8 @@ test("login, library, logout: the list shows what the catalog really holds, no r
     assert.equal(page.$("catalog-panel").hidden, true);
     assert.equal(page.$("episodes").children.length, 0);
     assert.match(text(page.$("status")), /Вы вышли/);
-    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null);
-    assert.equal(page.window.sessionStorage.getItem("cloud-poc-progress") === null || !/ep-|lesson-25/.test(page.window.sessionStorage.getItem("cloud-poc-progress")), true);
+    assert.equal(page.window.sessionStorage.getItem("listener-session"), null);
+    assert.equal(page.window.sessionStorage.getItem("listener-progress") === null || !/ep-|lesson-25/.test(page.window.sessionStorage.getItem("listener-progress")), true);
   });
 });
 
@@ -889,7 +889,7 @@ test("the session ends while listening: back to sign-in with the place kept; sig
     assert.match(text(page.$("status")), /место в записи сохранено/);
     assert.equal(page.audio().getAttribute("src"), null, "the link is dropped");
     assert.equal(page.$("mini").hidden, true);
-    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null);
+    assert.equal(page.window.sessionStorage.getItem("listener-session"), null);
 
     await page.login();
     await until(() => page.cards().length > 0, "the list again");
@@ -907,7 +907,7 @@ test("reload, or iOS bringing the tab back: the last episode is chosen at its pl
     await until(() => !page.audio().paused, "playback");
     page.tick(77);
     page.window.dispatchEvent(new page.window.Event("pagehide"));
-    const progress = page.window.sessionStorage.getItem("cloud-poc-progress");
+    const progress = page.window.sessionStorage.getItem("listener-progress");
     assert.deepEqual(Object.keys(JSON.parse(progress)).sort(), ["items", "last", "v"]);
     assert.doesNotMatch(progress, /token|http|signed|Повторение/, "the place is only an id, a revision and seconds");
 
@@ -1064,7 +1064,7 @@ test("signing out leaves at once: with the server's logout call hung, the privat
     assert.doesNotMatch(page.window.document.body.textContent, /Слушаю и повторяю|Повторение/);
     assert.equal(page.audio().getAttribute("src"), null);
     assert.match(text(page.$("status")), /Вы вышли/);
-    assert.equal(page.window.sessionStorage.getItem("cloud-poc-session"), null, "the local session is already cleared");
+    assert.equal(page.window.sessionStorage.getItem("listener-session"), null, "the local session is already cleared");
 
     release();
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1190,13 +1190,13 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
 
 test("the page and its stylesheet carry no third-party origin, font, analytics or inline code", () => {
   const html = read("index.html");
-  const css = read("app.css");
+  const css = read("css/app.css");
   assert.doesNotMatch(html + css, /https?:\/\/(?!\*\.supabase\.co)/i, "no origin other than the project's own Supabase host");
   assert.doesNotMatch(css, /@import|@font-face|url\(/i, "no web font, no image, no import");
   assert.doesNotMatch(html, /<link[^>]+(?:preconnect|prefetch|dns-prefetch)|gtag|analytics|googletag|plausible|segment/i);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>|\sstyle\s*=|\son\w+\s*=/i);
   // The catalog page names no text or diagnostic column: the text is a separate request, made only when the text view is open.
-  assert.doesNotMatch(read("app.js") + read("player.js") + read("supabase-lite.js"), /sync\.json|source_inputs|diagnostics|script_text|generation-result/i);
+  assert.doesNotMatch(read("js/app.js") + read("js/player.js") + read("js/supabase-lite.js"), /sync\.json|source_inputs|diagnostics|script_text|generation-result/i);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1281,11 +1281,11 @@ test("the lines show furigana that can be hidden and shown; the choice is rememb
     page.$("np-furigana").click();
     assert.equal(page.$("np-lines").classList.contains("no-furigana"), true, "the readings are hidden by the stylesheet rule");
     assert.equal(page.$("np-furigana").getAttribute("aria-pressed"), "false");
-    assert.equal(page.window.localStorage.getItem("cloud-poc-furigana"), "0");
+    assert.equal(page.window.localStorage.getItem("listener-furigana"), "0");
     page.$("np-furigana").click();
     assert.equal(page.$("np-lines").classList.contains("no-furigana"), false);
-    assert.equal(page.window.localStorage.getItem("cloud-poc-furigana"), "1");
-    assert.match(read("app.css"), /\.lines\.no-furigana rt \{ display: none; \}/);
+    assert.equal(page.window.localStorage.getItem("listener-furigana"), "1");
+    assert.match(read("css/app.css"), /\.lines\.no-furigana rt \{ display: none; \}/);
   });
 });
 
@@ -1456,13 +1456,13 @@ test("a text that arrives after signing out is dropped; a text for the episode l
 test("the choice of view is remembered, and stored values are display choices only", async () => {
   await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
     await until(() => page.$("np-lines").children.length === 3, "the lines");
-    assert.equal(page.window.localStorage.getItem("cloud-poc-view"), "text");
+    assert.equal(page.window.localStorage.getItem("listener-view"), "text");
     assert.equal(page.$("now").dataset.view, "text");
     page.$("np-tab-listen").click();
-    assert.equal(page.window.localStorage.getItem("cloud-poc-view"), "listen");
+    assert.equal(page.window.localStorage.getItem("listener-view"), "listen");
     assert.equal(page.$("np-text").hidden, true);
     assert.equal(page.$("np-tab-listen").getAttribute("aria-pressed"), "true");
     const stored = [...Array(page.window.localStorage.length).keys()].map((i) => `${page.window.localStorage.key(i)}=${page.window.localStorage.getItem(page.window.localStorage.key(i))}`);
-    assert.deepEqual(stored.sort(), ["cloud-poc-view=listen"], "no text, id, token or title in local storage");
+    assert.deepEqual(stored.sort(), ["listener-view=listen"], "no text, id, token or title in local storage");
   });
 });

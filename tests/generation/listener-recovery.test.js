@@ -1,6 +1,6 @@
 "use strict";
 
-// Owner password recovery in cloud-poc/: the request page (index.html) and the reset page
+// Owner password recovery in listener/: the request page (index.html) and the reset page
 // (reset-password.html), against a local mock of Supabase Auth. Offline: no e-mail is sent and no
 // provider is contacted. The properties that matter: the recovery e-mail needs an explicit click and
 // can only lead back to this app's own reset page; the link's token never lingers in the address bar,
@@ -13,11 +13,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM } = require("jsdom");
 
-const lite = require("../../cloud-poc/supabase-lite.js");
+const lite = require("../../listener/js/supabase-lite.js");
 const { startMockSupabase } = require("./support/mockSupabase.js");
 
-const POC = path.resolve(__dirname, "..", "..", "cloud-poc");
-const read = (name) => fs.readFileSync(path.join(POC, name), "utf8");
+const LISTENER = path.resolve(__dirname, "..", "..", "listener");
+const read = (name) => fs.readFileSync(path.join(LISTENER, name), "utf8");
 const ORIGIN = "http://127.0.0.1:5174";
 const RESET_URL = `${ORIGIN}/reset-password.html`;
 const OWNER = "owner@example.test";
@@ -65,10 +65,10 @@ function openPage(mock, file, url, { wrapFetch, config } = {}) {
   };
   window.HTMLMediaElement.prototype.play = () => Promise.resolve();
   window.HTMLMediaElement.prototype.load = () => {};
-  window.CLOUD_POC_CONFIG = config === undefined ? { supabaseUrl: mock.url, publishableKey: mock.publishableKey } : config;
-  window.eval(read("supabase-lite.js"));
-  if (file === "index.html") for (const shared of ["sync.js", "transcript-core.js", "transcript.js", "player.js"]) window.eval(read(shared));
-  window.eval(read(file === "index.html" ? "app.js" : "reset-password.js"));
+  window.LISTENER_CONFIG = config === undefined ? { supabaseUrl: mock.url, publishableKey: mock.publishableKey } : config;
+  window.eval(read("js/supabase-lite.js"));
+  if (file === "index.html") for (const shared of ["sync.js", "transcript-core.js", "transcript.js", "player.js"]) window.eval(read(`js/${shared}`));
+  window.eval(read(file === "index.html" ? "js/app.js" : "js/reset-password.js"));
   return { window, calls, consoleOutput, $: (id) => window.document.getElementById(id) };
 }
 
@@ -254,7 +254,7 @@ test("if the callback is not on the dashboard allow-list, Supabase's fallback is
     mock.allowedRedirects.length = 0;
     const sent = await requestRecoveryViaClient(mock);
     assert.equal(sent.link.split("#")[0], mock.siteUrl, "the link lands on the Site URL instead of the reset page");
-    assert.match(fs.readFileSync(path.resolve(POC, "..", "supabase", "README.md"), "utf8"), /Redirect URLs/);
+    assert.match(fs.readFileSync(path.resolve(LISTENER, "..", "supabase", "README.md"), "utf8"), /Redirect URLs/);
   });
 });
 
@@ -489,14 +489,14 @@ test("the reset page keeps the strict CSP, loads only its own scripts and has no
   const html = read("reset-password.html");
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i);
-  assert.deepEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ["config.js", "supabase-lite.js", "reset-password.js"]);
+  assert.deepEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ["config.js", "js/supabase-lite.js", "js/reset-password.js"]);
   assert.equal(/Content-Security-Policy" content="([^"]+)"/.exec(html)[1], /Content-Security-Policy" content="([^"]+)"/.exec(read("index.html"))[1], "same policy as the main page");
   assert.match(html, /name="referrer" content="no-referrer"/);
   assert.doesNotMatch(html, /(href|src|action)="https?:/i, "no external link or resource");
 });
 
 test("the reset script removes the URL fragment before anything else can run, and never stores or logs a token", () => {
-  const script = read("reset-password.js");
+  const script = read("js/reset-password.js");
   const replaceAt = script.indexOf("history.replaceState");
   assert.ok(replaceAt > 0);
   assert.ok(replaceAt < script.indexOf("parseRecoveryFragment"), "the address bar is cleaned before parsing");

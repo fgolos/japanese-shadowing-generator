@@ -16,7 +16,7 @@ the owner speak Japanese more fluently, not code coverage or architectural elega
   never add a second identity, never use a service-role or secret key.
 - **Never merge a PR.** Open it and leave it for review. Do not commit to `master`; work on a branch and open a PR
   that says `Part of #N` (or `Closes #N` only when the prompt says so).
-- Leave unrelated untracked files (for example `cloud-poc/.gitignore`) alone. Stage files by name, never `git add -A`.
+- Leave unrelated untracked files (any you did not create) alone. Stage files by name, never `git add -A`.
 
 ## Commands (all three must pass before a PR)
 
@@ -61,8 +61,8 @@ CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows pa
   desktop-only actions (`isDesktop()`).
 - Planner brief rules must be data in `GENERATION_BRIEF_CONTRACTS`: the prompt renders from it.
 - Minna topics live only in `server/data/minna-catalog.json`.
-- `cloud-poc/sync.js` and `cloud-poc/transcript-core.js` are **copies** of `prototype/scripts/` (the listener deploys as a folder of
-  its own). After editing an original run `node scripts/sync-cloud-poc-shared.js`; a test fails when a copy drifts.
+- `listener/js/sync.js` and `listener/js/transcript-core.js` are **copies** of `prototype/scripts/` (the listener deploys as a folder of
+  its own). After editing an original run `node scripts/sync-listener-shared.js`; a test fails when a copy drifts.
 - The episode's text for the iPhone lives in `public.episode_transcripts` (`supabase/migrations/20261121000100_...`), keyed by episode
   and **audio revision**; the publisher builds it from the same stored version as the audio (`server/cloudPublish/transcript.js`).
   A mock Supabase test that needs no text table passes `{ noTranscriptTable: true }`.
@@ -72,6 +72,6 @@ CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows pa
 
 ## Where things are
 
-`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `cloud-poc/` iPhone listener (static),
+`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static),
 `server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `prototype/tests/`
 suites, `docs/` design notes (`LEARNING_APP.md`, `PUBLISH_TO_IPHONE.md`, `CLOUD_LISTENING_PLAN.md`).

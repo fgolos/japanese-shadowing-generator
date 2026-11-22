@@ -8,7 +8,7 @@
 // Every request refuses redirects (a redirect could carry the token elsewhere), has a timeout, and
 // reads at most a known number of bytes. Error messages never contain a URL, a token or a body.
 
-const lite = require("../../cloud-poc/supabase-lite.js");
+const lite = require("../../listener/js/supabase-lite.js");
 const {
   BUCKET, CODES, PublishError, isManagedId
 } = require("./common");

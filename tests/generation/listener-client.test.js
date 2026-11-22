@@ -1,6 +1,6 @@
 "use strict";
 
-// The isolated static test client (cloud-poc/): the tiny Supabase client, the page itself in
+// The iPhone listener's Supabase client, the page itself in
 // jsdom against a local mock, and static rules that keep secrets and unsafe patterns out of
 // anything a browser could load.
 
@@ -11,13 +11,13 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { JSDOM } = require("jsdom");
 
-const lite = require("../../cloud-poc/supabase-lite.js");
+const lite = require("../../listener/js/supabase-lite.js");
 const { startMockSupabase } = require("./support/mockSupabase.js");
-const { seedSynthetic } = require("../../server/cloudPoc/checks.js");
+const { seedSynthetic } = require("./support/syntheticFixture.js");
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const POC = path.join(ROOT, "cloud-poc");
-const read = (name) => fs.readFileSync(path.join(POC, name), "utf8");
+const LISTENER = path.join(ROOT, "listener");
+const read = (name) => fs.readFileSync(path.join(LISTENER, name), "utf8");
 
 const jwtWithRole = (role) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.sig`;
 
@@ -141,11 +141,11 @@ async function openPage(mock, config) {
   window.fetch = (url, init) => fetch(url, init);
   window.HTMLMediaElement.prototype.play = function play() { return Promise.resolve(); };
   window.HTMLMediaElement.prototype.load = function load() {};
-  if (config !== null) window.CLOUD_POC_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
-  window.eval(read("supabase-lite.js"));
-  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(shared));
-  window.eval(read("player.js"));
-  window.eval(read("app.js"));
+  if (config !== null) window.LISTENER_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
+  window.eval(read("js/supabase-lite.js"));
+  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
+  window.eval(read("js/player.js"));
+  window.eval(read("js/app.js"));
   return window;
 }
 const until = async (check, label) => {
@@ -223,7 +223,7 @@ test("the page: login, private catalog, real signed audio URL, logout", async ()
     assert.equal($("player").getAttribute("src"), null, "playback source is dropped on logout");
     assert.equal($("episodes").children.length, 0, "the list is emptied, not just hidden");
     assert.ok($("catalog-panel").hidden);
-    assert.equal(window.sessionStorage.getItem("cloud-poc-session"), null);
+    assert.equal(window.sessionStorage.getItem("listener-session"), null);
   });
 });
 
@@ -259,14 +259,14 @@ test("the page explains a missing config", async () => {
   });
 });
 
-// ---- static rules for everything in cloud-poc/ -----------------------------------------------
+// ---- static rules for everything in listener/ ------------------------------------------------
 
-const POC_FILES = ["index.html", "app.js", "player.js", "transcript.js", "app.css", "supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "reset-password.js"];
+const BROWSER_FILES = ["index.html", "js/app.js", "js/player.js", "js/transcript.js", "css/app.css", "js/supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "js/reset-password.js"];
 // Only these may keep two harmless display choices (furigana on or off, listening view or text view) in localStorage.
-const MAY_STORE_DISPLAY_CHOICES = ["app.js", "transcript.js"];
+const MAY_STORE_DISPLAY_CHOICES = ["js/app.js", "js/transcript.js"];
 
 test("no browser file contains a key, a connection string, an Azure setting or unsafe DOM/logging calls", () => {
-  for (const name of POC_FILES) {
+  for (const name of BROWSER_FILES) {
     const text = read(name);
     assert.doesNotMatch(text, /eyJ[\w-]{20,}/, `${name}: a JWT literal`);
     assert.doesNotMatch(text, /sb_(secret|publishable)_[A-Za-z0-9]{12,}/, `${name}: a key literal`);
@@ -277,7 +277,7 @@ test("no browser file contains a key, a connection string, an Azure setting or u
     if (!MAY_STORE_DISPLAY_CHOICES.includes(name)) assert.doesNotMatch(text, /localStorage/, `${name}: persistent storage`);
   }
   // The only places a secret key may even be mentioned: the code that refuses it.
-  for (const name of POC_FILES.filter((n) => n !== "supabase-lite.js")) {
+  for (const name of BROWSER_FILES.filter((n) => n !== "js/supabase-lite.js")) {
     assert.doesNotMatch(read(name), /service_role|sb_secret_/i, `${name} mentions a secret key`);
   }
 });
@@ -287,7 +287,7 @@ test("the page loads only its own scripts, has no inline code, and carries a str
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline script");
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i, "no inline handlers or styles");
   const sources = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(sources, ["config.js", "supabase-lite.js", "sync.js", "transcript-core.js", "transcript.js", "player.js", "app.js"]);
+  assert.deepEqual(sources, ["config.js", "js/supabase-lite.js", "js/sync.js", "js/transcript-core.js", "js/transcript.js", "js/player.js", "js/app.js"]);
   const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self'(;|$)/);
@@ -304,8 +304,8 @@ test("the real config file is git-ignored and never committed; the example holds
   const example = read("config.example.js");
   assert.match(example, /YOUR-PROJECT-REF/);
   assert.match(example, /sb_publishable_\.\.\./);
-  const ignored = execFileSync("git", ["check-ignore", "cloud-poc/config.js"], { cwd: ROOT, encoding: "utf8" }).trim();
-  assert.equal(ignored, "cloud-poc/config.js");
-  const tracked = execFileSync("git", ["ls-files", "cloud-poc"], { cwd: ROOT, encoding: "utf8" }).split("\n");
-  assert.ok(!tracked.includes("cloud-poc/config.js"));
+  const ignored = execFileSync("git", ["check-ignore", "listener/config.js"], { cwd: ROOT, encoding: "utf8" }).trim();
+  assert.equal(ignored, "listener/config.js");
+  const tracked = execFileSync("git", ["ls-files", "listener"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+  assert.ok(!tracked.includes("listener/config.js"));
 });
