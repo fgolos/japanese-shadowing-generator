@@ -605,13 +605,59 @@ function getProviderName(env) {
   return String(env.MODEL_PROVIDER || "openai_compatible").toLowerCase();
 }
 
+// Network hiccups and overloaded-service answers are worth another try; a rejected request or a timeout is not.
+const TRANSIENT_NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "EPIPE", "ENETUNREACH", "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"
+]);
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const DEFAULT_TRANSIENT_RETRY_DELAYS_MS = Object.freeze([1000, 3000]);
+
+function isTransientProviderFailure(error) {
+  if (!error || error.code === ERROR_CODES.TIMEOUT) {
+    return false;
+  }
+  if (TRANSIENT_HTTP_STATUSES.has(error.httpStatus)) {
+    return true;
+  }
+  const cause = error.cause && typeof error.cause === "object" ? error.cause : null;
+  if ((cause && TRANSIENT_NETWORK_ERROR_CODES.has(cause.code)) || TRANSIENT_NETWORK_ERROR_CODES.has(error.code)) {
+    return true;
+  }
+  // Node's fetch reports every connection-level failure as TypeError("fetch failed").
+  return error instanceof TypeError && /fetch failed/i.test(String(error.message || ""));
+}
+
+// PROVIDER_TRANSIENT_RETRY_DELAYS_MS (comma separated) overrides the waits between tries; "" or "0" disables retries.
+function resolveTransientRetryDelaysMs(env) {
+  const raw = env && env.PROVIDER_TRANSIENT_RETRY_DELAYS_MS;
+  if (raw === undefined || raw === null) {
+    return DEFAULT_TRANSIENT_RETRY_DELAYS_MS;
+  }
+  return String(raw).split(",").map((part) => Number(part.trim())).filter((ms) => Number.isFinite(ms) && ms > 0);
+}
+
+async function callWithTransientRetry(env, call) {
+  const delays = resolveTransientRetryDelaysMs(env);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await call();
+    } catch (error) {
+      if (attempt >= delays.length || !isTransientProviderFailure(error)) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
 async function callRealProvider({ env, prompt, diagnostics, promptKind, requestedTopic, multimodal, timeoutMs }) {
   const provider = getProviderName(env);
   const resolvedTimeoutMs = timeoutMs !== undefined ? timeoutMs : Number(env.REQUEST_TIMEOUT_MS || 45000);
   const safeDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
 
   if (provider === "azure_openai") {
-    return callAzureOpenAiProvider({
+    return callWithTransientRetry(env, () => callAzureOpenAiProvider({
       env,
       prompt,
       timeoutMs: resolvedTimeoutMs,
@@ -619,7 +665,7 @@ async function callRealProvider({ env, prompt, diagnostics, promptKind, requeste
       promptKind,
       requestedTopic,
       multimodal
-    });
+    }));
   }
 
   if (multimodal && Array.isArray(multimodal.imageDataUrls) && multimodal.imageDataUrls.length > 0) {
@@ -628,7 +674,7 @@ async function callRealProvider({ env, prompt, diagnostics, promptKind, requeste
     throw error;
   }
 
-  return callOpenAiCompatibleProvider({ env, prompt, timeoutMs: resolvedTimeoutMs, diagnostics: safeDiagnostics });
+  return callWithTransientRetry(env, () => callOpenAiCompatibleProvider({ env, prompt, timeoutMs: resolvedTimeoutMs, diagnostics: safeDiagnostics }));
 }
 
 function buildAzureChatCompletionsUrl(env) {
@@ -812,6 +858,7 @@ async function callAzureOpenAiProvider({ env, prompt, timeoutMs, diagnostics, pr
       const suffix = details ? `: ${details}` : "";
       const error = new Error(`Azure OpenAI request failed with status ${response.status}${suffix}`);
       error.code = ERROR_CODES.PROVIDER_ERROR;
+      error.httpStatus = response.status;
       throw error;
     }
 
@@ -884,6 +931,7 @@ async function callOpenAiCompatibleProvider({ env, prompt, timeoutMs, diagnostic
       const suffix = details ? `: ${details}` : "";
       const error = new Error(`OpenAI-compatible provider request failed with status ${response.status}${suffix}`);
       error.code = ERROR_CODES.PROVIDER_ERROR;
+      error.httpStatus = response.status;
       throw error;
     }
 

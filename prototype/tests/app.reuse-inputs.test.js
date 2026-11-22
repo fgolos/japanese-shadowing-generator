@@ -156,6 +156,25 @@ test("failures the user can act on are explained in plain language", () => {
   assert.deepEqual(app.describeKnownGenerationFailures(["PLANNED_ORCHESTRATION_EXECUTION_FAILED"]), []);
   assert.deepEqual(app.describeKnownGenerationFailures(undefined), []);
 
+  const scenario = app.describeKnownGenerationFailures([
+    "PLANNED_ORCHESTRATION_EXECUTION_FAILED",
+    "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU"
+  ]);
+  assert.equal(scenario.length, 1);
+  assert.match(scenario[0], /служебной подписи к сценарию/);
+  assert.match(scenario[0], /менять темы не нужно/);
+  assert.doesNotMatch(scenario[0], /выберите меньше тем/);
+
+  // A dropped connection during generation is not a planning failure.
+  const network = app.describeKnownGenerationFailures([
+    "PLANNED_ORCHESTRATION_EXECUTION_FAILED",
+    "PLANNED_EXECUTION_GENERATION_FAILED",
+    "PROVIDER_ERROR"
+  ]);
+  assert.equal(network.length, 1);
+  assert.match(network[0], /Не удалось связаться с сервисом генерации/);
+  assert.doesNotMatch(network[0], /составить план/);
+
   const [tooLarge] = app.describeKnownGenerationFailures([
     "PLANNED_ORCHESTRATION_PLANNING_FAILED",
     "EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE"
