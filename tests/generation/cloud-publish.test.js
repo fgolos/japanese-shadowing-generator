@@ -822,6 +822,40 @@ test("a text that was published but can no longer be read locally is not called 
   });
 });
 
+test("an older text is never deleted by a sync that has no verified text for the current recording, and the plan says nothing is sent", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    await world.publish(await world.exportTo("one"));
+    const [oldKey] = [...world.mock.transcripts.keys()];
+
+    await world.libraryStore.replaceLessonPackage(id, pkg({ title: "Lesson A", audio: mp3(31) }));
+    await approveEpisode({ libraryStore: world.libraryStore, approvalStore: world.approvalStore, lessonId: id });
+    const original = world.libraryStore.readLessonTranscript;
+    world.libraryStore.readLessonTranscript = async () => { throw new Error("unreadable"); };
+    try {
+      const dir = await world.exportTo("two");
+      const { planned, applied } = await world.publish(dir);
+      assert.match(planned.text, /warning: older_text_kept/);
+      assert.match(planned.text, /warning: no_text/);
+      assert.doesNotMatch(planned.text, /changes: [^\]]*text|; text (new|replace)/);
+      assert.match(planned.text, /Text that would leave this PC: 0 episode/);
+      assert.equal(applied.code, 0, applied.text);
+      assert.deepEqual([...world.mock.transcripts.keys()], [oldKey], "the only copy of the text is still there");
+      assert.ok(world.mock.writes.every((w) => !(w.method === "DELETE" && w.path.includes("transcripts"))), "no text was deleted");
+
+      // Catalog now on the new revision, text of the old one still in the table, local text still unreadable.
+      world.mock.writes.length = 0;
+      const again = await world.run(["--package", await world.exportTo("three")]);
+      assert.match(again.text, /0 new, 0 revised, 0 details-only, 0 text-only, 1 unchanged/, "nothing to do: not a text-only update");
+      const nothing = await world.run(["apply", "--plan", again.planFile, "--package", await world.exportTo("four")]);
+      assert.deepEqual(world.mock.writes, [], "not a single write");
+      assert.ok(world.mock.transcripts.has(oldKey));
+    } finally {
+      world.libraryStore.readLessonTranscript = original;
+    }
+  });
+});
+
 test("a title or topic change with the same recording updates the catalog row only: no upload", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Lesson A", mp3(3));

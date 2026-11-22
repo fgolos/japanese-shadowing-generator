@@ -27,6 +27,9 @@ the iPhone can show the text and follow it. What you see in the dialog:
   (`text_unverifiable`), leaves the text as it is, `verify` reports a problem and the card shows «Изменено после публикации»
   («опубликованный текст не удалось сверить с библиотекой»). It is never called verified and never removed without your say-so
   («Удалить из облака» removes it with the episode).
+- **Older text is never deleted without a verified replacement.** When the library has no readable text for the current recording,
+  a sync keeps the text of earlier recordings (it may be the only copy), warns `older_text_kept`, and does not call the plan
+  «text only». Older text is removed only in the same plan that publishes (or confirms) the text of the current recording.
 - If the migration has not been applied yet, the plan says so («В Supabase ещё нет таблицы для текста…») and changes nothing.
 
 Data model and access: [../supabase/README.md](../supabase/README.md#episode-text-issue-62). The phone side:

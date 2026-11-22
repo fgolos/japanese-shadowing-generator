@@ -92,15 +92,20 @@ function planText(entry, text, remoteTexts, blockers, warnings) {
   const mine = remoteTexts.rows.filter((row) => row.episode_id === entry.id);
   const superseded = mine.filter((row) => row.revision !== entry.revision).map((row) => row.revision).sort();
   if (!text || text.state !== "ready") {
+    // Without a verified local text for THIS recording nothing is cleaned up: an older text may be the only copy left in
+    // the cloud, and a routine sync must not delete data it cannot replace. It is kept, and the plan says so.
+    if (superseded.length > 0) {
+      warnings.push({ id: entry.id, kind: "older_text_kept", detail: `a text of ${superseded.length} earlier recording(s) is kept: there is no verified text for the current recording to replace it` });
+    }
     const published = mine.find((row) => row.revision === entry.revision);
     if (published) {
       // The cloud already has a text for this very recording, but the library cannot confirm it any more. It is neither
       // kept silently as "verified" nor removed behind the owner's back: the plan says so, and verify and the status do too.
       warnings.push({ id: entry.id, kind: "text_unverifiable", detail: `a text is already published for this recording, but it cannot be checked against the library (${text ? text.detail : "it was not prepared"}); it is left as it is` });
-      return { action: "unverifiable", reason: text ? text.reason : "not_prepared", remoteSha256: published.body_sha256, superseded };
+      return { action: "unverifiable", reason: text ? text.reason : "not_prepared", remoteSha256: published.body_sha256, superseded: [] };
     }
     warnings.push({ id: entry.id, kind: "no_text", detail: `no text will be published: ${text ? text.detail : "it was not prepared"}` });
-    return { action: "none", reason: text ? text.reason : "not_prepared", superseded };
+    return { action: "none", reason: text ? text.reason : "not_prepared", superseded: [] };
   }
   for (const warning of text.warnings) warnings.push({ id: entry.id, kind: warning.kind, detail: warning.detail });
   if (!remoteTexts.available) {
