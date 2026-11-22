@@ -118,10 +118,10 @@ run `node scripts/sync-listener-shared.js`.
 The order matters and each step is the owner's (or a separate release run's) after the pull request has been reviewed and merged:
 
 1. Apply `supabase/migrations/20261121000100_episode_transcripts.sql` in the Supabase SQL editor (nothing existing changes).
-2. Deploy the updated `listener/` to the **existing** Vercel project (the previous listener keeps working with the new table: it
-   simply never asks for text). Deploy from inside `listener/` (`cd listener; vercel deploy`). The folder was renamed from
-   `cloud-poc/` and `config.js` now sets `window.LISTENER_CONFIG`, so a `config.js` written for the old name must be recreated
-   from `config.example.js` first. If the Vercel project is connected to Git with a Root Directory, change that setting to `listener`.
+2. Deploy the updated `listener/` to the **existing** Vercel project. Merging to `master` does this by itself (the GitHub Action
+   [deploy-listener.yml](../.github/workflows/deploy-listener.yml); setup, rollback and the manual `cd listener; vercel deploy --prod`
+   fallback are in [supabase/README.md](../supabase/README.md#deploy-the-static-page)). The previous listener keeps working with the
+   new table: it simply never asks for text.
 3. Publish an already approved episode through the normal screen or `npm run cloud-publish` and `verify` it; read the plan: it says
    when text leaves the PC.
 4. Open it on the iPhone in Safari: read the text, switch furigana, watch the current line, tap a line.

@@ -134,21 +134,42 @@ Sign in as the owner: the catalog lists the published episodes; **Слушать
 git-ignored. To test on the iPhone, deploy the page (below) and open it there. The local server above is for trying the page only:
 it does not send the security headers that `vercel.json` adds.
 
-### Deploy the static page (optional, your decision, nothing here deploys automatically)
+### Deploy the static page
 
-[Vercel Hobby](https://vercel.com/docs/plans/hobby) is free for personal, non-commercial use. From a PowerShell window:
+[Vercel Hobby](https://vercel.com/docs/plans/hobby) is free for personal, non-commercial use. The Vercel project
+`japanese-shadowing-listener` is **not connected to Git**; the GitHub Action
+[deploy-listener.yml](../.github/workflows/deploy-listener.yml) deploys it:
+
+| When | What happens |
+| --- | --- |
+| A change under `listener/` is merged to `master` (or the workflow is started by hand on `master`) | The listener tests run, then the folder is deployed to **production** (`https://japanese-shadowing-listener.vercel.app`), then the live site is checked (every file answers 200, the security headers are present, `config.js` holds no secret key) |
+| A pull request from this repository changes `listener/` | The tests run, then a **preview** is deployed and its link is posted on the pull request. Previews are behind Vercel login |
+
+**One-time setup (owner).** Settings > Secrets and variables > Actions:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `VERCEL_TOKEN` | A token created at Vercel > Account Settings > Tokens (scope: your account; an expiry is a good idea) |
+| Secret | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | `orgId` and `projectId` from `listener/.vercel/project.json` |
+| Variable | `LISTENER_SUPABASE_URL`, `LISTENER_SUPABASE_PUBLISHABLE_KEY` | The project URL and the **publishable** key: the same public values as in your local `listener/config.js` |
+
+The workflow writes `listener/config.js` from the two variables with
+[write-listener-config.js](../scripts/write-listener-config.js), which refuses a secret or service-role key and anything that is not a
+`https://<ref>.supabase.co` address. Never put a secret key in a variable. To roll back a bad release, run `vercel rollback` (or
+promote an earlier deployment in the Vercel dashboard). If the token is ever exposed, delete it in Vercel and create another.
+
+**Manual fallback** (the same result, from a PowerShell window with the Vercel CLI installed and signed in):
 
 ```powershell
 cd listener
-vercel deploy          # a preview deployment; the CLI uploads this folder, including your local config.js
+vercel deploy --prod   # the CLI uploads this folder, including your local config.js
 ```
 
-The CLI deploy does not consult `.gitignore`, so your local `config.js` is uploaded (a Git-connected deploy would not
-contain it). [.vercelignore](../listener/.vercelignore) keeps stray files out. After deploying, open `/config.js` once to
-confirm it holds only the URL and the publishable key. [vercel.json](../listener/vercel.json) sends a strict
-Content-Security-Policy (`default-src 'none'`, scripts only from the page itself, connections and media only to
-`https://*.supabase.co`), `no-store`, `noindex` and `frame-ancestors 'none'`. Tighten `*.supabase.co` to your exact host if
-you like.
+The CLI deploy does not consult `.gitignore`, so your local `config.js` is uploaded. [.vercelignore](../listener/.vercelignore) keeps
+stray files out. After deploying, open `/config.js` once to confirm it holds only the URL and the publishable key.
+[vercel.json](../listener/vercel.json) sends a strict Content-Security-Policy (`default-src 'none'`, scripts only from the page
+itself, connections and media only to `https://*.supabase.co`), `no-store`, `noindex` and `frame-ancestors 'none'`. Tighten
+`*.supabase.co` to your exact host if you like.
 
 ## Forgot the owner password: recovery without touching the account
 

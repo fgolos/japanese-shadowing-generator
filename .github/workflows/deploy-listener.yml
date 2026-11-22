@@ -1,0 +1,156 @@
+name: Deploy listener
+
+# Deploys the iPhone listener (listener/) to the existing Vercel project: production when master changes it,
+# a preview for a pull request from this repository. The Vercel project is not connected to Git; this workflow
+# is the only thing that deploys automatically. `cd listener; vercel deploy --prod` still works as a manual fallback.
+#
+# Needs (Settings > Secrets and variables > Actions):
+#   secrets:   VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+#   variables: LISTENER_SUPABASE_URL, LISTENER_SUPABASE_PUBLISHABLE_KEY (public values; they become listener/config.js)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "listener/**"
+      - "scripts/write-listener-config.js"
+      - ".github/workflows/deploy-listener.yml"
+  pull_request:
+    paths:
+      - "listener/**"
+      - "scripts/write-listener-config.js"
+      - ".github/workflows/deploy-listener.yml"
+  workflow_dispatch:
+
+# Least-privilege by default; the preview job adds the one extra permission it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-listener-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PRODUCTION_URL: https://japanese-shadowing-listener.vercel.app
+  VERCEL_CLI: vercel@66.6.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Listener tests
+        run: node --test tests/generation/listener-client.test.js tests/generation/listener-page.test.js tests/generation/listener-recovery.test.js tests/generation/listener-shared.test.js tests/generation/listener-deploy.test.js
+
+  production:
+    needs: test
+    # Only master ever reaches production, whether started by a push or by hand.
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: ${{ env.PRODUCTION_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Write listener/config.js from repository variables
+        env:
+          LISTENER_SUPABASE_URL: ${{ vars.LISTENER_SUPABASE_URL }}
+          LISTENER_SUPABASE_PUBLISHABLE_KEY: ${{ vars.LISTENER_SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/write-listener-config.js
+
+      - name: Deploy to Vercel production
+        working-directory: listener
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then echo "::error::The secret $name is not set."; exit 1; fi
+          done
+          npx --yes "$VERCEL_CLI" deploy --prod --yes
+
+      - name: Check the live site
+        run: |
+          set -eu
+          for path in / /css/app.css /js/app.js /js/supabase-lite.js /js/player.js /js/transcript.js /reset-password.html /config.js; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL$path")
+            echo "$path -> $code"
+            [ "$code" = "200" ] || { echo "::error::$path returned $code"; exit 1; }
+          done
+          headers=$(curl -s -D - -o /dev/null "$PRODUCTION_URL/")
+          for header in content-security-policy x-content-type-options referrer-policy x-robots-tag cache-control; do
+            echo "$headers" | grep -qi "^$header:" || { echo "::error::The $header header is missing"; exit 1; }
+          done
+          config=$(curl -s "$PRODUCTION_URL/config.js")
+          echo "$config" | grep -q 'LISTENER_CONFIG' || { echo "::error::config.js does not set LISTENER_CONFIG"; exit 1; }
+          if echo "$config" | grep -Eqi 'service_role|sb_secret_'; then echo "::error::config.js holds a secret key"; exit 1; fi
+          echo "The live site is up with its security headers."
+
+  preview:
+    needs: test
+    # Not for forks (they get no secrets), and never from a pull request into production.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Write listener/config.js from repository variables
+        env:
+          LISTENER_SUPABASE_URL: ${{ vars.LISTENER_SUPABASE_URL }}
+          LISTENER_SUPABASE_PUBLISHABLE_KEY: ${{ vars.LISTENER_SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/write-listener-config.js
+
+      - name: Deploy a Vercel preview
+        id: deploy
+        working-directory: listener
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          set -eu
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then echo "::error::The secret $name is not set."; exit 1; fi
+          done
+          url=$(npx --yes "$VERCEL_CLI" deploy --yes)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Comment the preview link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none \
+            --body "Listener preview: $PREVIEW_URL (previews are behind Vercel login: open it while signed in to the owner's Vercel account, or use \`vercel curl\`)."

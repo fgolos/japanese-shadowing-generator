@@ -72,6 +72,7 @@ CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows pa
 
 ## Where things are
 
-`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static),
+`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static; merging a change
+under it to `master` deploys it to Vercel through `.github/workflows/deploy-listener.yml`, so keep PRs to it reviewable),
 `server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `prototype/tests/`
 suites, `docs/` design notes (`LEARNING_APP.md`, `PUBLISH_TO_IPHONE.md`, `CLOUD_LISTENING_PLAN.md`).
