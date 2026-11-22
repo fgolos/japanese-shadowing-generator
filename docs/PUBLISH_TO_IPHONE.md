@@ -140,8 +140,8 @@ disappears until the statuses are checked again.
    copies already on devices are not cleared. Nothing has been removed yet.
 3. **Dedicated confirmation.** The delete button stays disabled until you type `УДАЛИТЬ`; the server refuses the job without that word too.
 4. **Last published episode.** The plan is blocked by default (the CLI's `--allow-empty-catalog` guard). The dialog shows why and offers a separate
-   «Понимаю, удалить последнее занятие…» step, which makes a new plan with that permission; you still type the word. The synthetic
-   `poc-synthetic-tone` record is never a target and never counts as an episode.
+   «Понимаю, удалить последнее занятие…» step, which makes a new plan with that permission; you still type the word. A
+   record that is not a library episode (for example one added by hand) is never a target and never counts as an episode.
 5. **Result.** The same apply as the CLI re-plans from the live cloud and refuses unless the plan is identical (otherwise «План устарел», nothing
    removed), removes the **catalog row first**, then only this episode's audio files (re-reading the catalog before each, so a file a row points
    at is never removed), and then reads the cloud again to confirm nothing is left. The badge becomes «Не опубликовано».
@@ -149,7 +149,7 @@ disappears until the statuses are checked again.
    убрана из каталога»); no success is claimed. «Составить план заново» (no password) plans only what is left and finishes safely. Planning
    an episode that is already gone says there is nothing to remove. If you close that dialog instead, see the next section.
 
-Only the exact UUID of a local library episode can be chosen: anything else (including `poc-synthetic-tone`, malformed ids and
+Only the exact UUID of a local library episode can be chosen: anything else (including a non-library record id such as `poc-synthetic-tone`, malformed ids and
 test recordings) is refused before Supabase is asked anything. It is not garbage collection, bulk removal or synchronization.
 
 ### Finishing an interrupted removal later («Проверить остатки в облаке»)
@@ -180,7 +180,7 @@ Leftover files of an episode that no longer exists in the local library are not 
    and cancelling removes nothing. Never type `УДАЛИТЬ` on a real episode until you separately decide to. «Проверить остатки в облаке» on a
    not published episode is equally safe to try: it only reads, and with nothing left it offers nothing to delete.
 3. For a real removal, pick a throwaway episode you published for the purpose, note its id from the plan, and re-check afterwards that the
-   other episodes and `poc-synthetic-tone` are still listed on the iPhone and that the local episode is still in «Мои занятия».
+   other episodes are still listed on the iPhone and that the local episode is still in «Мои занятия».
 
 ## Errors and retries
 
@@ -256,7 +256,7 @@ phone, and a second account. The library on this PC stays the source of truth.
   re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests; removal: visibility of the
   button, the read-only plan, the confirmation word, the full removal and badge, the last-episode step, stale and partial failures, expired sign-in;
   resuming: fail after the catalog row, close the dialog, refresh (no Storage scan), sign out and in, reopen through «Проверить остатки в облаке»,
-  the exact leftover files, confirm, verify that the other episode, `poc-synthetic-tone` and the local library are untouched; the no-op check.
+  the exact leftover files, confirm, verify that the other episode and the local library are untouched; the no-op check.
 
 ## Acceptance (Windows PowerShell, owner)
 

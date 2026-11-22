@@ -28,7 +28,7 @@ const { createArtifactStore } = load("server/generation/artifactStore");
 const { createStudyContextStore } = load("server/studyContextStore");
 const { getMinnaCatalog } = load("server/minnaCatalog");
 const { buildStudyMetadata } = load("server/generation/studySelection");
-const { seedSynthetic } = load("server/cloudPoc/checks");
+const { seedSynthetic } = load("tests/generation/support/syntheticFixture");
 const { startMockSupabase } = load("tests/generation/support/mockSupabase");
 
 const study = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] } }, getMinnaCatalog());

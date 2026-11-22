@@ -19,8 +19,8 @@
     root.ListenerTranscript = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const FURIGANA_KEY = "cloud-poc-furigana";
-  const VIEW_KEY = "cloud-poc-view";
+  const FURIGANA_KEY = "listener-furigana";
+  const VIEW_KEY = "listener-view";
   // After a finger or wheel moved the text by hand, it is not scrolled again for this long.
   const MANUAL_SCROLL_PAUSE_MS = 5000;
 

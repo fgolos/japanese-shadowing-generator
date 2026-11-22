@@ -1,8 +1,7 @@
-# Private listening: Supabase proof of concept (issue #41, stage 2b)
+# Private listening: Supabase runbook (issue #41)
 
-A small, reviewable security and audio-streaming proof. It is **not** the iPhone app and it holds **no real
-episodes**: only one synthetic test tone. Design and reasoning live in
-[docs/CLOUD_LISTENING_PLAN.md](../docs/CLOUD_LISTENING_PLAN.md); this file is the runbook.
+The Supabase project behind the private iPhone listener: migrations, owner setup, deploying the listener and publishing
+episodes. Design and reasoning live in [docs/CLOUD_LISTENING_PLAN.md](../docs/CLOUD_LISTENING_PLAN.md); this file is the runbook.
 
 ## What is here, and what needs your Supabase session
 
@@ -11,16 +10,16 @@ episodes**: only one synthetic test tone. Design and reasoning live in
 | SQL migrations (catalog, owner-only RLS, private bucket policies) | [migrations/](migrations) | Written, reviewed, **tested on a real PostgreSQL**, **not applied anywhere** |
 | Episode text: `episode_transcripts` table (issue #62) | [migrations/20261121000100_episode_transcripts.sql](migrations/20261121000100_episode_transcripts.sql) | Written, tested (real PostgreSQL in CI, mock Supabase offline). **Apply it once to the live project before publishing text** ([steps](#episode-text-issue-62)) |
 | Rollback SQL | [rollback/](rollback) | Written and tested (apply, roll back, re-apply) |
-| Static test page (login, private catalog, signed audio) | [../cloud-poc/](../cloud-poc) | Written, tested in jsdom against a local mock |
-| Owner-run security and Range checks | `npm run cloud-poc -- verify` | Written, tested against a local mock **including leaky variants** |
-| Publisher (`npm run cloud-publish`), stage 2c | [section below](#publishing-approved-episodes-stage-2c-npm-run-cloud-publish) | Written, tested against a local mock with synthetic episodes. **No real episode uploaded** |
+| The listener page (login, private catalog, signed audio, text) | [../listener/](../listener) | Written, tested in jsdom against a local mock |
+| Publisher (`npm run cloud-publish`), stage 2c | [section below](#publishing-approved-episodes-stage-2c-npm-run-cloud-publish) | Written, tested against a local mock with synthetic episodes |
 | Publishing from the desktop app (no PowerShell) | [../docs/PUBLISH_TO_IPHONE.md](../docs/PUBLISH_TO_IPHONE.md) | Written, tested offline against the mock; first real use is yours |
 | Owner password recovery (`reset-password.html`) | [section below](#forgot-the-owner-password-recovery-without-touching-the-account) | Written, tested in jsdom against a local mock. Real e-mail not sent |
 | A real Supabase project | your account | **Not created. Needs you** (steps 1 to 6 below) |
 | Any check against a real project | | **Not run.** Nothing in the repository has contacted Supabase |
 
 Everything in the left column that is "tested" is offline. Whether the real service behaves like the documented
-HTTP API the checks assume (headers, status codes, CDN behaviour) is exactly what step 7 settles.
+HTTP API (headers, status codes, CDN behaviour) is settled by publishing one episode and listening to it on the phone, then
+running `npm run cloud-publish -- verify`.
 
 ## What the migrations do
 
@@ -31,7 +30,7 @@ HTTP API the checks assume (headers, status codes, CDN behaviour) is exactly wha
 - RLS is on for every table; `anon` has **no** privileges and no policy; every policy is `to authenticated` and requires
   the caller to be the owner. Default is deny.
 - `20261120000100_private_catalog.sql` is the **read** side. `20261120000200_owner_write.sql` lets the owner's own session
-  insert and delete episodes and objects (needed to seed the test tone and for the stage 2c uploader without a
+  insert and delete episodes and objects (needed for the stage 2c uploader without a
   service-role key). Objects can be added or removed, never overwritten. If you prefer a read-only phone session, skip it and
   seed through the SQL editor.
 - `20261121000100_episode_transcripts.sql` adds `public.episode_transcripts`, the **text** of a published episode (see
@@ -76,14 +75,14 @@ and the phone (which never needs the table to play sound) says the text is not p
 **Checked on invented data first.** The migration's behaviour (owner-only access, a stranger and anonymous callers refused, the
 size/hash/revision checks, cascade on delete, rollback and re-apply) is tested on a throw-away PostgreSQL in
 `tests/generation/supabase-policies.test.js`, and the whole publish, read, update and delete path against the local mock in
-`tests/generation/cloud-publish.test.js` and `cloud-poc-listener.test.js`, with synthetic episodes. Only then publish a real,
+`tests/generation/cloud-publish.test.js` and `listener-page.test.js`, with synthetic episodes. Only then publish a real,
 already approved episode through `npm run cloud-publish` or the desktop screen, and `verify`.
 
 ## Prerequisites
 
-- Node and `npm install` done; `ffmpeg` on PATH (used once to make a plain 440 Hz test tone, no personal audio).
+- Node and `npm install` done.
 - A Supabase account. The free plan is enough; nothing here needs a paid feature.
-- Only values for **your own disposable test project**. Never the secret key, the service-role key, the database
+- Only values for **your own project**. Never the secret key, the service-role key, the database
   password or any Azure key. The page and the scripts refuse a secret key on sight.
 
 ## Owner setup (once)
@@ -92,9 +91,8 @@ already approved episode through `npm run cloud-publish` or the desktop screen, 
    (`https://<ref>.supabase.co`). Do not enable anything paid.
 2. **Disable public sign-up.** Authentication > Sign In / Providers > turn off **Allow new users to sign up**
    ([documented here](https://supabase.com/docs/guides/auth/general-configuration)). Leave anonymous sign-ins off.
-3. **Create two users** (Authentication > Users > Add user > Create new user, tick auto-confirm):
-   your **owner** account, and a throw-away **stranger** (for example `stranger@example.com`) with its own random password.
-   The stranger exists only to prove that a signed-in non-owner sees nothing. Choose passwords in the dashboard, not in chat.
+3. **Create the owner user** (Authentication > Users > Add user > Create new user, tick auto-confirm).
+   Choose the password in the dashboard, not in chat.
 4. **Apply the migrations.** SQL Editor > New query > paste and run, in this order:
    1. [migrations/20261120000100_private_catalog.sql](migrations/20261120000100_private_catalog.sql)
    2. [migrations/20261120000200_owner_write.sql](migrations/20261120000200_owner_write.sql)
@@ -111,65 +109,43 @@ already approved episode through `npm run cloud-publish` or the desktop screen, 
 6. **Check the dashboard once:** Authentication > Sign In / Providers shows sign-up **off**; Storage shows `listening-audio`
    as **Private**; Database > Tables shows RLS **enabled** on `app_owner`, `episodes` and `episode_transcripts`.
 
-## Verify against the real project (Windows PowerShell, run from the repository root)
+## Check the project (dashboard, once)
 
-Set the connection values for **this window only**. Passwords are read without echo and are never written to a file.
+The row-level-security rules are tested on a real PostgreSQL in `tests/generation/supabase-policies.test.js`. What only the live project can
+show is configuration, so check it in the dashboard after setup (the list in step 6 above, and the table at the end of this file):
 
-```powershell
-$env:SUPABASE_URL = "https://<your-ref>.supabase.co"
-$env:SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
-$env:CLOUD_POC_OWNER_EMAIL = "<owner email>"
-$env:CLOUD_POC_STRANGER_EMAIL = "stranger@example.com"
-$p = Read-Host "Owner password" -AsSecureString;    $env:CLOUD_POC_OWNER_PASSWORD    = [System.Net.NetworkCredential]::new("", $p).Password
-$p = Read-Host "Stranger password" -AsSecureString; $env:CLOUD_POC_STRANGER_PASSWORD = [System.Net.NetworkCredential]::new("", $p).Password
+- sign-up is **off** and anonymous sign-ins are **off**;
+- `listening-audio` is **Private**, MP3 only, 50 MB;
+- RLS is **enabled** on `app_owner`, `episodes` and `episode_transcripts`.
 
-npm run cloud-poc -- seed      # uploads the synthetic tone and its catalog row, as the OWNER
-npm run cloud-poc -- verify    # about 10 seconds: includes the signed-URL expiry wait
-```
+Then publish one episode you have approved (see [publishing](#publishing-approved-episodes-stage-2c-npm-run-cloud-publish)),
+run `npm run cloud-publish -- verify`, and listen to it on the phone: seeking exercises HTTP Range, and a short-lived signed URL
+is renewed by the player without losing your place. Signed URLs and the token in them are bearer credentials, and a URL that was
+already fetched may still be served by the CDN after it expires; both are documented limits (see the plan).
 
-`verify` prints one `PASS`, `FAIL` or `INFO` line per check and exits with 1 if anything failed. It proves, over HTTPS, with
-the publishable key only:
-
-| Claim | Checks |
-| --- | --- |
-| Sign-up is closed (only the documented `signup_disabled` answer counts; a rate limit is reported as inconclusive); a wrong password gets no session | `signup-disabled`, `wrong-password` |
-| An **anonymous** client reads no catalog row, no owner row, no unsigned object (plain, `authenticated` and `public` routes), lists nothing, gets no signed URL, and cannot write (insert or update a catalog row, insert an owner row, upload an object; a constraint error does not count as a refusal) | `anonymous-*` |
-| A **signed-in stranger** gets the same nothing | `stranger-*` |
-| The owner's session can read the object **unsigned** (so the refusals above are real, not a broken setup) | `owner-unsigned-object` |
-| A signed URL (no session header at all) returns `200` for the whole file and `206` with an exact `Content-Range` for `bytes=0-99`, `100-199` and a suffix range | `signed-url-full`, `range-start`, `range-middle`, `range-suffix` |
-| A tampered token, or the token reused for another object, is refused | `signed-url-tampered` |
-| A short-lived signed URL stops working: a never-used URL must be refused after expiry | `signed-url-expiry` |
-| Sign-out ends the refresh token | `logout-revokes-refresh` |
-
-Two `INFO` lines are expected observations, not failures: a URL that was already fetched may still be served by the CDN
-after expiry (`signed-url-expiry-after-use`), and the short-lived access token stays valid until it expires after sign-out
-(`logout-access-token`). Both are documented limits of bearer URLs and stateless tokens; see the plan.
-
-Set `$env:CLOUD_POC_EXPIRY_SECONDS = "10"` for a more generous expiry window on a slow connection.
-
-### Try the page itself
+### Try the page locally
 
 ```powershell
-Copy-Item cloud-poc\config.example.js cloud-poc\config.js   # then edit: your project URL and publishable key
-npm run cloud-poc -- serve                                    # http://127.0.0.1:5174/
+Copy-Item listener\config.example.js listener\config.js   # then edit: your project URL and publishable key
+py -m http.server 5174 --bind 127.0.0.1 --directory listener   # http://127.0.0.1:5174/ (any static file server will do)
 ```
 
-Sign in as the owner: the catalog lists the test tone; **Слушать** plays it through a freshly signed URL. Sign in as the
-stranger: the list stays empty. `config.js` is git-ignored. To test on the iPhone, deploy the page (below) and open it there:
-seeking exercises Range, and the lock screen and Bluetooth behaviour belong to stage 2d.
+Sign in as the owner: the catalog lists the published episodes; **Слушать** plays one through a freshly signed URL. `config.js` is
+git-ignored. To test on the iPhone, deploy the page (below) and open it there. The local server above is for trying the page only:
+it does not send the security headers that `vercel.json` adds.
 
 ### Deploy the static page (optional, your decision, nothing here deploys automatically)
 
 [Vercel Hobby](https://vercel.com/docs/plans/hobby) is free for personal, non-commercial use. From a PowerShell window:
 
 ```powershell
-cd cloud-poc
+cd listener
 vercel deploy          # a preview deployment; the CLI uploads this folder, including your local config.js
 ```
 
 The CLI deploy does not consult `.gitignore`, so your local `config.js` is uploaded (a Git-connected deploy would not
-contain it). [.vercelignore](../cloud-poc/.vercelignore) keeps stray files out. After deploying, open `/config.js` once to
-confirm it holds only the URL and the publishable key. [vercel.json](../cloud-poc/vercel.json) sends a strict
+contain it). [.vercelignore](../listener/.vercelignore) keeps stray files out. After deploying, open `/config.js` once to
+confirm it holds only the URL and the publishable key. [vercel.json](../listener/vercel.json) sends a strict
 Content-Security-Policy (`default-src 'none'`, scripts only from the page itself, connections and media only to
 `https://*.supabase.co`), `no-store`, `noindex` and `frame-ancestors 'none'`. Tighten `*.supabase.co` to your exact host if
 you like.
@@ -211,8 +187,8 @@ sign-out) and drops the token. The token is never stored, logged, shown or put i
 
 ```powershell
 cd <path to this repository>
-if (-not (Test-Path cloud-poc\config.js)) { Copy-Item cloud-poc\config.example.js cloud-poc\config.js }   # then edit it: project URL and publishable key
-npm run cloud-poc -- serve        # http://127.0.0.1:5174/  (keep this window open)
+if (-not (Test-Path listener\config.js)) { Copy-Item listener\config.example.js listener\config.js }   # then edit it: project URL and publishable key
+py -m http.server 5174 --bind 127.0.0.1 --directory listener        # http://127.0.0.1:5174/  (keep this window open)
 ```
 
 1. In **the same browser** open <http://127.0.0.1:5174/>, press **Забыли пароль?**, type the owner's e-mail address and press
@@ -224,15 +200,13 @@ npm run cloud-poc -- serve        # http://127.0.0.1:5174/  (keep this window op
    was changed and the temporary session was closed.
 4. Press **Перейти ко входу** and sign in with the new password. The catalog shows the owner's episodes (if any), which proves
    it is the same owner. **Authentication > Users** shows the same User UID as before (recovery changes the password of the existing user; it never creates one).
-5. Continue with the checks above (`npm run cloud-poc -- seed`, `verify`), entering the new password through `Read-Host`
-   as shown there.
-6. Optional tidy-up: remove the Redirect URL from the dashboard when you no longer need recovery.
+5. Optional tidy-up: remove the Redirect URL from the dashboard when you no longer need recovery.
 
 If the page says the link is invalid or expired, it was already used, too old, copied incompletely or from another project:
 request a new e-mail. If you did not request an e-mail, ignore it. If a recovery e-mail or link may have been seen by someone
 else, request a fresh one and complete it; that ends every earlier session.
 
-What the offline tests cover is in `tests/generation/cloud-poc-recovery.test.js` (against a mock of Supabase Auth). **Not yet
+What the offline tests cover is in `tests/generation/listener-recovery.test.js` (against a mock of Supabase Auth). **Not yet
 verified against the real service:** that your project's e-mail template still uses `{{ .ConfirmationURL }}` (the default, which
 produces the fragment this page reads), the real e-mail delivery and rate limits, and the password rules (Supabase's minimum
 length and leaked-password checks) as configured for your project.
@@ -255,14 +229,14 @@ changes nothing. Only `apply`, with a plan you reviewed and typed back, can chan
 
 | Rule | How |
 | --- | --- |
-| Only what you approved leaves the PC | The package must verify (`verifyPackage`), and **every entry is re-checked against the current local library**: a saved, study-ready, real-speech episode, whose audio still has the entry's SHA-256, with a current approval that names the same recording **and** the same listener details. A hand-written or edited manifest, test audio, the synthetic tone, a revoked or outdated approval, or a file that is not an MP3 is refused |
+| Only what you approved leaves the PC | The package must verify (`verifyPackage`), and **every entry is re-checked against the current local library**: a saved, study-ready, real-speech episode, whose audio still has the entry's SHA-256, with a current approval that names the same recording **and** the same listener details. A hand-written or edited manifest, test audio, a record that is not a library episode, a revoked or outdated approval, or a file that is not an MP3 is refused |
 | Plan before change | `plan` computes a canonical plan from the package and the **complete** remote catalog (pages and totals are checked; a partial listing is an error) and saves it. No audio is transmitted while planning |
 | Exact, fresh, confirmed | `apply` recomputes the plan from the current state. It must be byte-identical to the saved plan (the package entries, the remote catalog, the state of the objects, the project and the owner are inside the hash), at most an hour old, unedited, and you must type its id. The local library and approvals are not hashed: they are **re-verified** right after the confirmation, before the first byte is uploaded, and again before the catalog is switched. Anything else stops with nothing changed |
 | Immutable, content-addressed objects | `episodes/<id>/<revision>.mp3`, never an upsert. An existing object at that path with a different size is a blocker; it is never overwritten. The bytes sent are the very bytes that were hashed in memory |
 | Bytes before pointers | Every MP3 is uploaded and **read back** (size and SHA-256, not ETag) before any catalog row is inserted or switched. A catalog row never points at missing or unverified bytes. Each write has a precondition on the row's current state |
 | Safe retries | A lost connection or a failed step leaves only verified objects. `plan` then sees what is already there ("object present") and applies only what is left. Nothing is atomic across Storage and Postgres, and nothing here pretends it is |
 | No implicit deletes | An episode missing from the package is a **warning**. An empty package deletes nothing. Sync never deletes anything except the text of a replaced recording (older text of the same episode, after the catalog points at the new one). Old audio revisions stay until an explicit `gc` |
-| Protected records | `poc-synthetic-tone` and any record whose id is not a library episode id are never touched by sync, `unpublish` or `gc`. Remove the test tone only with `npm run cloud-poc -- cleanup` |
+| Protected records | Any record whose id is not a library episode id (for example one added by hand) is never touched by sync, `unpublish` or `gc`. Remove such a record yourself, with the Storage API or the dashboard (object first, then the catalog row) |
 
 ### Windows PowerShell: the reviewed workflow
 
@@ -356,12 +330,8 @@ The Supabase tests are in `tests/generation/`:
   owner (the catalog, the storage policies and the episode text: size, hash and revision checks, cascade on delete), plus rollback and re-apply. It looks in `PG_BIN`, `C:\Program Files\PostgreSQL\*\bin` and `/usr/lib/postgresql/*/bin`;
   it **skips** if none has `initdb`, `pg_ctl` and `psql`. A stand-in for the Supabase roles and storage tables lives in
   `supabase/tests/supabase-shim.sql` and is never applied to a real project.
-- `cloud-poc-checks.test.js`: the owner-run checks against a local mock of the Supabase HTTP API. The honest mock passes
-  every check; each deliberately leaky variant (open catalog, public bucket, anonymous or stranger signing, open sign-up,
-  no Range support, wrong `Content-Range`, no expiry, logout that keeps the refresh token) fails the check built to catch it.
-  Also the command line and the local page server.
-- `cloud-poc-client.test.js`: the tiny client and the page in jsdom, plus static rules (no key or connection string, no inline
-  script, no unsafe DOM calls, strict CSP, `config.js` ignored). `cloud-poc-shared.test.js`: the two scripts the listener shares with the
+- `listener-client.test.js`: the tiny client and the page in jsdom, plus static rules (no key or connection string, no inline
+  script, no unsafe DOM calls, strict CSP, `config.js` ignored). `listener-shared.test.js`: the two scripts the listener shares with the
   Learning App are byte-identical copies.
 
 ## Roll back and clean up
@@ -369,13 +339,14 @@ The Supabase tests are in `tests/generation/`:
 Order matters, and storage objects must be removed through the Storage API or dashboard, **not SQL** (SQL deletion
 [orphans the files](https://supabase.com/docs/guides/storage/management/delete-objects)).
 
-1. `npm run cloud-poc -- cleanup` removes the synthetic object and row (as the owner).
+1. If a record that the publisher did not create is left in the catalog, remove its object through the Storage API or the
+   dashboard first, then its catalog row.
 2. SQL Editor: run [rollback/20261121000100_episode_transcripts_down.sql](rollback/20261121000100_episode_transcripts_down.sql)
    (deletes every published text; audio and catalog stay; republish from the PC to put the text back).
 3. SQL Editor: run [rollback/20261120000200_owner_write_down.sql](rollback/20261120000200_owner_write_down.sql).
 4. Dashboard > Storage > `listening-audio`: select all > Delete, then delete the bucket.
 5. SQL Editor: run [rollback/20261120000100_private_catalog_down.sql](rollback/20261120000100_private_catalog_down.sql).
-6. Authentication > Users: delete the throw-away stranger.
+6. Authentication > Users: delete any other user you created.
 7. Optional: `vercel remove <deployment>`, or delete the Supabase project entirely (Project Settings > General).
 
 Rolling back step 3 alone is a safe way to make the phone session read-only again (the text table keeps its own write policies:
@@ -396,9 +367,9 @@ Details are in the plan.
 | Plan | Free | Billing | | |
 | Allow new users to sign up | off | Authentication > Sign In / Providers | | |
 | Anonymous sign-ins | off | Authentication > Sign In / Providers | | |
-| Users | owner + throw-away stranger only | Authentication > Users | | |
-| RLS | enabled on `app_owner`, `episodes` | Database > Tables | | |
+| Users | the owner only | Authentication > Users | | |
+| RLS | enabled on `app_owner`, `episodes`, `episode_transcripts` | Database > Tables | | |
 | Bucket `listening-audio` | private, MP3 only, 50 MB | Storage | | |
-| `npm run cloud-poc -- verify` | all PASS | this repository | | |
+| `npm run cloud-publish -- verify` | the published episode verifies | this repository | | |
 
 Free-plan limits and the pause policy are recorded, with sources and dates, in the plan.

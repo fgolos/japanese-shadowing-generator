@@ -20,7 +20,7 @@ const { createPublishService } = require("../../server/cloudPublish/uiService");
 const { checkLocalRequest, LOOPBACK_ADDRESSES } = require("../../server/cloudPublish/uiGuard");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
-const { seedSynthetic } = require("../../server/cloudPoc/checks");
+const { seedSynthetic } = require("./support/syntheticFixture");
 const { startMockSupabase } = require("./support/mockSupabase");
 
 const study = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] } }, getMinnaCatalog());

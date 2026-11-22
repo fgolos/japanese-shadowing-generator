@@ -59,7 +59,7 @@
     $("confirm-password").value = "";
   }
 
-  const config = window.CLOUD_POC_CONFIG;
+  const config = window.LISTENER_CONFIG;
   let client = null;
   if (!config) {
     setStatus(text.configMissing, true);
@@ -127,7 +127,7 @@
       signedOut = false;
     }
     recoveryToken = null;
-    try { window.sessionStorage.removeItem("cloud-poc-session"); } catch { /* storage unavailable */ }
+    try { window.sessionStorage.removeItem("listener-session"); } catch { /* storage unavailable */ }
     $("reset-form").hidden = true;
     $("next").hidden = false;
     setStatus(signedOut ? text.done : text.doneNoSignOut, false);

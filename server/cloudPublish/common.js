@@ -20,8 +20,8 @@ const PLAN_KIND = "japanese-shadowing-publish-plan";
 const PLAN_SCHEMA_VERSION = 1;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// Remote catalog ids this tool never touches: anything that is not a library episode id. This
-// covers the synthetic proof-of-concept tone (`poc-synthetic-tone`) and any record added by hand.
+// Remote catalog ids this tool never touches: anything that is not a library episode id, such as
+// a record added by hand.
 const isManagedId = (id) => typeof id === "string" && UUID_PATTERN.test(id);
 
 const CODES = Object.freeze({
@@ -94,7 +94,17 @@ const formatBytes = (bytes) => {
   return `${n} B`;
 };
 
+// A function that removes known secrets, signed-URL tokens and JWTs from text before it is shown.
+function makeScrubber(secrets) {
+  const list = secrets.filter((s) => s && String(s).length >= 6).map(String);
+  return (text) => {
+    let out = String(text);
+    for (const secret of list) out = out.split(secret).join("[redacted]");
+    return out.replace(/token=[^&\s"']+/g, "token=[redacted]").replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[jwt]");
+  };
+}
+
 module.exports = {
   BUCKET, TRANSCRIPT_MAX_BYTES, MAX_OBJECT_BYTES, FREE_STORAGE_BYTES, QUOTA_WARN_RATIO, PLAN_MAX_AGE_MS, PLAN_ID_LENGTH, PLAN_KIND, PLAN_SCHEMA_VERSION,
-  UUID_PATTERN, CODES, PublishError, isManagedId, canonicalJson, sha256Hex, hashOf, planIdOf, looksLikeMp3, objectPathOf, formatBytes
+  UUID_PATTERN, CODES, PublishError, isManagedId, canonicalJson, sha256Hex, hashOf, planIdOf, looksLikeMp3, objectPathOf, formatBytes, makeScrubber
 };

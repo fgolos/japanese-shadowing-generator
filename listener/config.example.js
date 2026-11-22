@@ -2,7 +2,7 @@
 // here: the project URL and the publishable key (sb_publishable_...). Never paste a secret key,
 // a service-role key, the database password or any other provider key: the page refuses them, and they
 // must not be in this folder at all.
-window.CLOUD_POC_CONFIG = {
+window.LISTENER_CONFIG = {
   supabaseUrl: "https://YOUR-PROJECT-REF.supabase.co",
   publishableKey: "sb_publishable_..."
 };
