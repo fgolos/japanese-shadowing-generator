@@ -15,7 +15,7 @@ the owner speak Japanese more fluently, not code coverage or architectural elega
 - No real uploads to Supabase and no deployments unless the prompt explicitly says so. Single owner account only:
   never add a second identity, never use a service-role or secret key.
 - **Never merge a PR.** Open it and leave it for review. Do not commit to `master`; work on a branch and open a PR
-  that says `Part of #N` (or `Closes #N` only when the prompt says so).
+  that says `Closes #N` (use `Part of #N` only when the issue clearly needs more than one PR or the prompt says so).
 - Leave unrelated untracked files (any you did not create) alone. Stage files by name, never `git add -A`.
 
 ## Commands (all three must pass before a PR)

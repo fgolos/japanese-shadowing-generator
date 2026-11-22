@@ -23,7 +23,8 @@ Follow `.github/copilot-instructions.md` (hard rules, commands, gotchas). Steps:
    `server/cloudPublish/**`). Fix real findings with regression tests; ignore style nits.
 8. **Commit and PR.** Message in a file with the trailer
    `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`; stage files by name; push; open the PR with
-   `gh pr create --body-file` containing: `Part of #N`, what and why, design and trade-offs, test results, the smoke-test
+   `gh pr create --body-file` containing: `Closes #N` (`Part of #N` only when the issue needs more than one PR or the
+   prompt says so), what and why, design and trade-offs, test results, the smoke-test
    evidence, and a short **Russian acceptance checklist** for the owner.
 9. **CI.** Poll `gh pr checks`. A job that hangs far past its usual 3 minutes: look at the log, rerun once, report it.
 10. **Report** the PR URL, test results, CI status and what only the owner can verify. Do not merge.
