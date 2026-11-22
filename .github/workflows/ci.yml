@@ -37,16 +37,13 @@ jobs:
           # The three slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
           # check is shorter; `npm test` locally and the master run still cover them.
           - suite: prototype
-            ffmpeg: false
             command: >-
               npm run check:mojibake
               && node scripts/run-tests.js prototype/tests ${{ github.event_name == 'pull_request' && '--skip-heavy' || '' }}
               && npm run test:eval
           - suite: generation 1/2
-            ffmpeg: true
             command: node scripts/run-tests.js tests/generation --shard 1/2
           - suite: generation 2/2
-            ffmpeg: true
             command: node scripts/run-tests.js tests/generation --shard 2/2
     # No Azure or provider secrets are configured for this job. The test suites
     # run entirely with mock/off modes (mock planner, mock generation, mock
@@ -62,15 +59,13 @@ jobs:
           node-version: "22"
           cache: npm
 
-      # Only the generation tests encode and probe audio.
+      # Episode generation in the server (and so the UI tests that create episodes) encodes audio with FFmpeg.
       - name: Install FFmpeg
-        if: matrix.ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
 
       - name: Verify FFmpeg installation
-        if: matrix.ffmpeg
         run: |
           command -v ffmpeg
           command -v ffprobe
