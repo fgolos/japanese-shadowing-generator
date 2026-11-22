@@ -25,6 +25,7 @@ async function startMockSupabase(options = {}) {
   ]);
   const refreshTokens = new Map(); // refresh token -> { user, revoked }
   const episodes = new Map();
+  const transcripts = new Map(); // `${episode_id}|${revision}` -> row (the text of one audio revision)
   const objects = new Map();
   const objectMeta = new Map(); // path -> { createdAt }
   const writes = []; // every mutating request: { method, path, upsert }
@@ -120,6 +121,21 @@ async function startMockSupabase(options = {}) {
     for (const other of episodes.values()) if (other.id !== row.id && other.audio_path === row.audio_path) return "audio_path unique";
     return null;
   }
+
+  // The table constraints of supabase/migrations/20261121000100_episode_transcripts.sql (the text row).
+  function transcriptViolation(row) {
+    if (!episodes.has(row.episode_id)) return "episode_transcripts_episode_id_fkey";
+    if (!/^[0-9a-f]{16}$/.test(String(row.revision))) return "revision";
+    if (typeof row.body !== "string" || row.body.length < 2 || row.body.length > 1000000) return "body";
+    if (row.body_bytes !== Buffer.byteLength(row.body, "utf8")) return "episode_transcripts_bytes_match";
+    if (row.body_sha256 !== crypto.createHash("sha256").update(row.body, "utf8").digest("hex")) return "episode_transcripts_hash_matches";
+    return null;
+  }
+  const transcriptKey = (row) => `${row.episode_id}|${row.revision}`;
+  const project = (rows, select) => {
+    const columns = String(select || "").split(",").filter(Boolean);
+    return columns.length === 0 || columns.includes("*") ? rows : rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])));
+  };
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://mock");
@@ -254,7 +270,54 @@ async function startMockSupabase(options = {}) {
       if (req.method === "DELETE" && table === "episodes") {
         if (!isOwner) return send(res, 403, { code: "42501" });
         const doomed = filterRows([...episodes.values()], url.searchParams);
-        for (const row of doomed) episodes.delete(row.id);
+        for (const row of doomed) {
+          episodes.delete(row.id);
+          for (const [key, text] of [...transcripts]) if (text.episode_id === row.id && !leaks.noCascade) transcripts.delete(key);
+        }
+        return /return=representation/.test(req.headers.prefer || "") ? send(res, 200, doomed) : send(res, 204);
+      }
+    }
+
+    // ---- The text of an episode over REST (owner only, like the catalog) ----
+    if (p === "/rest/v1/episode_transcripts") {
+      if (options.noTranscriptTable) return send(res, 404, { code: "PGRST205", message: "Could not find the table 'public.episode_transcripts' in the schema cache" });
+      const mayRead = isOwner || (who.kind === "user" && leaks.strangerReadsText);
+      if (req.method === "GET") {
+        if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episode_transcripts" });
+        if (!mayRead) return send(res, 200, []);
+        let all = filterRows([...transcripts.values()], url.searchParams).sort((a, b) => transcriptKey(a).localeCompare(transcriptKey(b)));
+        const offset = Number(url.searchParams.get("offset") || 0);
+        const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : all.length;
+        const page = all.slice(offset, offset + limit);
+        return send(res, 200, project(page, url.searchParams.get("select")), { "Content-Range": `${page.length ? `${offset}-${offset + page.length - 1}` : "*"}/${all.length}` });
+      }
+      if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episode_transcripts" });
+      if (!isOwner) return send(res, req.method === "POST" ? 403 : 200, req.method === "POST" ? { code: "42501", message: "new row violates row-level security policy" } : []);
+      if (req.method === "POST") {
+        const row = await readJson(req);
+        const violation = transcriptViolation(row);
+        if (violation) return send(res, violation.endsWith("_fkey") ? 409 : 400, { code: violation.endsWith("_fkey") ? "23503" : "23514", message: violation });
+        if (transcripts.has(transcriptKey(row))) return send(res, 409, { code: "23505", message: "duplicate key value" });
+        transcripts.set(transcriptKey(row), { ...row, published_at: new Date(clock.now).toISOString() });
+        return /return=representation/.test(req.headers.prefer || "") ? send(res, 201, [row]) : send(res, 201);
+      }
+      if (req.method === "PATCH") {
+        const targets = filterRows([...transcripts.values()], url.searchParams);
+        if (targets.length === 0) return send(res, 200, []);
+        const patch = await readJson(req);
+        const changed = [];
+        for (const target of targets) {
+          const next = { ...target, ...patch };
+          const violation = transcriptViolation(next);
+          if (violation) return send(res, 400, { code: "23514", message: violation });
+          transcripts.set(transcriptKey(target), next);
+          changed.push(next);
+        }
+        return send(res, 200, changed);
+      }
+      if (req.method === "DELETE") {
+        const doomed = filterRows([...transcripts.values()], url.searchParams);
+        for (const row of doomed) transcripts.delete(transcriptKey(row));
         return /return=representation/.test(req.headers.prefer || "") ? send(res, 200, doomed) : send(res, 204);
       }
     }
@@ -336,7 +399,7 @@ async function startMockSupabase(options = {}) {
   const url = `http://127.0.0.1:${server.address().port}`;
   selfUrl = url;
   return {
-    url, publishableKey, clock, log, episodes, objects, object: fallback, users, leaks,
+    url, publishableKey, clock, log, episodes, transcripts, objects, object: fallback, users, leaks,
     recoveries, allowedRedirects, siteUrl, recoveryFragment, refreshTokens, rawUrls, objectMeta, writes, faults,
     config: { url, publishableKey, ownerEmail: "owner@example.test", ownerPassword: "owner-password-1", strangerEmail: "stranger@example.test", strangerPassword: "stranger-password-1" },
     // Time passes for the mock only; the checks' `sleep` hook calls this instead of waiting.

@@ -30,18 +30,19 @@ const study = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds:
 const PASSWORD = "owner-password-1";
 const mp3 = (seed, length = 3000) => Buffer.concat([Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00", "latin1"), Buffer.from(Array.from({ length }, (_, i) => (i * seed) % 251))]);
 
-function pkg({ title, audio, speech = "azure", generation = "real", kind = "real" }) {
+function pkg({ title, audio, speech = "azure", generation = "real", kind = "real", sync, durationSec = 60, actualDurationSec, steps, noText = false }) {
+  const defaultSteps = [{ id: "a", role: "narrator_ru", text: "TRANSCRIPT-MARKER", repeatCount: 1, pauseAfterMs: 0 }];
   return {
     storageKind: kind === "real" ? "episode_real_package" : "episode_scaffold_preview",
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
-    generationResult: { kind: "episode_v1", formatVersion: "episode_v1", episode: { format: "podcast_drill", episode_type: "active_production_drill", title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_ru", text: "TRANSCRIPT-MARKER", repeatCount: 1, pauseAfterMs: 0 }] }] } },
+    generationResult: { kind: "episode_v1", formatVersion: "episode_v1", episode: { format: "podcast_drill", episode_type: "active_production_drill", title, topic: title, language: "ja", sections: noText ? [] : [{ id: "s", type: "setup", steps: steps || defaultSteps }] } },
     settings: {},
     diagnostics: { generationMode: generation, speechMode: speech },
-    validationMeta: { requestedTopic: title, calculatedEstimatedDurationSec: 60 },
+    validationMeta: { requestedTopic: title, calculatedEstimatedDurationSec: durationSec, ...(actualDurationSec ? { durationReview: { actualAudioDurationSec: actualDurationSec } } : {}) },
     requestId: `req-${title}`,
     sourceInputs: { input: { text: "PRIVATE-SOURCE-MARKER", images: [] }, practiceFormat: "active_production_drill", practiceLength: "normal" },
-    ...(kind === "real" ? { sync: { sampleRate: 8000, durationMs: 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: 60000 }] }, scriptText: "TRANSCRIPT-MARKER", audioBuffer: audio } : {}),
+    ...(kind === "real" ? { sync: sync || { sampleRate: 8000, durationMs: 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: 60000 }] }, scriptText: "TRANSCRIPT-MARKER", audioBuffer: audio } : {}),
     study
   };
 }
@@ -90,8 +91,8 @@ async function withWorld(fn, mockOptions) {
       const text = lines.join("\n");
       return { code, lines, text, planFile: (/Plan saved to (.+)$/m.exec(text) || [])[1], planId: (/^Plan ([0-9a-f]{12}) /m.exec(text) || [])[1] };
     },
-    async episode(title, audio = mp3(7)) {
-      const id = (await libraryStore.saveLessonPackage(pkg({ title, audio }))).lessonId;
+    async episode(title, audio = mp3(7), extra = {}) {
+      const id = (await libraryStore.saveLessonPackage(pkg({ title, audio, ...extra }))).lessonId;
       await approveEpisode({ libraryStore, approvalStore, lessonId: id });
       return id;
     },
@@ -135,8 +136,9 @@ test("the default operation is a plan: it reads the cloud, shows exactly what wo
     assert.deepEqual(world.cloudPaths(), before.objects);
     assert.deepEqual([...await snapshot(world.libraryRoot)], before.library, "the library is untouched");
 
-    assert.match(result.text, /2 new, 0 revised, 0 details-only, 0 unchanged/);
+    assert.match(result.text, /2 new, 0 revised, 0 details-only, 0 text-only, 0 unchanged/);
     assert.match(result.text, /REAL AUDIO|Audio that would leave this PC: 2 file\(s\)/);
+    assert.match(result.text, /Text that would leave this PC: 2 episode\(s\)/);
     assert.match(result.text, /Deletes: none/);
     assert.match(result.text, /Nothing was changed in the cloud/);
     assert.match(result.text, /protected, never touched/, "the synthetic tone is shown as protected");
@@ -158,9 +160,10 @@ test("the plan and every line of output hold no password, token or key, and the 
     const text = [fs.readFileSync(planFile, "utf8"), ...world.lines].join("\n");
     for (const secret of [PASSWORD, world.mock.publishableKey]) assert.ok(!text.includes(secret));
     assert.doesNotMatch(text, /eyJ[\w-]+\.[\w-]+\.[\w-]+|Bearer |access_token|refresh_token/);
-    assert.doesNotMatch(text, /TRANSCRIPT-MARKER|PRIVATE-SOURCE-MARKER|req-|sourceInputs|diagnostics/);
+    assert.doesNotMatch(text, /TRANSCRIPT-MARKER|PRIVATE-SOURCE-MARKER|req-|sourceInputs|diagnostics/, "the plan describes the text (size, hash, line count) but never contains it");
     const plan = JSON.parse(fs.readFileSync(planFile, "utf8"));
-    assert.deepEqual(Object.keys(plan.entries[0]).sort(), ["action", "bytes", "changes", "id", "object", "remoteRevision", "revision", "sha256", "title"]);
+    assert.deepEqual(Object.keys(plan.entries[0]).sort(), ["action", "bytes", "changes", "id", "object", "remoteRevision", "revision", "sha256", "title", "transcript"]);
+    assert.deepEqual(Object.keys(plan.entries[0].transcript).sort(), ["action", "bytes", "hasSync", "lines", "remoteSha256", "sha256", "superseded"]);
   });
 });
 
@@ -195,7 +198,21 @@ test("apply publishes exactly the reviewed plan: objects first, then catalog row
     const firstRest = afterSeed.findIndex((w) => w.path.startsWith("/rest/"));
     assert.ok(lastStorage < firstRest, "all audio is uploaded before any catalog pointer is written");
     assert.ok(afterSeed.every((w) => w.upsert !== "true" && w.method !== "DELETE" && w.method !== "PATCH"), "no upsert, no delete, no update on a first publish");
-    assert.equal(afterSeed.length, 4, "two objects and two catalog rows, nothing else");
+    assert.equal(afterSeed.length, 6, "two objects, two catalog rows and two texts, nothing else");
+
+    // The text of each episode is stored for exactly the audio revision it was made for, with the verified timings.
+    assert.equal(world.mock.transcripts.size, 2);
+    for (const entry of manifest.episodes) {
+      const stored = world.mock.transcripts.get(`${entry.id}|${entry.revision}`);
+      assert.ok(stored, "a text row for episode and audio revision");
+      const body = JSON.parse(stored.body);
+      assert.equal(body.revision, entry.revision);
+      assert.equal(body.hasSync, true);
+      assert.equal(stored.has_sync, true);
+      assert.equal(sha256Hex(stored.body), stored.body_sha256);
+      assert.equal(body.episode.sections[0].steps[0].text, "TRANSCRIPT-MARKER");
+      assert.doesNotMatch(stored.body, /PRIVATE-SOURCE-MARKER|req-|sourceInputs|diagnostics|settings|generationMode|scriptText/, "only lines and timings leave the PC");
+    }
 
     // The synthetic proof-of-concept record and its object are exactly as seeded.
     assert.equal(world.mock.episodes.get("poc-synthetic-tone").coverage_basis, "synthetic");
@@ -210,7 +227,7 @@ test("applying again is idempotent: the cloud already matches, so there is nothi
     await world.publish(dir);
     const writesBefore = world.mock.writes.length;
     const second = await world.publish(dir);
-    assert.match(second.planned.text, /0 new, 0 revised, 0 details-only, 1 unchanged/);
+    assert.match(second.planned.text, /0 new, 0 revised, 0 details-only, 0 text-only, 1 unchanged/);
     assert.match(second.applied.text, /Nothing to do/);
     assert.equal(world.mock.writes.length, writesBefore);
   });
@@ -474,7 +491,10 @@ test("a new recording becomes a new immutable object and a pointer switch; the o
     assert.deepEqual(world.cloudPaths().filter((p) => p.includes(id)), [oldPath, second.audio_path].sort(), "both revisions exist; nothing was overwritten or deleted");
     assert.equal(sha256Hex(world.mock.objects.get(oldPath)), first.audio_sha256, "the old object is byte-identical");
     assert.match(applied.text, /Old revisions were kept \(1\)/);
-    assert.ok(world.mock.writes.every((w) => w.upsert !== "true" && w.method !== "DELETE"));
+    assert.ok(world.mock.writes.every((w) => w.upsert !== "true" && (w.method !== "DELETE" || w.path === "/rest/v1/episode_transcripts")), "the only delete is the text of the replaced recording");
+    // The text of the new recording has its own row; the text of the old one is gone only now that the catalog points at the new one.
+    assert.deepEqual([...world.mock.transcripts.keys()], [`${id}|${second.revision}`]);
+    assert.equal(JSON.parse(world.mock.transcripts.get(`${id}|${second.revision}`).body).revision, second.revision);
 
     // gc: a grace period is required, and nothing is eligible inside it.
     const early = await world.run(["gc"]);
@@ -561,6 +581,281 @@ test("an unpublish that resumes after an interrupted run also refuses to remove 
   });
 });
 
+// ---- the text of an episode (issue #62) ------------------------------------------------------------------
+
+test("a published episode without text gets only its text: no audio is sent, the catalog is not touched, and verify reads the text back", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("one");
+    await world.publish(dir);
+    // What the cloud looked like before text existed: audio and catalog row only.
+    world.mock.transcripts.clear();
+    const storageBefore = storage(world.mock.writes).length;
+    const catalogBefore = JSON.stringify(world.mock.episodes.get(id));
+    world.mock.writes.length = 0;
+
+    const { planned, applied } = await world.publish(await world.exportTo("two"));
+    assert.match(planned.text, /0 new, 0 revised, 0 details-only, 1 text-only, 0 unchanged/);
+    assert.match(planned.text, /catalog only; changes: text; text new: 1 line\(s\), with timings/);
+    assert.match(planned.text, /No audio will be uploaded|Audio that would leave this PC: 0 file\(s\)/);
+    assert.equal(applied.code, 0, applied.text);
+    assert.match(applied.text, /REAL TEXT WILL LEAVE THIS PC/);
+    assert.equal(storage(world.mock.writes).length, 0, "no audio was transmitted");
+    assert.equal(storageBefore > 0, true);
+    assert.deepEqual(world.mock.writes.map((w) => `${w.method} ${w.path}`), ["POST /rest/v1/episode_transcripts"], "one text row, nothing else");
+    assert.equal(JSON.stringify(world.mock.episodes.get(id)), catalogBefore, "the catalog row is unchanged");
+    assert.equal(world.mock.transcripts.size, 1);
+
+    const verified = await world.run(["verify", "--package", dir]);
+    assert.equal(verified.code, 0, verified.text);
+
+    // And it is stable: the next plan has nothing to do.
+    const again = await world.run(["--package", await world.exportTo("three")]);
+    assert.match(again.text, /0 text-only, 1 unchanged/);
+  });
+});
+
+test("text whose timings do not fit the recording is published without timings, and the plan says so", async () => {
+  await withWorld(async (world) => {
+    // A recording of 10 s whose last timing record ends at 60 s: another version's timings.
+    const id = await world.episode("Lesson A", mp3(3), { actualDurationSec: 10 });
+    const { planned, applied } = await world.publish(await world.exportTo("p"));
+    assert.match(planned.text, /warning: timings_not_verified .*Lesson A|warning: timings_not_verified/);
+    assert.match(planned.text, /text new: 1 line\(s\), NO timings/);
+    assert.equal(applied.code, 0, applied.text);
+    const stored = [...world.mock.transcripts.values()].find((row) => row.episode_id === id);
+    assert.equal(stored.has_sync, false);
+    const body = JSON.parse(stored.body);
+    assert.equal(body.hasSync, false);
+    assert.equal(body.sync, null, "no timing record leaves the PC when they cannot be trusted");
+  });
+});
+
+test("an episode without text lines is published as audio only; no text row is made", async () => {
+  await withWorld(async (world) => {
+    await world.episode("Audio only", mp3(3), { noText: true });
+    const { planned, applied } = await world.publish(await world.exportTo("p"));
+    assert.match(planned.text, /warning: no_text/);
+    assert.equal(applied.code, 0, applied.text);
+    assert.equal(world.mock.transcripts.size, 0);
+    assert.equal(world.cloudIds().length, 2, "the audio was published");
+    assert.equal((await world.run(["verify", "--package", await world.exportTo("q")])).code, 0, "no text is expected, so none is missing");
+  });
+});
+
+test("without the text table the plan is blocked and nothing is written; the message names the migration", async () => {
+  await withWorld(async (world) => {
+    await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("p");
+    const planned = await world.run(["--package", dir]);
+    assert.match(planned.text, /BLOCKED: text_table_missing .*20261121000100_episode_transcripts\.sql/);
+    const applied = await world.run(["apply", "--plan", planned.planFile, "--package", dir]);
+    assert.equal(applied.code, 1);
+    assert.match(applied.text, /plan is blocked/);
+    assert.deepEqual(world.mock.writes, []);
+  }, { noTranscriptTable: true });
+});
+
+test("a text that differs from the local one is replaced in place, with the old hash as a precondition", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("one");
+    await world.publish(dir);
+    const [key, row] = [...world.mock.transcripts.entries()][0];
+    const body = JSON.stringify({ status: "ok", revision: row.revision, kind: "real", hasSync: false, episode: { sections: [] }, sync: null });
+    world.mock.transcripts.set(key, { ...row, body, body_bytes: Buffer.byteLength(body), body_sha256: sha256Hex(body), has_sync: false });
+
+    const { planned, applied } = await world.publish(await world.exportTo("two"));
+    assert.match(planned.text, /text replace: 1 line\(s\), with timings/);
+    assert.equal(applied.code, 0, applied.text);
+    assert.equal(world.mock.transcripts.size, 1);
+    assert.equal(JSON.parse([...world.mock.transcripts.values()][0].body).episode.sections[0].steps[0].text, "TRANSCRIPT-MARKER");
+    assert.equal(world.mock.episodes.get(id).title, "Lesson A");
+    assert.equal((await world.run(["verify", "--package", dir])).code, 0);
+  });
+});
+
+test("verify fails when the published text is missing or is not the approved text", async () => {
+  await withWorld(async (world) => {
+    await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("p");
+    await world.publish(dir);
+    const [key, row] = [...world.mock.transcripts.entries()][0];
+
+    world.mock.transcripts.delete(key);
+    let result = await world.run(["verify", "--package", dir]);
+    assert.equal(result.code, 1);
+    assert.match(result.text, /PROBLEM  .*: the text is not published/);
+
+    const body = JSON.stringify({ status: "ok", revision: row.revision });
+    world.mock.transcripts.set(key, { ...row, body, body_bytes: Buffer.byteLength(body), body_sha256: sha256Hex(body) });
+    result = await world.run(["verify", "--package", dir]);
+    assert.equal(result.code, 1);
+    assert.match(result.text, /PROBLEM  .*: the published text differs from the approved text/);
+  });
+});
+
+test("unpublish removes the episode's text with it, and removes any text the database did not cascade", async () => {
+  await withWorld(async (world) => {
+    const a = await world.episode("Lesson A", mp3(3));
+    const b = await world.episode("Lesson B", mp3(9));
+    await world.publish(await world.exportTo("both"));
+    assert.equal(world.mock.transcripts.size, 2);
+
+    const planned = await world.run(["unpublish", "--id", a]);
+    assert.match(planned.text, /\+ 1 object\(s\) \+ 1 text\(s\)/);
+    assert.equal((await world.run(["apply", "--plan", planned.planFile])).code, 0);
+    assert.deepEqual([...world.mock.transcripts.values()].map((row) => row.episode_id), [b], "only the other episode keeps its text");
+
+    // If the database ever did not cascade, the tool still removes the text itself.
+    world.mock.leaks.noCascade = true;
+    const second = await world.run(["unpublish", "--id", b, "--allow-empty-catalog"]);
+    const done = await world.run(["apply", "--plan", second.planFile]);
+    assert.equal(done.code, 0, done.text);
+    assert.equal(world.mock.transcripts.size, 0, "no text outlives its episode");
+  });
+});
+
+test("the text is read again after the confirmation: a text that changed in the library meanwhile is not sent", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("p");
+    const planned = await world.run(["--package", dir]);
+    const readLessonTranscript = world.libraryStore.readLessonTranscript;
+    const result = await world.run(["apply", "--plan", planned.planFile, "--package", dir], {
+      confirm: async (planId) => {
+        world.libraryStore.readLessonTranscript = async (...args) => {
+          const record = await readLessonTranscript(...args);
+          record.episode.sections[0].steps[0].text = "CHANGED AFTER THE PLAN";
+          return record;
+        };
+        return planId;
+      }
+    });
+    world.libraryStore.readLessonTranscript = readLessonTranscript;
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.text, new RegExp(`The text of ${id} changed in the library since the plan was made`));
+    assert.equal(world.mock.transcripts.size, 0);
+    assert.deepEqual(world.mock.writes, [], "not even the audio was uploaded");
+  });
+});
+
+// ---- an episode's text must come from the very version of the audio that is published -----------------------
+
+test("buildEntryTranscript refuses a recording that is not the approved one, and keeps hostile markup as data", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3), { steps: [{ id: "a", role: "speaker_female_ja", text: "<ruby>私<rt>わたし</rt></ruby><img src=x onerror=alert(1)>", repeatCount: 1, pauseAfterMs: 0 }] });
+    const dir = await world.exportTo("p");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).episodes[0];
+    const entry = { id, revision: manifest.revision, metadata: { durationSec: 60 }, audio: { bytes: manifest.audio.bytes, sha256: manifest.audio.sha256 } };
+    const { buildEntryTranscript } = require("../../server/cloudPublish/transcript");
+
+    const ready = await buildEntryTranscript({ libraryStore: world.libraryStore, entry });
+    assert.equal(ready.state, "ready");
+    assert.equal(JSON.parse(ready.body).episode.sections[0].steps[0].text, "<ruby>私<rt>わたし</rt></ruby><img src=x onerror=alert(1)>", "markup is data; the page makes it safe when it draws it");
+
+    const wrong = await buildEntryTranscript({ libraryStore: world.libraryStore, entry: { ...entry, audio: { ...entry.audio, sha256: "0".repeat(64) } } });
+    assert.deepEqual([wrong.state, wrong.reason], ["unavailable", "audio_changed"]);
+    const missing = await buildEntryTranscript({ libraryStore: world.libraryStore, entry: { ...entry, id: "00000000-0000-4000-8000-000000000001" } });
+    assert.deepEqual([missing.state, missing.reason], ["unavailable", "audio_missing"]);
+  });
+});
+
+test("a plan for text only is not made when the text table is there but the library text is gone: it says so and publishes audio alone", () => {
+  const entry = { id: "00000000-0000-4000-8000-000000000002", revision: "a".repeat(16), metadata: syntheticEntry().metadata, audio: { bytes: 10, sha256: "a".repeat(64) } };
+  const plan = buildSyncPlan({
+    entries: [entry], remoteRows: [], objectStates: new Map([[entry.id, { exists: false, size: null }]]), target: { origin: "https://x.supabase.co", ownerUserId: "u" }, packageHash: "h",
+    texts: new Map([[entry.id, { state: "unavailable", reason: "no_text", detail: "the episode has no text lines" }]])
+  });
+  assert.equal(plan.entries[0].transcript.action, "none");
+  assert.ok(plan.warnings.some((w) => w.kind === "no_text"));
+  assert.equal(plan.blockers.length, 0);
+});
+
+test("timings with even one damaged record are not published, and neither are timings that cannot be checked against a length", async () => {
+  await withWorld(async (world) => {
+    const steps = [
+      { id: "a", role: "speaker_female_ja", text: "一", repeatCount: 1, pauseAfterMs: 0 },
+      { id: "b", role: "speaker_female_ja", text: "二", repeatCount: 1, pauseAfterMs: 0 }
+    ];
+    // Record b ends before it starts: the library view drops it silently, but the plan must not call the rest verified.
+    const sync = { sampleRate: 8000, durationMs: 60000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: 30000 }, { sourceStepId: "b", startMs: 30000, speechEndMs: 20000, endMs: 10000 }] };
+    const id = await world.episode("Damaged", mp3(3), { steps, sync });
+    const { planned, applied } = await world.publish(await world.exportTo("p"));
+    assert.match(planned.text, /warning: timings_not_verified/);
+    assert.match(planned.text, /text new: 2 line\(s\), NO timings/);
+    assert.equal(applied.code, 0, applied.text);
+    assert.equal([...world.mock.transcripts.values()].find((row) => row.episode_id === id).has_sync, false);
+
+    const { buildEntryTranscript } = require("../../server/cloudPublish/transcript");
+    const manifest = JSON.parse(fs.readFileSync(path.join(world.out("p"), "manifest.json"), "utf8")).episodes[0];
+    const entry = { id, revision: manifest.revision, metadata: { durationSec: null }, audio: { bytes: manifest.audio.bytes, sha256: manifest.audio.sha256 } };
+    const unknownLength = await buildEntryTranscript({ libraryStore: world.libraryStore, entry });
+    assert.equal(unknownLength.hasSync, false);
+  });
+});
+
+test("a text that was published but can no longer be read locally is not called verified, and is not removed behind your back", async () => {
+  await withWorld(async (world) => {
+    await world.episode("Lesson A", mp3(3));
+    const dir = await world.exportTo("one");
+    await world.publish(dir);
+    assert.equal((await world.run(["verify", "--package", dir])).code, 0);
+
+    const original = world.libraryStore.readLessonTranscript;
+    world.libraryStore.readLessonTranscript = async () => { throw new Error("the stored text is unreadable"); };
+    try {
+      world.mock.writes.length = 0;
+      const planned = await world.run(["--package", await world.exportTo("two")]);
+      assert.match(planned.text, /warning: text_unverifiable .*cannot be checked against the library/);
+      assert.match(planned.text, /0 text-only, 1 unchanged/, "nothing is planned: the text is left as it is");
+      assert.equal(world.mock.transcripts.size, 1, "the published text is still there");
+
+      const audit = await world.run(["verify", "--package", dir]);
+      assert.equal(audit.code, 1, audit.text);
+      assert.match(audit.text, /PROBLEM  .*: the published text cannot be checked against the library/);
+      assert.doesNotMatch(audit.text, /All \d+ published episode/);
+      assert.deepEqual(world.mock.writes, [], "neither the plan nor verify wrote anything");
+    } finally {
+      world.libraryStore.readLessonTranscript = original;
+    }
+  });
+});
+
+test("an older text is never deleted by a sync that has no verified text for the current recording, and the plan says nothing is sent", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Lesson A", mp3(3));
+    await world.publish(await world.exportTo("one"));
+    const [oldKey] = [...world.mock.transcripts.keys()];
+
+    await world.libraryStore.replaceLessonPackage(id, pkg({ title: "Lesson A", audio: mp3(31) }));
+    await approveEpisode({ libraryStore: world.libraryStore, approvalStore: world.approvalStore, lessonId: id });
+    const original = world.libraryStore.readLessonTranscript;
+    world.libraryStore.readLessonTranscript = async () => { throw new Error("unreadable"); };
+    try {
+      const dir = await world.exportTo("two");
+      const { planned, applied } = await world.publish(dir);
+      assert.match(planned.text, /warning: older_text_kept/);
+      assert.match(planned.text, /warning: no_text/);
+      assert.doesNotMatch(planned.text, /changes: [^\]]*text|; text (new|replace)/);
+      assert.match(planned.text, /Text that would leave this PC: 0 episode/);
+      assert.equal(applied.code, 0, applied.text);
+      assert.deepEqual([...world.mock.transcripts.keys()], [oldKey], "the only copy of the text is still there");
+      assert.ok(world.mock.writes.every((w) => !(w.method === "DELETE" && w.path.includes("transcripts"))), "no text was deleted");
+
+      // Catalog now on the new revision, text of the old one still in the table, local text still unreadable.
+      world.mock.writes.length = 0;
+      const again = await world.run(["--package", await world.exportTo("three")]);
+      assert.match(again.text, /0 new, 0 revised, 0 details-only, 0 text-only, 1 unchanged/, "nothing to do: not a text-only update");
+      const nothing = await world.run(["apply", "--plan", again.planFile, "--package", await world.exportTo("four")]);
+      assert.deepEqual(world.mock.writes, [], "not a single write");
+      assert.ok(world.mock.transcripts.has(oldKey));
+    } finally {
+      world.libraryStore.readLessonTranscript = original;
+    }
+  });
+});
+
 test("a title or topic change with the same recording updates the catalog row only: no upload", async () => {
   await withWorld(async (world) => {
     const id = await world.episode("Lesson A", mp3(3));
@@ -612,7 +907,7 @@ test("unpublish removes exactly the named episodes (row first, then objects via 
 
     const planned = await world.run(["unpublish", "--id", a]);
     assert.equal(planned.code, 0, planned.text);
-    assert.match(planned.text, /1 catalog row\(s\) and 1 object\(s\)/);
+    assert.match(planned.text, /1 catalog row\(s\), 1 object\(s\), .*, and 1 text\(s\)/);
     assert.equal(world.mock.writes.length, writesBefore, "planning an unpublish removes nothing");
     const applied = await world.run(["apply", "--plan", planned.planFile]);
     assert.equal(applied.code, 0, applied.text);

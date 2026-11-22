@@ -9,6 +9,7 @@ episodes**: only one synthetic test tone. Design and reasoning live in
 | Part | Where | Status |
 | --- | --- | --- |
 | SQL migrations (catalog, owner-only RLS, private bucket policies) | [migrations/](migrations) | Written, reviewed, **tested on a real PostgreSQL**, **not applied anywhere** |
+| Episode text: `episode_transcripts` table (issue #62) | [migrations/20261121000100_episode_transcripts.sql](migrations/20261121000100_episode_transcripts.sql) | Written, tested (real PostgreSQL in CI, mock Supabase offline). **Apply it once to the live project before publishing text** ([steps](#episode-text-issue-62)) |
 | Rollback SQL | [rollback/](rollback) | Written and tested (apply, roll back, re-apply) |
 | Static test page (login, private catalog, signed audio) | [../cloud-poc/](../cloud-poc) | Written, tested in jsdom against a local mock |
 | Owner-run security and Range checks | `npm run cloud-poc -- verify` | Written, tested against a local mock **including leaky variants** |
@@ -33,6 +34,50 @@ HTTP API the checks assume (headers, status codes, CDN behaviour) is exactly wha
   insert and delete episodes and objects (needed to seed the test tone and for the stage 2c uploader without a
   service-role key). Objects can be added or removed, never overwritten. If you prefer a read-only phone session, skip it and
   seed through the SQL editor.
+- `20261121000100_episode_transcripts.sql` adds `public.episode_transcripts`, the **text** of a published episode (see
+  [Episode text](#episode-text-issue-62)).
+
+## Episode text (issue #62)
+
+**Data model.** One row per episode **and audio revision** in `public.episode_transcripts`:
+
+| Column | Meaning |
+| --- | --- |
+| `episode_id` | The catalog row it belongs to. A foreign key to `episodes(id)` with `on delete cascade`: deleting an episode deletes its text in the same statement. |
+| `revision` | The first 16 hex digits of the MP3's SHA-256, the same value as `episodes.revision`. The phone asks for the text of the revision it has loaded, so text made for another version of the recording can never be shown or followed. |
+| `body` | JSON text: the Japanese lines with their furigana markup (`<ruby>`, `<rt>`), roles, and the verified timings. It is the publisher's allow-list (no source inputs, images, prompts, diagnostics, request ids or paths). Stored as text so the hash below is over the exact bytes that were verified. |
+| `body_bytes`, `body_sha256` | Size and SHA-256 of `body`. The database itself rejects a row whose size or hash does not match the text (check constraints), so a stored text is provably the one that was verified. |
+| `has_sync` | Whether the body carries timings. Without them the text is read, never followed or jumped to. |
+
+Primary key `(episode_id, revision)`: the text of a **new** audio revision is a row of its own, written before the catalog switches
+to it, so a phone still reading the old revision keeps its text until the switch; the older rows are removed only afterwards.
+
+**Access.** Same boundary as the catalog and the audio. RLS is on and `anon` has no privilege or policy. All four policies
+(select, insert, update, delete) are `to authenticated` and require the caller to be the owner (`public.app_owner`). The phone reads
+the text with the owner's **session** (`GET /rest/v1/episode_transcripts?episode_id=eq.<id>&revision=eq.<rev>`), never through a signed URL,
+so there is no bearer link to leak or log; the URL carries only an episode id and a revision. There is no bucket, so there is no public
+object. As everywhere else here, the phone and the Windows app share one identity, so a read-only phone screen is a UI precaution,
+**not** API-level isolation.
+
+**What the publisher does.** `plan` shows, per episode, the text action (`new`, `replace`, `unchanged` or none), the number of
+lines, whether timings are included, and the size, and prints `Text that would leave this PC`. `apply` re-reads the text from the
+library right after your confirmation and refuses to send anything that differs from the reviewed plan. The text is derived from the
+**same stored library version as the audio** (the audio is hashed again and must equal the approved recording). Timings are published
+only when they are all valid, point at existing lines and fit the recording; otherwise the text goes without them and the plan warns
+(`timings_not_verified`). An episode that already has its audio in the cloud gets a **text-only** update (`text_only`): no audio is
+uploaded and the catalog row is not touched. `verify` reads the text back and compares its hash. `unpublish` removes the text with
+the row and checks that none is left.
+
+**Apply it (once, existing project).** Supabase dashboard > SQL Editor > New query > paste and run
+[migrations/20261121000100_episode_transcripts.sql](migrations/20261121000100_episode_transcripts.sql). It touches nothing that
+exists: no row, policy or bucket changes. Until it is applied, `plan` reports `BLOCKED: text_table_missing` and changes nothing,
+and the phone (which never needs the table to play sound) says the text is not published.
+
+**Checked on invented data first.** The migration's behaviour (owner-only access, a stranger and anonymous callers refused, the
+size/hash/revision checks, cascade on delete, rollback and re-apply) is tested on a throw-away PostgreSQL in
+`tests/generation/supabase-policies.test.js`, and the whole publish, read, update and delete path against the local mock in
+`tests/generation/cloud-publish.test.js` and `cloud-poc-listener.test.js`, with synthetic episodes. Only then publish a real,
+already approved episode through `npm run cloud-publish` or the desktop screen, and `verify`.
 
 ## Prerequisites
 
@@ -53,7 +98,8 @@ HTTP API the checks assume (headers, status codes, CDN behaviour) is exactly wha
 4. **Apply the migrations.** SQL Editor > New query > paste and run, in this order:
    1. [migrations/20261120000100_private_catalog.sql](migrations/20261120000100_private_catalog.sql)
    2. [migrations/20261120000200_owner_write.sql](migrations/20261120000200_owner_write.sql)
-   3. Then mark yourself as the owner (replace the address; it must report `INSERT 0 1`):
+   3. [migrations/20261121000100_episode_transcripts.sql](migrations/20261121000100_episode_transcripts.sql) (the episode text, issue #62)
+   4. Then mark yourself as the owner (replace the address; it must report `INSERT 0 1`):
 
       ```sql
       insert into public.app_owner (user_id)
@@ -63,7 +109,7 @@ HTTP API the checks assume (headers, status codes, CDN behaviour) is exactly wha
    `sb_publishable_`. Not the secret key. It is designed to be public; RLS is what protects the data
    ([key types](https://supabase.com/docs/guides/getting-started/api-keys)).
 6. **Check the dashboard once:** Authentication > Sign In / Providers shows sign-up **off**; Storage shows `listening-audio`
-   as **Private**; Database > Tables shows RLS **enabled** on `app_owner` and `episodes`.
+   as **Private**; Database > Tables shows RLS **enabled** on `app_owner`, `episodes` and `episode_transcripts`.
 
 ## Verify against the real project (Windows PowerShell, run from the repository root)
 
@@ -215,7 +261,7 @@ changes nothing. Only `apply`, with a plan you reviewed and typed back, can chan
 | Immutable, content-addressed objects | `episodes/<id>/<revision>.mp3`, never an upsert. An existing object at that path with a different size is a blocker; it is never overwritten. The bytes sent are the very bytes that were hashed in memory |
 | Bytes before pointers | Every MP3 is uploaded and **read back** (size and SHA-256, not ETag) before any catalog row is inserted or switched. A catalog row never points at missing or unverified bytes. Each write has a precondition on the row's current state |
 | Safe retries | A lost connection or a failed step leaves only verified objects. `plan` then sees what is already there ("object present") and applies only what is left. Nothing is atomic across Storage and Postgres, and nothing here pretends it is |
-| No implicit deletes | An episode missing from the package is a **warning**. An empty package deletes nothing. Sync never deletes anything. Old revisions stay until an explicit `gc` |
+| No implicit deletes | An episode missing from the package is a **warning**. An empty package deletes nothing. Sync never deletes anything except the text of a replaced recording (older text of the same episode, after the catalog points at the new one). Old audio revisions stay until an explicit `gc` |
 | Protected records | `poc-synthetic-tone` and any record whose id is not a library episode id are never touched by sync, `unpublish` or `gc`. Remove the test tone only with `npm run cloud-poc -- cleanup` |
 
 ### Windows PowerShell: the reviewed workflow
@@ -239,19 +285,21 @@ $env:CLOUD_PUBLISH_EMAIL = "fgolos@gmail.com"
 
 # 3. PLAN (the default, read-only). Asks for the password at a hidden prompt, then prints and saves the plan.
 npm run cloud-publish -- --package runtime\publication\pkg-001
-#    Read it: new / revised / details-only / unchanged, the audio that would leave this PC, the size, warnings
-#    (episodes missing from the package, protected records, free-storage use), and any BLOCKED line.
+#    Read it: new / revised / details-only / text-only / unchanged, the audio and the text that would leave this PC, the size,
+#    warnings (episodes missing from the package, protected records, free-storage use, timings that could not be verified),
+#    and any BLOCKED line.
 
 # 4. APPLY exactly that plan. It re-plans, refuses a stale or edited plan, and asks you to type the plan id.
 npm run cloud-publish -- apply --plan "<the plan file printed in step 3>" --package runtime\publication\pkg-001
 
-# 5. VERIFY: reads every published MP3 back and checks its SHA-256 against what you approved.
+# 5. VERIFY: reads every published MP3 and its text back and checks their SHA-256 against what you approved.
 npm run cloud-publish -- verify --package runtime\publication\pkg-001
 ```
 
-Published only if the plan said `Audio that would leave this PC: N file(s)` and you typed the id. Plans are saved under
-`runtime\publication\plans\` (next to the approvals, never inside the library) and are never overwritten. A plan holds only the
-allow-listed listener details, hashes and sizes: no source inputs, transcript, diagnostics, password or token.
+Published only if the plan said `Audio that would leave this PC: N file(s)` and `Text that would leave this PC: N episode(s)` and you
+typed the id. Plans are saved under `runtime\publication\plans\` (next to the approvals, never inside the library) and are never
+overwritten. A plan holds only the allow-listed listener details, hashes, sizes and line counts: no text, source inputs,
+diagnostics, password or token.
 
 **Explicit unpublish** (exact ids; there is no "all"; emptying the catalog needs `--allow-empty-catalog`). It is a plan too:
 
@@ -260,7 +308,7 @@ npm run cloud-publish -- unpublish --id <episode-id>
 npm run cloud-publish -- apply --plan "<the plan file printed above>"
 ```
 
-The catalog row is removed first and then its objects through the Storage API, so the catalog never points at a removed object. To
+The catalog row is removed first (the database removes its text with it) and then its objects through the Storage API, so the catalog never points at a removed object. To
 make it stay gone locally too, run `npm run publication -- revoke <episode-id>` so the next package does not include it.
 
 **Clean up superseded revisions** later, after a grace period (default 7 days, minimum 1). Only objects under a library episode id
@@ -288,8 +336,8 @@ To return to an earlier recording, restore it locally, approve and export it aga
   output is scrubbed of the password, the key and anything that looks like a token.
 - **Migration history.** The live project's migration versions (`20261120080124`, `20261120080131`) do not match the file names in
   `supabase/migrations/` (`20261120000100`, `20261120000200`). Do **not** run `supabase db push` or `supabase migration repair` to
-  "fix" that blindly. This publisher needs no schema change; if you ever reconcile the history, do it deliberately and read the
-  diff first.
+  "fix" that blindly. The text table (`20261121000100`) is applied by pasting it into the SQL editor, like the first two; if you ever
+  reconcile the history, do it deliberately and read the diff first.
 - Tests use synthetic episodes, temporary folders and a local mock of the Supabase API: `tests/generation/cloud-publish.test.js`.
   **No real episode has been uploaded and no real project has been written to by this change.**
 ## Offline tests (no Supabase, no network)
@@ -305,7 +353,7 @@ The Supabase tests are in `tests/generation/`:
 - `supabase-policies.test.js`: static review rules (every policy `to authenticated` and owner-gated, RLS on every table, no
   default grants for `anon`, private bucket, rollback drops exactly what the migrations create) **and**, when PostgreSQL
   binaries are found, the real row-level security on a throw-away local cluster for anonymous callers, a stranger and the
-  owner, plus rollback and re-apply. It looks in `PG_BIN`, `C:\Program Files\PostgreSQL\*\bin` and `/usr/lib/postgresql/*/bin`;
+  owner (the catalog, the storage policies and the episode text: size, hash and revision checks, cascade on delete), plus rollback and re-apply. It looks in `PG_BIN`, `C:\Program Files\PostgreSQL\*\bin` and `/usr/lib/postgresql/*/bin`;
   it **skips** if none has `initdb`, `pg_ctl` and `psql`. A stand-in for the Supabase roles and storage tables lives in
   `supabase/tests/supabase-shim.sql` and is never applied to a real project.
 - `cloud-poc-checks.test.js`: the owner-run checks against a local mock of the Supabase HTTP API. The honest mock passes
@@ -313,7 +361,8 @@ The Supabase tests are in `tests/generation/`:
   no Range support, wrong `Content-Range`, no expiry, logout that keeps the refresh token) fails the check built to catch it.
   Also the command line and the local page server.
 - `cloud-poc-client.test.js`: the tiny client and the page in jsdom, plus static rules (no key or connection string, no inline
-  script, no unsafe DOM calls, strict CSP, `config.js` ignored).
+  script, no unsafe DOM calls, strict CSP, `config.js` ignored). `cloud-poc-shared.test.js`: the two scripts the listener shares with the
+  Learning App are byte-identical copies.
 
 ## Roll back and clean up
 
@@ -321,13 +370,16 @@ Order matters, and storage objects must be removed through the Storage API or da
 [orphans the files](https://supabase.com/docs/guides/storage/management/delete-objects)).
 
 1. `npm run cloud-poc -- cleanup` removes the synthetic object and row (as the owner).
-2. SQL Editor: run [rollback/20261120000200_owner_write_down.sql](rollback/20261120000200_owner_write_down.sql).
-3. Dashboard > Storage > `listening-audio`: select all > Delete, then delete the bucket.
-4. SQL Editor: run [rollback/20261120000100_private_catalog_down.sql](rollback/20261120000100_private_catalog_down.sql).
-5. Authentication > Users: delete the throw-away stranger.
-6. Optional: `vercel remove <deployment>`, or delete the Supabase project entirely (Project Settings > General).
+2. SQL Editor: run [rollback/20261121000100_episode_transcripts_down.sql](rollback/20261121000100_episode_transcripts_down.sql)
+   (deletes every published text; audio and catalog stay; republish from the PC to put the text back).
+3. SQL Editor: run [rollback/20261120000200_owner_write_down.sql](rollback/20261120000200_owner_write_down.sql).
+4. Dashboard > Storage > `listening-audio`: select all > Delete, then delete the bucket.
+5. SQL Editor: run [rollback/20261120000100_private_catalog_down.sql](rollback/20261120000100_private_catalog_down.sql).
+6. Authentication > Users: delete the throw-away stranger.
+7. Optional: `vercel remove <deployment>`, or delete the Supabase project entirely (Project Settings > General).
 
-Rolling back step 2 alone is a safe way to make the phone session read-only again.
+Rolling back step 3 alone is a safe way to make the phone session read-only again (the text table keeps its own write policies:
+roll back step 2 as well if the owner session must not write text).
 
 ### If a signed URL or a password leaks
 

@@ -226,9 +226,15 @@ The shared-identity limit above is unchanged: this is a convenience front end, n
 ```
 
 An approval covers exactly the fields above (recording plus listener details), so the package can only contain what the
-owner approved. **Deliberately absent**: source inputs and images, the transcript/script and generation result, diagnostics, request ids,
+owner approved. **Deliberately absent from the package**: source inputs and images, the generation result, diagnostics, request ids,
 speech/generation modes, play counts, favourites, local file paths, settings, and any secret. Tests scan every file
 of a package for those. Topic tags keep the honesty rule: they say what was *requested*, not proven coverage.
+
+**Since issue #62 (C2) the episode's text is published too, but not inside the package.** The package and the approval are unchanged
+(the approval pins the audio revision). The publisher derives the Japanese lines, furigana markup and verified timings from the
+**same stored library version as the approved audio** (the audio is hashed again), shows them in the plan, re-reads them after the
+confirmation, and writes them to a table of their own, `episode_transcripts`, keyed by episode and audio revision, with the same
+owner-only RLS as the catalog. See [supabase/README.md](../supabase/README.md#episode-text-issue-62).
 
 ## 7. Staged plan (Proposed)
 
@@ -353,7 +359,7 @@ Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guideline
 | D3 | Sign-in method | **Decided: e-mail and password**, one owner, public sign-up off |
 | D4 | How the desktop uploads | **Decided 2026-11-20: the owner's own login session (the same identity as the phone) with RLS, no service-role key.** A separate publisher identity (#44) was declined |
 | D5 | Where the phone gets its "current lesson" | An explicit local setting you choose; never inferred from the newest recording |
-| D6 | Publish transcripts too | No for v1 (audio and tags only) |
+| D6 | Publish transcripts too | No for v1 (audio and tags only). **Decided 2026-11-21 (#62): yes, the owner's own Japanese text, furigana and timings, to the existing Supabase, owner-only; not public, not paid** |
 | D7 | Old revisions after republishing | Delete after a short grace period |
 | D8 | Who owns the account and pays, and which region | **Decided: the owner's own account, an EU region, nothing paid** |
 | D9 | Approval stays a CLI step, or gets a button in the desktop app | CLI for now (it prints exactly what is approved) |

@@ -1,12 +1,12 @@
 # The private iPhone listener (`cloud-poc/`)
 
-Issue #59 (phase C1 of #49). The static page in `cloud-poc/` is deployed separately (Vercel, one owner, Supabase Auth,
-private Storage). Until this change it was a proof-of-concept page: a title and meta list, a «Слушать» button per
-row and a native `<audio controls>`. It is now a small, mobile-first listener for the owner's real episodes. It is **sound
-only**: no text, no furigana, no timings (that is a separate, separately authorised phase C2).
+Issue #59 (phase C1 of #49) made the static page in `cloud-poc/` a small, mobile-first, **sound-only** listener; issue #62 (phase
+C2) adds the **Japanese text with furigana, following the recording** (see [The text view](#the-text-view-c2-issue-62)). The page is
+deployed separately (Vercel, one owner, Supabase Auth, private Storage). Before C1 it was a proof-of-concept page: a title and meta
+list, a «Слушать» button per row and a native `<audio controls>`.
 
-**Nothing here is deployed.** The production listener keeps serving the previous version until the owner approves a
-deployment after reviewing this change.
+**Nothing here is deployed by this document.** The production listener keeps serving the previous version until the owner's
+release (see [the release steps](#release-and-live-check-c2)).
 
 ## What was audited, and what must stay as it is
 
@@ -29,7 +29,8 @@ The page still needs only `config.js` (the project URL and the **publishable** k
   signs the owner out. The refresh token is still good, so the next try with a connection uses it. A refusal from the
   server still ends the session, exactly as before. Without this, resuming a tab offline after an hour sent the owner to the
   login screen. No other auth behaviour changed.
-- Nothing in Supabase changes: no table, policy, bucket, account or key. The Windows app, generation and publishing are untouched.
+- Nothing in Supabase changes **in C1**: no table, policy, bucket, account or key. (C2 adds one table, `episode_transcripts`; see
+  [The text view](#the-text-view-c2-issue-62).) The Windows app, generation and publishing were untouched by C1.
 
 ## The design
 
@@ -68,14 +69,52 @@ small once an iPhone check says it behaves.
 
 ## Privacy and scope
 
-Nothing new is sent or stored. The catalog request names only the columns it already did; the page makes no request to any
-other origin; it writes nothing to the cloud. No transcript, furigana, Japanese text, timing, generation input or diagnostic is
-published or read (tests assert the page and the player name none of these).
+The listening view asks for nothing new: the catalog request names only the columns it already did, the page makes no request to any
+other origin and writes nothing to the cloud. The text view makes **one more kind of read**, only while it is open (below).
+
+## The text view (C2, issue #62)
+
+«Слушать» and «Слушать с текстом» are two views of the same sheet (the choice is remembered in `localStorage` as
+`cloud-poc-view`). The text view shows the Japanese lines of the episode on screen with furigana, marks the line that is sounding,
+and a tap on a line jumps to it (and plays, if the recording was paused). Play, pause, ±15 s, the slider and resuming the place are
+the same player as before: the text never owns the audio or the position.
+
+| Part | How |
+| --- | --- |
+| **Where the text comes from** | The publisher (`npm run cloud-publish` or the desktop screen) stores one row per episode and **audio revision** in `public.episode_transcripts` ([data model and access](../supabase/README.md#episode-text-issue-62)). |
+| **When it is read** | Only when the text view is open, for the episode on screen: `GET /rest/v1/episode_transcripts?episode_id=eq.<id>&revision=eq.<revision of the loaded recording>`, with the owner's session. Never in advance, never for the list, never through a signed URL. A stranger's session reads no row; no session reads nothing. |
+| **Which text** | Exactly the revision of the recording that is loaded. A body that names another revision is never drawn or followed («Текст относится к другой версии записи…»). |
+| **Safe drawing** | `transcript-core.js` (shared with the Learning App; see below): only `<ruby>`, `<rt>`, `<rp>` ever become elements, everything else is text; limits on lines and sizes. The page never uses `innerHTML` itself. |
+| **Furigana** | «Фуригана: вкл./выкл.» hides the `<rt>` readings with a stylesheet rule; the choice is remembered in `localStorage` (`cloud-poc-furigana`, `1`/`0`). |
+| **Following** | `computeActive` over the verified timings and the player's position. The current line is `aria-current` and is scrolled into view, unless you have just scrolled by hand (no automatic scrolling for five seconds). |
+| **Honest states (all in Russian, the audio never stops for them)** | loading · no text published for this recording (also a project without the table) · no connection, with «Повторить» · another revision's text · text damaged or empty · **no verified timings** (text without highlighting; lines cannot be pressed) · timings damaged · timings that do not fit the length of this recording (checked again against the real duration once it is known). In every one of these there is **no false highlight** and no jump. |
+| **After sign-out** | The text is removed from the page (not merely hidden), the pending request's answer is dropped, and the furigana button and notice are cleared. |
+| **What is stored in the browser** | Only the two display choices above (`cloud-poc-view`, `cloud-poc-furigana`) in `localStorage`, plus what was stored before (`sessionStorage`: the session and `cloud-poc-progress`). Never text, ids, titles or tokens. |
+
+**The shared scripts.** `cloud-poc/` is deployed as a folder of its own, so `sync.js` and `transcript-core.js` are **copies** of
+`prototype/scripts/`. `tests/generation/cloud-poc-shared.test.js` fails if a copy differs from its original; after editing an original
+run `node scripts/sync-cloud-poc-shared.js`.
+
+### Release and live check (C2)
+
+The order matters and each step is the owner's (or a separate release run's) after the pull request has been reviewed and merged:
+
+1. Apply `supabase/migrations/20261121000100_episode_transcripts.sql` in the Supabase SQL editor (nothing existing changes).
+2. Deploy the updated `cloud-poc/` to the **existing** Vercel project (the previous listener keeps working with the new table: it
+   simply never asks for text).
+3. Publish an already approved episode through the normal screen or `npm run cloud-publish` and `verify` it; read the plan: it says
+   when text leaves the PC.
+4. Open it on the iPhone in Safari: read the text, switch furigana, watch the current line, tap a line.
+
+"Deployed" is not "works live": the last step is only confirmed by looking at the real published episode on the phone.
 
 ## Tests
 
-- `tests/generation/cloud-poc-listener.test.js` (46): the controller against a fake audio element, and the page in jsdom against
-  the local Supabase mock: sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
+- `tests/generation/cloud-poc-listener.test.js` (the controller against a fake audio element, and the page in jsdom against
+  the local Supabase mock; since C2 also **the text view**: nothing is asked while only listening, the request names the loaded
+  revision, furigana on and off, the current line follows the position, a tap jumps and plays, hostile markup, no text / another
+  revision / no timings / damaged timings / timings that do not fit / no connection with a retry, text removed from the page on
+  sign-out and a late answer dropped, what is stored in the browser): sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
   renewal paths with the place kept, a long pause, a failed renewal and «Повторить», connection loss, a session ended mid-listening,
   reload, a removed and a replaced recording, quick taps (never two signing requests at once), a catalog answer that arrives after sign-out, the lock-screen card cleared on sign-out and session end, no autoplay, the modal sheet and keyboard, button names, no secret
   or link in the page, nothing leaving the page but the expected requests, no third-party origin.
@@ -103,5 +142,14 @@ Only after reviewing this change, and only against a listener build that you dep
 8. Airplane mode in the middle: a clear message, the place kept; turn it off, press «Повторить»: it continues.
 9. Rotate the phone: both the library and the player look right in landscape.
 10. «Выйти», then sign in again; «Забыли пароль?» (optional): the e-mail and the reset page work as before.
+
+For C2 (the text view), on an episode published **with** its text:
+
+11. Open the player and tap «Слушать с текстом»: the full Japanese text appears; «Фуригана» hides and shows the readings.
+12. While it plays, the current line is highlighted and stays in view; scroll by hand and it stops following for a few seconds.
+13. Tap another line: the sound jumps there (and plays if it was paused). Play, pause, ±15 s and the slider still work.
+14. Lock and unlock, go to another app and back: the place and the text are still right.
+15. On an episode published without text, or without timings: a clear Russian message, no highlight, and the sound plays normally.
+16. «Выйти»: the text is gone from the page (sign in again to see it).
 
 Record anything that differs on the real phone as a limitation, not as a pass.

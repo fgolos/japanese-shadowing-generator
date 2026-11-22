@@ -16,6 +16,7 @@ const USER_MESSAGES = Object.freeze({
   [CODES.AUTH]: "Не удалось войти: проверьте пароль.",
   [CODES.NOT_OWNER]: "Эта учётная запись не владелец проекта. Ничего не изменено.",
   [CODES.LOCKED]: "Слишком много неудачных попыток входа. Подождите несколько минут.",
+  [CODES.MIGRATION]: "В Supabase ещё нет таблицы для текста. Примените миграцию supabase/migrations/20261121000100_episode_transcripts.sql (SQL Editor) и составьте план заново. Ничего не изменено.",
   [CODES.SESSION]: "Вход в облако закончился, или план больше не действует. Войдите заново и составьте план.",
   [CODES.NEEDS_APPROVAL]: "Сначала утвердите занятие: звук или данные изменились или ещё не утверждены.",
   [CODES.REVIEW_STALE]: "Занятие изменилось, пока вы смотрели. Проверьте его заново и утвердите ещё раз.",
@@ -48,7 +49,7 @@ const USER_MESSAGES = Object.freeze({
 const STATUS_BY_CODE = Object.freeze({
   [CODES.AUTH]: 401, [CODES.NOT_OWNER]: 403, [CODES.LOCKED]: 429, [CODES.SESSION]: 409, [CODES.STALE_PLAN]: 409, [CODES.NOT_CONFIRMED]: 400,
   [CODES.REVIEW_STALE]: 409, [CODES.BUSY]: 409, [CODES.NEEDS_APPROVAL]: 409, [CODES.PRECONDITION]: 409, [CODES.CONFIG]: 412,
-  [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
+  [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [CODES.MIGRATION]: 412, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
   [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: 409, [CODES.NETWORK]: 502, [CODES.HTTP]: 502
 });
 

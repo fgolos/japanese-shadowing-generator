@@ -174,9 +174,9 @@ async function main(argv, io = {}) {
       const result = await applyPlanFile({ ...common, planFile: flags.plan, packageDir: flags.package, confirm, log });
       if (!result.applied) { log(result.message); return 0; }
       const r = result.result;
-      if (result.plan.operation === "sync") log(`Done: ${r.uploaded.length} uploaded, ${r.alreadyThere.length} already present, ${r.inserted.length} added, ${r.switched.length} switched, ${r.detailsUpdated.length} details updated. Old revisions were kept (${r.retainedOldObjects.length}); clean them up later with gc.`);
-      else log(`Done: ${r.objectsRemoved.length} object(s) removed${r.rowsRemoved ? `, ${r.rowsRemoved.length} catalog row(s) removed` : ""}.`);
-      log("Run verify to read the published audio back and check it.");
+      if (result.plan.operation === "sync") log(`Done: ${r.uploaded.length} uploaded, ${r.alreadyThere.length} already present, ${r.inserted.length} added, ${r.switched.length} switched, ${r.detailsUpdated.length} details updated, ${r.textPublished.length + r.textUpdated.length} text(s) published. Old revisions were kept (${r.retainedOldObjects.length}); clean them up later with gc.`);
+      else log(`Done: ${r.objectsRemoved.length} object(s) removed${r.rowsRemoved ? `, ${r.rowsRemoved.length} catalog row(s) removed` : ""}${r.textsRemoved && r.textsRemoved.length ? `, ${r.textsRemoved.length} text(s) removed explicitly` : ""}.`);
+      log("Run verify to read the published audio and text back and check them.");
       return 0;
     }
 
@@ -185,7 +185,7 @@ async function main(argv, io = {}) {
     const audit = await verifyRemote({ ...common, packageDir: flags.package });
     audit.checked.forEach((id) => log(`OK  ${id}`));
     audit.problems.forEach((p) => log(`PROBLEM  ${p}`));
-    log(audit.problems.length === 0 ? `All ${audit.checked.length} published episode(s) match the approved recordings.` : `${audit.problems.length} problem(s).`);
+    log(audit.problems.length === 0 ? `All ${audit.checked.length} published episode(s) match the approved recordings and texts.` : `${audit.problems.length} problem(s).`);
     return audit.problems.length === 0 ? 0 : 1;
   } catch (error) {
     if (error instanceof PublishError) log(`Stopped: ${error.message}`);

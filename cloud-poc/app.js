@@ -2,12 +2,16 @@
 
 // The private iPhone listener: owner sign-in, the private catalog, and a player over short-lived signed audio links.
 // All text goes in as plain text (never parsed as markup); the signed URL is held only by the audio element; the only
-// things stored are the tab-lifetime session and, for the next visit, an episode id, its revision and a number of seconds.
+// things stored are the tab-lifetime session, for the next visit an episode id, its revision and a number of seconds,
+// and two harmless display choices (furigana on or off, the listening view or the text view).
+// The Japanese text of the episode on screen (transcript.js) is private: read with the session only when the text view
+// is open, and removed from the page on sign-out.
 // Playback rules (renewing a link without losing the place, one request at a time, no autoplay) live in player.js.
 
 (function () {
   const lite = window.SupabaseLite;
   const Player = window.ListenerPlayer;
+  const Transcript = window.ListenerTranscript;
   const $ = (id) => document.getElementById(id);
   const statusLine = $("status");
   const audio = $("player");
@@ -61,6 +65,8 @@
   let client = null;
   let rows = [];
   let player = null;
+  let transcript = null;
+  let view = readView();
   let nowOpen = false;
   let loadingCatalog = false;
   // Bumped whenever the owner signs out or the session ends. A catalog request that was started before that belongs to the
@@ -85,6 +91,32 @@
   function setStatus(message, isError) {
     statusLine.textContent = message || "";
     statusLine.classList.toggle("error", Boolean(isError));
+  }
+
+  // ---- the listening view and the text view ---------------------------------------------------------------
+
+  function readView() {
+    try { return window.localStorage.getItem(Transcript.VIEW_KEY) === "text" ? "text" : "listen"; } catch { return "listen"; }
+  }
+
+  function setView(next, remember) {
+    view = next === "text" ? "text" : "listen";
+    $("now").dataset.view = view;
+    $("np-tab-listen").setAttribute("aria-pressed", view === "listen" ? "true" : "false");
+    $("np-tab-text").setAttribute("aria-pressed", view === "text" ? "true" : "false");
+    $("np-text").hidden = view !== "text";
+    if (remember) {
+      try { window.localStorage.setItem(Transcript.VIEW_KEY, view); } catch { /* the choice only lasts for this visit */ }
+    }
+    renderState();
+  }
+
+  // The text view follows the player; it loads the text of the episode on screen, and only while it is shown.
+  function renderText(state) {
+    if (!transcript || view !== "text") return;
+    if (!state.episode) { transcript.clear(); return; }
+    transcript.show(state.episode);
+    transcript.update(state);
   }
 
   // ---- small formatting helpers ------------------------------------------------------------------
@@ -138,6 +170,8 @@
     $("episodes").replaceChildren();
     // Hidden is not gone: the titles of private episodes must not stay in the page's text either.
     for (const id of ["mini-title", "mini-sub", "np-title", "np-meta", "np-notice-text", "np-status"]) $(id).replaceChildren();
+    // Nor the Japanese text of the episode that was open.
+    if (transcript) transcript.clear();
     shownEpisodeKey = "";
     setLibraryState("none");
     showScreen("login");
@@ -381,6 +415,7 @@
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     const statusText = busyText(state) || (state.needsTap ? text.tapToPlay : (state.ended ? text.ended : (offline ? text.offlineShort : "")));
     $("np-status").textContent = statusText;
+    renderText(state);
   }
 
   function paintSeek(seek, position, duration) {
@@ -506,6 +541,8 @@
       const row = state.episode && rows.find((candidate) => candidate.id === state.episode.id);
       if (row) player.play(row);
     });
+    $("np-tab-listen").addEventListener("click", () => setView("listen", true));
+    $("np-tab-text").addEventListener("click", () => setView("text", true));
     $("reload").addEventListener("click", () => loadCatalog());
     $("library-retry").addEventListener("click", () => loadCatalog());
 
@@ -565,6 +602,24 @@
     });
     bindControls();
     bindMediaSession();
+    transcript = Transcript.create({
+      doc: document,
+      win: window,
+      core: window.TranscriptCore,
+      storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+      els: {
+        panel: $("np-text"), lines: $("np-lines"), notice: $("np-text-notice"), noticeText: $("np-text-notice-text"),
+        retry: $("np-text-retry"), furigana: $("np-furigana")
+      },
+      fetchTranscript: (id, revision) => client.getTranscript(id, revision),
+      // A line pressed on purpose: go there and, if the recording was paused, play it (a tap is allowed to start sound).
+      seekTo: (seconds) => {
+        player.seek(seconds);
+        if (!player.getState().playing) player.toggle();
+      },
+      onAuthLost: sessionEnded
+    });
+    setView(view, false);
 
     $("login-form").addEventListener("submit", async (event) => {
       event.preventDefault();

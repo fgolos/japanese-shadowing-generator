@@ -8,6 +8,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const os = require("node:os");
 const net = require("node:net");
 const path = require("node:path");
@@ -24,7 +25,7 @@ const stripComments = (sql) => sql.replace(/--[^\n]*/g, "");
 // ---------------------------------------------------------------------------------------------
 
 test("migrations are ordered, have a matching rollback, and are non-empty", () => {
-  assert.deepEqual(MIGRATIONS, ["20261120000100_private_catalog.sql", "20261120000200_owner_write.sql"]);
+  assert.deepEqual(MIGRATIONS, ["20261120000100_private_catalog.sql", "20261120000200_owner_write.sql", "20261121000100_episode_transcripts.sql"]);
   for (const name of MIGRATIONS) {
     assert.ok(stripComments(readSql("migrations", name)).trim().length > 0);
     assert.ok(fs.existsSync(path.join(SUPABASE, "rollback", name.replace(/\.sql$/, "_down.sql"))), `${name} has a rollback`);
@@ -49,7 +50,7 @@ test("every policy targets authenticated only and none is unconditional", () => 
 test("every public table enables RLS, drops default API grants, and the bucket is private", () => {
   const all = MIGRATIONS.map((n) => stripComments(readSql("migrations", n))).join("\n");
   const tables = [...all.matchAll(/create table public\.(\w+)/gi)].map((m) => m[1]);
-  assert.deepEqual(tables.sort(), ["app_owner", "episodes"]);
+  assert.deepEqual(tables.sort(), ["app_owner", "episode_transcripts", "episodes"]);
   for (const table of tables) {
     assert.match(all, new RegExp(`alter table public\\.${table} enable row level security`, "i"), `${table} enables RLS`);
     assert.match(all, new RegExp(`revoke all on public\\.${table} from anon, authenticated`, "i"), `${table} revokes default grants`);
@@ -64,6 +65,13 @@ test("storage write policies exist only for insert and delete (objects are immut
   const sql = stripComments(readSql("migrations", "20261120000200_owner_write.sql"));
   const storage = [...sql.matchAll(/create policy (\w+) on storage\.objects\s+for (\w+)/gi)].map((m) => m[2].toLowerCase());
   assert.deepEqual(storage.sort(), ["delete", "insert"]);
+});
+
+test("the transcript table has its own owner-only policies and cascades with the catalog row", () => {
+  const sql = stripComments(readSql("migrations", "20261121000100_episode_transcripts.sql"));
+  assert.match(sql, /references public\.episodes \(id\) on delete cascade/i);
+  const commands = [...sql.matchAll(/create policy \w+ on public\.episode_transcripts\s+for (\w+)/gi)].map((m) => m[1].toLowerCase());
+  assert.deepEqual(commands.sort(), ["delete", "insert", "select", "update"]);
 });
 
 test("rollbacks drop exactly what the migrations create", () => {
@@ -101,6 +109,19 @@ const OWNER = "11111111-1111-4111-8111-111111111111";
 const STRANGER = "22222222-2222-4222-8222-222222222222";
 const SHA = "a".repeat(64);
 const REVISION = SHA.slice(0, 16);
+const sha256Of = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+const TRANSCRIPT_BODY = JSON.stringify({ status: "ok", note: "nihongo" });
+
+// The text row of an episode. `overrides` replace single columns (already SQL literals).
+const transcriptInsert = (id, overrides = {}) => {
+  const bodyBytes = Buffer.byteLength(TRANSCRIPT_BODY, "utf8");
+  const row = {
+    episode_id: `'${id}'`, revision: `'${REVISION}'`, body: `'${TRANSCRIPT_BODY}'`, body_bytes: String(bodyBytes),
+    body_sha256: `'${sha256Of(TRANSCRIPT_BODY)}'`, has_sync: "true", ...overrides
+  };
+  const keys = Object.keys(row);
+  return `insert into public.episode_transcripts (${keys.join(", ")}) values (${keys.map((k) => row[k]).join(", ")})`;
+};
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -236,6 +257,33 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
     assert.equal(one("insert into storage.objects (bucket_id, name) values ('other-bucket', 'x')").ok, false);
   });
 
+  await t.test("transcripts: anonymous and stranger see and write nothing, the owner manages them, a deleted episode takes its text along", () => {
+    const owner = (q) => as("base", "authenticated", OWNER, q);
+    assert.equal(as("base", "anon", null, "select count(*) from public.episode_transcripts").ok, false);
+    assert.equal(as("base", "anon", null, transcriptInsert("ep-one")).ok, false);
+    const stranger = (q) => as("base", "authenticated", STRANGER, q);
+    assert.equal(stranger(`${transcriptInsert("ep-one")}; select count(*) from public.episode_transcripts`).ok, false, "a stranger cannot insert");
+    assert.equal(owner(`${transcriptInsert("ep-one")}; select count(*) from public.episode_transcripts`).out.split("\n").pop(), "1");
+    // A committed text row to read as different callers.
+    must("base", `${transcriptInsert("ep-one")}`);
+    assert.equal(stranger("select count(*) from public.episode_transcripts").out.split("\n")[0], "0", "a stranger reads no text");
+    assert.equal(stranger("with d as (delete from public.episode_transcripts returning 1) select count(*) from d").out.split("\n")[0], "0");
+    assert.equal(owner("select count(*) from public.episode_transcripts").out.split("\n")[0], "1");
+    assert.ok(owner("update public.episode_transcripts set has_sync = false where episode_id = 'ep-one'; select has_sync::text from public.episode_transcripts").out.endsWith("false"));
+    assert.equal(owner(transcriptInsert("ep-one")).ok, false, "one text per episode and revision");
+    assert.ok(owner("delete from public.episodes where id = 'ep-one'; select count(*) from public.episode_transcripts").out.endsWith("0"), "the text goes with its catalog row");
+    must("base", "delete from public.episode_transcripts");
+  });
+
+  await t.test("transcripts: the database refuses text that does not match its size or hash, a bad revision, or a missing episode", () => {
+    const owner = (q) => as("base", "authenticated", OWNER, q);
+    assert.equal(owner(transcriptInsert("ep-one", { body_sha256: `'${"0".repeat(64)}'` })).ok, false, "hash must match the text");
+    assert.equal(owner(transcriptInsert("ep-one", { body_bytes: "5" })).ok, false, "size must match the text");
+    assert.equal(owner(transcriptInsert("ep-one", { revision: "'xyz'" })).ok, false, "revision is 16 hex digits");
+    assert.equal(owner(transcriptInsert("no-such-episode")).ok, false, "the episode must exist");
+    assert.equal(owner(transcriptInsert("ep-one", { body: "''", body_bytes: "0" })).ok, false, "an empty body is refused");
+  });
+
   await t.test("the database rejects a catalog row that points at the wrong object path or revision", () => {
     const one = (q) => as("base", "authenticated", OWNER, q);
     assert.equal(one(episodeInsert("bad-path", { columns: { audio_path: "episodes/someone-else/" + REVISION + ".mp3" } })).ok, false);
@@ -269,12 +317,20 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
 
   await t.test("the full rollback leaves nothing behind, and the migrations can be applied again", () => {
     must("postgres", "create database rollback_all template base");
+    must("rollback_all", readSql("rollback", "20261121000100_episode_transcripts_down.sql"));
     must("rollback_all", readSql("rollback", "20261120000200_owner_write_down.sql"));
     must("rollback_all", "delete from storage.objects; delete from storage.buckets where id = 'listening-audio';");
     must("rollback_all", readSql("rollback", "20261120000100_private_catalog_down.sql"));
     assert.equal(must("rollback_all", "select count(*) from information_schema.tables where table_schema = 'public'"), "0");
     assert.equal(must("rollback_all", "select count(*) from pg_policies"), "0");
     for (const name of MIGRATIONS) must("rollback_all", readSql("migrations", name));
-    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "8", "all policies are back");
+    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "12", "all policies are back");
+  });
+
+  await t.test("rolling back only the transcripts keeps the catalog and the audio", () => {
+    must("postgres", "create database rollback_text template base");
+    must("rollback_text", readSql("rollback", "20261121000100_episode_transcripts_down.sql"));
+    assert.equal(must("rollback_text", "select count(*) from public.episodes"), "1");
+    assert.equal(must("rollback_text", "select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'episode_transcripts'"), "0");
   });
 });

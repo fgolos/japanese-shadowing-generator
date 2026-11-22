@@ -17,6 +17,7 @@ const CATALOG_COLUMNS = Object.freeze([
   "id", "revision", "title", "goal", "intent", "lesson_number", "current_topic_ids", "review_topic_ids", "requested_topic_ids",
   "coverage_basis", "coverage_verified", "duration_sec", "created_at", "published_at", "audio_path", "audio_bytes", "audio_sha256"
 ]);
+const TRANSCRIPT_COLUMNS = Object.freeze(["episode_id", "revision", "body_sha256", "body_bytes", "has_sync"]);
 const PAGE_SIZE = 100;
 const MAX_PAGES = 200;
 const JSON_MAX_BYTES = 8 * 1024 * 1024;
@@ -152,37 +153,67 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     }
   }
 
-  // The complete catalog, page by page. Completeness is PROVEN from the server's own total, never
-  // assumed: a short page, a server-side row cap or a catalog that changes while it is read
-  // all end in an error, so a diff can never be computed from a partial list.
-  async function listCatalog() {
+  // A whole table, page by page. Completeness is PROVEN from the server's own total, never assumed: a short page,
+  // a server-side row cap or a table that changes while it is read all end in an error, so a diff can never be
+  // computed from a partial list. `noun` only words the error messages.
+  async function listAllRows(resource, columns, order, noun, keyOf, { allowMissing = false } = {}) {
     const rows = [];
     let total = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const r = await call("GET", `/rest/v1/episodes?select=${CATALOG_COLUMNS.join(",")}&order=id.asc&limit=${PAGE_SIZE}&offset=${rows.length}`, { headers: { Prefer: "count=exact" } });
-      if (!r.ok) throw fail("read the catalog", r);
+      const r = await call("GET", `/rest/v1/${resource}?select=${columns.join(",")}&order=${order}&limit=${PAGE_SIZE}&offset=${rows.length}`, { headers: { Prefer: "count=exact" } });
+      if (!r.ok && allowMissing && tableMissing(r)) return null;
+      if (!r.ok) throw fail(`read the ${noun}`, r);
       const batch = r.json();
       const range = parseContentRange(r.headers.get("content-range"));
       if (!Array.isArray(batch) || !range) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, "Supabase did not report the catalog size, so completeness cannot be proven. Nothing was changed.");
+        throw new PublishError(CODES.INCOMPLETE_LISTING, `Supabase did not report the ${noun} size, so completeness cannot be proven. Nothing was changed.`);
       }
-      if (total !== null && range.total !== total) throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog changed while it was being read. Run the command again.");
+      if (total !== null && range.total !== total) throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} changed while it was being read. Run the command again.`);
       total = range.total;
       rows.push(...batch);
       if (rows.length === total) break;
       if (batch.length === 0 || rows.length > total) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog listing stopped before its reported size. Nothing was changed.");
+        throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing stopped before its reported size. Nothing was changed.`);
       }
     }
-    if (total === null || rows.length !== total || new Set(rows.map((row) => row && row.id)).size !== rows.length) {
-      throw new PublishError(CODES.INCOMPLETE_LISTING, "The catalog listing is incomplete or inconsistent. Nothing was changed.");
+    if (total === null || rows.length !== total || new Set(rows.map((row) => row && keyOf(row))).size !== rows.length) {
+      throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing is incomplete or inconsistent. Nothing was changed.`);
     }
+    return rows;
+  }
+
+  async function listCatalog() {
+    const rows = await listAllRows("episodes", CATALOG_COLUMNS, "id.asc", "catalog", (row) => row.id);
     for (const row of rows) {
       if (!row || typeof row.id !== "string" || typeof row.revision !== "string" || typeof row.audio_path !== "string") {
         throw new PublishError(CODES.BAD_RESPONSE, "A catalog row has an unexpected shape.");
       }
     }
     return rows;
+  }
+
+  // The table of texts is created by its own migration. Not being there is an answer, not a failure: the caller
+  // decides whether that matters (it does when a text would be published).
+  const tableMissing = (r) => looksMissing(r) || /PGRST205|42P01/.test(String((r.json() || {}).code || ""));
+
+  // What texts exist, WITHOUT their bodies: episode, revision, size, hash, whether it carries timings.
+  async function listTranscripts() {
+    const rows = await listAllRows("episode_transcripts", TRANSCRIPT_COLUMNS, "episode_id.asc,revision.asc", "text list", (row) => `${row.episode_id}|${row.revision}`, { allowMissing: true });
+    if (rows === null) return { available: false, rows: [] };
+    for (const row of rows) {
+      if (!row || typeof row.episode_id !== "string" || typeof row.revision !== "string" || typeof row.body_sha256 !== "string") {
+        throw new PublishError(CODES.BAD_RESPONSE, "A text row has an unexpected shape.");
+      }
+    }
+    return { available: true, rows };
+  }
+
+  // One text with its body, to prove what is stored is what was approved.
+  async function downloadTranscript(episodeId, revision) {
+    const r = await call("GET", `/rest/v1/episode_transcripts?select=body,body_sha256,has_sync&${filterQuery({ episode_id: episodeId, revision })}`);
+    if (!r.ok) throw fail("read a text back for verification", r);
+    const rows = r.json();
+    return Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
   }
 
   // Does the object exist, and how big is it? One byte is requested, never the file.
@@ -246,6 +277,32 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     return { changed: Array.isArray(rows) ? rows.length : 0 };
   }
 
+  // The text table. A missing table here is a migration that was not applied, said so in plain words.
+  const textFail = (what, r) => (tableMissing(r)
+    ? new PublishError(CODES.MIGRATION, "The text table does not exist in Supabase. Apply supabase/migrations/20261121000100_episode_transcripts.sql in the SQL editor, then plan again. Nothing was changed.")
+    : fail(what, r));
+
+  async function insertTranscript(row) {
+    const r = await call("POST", "/rest/v1/episode_transcripts", { headers: jsonHeaders, body: JSON.stringify(row) });
+    if (r.ok) return { inserted: true };
+    if (looksDuplicate(r)) return { inserted: false };
+    throw textFail("insert the text", r);
+  }
+
+  async function patchTranscript(filters, patch) {
+    const r = await call("PATCH", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
+    if (!r.ok) throw textFail("update the text", r);
+    const rows = r.json();
+    return { changed: Array.isArray(rows) ? rows.length : 0 };
+  }
+
+  async function deleteTranscripts(filters) {
+    const r = await call("DELETE", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
+    if (!r.ok) throw textFail("delete the text", r);
+    const rows = r.json();
+    return { changed: Array.isArray(rows) ? rows.length : 0 };
+  }
+
   // Immediate children of a prefix: folders (id null) and files with their size and creation time.
   async function listChildren(prefix) {
     const items = [];
@@ -298,8 +355,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   return {
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
-    insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject
+    insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
+    listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts
   };
 }
 
-module.exports = { createRemote, parseContentRange, CATALOG_COLUMNS, PAGE_SIZE };
+module.exports = { createRemote, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };

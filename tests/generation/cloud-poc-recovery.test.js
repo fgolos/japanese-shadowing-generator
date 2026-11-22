@@ -67,7 +67,7 @@ function openPage(mock, file, url, { wrapFetch, config } = {}) {
   window.HTMLMediaElement.prototype.load = () => {};
   window.CLOUD_POC_CONFIG = config === undefined ? { supabaseUrl: mock.url, publishableKey: mock.publishableKey } : config;
   window.eval(read("supabase-lite.js"));
-  if (file === "index.html") window.eval(read("player.js"));
+  if (file === "index.html") for (const shared of ["sync.js", "transcript-core.js", "transcript.js", "player.js"]) window.eval(read(shared));
   window.eval(read(file === "index.html" ? "app.js" : "reset-password.js"));
   return { window, calls, consoleOutput, $: (id) => window.document.getElementById(id) };
 }

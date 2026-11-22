@@ -15,6 +15,7 @@ const {
   isManagedId, hashOf, planIdOf, objectPathOf, formatBytes, UUID_PATTERN
 } = require("./common");
 const { loadVerifiedPackage, assertProvenance, readPackageAudio } = require("./provenance");
+const { buildEntryTranscript } = require("./transcript");
 
 const GOALS = new Set(["speak", "grammar", "shadow", "dialogue"]);
 const MAX_UNPUBLISH_IDS = 50;
@@ -83,6 +84,49 @@ function rowProblems(row) {
 
 const byId = (a, b) => a.id.localeCompare(b.id);
 
+// What to do with the text of one episode (issue #62). `text` is the result of buildEntryTranscript, `remoteTexts` the
+// listing of the text table (without bodies). The text table is keyed by episode and audio revision, so replacing
+// the audio never overwrites the text a phone may still be reading: the new revision gets its own row, and the rows
+// of earlier revisions ("superseded") are removed only after the catalog points at the new one.
+function planText(entry, text, remoteTexts, blockers, warnings) {
+  const mine = remoteTexts.rows.filter((row) => row.episode_id === entry.id);
+  const superseded = mine.filter((row) => row.revision !== entry.revision).map((row) => row.revision).sort();
+  if (!text || text.state !== "ready") {
+    // Without a verified local text for THIS recording nothing is cleaned up: an older text may be the only copy left in
+    // the cloud, and a routine sync must not delete data it cannot replace. It is kept, and the plan says so.
+    if (superseded.length > 0) {
+      warnings.push({ id: entry.id, kind: "older_text_kept", detail: `a text of ${superseded.length} earlier recording(s) is kept: there is no verified text for the current recording to replace it` });
+    }
+    const published = mine.find((row) => row.revision === entry.revision);
+    if (published) {
+      // The cloud already has a text for this very recording, but the library cannot confirm it any more. It is neither
+      // kept silently as "verified" nor removed behind the owner's back: the plan says so, and verify and the status do too.
+      warnings.push({ id: entry.id, kind: "text_unverifiable", detail: `a text is already published for this recording, but it cannot be checked against the library (${text ? text.detail : "it was not prepared"}); it is left as it is` });
+      return { action: "unverifiable", reason: text ? text.reason : "not_prepared", remoteSha256: published.body_sha256, superseded: [] };
+    }
+    warnings.push({ id: entry.id, kind: "no_text", detail: `no text will be published: ${text ? text.detail : "it was not prepared"}` });
+    return { action: "none", reason: text ? text.reason : "not_prepared", superseded: [] };
+  }
+  for (const warning of text.warnings) warnings.push({ id: entry.id, kind: warning.kind, detail: warning.detail });
+  if (!remoteTexts.available) {
+    blockers.push({ id: entry.id, kind: "text_table_missing", detail: "the text table is not in Supabase yet: apply supabase/migrations/20261121000100_episode_transcripts.sql in the SQL editor" });
+  }
+  const current = mine.find((row) => row.revision === entry.revision);
+  let action = "new";
+  if (current) action = current.body_sha256 === text.sha256 && Boolean(current.has_sync) === text.hasSync ? "unchanged" : "replace";
+  return {
+    action,
+    lines: text.lines,
+    hasSync: text.hasSync,
+    bytes: text.bytes,
+    sha256: text.sha256,
+    remoteSha256: current ? current.body_sha256 : null,
+    superseded
+  };
+}
+
+const textChanges = (transcript) => transcript.action === "new" || transcript.action === "replace" || transcript.superseded.length > 0;
+
 function quotaOf(remoteRows, uploadBytes) {
   const catalogBytes = remoteRows.reduce((sum, row) => sum + (Number(row.audio_bytes) || 0), 0);
   const projected = catalogBytes + uploadBytes;
@@ -105,7 +149,7 @@ function seal(core) {
 // ---- sync ---------------------------------------------------------------------------------------------
 
 // Pure: from verified entries, the whole remote catalog and the state of the objects a sync would need.
-function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash }) {
+function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash, texts = new Map(), remoteTexts = { available: true, rows: [] } }) {
   const remoteById = new Map(remoteRows.map((row) => [row.id, row]));
   const planned = [];
   const blockers = [];
@@ -133,6 +177,12 @@ function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash 
       blockers.push({ id: entry.id, kind: "revision_conflict", detail: "the catalog has this revision with different audio" });
     }
 
+    const transcript = planText(entry, texts.get(entry.id), remoteTexts, blockers, warnings);
+    if (textChanges(transcript)) {
+      changes = [...changes, "text"];
+      if (action === "unchanged") action = "text_only";
+    }
+
     const needsObject = action === "new" || action === "revised";
     let object = null;
     if (needsObject) {
@@ -158,7 +208,8 @@ function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash 
       remoteRevision: row ? row.revision : null,
       bytes: entry.audio.bytes,
       sha256: entry.audio.sha256,
-      object
+      object,
+      transcript
     });
   }
 
@@ -179,13 +230,16 @@ function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash 
     warnings.push({ id: null, kind: "quota", detail: `storage would reach ${quota.usedPercent}% of the 1 GB free limit` });
   }
 
-  const counts = { new: 0, revised: 0, metadata_only: 0, unchanged: 0 };
+  const counts = { new: 0, revised: 0, metadata_only: 0, text_only: 0, unchanged: 0 };
   for (const item of planned) counts[item.action] += 1;
   const objectsToUpload = planned.filter((p) => p.object && p.object.state === "absent").length;
+  const textsToPublish = planned.filter((p) => p.transcript.action === "new" || p.transcript.action === "replace");
+  const textBytes = textsToPublish.reduce((sum, p) => sum + p.transcript.bytes, 0);
 
   const remoteState = {
     rows: remoteRows.slice().sort(byId),
-    objects: planned.filter((p) => p.object).map((p) => ({ id: p.id, revision: p.revision, state: p.object.state, size: p.object.size ?? null }))
+    objects: planned.filter((p) => p.object).map((p) => ({ id: p.id, revision: p.revision, state: p.object.state, size: p.object.size ?? null })),
+    texts: { available: remoteTexts.available, rows: remoteTexts.rows.slice().sort((a, b) => `${a.episode_id}|${a.revision}`.localeCompare(`${b.episode_id}|${b.revision}`)) }
   };
   return seal({
     schemaVersion: PLAN_SCHEMA_VERSION,
@@ -198,7 +252,7 @@ function buildSyncPlan({ entries, remoteRows, objectStates, target, packageHash 
     entries: planned,
     warnings,
     blockers,
-    totals: { ...counts, objectsToUpload, uploadBytes, downloadVerifyBytes: verifyBytes, deletes: 0 },
+    totals: { ...counts, objectsToUpload, uploadBytes, downloadVerifyBytes: verifyBytes, textsToPublish: textsToPublish.length, textBytes, deletes: 0 },
     quota
   });
 }
@@ -218,7 +272,11 @@ async function computeSyncPlan({ packageDir, libraryStore, approvalStore, remote
     if (unchanged) continue; // the object is already what the row points at
     objectStates.set(entry.id, await remote.statObject(objectPathOf(entry.id, entry.revision)));
   }
-  return { loaded, remoteRows, plan: buildSyncPlan({ entries: loaded.episodes, remoteRows, objectStates, target, packageHash: loaded.packageHash }) };
+  // The text of each episode comes from the same stored version as its audio (see transcript.js).
+  const texts = new Map();
+  for (const entry of loaded.episodes) texts.set(entry.id, await buildEntryTranscript({ libraryStore, entry }));
+  const remoteTexts = await remote.listTranscripts();
+  return { loaded, remoteRows, plan: buildSyncPlan({ entries: loaded.episodes, remoteRows, objectStates, target, packageHash: loaded.packageHash, texts, remoteTexts }) };
 }
 
 // ---- unpublish ----------------------------------------------------------------------------------------
@@ -235,7 +293,7 @@ function normaliseIds(ids) {
   return [...new Set(list)].sort();
 }
 
-function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects, target }) {
+function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects, target, remoteTexts = { available: true, rows: [] } }) {
   const remoteById = new Map(remoteRows.map((row) => [row.id, row]));
   const blockers = [];
   const warnings = [];
@@ -244,7 +302,8 @@ function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects
   for (const id of ids) {
     const row = remoteById.get(id);
     const objects = episodeObjects.objects.filter((o) => o.path.startsWith(`episodes/${id}/`)).sort((a, b) => a.path.localeCompare(b.path));
-    if (!row && objects.length === 0) {
+    const texts = remoteTexts.rows.filter((t) => t.episode_id === id).map((t) => t.revision).sort();
+    if (!row && objects.length === 0 && texts.length === 0) {
       warnings.push({ id, kind: "not_found", detail: "no catalog row and no objects: nothing to remove" });
       continue;
     }
@@ -255,7 +314,9 @@ function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects
       title: row ? row.title : null,
       deleteRow: Boolean(row),
       revision: row ? row.revision : null,
-      objects: objects.map((o) => ({ path: o.path, size: Number.isFinite(o.size) ? o.size : null }))
+      objects: objects.map((o) => ({ path: o.path, size: Number.isFinite(o.size) ? o.size : null })),
+      // The database removes the text with its catalog row; the apply step checks that none is left.
+      textRevisions: texts
     });
   }
   const managedRows = remoteRows.filter((row) => isManagedId(row.id));
@@ -264,7 +325,11 @@ function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects
     blockers.push({ id: null, kind: "empties_catalog", detail: "this would remove every published episode; add --allow-empty-catalog if that is really what you want" });
   }
   if (wouldEmpty) warnings.push({ id: null, kind: "empties_catalog", detail: "after this, no episode is published" });
-  const remoteState = { rows: remoteRows.slice().sort(byId), objects: episodeObjects.objects.slice().sort((a, b) => a.path.localeCompare(b.path)) };
+  const remoteState = {
+    rows: remoteRows.slice().sort(byId),
+    objects: episodeObjects.objects.slice().sort((a, b) => a.path.localeCompare(b.path)),
+    texts: remoteTexts.rows.filter((t) => ids.includes(t.episode_id)).map((t) => `${t.episode_id}|${t.revision}`).sort()
+  };
   return seal({
     schemaVersion: PLAN_SCHEMA_VERSION,
     kind: PLAN_KIND,
@@ -276,7 +341,7 @@ function buildUnpublishPlan({ ids, allowEmptyCatalog, remoteRows, episodeObjects
     entries,
     warnings,
     blockers,
-    totals: { rows: entries.filter((e) => e.deleteRow).length, objects: entries.reduce((n, e) => n + e.objects.length, 0), bytes, uploadBytes: 0, deletes: entries.length },
+    totals: { rows: entries.filter((e) => e.deleteRow).length, objects: entries.reduce((n, e) => n + e.objects.length, 0), texts: entries.reduce((n, e) => n + e.textRevisions.length, 0), bytes, uploadBytes: 0, deletes: entries.length },
     quota: null
   });
 }
@@ -285,7 +350,8 @@ async function computeUnpublishPlan({ ids, allowEmptyCatalog, remote, target }) 
   const list = normaliseIds(ids);
   const remoteRows = await remote.listCatalog();
   const episodeObjects = await remote.listEpisodeObjects();
-  return { remoteRows, plan: buildUnpublishPlan({ ids: list, allowEmptyCatalog, remoteRows, episodeObjects, target }) };
+  const remoteTexts = await remote.listTranscripts();
+  return { remoteRows, plan: buildUnpublishPlan({ ids: list, allowEmptyCatalog, remoteRows, episodeObjects, target, remoteTexts }) };
 }
 
 // ---- garbage collection -------------------------------------------------------------------------------
@@ -370,18 +436,24 @@ function describePlan(plan) {
   const t = plan.totals;
   lines.push(`Plan ${plan.planId} (${plan.operation}) for ${plan.target.origin}`);
   if (plan.operation === "sync") {
-    lines.push(`  ${t.new} new, ${t.revised} revised, ${t.metadata_only} details-only, ${t.unchanged} unchanged`);
+    lines.push(`  ${t.new} new, ${t.revised} revised, ${t.metadata_only} details-only, ${t.text_only} text-only, ${t.unchanged} unchanged`);
     for (const e of plan.entries) {
-      const detail = e.action === "unchanged" ? "" : ` [${e.object ? `object ${e.object.state}` : "catalog only"}${e.changes.length ? `; changes: ${e.changes.join(", ")}` : ""}]`;
+      const text = e.transcript && e.transcript.action !== "none" && e.transcript.action !== "unchanged"
+        ? (e.transcript.action === "unverifiable"
+          ? `; published text NOT CHECKABLE (${e.transcript.reason})`
+          : `; text ${e.transcript.action}: ${e.transcript.lines} line(s), ${e.transcript.hasSync ? "with timings" : "NO timings"}, ${formatBytes(e.transcript.bytes)}`)
+        : "";
+      const detail = e.action === "unchanged" ? "" : ` [${e.object ? `object ${e.object.state}` : "catalog only"}${e.changes.length ? `; changes: ${e.changes.join(", ")}` : ""}${text}]`;
       lines.push(`  - ${e.action.padEnd(13)} ${e.id}  ${e.title}  (${formatBytes(e.bytes)})${detail}`);
     }
     lines.push(`  Audio that would leave this PC: ${t.objectsToUpload} file(s), ${formatBytes(t.uploadBytes)}`);
+    lines.push(`  Text that would leave this PC: ${t.textsToPublish} episode(s), ${formatBytes(t.textBytes)} (Japanese lines with furigana, and timings)`);
     lines.push(`  Read back for verification (counts as download): about ${formatBytes(t.downloadVerifyBytes)}`);
-    lines.push(`  Deletes: none. Sync never deletes anything.`);
+    lines.push(`  Deletes: none, except the text of replaced recordings (older text of the same episode). Sync never deletes anything else.`);
     if (plan.quota) lines.push(`  Free storage: ${formatBytes(plan.quota.projectedBytes)} of ${formatBytes(plan.quota.limitBytes)} (${plan.quota.usedPercent}%), ${plan.quota.note}`);
   } else if (plan.operation === "unpublish") {
-    lines.push(`  ${t.rows} catalog row(s) and ${t.objects} object(s), ${formatBytes(t.bytes)}, would be REMOVED:`);
-    for (const e of plan.entries) lines.push(`  - ${e.id}  ${e.title || "(no catalog row)"}  ${e.deleteRow ? "row" : "no row"} + ${e.objects.length} object(s)`);
+    lines.push(`  ${t.rows} catalog row(s), ${t.objects} object(s), ${formatBytes(t.bytes)}, and ${t.texts} text(s) would be REMOVED:`);
+    for (const e of plan.entries) lines.push(`  - ${e.id}  ${e.title || "(no catalog row)"}  ${e.deleteRow ? "row" : "no row"} + ${e.objects.length} object(s) + ${e.textRevisions.length} text(s)`);
   } else {
     lines.push(`  ${t.objects} unreferenced object(s), ${formatBytes(t.bytes)}, would be REMOVED (the grace period of ${plan.request.olderThanDays} day(s) counts from UPLOAD, not from when a revision was replaced):`);
     for (const e of plan.entries) lines.push(`  - ${e.path}  (${e.size === null ? "?" : formatBytes(e.size)}, created ${e.createdAt})`);

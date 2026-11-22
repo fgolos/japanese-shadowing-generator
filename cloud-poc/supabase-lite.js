@@ -261,6 +261,15 @@
       return Array.isArray(rows) ? rows : [];
     }
 
+    // The text of ONE recording: the row for this episode and exactly this audio revision, or null when none is published.
+    // Visible to the owner only (RLS), like the catalog; it is read with the session and never from a link.
+    async function getTranscript(episodeId, revision) {
+      const token = await requireToken();
+      const query = `episode_id=eq.${encodeURIComponent(episodeId)}&revision=eq.${encodeURIComponent(revision)}`;
+      const rows = await request("GET", `/rest/v1/episode_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
+      return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    }
+
     // A short-lived bearer URL for one object. Never store it, log it or show it.
     async function signAudio(audioPath, expiresIn) {
       const seconds = Math.min(Math.max(Math.floor(Number(expiresIn) || DEFAULT_SIGN_SECONDS), 1), MAX_SIGN_SECONDS);
@@ -298,7 +307,7 @@
       await request("POST", `/auth/v1/logout?scope=${chosen}`, { token });
     }
 
-    return { signIn, signOut, getSession, listEpisodes, signAudio, requestRecovery, recoveryUser, updatePassword, signOutToken, request, baseUrl: base };
+    return { signIn, signOut, getSession, listEpisodes, getTranscript, signAudio, requestRecovery, recoveryUser, updatePassword, signOutToken, request, baseUrl: base };
   }
 
   return {

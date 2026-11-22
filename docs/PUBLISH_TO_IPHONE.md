@@ -5,7 +5,35 @@ review, approve and publish episode after episode. No PowerShell is needed for t
 every step that changes anything is its own button.
 
 It is a front end for the code that already exists (approval, package export and verification, and the plan/apply/verify
-logic of `npm run cloud-publish`). It adds no cloud backend, no account and no database change.
+logic of `npm run cloud-publish`). It adds no cloud backend and no account. Since issue #62 it also publishes the **text** of the
+episode (see below), which needs one database migration (`supabase/migrations/20261121000100_episode_transcripts.sql`).
+
+## The text of the episode (issue #62)
+
+Together with the audio, the plan now covers the Japanese lines (with furigana) and the verified timings of **that** recording, so
+the iPhone can show the text and follow it. What you see in the dialog:
+
+- **«Текст»** row in the plan: will be published / replaced / already published, how many lines, with or without timings.
+- A notice when text leaves the PC («Текст этого занятия (…) уйдёт с компьютера в вашу частную таблицу Supabase»), next to the one for audio.
+- **Already published episodes**: if the cloud has the audio but no text (everything published before this change), the card shows
+  «Изменено после публикации» (hover: «текст на iPhone»), and the plan is **«text only»**: no audio is sent, the catalog row is not
+  touched, and the confirmation is the same reviewed plan.
+- **Timings that cannot be verified** (damaged, pointing at no line, or not fitting the recording) are not published: the text goes
+  without them and the plan says so. The phone then shows the text without highlighting.
+- **Replacing a recording** publishes the new text under the new audio revision before the catalog switches to it, then removes the
+  older text. **Removing an episode** removes its text with it (the database does that) and the final check proves none is left.
+- An episode with no text lines is published as audio only, as before.
+- If the cloud already has a text for the recording but the library can no longer read or vouch for it, the plan warns
+  (`text_unverifiable`), leaves the text as it is, `verify` reports a problem and the card shows «Изменено после публикации»
+  («опубликованный текст не удалось сверить с библиотекой»). It is never called verified and never removed without your say-so
+  («Удалить из облака» removes it with the episode).
+- **Older text is never deleted without a verified replacement.** When the library has no readable text for the current recording,
+  a sync keeps the text of earlier recordings (it may be the only copy), warns `older_text_kept`, and does not call the plan
+  «text only». Older text is removed only in the same plan that publishes (or confirms) the text of the current recording.
+- If the migration has not been applied yet, the plan says so («В Supabase ещё нет таблицы для текста…») and changes nothing.
+
+Data model and access: [../supabase/README.md](../supabase/README.md#episode-text-issue-62). The phone side:
+[IPHONE_LISTENER.md](IPHONE_LISTENER.md#the-text-view-c2-issue-62).
 
 ## One-time setup (only you can do this; nothing in the repository touches your `.env`)
 
@@ -190,8 +218,9 @@ Leftover files of an episode that no longer exists in the local library are not 
 - **Removal is one episode, separately.** «Удалить из облака» (see above) is the only removal: there is no delete-everything,
   garbage-collection or overwrite route. It reuses the CLI's `unpublish` plan and apply, behind this same guard and owner session.
   «Проверить остатки в облаке» is that same plan opened as a read-only check, not a second way to delete.
-- **What is published:** the MP3 and the allow-listed listener details only. Source inputs, transcripts, images and
-  diagnostics never leave this PC.
+- **What is published:** the MP3, the allow-listed listener details, and (since #62) the **text of the episode**: its Japanese lines
+  with furigana markup and the verified timings, taken from the same stored version as the audio and shown in the plan before they
+  leave. Source inputs, images, prompts, diagnostics, request ids and local paths never leave this PC.
 - **The honest limit.** Windows and the iPhone share one Auth identity and so the same RLS permissions. This dialog and the
   phone's read-only look are UI behavior, **not** API-level authorization isolation. Anything holding the owner's session
   could call the Supabase API directly. The accepted trade-off (issue #44 was declined) is keeping that session private.
@@ -204,7 +233,7 @@ Leftover files of an episode that no longer exists in the local library are not 
 
 Persistent sign-in across restarts (if ever wanted: a separately reviewed, opt-in Windows Credential Manager or DPAPI design; never a
 plaintext password), garbage collection and bulk removal in the UI, automatic or background sync, publishing from the
-phone, a second account, and any database migration. The library on this PC stays the source of truth.
+phone, and a second account. The library on this PC stays the source of truth.
 
 ## Tests (offline: mock Supabase, disposable library; no paid or real call)
 
