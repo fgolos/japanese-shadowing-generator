@@ -27,6 +27,8 @@ npm run test:eval
 ```
 
 CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows paths, symlink privileges or file locks.
+It runs once per PR and on `master` (a push to a PR branch is covered by the `pull_request` run, so a branch without a PR gets
+no CI), as two parallel `test` legs: `prototype` (mojibake, `test:m1`, `test:eval`) and `generation` (`test:m2`).
 
 ## Workflow
 

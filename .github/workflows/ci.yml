@@ -1,17 +1,36 @@
 name: CI
 
 on:
+  # master after a merge, and every pull request. Branch pushes are covered by the
+  # pull_request run, so a push to a PR branch does not start a second identical run.
   push:
+    branches: [master]
   pull_request:
 
 # Least-privilege: CI only needs to read the repository contents.
 permissions:
   contents: read
 
+# A newer push to the same PR supersedes the older, still running PR check. Master runs are
+# never cancelled, and a finished failing run is not affected.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    name: test (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # Let every suite report, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          - suite: prototype
+            command: npm run check:mojibake && npm run test:m1 && npm run test:eval
+          - suite: generation
+            command: npm run test:m2
     # No Azure or provider secrets are configured for this job. The test suites
     # run entirely with mock/off modes (mock planner, mock generation, mock
     # speech, no AI judge) and make no provider or paid calls. System package
@@ -41,11 +60,5 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check for mojibake
-        run: npm run check:mojibake
-
-      - name: Run unit tests
-        run: npm test
-
-      - name: Run evaluation tests
-        run: npm run test:eval
+      - name: Run ${{ matrix.suite }} checks
+        run: ${{ matrix.command }}
