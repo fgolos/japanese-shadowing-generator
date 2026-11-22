@@ -286,6 +286,109 @@ test("a one-image textbook analysis request keeps its single image part", async 
   ]);
 });
 
+const RETRY_ENV = {
+  GENERATION_MODE: "real",
+  MODEL_PROVIDER: "azure_openai",
+  AZURE_OPENAI_ENDPOINT: "https://example.openai.azure.com",
+  AZURE_OPENAI_DEPLOYMENT: "test-deploy",
+  AZURE_OPENAI_API_KEY: "test-key",
+  PROVIDER_TRANSIENT_RETRY_DELAYS_MS: "1,1"
+};
+const OK_RESPONSE = { ok: true, json: async () => ({ choices: [{ message: { content: "{\"ok\":true}" } }] }) };
+
+function fetchFailed() {
+  const error = new TypeError("fetch failed");
+  error.cause = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+  return error;
+}
+
+async function withFetch(stub, run) {
+  const originalFetch = global.fetch;
+  global.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    global.fetch = originalFetch;
+  }
+}
+
+test("a dropped connection is retried instead of failing the whole generation", async () => {
+  let calls = 0;
+  const result = await withFetch(async () => {
+    calls += 1;
+    if (calls < 3) {
+      throw fetchFailed();
+    }
+    return OK_RESPONSE;
+  }, () => createProviderAdapter(RETRY_ENV).generatePass1({ prompt: "p", input: { topic: "夕食" } }));
+  assert.equal(calls, 3);
+  assert.equal(result.rawOutput, "{\"ok\":true}");
+});
+
+test("a bare 'fetch failed' and an overloaded service (503, 429) are retried too", async () => {
+  for (const failure of [new TypeError("fetch failed"), Object.assign(new Error("status 503"), { code: ERROR_CODES.PROVIDER_ERROR, httpStatus: 503 })]) {
+    let calls = 0;
+    await withFetch(async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw failure;
+      }
+      return OK_RESPONSE;
+    }, () => createProviderAdapter(RETRY_ENV).generatePass1({ prompt: "p", input: { topic: "夕食" } }));
+    assert.equal(calls, 2);
+  }
+  let status = 429;
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    return calls === 1 ? { ok: false, status, text: async () => "slow down" } : OK_RESPONSE;
+  }, () => createProviderAdapter(RETRY_ENV).generatePass1({ prompt: "p", input: { topic: "夕食" } }));
+  assert.equal(calls, 2);
+});
+
+test("retries are bounded and the last error is reported", async () => {
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    throw fetchFailed();
+  }, async () => {
+    await assert.rejects(
+      createProviderAdapter(RETRY_ENV).generatePass1({ prompt: "p", input: { topic: "夕食" } }),
+      (error) => /fetch failed/.test(error.message)
+    );
+  });
+  assert.equal(calls, 3, "one try plus the two configured retries");
+});
+
+test("a rejected request (400, 401) is never retried", async () => {
+  for (const status of [400, 401, 404]) {
+    let calls = 0;
+    await withFetch(async () => {
+      calls += 1;
+      return { ok: false, status, text: async () => "bad" };
+    }, async () => {
+      await assert.rejects(
+        createProviderAdapter(RETRY_ENV).generatePass1({ prompt: "p", input: { topic: "夕食" } }),
+        (error) => error.code === ERROR_CODES.PROVIDER_ERROR
+      );
+    });
+    assert.equal(calls, 1, `status ${status}`);
+  }
+});
+
+test("retries can be switched off", async () => {
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    throw fetchFailed();
+  }, async () => {
+    await assert.rejects(
+      createProviderAdapter({ ...RETRY_ENV, PROVIDER_TRANSIENT_RETRY_DELAYS_MS: "" }).generatePass1({ prompt: "p", input: { topic: "夕食" } })
+    );
+  });
+  assert.equal(calls, 1);
+});
+
 test("textbook analysis rejects a request with an incomplete image before any fetch", async () => {
   const originalFetch = global.fetch;
   let fetched = false;

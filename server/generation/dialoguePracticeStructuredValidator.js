@@ -117,6 +117,61 @@ function isConciseScenarioPhrase(text) {
   return value.split(/\s+/).filter(Boolean).length <= 12;
 }
 
+const SCENARIO_MAX_CHARS = 80;
+const SCENARIO_MAX_WORDS = 12;
+const JAPANESE_RUN_RE = /[\u3000-\u303F\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF]+/g;
+const JAPANESE_BRACKET_RE = /[(\uFF08\[][^()\uFF08\uFF09\[\]]*[\u3040-\u30FF\u4E00-\u9FFF][^()\uFF08\uFF09\[\]]*[)\uFF09\]]/g;
+// A cut label must not end on a word that needs a continuation.
+const DANGLING_WORDS = new Set([
+  "и", "а", "но", "или", "в", "во", "на", "с", "со", "о", "об", "по", "для", "к", "ко", "у", "из", "за", "от", "при", "про", "над", "под", "до", "без", "чтобы", "что", "если"
+]);
+
+// The scenario is a technical label that is never spoken, so a model that wrote it too long, over several
+// sentences or with a Japanese dish name in it should not cost a whole dialogue. This reduces such a label
+// to one short Russian phrase by deleting text only: Japanese script, text after the first sentence and
+// the words over the limits. Nothing is invented or reworded. Returns null when no usable Russian is left.
+function repairScenarioRu(raw) {
+  let text = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(JAPANESE_BRACKET_RE, " ")
+    .replace(JAPANESE_RUN_RE, " ");
+  text = text
+    .replace(/(\u00AB|"|\u201C)\s*(\u00BB|"|\u201D)/g, " ")
+    .replace(/\s+([,.;:!?\u2026\u00BB)])/g, "$1")
+    .replace(/(\u00AB|\()\s+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  text = text.split(/(?<=[.!?\u2026])\s+(?=[\u0410-\u042F\u0401A-Z\u00AB"(])/u)[0] || "";
+  text = text.replace(/^[\s,;:\-\u2013\u2014]+|[\s,.;:!?\u2026\-\u2013\u2014]+$/gu, "");
+
+  let words = text.split(/\s+/).filter(Boolean).slice(0, SCENARIO_MAX_WORDS);
+  while (words.length > 1 && words.join(" ").length > SCENARIO_MAX_CHARS) {
+    words.pop();
+  }
+  while (words.length > 1 && DANGLING_WORDS.has(words[words.length - 1].toLowerCase().replace(/[^\u0400-\u04FF]/g, ""))) {
+    words.pop();
+  }
+  text = words.join(" ").replace(/[\s,;:\-\u2013\u2014]+$/gu, "");
+
+  const cyrillicCount = (text.match(/[\u0400-\u04FF]/g) || []).length;
+  if (cyrillicCount < 3 || containsJapaneseCharacters(text) || !isConciseScenarioPhrase(text)) {
+    return null;
+  }
+  return text;
+}
+
+// Why a scenario was refused, in terms the owner can act on. The code stays PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU.
+function describeScenarioProblem(scenarioRu) {
+  if (!containsCyrillicLetters(scenarioRu)) {
+    return "scenario_not_russian";
+  }
+  if (containsJapaneseCharacters(scenarioRu)) {
+    return "scenario_has_japanese";
+  }
+  return "scenario_not_one_short_phrase";
+}
+
 function validateDialoguePracticeStructuredData(input, options) {
   const source = input && typeof input === "object" ? input : {};
   const opts = options || {};
@@ -136,15 +191,25 @@ function validateDialoguePracticeStructuredData(input, options) {
     return { valid: false, errorCode: "PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES" };
   }
 
-  const scenarioRu = String(source.scenarioRu || "").trim();
+  let scenarioRu = String(source.scenarioRu || "").trim();
   if (!scenarioRu) {
     return { valid: false, errorCode: "PODCAST_DRILL_PASS1_MISSING_SCENARIO_RU" };
   }
-  if (!containsCyrillicLetters(scenarioRu) || containsJapaneseCharacters(scenarioRu)) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU" };
-  }
-  if (!isConciseScenarioPhrase(scenarioRu)) {
-    return { valid: false, errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU" };
+  let scenarioRepaired = false;
+  const scenarioUsable = containsCyrillicLetters(scenarioRu)
+    && !containsJapaneseCharacters(scenarioRu)
+    && isConciseScenarioPhrase(scenarioRu);
+  if (!scenarioUsable) {
+    const repaired = repairScenarioRu(scenarioRu);
+    if (!repaired) {
+      return {
+        valid: false,
+        errorCode: "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU",
+        reason: describeScenarioProblem(scenarioRu)
+      };
+    }
+    scenarioRu = repaired;
+    scenarioRepaired = true;
   }
 
   const seenJapanese = new Set();
@@ -222,7 +287,10 @@ function validateDialoguePracticeStructuredData(input, options) {
       title: typeof source.title === "string" ? source.title.trim() || null : null,
       scenarioRu,
       lines: normalizedLines,
-      diagnostics: Array.isArray(source.diagnostics) ? source.diagnostics.map((d) => String(d || "")).filter((d) => d) : [],
+      diagnostics: [
+        ...(Array.isArray(source.diagnostics) ? source.diagnostics.map((d) => String(d || "")).filter((d) => d) : []),
+        ...(scenarioRepaired ? ["scenario_ru_repaired"] : [])
+      ],
       warnings: Array.isArray(source.warnings) ? source.warnings.map((w) => String(w || "")).filter((w) => w) : []
     }
   };
@@ -230,6 +298,7 @@ function validateDialoguePracticeStructuredData(input, options) {
 
 module.exports = {
   validateDialoguePracticeStructuredData,
+  repairScenarioRu,
   detectRussianStudyInstruction,
   detectEnglishInRussian,
   countRussianSentences

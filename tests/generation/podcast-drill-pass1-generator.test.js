@@ -182,10 +182,129 @@ test("Pass 1 validator requires a short Russian scenario", () => {
   }));
 
   assert.equal(build(undefined).errorCode, "PODCAST_DRILL_PASS1_MISSING_SCENARIO_RU");
-  assert.equal(build("checking into a hotel").errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
-  assert.equal(build("заселение в гостиницу ホテル").errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
-  assert.equal(build("Мы разговариваем. Потом мы прощаемся.").errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
   assert.equal(build("заселение в гостиницу").valid, true);
+
+  // Not Russian at all: nothing to repair, and the reason says why.
+  const english = build("checking into a hotel");
+  assert.equal(english.errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
+  assert.equal(english.reason, "scenario_not_russian");
+  const japaneseOnly = build("ホテルのチェックイン");
+  assert.equal(japaneseOnly.errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
+  assert.equal(japaneseOnly.reason, "scenario_not_russian");
+});
+
+test("Pass 1 validator shortens an unsuitable scenario label instead of failing the dialogue", () => {
+  const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
+  const build = (scenarioRu) => generator.validatePass1Output(JSON.stringify({
+    topic: "weekend plans",
+    scenarioRu,
+    lines: validLines(8)
+  }));
+  const LONG = "Двое друзей вместе готовят японский ужин, обсуждают, что будет, если не хватит продуктов, и решают, что купить дополнительно";
+
+  const cases = [
+    ["заселение в гостиницу ホテル", "заселение в гостиницу"],
+    ["Готовим 天ぷら (てんぷら) вместе", "Готовим вместе"],
+    ["Мы разговариваем. Потом мы прощаемся.", "Мы разговариваем"],
+    ["Готовим ужин\nи обсуждаем рецепт", "Готовим ужин и обсуждаем рецепт"],
+    ["один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать", "один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать"]
+  ];
+  for (const [input, expected] of cases) {
+    const result = build(input);
+    assert.equal(result.valid, true, input);
+    assert.equal(result.parsed.scenarioRu, expected, input);
+    assert.ok(result.parsed.diagnostics.includes("scenario_ru_repaired"), input);
+  }
+
+  const longResult = build(LONG);
+  assert.equal(longResult.valid, true);
+  assert.ok(LONG.startsWith(longResult.parsed.scenarioRu), "the label is a prefix of the original: text is only removed");
+  assert.ok(longResult.parsed.scenarioRu.length <= 80);
+  assert.ok(longResult.parsed.scenarioRu.split(" ").length <= 12);
+  assert.doesNotMatch(longResult.parsed.scenarioRu, /[\s,]$/);
+
+  // A good label is left exactly as it was.
+  const untouched = build("заселение в гостиницу");
+  assert.equal(untouched.parsed.scenarioRu, "заселение в гостиницу");
+  assert.equal(untouched.parsed.diagnostics.includes("scenario_ru_repaired"), false);
+});
+
+test("repairing the scenario label never relaxes the checks on the dialogue itself", () => {
+  const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });
+  const lines = validLines(8);
+  lines[2] = { ...lines[2], russianMeaning: "Да, I'll come tomorrow." };
+  const result = generator.validatePass1Output(JSON.stringify({
+    topic: "dinner",
+    scenarioRu: "Готовим ужин. Потом едим. Потом моем посуду.",
+    lines
+  }));
+  assert.equal(result.valid, false);
+  assert.equal(result.errorCode, "PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING");
+});
+
+test("a malformed scenario label no longer costs three paid attempts", async () => {
+  let attempts = 0;
+  const generator = createPodcastDrillPass1Generator(
+    { GENERATION_MODE: "live" },
+    {
+      adapter: {
+        generatePass1: async () => {
+          attempts += 1;
+          return {
+            rawOutput: JSON.stringify({
+              scenarioRu: "Два друга готовят японский ужин.\nОни обсуждают 天ぷら и ～たら／～ても. Потом едят вместе, и всё заканчивается хорошо.",
+              lines: validLines(8),
+              diagnostics: [],
+              warnings: []
+            })
+          };
+        },
+        reviewDialoguePractice: async ({ items }) => ({
+          rawOutput: JSON.stringify(buildMockDialogueReviewAllValid(items))
+        }),
+        reviewDialogueConversation: async () => ({
+          rawOutput: JSON.stringify({
+            valid: true,
+            checks: {
+              openingNatural: true,
+              turnSequenceCoherent: true,
+              noUnexplainedTopicJump: true,
+              speakerRolesConsistent: true,
+              registerConsistentAcrossDialogue: true,
+              communicativeObjectiveAchieved: true,
+              endingResolved: true,
+              overallNaturalConversation: true
+            },
+            reasonCode: null
+          })
+        })
+      }
+    }
+  );
+
+  const result = await generator.generatePass1({ topic: "dinner", targetDurationSec: 300 });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(attempts, 1);
+  assert.equal(result.pass1Result.scenarioRu, "Два друга готовят японский ужин");
+  assert.ok(result.pass1Result.diagnostics.includes("scenario_ru_repaired"));
+});
+
+test("an unrepairable scenario label is reported with its concrete reason", async () => {
+  const generator = createPodcastDrillPass1Generator(
+    { GENERATION_MODE: "live" },
+    {
+      adapter: {
+        generatePass1: async () => ({
+          rawOutput: JSON.stringify({ scenarioRu: "cooking dinner together", lines: validLines(8) })
+        })
+      }
+    }
+  );
+  const result = await generator.generatePass1({ topic: "dinner", targetDurationSec: 300 });
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, "PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU");
+  assert.ok(result.diagnostics.includes("scenario_not_russian"));
+  assert.ok(result.diagnostics.includes("attempt_3_outcome=structural:PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU:scenario_not_russian"));
 });
 test("Pass 1 validator rejects duplicates and no-speaker-switch conversation", () => {
   const generator = createPodcastDrillPass1Generator({ GENERATION_MODE: "mock" });

@@ -179,6 +179,25 @@ Pass 1 model output is structured data, not final SSML:
 Russian label used only as reviewer context and in the trace; it is never spoken.
 The old `englishMeaning`, `scenarioEn` and `scenarioJa` fields no longer exist.
 
+**The scenario label is repaired, not enforced by retry.** `scenarioRu` must be one Russian phrase: at most 80
+characters and 12 words, one sentence, one line, no Japanese script. Because it is a technical label, a candidate
+whose label breaks these rules is not rejected (that cost up to three paid attempts). The validator
+(`repairScenarioRu` in `dialoguePracticeStructuredValidator.js`) only deletes text: Japanese script and bracketed
+Japanese, everything after the first sentence, and words over the limits (a cut never ends on a dangling
+preposition or conjunction). The candidate then carries the diagnostic `scenario_ru_repaired`. A good label is left
+untouched. When no Russian is left (English or Japanese only) the candidate fails with
+`PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU` and a concrete reason in the diagnostics (`scenario_not_russian`,
+`scenario_has_japanese`, `scenario_not_one_short_phrase`); the Windows app then says the problem is the service
+label of the scenario, not the grammar. Every check of the Japanese lines, their Russian meanings and both
+reviewers is unchanged.
+
+**Connection failures are retried.** A dropped connection (`fetch failed`, reset, DNS), a 408/429/5xx answer from the
+model service is retried inside `callRealProvider` (`providerAdapter.js`) up to two times after 1 s and 3 s, for
+every generator and reviewer call. A rejected request (other 4xx) and a timeout are not retried. Before this, one
+network hiccup on the third attempt threw away the two paid attempts before it. `PROVIDER_TRANSIENT_RETRY_DELAYS_MS`
+(comma separated milliseconds, empty to disable) overrides the waits; tests use `1,1`. The Windows app reports
+`PROVIDER_ERROR` as «не удалось связаться с сервисом генерации», not as a planning failure.
+
 Structural validation of `russianMeaning`: Cyrillic, no Japanese characters, no
 English clauses (see below), one sentence (an ellipsis such as "Ну... хорошо." is one sentence), and not study
 narration such as "Повторяй за мной" (`PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING`).

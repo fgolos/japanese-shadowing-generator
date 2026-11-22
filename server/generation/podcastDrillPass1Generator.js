@@ -42,7 +42,7 @@ const STRUCTURAL_REPAIR_HINTS = Object.freeze({
   PODCAST_DRILL_PASS1_TOO_MANY_DIALOGUE_LINES: "it had too many lines",
   PODCAST_DRILL_PASS1_INVALID_DIALOGUE_COUNT: "it did not have the requested number of lines",
   PODCAST_DRILL_PASS1_MISSING_SCENARIO_RU: "scenarioRu was missing",
-  PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU: "scenarioRu must be one short Russian phrase with no Japanese",
+  PODCAST_DRILL_PASS1_INVALID_SCENARIO_RU: "scenarioRu must be one short Russian phrase (at most 80 characters and 12 words, one sentence, one line) with no Japanese script",
   PODCAST_DRILL_PASS1_INVALID_DIALOGUE_LINE: "a line had no speaker A or B, no Japanese or no Russian meaning",
   PODCAST_DRILL_PASS1_INVALID_RUSSIAN_MEANING: "russianMeaning must be Russian (Cyrillic) with no Japanese",
   PODCAST_DRILL_PASS1_INSTRUCTION_AS_MEANING: "a russianMeaning was study narration instead of a translation of what the speaker says",
@@ -218,13 +218,13 @@ function createPodcastDrillPass1Generator(env, options) {
     return [`the whole previous output was unusable: ${hint || `it failed structural validation (${errorCode})`}`];
   }
 
-  function describeStructuralOutcome(errorCode) {
-    return `structural:${errorCode}`;
+  function describeStructuralOutcome(errorCode, reason) {
+    return reason ? `structural:${errorCode}:${reason}` : `structural:${errorCode}`;
   }
 
   function describeLineReviewOutcome(reviews) {
     const text = `line_review_rejected:${describeRejectedLines(reviews).join(";")}`;
-    return text.length > 150 ? text.slice(0, 150) : text;
+    return text.length > 300 ? text.slice(0, 300) : text;
   }
 
   function summarizeLineReviews(reviews) {
@@ -340,8 +340,11 @@ function createPodcastDrillPass1Generator(env, options) {
 
       const validation = validatePass1Output(rawOutput, { requiredTopic: normalized.topic });
       if (!validation.valid) {
-        lastFailure = { errorCode: validation.errorCode, diagnostics: [validation.errorCode] };
-        attemptOutcomes.push(describeStructuralOutcome(validation.errorCode));
+        lastFailure = {
+          errorCode: validation.errorCode,
+          diagnostics: [validation.errorCode, ...(validation.reason ? [validation.reason] : [])]
+        };
+        attemptOutcomes.push(describeStructuralOutcome(validation.errorCode, validation.reason));
         rejectionFeedback = buildStructuralFeedback(validation.errorCode, requestedLineCount);
         event.structural = { status: "rejected", errorCode: validation.errorCode };
         event.feedbackForNextAttempt = rejectionFeedback;
