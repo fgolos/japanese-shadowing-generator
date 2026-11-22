@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR supersedes the older, still running PR check. Master runs are
-# never cancelled, and a finished failing run is not affected.
+# A newer push to the same PR supersedes the older, still running PR check. Every master
+# commit gets its own group: a shared one would drop a queued run when two merges land close together.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
