@@ -89,7 +89,8 @@ const ALLOWED_PLANNING_METADATA_KEYS = new Set([
   "requestedPracticeFormat",
   "selectionReason",
   "confidence",
-  "interpretedGoal"
+  "interpretedGoal",
+  "titleRu"
 ]);
 const ALLOWED_DIAGNOSTICS_KEYS = new Set([
   "appliedPlanFields",
@@ -658,7 +659,7 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
   }
 
   // planningMetadata: strict { requestedPracticeFormat, selectionReason,
-  // confidence, interpretedGoal } carried directly from the validated plan.
+  // confidence, interpretedGoal, optional titleRu } carried directly from the validated plan.
   const planningMetadata = input.planningMetadata;
   if (!isPlainObject(planningMetadata) || !hasOnlyAllowedKeys(planningMetadata, ALLOWED_PLANNING_METADATA_KEYS)) {
     return fail(
@@ -706,6 +707,12 @@ function validatePlannedGenerationInput(plannedGenerationInput) {
     return fail(
       PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
       "Planned generation input planningMetadata.interpretedGoal must be a non-empty string."
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(planningMetadata, "titleRu") && typeof planningMetadata.titleRu !== "string") {
+    return fail(
+      PLANNED_GENERATION_INPUT_ERROR_CODES.PLANNED_INPUT_PLANNING_METADATA_INVALID,
+      "Planned generation input planningMetadata.titleRu must be a string when present."
     );
   }
 

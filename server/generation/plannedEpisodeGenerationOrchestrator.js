@@ -25,6 +25,7 @@ const { adaptEpisodePlanToGenerationInput } = require("./episodePlanToGeneration
 const { validatePlannedGenerationInput } = require("./plannedGenerationInputContract");
 const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
 const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
+const { resolveEpisodeDisplayTitle } = require("./episodeDisplayTitle");
 
 const PLANNED_ORCHESTRATION_SCHEMA_VERSION = "planned_episode_orchestration_v1";
 
@@ -50,6 +51,23 @@ const PLANNED_ORCHESTRATION_ERROR_CODES = Object.freeze({
 
 function safeUnderlyingCodes(value) {
   return sanitizeErrorCodes(value);
+}
+
+// A copy of the service result whose episode carries the short display title. `validationMeta.displayTitle`
+// tells the library to use it as the episode's generated name. The executor's result is never mutated.
+function applyDisplayTitle(serviceResult, displayTitle) {
+  if (!serviceResult || typeof serviceResult !== "object") {
+    return serviceResult;
+  }
+  const inner = serviceResult.generationResult;
+  const episode = inner && typeof inner === "object" ? inner.episode : null;
+  return {
+    ...serviceResult,
+    validationMeta: { ...(serviceResult.validationMeta || {}), displayTitle },
+    ...(episode && typeof episode === "object"
+      ? { generationResult: { ...inner, episode: { ...episode, title: displayTitle } } }
+      : {})
+  };
 }
 
 function failure(stage, orchestrationCode, underlyingCodes, userMessage, diagnostics) {
@@ -317,12 +335,20 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
     }
     completedStages.push(ORCHESTRATION_STAGES.EXECUTION);
 
+    // The episode's short Russian name replaces the generator's own title, which echoes the planner's
+    // (English) scenario. The audio and its timings do not depend on the title.
+    const displayTitle = resolveEpisodeDisplayTitle({
+      proposedTitle: validatedPlannedGenerationInput.planningMetadata.titleRu,
+      selectedPracticeFormat: validatedPlannedGenerationInput.selectedPracticeFormat,
+      request: normalizedRequest
+    });
+
     // Success: expose only the safe scalar orchestration metadata. Never return
     // the normalized request, the episode plan, the planned generation input,
     // input text, images, or data URLs.
     return {
       ok: true,
-      generationResult: executionResult.generationResult,
+      generationResult: applyDisplayTitle(executionResult.generationResult, displayTitle),
       orchestrationMeta: {
         schemaVersion: PLANNED_ORCHESTRATION_SCHEMA_VERSION,
         requestedPracticeFormat: validatedPlannedGenerationInput.planningMetadata.requestedPracticeFormat,

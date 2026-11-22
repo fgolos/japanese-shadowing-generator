@@ -137,7 +137,8 @@ from the validated plan:
   requestedPracticeFormat,
   selectionReason,
   confidence,
-  interpretedGoal
+  interpretedGoal,
+  titleRu        // optional, only when the plan has it
 }
 ```
 
@@ -231,7 +232,8 @@ preserved in the planned input, folded into `generatorInput`, or listed in
 
 Plan-level fields (always applied): `requestedPracticeFormat`,
 `selectedPracticeFormat`, `selectionReason`, `confidence`, `interpretedGoal`,
-`groundingMode`, `observedMaterial`, `generatedSupportingMaterial`.
+`groundingMode`, `observedMaterial`, `generatedSupportingMaterial`. `titleRu` is
+applied (into `planningMetadata`) whenever the plan carries it.
 
 ## Known unrepresented planner fields
 

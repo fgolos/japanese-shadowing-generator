@@ -122,6 +122,12 @@ test("missing interpretedGoal is rejected", () => {
   assert.deepEqual(result.errorCodes, [EPISODE_PLAN_ERROR_CODES.EPISODE_PLAN_INTERPRETED_GOAL_EMPTY]);
 });
 
+test("titleRu is optional and cosmetic: any value is accepted, an unusable one falls back later", () => {
+  for (const titleRu of ["Встретимся в выходные?", null, "", 42]) {
+    assert.equal(validateEpisodePlan(buildValidPlan({ titleRu })).ok, true, String(titleRu));
+  }
+});
+
 test("empty selectionReason is rejected", () => {
   const result = validateEpisodePlan(buildValidPlan({ selectionReason: "" }));
   assert.equal(result.ok, false);

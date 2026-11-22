@@ -803,7 +803,9 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
   const canonicalEpisodeType = typeof episode.episode_type === "string" ? episode.episode_type : "";
   const requestedTopic = String(validationMeta && validationMeta.requestedTopic || topic || "").trim();
   const estimatedDurationSec = validationMeta && validationMeta.calculatedEstimatedDurationSec;
-  const displayName = resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
+  const generatedDisplayName = readGeneratedDisplayName(validationMeta);
+  const displayName = generatedDisplayName
+    || resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
   
   return {
     lessonId,
@@ -819,6 +821,7 @@ function buildIndexEntryForEpisodePreviewPackage(values) {
     requestedTopic,
     storageKind: STORAGE_KINDS.EPISODE_PREVIEW,
     displayName,
+    ...(generatedDisplayName ? { hasGeneratedDisplayName: true } : {}),
     createdAt: nowIso,
     savedAt: nowIso,
     isFavorite: false,
@@ -863,7 +866,9 @@ function buildIndexEntryForEpisodeRealPackage(values) {
     || (syncDurationSec > 0 ? syncDurationSec : null)
     || (diagnostics && Number.isFinite(Number(diagnostics.mp3DurationMs)) ? Number(diagnostics.mp3DurationMs) / 1000 : null);
   const actualBand = validationMeta && validationMeta.durationReview && validationMeta.durationReview.actualBand;
-  const displayName = resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
+  const generatedDisplayName = readGeneratedDisplayName(validationMeta);
+  const displayName = generatedDisplayName
+    || resolveIndexEntryDisplayName({ title, topic, requestedTopic, canonicalEpisodeType });
 
   return {
     lessonId,
@@ -879,6 +884,7 @@ function buildIndexEntryForEpisodeRealPackage(values) {
     requestedTopic,
     storageKind: STORAGE_KINDS.EPISODE_REAL,
     displayName,
+    ...(generatedDisplayName ? { hasGeneratedDisplayName: true } : {}),
     createdAt: nowIso,
     savedAt: nowIso,
     isFavorite: false,
@@ -905,9 +911,23 @@ function hasCustomDisplayName(entry) {
   return Boolean(entry && entry.hasCustomDisplayName === true && String(entry.displayName || "").trim());
 }
 
+// The short name the generation pipeline gave this episode (validationMeta.displayTitle), or "".
+function readGeneratedDisplayName(validationMeta) {
+  const value = validationMeta && validationMeta.displayTitle;
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function hasGeneratedDisplayName(entry) {
+  return Boolean(entry && entry.hasGeneratedDisplayName === true && String(entry.displayName || "").trim());
+}
+
 function resolveIndexEntryDisplayName(entry) {
   // A name the user typed is kept as is; only generated names are derived.
   if (hasCustomDisplayName(entry)) {
+    return String(entry.displayName).trim();
+  }
+  // A short name from the pipeline is already final: it must not be combined with the topic.
+  if (hasGeneratedDisplayName(entry)) {
     return String(entry.displayName).trim();
   }
 

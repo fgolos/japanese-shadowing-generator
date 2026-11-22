@@ -31,6 +31,7 @@ const {
   TRANSFORMATION_COVERAGE_MAX_ITEMS
 } = require("./episodePlanContract");
 const { getSupportedGroundingModes } = require("./groundingPolicy");
+const { DISPLAY_TITLE_TARGET_CHARS } = require("./episodeDisplayTitle");
 const { FORMAT_TO_CANONICAL_EPISODE_TYPE } = require("./plannedGenerationInputContract");
 
 const EPISODE_PLANNER_PROMPT_VERSION = "episode_planner_prompt_v1";
@@ -373,6 +374,7 @@ function buildSystemPrompt(descriptors) {
     '  "selectionReason": "non-empty string",',
     '  "confidence": 0.0,',
     '  "interpretedGoal": "non-empty string",',
+    `  "titleRu": "short Russian title of the practice, at most ${DISPLAY_TITLE_TARGET_CHARS} characters",`,
     `  "groundingMode": "${groundingModes}",`,
     '  "observedMaterial": {',
     '    "grammarPoints": [],',
@@ -404,6 +406,10 @@ function buildSystemPrompt(descriptors) {
     "QUALITY RULES",
     "",
     "- interpretedGoal should describe what the learner should become able to do.",
+    `- titleRu is the name the learner sees in a list of episodes: natural Russian, at most ${DISPLAY_TITLE_TARGET_CHARS}`,
+    "  characters, naming the main situation or skill (for example a short question",
+    "  or a noun phrase), never a retelling of the whole scenario, never English.",
+    "  Do not translate Japanese phrases or proper names that belong in the title.",
     "- selectionReason should explain why the selected activity fits.",
     "- confidence (0.0-1.0) measures confidence in the interpretation, not your",
     "  confidence in producing JSON.",
