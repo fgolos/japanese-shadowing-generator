@@ -3,9 +3,16 @@ name: CI
 on:
   # master after a merge, and every pull request. Branch pushes are covered by the
   # pull_request run, so a push to a PR branch does not start a second identical run.
+  # Docs-only changes skip this workflow; docs-check.yml still runs the mojibake guard on them.
   push:
     branches: [master]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
 
 # Least-privilege: CI only needs to read the repository contents.
 permissions:
@@ -27,10 +34,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The three slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
+          # check is shorter; `npm test` locally and the master run still cover them.
           - suite: prototype
-            command: npm run check:mojibake && npm run test:m1 && npm run test:eval
-          - suite: generation
-            command: npm run test:m2
+            ffmpeg: false
+            command: >-
+              npm run check:mojibake
+              && node scripts/run-tests.js prototype/tests ${{ github.event_name == 'pull_request' && '--skip-heavy' || '' }}
+              && npm run test:eval
+          - suite: generation 1/2
+            ffmpeg: true
+            command: node scripts/run-tests.js tests/generation --shard 1/2
+          - suite: generation 2/2
+            ffmpeg: true
+            command: node scripts/run-tests.js tests/generation --shard 2/2
     # No Azure or provider secrets are configured for this job. The test suites
     # run entirely with mock/off modes (mock planner, mock generation, mock
     # speech, no AI judge) and make no provider or paid calls. System package
@@ -45,12 +62,15 @@ jobs:
           node-version: "22"
           cache: npm
 
+      # Only the generation tests encode and probe audio.
       - name: Install FFmpeg
+        if: matrix.ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
 
       - name: Verify FFmpeg installation
+        if: matrix.ffmpeg
         run: |
           command -v ffmpeg
           command -v ffprobe
