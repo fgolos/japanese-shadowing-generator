@@ -29,11 +29,12 @@ const EPISODE_SYNTHESIS_OPTIONS = {
 };
 
 // The mock planner, with a switch that makes the next planning call fail so a
-// test can simulate a failed generation deterministically, and a call counter so
-// a test can prove that an operation generated nothing.
+// test can simulate a failed generation deterministically, a call counter so
+// a test can prove that an operation generated nothing, and `titleRu`, the short
+// name a real planner proposes (the mock planner proposes none).
 function createControllableMockPlanner() {
   const mockPlanner = createMockEpisodePlanner();
-  const control = { failNextCall: false, callCount: 0 };
+  const control = { failNextCall: false, callCount: 0, titleRu: undefined };
   return {
     control,
     planEpisode(normalizedRequest, planOptions) {
@@ -46,7 +47,10 @@ function createControllableMockPlanner() {
           userMessage: "Simulated planning failure."
         };
       }
-      return mockPlanner.planEpisode(normalizedRequest, planOptions);
+      const result = mockPlanner.planEpisode(normalizedRequest, planOptions);
+      return control.titleRu !== undefined && result.ok
+        ? { ...result, plan: { ...result.plan, titleRu: control.titleRu } }
+        : result;
     }
   };
 }

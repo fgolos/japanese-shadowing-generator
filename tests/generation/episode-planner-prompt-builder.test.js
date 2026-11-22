@@ -65,6 +65,12 @@ test("auto is present in the user prompt when requested", () => {
   assert.ok(prompt.userPrompt.includes(`requestedPracticeFormat: ${AUTO_PRACTICE_FORMAT}`));
 });
 
+test("the prompt asks for a short Russian titleRu", () => {
+  const { systemPrompt } = buildEpisodePlannerPrompt(buildNormalized());
+  assert.ok(systemPrompt.includes('"titleRu"'));
+  assert.ok(systemPrompt.includes("at most 40 characters"));
+});
+
 test("target duration is present in the user prompt", () => {
   const prompt = buildEpisodePlannerPrompt(buildNormalized({ targetDurationSec: 420 }));
   assert.ok(prompt.userPrompt.includes("targetDurationSec: 420"));

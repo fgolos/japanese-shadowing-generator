@@ -138,6 +138,7 @@ enabled-state mechanism observable and testable.
   "selectionReason": "Brief user-facing explanation.",
   "confidence": 0.91,
   "interpretedGoal": "What the user appears to want to learn or practise.",
+  "titleRu": "Короткое название на русском",
   "groundingMode": "topic_inspired",
   "observedMaterial": {
     "grammarPoints": [],
@@ -171,6 +172,9 @@ Structural validation (`server/generation/episodePlanContract.js`):
 - An explicitly requested (non-`auto`) format must remain selected; any
   mismatch is rejected (`EPISODE_PLAN_FORMAT_MISMATCH`).
 - `selectionReason` and `interpretedGoal` must be non-empty.
+- `titleRu` is optional and cosmetic; any value is accepted (a missing or unusable one never rejects the plan). It is
+  the episode's short Russian name (target: up to 40 characters). Whether the text is usable is decided when the
+  episode is named, see [Episode names](#episode-names).
 - `confidence` must be a number in `[0, 1]`.
 - `groundingMode` must be a valid grounding mode.
 - `observedMaterial` and `generatedSupportingMaterial` must each be objects
@@ -178,6 +182,22 @@ Structural validation (`server/generation/episodePlanContract.js`):
   `instructions`. Extra keys are rejected.
 - `generationBrief` must be a discriminated, format-specific object whose
   `kind` equals `selectedPracticeFormat` (see below).
+
+### Episode names
+
+Every automatically named episode gets a short Russian name (`server/generation/episodeDisplayTitle.js`), the same one
+in the Windows library, card, player and publication, and on the iPhone:
+
+1. The planner proposes `titleRu`. It is used when it is natural Russian (Cyrillic, no English clause, at most 60
+   characters; the prompt asks for 40). Japanese phrases and names in Latin letters are fine.
+2. Otherwise (English, too long, missing, the mock planner) it is replaced by a Russian label from the practice format
+   and the explicit lesson number of the request, for example «Диалог по уроку 25» or «Практика речи».
+3. After generation the orchestrator writes the name into the episode (`episode.title`) and into
+   `validationMeta.displayTitle`; the library stores it as the episode's generated name
+   (`hasGeneratedDisplayName`). The audio, its timings and the topic are not touched. The first line of the exported
+   script text (`lesson.txt`) is still the generator's own title.
+4. A name the owner typed (rename) is stored as a custom name and always wins: regenerating, restoring a previous
+   version, publishing and reopening never replace it. Episodes saved before this change keep their names.
 
 ### Grounding modes
 

@@ -491,6 +491,9 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     unappliedPlanFields: [],
     warnings: []
   };
+  if (typeof plan.titleRu === "string") {
+    diagnostics.appliedPlanFields.push("titleRu");
+  }
 
   let generatorInput;
   switch (selectedPracticeFormat) {
@@ -551,7 +554,8 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
       requestedPracticeFormat: plan.requestedPracticeFormat,
       selectionReason: plan.selectionReason,
       confidence: plan.confidence,
-      interpretedGoal: plan.interpretedGoal
+      interpretedGoal: plan.interpretedGoal,
+      ...(typeof plan.titleRu === "string" ? { titleRu: plan.titleRu } : {})
     },
     adaptationDiagnostics: diagnostics
   };

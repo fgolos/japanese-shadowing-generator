@@ -361,6 +361,14 @@ test("planningMetadata is populated directly from the plan", () => {
   });
 });
 
+test("titleRu is carried into planningMetadata and reported as applied", () => {
+  const plan = buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE, { titleRu: "Заказ в кафе" });
+  const result = adaptEpisodePlanToGenerationInput(buildRequest(), plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.plannedGenerationInput.planningMetadata.titleRu, "Заказ в кафе");
+  assert.ok(result.plannedGenerationInput.adaptationDiagnostics.appliedPlanFields.includes("titleRu"));
+});
+
 test("request targetDurationSec is not labelled an applied plan field", () => {
   const result = adaptEpisodePlanToGenerationInput(buildRequest(), buildPlan(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE));
   assert.equal(result.ok, true, JSON.stringify(result));

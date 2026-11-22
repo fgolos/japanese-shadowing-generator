@@ -65,6 +65,7 @@ const ALLOWED_PLAN_KEYS = new Set([
   "selectionReason",
   "confidence",
   "interpretedGoal",
+  "titleRu",
   "groundingMode",
   "observedMaterial",
   "generatedSupportingMaterial",
@@ -585,6 +586,9 @@ function validateEpisodePlan(plan) {
       userMessage: "Episode plan interpretedGoal must be a non-empty string."
     };
   }
+
+  // titleRu is optional and cosmetic: a missing, empty or non-text value is not a reason to reject a paid plan.
+  // Whether the text is a usable short Russian name is decided when the episode is named (episodeDisplayTitle).
 
   const confidence = plan.confidence;
   if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
