@@ -137,10 +137,13 @@ After each model line the learner gets one window, the same after the slow sampl
 
 Short replies stay short ("はい。" gets about 1.4 s), a 14-unit line about 3.8 s, and long
 lines reach the cap (the episode schema allows at most 10000 ms of silence after a
-step). Real listens showed that a window twice as long for the slow sample was too
-long, and that a shorter one (1.3 x the slow line) was too short, so the two are
-deliberately equal. The numbers are a hypothesis from listening feedback (issue #72),
-not a validated optimum; the constants are at the top of
+step). Issue #72 asked for a longer window after the slow sample and a shorter one
+after the natural sample. The owner's real listens overruled that: a window twice as
+long for the slow sample was too long, and a shorter one (1.3 x the slow line) was
+too short, while 1000 ms + 1.5 x the natural line felt right after both. So the two
+are deliberately equal, a conscious deviation from the issue wording; the tests pin
+that equality. The numbers remain a hypothesis from listening feedback, not a
+validated optimum; the constants are at the top of
 `dialoguePracticeEpisodeBuilder.js`. The two natural passes have zero pauses, so the
 first and last continuous listenings contain no learner windows. Longer windows only
 lengthen future audio: already published MP3s are not regenerated. The windows are
