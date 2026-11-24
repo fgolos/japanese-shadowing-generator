@@ -12,11 +12,12 @@ const {
   calculateGuidedPauseMs,
   INTRO_TEXT_RU,
   OUTRO_TEXT_RU,
-  MIN_GUIDED_PAUSE_MS,
-  MAX_SHADOW_PAUSE_MS,
-  MAX_REPEAT_PAUSE_MS,
-  REPEAT_PAUSE_SCALE
+  MAX_GUIDED_PAUSE_MS,
+  REPEAT_SYNTHESIS_SPEED
 } = require("../../server/generation/dialoguePracticeEpisodeBuilder");
+const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
+const { assembleLosslessEpisodeWav } = require("../../server/generation/episodeAudioAssembler");
+const { buildEpisodeTimingMap } = require("../../server/generation/episodeTimingMapBuilder");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 const { composeEpisodeScaffolding } = require("../../server/generation/episodeScaffoldingComposer");
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
@@ -149,65 +150,79 @@ test("Japanese A and B keep their voices through all three stages, and the two n
 });
 
 // ---------------------------------------------------------------------------
-// Timing: repeat +20%, shadow unchanged
+// Timing: one learner window per model line, scaled with its spoken length
 // ---------------------------------------------------------------------------
 
-// The pause calculation before this change: repeat clamp(base * 1.1, 900, 5600),
-// shadow clamp(base * 0.9, 900, 5600), base = 800 + 120 per Japanese character.
-function previousPauseMs(japanese, mode) {
-  const chars = (japanese.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g) || []).length;
-  const base = 800 + chars * 120;
-  return Math.max(900, Math.min(5600, Math.round(base * (mode === "shadow" ? 0.9 : 1.1))));
-}
+const SHORT_LINE = "はい。";
+const MEDIUM_LINE = "今週末、何か予定がありますか。";
+const LONG_LINE = "十時に駅の改札口の前で友だちと会う約束をしています。";
 
-test("repeat pauses are about 20% longer than before for short, medium and long lines", () => {
-  const cases = [
-    "どこで会いますか。",
-    "今週末、何か予定がありますか。",
-    "十時に駅の改札口の前で友だちと会う約束をしています。"
-  ];
-  const repeats = cases.map((japanese) => {
-    const before = previousPauseMs(japanese, "repeat");
-    const after = calculateGuidedPauseMs(japanese, null, "repeat");
-    assert.ok(Math.abs(after / before - 1.2) < 0.01, `${japanese}: ${before} -> ${after}`);
-    return after;
-  });
-  assert.ok(repeats[0] < repeats[1] && repeats[1] < repeats[2], "pauses still grow with sentence length");
+test("a long line gets time to repeat in full, a short one stays short", () => {
+  const window = (japanese) => calculateGuidedPauseMs(japanese, null);
+
+  // The long line is 36 speech units, 4.9 s at natural speed; the learner gets that
+  // and a half again, plus a reaction gap.
+  assert.ok(window(LONG_LINE) >= 7500, `long line window ${window(LONG_LINE)} ms`);
+  assert.ok(window(LONG_LINE) > 36 * 135);
+  assert.ok(window(SHORT_LINE) <= 1500, `short reply window ${window(SHORT_LINE)} ms`);
+  assert.ok(window(SHORT_LINE) < window(MEDIUM_LINE) && window(MEDIUM_LINE) < window(LONG_LINE), "windows grow with the line");
 });
 
-test("the repeat cap rises by the same 20%, and the floor and shadow cap are unchanged", () => {
-  assert.equal(REPEAT_PAUSE_SCALE, 1.1 * 1.2);
-  assert.equal(MAX_REPEAT_PAUSE_MS, 5600 * 1.2);
-  assert.equal(MAX_SHADOW_PAUSE_MS, 5600);
-  assert.equal(MIN_GUIDED_PAUSE_MS, 900);
+test("an explicit speech estimate overrides the text estimate; the cap holds", () => {
+  assert.ok(MAX_GUIDED_PAUSE_MS <= 10000, "within the episode schema limit");
+  assert.equal(calculateGuidedPauseMs("あ".repeat(80), null), MAX_GUIDED_PAUSE_MS);
 
-  const veryLong = "あ".repeat(80);
-  assert.equal(calculateGuidedPauseMs(veryLong, null, "repeat"), MAX_REPEAT_PAUSE_MS);
-  assert.equal(calculateGuidedPauseMs(veryLong, null, "shadow"), MAX_SHADOW_PAUSE_MS);
-
-  // A tiny estimate still gets the floor.
-  assert.equal(calculateGuidedPauseMs("はい。", 100, "repeat"), MIN_GUIDED_PAUSE_MS);
-  assert.equal(calculateGuidedPauseMs("はい。", 100, "shadow"), MIN_GUIDED_PAUSE_MS);
+  assert.equal(calculateGuidedPauseMs("はい。", 100), 1000 + 150, "a tiny estimate still leaves the reaction gap");
+  assert.ok(calculateGuidedPauseMs(SHORT_LINE, 4000) > calculateGuidedPauseMs(SHORT_LINE, null));
 });
 
-test("shadow pauses are exactly what they were; only repeat pauses changed", () => {
+test("the slow and the natural sample of a line get the same window; the natural passes stay silent", () => {
   const episode = buildEpisode();
+  assert.equal(validateEpisodeV1(episode).valid, true, validateEpisodeV1(episode).diagnostics.join(" | "));
+
   const guided = episode.sections[2].steps;
   const repeat = guided.filter((step) => step.interaction === "repeat");
   const shadow = guided.filter((step) => step.interaction === "shadow");
 
   PAIRS.forEach(([japanese], index) => {
-    assert.equal(shadow[index].pauseAfterMs, previousPauseMs(japanese, "shadow"), `shadow ${index + 1}`);
-    assert.equal(repeat[index].pauseAfterMs, calculateGuidedPauseMs(japanese, null, "repeat"));
-    assert.ok(repeat[index].pauseAfterMs > previousPauseMs(japanese, "repeat") || repeat[index].pauseAfterMs === MAX_REPEAT_PAUSE_MS);
+    assert.equal(repeat[index].pauseAfterMs, calculateGuidedPauseMs(japanese, null));
+    assert.equal(shadow[index].pauseAfterMs, repeat[index].pauseAfterMs);
   });
-
-  const total = (steps) => steps.reduce((sum, step) => sum + step.pauseAfterMs, 0);
-  const previousRepeatTotal = PAIRS.reduce((sum, [japanese]) => sum + previousPauseMs(japanese, "repeat"), 0);
-  const ratio = total(repeat) / previousRepeatTotal;
-  assert.ok(ratio > 1.18 && ratio < 1.22, `repeat total ${previousRepeatTotal} -> ${total(repeat)} (${ratio.toFixed(3)})`);
+  assert.equal(repeat[0].synthesisSpeed, REPEAT_SYNTHESIS_SPEED);
   assert.equal(shadow[0].synthesisSpeed, 1);
-  assert.ok(repeat[0].synthesisSpeed < 1);
+
+  for (const section of [episode.sections[1], episode.sections[3]]) {
+    assert.ok(section.steps.every((step) => step.pauseAfterMs === 0 && step.expectsLearnerResponse === false));
+  }
+});
+
+test("the new windows are real silence in the audio and the timing map stays contiguous", () => {
+  const episode = buildEpisode();
+  const composed = composeEpisodeScaffolding(episode, EPISODE_PREVIEW_SYNTHESIS_OPTIONS);
+  const { playbackInstances, synthesisPlan } = composed;
+
+  const synthesizedByKey = {};
+  for (const request of synthesisPlan.synthesisRequests) {
+    synthesizedByKey[request.synthesisKey] = synthesizeMockSpeechWav(request);
+  }
+  const assembled = assembleLosslessEpisodeWav({
+    playbackInstances,
+    instanceToSynthesis: synthesisPlan.instanceToSynthesis,
+    synthesizedByKey
+  });
+  const map = buildEpisodeTimingMap(episode, playbackInstances, assembled.timingRecords, assembled.totalDurationMs);
+
+  let previousEndMs = 0;
+  for (const instance of map.instances) {
+    assert.equal(instance.startMs, previousEndMs, `${instance.instanceId} starts where the previous one ended`);
+    assert.ok(instance.speechEndMs <= instance.endMs);
+    assert.ok(Math.abs(instance.actualPauseAfterMs - instance.requestedPauseAfterMs) <= 1, `${instance.instanceId} pause`);
+    previousEndMs = instance.endMs;
+  }
+  assert.equal(previousEndMs, assembled.totalDurationMs);
+
+  const learnerWindows = map.instances.filter((instance) => instance.requestedPauseAfterMs > 0);
+  assert.equal(learnerWindows.length, PAIRS.length * 2);
 });
 
 // ---------------------------------------------------------------------------

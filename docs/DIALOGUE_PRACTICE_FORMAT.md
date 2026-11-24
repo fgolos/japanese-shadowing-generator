@@ -125,21 +125,27 @@ Vocabulary are unchanged.
 
 ## Timing
 
-Pauses exist only in the guided stage. For a line the base pause is
-`1.45 x estimated speech ms`, or `800 + 120 x Japanese characters` when no estimate
-is available (the assembler passes no estimate, so the character formula is what
-runs).
+Pauses exist only in the guided stage, and the windows are derived from how long the
+line takes to say. A line is scored in speech units (about one mora each: kana 1,
+kanji 2, a comma 2, small ゃゅょ 0) at 135 ms per unit, which gives its natural-speed
+duration; an explicit `estimatedJapaneseSpeechDurationMs` replaces that estimate.
 
-| Pass | Pause | Floor | Cap |
-| --- | --- | --- | --- |
-| Repeat (slower) | base x 1.32 | 900 ms | 6720 ms |
-| Shadow (natural) | base x 0.9 | 900 ms | 5600 ms |
+After each model line the learner gets one window, the same after the slow sample
+(repeat, 0.9x) and after the natural sample (shadow):
 
-The repeat factor was 1.1; 1.32 is that plus 20%, an initial hypothesis from
-listening feedback rather than a validated optimum, and its cap rises by the same
-20% so long lines get the increase too. The shadow pause is deliberately unchanged.
-The constants are `REPEAT_PAUSE_SCALE` and `MAX_REPEAT_PAUSE_MS` in
-`dialoguePracticeEpisodeBuilder.js`. The two natural passes have zero pauses.
+`1000 ms + 1.5 x natural line`, capped at 8000 ms.
+
+Short replies stay short ("はい。" gets about 1.4 s), a 14-unit line about 3.8 s, and long
+lines reach the cap (the episode schema allows at most 10000 ms of silence after a
+step). Real listens showed that a window twice as long for the slow sample was too
+long, and that a shorter one (1.3 x the slow line) was too short, so the two are
+deliberately equal. The numbers are a hypothesis from listening feedback (issue #72),
+not a validated optimum; the constants are at the top of
+`dialoguePracticeEpisodeBuilder.js`. The two natural passes have zero pauses, so the
+first and last continuous listenings contain no learner windows. Longer windows only
+lengthen future audio: already published MP3s are not regenerated. The windows are
+silence the assembler inserts and the timing map is built from the assembled audio, so
+text sync follows them exactly.
 
 ## Japanese meta-language rejection
 
