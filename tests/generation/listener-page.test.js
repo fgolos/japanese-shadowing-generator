@@ -1304,6 +1304,28 @@ test("the lines show furigana that can be hidden and shown; the choice is rememb
   });
 });
 
+test("the text view is compact (issue #80): flat lines, readable kanji with room for furigana, no secondary header, 44px targets", () => {
+  const css = read("css/app.css");
+  // The lines are plain text, not a card each: no border and little padding per line, almost no gap between lines.
+  const line = css.match(/\.line\s*\{[^}]*\}/);
+  assert.ok(line, "the .line rule exists");
+  assert.doesNotMatch(line[0], /border:\s*1px|background:\s*#fff/, "no frame or white card is drawn around every line");
+  const minHeight = line[0].match(/min-height:\s*(\d+)px/);
+  assert.ok(minHeight && Number(minHeight[1]) >= 44, "a line stays a 44px-or-larger tap target");
+  // Compactness never comes out of the Japanese text itself: the kanji size and the furigana room stay.
+  const lineText = css.match(/\.line-text\s*\{[^}]*\}/);
+  const font = lineText && lineText[0].match(/font:\s*400\s+([\d.]+)rem\/([\d.]+)/);
+  assert.ok(font && Number(font[1]) >= 1.3, "the kanji keep their readable size");
+  assert.ok(font && Number(font[2]) >= 2, "the line height keeps the furigana above the text, never over the previous line");
+  // The artwork, title and chips leave the text view (the list and the mini player still name the episode).
+  assert.match(css, /\.now\[data-view="text"\] \.now-head \{ display: none; \}/);
+  // The playback buttons shrink in the text view but stay comfortable to press.
+  for (const rule of css.match(/\.now\[data-view="text"\] \.btn-(?:play|round)\s*\{[^}]*\}/g) || []) {
+    const size = rule.match(/width:\s*(\d+)px/);
+    assert.ok(size && Number(size[1]) >= 44, `a tappable size in: ${rule}`);
+  }
+});
+
 test("the current line is highlighted as the recording plays, and a tap on a line jumps to it and plays", async () => {
   await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
     await until(() => page.$("np-lines").children.length === 3, "the lines");

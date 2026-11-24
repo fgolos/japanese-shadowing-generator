@@ -219,29 +219,36 @@ input[type="range"]:disabled { opacity: 0.5; cursor: default; }
 .now-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 999px; background: var(--paper-deep); }
 .tab { min-height: 44px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .tab[aria-pressed="true"] { background: #fff; color: var(--indigo-dark); box-shadow: 0 1px 3px rgba(27, 35, 48, 0.18); }
-.np-text { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.np-text { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .text-bar { display: flex; justify-content: flex-end; }
-.lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* Compact reading (issue #80): the lines are flat text, not cards. No border or white box per line, little padding,
+   almost no gap — the kanji size and the furigana room above them stay untouched. ≥ 44px tap targets. */
+.lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .line {
-  display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: var(--tap); padding: 8px 12px; text-align: left;
-  font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+  display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 44px; padding: 2px 10px; text-align: left;
+  font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: 10px; cursor: pointer;
 }
 .line:disabled { color: var(--ink); opacity: 1; cursor: default; }
-.line.active { background: var(--indigo-soft); border-color: var(--indigo); box-shadow: inset 4px 0 0 var(--indigo); }
+.line.active { background: var(--indigo-soft); box-shadow: inset 4px 0 0 var(--indigo); }
 .line-role { flex: none; min-width: 1.6em; color: var(--muted); font-size: 0.8rem; text-align: center; }
 .line-text { min-width: 0; font: 400 1.3rem/2.1 var(--jp); overflow-wrap: anywhere; }
 .line-text[lang="ru"], .line-text[lang="en"] { font: 400 1rem/1.5 var(--ui); color: var(--muted); }
 .line-text rt { font-size: 0.55em; color: var(--muted); }
 .lines.no-furigana rt { display: none; }
 .lines.is-static .line { cursor: default; }
-/* The text view gives the room to the text: the artwork goes, the controls stay in reach at the bottom. */
+/* The text view gives the room to the text (issue #80): the artwork, title and chips go (the list and the mini player
+   still name the episode), the chrome shrinks, and the controls stay in reach at the bottom with ≥ 44px targets. */
 .now[data-view="text"] { overflow: hidden; }
-.now[data-view="text"] .now-inner { height: 100%; min-height: 0; }
-.now[data-view="text"] .art, .now[data-view="text"] .chips { display: none; }
-.now[data-view="text"] .now-title { font-size: 1.05rem; }
+.now[data-view="text"] .now-inner { height: 100%; min-height: 0; gap: 8px; padding-left: calc(12px + var(--safe-left)); padding-right: calc(12px + var(--safe-right)); }
+.now[data-view="text"] .now-head { display: none; }
 .now[data-view="text"] .np-text { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
-.now[data-view="text"] .now-body { margin-top: 0; gap: 8px; }
+.now[data-view="text"] .now-body { margin-top: 0; gap: 4px; }
 .now[data-view="text"] .np-status { min-height: 0; }
+.now[data-view="text"] .controls { gap: 20px; }
+.now[data-view="text"] .btn-play { width: 56px; height: 56px; }
+.now[data-view="text"] .btn-play .icon { width: 30px; height: 30px; }
+.now[data-view="text"] .btn-round { width: 48px; height: 48px; }
+.now[data-view="text"] .btn-round .icon { width: 28px; height: 28px; }
 
 /* ---- the page when the phone lies on its side: the sheet becomes two columns ---- */
 @media (orientation: landscape) and (max-height: 540px) {
@@ -254,8 +261,7 @@ input[type="range"]:disabled { opacity: 0.5; cursor: default; }
   .btn-back { grid-area: back; justify-self: start; }
   .now-tabs { grid-area: tabs; }
   .np-text { grid-area: head; }
-  .now[data-view="text"] .now-inner { align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
-  .now[data-view="text"] .now-head { display: none; }
+  .now[data-view="text"] .now-inner { align-content: stretch; grid-template-rows: auto minmax(0, 1fr); gap: 6px 24px; }
   .now[data-view="text"] .now-body { align-content: end; }
   .now-head { grid-area: head; grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left; align-items: center; gap: 14px; }
   .art { --art: 88px; border-radius: 20px; }
