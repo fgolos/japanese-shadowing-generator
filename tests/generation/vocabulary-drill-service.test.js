@@ -150,7 +150,9 @@ test("generateLessonService succeeds for mocked real AI vocabulary episode with 
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
     episodeGenerationMode: "real",
-    targetDurationSec: 180
+    targetDurationSec: 180,
+    // The mocked provider returns the normal (7-item) set; the default is long (#82).
+    practiceLength: "normal"
   });
 
   assert.equal(res.status, "ok", JSON.stringify(res, null, 2));

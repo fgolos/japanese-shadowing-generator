@@ -4,7 +4,9 @@ Episode runtime is no longer a controlled target. The exact-minute-duration
 target model and the whole-practice **replay-pass product model** have both been
 **removed**. How much unique content an episode contains is chosen up front by
 `practiceLength` (`short` | `normal` | `long`); the resulting runtime is a
-best-effort, **observational** consequence of that content volume.
+best-effort, **observational** consequence of that content volume. Since
+issue #82 the creation form offers no length choice: a request without an
+explicit `practiceLength` creates a **long** episode.
 
 Duration budgeting therefore only ever *observes* (estimates/measures) the
 playback duration of the already-built canonical episode. It never duplicates
@@ -33,7 +35,9 @@ Observation runs in two phases:
 | transformation items| 5     | 8      | 12   |
 | dialogue lines      | 6     | 8      | 12   |
 
-`normal` preserves the historical baseline. A legacy `targetDurationSec` is still
+`normal` preserves the historical baseline; **`long` is the default** for any
+request that does not name a length (issue #82). `short` and `normal` remain
+valid explicit API inputs. A legacy `targetDurationSec` is still
 accepted purely for backward compatibility and mapped to a `practiceLength`
 (`180 -> short`, `300 -> normal`, `420 -> long`); an explicit valid
 `practiceLength` always wins. The legacy mapping never activates replay passes,

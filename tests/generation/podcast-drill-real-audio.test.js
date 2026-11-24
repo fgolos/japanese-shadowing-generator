@@ -143,6 +143,8 @@ test("service progressive real flow accepts the stable core pair count and budge
     grammarTarget: "～といいですね",
     learnerLevel: "genki_16",
     targetDurationSec: 420,
+    // The adapter fixture returns the normal (8-pair) core; the default is long (#82).
+    practiceLength: "normal",
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
     episodeGenerationMode: "real"
@@ -318,6 +320,76 @@ test("podcast drill service resolves targetDurationSec from settings for pass1 a
   assert.equal(seenPass2TargetDurationSec, 420);
   assert.equal(res.status, "error");
   assert.equal(res.generationResult.diagnostics.stage, "pass2_assembly");
+});
+
+test("a legacy top-level targetDurationSec keeps its historical content volume in the direct service path (issue #82)", async () => {
+  const EPISODE_PREVIEW_SYNTHESIS_OPTIONS = {
+    defaults: {
+      locale: "ja-JP",
+      outputFormat: "riff-24khz-16bit-mono-pcm",
+      synthesisSettingsVersion: 1
+    },
+    roleVoiceMap: {
+      narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+      narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
+      speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
+      speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
+    }
+  };
+
+  // Without an explicit practiceLength, 300 must map to the normal (8-pair)
+  // volume rather than silently becoming a long episode now that long is the
+  // default. The injected provider returns exactly the normal set, so the run
+  // only succeeds when the mapping is honored.
+  const sentencePairs = Array.from({ length: 8 }).map((_unused, index) => ({
+    russianMeaning: `Надеюсь, пункт ${index + 1} пройдёт хорошо.`,
+    japaneseSentence: `予定${index + 1}がうまくいくといいですね。`,
+    targetEvidenceSpansJa: ["といい"],
+    estimatedJapaneseSpeechDurationMs: 2500 + index
+  }));
+  const adapter = {
+    mode: "real",
+    generatePass1: async () => ({
+      rawOutput: JSON.stringify({ sentencePairs, diagnostics: [], warnings: [] })
+    }),
+    reviewProgressiveGrammarDrill: async ({ items }) => ({
+      rawOutput: JSON.stringify(items.map((item) => ({
+        id: item.id,
+        valid: true,
+        checks: {
+          requestedGrammarUsedCorrectly: true,
+          evidenceSpansAccurate: true,
+          requestedVariantOrNuancePreserved: true,
+          naturalJapanese: true,
+          russianMeaningAligned: true,
+          learnerLevelAppropriate: true
+        },
+        reason: null
+      })))
+    })
+  };
+
+  const service = createGenerateLessonService(
+    { GENERATION_MODE: "real" },
+    { adapter, episodeMode: "podcast_drill_real", episodeSynthesisOptions: EPISODE_PREVIEW_SYNTHESIS_OPTIONS }
+  );
+  const res = await service.generateLesson({
+    topic: "週末",
+    canonicalEpisodeType: "progressive_grammar_drill",
+    grammarTarget: "～といいですね",
+    learnerLevel: "genki_16",
+    targetDurationSec: 300,
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    episodeGenerationMode: "real"
+  });
+
+  assert.equal(res.status, "ok", JSON.stringify(res.errorCodes || res.diagnostics));
+  const jaTexts = new Set(res.generationResult.episode.sections[1].steps
+    .filter((step) => step.role === "speaker_male_ja" || step.role === "speaker_female_ja")
+    .map((step) => step.text));
+  assert.equal(jaTexts.size, 8, "the legacy 300 duration selects the normal 8-pair volume");
+  assert.equal(res.validationMeta.durationReview.practiceLength, "normal");
 });
 
 module.exports = {};

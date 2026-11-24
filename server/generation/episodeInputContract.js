@@ -249,8 +249,8 @@ function normalizeTargetDurationSec(value) {
 // Resolve the content-volume mode (practiceLength). An explicitly supplied valid
 // practiceLength ALWAYS takes precedence. When it is absent, a supplied legacy
 // targetDurationSec is mapped to a practiceLength purely as temporary
-// compatibility input. Otherwise the safe default ("normal") applies. The legacy
-// mapping only selects a content volume; it never re-introduces a duration target.
+// compatibility input. Otherwise the default ("long", issue #82) applies. The
+// legacy mapping only selects a content volume; it never re-introduces a duration target.
 function normalizePracticeLength(rawPracticeLength, legacyTargetDurationSec, legacyDurationSupplied) {
   if (typeof rawPracticeLength !== "undefined") {
     if (!isValidPracticeLength(rawPracticeLength)) {

@@ -226,6 +226,8 @@ test("the real service routes progressive Russian cues to narrator_ru with the p
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
     episodeGenerationMode: "real",
+    // The injected adapter returns the normal (8-pair) set; the default is long (#82).
+    practiceLength: "normal",
     settings: { learnerLevel: "genki_16" }
   });
 
@@ -319,6 +321,7 @@ test("pause calculation is deterministic and bounded", () => {
 test("unique sentence count is a stable core independent of target duration", () => {
   // Stage 4: targetDurationSec no longer changes how many unique sentences the
   // builder renders. Playback duration is scaled downstream by the budgeter.
+  // The builder's default volume is long (12 pairs, issue #82).
   const base = {
     topic: "勉強",
     grammarTarget: "〜たり〜たりする",
@@ -332,9 +335,13 @@ test("unique sentence count is a stable core independent of target duration", ()
 
   const countItems = (episode) => Math.floor(episode.sections[1].steps.length / 3);
 
-  assert.equal(countItems(episode3), 8);
-  assert.equal(countItems(episode5), 8);
-  assert.equal(countItems(episode7), 8);
+  assert.equal(countItems(episode3), 12);
+  assert.equal(countItems(episode5), 12);
+  assert.equal(countItems(episode7), 12);
+
+  // An explicit old volume still selects its historical count.
+  const explicitNormal = buildProgressiveGrammarDrillEpisode({ ...base, practiceLength: "normal" });
+  assert.equal(countItems(explicitNormal), 8);
 });
 
 test("duplicate provider pairs are removed", () => {

@@ -20,7 +20,7 @@ function savedInputs(overrides) {
     schemaVersion: 1,
     input: { text: "買い物の練習", images: [] },
     practiceFormat: "auto",
-    practiceLength: "normal",
+    practiceLength: "long",
     ...overrides
   };
 }
@@ -30,16 +30,15 @@ function loadedImages(model) {
 }
 
 test("text-only, image-only, and combined inputs prefill the form without limitations", () => {
-  assert.deepEqual(app.buildReusedInputsFormModel(savedInputs()), {
+  assert.deepEqual(app.buildReusedInputsFormModel(savedInputs({ practiceLength: "long" })), {
     text: "買い物の練習",
     images: [],
     practiceFormat: "auto",
-    practiceLength: "normal",
     savedImageCount: 0,
     limitations: []
   });
 
-  const imageOnly = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [IMAGE_A] } }));
+  const imageOnly = app.buildReusedInputsFormModel(savedInputs({ input: { text: "", images: [IMAGE_A] }, practiceLength: "long" }));
   assert.equal(imageOnly.text, "");
   assert.deepEqual(imageOnly.images, [{ ...IMAGE_A, byteLength: 30 }]);
   assert.deepEqual(imageOnly.limitations, []);
@@ -49,8 +48,27 @@ test("text-only, image-only, and combined inputs prefill the form without limita
   );
   assert.equal(combined.text, "買い物の練習");
   assert.deepEqual(loadedImages(combined), [IMAGE_B]);
-  assert.equal(combined.practiceLength, "long");
+  assert.equal("practiceLength" in combined, false);
   assert.deepEqual(combined.limitations, []);
+});
+
+test("a saved short or normal length is not restored: the notice explains new episodes are long (issue #82)", () => {
+  for (const [saved, label] of [["short", "«Короткое»"], ["normal", "«Обычное»"]]) {
+    const model = app.buildReusedInputsFormModel(savedInputs({ practiceLength: saved }));
+    assert.equal("practiceLength" in model, false, `${saved} is not restored into the form`);
+    assert.equal(model.limitations.length, 1, saved);
+    assert.ok(model.limitations[0].includes(label), saved);
+    assert.match(model.limitations[0], /каждое новое занятие создаётся длинным/);
+  }
+
+  // A saved long length matches the new behaviour, so there is nothing to explain.
+  const long = app.buildReusedInputsFormModel(savedInputs({ practiceLength: "long" }));
+  assert.deepEqual(long.limitations, []);
+
+  // An episode saved without any length also needs no notice.
+  const absent = savedInputs();
+  delete absent.practiceLength;
+  assert.deepEqual(app.buildReusedInputsFormModel(absent).limitations, []);
 });
 
 test("several saved images are all loaded, in their saved order", () => {
@@ -109,10 +127,10 @@ test("a saved format or length the form cannot select falls back with an explici
   );
 
   assert.equal(model.practiceFormat, "auto");
-  assert.equal(model.practiceLength, "normal");
+  assert.equal("practiceLength" in model, false);
   assert.equal(model.limitations.length, 2);
   assert.match(model.limitations[0], /«retired_format» недоступен в этой форме, поэтому выбран режим «Авто»/);
-  assert.match(model.limitations[1], /«epic» недоступна в этой форме, поэтому выбрана «Обычное»/);
+  assert.match(model.limitations[1], /«epic», но длина больше не выбирается: каждое новое занятие создаётся длинным/);
 });
 
 test("new image files are added until a limit is reached, and every rejection names the file and the reason", () => {

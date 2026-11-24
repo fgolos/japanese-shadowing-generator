@@ -23,18 +23,12 @@ test("universal text, image, and practice format controls are visible", () => {
   assert.equal(html.includes("id=\"contentSourceSelect\""), false);
 });
 
-test("practice length selector exposes short, normal, and long options with normal as default", () => {
+test("practice length selector is gone: every new episode is created long (issue #82)", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"practiceLengthSelect\""));
-  assert.ok(html.includes("Длина занятия"));
-  assert.ok(html.includes("value=\"short\""));
-  assert.ok(html.includes("value=\"normal\" selected"));
-  assert.ok(html.includes("value=\"long\""));
-  assert.ok(html.includes(">Короткое<"));
-  assert.ok(html.includes(">Обычное<"));
-  assert.ok(html.includes(">Длинное<"));
-  // The retired minute-duration selector must be gone.
+  assert.equal(html.includes("id=\"practiceLengthSelect\""), false);
+  assert.equal(html.includes("Длина занятия"), false);
+  // The retired minute-duration selector must also stay gone.
   assert.equal(html.includes("id=\"durationSelect\""), false);
 });
 

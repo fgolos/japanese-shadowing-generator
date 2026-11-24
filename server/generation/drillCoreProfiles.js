@@ -12,11 +12,14 @@
 // import the per-length counts from here rather than redefining local literals.
 
 const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
-const DEFAULT_PRACTICE_LENGTH = "normal";
+// Issue #82: every new episode defaults to the "long" content volume. "short"
+// and "normal" remain valid explicit API inputs (and the legacy duration
+// mapping below) so saved requests and old test scenarios keep working.
+const DEFAULT_PRACTICE_LENGTH = "long";
 
-// Per-drill unique-content counts by content-volume mode. "normal" intentionally
-// preserves the established baseline counts exactly so existing behavior is
-// unchanged for the default selection.
+// Per-drill unique-content counts by content-volume mode. "normal" preserves the
+// established baseline counts exactly so explicit legacy requests are unchanged;
+// the default selection is "long".
 const DRILL_CONTENT_PROFILES = Object.freeze({
   progressive: Object.freeze({ short: 5, normal: 8, long: 12 }),
   vocabulary: Object.freeze({ short: 5, normal: 7, long: 10 }),
@@ -56,7 +59,7 @@ function practiceLengthFromLegacyDurationSec(value) {
 // Resolve the effective practiceLength from a generation-input-like object.
 // Precedence: an explicit valid practiceLength ALWAYS wins; otherwise the legacy
 // targetDurationSec mapping is used purely as temporary compatibility input;
-// otherwise the safe default ("normal") applies.
+// otherwise the default ("long") applies.
 function resolvePracticeLength(input) {
   const source = input && typeof input === "object" ? input : {};
   if (isValidPracticeLength(source.practiceLength)) {

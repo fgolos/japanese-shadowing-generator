@@ -161,7 +161,10 @@ async function runService({ adapter, composer, rubyAnnotator }) {
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
     episodeGenerationMode: "real",
-    targetDurationSec: 180
+    targetDurationSec: 180,
+    // The adapter fixture returns the normal (7-item) vocabulary set; since
+    // issue #82 the default is long, so the old volume is named explicitly.
+    practiceLength: "normal"
   });
 }
 

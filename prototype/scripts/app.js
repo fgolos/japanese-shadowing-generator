@@ -38,8 +38,11 @@
   // the user, never dropped silently.
   const REFERENCE_IMAGE_MAX_COUNT = 6;
   const REFERENCE_IMAGE_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
-  const PRACTICE_LENGTHS = Object.freeze(["short", "normal", "long"]);
-  const DEFAULT_PRACTICE_LENGTH = "normal";
+  // Issue #82: the form no longer offers a practice-length choice. The request
+  // omits practiceLength entirely and the server creates every new episode with
+  // the "long" content volume. These labels only describe a saved old length in
+  // the reuse notice.
+  const PRACTICE_LENGTH_LABELS_RU = Object.freeze({ short: "Короткое", normal: "Обычное", long: "Длинное" });
   const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
   // "Следить за текстом": scroll the transcript to the line being spoken. Off unless the learner turns it on.
   const FOLLOW_TRANSCRIPT_STORAGE_KEY = "jsg.playback.followTranscript";
@@ -53,9 +56,9 @@
 
   // Universal episode request builder for POST /api/generate-episode.
   // Produces the canonical universal request: free-form text plus the browser's
-  // images in the order shown, an explicit-or-Auto practice format, and a
-  // content-volume practice length (short/normal/long). Practice length selects
-  // HOW MUCH unique content is generated; episode runtime is an observational
+  // images in the order shown and an explicit-or-Auto practice format. The form
+  // sends no practiceLength: the server generates every new episode with the
+  // "long" content volume (issue #82). Episode runtime is an observational
   // consequence, not a target. No content-source category and no client-side Auto
   // resolution are involved.
   function buildUniversalEpisodeRequestPayload(options) {
@@ -82,10 +85,6 @@
       },
       practiceFormat
     };
-
-    if (typeof cfg.practiceLength === "string" && cfg.practiceLength.trim()) {
-      payload.practiceLength = cfg.practiceLength.trim();
-    }
 
     // The explicit Mixed Review intent (catalog topic ids only). It only applies to an
     // Active Production Drill, so it is never sent with any other format.
@@ -191,12 +190,13 @@
     }
 
     const savedPracticeLength = String(source.practiceLength || "").trim();
-    let practiceLength = DEFAULT_PRACTICE_LENGTH;
-    if (PRACTICE_LENGTHS.includes(savedPracticeLength)) {
-      practiceLength = savedPracticeLength;
-    } else if (savedPracticeLength) {
+    if (savedPracticeLength && savedPracticeLength !== "long") {
+      const savedLengthLabel = Object.prototype.hasOwnProperty.call(PRACTICE_LENGTH_LABELS_RU, savedPracticeLength)
+        ? "«" + PRACTICE_LENGTH_LABELS_RU[savedPracticeLength] + "»"
+        : "«" + savedPracticeLength + "»";
       limitations.push(
-        "Сохранённая длина занятия «" + savedPracticeLength + "» недоступна в этой форме, поэтому выбрана «Обычное»."
+        "У этого занятия сохранена длина " + savedLengthLabel
+        + ", но длина больше не выбирается: каждое новое занятие создаётся длинным."
       );
     }
 
@@ -204,7 +204,6 @@
       text: typeof input.text === "string" ? input.text : "",
       images,
       practiceFormat,
-      practiceLength,
       savedImageCount,
       // Saved Mixed Review topic ids (only meaningful with Active Production Drill);
       // the key is absent for every other episode.
@@ -778,7 +777,6 @@
     practiceFormatSelect: document.getElementById("practiceFormatSelect"),
     practiceFormatHelp: document.getElementById("practiceFormatHelp"),
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
-    practiceLengthSelect: document.getElementById("practiceLengthSelect"),
     generateBtn: document.getElementById("generateBtn"),
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
@@ -1361,9 +1359,6 @@
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.value = PRACTICE_FORMATS.AUTO;
     }
-    if (dom.practiceLengthSelect) {
-      dom.practiceLengthSelect.value = DEFAULT_PRACTICE_LENGTH;
-    }
     clearReferenceImageState();
     renderReuseInputsNotice();
   }
@@ -1392,9 +1387,6 @@
     }
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.value = model.practiceFormat;
-    }
-    if (dom.practiceLengthSelect) {
-      dom.practiceLengthSelect.value = model.practiceLength;
     }
     state.reuseSource = {
       lessonId: source.lessonId,
@@ -1771,11 +1763,6 @@
             dom.practiceFormatSelect.value = format;
           }
           updateGenerationFormState();
-        },
-        setLength: function (length) {
-          if (dom.practiceLengthSelect) {
-            dom.practiceLengthSelect.value = length;
-          }
         },
         isBusy: function () { return state.isGenerating; },
         isReusing: function () { return Boolean(state.reuseSource); },
@@ -3626,7 +3613,6 @@
   function setGenerationControlsEnabled(enabled) {
     const controls = [
       dom.practiceFormatSelect,
-      dom.practiceLengthSelect,
       dom.universalTextInput,
       dom.universalImageSelectBtn,
       dom.universalImageRemoveBtn
@@ -4094,11 +4080,6 @@
       });
   }
 
-  function getSelectedPracticeLengthFromDom() {
-    const raw = dom.practiceLengthSelect ? String(dom.practiceLengthSelect.value || "").trim() : "";
-    return PRACTICE_LENGTHS.includes(raw) ? raw : DEFAULT_PRACTICE_LENGTH;
-  }
-
   function getProgressStageLabel(stage) {
     const key = normalizeProgressStage(stage);
     if (Object.prototype.hasOwnProperty.call(PROGRESS_STAGE_LABELS, key)) {
@@ -4393,7 +4374,6 @@
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
-      practiceLength: getSelectedPracticeLengthFromDom(),
       mixedReview: state.mixedReview,
       studySelection: state.studySelection
     });

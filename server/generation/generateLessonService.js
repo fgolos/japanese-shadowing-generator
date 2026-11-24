@@ -269,9 +269,17 @@ function createGenerateLessonService(env, options) {
     const requestedTopic = String((input && (input.requestedTopic || input.topic)) || "").trim();
     const requestId = crypto.randomUUID();
     const settingsValidation = validateAndNormalizeGenerationSettings(input && input.settings);
-    const normalizedSettings = settingsValidation.ok
-      ? settingsValidation.settings
-      : normalizeGenerationSettings(undefined);
+    // The content volume is resolved from the RAW request so the legacy
+    // top-level targetDurationSec mapping (180 -> short, 300 -> normal,
+    // 420 -> long) is not shadowed by the concrete default the normalized
+    // settings fill in ("long" since issue #82).
+    const resolvedPracticeLength = resolvePracticeLength(input);
+    const normalizedSettings = {
+      ...(settingsValidation.ok
+        ? settingsValidation.settings
+        : normalizeGenerationSettings(undefined)),
+      practiceLength: resolvedPracticeLength
+    };
     const generationInput = {
       ...input,
       requestedTopic,
@@ -280,7 +288,6 @@ function createGenerateLessonService(env, options) {
       settings: normalizedSettings
     };
     const resolvedTargetDurationSec = resolveTargetDurationSec(generationInput);
-    const resolvedPracticeLength = resolvePracticeLength(generationInput);
 
     const baseMeta = {
       requestId,

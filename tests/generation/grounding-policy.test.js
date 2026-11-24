@@ -231,6 +231,8 @@ test("A7: free-topic vocabulary topic_inspired succeeds", async () => {
     episodeType: "podcast_drill",
     episodeGenerationMode: "real",
     targetDurationSec: 180,
+    // The adapter fixture returns the normal (7-item) set; the default is long (#82).
+    practiceLength: "normal",
     grounding: grounding(GROUNDING_MODES.TOPIC_INSPIRED)
   });
   assert.equal(res.status, "ok", JSON.stringify(res.errorCodes || res));
@@ -1050,6 +1052,8 @@ test("P3: free_topic with non-empty generated instructions and examples reports 
     episodeType: "podcast_drill",
     episodeGenerationMode: "real",
     targetDurationSec: 180,
+    // The adapter fixture returns the normal (7-item) set; the default is long (#82).
+    practiceLength: "normal",
     grounding: grounding(GROUNDING_MODES.TOPIC_INSPIRED, {
       generatedSupportingMaterial: {
         grammarPoints: [],

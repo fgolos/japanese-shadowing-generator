@@ -111,9 +111,14 @@ test("transformation drill builder emits canonical section order", () => {
 
 test("transformation drill core item count is stable across target durations", () => {
   // Stage 4: the creative path's unique core set no longer scales with duration.
-  assert.deepEqual(resolveItemProfile(180), { practice: 8 });
-  assert.deepEqual(resolveItemProfile(300), { practice: 8 });
-  assert.deepEqual(resolveItemProfile(420), { practice: 8 });
+  // A duration is not a practiceLength, so the default volume (long, #82) applies.
+  assert.deepEqual(resolveItemProfile(180), { practice: 12 });
+  assert.deepEqual(resolveItemProfile(300), { practice: 12 });
+  assert.deepEqual(resolveItemProfile(420), { practice: 12 });
+  // Explicit content-volume modes keep their counts.
+  assert.deepEqual(resolveItemProfile("short"), { practice: 5 });
+  assert.deepEqual(resolveItemProfile("normal"), { practice: 8 });
+  assert.deepEqual(resolveItemProfile("long"), { practice: 12 });
 });
 
 test("explicit per-pattern coverage rejects an uneven distribution with the correct total", () => {
