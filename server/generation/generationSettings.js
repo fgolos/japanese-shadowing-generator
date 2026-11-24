@@ -5,7 +5,7 @@ const {
   PRACTICE_LENGTHS,
   DEFAULT_PRACTICE_LENGTH,
   isValidPracticeLength,
-  normalizePracticeLength: normalizePracticeLengthMode
+  practiceLengthFromLegacyDurationSec
 } = require("./drillCoreProfiles");
 
 const DEFAULT_GENERATION_SETTINGS = {
@@ -63,12 +63,29 @@ const SETTINGS_KEYS = [
 // so it stays in sync. Exported for contract validation in adapter modules.
 const LEARNER_LEVELS = Object.freeze(Object.keys(LEARNER_LEVEL_GUIDANCE));
 
+// Resolve the practiceLength of a settings object. An explicit valid value wins;
+// otherwise a supplied legacy targetDurationSec keeps its historical mapping
+// (180 -> short, 300 -> normal, 420 -> long) so saved requests and old API
+// scenarios are unchanged; otherwise the default ("long", issue #82) applies.
+function resolveSettingsPracticeLength(practiceLength, targetDurationSec) {
+  if (isValidPracticeLength(practiceLength)) {
+    return practiceLength;
+  }
+  if (typeof targetDurationSec !== "undefined") {
+    const legacy = practiceLengthFromLegacyDurationSec(targetDurationSec);
+    if (legacy) {
+      return legacy;
+    }
+  }
+  return DEFAULT_PRACTICE_LENGTH;
+}
+
 function normalizeGenerationSettings(rawSettings) {
   const settings = rawSettings && typeof rawSettings === "object" ? rawSettings : {};
 
   return {
     targetDurationSec: normalizeTargetDurationSec(settings.targetDurationSec),
-    practiceLength: normalizePracticeLengthMode(settings.practiceLength),
+    practiceLength: resolveSettingsPracticeLength(settings.practiceLength, settings.targetDurationSec),
     learnerLevel: normalizeEnum(settings.learnerLevel, Object.keys(LEARNER_LEVEL_GUIDANCE), DEFAULT_GENERATION_SETTINGS.learnerLevel),
     lessonFocus: normalizeEnum(settings.lessonFocus, Object.keys(LESSON_FOCUS_GUIDANCE), DEFAULT_GENERATION_SETTINGS.lessonFocus),
     repetitionIntensity: normalizeEnum(settings.repetitionIntensity, Object.keys(REPETITION_GUIDANCE), DEFAULT_GENERATION_SETTINGS.repetitionIntensity),
@@ -144,6 +161,16 @@ function validateAndNormalizeGenerationSettings(rawSettings) {
       code: ERROR_CODES.INVALID_GENERATION_SETTINGS,
       diagnostics
     };
+  }
+
+  // Legacy compatibility (issue #82): a settings object that names a
+  // targetDurationSec but no practiceLength keeps its historical content volume
+  // instead of silently becoming a long episode.
+  if (
+    !Object.prototype.hasOwnProperty.call(rawSettings, "practiceLength")
+    && Object.prototype.hasOwnProperty.call(rawSettings, "targetDurationSec")
+  ) {
+    normalized.practiceLength = resolveSettingsPracticeLength(undefined, normalized.targetDurationSec);
   }
 
   return { ok: true, settings: normalized };

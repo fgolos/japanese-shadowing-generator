@@ -27,7 +27,6 @@
   const DEFAULT_PRACTICE_FORMAT = "active_production_drill";
   // The formats a hand-over link may select: the ones the generator form offers (never "auto", which is the form's own default).
   const HANDOFF_FORMATS = Object.freeze(["active_production_drill", "guided_grammar_lesson", "progressive_sentence_drill", "dialogue_practice"]);
-  const DEFAULT_PRACTICE_LENGTH = "normal";
   const LESSON_STATUS_LABELS = Object.freeze({ studying: "изучаю" });
   const MIN_LESSON = 1;
   const MAX_LESSON = 50;
@@ -406,7 +405,7 @@
   // options:
   //   document   the DOM document holding the card (default: global document)
   //   fetchImpl  fetch function (default: global fetch)
-  //   form       { getText, setText, getFormat, setFormat, setLength, isBusy, isReusing }
+  //   form       { getText, setText, getFormat, setFormat, isBusy, isReusing }
   function createStudyContextController(options) {
     const settings = options && typeof options === "object" ? options : {};
     const doc = settings.document || globalScope.document;
@@ -818,12 +817,9 @@
       }
       // Mixed Review is an Active Production Drill: it always selects that format, and
       // it attaches the explicit topic intent. A plain practice request drops any intent.
-      const ensureMixedFormat = function (alsoLength) {
+      const ensureMixedFormat = function () {
         if (typeof form.getFormat !== "function" || form.getFormat() !== DEFAULT_PRACTICE_FORMAT) {
           form.setFormat(DEFAULT_PRACTICE_FORMAT);
-        }
-        if (alsoLength) {
-          form.setLength(DEFAULT_PRACTICE_LENGTH);
         }
       };
       // The explicit library tags travel with the request, next to the editable text.
@@ -836,7 +832,7 @@
       };
       if (plan.action === "unchanged") {
         if (mixedMode) {
-          ensureMixedFormat(false);
+          ensureMixedFormat();
           if (typeof form.setMixedReview === "function") { form.setMixedReview(plan.intent); }
         }
         setTags(mixedMode ? null : plan.studySelection);
@@ -847,12 +843,11 @@
       form.setText(plan.text);
       state.lastPreparedText = plan.text;
       if (mixedMode) {
-        ensureMixedFormat(plan.setFormat);
+        ensureMixedFormat();
         if (typeof form.setMixedReview === "function") { form.setMixedReview(plan.intent); }
       } else {
         if (plan.setFormat) {
           form.setFormat(DEFAULT_PRACTICE_FORMAT);
-          form.setLength(DEFAULT_PRACTICE_LENGTH);
         }
         if (typeof form.setMixedReview === "function") { form.setMixedReview(null); }
       }
@@ -940,7 +935,6 @@
 
   const api = {
     DEFAULT_PRACTICE_FORMAT: DEFAULT_PRACTICE_FORMAT,
-    DEFAULT_PRACTICE_LENGTH: DEFAULT_PRACTICE_LENGTH,
     MESSAGES: MESSAGES,
     parseFocusInput: parseFocusInput,
     formatFocus: formatFocus,

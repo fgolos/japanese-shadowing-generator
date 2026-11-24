@@ -141,10 +141,11 @@ test("durationReview reports estimator error and sync-to-audio delta", () => {
   assert.equal(review.calibrationStatus, "applied");
 });
 
-test("duration review resolves practice length from top-level or settings, defaulting to normal", () => {
+test("duration review resolves practice length from top-level or settings, defaulting to long", () => {
   assert.equal(buildDurationReview({ practiceLength: "short" }).practiceLength, "short");
-  assert.equal(buildDurationReview({ settings: { practiceLength: "long" } }).practiceLength, "long");
-  assert.equal(buildDurationReview({}).practiceLength, "normal");
+  assert.equal(buildDurationReview({ settings: { practiceLength: "normal" } }).practiceLength, "normal");
+  // Issue #82: a request without an explicit practiceLength is a long one.
+  assert.equal(buildDurationReview({}).practiceLength, "long");
 });
 
 test("duration review tolerates missing optional duration inputs", () => {

@@ -26,8 +26,7 @@ test("universal builder produces the exact canonical text-only request shape", (
   const payload = buildUniversalEpisodeRequestPayload({
     text: "  Practice ～といい for hopes.  ",
     images: [],
-    practiceFormat: PRACTICE_FORMATS.AUTO,
-    practiceLength: "normal"
+    practiceFormat: PRACTICE_FORMATS.AUTO
   });
 
   assert.deepEqual(payload, {
@@ -35,37 +34,37 @@ test("universal builder produces the exact canonical text-only request shape", (
       text: "Practice ～といい for hopes.",
       images: []
     },
-    practiceFormat: "auto",
-    practiceLength: "normal"
+    practiceFormat: "auto"
   });
 });
 
-test("frontend sends practiceLength instead of minute duration", () => {
-  // The minute-duration selector has been retired. The universal request builder
-  // now emits a content-volume practiceLength and never a targetDurationSec.
-  for (const practiceLength of ["short", "normal", "long"]) {
-    const payload = buildUniversalEpisodeRequestPayload({
-      text: "study",
-      images: [],
-      practiceFormat: PRACTICE_FORMATS.AUTO,
-      practiceLength
-    });
-    assert.equal(payload.practiceLength, practiceLength, `practiceLength ${practiceLength} is forwarded`);
-    assert.equal("targetDurationSec" in payload, false, "no legacy minute-duration field is sent");
-  }
+test("frontend sends no practice length or minute duration: the server creates long episodes (issue #82)", () => {
+  // The practice-length selector has been retired after the minute-duration one.
+  // The universal request builder emits neither field; the server defaults every
+  // new episode to the long content volume.
+  const payload = buildUniversalEpisodeRequestPayload({
+    text: "study",
+    images: [],
+    practiceFormat: PRACTICE_FORMATS.AUTO,
+    practiceLength: "short",
+    targetDurationSec: 180
+  });
+  assert.equal("practiceLength" in payload, false, "no practiceLength is sent even when supplied");
+  assert.equal("targetDurationSec" in payload, false, "no legacy minute-duration field is sent");
 
-  // The app source no longer references the retired duration selector or field.
+  // The app source no longer references the retired selectors.
   const source = readAppSource();
   assert.equal(source.includes("getSelectedDurationSecFromDom"), false, "retired duration DOM reader is gone");
   assert.equal(source.includes("durationSelect"), false, "retired duration selector reference is gone");
+  assert.equal(source.includes("practiceLengthSelect"), false, "retired practice-length selector reference is gone");
+  assert.equal(source.includes("getSelectedPracticeLengthFromDom"), false, "retired practice-length DOM reader is gone");
 });
 
 test("universal builder sends an image-only request as a one-item images array", () => {
   const payload = buildUniversalEpisodeRequestPayload({
     text: "",
     images: [VALID_IMAGE],
-    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL,
-    practiceLength: "long"
+    practiceFormat: PRACTICE_FORMATS.TRANSFORMATION_DRILL
   });
 
   assert.equal(payload.input.text, "");
@@ -76,7 +75,6 @@ test("universal builder sends an image-only request as a one-item images array",
     dataUrl: VALID_IMAGE.dataUrl
   });
   assert.equal(payload.practiceFormat, "transformation_drill");
-  assert.equal(payload.practiceLength, "long");
 });
 
 test("universal builder forwards text and an image together", () => {

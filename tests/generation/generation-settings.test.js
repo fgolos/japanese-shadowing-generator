@@ -22,12 +22,32 @@ test("settings normalization accepts partial settings and fills defaults", () =>
   assert.equal(result.ok, true);
   assert.deepEqual(result.settings, {
     targetDurationSec: 180,
-    practiceLength: "normal",
+    // The legacy duration keeps its historical content volume (180 -> short).
+    practiceLength: "short",
     learnerLevel: "genki_16",
     lessonFocus: "conversation_flow",
     repetitionIntensity: "standard",
     pauseStyle: "standard"
   });
+});
+
+test("practice length defaults to long and legacy durations keep their mapping (issue #82)", () => {
+  // No practiceLength and no legacy duration: the episode is long.
+  const bare = validateAndNormalizeGenerationSettings({ lessonFocus: "balanced" });
+  assert.equal(bare.ok, true);
+  assert.equal(bare.settings.practiceLength, "long");
+
+  // A legacy targetDurationSec keeps its historical volume.
+  for (const [durationSec, expected] of [[180, "short"], [300, "normal"], [420, "long"]]) {
+    const legacy = validateAndNormalizeGenerationSettings({ targetDurationSec: durationSec });
+    assert.equal(legacy.ok, true);
+    assert.equal(legacy.settings.practiceLength, expected, String(durationSec));
+  }
+
+  // An explicit practiceLength always wins over the legacy mapping.
+  const explicit = validateAndNormalizeGenerationSettings({ targetDurationSec: 180, practiceLength: "normal" });
+  assert.equal(explicit.ok, true);
+  assert.equal(explicit.settings.practiceLength, "normal");
 });
 
 test("settings normalization preserves valid values", () => {

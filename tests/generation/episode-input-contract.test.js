@@ -21,6 +21,9 @@ test("text-only canonical request is accepted", () => {
   assert.deepEqual(result.normalizedRequest.input.images, []);
   assert.equal(result.normalizedRequest.practiceFormat, "auto");
   assert.equal(result.normalizedRequest.targetDurationSec, 300);
+  // Issue #82: a request without practiceLength and without the legacy
+  // targetDurationSec creates a long episode.
+  assert.equal(result.normalizedRequest.practiceLength, "long");
 });
 
 test("legacy targetDurationSec maps to practiceLength without duration replay", () => {

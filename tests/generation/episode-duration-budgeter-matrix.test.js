@@ -272,7 +272,7 @@ test("dialogue practice guided structure remains canonical", () => {
 
 // --- Prompt + assembler content guarantees ----------------------------------
 
-test("progressive Pass 1 prompt requests the normal core count by default", () => {
+test("progressive Pass 1 prompt requests the long core count by default (issue #82)", () => {
   const prompt = buildProgressiveGrammarDrillPass1Prompt({
     topic: "週末",
     grammarTarget: "〜たり〜たりする",
@@ -280,7 +280,16 @@ test("progressive Pass 1 prompt requests the normal core count by default", () =
   });
   const match = prompt.match(/Generate exactly (\d+) sentence pairs/);
   assert.ok(match, "prompt must state an explicit pair count");
-  assert.equal(Number(match[1]), 8, "default (normal) progressive core count is 8");
+  assert.equal(Number(match[1]), 12, "default (long) progressive core count is 12");
+
+  const explicitNormal = buildProgressiveGrammarDrillPass1Prompt({
+    topic: "週末",
+    grammarTarget: "〜たり〜たりする",
+    learnerLevel: "genki_16",
+    practiceLength: "normal"
+  });
+  const normalMatch = explicitNormal.match(/Generate exactly (\d+) sentence pairs/);
+  assert.equal(Number(normalMatch[1]), 8, "explicit normal keeps the baseline count 8");
 });
 
 test("dialogue assembler line-count limits reject too-short and too-long dialogues", () => {

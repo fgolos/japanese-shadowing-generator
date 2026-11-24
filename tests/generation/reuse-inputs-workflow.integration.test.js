@@ -235,17 +235,19 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     // Auto is restored as Auto even though the planner resolved it to a format.
     assert.notEqual(context.originalSelectedFormat, "auto");
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
-    assert.equal(app.byId("practiceLengthSelect").value, "short");
     assert.equal(app.byId("reuseInputsNotice").hidden, false);
     assert.match(app.byId("reuseInputsSummary").textContent, /не трогает исходное/);
-    assert.equal(app.byId("reuseInputsLimitations").hidden, true);
+    // Issue #82: the saved short volume is not restored; the notice explains that
+    // every new episode is created long.
+    assert.equal(app.byId("reuseInputsLimitations").hidden, false);
+    assert.match(app.byId("reuseInputsLimitations").textContent, /«Короткое»/);
+    assert.match(app.byId("reuseInputsLimitations").textContent, /каждое новое занятие создаётся длинным/);
     assert.equal(app.byId("generateBtn").textContent, "Создать как новое");
     assert.equal(app.byId("generateBtn").disabled, false);
     assert.equal(app.byId("regenerateBtn").hidden, false);
 
     // --- Edit the prefilled form ---
     app.setValue("universalTextInput", EDITED_TEXT, "input");
-    app.setValue("practiceLengthSelect", "normal", "change");
 
     // --- Generate as new: first attempt fails and the edits stay put ---
     planner.failNextCall = true;
@@ -258,7 +260,6 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.equal(app.byId("universalTextInput").value, EDITED_TEXT);
     assert.deepEqual(app.imageSources(), [PNG.dataUrl]);
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
-    assert.equal(app.byId("practiceLengthSelect").value, "normal");
     assert.equal(app.byId("reuseInputsNotice").hidden, false);
     assert.equal(app.byId("generateBtn").textContent, "Создать как новое");
     await app.networkIdle();
@@ -278,10 +279,10 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     const generateRequests = app.requestsMatching("POST", /^\/api\/generate-episode/);
     assert.equal(generateRequests.length, 2);
     for (const request of generateRequests) {
+      // The form sends no practiceLength (#82): the server creates a long episode.
       assert.deepEqual(request.body, {
         input: { text: EDITED_TEXT, images: [PNG] },
-        practiceFormat: "auto",
-        practiceLength: "normal"
+        practiceFormat: "auto"
       });
     }
     assert.deepEqual(app.requestsMatching("POST", /\/regenerate/), [], "Generate as new never regenerates in place");
@@ -307,7 +308,8 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     const newSource = await context.server.libraryStore.readLessonSourceInputs(newId);
     assert.deepEqual(newSource.input, { text: EDITED_TEXT, images: [PNG] });
     assert.equal(newSource.practiceFormat, "auto");
-    assert.equal(newSource.practiceLength, "normal");
+    // The old saved volume never silently returns: the new episode is long (#82).
+    assert.equal(newSource.practiceLength, "long");
 
     // The new episode offers its own saved inputs, and has nothing to restore.
     assert.equal(app.byId("episodeReuseInputsBtn").classList.contains("is-unavailable"), false);
@@ -364,7 +366,6 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.equal(app.byId("reuseInputsLimitations").hidden, true);
     assert.equal(app.byId("universalTextInput").value, ORIGINAL_TEXT);
     assert.equal(app.byId("practiceFormatSelect").value, "dialogue_practice");
-    assert.equal(app.byId("practiceLengthSelect").value, "long");
     assert.match(app.byId("universalImageHelp").textContent, /до 6 картинок PNG, JPEG или WebP/);
     assert.equal(app.imageButton("Поставить картинку 1 раньше").disabled, true);
     assert.equal(app.imageButton("Поставить картинку 3 позже").disabled, true);
@@ -424,7 +425,6 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.deepEqual(app.imageSources(), []);
     assert.equal(app.byId("universalImageList").hidden, true);
     assert.equal(app.byId("practiceFormatSelect").value, "auto");
-    assert.equal(app.byId("practiceLengthSelect").value, "normal");
     assert.deepEqual(app.pageErrors, []);
   } finally {
     app.close();
@@ -437,7 +437,7 @@ test("a saved request with more images than the form holds shows an explicit lim
     sourceInputs: {
       input: { text: ORIGINAL_TEXT, images: savedImages },
       practiceFormat: "auto",
-      practiceLength: "normal"
+      practiceLength: "long"
     }
   });
   const app = await openSavedEpisode(manyImagesId);
@@ -515,8 +515,8 @@ test("regenerate this episode in place, then restore the previous version", asyn
     await waitFor("the added image to appear", () => app.imageSources().length === 1);
     const expectedRequest = {
       input: { text: EDITED_TEXT, images: [ADDED_PNG] },
-      practiceFormat: "dialogue_practice",
-      practiceLength: "short"
+      // The form no longer sends a practiceLength (#82): regeneration is long too.
+      practiceFormat: "dialogue_practice"
     };
 
     // --- Regenerate is explicit: it asks first, and cancelling does nothing ---

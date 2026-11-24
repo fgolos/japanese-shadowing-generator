@@ -161,7 +161,7 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
   });
 });
 
-test("Practice current lesson prepares a visible, editable request with Active Production Drill at Normal and starts nothing", async () => {
+test("Practice current lesson prepares a visible, editable request with Active Production Drill and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     const text = page.byId("universalTextInput").value;
@@ -169,7 +169,6 @@ test("Practice current lesson prepares a visible, editable request with Active P
     assert.ok(text.includes(`Grammar targets to practise: ${TARA} (`));
     assert.match(text, /lessons 1\u201324 encountered, not necessarily mastered; currently studying lesson 25/);
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
-    assert.equal(page.byId("practiceLengthSelect").value, "normal");
     assert.equal(page.byId("generateBtn").disabled, false, "ready, but waiting for the learner");
     assert.match(page.status(), /Пока ничего не создано/);
 
@@ -465,8 +464,9 @@ test("only an explicit Generate click sends a request, with the existing contrac
     assert.equal(body.input.text, text);
     assert.deepEqual(body.input.images, []);
     assert.equal(body.practiceFormat, "active_production_drill");
-    assert.equal(body.practiceLength, "normal");
-    const allowed = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "studySelection"]);
+    // Issue #82: the form sends no practiceLength; the server creates a long episode.
+    assert.equal("practiceLength" in body, false);
+    const allowed = new Set(["input", "practiceFormat", "studySelection"]);
     assert.deepEqual(Object.keys(body).filter((key) => !allowed.has(key)), [], "no new request fields");
     // The only new field is the explicit catalog selection the learner ticked, shown in a visible notice.
     assert.deepEqual(body.studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo", "mn-25-moshi"] });
@@ -575,7 +575,6 @@ function controllerHarness(options) {
       setText: (text) => writes.push(text),
       getFormat: () => "auto",
       setFormat: (format) => writes.push(format),
-      setLength: (length) => writes.push(length),
       isBusy: () => flags.busy,
       isReusing: () => flags.reusing
     }
@@ -599,9 +598,8 @@ test("the controller refuses to prepare while a saved episode's inputs are being
 
   flags.busy = false;
   document.getElementById("studyContextPracticeBtn").click();
-  assert.equal(writes.length, 3);
+  assert.equal(writes.length, 2);
   assert.equal(writes[1], "active_production_drill");
-  assert.equal(writes[2], "normal");
 });
 
 test("without the catalog the card says so and offers neither the picker nor the shortcut", async () => {
@@ -671,14 +669,13 @@ test("Mixed Review is disabled with an explanation until a current target and an
   });
 });
 
-test("Mixed Review prepares a visible, editable request with Active Production Drill at Normal, lists the topics, and starts nothing", async () => {
+test("Mixed Review prepares a visible, editable request with Active Production Drill, lists the topics, and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextMixedBtn");
     const text = page.byId("universalTextInput").value;
     assert.match(text, /^Mixed review of my Minna no Nihongo grammar/);
     assert.ok(text.includes("Earlier grammar targets to review"));
     assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
-    assert.equal(page.byId("practiceLengthSelect").value, "normal");
     assert.equal(page.byId("generateBtn").disabled, false);
     assert.match(page.status(), /Запрос смешанного повторения подготовлен/);
     assert.match(page.status(), /Пока ничего не создано/);
@@ -706,10 +703,11 @@ test("only an explicit Generate sends the topic ids, and nothing else is added t
     const body = JSON.parse(call.body);
     assert.equal(body.input.text, text);
     assert.equal(body.practiceFormat, "active_production_drill");
-    assert.equal(body.practiceLength, "normal");
+    // Issue #82: the form sends no practiceLength; the server creates a long episode.
+    assert.equal("practiceLength" in body, false);
     assert.deepEqual(body.mixedReview, MIXED_INTENT);
     assert.deepEqual(Object.keys(body.mixedReview).sort(), ["currentTopicIds", "reviewTopicIds"]);
-    const allowed = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview"]);
+    const allowed = new Set(["input", "practiceFormat", "mixedReview"]);
     assert.deepEqual(Object.keys(body).filter((key) => !allowed.has(key)), []);
     assert.equal(page.generateCalls().length, 1);
 
@@ -819,7 +817,7 @@ test("the Mixed Review page controls exist, and the controller never reaches the
 
 test("the request builder sends mixedReview only with an Active Production Drill, and the reuse model carries saved topics only for it", () => {
   const app = require("../scripts/app.js");
-  const base = { text: "x", images: [], practiceLength: "normal", mixedReview: { ...MIXED_INTENT, summary: "ignored" } };
+  const base = { text: "x", images: [], mixedReview: { ...MIXED_INTENT, summary: "ignored" } };
   const ap = app.buildUniversalEpisodeRequestPayload({ ...base, practiceFormat: "active_production_drill" });
   assert.deepEqual(ap.mixedReview, MIXED_INTENT, "ids only; the summary text is never sent");
   for (const practiceFormat of ["auto", "dialogue_practice", "progressive_sentence_drill", "guided_grammar_lesson", "vocabulary_drill"]) {
@@ -828,7 +826,7 @@ test("the request builder sends mixedReview only with an Active Production Drill
   assert.equal("mixedReview" in app.buildUniversalEpisodeRequestPayload({ text: "x", practiceFormat: "active_production_drill" }), false);
 
   const model = (practiceFormat, mixedReview) => app.buildReusedInputsFormModel(
-    { input: { text: "t", images: [] }, practiceFormat, practiceLength: "normal", ...(mixedReview ? { mixedReview } : {}) },
+    { input: { text: "t", images: [] }, practiceFormat, practiceLength: "long", ...(mixedReview ? { mixedReview } : {}) },
     {}
   );
   assert.deepEqual(model("active_production_drill", MIXED_INTENT).mixedReview, MIXED_INTENT);
