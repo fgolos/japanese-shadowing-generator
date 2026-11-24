@@ -29,9 +29,14 @@ const LEARNER_SPEECH_FACTOR = 1.5;
 const MAX_GUIDED_PAUSE_MS = 8000;
 const REPEAT_SYNTHESIS_SPEED = 0.9;
 
-// One short Russian sentence each, spoken by the Russian narrator. The outro is a
-// single brief closing line; nothing is said between lines.
-const INTRO_TEXT_RU = "Сначала послушай весь диалог, потом повторяй каждую реплику, а в конце послушай его ещё раз.";
+// One short Russian sentence each, spoken by the Russian narrator (issue #73).
+// Instead of one long upfront instruction, each of the three stages is announced
+// immediately before it starts: the intro doubles as the first-listen invitation,
+// the guided and final stages each begin with their own announcement step.
+// Nothing is said between the lines of a stage; the outro stays one brief line.
+const INTRO_TEXT_RU = "Сначала послушай весь диалог.";
+const GUIDED_STAGE_ANNOUNCEMENT_RU = "Теперь повторяй каждую реплику: сначала медленно, потом в обычном темпе.";
+const FINAL_STAGE_ANNOUNCEMENT_RU = "А теперь послушай диалог ещё раз целиком.";
 const OUTRO_TEXT_RU = "На сегодня всё.";
 
 function normalizeOptionalText(value) {
@@ -122,26 +127,28 @@ function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs)
   return Math.min(MAX_GUIDED_PAUSE_MS, Math.round(LEARNER_REACTION_MS + (naturalMs * LEARNER_SPEECH_FACTOR)));
 }
 
+function buildRussianNarratorStep(id, text) {
+  return {
+    id,
+    role: "narrator_ru",
+    text,
+    speechText: null,
+    pronunciation_kana: null,
+    chunkType: "sentence",
+    repeatCount: 1,
+    pauseAfterMs: 0,
+    synthesisSpeed: 1,
+    interaction: "listen",
+    expectsLearnerResponse: false,
+    pausePromptLabel: null
+  };
+}
+
 function buildBoundarySection(sectionId, sectionType, idPrefix, text) {
   return {
     id: sectionId,
     type: sectionType,
-    steps: [
-      {
-        id: `${idPrefix}-step-1-ru`,
-        role: "narrator_ru",
-        text,
-        speechText: null,
-        pronunciation_kana: null,
-        chunkType: "sentence",
-        repeatCount: 1,
-        pauseAfterMs: 0,
-        synthesisSpeed: 1,
-        interaction: "listen",
-        expectsLearnerResponse: false,
-        pausePromptLabel: null
-      }
-    ]
+    steps: [buildRussianNarratorStep(`${idPrefix}-step-1-ru`, text)]
   };
 }
 
@@ -173,56 +180,60 @@ function buildGuidedDialogueSection(normalized) {
   return {
     id: "sec-3",
     type: "guided_dialogue",
-    steps: normalized.lines.flatMap((line, index) => {
-      const role = mapSpeakerRole(line.speaker);
-      const idBase = index + 1;
-      const pauseMs = calculateGuidedPauseMs(line.japaneseText, line.estimatedJapaneseSpeechDurationMs);
+    steps: [
+      // Spoken immediately before the repetition stage starts (issue #73).
+      buildRussianNarratorStep("gd-stage-ru", GUIDED_STAGE_ANNOUNCEMENT_RU),
+      ...normalized.lines.flatMap((line, index) => {
+        const role = mapSpeakerRole(line.speaker);
+        const idBase = index + 1;
+        const pauseMs = calculateGuidedPauseMs(line.japaneseText, line.estimatedJapaneseSpeechDurationMs);
 
-      return [
-        {
-          id: `gd-step-${idBase}-ru`,
-          role: "narrator_ru",
-          text: line.russianMeaning,
-          speechText: null,
-          pronunciation_kana: null,
-          chunkType: "sentence",
-          repeatCount: 1,
-          pauseAfterMs: 0,
-          synthesisSpeed: 1,
-          interaction: "listen",
-          expectsLearnerResponse: false,
-          pausePromptLabel: null
-        },
-        {
-          id: `gd-step-${idBase}-ja-clear`,
-          role,
-          text: line.japaneseText,
-          speechText: null,
-          pronunciation_kana: null,
-          chunkType: "sentence",
-          repeatCount: 1,
-          pauseAfterMs: pauseMs,
-          synthesisSpeed: REPEAT_SYNTHESIS_SPEED,
-          interaction: "repeat",
-          expectsLearnerResponse: true,
-          pausePromptLabel: "repeat"
-        },
-        {
-          id: `gd-step-${idBase}-ja-natural`,
-          role,
-          text: line.japaneseText,
-          speechText: null,
-          pronunciation_kana: null,
-          chunkType: "sentence",
-          repeatCount: 1,
-          pauseAfterMs: pauseMs,
-          synthesisSpeed: 1,
-          interaction: "shadow",
-          expectsLearnerResponse: true,
-          pausePromptLabel: "shadow"
-        }
-      ];
-    })
+        return [
+          {
+            id: `gd-step-${idBase}-ru`,
+            role: "narrator_ru",
+            text: line.russianMeaning,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: 0,
+            synthesisSpeed: 1,
+            interaction: "listen",
+            expectsLearnerResponse: false,
+            pausePromptLabel: null
+          },
+          {
+            id: `gd-step-${idBase}-ja-clear`,
+            role,
+            text: line.japaneseText,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: pauseMs,
+            synthesisSpeed: REPEAT_SYNTHESIS_SPEED,
+            interaction: "repeat",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "repeat"
+          },
+          {
+            id: `gd-step-${idBase}-ja-natural`,
+            role,
+            text: line.japaneseText,
+            speechText: null,
+            pronunciation_kana: null,
+            chunkType: "sentence",
+            repeatCount: 1,
+            pauseAfterMs: pauseMs,
+            synthesisSpeed: 1,
+            interaction: "shadow",
+            expectsLearnerResponse: true,
+            pausePromptLabel: "shadow"
+          }
+        ];
+      })
+    ]
   };
 }
 
@@ -230,20 +241,24 @@ function buildNaturalDialogueFinalSection(normalized) {
   return {
     id: "sec-4",
     type: "natural_dialogue_final",
-    steps: normalized.lines.map((line, index) => ({
-      id: `nd2-line-${index + 1}`,
-      role: mapSpeakerRole(line.speaker),
-      text: line.japaneseText,
-      speechText: null,
-      pronunciation_kana: null,
-      chunkType: "sentence",
-      repeatCount: 1,
-      pauseAfterMs: 0,
-      synthesisSpeed: 1,
-      interaction: "listen",
-      expectsLearnerResponse: false,
-      pausePromptLabel: null
-    }))
+    steps: [
+      // Spoken immediately before the final full listen (issue #73).
+      buildRussianNarratorStep("nd2-stage-ru", FINAL_STAGE_ANNOUNCEMENT_RU),
+      ...normalized.lines.map((line, index) => ({
+        id: `nd2-line-${index + 1}`,
+        role: mapSpeakerRole(line.speaker),
+        text: line.japaneseText,
+        speechText: null,
+        pronunciation_kana: null,
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 0,
+        synthesisSpeed: 1,
+        interaction: "listen",
+        expectsLearnerResponse: false,
+        pausePromptLabel: null
+      }))
+    ]
   };
 }
 
@@ -282,6 +297,8 @@ function buildDialoguePracticeEpisode(input) {
 module.exports = {
   SECTION_ORDER,
   INTRO_TEXT_RU,
+  GUIDED_STAGE_ANNOUNCEMENT_RU,
+  FINAL_STAGE_ANNOUNCEMENT_RU,
   OUTRO_TEXT_RU,
   MAX_GUIDED_PAUSE_MS,
   REPEAT_SYNTHESIS_SPEED,

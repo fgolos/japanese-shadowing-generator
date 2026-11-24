@@ -282,16 +282,26 @@ function validateDialoguePracticeSections(episode) {
   const finalSteps = Array.isArray(finalDialogue.steps) ? finalDialogue.steps : [];
   const guidedSteps = Array.isArray(guided.steps) ? guided.steps : [];
 
+  // Issue #73: the guided stage and the final full listen each open with one
+  // short Russian stage announcement spoken immediately before the stage starts.
+  // The brief_intro is the announcement of the first full listen, so sections 1
+  // keeps Japanese-only lines with nothing spoken between them.
+  validateRussianStageAnnouncementStep(guidedSteps[0], 2, diagnostics);
+  validateRussianStageAnnouncementStep(finalSteps[0], 3, diagnostics);
+  const finalLineSteps = finalSteps.slice(1);
+  const guidedLineSteps = guidedSteps.slice(1);
+
   if (!firstSteps.length) {
     diagnostics.push("/sections/1/steps must contain Japanese dialogue lines");
   }
-  if (firstSteps.length !== finalSteps.length) {
-    diagnostics.push("/sections/3/steps must match /sections/1/steps line count exactly");
+  if (firstSteps.length !== finalLineSteps.length) {
+    diagnostics.push("/sections/3/steps must match /sections/1/steps line count exactly after the stage announcement");
   }
 
   for (let index = 0; index < firstSteps.length; index += 1) {
     const first = firstSteps[index] || {};
-    const final = finalSteps[index] || {};
+    const final = finalLineSteps[index] || {};
+    const finalPos = index + 1;
 
     if (!isJapaneseSpeakerRole(first.role)) {
       diagnostics.push(`/sections/1/steps/${index}/role must be Japanese speaker role`);
@@ -311,36 +321,36 @@ function validateDialoguePracticeSections(episode) {
     }
 
     if (!isJapaneseSpeakerRole(final.role)) {
-      diagnostics.push(`/sections/3/steps/${index}/role must be Japanese speaker role`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/role must be Japanese speaker role`);
     }
     if (final.interaction !== "listen" || final.expectsLearnerResponse !== false || Number(final.pauseAfterMs) !== 0) {
-      diagnostics.push(`/sections/3/steps/${index} must be listen-only with zero pause`);
+      diagnostics.push(`/sections/3/steps/${finalPos} must be listen-only with zero pause`);
     }
     if (Number(final.synthesisSpeed) < 0.99) {
-      diagnostics.push(`/sections/3/steps/${index}/synthesisSpeed must be natural speed`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/synthesisSpeed must be natural speed`);
     }
     if (!containsJapaneseCharacters(final.text) || containsLatinLetters(final.text)) {
-      diagnostics.push(`/sections/3/steps/${index}/text must be Japanese-only`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/text must be Japanese-only`);
     }
     const finalMetaCode = detectJapaneseMetaLanguage(final.text);
     if (finalMetaCode) {
-      diagnostics.push(`/sections/3/steps/${index}/text must not include Japanese grammar-meta language (${finalMetaCode})`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/text must not include Japanese grammar-meta language (${finalMetaCode})`);
     }
 
     if (String(first.text || "").trim() !== String(final.text || "").trim()) {
-      diagnostics.push(`/sections/3/steps/${index}/text must match /sections/1/steps/${index}/text exactly`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/text must match /sections/1/steps/${index}/text exactly`);
     }
     if (String(first.role || "") !== String(final.role || "")) {
-      diagnostics.push(`/sections/3/steps/${index}/role must match /sections/1/steps/${index}/role exactly`);
+      diagnostics.push(`/sections/3/steps/${finalPos}/role must match /sections/1/steps/${index}/role exactly`);
     }
   }
 
-  if (guidedSteps.length !== (firstSteps.length * 3)) {
-    diagnostics.push("/sections/2/steps must contain exactly 3 guided steps per dialogue line");
+  if (guidedLineSteps.length !== (firstSteps.length * 3)) {
+    diagnostics.push("/sections/2/steps must contain exactly 3 guided steps per dialogue line after the stage announcement");
   }
 
   for (let index = 0; index < firstSteps.length; index += 1) {
-    const base = index * 3;
+    const base = 1 + (index * 3);
     const cueStep = guidedSteps[base] || {};
     const jaClearStep = guidedSteps[base + 1] || {};
     const jaNaturalStep = guidedSteps[base + 2] || {};
@@ -623,6 +633,23 @@ function validateProgressiveBoundarySection(section, sectionIndex, expectedType,
   }
   if (!containsJapaneseCharacters(stepJa.text) || containsLatinLetters(stepJa.text)) {
     diagnostics.push(`/sections/${sectionIndex}/steps/1/text must be Japanese speaker text only`);
+  }
+}
+
+// Issue #73: the guided stage and the final full listen of Dialogue Practice
+// each open with one short Russian stage announcement (narrator_ru, listen-only,
+// zero pause) spoken immediately before the stage starts. It is an instruction,
+// so the translation-cue rules do not apply to it.
+function validateRussianStageAnnouncementStep(step, sectionIndex, diagnostics) {
+  const announcement = step || {};
+  if (announcement.role !== "narrator_ru") {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0/role must be narrator_ru stage announcement`);
+  }
+  if (!containsCyrillicLetters(announcement.text) || containsJapaneseCharacters(announcement.text) || containsLatinLetters(announcement.text)) {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0/text must be a Russian-only stage announcement`);
+  }
+  if (announcement.interaction !== "listen" || announcement.expectsLearnerResponse !== false || Number(announcement.pauseAfterMs) !== 0) {
+    diagnostics.push(`/sections/${sectionIndex}/steps/0 must be listen-only with zero pause`);
   }
 }
 

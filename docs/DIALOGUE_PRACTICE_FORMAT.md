@@ -24,6 +24,21 @@ Dialogue Practice episodes must contain exactly these five sections, in this ord
 4. natural_dialogue_final
 5. brief_outro
 
+## Stage announcements (issue #73)
+
+Instead of one long upfront instruction, each of the three stages is announced in
+Russian immediately before it starts:
+
+1. brief_intro — "Сначала послушай весь диалог." (the invitation to the first full listen)
+2. first step of guided_dialogue — "Теперь повторяй каждую реплику: сначала медленно, потом в обычном темпе."
+3. first step of natural_dialogue_final — "А теперь послушай диалог ещё раз целиком."
+
+Nothing is announced between the Japanese lines of a continuous stage, and no
+announcement uses English. The texts are code-owned constants in
+`dialoguePracticeEpisodeBuilder.js`; the contract validator requires the two
+stage-opening steps (`narrator_ru`, listen-only, zero pause, Russian-only text)
+but does not pin the exact wording.
+
 ## Section rules
 
 ### 1) brief_intro
@@ -31,10 +46,10 @@ Dialogue Practice episodes must contain exactly these five sections, in this ord
 Exactly 1 spoken step:
 
 - role: `narrator_ru` (`ru-RU-SvetlanaNeural`, locale `ru-RU`)
-- one Russian sentence: first listen to the whole dialogue, then repeat each line, then listen again
+- one short Russian sentence inviting the learner to listen to the whole dialogue
 - Russian-only text: no English, no Japanese, no Latin letters; it never mentions the scenario
 
-There is no Japanese or English introduction and no second copy of the instruction.
+There is no Japanese or English introduction and no long scenario-wide instruction.
 
 - interaction: listen
 - expectsLearnerResponse: false
@@ -56,7 +71,9 @@ Per step:
 
 ### 3) guided_dialogue
 
-For each dialogue line, this exact triplet:
+The first step is the Russian stage announcement (`gd-stage-ru`): `narrator_ru`,
+listen-only, zero pause, Russian-only text. Then, for each dialogue line, this
+exact triplet:
 
 1. Russian meaning
 - role: `narrator_ru`
@@ -83,7 +100,9 @@ For each dialogue line, this exact triplet:
 
 ### 4) natural_dialogue_final
 
-Must match natural_dialogue_first exactly:
+The first step is the Russian stage announcement (`nd2-stage-ru`): `narrator_ru`,
+listen-only, zero pause, Russian-only text. The remaining steps must match
+natural_dialogue_first exactly:
 
 - same line count
 - same order

@@ -11,6 +11,8 @@ const { buildPass2Episode } = require("../../server/generation/podcastDrillPass2
 const {
   calculateGuidedPauseMs,
   INTRO_TEXT_RU,
+  GUIDED_STAGE_ANNOUNCEMENT_RU,
+  FINAL_STAGE_ANNOUNCEMENT_RU,
   OUTRO_TEXT_RU,
   MAX_GUIDED_PAUSE_MS,
   REPEAT_SYNTHESIS_SPEED
@@ -74,12 +76,13 @@ test("the assembled episode keeps its five sections and uses no English anywhere
 
   const steps = allSteps(episode);
   assert.equal(steps.some((step) => step.role === "narrator_en"), false);
-  assert.equal(steps.filter((step) => step.role === "narrator_ru").length, PAIRS.length + 2);
+  assert.equal(steps.filter((step) => step.role === "narrator_ru").length, PAIRS.length + 4);
   assert.equal(steps.some((step) => /[A-Za-z]/.test(step.text)), false, "no Latin text is spoken");
   assert.equal(episode.speakerMap.narrator_ru, null);
 
-  // Section sizes: 1 + 8 + 24 + 8 + 1 = 42 steps (the old episode had 44).
-  assert.deepEqual(episode.sections.map((section) => section.steps.length), [1, 8, 24, 8, 1]);
+  // Section sizes: 1 + 8 + (1 + 24) + (1 + 8) + 1 = 44 steps. The guided stage
+  // and the final listen each start with one Russian stage announcement (#73).
+  assert.deepEqual(episode.sections.map((section) => section.steps.length), [1, 8, 25, 9, 1]);
 });
 
 test("the intro is one short Russian sentence and the outro one short Russian line", () => {
@@ -103,13 +106,43 @@ test("the intro is one short Russian sentence and the outro one short Russian li
   assert.ok(INTRO_TEXT_RU.length + OUTRO_TEXT_RU.length < 303 / 2);
 });
 
+test("each stage is announced in Russian immediately before it starts, and only there", () => {
+  const episode = buildEpisode();
+  const [intro, first, guided, final] = episode.sections;
+
+  // Stage 1: the intro itself is the invitation to listen to the whole dialogue.
+  assert.equal(intro.steps[0].text, INTRO_TEXT_RU);
+
+  // Stage 2 and 3 announcements are the first step of their own stage.
+  const guidedAnnouncement = guided.steps[0];
+  const finalAnnouncement = final.steps[0];
+  assert.equal(guidedAnnouncement.text, GUIDED_STAGE_ANNOUNCEMENT_RU);
+  assert.equal(guidedAnnouncement.id, "gd-stage-ru");
+  assert.equal(finalAnnouncement.text, FINAL_STAGE_ANNOUNCEMENT_RU);
+  assert.equal(finalAnnouncement.id, "nd2-stage-ru");
+
+  for (const step of [intro.steps[0], guidedAnnouncement, finalAnnouncement]) {
+    assert.equal(step.role, "narrator_ru");
+    assert.equal(step.interaction, "listen");
+    assert.equal(step.expectsLearnerResponse, false);
+    assert.equal(step.pauseAfterMs, 0);
+    assert.equal(isJapanese(step.text), false);
+    assert.equal(/[A-Za-z]/.test(step.text), false);
+    assert.ok(step.text.length <= 100, `announcement is ${step.text.length} characters`);
+  }
+
+  // Nothing is announced between the Japanese lines of a continuous stage.
+  assert.equal(first.steps.some((step) => step.role === "narrator_ru"), false);
+  assert.equal(final.steps.slice(1).some((step) => step.role === "narrator_ru"), false);
+});
+
 test("guided cues are each line's Russian meaning, one per line, and nothing is said between lines", () => {
   const episode = buildEpisode();
   const guided = episode.sections[2].steps;
-  assert.equal(guided.length, PAIRS.length * 3);
+  assert.equal(guided.length, 1 + PAIRS.length * 3);
 
   PAIRS.forEach(([japanese, russian], index) => {
-    const [cue, clear, natural] = guided.slice(index * 3, index * 3 + 3);
+    const [cue, clear, natural] = guided.slice(1 + index * 3, 1 + index * 3 + 3);
     assert.equal(cue.role, "narrator_ru");
     assert.equal(cue.text, russian);
     assert.equal(cue.id, `gd-step-${index + 1}-ru`);
@@ -119,31 +152,32 @@ test("guided cues are each line's Russian meaning, one per line, and nothing is 
     assert.equal(natural.interaction, "shadow");
   });
 
-  // Narrator steps exist only as the intro, the outro and one cue per line.
+  // Narrator steps exist only as the intro, the outro, the two stage
+  // announcements and one cue per line.
   const narrators = allSteps(episode).filter((step) => step.role === "narrator_ru");
-  assert.equal(narrators.length, PAIRS.length + 2);
-  for (const section of [episode.sections[1], episode.sections[3]]) {
-    assert.equal(section.steps.some((step) => step.role === "narrator_ru"), false);
-  }
+  assert.equal(narrators.length, PAIRS.length + 4);
+  assert.equal(episode.sections[1].steps.some((step) => step.role === "narrator_ru"), false);
+  assert.equal(episode.sections[3].steps.slice(1).some((step) => step.role === "narrator_ru"), false);
 });
 
 test("Japanese A and B keep their voices through all three stages, and the two natural passes are identical", () => {
   const episode = buildEpisode();
   const [, first, guided, final] = episode.sections;
+  const finalLines = final.steps.slice(1);
 
   first.steps.forEach((step, index) => {
     const expected = index % 2 === 0 ? "speaker_female_ja" : "speaker_male_ja";
     assert.equal(step.role, expected, `first pass line ${index + 1}`);
-    assert.equal(final.steps[index].role, expected, `final pass line ${index + 1}`);
-    assert.equal(guided.steps[index * 3 + 1].role, expected, `guided clear ${index + 1}`);
-    assert.equal(guided.steps[index * 3 + 2].role, expected, `guided natural ${index + 1}`);
+    assert.equal(finalLines[index].role, expected, `final pass line ${index + 1}`);
+    assert.equal(guided.steps[1 + index * 3 + 1].role, expected, `guided clear ${index + 1}`);
+    assert.equal(guided.steps[1 + index * 3 + 2].role, expected, `guided natural ${index + 1}`);
   });
 
   assert.deepEqual(
     first.steps.map((step) => [step.text, step.role]),
-    final.steps.map((step) => [step.text, step.role])
+    finalLines.map((step) => [step.text, step.role])
   );
-  for (const step of [...first.steps, ...final.steps]) {
+  for (const step of [...first.steps, ...finalLines]) {
     assert.equal(step.pauseAfterMs, 0, "no pause between lines of a natural pass");
     assert.equal(step.interaction, "listen");
   }
@@ -234,7 +268,7 @@ test("every Russian step is synthesized with the production Russian voice and lo
   const requests = composed.synthesisPlan.synthesisRequests;
 
   const russian = requests.filter((request) => /[\u0400-\u04FF]/.test(request.text));
-  assert.equal(russian.length, PAIRS.length + 2);
+  assert.equal(russian.length, PAIRS.length + 4);
   for (const request of russian) {
     assert.equal(request.role, "narrator_ru");
     assert.equal(request.voice, "ru-RU-SvetlanaNeural");
@@ -253,6 +287,8 @@ test("every Russian step is synthesized with the production Russian voice and lo
 test("the exported script labels Russian narration and keeps the Japanese", () => {
   const { text } = exportEpisodeScript(buildEpisode());
   assert.ok(text.includes(`[RU] ${INTRO_TEXT_RU}`));
+  assert.ok(text.includes(`[RU] ${GUIDED_STAGE_ANNOUNCEMENT_RU}`));
+  assert.ok(text.includes(`[RU] ${FINAL_STAGE_ANNOUNCEMENT_RU}`));
   assert.ok(text.includes("[RU] Да."));
   assert.equal(text.includes("[EN]"), false);
   assert.ok(text.includes("どこで会いますか。"));
@@ -335,7 +371,8 @@ test("the real-mode service path, driven by injected providers, speaks Russian c
   assert.equal(res.status, "ok", JSON.stringify(res.diagnostics || res.errorCodes));
   const episode = res.generationResult.episode;
   assert.equal(episode.episode_type, "dialogue_practice");
-  const cues = episode.sections[2].steps.filter((step) => step.interaction === "listen");
+  // Skip the stage announcement: the remaining listen steps are the per-line cues.
+  const cues = episode.sections[2].steps.slice(1).filter((step) => step.interaction === "listen");
   assert.deepEqual(cues.map((step) => step.text), GENERATED.map(([, russian]) => russian));
   assert.equal(allSteps(episode).some((step) => step.role === "narrator_en"), false);
 
