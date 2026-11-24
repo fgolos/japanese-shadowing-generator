@@ -471,17 +471,19 @@ $guided | Where-Object { $_.interaction -in 'repeat', 'shadow' } | Format-Table 
 ```
 
 Expected, by construction: the intro is one Russian sentence and the outro is
-`На сегодня всё.`; every guided cue is `[RU]`; repeat pauses are about 1.2x what the
-same lines had in `minna25-dialogue-retest` (compare the `repeat` rows with that run's
-`response.json`), shadow pauses are identical, and the two natural passes have no
-pauses. Then listen, because the checks only prove what was requested:
+`На сегодня всё.`; every guided cue is `[RU]`; repeat and shadow pauses follow the
+length of each line (`docs/DIALOGUE_PRACTICE_FORMAT.md`, Timing; longer than in
+`minna25-dialogue-retest` for long lines, similar for short replies), and the two
+natural passes have no pauses. Then listen, because the checks only prove what was
+requested:
 
 1. The cue is spoken by the Russian voice and the Russian is a natural, faithful
    translation of the Japanese line (register, tense and nuance, short replies
    such as "Да." included).
-2. The repeat window feels longer without dead air. 20% is an initial hypothesis:
-   if it is still short or now too long, change `REPEAT_PAUSE_SCALE` in
-   `server/generation/dialoguePracticeEpisodeBuilder.js` (1.32 now, 1.1 before).
+2. After the slow sample a long line can be repeated aloud in full, the natural
+   sample leaves the same window, and a short reply is not followed by dead air.
+   The numbers are an initial hypothesis: tune the constants at the top of
+   `server/generation/dialoguePracticeEpisodeBuilder.js`.
 3. The Japanese dialogue is as natural as before. The Russian field is a new thing
    the strict reviewer has not met on the real model yet, so a rejection on
    `russianMeaningAligned` in the trace is a result worth reading, not a bug to

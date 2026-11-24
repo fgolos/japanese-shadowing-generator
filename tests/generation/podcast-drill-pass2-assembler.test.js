@@ -204,8 +204,8 @@ test("guided pauses scale with short, medium, and long Japanese lines", () => {
   const longClear = guided[7].pauseAfterMs;
 
   assert.ok(shortClear >= 900);
-  assert.ok(shortClear < 2000);
-  assert.ok(shortShadow < shortClear);
+  assert.ok(shortClear < 2500);
+  assert.ok(shortShadow === shortClear);
   assert.ok(mediumClear > shortClear);
   assert.ok(longClear > mediumClear);
 });

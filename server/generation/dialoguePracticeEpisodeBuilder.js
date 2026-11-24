@@ -15,15 +15,19 @@ const SECTION_ORDER = [
   "brief_outro"
 ];
 
-const MIN_GUIDED_PAUSE_MS = 900;
-const MAX_SHADOW_PAUSE_MS = 5600;
-// Owner feedback: the repeat window was a little short. The repeat pause is the
-// base pause scaled by REPEAT_PAUSE_SCALE (previously 1.1, now 1.1 x 1.2 = +20%),
-// and its cap rises by the same 20% so the longest lines get the increase too.
-// The shadow pause is deliberately unchanged.
-const REPEAT_PAUSE_SCALE = 1.32;
-const MAX_REPEAT_PAUSE_MS = 6720;
-const SHADOW_PAUSE_SCALE = 0.9;
+// The learner window after each model line in the guided stage (both the repeat
+// after the slow sample and the shadow after the natural one) is derived from how
+// long the line takes to say, not from a flat per-character guess. A line is scored
+// in speech units (about one mora each: kana 1, kanji 2, a comma 2, small ゃゅょ 0),
+// and NATURAL_MS_PER_UNIT turns that into the natural-speed duration. Owner
+// feedback on real audio: this window (reaction gap + 1.5x the natural line) is
+// right after the natural sample, and the slow sample should get the same one.
+const NATURAL_MS_PER_UNIT = 135;
+const LEARNER_REACTION_MS = 1000;
+const LEARNER_SPEECH_FACTOR = 1.5;
+// The episode schema allows at most 10000 ms of silence after a step.
+const MAX_GUIDED_PAUSE_MS = 8000;
+const REPEAT_SYNTHESIS_SPEED = 0.9;
 
 // One short Russian sentence each, spoken by the Russian narrator. The outro is a
 // single brief closing line; nothing is said between lines.
@@ -87,29 +91,35 @@ function mapSpeakerRole(speaker) {
   return speaker === "A" ? "speaker_female_ja" : "speaker_male_ja";
 }
 
-function countJapaneseCharacters(text) {
-  const matches = String(text || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g);
-  return matches ? matches.length : 0;
+function countSpeechUnits(text) {
+  let units = 0;
+  for (const char of String(text || "")) {
+    if (/[\u4E00-\u9FFF\u3005]/.test(char)) {
+      units += 2;
+    } else if (/[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7]/.test(char)) {
+      units += 0;
+    } else if (/[\u3040-\u30FF]/.test(char)) {
+      units += 1;
+    } else if (/[\u3001,\uFF0C]/.test(char)) {
+      units += 2;
+    }
+  }
+  return units;
 }
 
-function clampPauseMs(value, maxMs) {
-  return Math.max(MIN_GUIDED_PAUSE_MS, Math.min(maxMs, Math.round(value)));
-}
-
-function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs, mode) {
-  const sentence = String(japaneseText || "").trim();
-  const jpCharCount = countJapaneseCharacters(sentence);
-  const fallbackCharCount = sentence.length;
-  const effectiveCharCount = jpCharCount > 0 ? jpCharCount : fallbackCharCount;
-
-  const fromChars = 800 + (effectiveCharCount * 120);
+function estimateNaturalSpeechMs(japaneseText, estimatedJapaneseSpeechDurationMs) {
   const estimated = Number(estimatedJapaneseSpeechDurationMs);
-  const fromEstimated = Number.isFinite(estimated) && estimated > 0 ? estimated * 1.45 : null;
-  const base = fromEstimated !== null ? fromEstimated : fromChars;
+  if (Number.isFinite(estimated) && estimated > 0) {
+    return estimated;
+  }
+  const sentence = String(japaneseText || "").trim();
+  const units = countSpeechUnits(sentence) || sentence.length;
+  return units * NATURAL_MS_PER_UNIT;
+}
 
-  return mode === "shadow"
-    ? clampPauseMs(base * SHADOW_PAUSE_SCALE, MAX_SHADOW_PAUSE_MS)
-    : clampPauseMs(base * REPEAT_PAUSE_SCALE, MAX_REPEAT_PAUSE_MS);
+function calculateGuidedPauseMs(japaneseText, estimatedJapaneseSpeechDurationMs) {
+  const naturalMs = estimateNaturalSpeechMs(japaneseText, estimatedJapaneseSpeechDurationMs);
+  return Math.min(MAX_GUIDED_PAUSE_MS, Math.round(LEARNER_REACTION_MS + (naturalMs * LEARNER_SPEECH_FACTOR)));
 }
 
 function buildBoundarySection(sectionId, sectionType, idPrefix, text) {
@@ -166,8 +176,7 @@ function buildGuidedDialogueSection(normalized) {
     steps: normalized.lines.flatMap((line, index) => {
       const role = mapSpeakerRole(line.speaker);
       const idBase = index + 1;
-      const repeatPauseMs = calculateGuidedPauseMs(line.japaneseText, line.estimatedJapaneseSpeechDurationMs, "repeat");
-      const shadowPauseMs = calculateGuidedPauseMs(line.japaneseText, line.estimatedJapaneseSpeechDurationMs, "shadow");
+      const pauseMs = calculateGuidedPauseMs(line.japaneseText, line.estimatedJapaneseSpeechDurationMs);
 
       return [
         {
@@ -192,8 +201,8 @@ function buildGuidedDialogueSection(normalized) {
           pronunciation_kana: null,
           chunkType: "sentence",
           repeatCount: 1,
-          pauseAfterMs: repeatPauseMs,
-          synthesisSpeed: 0.9,
+          pauseAfterMs: pauseMs,
+          synthesisSpeed: REPEAT_SYNTHESIS_SPEED,
           interaction: "repeat",
           expectsLearnerResponse: true,
           pausePromptLabel: "repeat"
@@ -206,7 +215,7 @@ function buildGuidedDialogueSection(normalized) {
           pronunciation_kana: null,
           chunkType: "sentence",
           repeatCount: 1,
-          pauseAfterMs: shadowPauseMs,
+          pauseAfterMs: pauseMs,
           synthesisSpeed: 1,
           interaction: "shadow",
           expectsLearnerResponse: true,
@@ -274,11 +283,8 @@ module.exports = {
   SECTION_ORDER,
   INTRO_TEXT_RU,
   OUTRO_TEXT_RU,
-  MIN_GUIDED_PAUSE_MS,
-  MAX_SHADOW_PAUSE_MS,
-  REPEAT_PAUSE_SCALE,
-  MAX_REPEAT_PAUSE_MS,
-  SHADOW_PAUSE_SCALE,
+  MAX_GUIDED_PAUSE_MS,
+  REPEAT_SYNTHESIS_SPEED,
   DIALOGUE_PRACTICE_LINE_RANGE,
   DIALOGUE_PRACTICE_CORE_LINE_COUNT,
   buildDialoguePracticeEpisode,
