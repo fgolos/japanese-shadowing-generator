@@ -66,21 +66,24 @@ test("guided triplets preserve text identity and role identity", () => {
   const guided = episode.sections[2].steps;
   const final = episode.sections[3].steps;
 
-  assert.equal(guided.length, first.length * 3);
-  assert.equal(final.length, first.length);
+  // Each later stage opens with one Russian announcement step (issue #73).
+  assert.equal(guided.length, 1 + first.length * 3);
+  assert.equal(final.length, 1 + first.length);
+  assert.equal(guided[0].role, "narrator_ru");
+  assert.equal(final[0].role, "narrator_ru");
 
   for (let i = 0; i < first.length; i += 1) {
-    const cue = guided[i * 3];
-    const clear = guided[i * 3 + 1];
-    const natural = guided[i * 3 + 2];
+    const cue = guided[1 + i * 3];
+    const clear = guided[1 + i * 3 + 1];
+    const natural = guided[1 + i * 3 + 2];
 
     assert.equal(cue.role, "narrator_ru");
     assert.equal(clear.text, natural.text);
     assert.equal(clear.role, natural.role);
     assert.equal(clear.text, first[i].text);
-    assert.equal(natural.text, final[i].text);
+    assert.equal(natural.text, final[1 + i].text);
     assert.equal(clear.role, first[i].role);
-    assert.equal(natural.role, final[i].role);
+    assert.equal(natural.role, final[1 + i].role);
   }
 });
 

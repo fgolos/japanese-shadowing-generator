@@ -73,7 +73,8 @@ test("first/final natural dialogue are identical in text, order, and roles", () 
     japaneseText: `会話${i + 1}です。`
   })) }), 300);
   const first = episode.sections[1].steps;
-  const final = episode.sections[3].steps;
+  // Step 0 of the final pass is the Russian stage announcement (#73).
+  const final = episode.sections[3].steps.slice(1);
 
   assert.equal(first.length, final.length);
   for (let i = 0; i < first.length; i += 1) {
@@ -94,11 +95,16 @@ test("guided dialogue uses RU/JA clear/JA natural triplets", () => {
   })) }), 300);
   const guided = episode.sections[2].steps;
 
-  assert.equal(guided.length % 3, 0);
-  for (let i = 0; i < guided.length; i += 3) {
-    const cue = guided[i];
-    const clear = guided[i + 1];
-    const natural = guided[i + 2];
+  // The stage announcement opens the section (#73); the triplets follow it.
+  assert.equal(guided[0].role, "narrator_ru");
+  assert.equal(guided[0].pauseAfterMs, 0);
+  const triplets = guided.slice(1);
+
+  assert.equal(triplets.length % 3, 0);
+  for (let i = 0; i < triplets.length; i += 3) {
+    const cue = triplets[i];
+    const clear = triplets[i + 1];
+    const natural = triplets[i + 2];
 
     assert.equal(cue.role, "narrator_ru");
     assert.equal(cue.text, `Фраза ${i / 3 + 1}`);
@@ -198,10 +204,11 @@ test("guided pauses scale with short, medium, and long Japanese lines", () => {
   const episode = buildPass2Episode(buildPass1({ lines: variableLines }), 300);
   const guided = episode.sections[2].steps;
 
-  const shortClear = guided[1].pauseAfterMs;
-  const shortShadow = guided[2].pauseAfterMs;
-  const mediumClear = guided[4].pauseAfterMs;
-  const longClear = guided[7].pauseAfterMs;
+  // Step 0 is the stage announcement; triplets start at 1.
+  const shortClear = guided[2].pauseAfterMs;
+  const shortShadow = guided[3].pauseAfterMs;
+  const mediumClear = guided[5].pauseAfterMs;
+  const longClear = guided[8].pauseAfterMs;
 
   assert.ok(shortClear >= 900);
   assert.ok(shortClear < 2500);

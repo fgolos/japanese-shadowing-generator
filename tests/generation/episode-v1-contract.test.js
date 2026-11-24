@@ -185,7 +185,7 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-1",
         type: "brief_intro",
         steps: [
-          buildStep("bi-ru", "narrator_ru", "Сначала послушай весь диалог, потом повторяй каждую реплику.")
+          buildStep("bi-ru", "narrator_ru", "Сначала послушай весь диалог.")
         ]
       },
       {
@@ -204,6 +204,9 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-3",
         type: "guided_dialogue",
         steps: [
+          buildStep("gd-stage-ru", "narrator_ru", "Теперь повторяй каждую реплику: сначала медленно, потом в обычном темпе.", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          }),
           buildStep("gd-1-ru", "narrator_ru", "У тебя есть планы на эти выходные?", {
             interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
           }),
@@ -228,6 +231,9 @@ function buildValidDialoguePracticeEpisode() {
         id: "sec-4",
         type: "natural_dialogue_final",
         steps: [
+          buildStep("nd2-stage-ru", "narrator_ru", "А теперь послушай диалог ещё раз целиком.", {
+            interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 0.98
+          }),
           buildStep("nd2-1", "speaker_female_ja", "今週末、何か予定ある？", {
             interaction: "listen", expectsLearnerResponse: false, pauseAfterMs: 0, synthesisSpeed: 1
           }),
@@ -736,42 +742,71 @@ test("dialogue_practice boundaries are one Russian-only narrator step", () => {
 
 test("dialogue_practice guided cues must be Russian translations, short replies included", () => {
   const english = buildValidDialoguePracticeEpisode();
-  english.sections[2].steps[0].text = "Do you have plans for this weekend?";
-  assert.ok(validateEpisodeV1(english).diagnostics.some((line) => line.includes("/sections/2/steps/0/text must be Russian-only meaning text")));
+  english.sections[2].steps[1].text = "Do you have plans for this weekend?";
+  assert.ok(validateEpisodeV1(english).diagnostics.some((line) => line.includes("/sections/2/steps/1/text must be Russian-only meaning text")));
 
   const englishRole = buildValidDialoguePracticeEpisode();
-  englishRole.sections[2].steps[0].role = "narrator_en";
-  assert.ok(validateEpisodeV1(englishRole).diagnostics.some((line) => line.includes("/sections/2/steps/0/role must be narrator_ru")));
+  englishRole.sections[2].steps[1].role = "narrator_en";
+  assert.ok(validateEpisodeV1(englishRole).diagnostics.some((line) => line.includes("/sections/2/steps/1/role must be narrator_ru")));
 
   const withJapanese = buildValidDialoguePracticeEpisode();
-  withJapanese.sections[2].steps[0].text = "У тебя есть 予定?";
+  withJapanese.sections[2].steps[1].text = "У тебя есть 予定?";
   assert.ok(validateEpisodeV1(withJapanese).diagnostics.some((line) => line.includes("must be Russian-only meaning text")));
 
   const mixed = buildValidDialoguePracticeEpisode();
-  mixed.sections[2].steps[0].text = "Да, I'll come tomorrow.";
+  mixed.sections[2].steps[1].text = "Да, I'll come tomorrow.";
   assert.ok(validateEpisodeV1(mixed).diagnostics.some((line) => line.includes("must be Russian-only meaning text")));
 
   const name = buildValidDialoguePracticeEpisode();
-  name.sections[2].steps[0].text = "Здесь есть Wi-Fi?";
+  name.sections[2].steps[1].text = "Здесь есть Wi-Fi?";
   assert.equal(validateEpisodeV1(name).valid, true);
 
   const instruction = buildValidDialoguePracticeEpisode();
-  instruction.sections[2].steps[0].text = "Повторяй за мной.";
+  instruction.sections[2].steps[1].text = "Повторяй за мной.";
   assert.ok(validateEpisodeV1(instruction).diagnostics.some((line) => line.includes("not instruction text")));
 
   for (const reply of ["Да.", "Нет.", "Конечно."]) {
     const short = buildValidDialoguePracticeEpisode();
-    short.sections[2].steps[0].text = reply;
+    short.sections[2].steps[1].text = reply;
     assert.equal(validateEpisodeV1(short).valid, true, reply);
   }
 
   const spokenInGuided = buildValidDialoguePracticeEpisode();
-  spokenInGuided.sections[2].steps[0].pauseAfterMs = 500;
+  spokenInGuided.sections[2].steps[1].pauseAfterMs = 500;
   assert.ok(validateEpisodeV1(spokenInGuided).diagnostics.some((line) => line.includes("must be listen-only with zero pause")));
 });
 
+test("dialogue_practice later stages open with a Russian-only stage announcement", () => {
+  // The canonical fixture with both announcements is valid.
+  assert.equal(validateEpisodeV1(buildValidDialoguePracticeEpisode()).valid, true);
+
+  // A missing guided announcement leaves a cue in its place and breaks the triplets.
+  const missingGuided = buildValidDialoguePracticeEpisode();
+  missingGuided.sections[2].steps.shift();
+  assert.ok(validateEpisodeV1(missingGuided).diagnostics.some((line) =>
+    line.includes("/sections/2/steps must contain exactly 3 guided steps per dialogue line after the stage announcement")));
+
+  // A missing final announcement puts a Japanese line where the announcement belongs.
+  const missingFinal = buildValidDialoguePracticeEpisode();
+  missingFinal.sections[3].steps.shift();
+  assert.ok(validateEpisodeV1(missingFinal).diagnostics.some((line) =>
+    line.includes("/sections/3/steps/0/role must be narrator_ru stage announcement")));
+
+  // English announcements are rejected: the transitions must be spoken in Russian.
+  const englishAnnouncement = buildValidDialoguePracticeEpisode();
+  englishAnnouncement.sections[2].steps[0].text = "Now repeat each line.";
+  assert.ok(validateEpisodeV1(englishAnnouncement).diagnostics.some((line) =>
+    line.includes("/sections/2/steps/0/text must be a Russian-only stage announcement")));
+
+  // An announcement must not open a learner pause.
+  const pausedAnnouncement = buildValidDialoguePracticeEpisode();
+  pausedAnnouncement.sections[3].steps[0].pauseAfterMs = 700;
+  assert.ok(validateEpisodeV1(pausedAnnouncement).diagnostics.some((line) =>
+    line.includes("/sections/3/steps/0 must be listen-only with zero pause")));
+});
+
 test("dialogue_practice requires first/final dialogue text and roles to match", () => {  const episode = buildValidDialoguePracticeEpisode();
-  episode.sections[3].steps[1].text = "朝は仕事に行く予定だよ。";
+  episode.sections[3].steps[2].text = "朝は仕事に行く予定だよ。";
 
   const result = validateEpisodeV1(episode);
   assert.equal(result.valid, false);
