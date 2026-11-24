@@ -625,6 +625,21 @@ test("the sign-in screen speaks to the owner: no proof-of-concept or synthetic-o
   });
 });
 
+test("the sign-in screen is compact (issue #79): no viewport-height centering pushes «Войти» under the iPhone keyboard, and the fields keep a 16px font", () => {
+  const css = read("css/app.css");
+  const loginRules = css.match(/\.login\s*\{[^}]*\}/g);
+  assert.ok(loginRules && loginRules.length > 0, "the .login rule exists");
+  for (const rule of loginRules) {
+    assert.doesNotMatch(rule, /min-height\s*:\s*[^;}]*v[hw]/i, "no viewport-tied min-height: the form must not reserve the screen the keyboard takes away");
+    assert.doesNotMatch(rule, /align-content\s*:\s*(center|end)/, "top-aligned, so the button sits right under the fields");
+  }
+  // iOS Safari zooms the page when a focused field's font is under 16px; the fields must never shrink below that.
+  const fields = css.match(/input\[type="email"\][^{]*\{[^}]*\}/);
+  assert.ok(fields, "the shared field rule exists");
+  const size = fields[0].match(/font-size:\s*([\d.]+)rem/);
+  assert.ok(size && Number(size[1]) >= 1, "fields keep a 16px-or-larger font so iOS does not zoom on focus");
+});
+
 test("login, library, logout: the list shows what the catalog really holds, no raw topic ids, and nothing stays behind", async () => {
   await withPage({}, async (page) => {
     await page.library();

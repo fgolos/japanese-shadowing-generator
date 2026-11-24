@@ -113,11 +113,12 @@ input[type="email"], input[type="password"], input[type="text"] {
 .form .btn { margin-top: 4px; }
 
 /* ---- login ---- */
-.login { display: grid; gap: 14px; align-content: center; min-height: calc(100vh - 56px - var(--safe-top) - var(--safe-bottom)); min-height: calc(100dvh - 56px - var(--safe-top) - var(--safe-bottom)); }
+/* Compact and top-aligned (issue #79): no viewport-height centering and no oversized header, so with the iOS
+   keyboard open the password field and «Войти» stay on screen, and a short screen simply scrolls. */
+.login { display: grid; gap: 10px; align-content: start; }
 .login .brand { justify-content: center; }
-.login .logo { width: 60px; height: 60px; border-radius: 18px; font-size: 1.9rem; }
-.title { font-size: 1.75rem; line-height: 1.2; text-align: center; }
-.lead { color: var(--muted); text-align: center; }
+.title { font-size: 1.4rem; line-height: 1.2; text-align: center; }
+.lead { color: var(--muted); text-align: center; font-size: 0.9375rem; }
 
 /* ---- library ---- */
 .bar {
@@ -245,9 +246,6 @@ input[type="range"]:disabled { opacity: 0.5; cursor: default; }
 /* ---- the page when the phone lies on its side: the sheet becomes two columns ---- */
 @media (orientation: landscape) and (max-height: 540px) {
   .app { padding-top: calc(10px + var(--safe-top)); }
-  .login { min-height: 0; align-content: start; gap: 10px; }
-  .login .logo { width: 44px; height: 44px; font-size: 1.4rem; border-radius: 13px; }
-  .title { font-size: 1.4rem; }
   .now-inner {
     max-width: 920px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
     grid-template-areas: "back tabs" "head body"; gap: 6px 28px; align-content: center;

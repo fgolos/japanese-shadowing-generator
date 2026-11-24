@@ -55,8 +55,10 @@ The page still needs only `config.js` (the project URL and the **publishable** k
 Warm paper background, navy accents and restrained red for the playback controls, the same tokens as the Windows Learning App
 (copied into `app.css`, because this folder is deployed on its own). No web font, image, third-party script or analytics.
 
-- **Sign-in:** the brand, one line saying what this is, the form (phone keyboard and password-manager friendly, 16 px+ fields so
-  iOS does not zoom), «Забыли пароль?» (closed by default, announced with `aria-expanded`).
+- **Sign-in:** compact and top-aligned (issue #79): the brand, one short line, the form (phone keyboard and password-manager
+  friendly, 16 px+ fields so iOS does not zoom), «Забыли пароль?» (closed by default, announced with `aria-expanded`). The screen
+  never claims the viewport height or centers itself vertically, so with the iPhone keyboard open «Войти» stays reachable and a
+  short screen simply scrolls.
 - **Library:** a card per episode: title, and what the catalog really holds (lesson, kind of practice, length). Raw topic ids are
   not shown. The chosen episode is marked (`aria-current`, navy edge, «Играет» / «Пауза · 2:05» / «Продолжить с 2:05» and a thin
   progress line). Loading skeleton, empty state, error state with «Повторить», «Обновить» and «Выйти» in the header.
