@@ -660,6 +660,9 @@ test("an episode that is not for the cloud is marked as such, never as published
     assert.ok(disabled);
     assert.equal(disabled.disabled, true);
     assert.match(disabled.title, /нельзя отправить в облако/);
+    const reason = page.document.querySelector(`[data-action="cloud-toggle-reason"][data-id="${page.ids.test}"]`);
+    assert.equal(reason.textContent.trim(), "Тестовую запись нельзя отправить в облако.");
+    assert.equal(disabled.getAttribute("aria-describedby"), reason.id);
   });
 });
 
@@ -670,6 +673,9 @@ test("the cloud switch is visible but disabled for an episode without audio", as
     const toggle = await waitFor(() => page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.scaffold}"]`), "the disabled cloud switch");
     assert.equal(toggle.disabled, true);
     assert.match(toggle.title, /нет звукового файла/);
+    const reason = page.document.querySelector(`[data-action="cloud-toggle-reason"][data-id="${page.ids.scaffold}"]`);
+    assert.equal(reason.textContent.trim(), "У занятия нет звукового файла, поэтому его нельзя отправить в облако.");
+    assert.equal(toggle.getAttribute("aria-describedby"), reason.id);
   }, { includeScaffold: true });
 });
 
@@ -819,6 +825,31 @@ test("turning the switch off removes only the cloud copy after confirmation; the
     await page.publishViaDialog(page.ids.real);
     await page.seeBadge(page.ids.real, "published");
     assert.ok(page.mock.episodes.has(page.ids.real));
+  });
+});
+
+test("a published cloud copy remains removable when the local episode is not playable", async () => {
+  await withApp(async (page) => {
+    await publishTwo(page);
+    const audio = await page.libraryStore.getLessonAudioFile(page.ids.real);
+    await fsp.unlink(audio.filePath);
+    const localBefore = await localState(page);
+    await page.clickBar("Обновить статусы");
+
+    await page.seeBadge(page.ids.real, "different");
+    assert.match(page.badge(page.ids.real).title, /локальный звук недоступен для сверки/);
+    const toggle = await waitFor(() => removeCard(page, page.ids.real), "the checked switch for the published episode");
+    assert.equal(toggle.disabled, false);
+    assert.equal(page.document.querySelector(`[data-action="cloud-update"][data-id="${page.ids.real}"]`), null, "an unavailable local audio file cannot be uploaded as an update");
+    assert.match(toggle.title, /Локальный звук недоступен/);
+    await openRemoval(page, page.ids.real);
+    assert.match(page.dialogText(), /Локальная версия останется на компьютере/);
+    assert.equal(deleteWrites(page).length, 0, "the plan is still read-only until confirmed");
+    await page.clickButton("Удалить из облака");
+    await page.see(/Готово: занятие удалено из облака/);
+
+    assert.ok(!page.mock.episodes.has(page.ids.real));
+    assert.equal(await localState(page), localBefore, "removal leaves the local episode and audio unchanged");
   });
 });
 

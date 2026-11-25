@@ -82,6 +82,8 @@ After a publication or a verification the status is refreshed from the live cata
 
 On desktop, each episode card has one «В облаке» switch. It is disabled for test recordings and episodes without playable audio,
 with the reason shown on the card. The account bar and its sign-in/refresh controls are unchanged.
+If the live status still confirms a cloud copy, the switch remains available to remove that copy even when the local audio is no
+longer playable; the server still checks the selected episode and removal confirmation, and never changes the local library.
 
 - Turning the switch on runs the existing eligibility and current-version approval checks, creates the existing read-only plan,
   publishes the selected episode, and verifies the audio, matching metadata and available episode text before showing success.

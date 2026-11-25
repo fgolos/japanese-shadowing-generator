@@ -172,7 +172,11 @@
     if (!cloud || !isDesktop() || !cloud.state.configured) {
       return "";
     }
-    const d = cloud.describe(record.id, Boolean(record.studyReady && record.playable));
+    const cloudStatus = cloud.describe(record.id);
+    const hasCloudCopy = cloudStatus && (cloudStatus.state === "published" || cloudStatus.state === "different");
+    const d = !record.studyReady || !record.playable
+      ? (hasCloudCopy ? cloudStatus : cloud.describe(record.id, false))
+      : cloudStatus;
     if (cloudVerificationUnknown.has(record.id)) {
       return "<span class=\"badge cloud-badge cloud-unknown\" data-cloud=\"unknown\" title=\"После последнего действия не удалось подтвердить звук и текст в облаке. Повторите проверку.\">Проверка не завершена</span>";
     }
@@ -248,22 +252,30 @@
 
   function cloudToggle(record) {
     if (!publishPanel || !isDesktop() || !cloud || !cloud.state.configured) return "";
-    const status = cloud.describe(record.id, Boolean(record.studyReady && record.playable));
+    const status = cloud.describe(record.id);
     const published = !cloudVerificationUnknown.has(record.id) && status && (status.state === "published" || status.state === "different");
-    const unavailable = !record.studyReady || !record.playable;
+    const audioUnverified = status && status.differs.indexOf("audio_unverified") !== -1;
+    const audioUnavailable = !record.playable || audioUnverified;
+    const unavailable = !record.studyReady || audioUnavailable;
     const reason = record.audioKind === "test_audio"
       ? "Тестовую запись нельзя отправить в облако."
       : !record.playable ? "У занятия нет звукового файла, поэтому его нельзя отправить в облако."
+        : audioUnverified ? "Локальный звук недоступен, поэтому занятие нельзя опубликовать или обновить."
         : !record.studyReady ? "Занятие ещё не готово для облака." : status && status.title;
+    const disabledByEligibility = unavailable && !published;
+    const disabled = cloud.state.working || disabledByEligibility;
+    const reasonId = "cloud-toggle-help-" + esc(record.id);
     return "<button type=\"button\" class=\"cloud-toggle" + (published ? " is-on" : "") + "\" role=\"switch\" aria-checked=\"" + Boolean(published) + "\""
       + " data-action=\"cloud-toggle\" data-id=\"" + esc(record.id) + "\""
-      + (unavailable || cloud.state.working ? " disabled" : "")
+      + (disabled ? " disabled" : "")
       + (reason ? " title=\"" + esc(reason) + "\"" : "")
+      + (disabledByEligibility && reason ? " aria-describedby=\"" + reasonId + "\"" : "")
       + " aria-label=\"В облаке: " + esc(record.title) + "\">"
       + "<span class=\"cloud-toggle-track\" aria-hidden=\"true\"><span></span></span><span>В облаке</span></button>"
       + (status && status.state === "different" && !unavailable
         ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"cloud-update\" data-id=\"" + esc(record.id) + "\" title=\"Обновить только это занятие после явного подтверждения\">Обновить</button>"
-        : "");
+        : "")
+      + (disabledByEligibility && reason ? "<span class=\"cloud-toggle-reason\" id=\"" + reasonId + "\" data-action=\"cloud-toggle-reason\" data-id=\"" + esc(record.id) + "\">" + esc(reason) + "</span>" : "");
   }
 
   // «Проверить остатки в облаке»: for an episode the live check shows as not published. That status only says the catalog

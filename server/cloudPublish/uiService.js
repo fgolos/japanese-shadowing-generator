@@ -347,8 +347,13 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     const snap = snapshot; // a refresh may replace it while the texts below are read
     const episodes = {};
     for (const local of locals) {
-      if (local.status === STATUS.NOT_STUDY_READY || local.status === STATUS.AUDIO_MISSING) {
+      if (local.status === STATUS.NOT_STUDY_READY) {
         episodes[local.id] = { state: "not_publishable", differs: [] };
+      } else if (local.status === STATUS.AUDIO_MISSING) {
+        const cloud = snap && snap.rows.get(local.id);
+        episodes[local.id] = cloud
+          ? { state: "different", differs: ["audio_unverified"] }
+          : { state: "not_publishable", differs: [] };
       } else if (!snap) {
         episodes[local.id] = { state: "unknown", differs: [] };
       } else {
