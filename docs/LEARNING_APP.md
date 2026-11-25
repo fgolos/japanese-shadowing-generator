@@ -5,7 +5,8 @@ now runs on **real local data**: the saved episodes, the Minna catalog, the Stud
 real `<audio>` element. The demo at `/ux-preview/` and the generator page stay as they were.
 
 Open it with `npm run dev`, then <http://localhost:3000/> (since issue #36 the app is the front door;
-`/app/` still works). The creation page lives at `/create`, the table of saved episodes at `/library` and the
+`/app/` still works). The creation page lives at `/create`; My lessons has a compact list and an expanded table,
+and the existing `/library` route continues to serve the standalone table. The
 episode player with its synchronized text at `/episodes/:id`. Since issue #49 (phase B) all of them share the
 app's sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
 The app shows the one resolved `APP_MODE` (Home and the side panel) and, in demo mode, warns that new
@@ -55,8 +56,11 @@ scaffolds have nothing to play.
   into exact and partial matches, with "Покрыто N из M. Нет: ..." and the extra targets. The wording
   stays honest: matches are by the topics chosen **when the episode was created**, not proof that every
   construction was heard; a Mixed Review may not contain all selected earlier topics.
-- **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters, sort, grouped
-  by lesson. Filtering is on the lean list in the browser.
+- **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters. The compact card
+  list is the default; «Расширенная таблица» shows the same saved episodes with sortable columns, explicit row
+  selection, bulk MP3 download and confirmed deletion. Both views keep the cloud status and per-episode actions.
+  Selection is cleared when filters change; bulk requests use only the selected episode IDs. The standalone
+  `/library` table remains available for saved links.
 - **Плеер**: two modes on a desktop-width window, **«Слушать»** (audio only) and **«Слушать с текстом»** (the
   synchronized Japanese text; see "Listening with the text" below), over one audio element. Play/pause, ±15 s
   (±5 s while reading along), seek, speed, previous/next, favourite and the queue (add, reorder,
@@ -273,6 +277,8 @@ the server's validated results.
   player (what is kept, what brings it back, what does not, a reload).
 - `prototype/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
+  default card view and expanded-table sorting, selected-only downloads and confirmed selected-only deletion,
+  `/library` compatibility,
   handoff, Russian-only copy, the Home ideas end to end (the idea's own link opened on the real `/create`
   page: prepared and editable, no generation, an explicit click needed), hiding the mini player (pause, place, queue,
   reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
@@ -315,6 +321,8 @@ npm run dev
    hidden.
 2. **Mock check (test audio only):** in "Мои занятия" tick "Показать тестовые записи". A mock episode shows
    "Тест: не озвучка", plays a synthetic tone and has no "В очередь".
+   Switch between «Список» and «Расширенная таблица»; the table keeps the active filters and shows the same
+   cloud statuses/actions. Verify download and deletion only with a disposable test library.
 3. **Real-audio check (needs one real Azure episode you already generated; no extra paid call):**
    generate it normally on the creation page with `APP_MODE=live`, then open the app. In "Практика",
    ～たら and ～ても (lesson 25) should show that episode under "Точное совпадение". Press "Слушать".

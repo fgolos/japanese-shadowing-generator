@@ -96,6 +96,9 @@
         const query = buildSearchQuery(params);
         return getJson(`/api/library/episodes${query ? `?${query}` : ""}`);
       },
+      deleteEpisode: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
+        method: "DELETE"
+      }),
       // The text of one episode and its timings (no audio, no saved inputs). Local-only; read-only.
       getTranscript: (lessonId, revision) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/transcript${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`),
       setFavorite: (lessonId, isFavorite) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {

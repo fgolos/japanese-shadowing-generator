@@ -235,6 +235,32 @@ test("the cloud switch appears on eligible desktop cards, and opening the legacy
   });
 });
 
+test("the expanded table keeps cloud statuses, refresh, publish and leftover checks available", async () => {
+  await withApp(async (page) => {
+    await page.seeBadge(page.ids.real, "unknown");
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    let row = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.real}"]`);
+    assert.ok(row);
+    assert.equal(row.querySelector('[data-cloud="unknown"]').textContent, "Не проверено");
+    assert.ok(row.querySelector('[data-action="cloud-toggle"]'), "the publish switch stays in the row");
+    assert.ok(page.document.querySelector('[data-action="cloud-login"]'), "the cloud account action remains in the account bar");
+
+    await page.openToggle(page.ids.real);
+    await page.fillPassword(PASSWORD);
+    await page.seeBadge(page.ids.real, "published");
+    assert.ok(page.document.querySelector('[data-action="cloud-refresh"]'), "cloud refresh remains available after sign-in");
+    await page.libraryStore.updateLesson(page.ids.real, { displayName: "Переименовано после публикации" });
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+
+    row = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.real}"]`);
+    assert.equal(row.querySelector('[data-cloud="different"]').textContent, "Изменено после публикации");
+    assert.ok(row.querySelector('[data-action="cloud-update"]'), "the existing per-episode update action stays available");
+    const notPublishedRow = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.second}"]`);
+    assert.ok(notPublishedRow.querySelector('[data-action="leftovers"]'), "leftover checks remain available for freshly checked unpublished episodes");
+  });
+});
+
 test("one switch approves, plans, publishes and verifies the selected episode after sign-in", async () => {
   await withApp(async (page) => {
     const toggle = await page.openToggle(page.ids.real);

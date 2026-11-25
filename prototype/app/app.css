@@ -116,6 +116,32 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .filters .input { width: auto; min-width: 160px; }
 .select-label { color: var(--muted); font-size: 0.9375rem; }
 
+.lessons-view-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.lessons-table-wrap {
+  max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--card); -webkit-overflow-scrolling: touch;
+}
+.lessons-table { width: 100%; min-width: 1120px; border-collapse: collapse; font-size: 0.875rem; }
+.lessons-table th, .lessons-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.lessons-table th { background: var(--paper-dim); color: var(--muted); font-weight: 700; white-space: nowrap; }
+.lessons-table tbody tr:last-child td { border-bottom: 0; }
+.lessons-table td:first-child, .lessons-table th:first-child { width: 42px; text-align: center; }
+.lessons-table td:nth-child(3) { min-width: 210px; }
+.lessons-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--indigo); }
+.table-sort { min-height: 36px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
+.table-sort:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.table-topic-cell a { display: block; min-height: 36px; font-weight: 700; }
+.table-topic-meta { display: block; color: var(--muted); line-height: 1.5; }
+.table-cloud-status { display: block; margin-bottom: 6px; }
+.table-cloud-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.table-cloud-actions .cloud-toggle { min-height: 38px; padding: 0 8px; }
+.table-cloud-actions .cloud-toggle-track { width: 32px; height: 20px; }
+.table-cloud-actions .cloud-toggle-track span { width: 16px; height: 16px; }
+.lessons-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lessons-table-actions [role="status"] { margin-right: auto; color: var(--muted); }
+.lessons-table-actions .btn-danger { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
+.lessons-table-actions .btn-danger:disabled { opacity: 0.5; cursor: default; }
+
 .tabs { display: flex; gap: 4px; padding: 4px; background: var(--paper-deep); border-radius: 14px; }
 .tab {
   flex: 1; display: grid; place-items: center; min-height: 44px; padding: 0 8px; border-radius: 10px;

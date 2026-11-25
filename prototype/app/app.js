@@ -78,7 +78,10 @@
     route: { name: "home", sub: "" },
     showTest: false,        // developer view: recordings that are not study-ready
     practice: { lesson: null, selected: new Set(), current: new Set(), review: new Set(), result: null, seq: 0 },
-    library: { query: "", goal: "all", status: "all", favoritesOnly: false, sort: "new" },
+    library: {
+      query: "", goal: "all", status: "all", favoritesOnly: false, sort: "new",
+      view: "list", tableSort: "created", tableDirection: "desc", selectedIds: new Set(), bulkBusy: false
+    },
     seekDragging: false,
     toastTimer: null,
     // "audio" («Слушать») or "text" («Слушать с текстом»): what the player screen draws. Both use the same audio element,
@@ -954,6 +957,117 @@
     return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + total + "</p>" + body;
   }
 
+  function tableSortValue(record, key) {
+    if (key === "type") {
+      return F.GOAL_LABELS[record.goal] || record.goal || "";
+    }
+    if (key === "topic") {
+      return (record.requestedTopicIds || []).map(function (id) {
+        return F.topicLabel(topicOf(id)) || id;
+      }).join(" ");
+    }
+    if (key === "transcript") {
+      return Number(record.transcriptSizeBytes) || 0;
+    }
+    if (key === "audio") {
+      return Number(record.durationSec) || 0;
+    }
+    if (key === "plays") {
+      return Number(record.playCount) || 0;
+    }
+    if (key === "favorite") {
+      return record.isFavorite ? 1 : 0;
+    }
+    return new Date(record.createdAt || 0).getTime() || 0;
+  }
+
+  function formatTranscriptSize(bytes) {
+    const count = Number(bytes);
+    if (!Number.isFinite(count) || count <= 0) {
+      return "—";
+    }
+    if (count < 1024) {
+      return count + " Б";
+    }
+    const kibibytes = count / 1024;
+    return (kibibytes >= 10 ? Math.round(kibibytes) : kibibytes.toFixed(1)).toString().replace(".", ",") + " КБ";
+  }
+
+  function libraryTableHtml() {
+    const records = filteredRecords().slice().sort(function (a, b) {
+      const left = tableSortValue(a, ui.library.tableSort);
+      const right = tableSortValue(b, ui.library.tableSort);
+      let comparison = typeof left === "number" && typeof right === "number"
+        ? left - right
+        : String(left).localeCompare(String(right), "ru");
+      if (comparison === 0) {
+        comparison = String(a.title || "").localeCompare(String(b.title || ""), "ru");
+      }
+      return ui.library.tableDirection === "asc" ? comparison : -comparison;
+    });
+    if (records.length === 0) {
+      return "<div class=\"empty\"><p>Ничего не найдено. Измените поиск или фильтры.</p>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-reset\">Сбросить фильтры</button></div>";
+    }
+
+    const selectedCount = ui.library.selectedIds.size;
+    const headings = [
+      ["type", "Тип"], ["topic", "Тема"], ["created", "Создано"], ["transcript", "Текст"],
+      ["audio", "Аудио"], ["plays", "Прослушано"], ["favorite", "★"]
+    ];
+    const header = headings.map(function (entry) {
+      const active = ui.library.tableSort === entry[0];
+      const direction = active ? ui.library.tableDirection : "none";
+      const arrow = !active ? "" : (direction === "asc" ? " ▲" : " ▼");
+      const ariaSort = !active ? "none" : (direction === "asc" ? "ascending" : "descending");
+      return "<th scope=\"col\" aria-sort=\"" + ariaSort + "\"><button type=\"button\" class=\"table-sort\" data-action=\"lib-table-sort\" data-value=\"" + entry[0] + "\">"
+        + esc(entry[1] + arrow) + "</button></th>";
+    }).join("");
+    const rows = records.map(function (record) {
+      const id = String(record.id || "");
+      const selected = ui.library.selectedIds.has(id);
+      const date = record.createdAt && !Number.isNaN(new Date(record.createdAt).getTime())
+        ? new Date(record.createdAt).toLocaleString("ru-RU")
+        : "—";
+      const topics = (record.requestedTopicIds || []).map(function (topicId) {
+        return F.topicLabel(topicOf(topicId)) || topicId;
+      });
+      const current = player.getState().currentId === id;
+      const favoriteLabel = record.isFavorite ? "Убрать из избранного: " : "Добавить в избранное: ";
+      const favorite = "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "")
+        + "\" data-action=\"fav\" data-id=\"" + esc(id) + "\" aria-pressed=\"" + Boolean(record.isFavorite)
+        + "\" aria-label=\"" + esc(favoriteLabel + record.title) + "\">" + icon("star") + "</button>";
+      const cloudActions = "<div class=\"table-cloud-actions\">" + cloudToggle(record) + leftoversButton(record) + "</div>";
+      const topicLink = "<a data-legacy-page href=\"/episodes/" + encodeURIComponent(id) + "\">" + rich(record.title) + "</a>";
+      return "<tr data-episode=\"" + esc(id) + "\">"
+        + "<td><input type=\"checkbox\" data-select-episode data-id=\"" + esc(id) + "\" aria-label=\"Выбрать занятие " + esc(record.title) + "\""
+        + (selected ? " checked" : "") + (current || ui.library.bulkBusy ? " disabled" : "")
+        + (current ? " title=\"Сначала остановите текущее занятие в плеере.\"" : "") + "></td>"
+        + "<td>" + esc(F.GOAL_LABELS[record.goal] || record.goal || "—") + "</td>"
+        + "<td class=\"table-topic-cell\">" + topicLink + (topics.length ? "<span class=\"table-topic-meta\">" + topics.map(rich).join(", ") + "</span>" : "") + "</td>"
+        + "<td>" + esc(date) + "</td>"
+        + "<td>" + esc(formatTranscriptSize(record.transcriptSizeBytes)) + "</td>"
+        + "<td>" + esc(record.durationSec ? F.formatMinutes(record.durationSec) : "—") + "</td>"
+        + "<td>" + esc(String(Number(record.playCount) || 0)) + "</td>"
+        + "<td>" + favorite + "</td>"
+        + "<td><span class=\"table-cloud-status\">" + cloudBadge(record) + "</span>" + cloudActions + "</td>"
+        + "</tr>";
+    }).join("");
+
+    return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + visibleRecords().length + "</p>"
+      + "<div class=\"lessons-table-wrap\" role=\"region\" aria-label=\"Расширенная таблица занятий\" tabindex=\"0\">"
+      + "<table class=\"lessons-table\"><thead><tr>"
+      + "<th scope=\"col\"><input type=\"checkbox\" id=\"lessonsSelectAll\" aria-label=\"Выбрать все показанные занятия\"></th>"
+      + header + "<th scope=\"col\">В облаке</th></tr></thead><tbody>" + rows + "</tbody></table></div>"
+      + "<div class=\"lessons-table-actions\"><span id=\"lessonsSelectedCount\" role=\"status\">Выбрано: " + selectedCount + "</span>"
+      + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-download\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Скачать MP3</button>"
+      + "<button type=\"button\" class=\"btn btn-danger\" data-action=\"lib-delete\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Удалить</button></div>";
+  }
+
+  function libraryContentHtml() {
+    return ui.library.view === "table" ? libraryTableHtml() : libraryListHtml();
+  }
+
   function viewLessons() {
     const l = ui.library;
     const goals = [["all", "Все"]].concat(F.GOALS.map(function (goal) { return [goal, F.GOAL_LABELS[goal]]; }));
@@ -974,13 +1088,156 @@
       + "<label class=\"check\"><input type=\"checkbox\" id=\"showTest\"" + (ui.showTest ? " checked" : "") + ">"
       + "<span class=\"check-box\" aria-hidden=\"true\"></span><span class=\"check-text\"><span class=\"check-label\">Показать тестовые записи</span>"
       + "<span class=\"check-hint\">Для проверки программы: синтетический звук вместо озвучки, в очередь их добавить нельзя.</span></span></label>"
-      + "<div id=\"libList\">" + libraryListHtml() + "</div></div>";
+      + "<div class=\"lessons-view-switch\" role=\"group\" aria-label=\"Вид занятий\">"
+      + "<button type=\"button\" class=\"pill\" data-action=\"lib-view\" data-value=\"list\" aria-pressed=\"" + (l.view === "list") + "\">Список</button>"
+      + "<button type=\"button\" class=\"pill\" data-action=\"lib-view\" data-value=\"table\" aria-pressed=\"" + (l.view === "table") + "\">Расширенная таблица</button></div>"
+      + "<div id=\"libList\">" + libraryContentHtml() + "</div></div>";
   }
 
   function refreshLibraryList() {
     const holder = $("#libList", mainEl);
     if (holder) {
-      holder.innerHTML = libraryListHtml();
+      holder.innerHTML = libraryContentHtml();
+    }
+  }
+
+  function clearTableSelection() {
+    ui.library.selectedIds.clear();
+  }
+
+  function syncTableSelection() {
+    const selectedIds = ui.library.selectedIds;
+    const visibleBoxes = Array.from(mainEl.querySelectorAll("input[data-select-episode]"));
+    const currentId = player.getState().currentId;
+    for (const box of visibleBoxes) {
+      const current = box.getAttribute("data-id") === currentId;
+      box.disabled = current || ui.library.bulkBusy;
+      if (current) {
+        box.title = "Сначала остановите текущее занятие в плеере.";
+      } else {
+        box.removeAttribute("title");
+      }
+    }
+    const selectableBoxes = visibleBoxes.filter(function (box) { return !box.disabled; });
+    let selectedVisible = 0;
+    for (const box of selectableBoxes) {
+      if (selectedIds.has(box.getAttribute("data-id"))) {
+        selectedVisible += 1;
+      }
+    }
+    const selectAll = $("#lessonsSelectAll", mainEl);
+    if (selectAll) {
+      selectAll.checked = selectableBoxes.length > 0 && selectedVisible === selectableBoxes.length;
+      selectAll.indeterminate = selectedVisible > 0 && selectedVisible < selectableBoxes.length;
+      selectAll.disabled = selectableBoxes.length === 0 || ui.library.bulkBusy;
+    }
+    const count = $("#lessonsSelectedCount", mainEl);
+    if (count) {
+      count.textContent = "Выбрано: " + selectedIds.size;
+    }
+    for (const button of mainEl.querySelectorAll("[data-action=\"lib-download\"], [data-action=\"lib-delete\"]")) {
+      button.disabled = selectedIds.size === 0 || ui.library.bulkBusy;
+    }
+  }
+
+  function downloadFileName(title, id) {
+    const safeTitle = String(title || "").replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").replace(/[.\s]+$/g, "").trim();
+    return (safeTitle || "episode-" + id) + ".mp3";
+  }
+
+  async function downloadSelectedLessons() {
+    const selectedIds = Array.from(ui.library.selectedIds).filter(function (id) { return data.records.has(id); });
+    if (selectedIds.length === 0 || ui.library.bulkBusy) {
+      return;
+    }
+
+    ui.library.bulkBusy = true;
+    syncTableSelection();
+    let downloaded = 0;
+    const unavailable = [];
+    const failed = [];
+    for (const id of selectedIds) {
+      const record = data.records.get(id);
+      if (!record || !record.playable) {
+        unavailable.push(id);
+        continue;
+      }
+      let objectUrl = "";
+      try {
+        const response = await globalScope.fetch(Api.audioUrl(id, record.audioRevision));
+        if (!response.ok) {
+          failed.push(id);
+          continue;
+        }
+        objectUrl = globalScope.URL.createObjectURL(await response.blob());
+        const anchor = doc.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = downloadFileName(record.title, id);
+        anchor.rel = "noopener";
+        anchor.hidden = true;
+        doc.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        downloaded += 1;
+      } catch (_error) {
+        failed.push(id);
+      } finally {
+        if (objectUrl) {
+          globalScope.setTimeout(function () { globalScope.URL.revokeObjectURL(objectUrl); }, 1000);
+        }
+      }
+    }
+    ui.library.bulkBusy = false;
+    syncTableSelection();
+    if (failed.length > 0 || unavailable.length > 0) {
+      toast("Скачано: " + downloaded + ". Не удалось: " + failed.length + ". Без аудио: " + unavailable.length + ".");
+    } else {
+      toast("Скачано MP3: " + downloaded + ".");
+    }
+  }
+
+  async function deleteSelectedLessons() {
+    const selectedIds = Array.from(ui.library.selectedIds).filter(function (id) { return data.records.has(id); });
+    if (selectedIds.length === 0 || ui.library.bulkBusy) {
+      return;
+    }
+    if (selectedIds.includes(player.getState().currentId)) {
+      toast("Сначала остановите текущее занятие в плеере.");
+      return;
+    }
+    if (!globalScope.confirm("Удалить выбранные занятия (" + selectedIds.length + ")? Это нельзя отменить.")) {
+      return;
+    }
+
+    ui.library.bulkBusy = true;
+    syncTableSelection();
+    for (const id of selectedIds) {
+      player.dequeue(id);
+    }
+    let deleted = 0;
+    const failed = [];
+    const skipped = [];
+    for (const id of selectedIds) {
+      if (player.getState().currentId === id) {
+        skipped.push(id);
+        continue;
+      }
+      try {
+        await api.deleteEpisode(id);
+        data.records.delete(id);
+        ui.library.selectedIds.delete(id);
+        deleted += 1;
+      } catch (_error) {
+        failed.push(id);
+      }
+    }
+    ui.library.bulkBusy = false;
+    player.reconcile();
+    refreshLibraryList();
+    if (failed.length > 0 || skipped.length > 0) {
+      toast("Удалено: " + deleted + ". Не удалось удалить: " + failed.length + ". Пропущено: " + skipped.length + ".");
+    } else {
+      toast("Удалено занятий: " + deleted + ".");
     }
   }
 
@@ -1357,15 +1614,52 @@
         cloud.logout().then(function (done) { if (done) { toast("Вы вышли из облака."); } });
         break;
       case "lib-goal":
+        clearTableSelection();
         ui.library.goal = value;
         rerender();
         break;
       case "lib-fav":
+        clearTableSelection();
         ui.library.favoritesOnly = !ui.library.favoritesOnly;
         rerender();
         break;
+      case "lib-view":
+        if (value === "list" || value === "table") {
+          if (value !== ui.library.view) {
+            clearTableSelection();
+            ui.library.view = value;
+            rerender();
+            const viewButton = $("[data-action=\"lib-view\"][data-value=\"" + value + "\"]", mainEl);
+            if (viewButton) viewButton.focus({ preventScroll: true });
+          }
+        }
+        break;
+      case "lib-table-sort":
+        if (["type", "topic", "created", "transcript", "audio", "plays", "favorite"].includes(value)) {
+          if (ui.library.tableSort === value) {
+            ui.library.tableDirection = ui.library.tableDirection === "asc" ? "desc" : "asc";
+          } else {
+            ui.library.tableSort = value;
+            ui.library.tableDirection = value === "created" ? "desc" : "asc";
+          }
+          refreshLibraryList();
+          const sortButton = $("[data-action=\"lib-table-sort\"][data-value=\"" + value + "\"]", mainEl);
+          if (sortButton) sortButton.focus({ preventScroll: true });
+        }
+        break;
+      case "lib-download":
+        downloadSelectedLessons();
+        break;
+      case "lib-delete":
+        deleteSelectedLessons();
+        break;
       case "lib-reset":
-        ui.library = { query: "", goal: "all", status: "all", favoritesOnly: false, sort: "new" };
+        ui.library.query = "";
+        ui.library.goal = "all";
+        ui.library.status = "all";
+        ui.library.favoritesOnly = false;
+        ui.library.sort = "new";
+        clearTableSelection();
         rerender();
         break;
       default:
@@ -1421,20 +1715,41 @@
       rerender();
       runSearch();
     } else if (t.id === "libStatus") {
+      clearTableSelection();
       ui.library.status = t.value;
       refreshLibraryList();
     } else if (t.id === "libSort") {
+      clearTableSelection();
       ui.library.sort = t.value;
       refreshLibraryList();
     } else if (t.id === "showTest") {
+      clearTableSelection();
       ui.showTest = t.checked;
       refreshLibraryList();
+    } else if (t.id === "lessonsSelectAll") {
+      const currentId = player.getState().currentId;
+      const visibleIds = filteredRecords().map(function (record) { return record.id; }).filter(function (id) { return id !== currentId; });
+      if (t.checked) {
+        visibleIds.forEach(function (id) { ui.library.selectedIds.add(id); });
+      } else {
+        visibleIds.forEach(function (id) { ui.library.selectedIds.delete(id); });
+      }
+      syncTableSelection();
+    } else if (t.matches && t.matches("input[data-select-episode]")) {
+      const id = t.getAttribute("data-id");
+      if (id && t.checked) {
+        ui.library.selectedIds.add(id);
+      } else if (id) {
+        ui.library.selectedIds.delete(id);
+      }
+      syncTableSelection();
     }
   });
 
   doc.addEventListener("input", function (event) {
     const t = event.target;
     if (t.id === "libQuery") {
+      clearTableSelection();
       ui.library.query = t.value;
       refreshLibraryList();
     } else if (t.id === "seek") {

@@ -102,6 +102,7 @@ function toLibraryRecord(entry, audioRevision) {
       ? { ...study.coverage }
       : { basis: "none", verified: false },
     durationSec: positiveNumberOrNull(stats.actualAudioDurationSec) || positiveNumberOrNull(stats.estimatedDurationSec),
+    transcriptSizeBytes: positiveNumberOrNull(stats.transcriptSizeBytes),
     isFavorite: entry.isFavorite === true,
     playCount: Number.isFinite(Number(stats.playCount)) ? Number(stats.playCount) : 0,
     generationMode: stats.generationMode || null,
