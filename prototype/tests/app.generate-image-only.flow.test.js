@@ -264,3 +264,212 @@ test("clicking Generate with an image and empty text posts an image-only request
   assert.equal(Array.isArray(captured.generateBody.input.images), true);
   assert.equal(captured.generateBody.input.images.length, 1);
 });
+
+test("a retryable generation failure retries the same request and respects a terminal failure", async () => {
+  const { registry, fakeWindow } = installFakeDom();
+  let resolveFirstRequest;
+  const requestBodies = [];
+  const failure = {
+    status: "error",
+    retryable: true,
+    errorCodes: ["SPEECH_SYNTHESIS_FAILED"],
+    orchestrationStage: "generating_audio",
+    errorMessage: "upstream speech provider detail",
+    diagnostics: { validationErrors: ["technical validation detail"] },
+    generationLog: [
+      { stage: "planning" },
+      { stage: "generating_audio" }
+    ]
+  };
+  const fetchImpl = async function (url, options) {
+    const requestUrl = String(url);
+    if (requestUrl.startsWith("/api/generate-episode")) {
+      requestBodies.push(JSON.parse(options.body));
+      if (requestBodies.length === 1) {
+        return new Promise((resolve) => { resolveFirstRequest = resolve; });
+      }
+      return jsonResponse({ ...failure, retryable: false });
+    }
+    if (requestUrl.startsWith("/api/runtime-modes")) {
+      return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
+    }
+    if (requestUrl.startsWith("/api/library/lessons")) {
+      return jsonResponse({ status: "ok", lessons: [] });
+    }
+    return jsonResponse({ status: "ok" });
+  };
+  globalThis.fetch = fetchImpl;
+  fakeWindow.fetch = fetchImpl;
+
+  const appPath = require.resolve("../scripts/app.js");
+  delete require.cache[appPath];
+  require(appPath);
+  await nextTick();
+  await nextTick();
+
+  const dispatch = (id, type) => {
+    const element = registry.get(id);
+    assert.ok(element, `expected element #${id} to be registered`);
+    const handlers = element._handlers[type] || [];
+    assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+  };
+
+  dispatch("generateNewBtn", "click");
+  await nextTick();
+  registry.get("universalTextInput").value = "Мой запрос";
+  const firstGeneration = dispatch("generateBtn", "click");
+  await nextTick();
+
+  assert.equal(requestBodies.length, 1);
+  assert.equal(registry.get("progressPanel").hidden, false);
+  assert.equal(registry.get("progressPhaseLabel").textContent, "Проверяю запрос");
+  assert.equal(registry.get("progressDetails").open, false);
+  assert.equal(registry.get("generationRequestFields").disabled, true);
+
+  dispatch("generateBtn", "click");
+  dispatch("backToLibraryFromGenBtn", "click");
+  assert.equal(requestBodies.length, 1, "repeated create clicks do not start a second request");
+  assert.equal(registry.get("generationNavigationNotice").hidden, false);
+
+  resolveFirstRequest(jsonResponse(failure));
+  await firstGeneration;
+
+  assert.equal(registry.get("progressPanel").hidden, true);
+  assert.equal(registry.get("generationRequestFields").disabled, false);
+  assert.equal(registry.get("universalTextInput").value, "Мой запрос");
+  assert.equal(registry.get("retryGenerateBtn").hidden, false);
+  assert.equal(registry.get("errorDetails").hidden, false);
+  assert.equal(registry.get("errorDetails").open, false);
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Не удалось озвучить занятие")));
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Готовлю озвучку")));
+  const technicalText = registry.get("errorDetailsList").children.map((item) => item.textContent).join(" ");
+  assert.match(technicalText, /SPEECH_SYNTHESIS_FAILED/);
+  assert.match(technicalText, /technical validation detail/);
+  assert.match(technicalText, /upstream speech provider detail/);
+
+  await dispatch("retryGenerateBtn", "click");
+  assert.equal(requestBodies.length, 2);
+  assert.deepEqual(requestBodies[1], requestBodies[0]);
+  assert.equal(registry.get("retryGenerateBtn").hidden, true);
+});
+
+test("an interrupted progress stream cannot be blindly retried", async () => {
+  const { registry, fakeWindow } = installFakeDom();
+  const requestBodies = [];
+  let libraryRequestCount = 0;
+  const fetchImpl = async function (url, options) {
+    const requestUrl = String(url);
+    if (requestUrl.startsWith("/api/generate-episode")) {
+      requestBodies.push(JSON.parse(options.body));
+      return {
+        body: {
+          getReader() {
+            let readCount = 0;
+            return {
+              async read() {
+                if (readCount++ === 0) {
+                  return {
+                    done: false,
+                    value: new TextEncoder().encode(JSON.stringify({ type: "milestone", stage: "saving_artifacts" }) + "\n")
+                  };
+                }
+                throw new Error("connection lost before final result");
+              }
+            };
+          }
+        },
+        headers: {
+          get(name) {
+            return String(name).toLowerCase() === "content-type" ? "application/x-ndjson" : null;
+          }
+        }
+      };
+    }
+    if (requestUrl.startsWith("/api/runtime-modes")) {
+      return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
+    }
+    if (requestUrl.startsWith("/api/library/lessons")) {
+      libraryRequestCount += 1;
+      return jsonResponse({ status: "ok", lessons: [] });
+    }
+    return jsonResponse({ status: "ok" });
+  };
+  globalThis.fetch = fetchImpl;
+  fakeWindow.fetch = fetchImpl;
+
+  const appPath = require.resolve("../scripts/app.js");
+  delete require.cache[appPath];
+  require(appPath);
+  await nextTick();
+  await nextTick();
+
+  const dispatch = (id, type) => {
+    const element = registry.get(id);
+    assert.ok(element, `expected element #${id} to be registered`);
+    const handlers = element._handlers[type] || [];
+    assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+  };
+
+  dispatch("generateNewBtn", "click");
+  await nextTick();
+  registry.get("universalTextInput").value = "Мой запрос";
+  await dispatch("generateBtn", "click");
+
+  assert.equal(requestBodies.length, 1);
+  assert.equal(registry.get("retryGenerateBtn").hidden, true);
+  assert.equal(registry.get("checkLibraryBtn").hidden, false);
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Проверьте таблицу занятий")));
+  const technicalText = registry.get("errorDetailsList").children.map((item) => item.textContent).join(" ");
+  assert.match(technicalText, /saving_artifacts/);
+
+  const previousLibraryRequestCount = libraryRequestCount;
+  await dispatch("checkLibraryBtn", "click");
+  assert.equal(registry.get("generateView").hidden, true);
+  assert.equal(registry.get("libraryView").hidden, false);
+  assert.equal(libraryRequestCount, previousLibraryRequestCount + 1, "checking the library reloads saved lessons");
+  assert.equal(requestBodies.length, 1, "checking the library does not submit another generation request");
+});
+
+test("a successful but incomplete response does not offer a duplicate-producing retry", async () => {
+  const { registry, fakeWindow } = installFakeDom();
+  const fetchImpl = async function (url) {
+    const requestUrl = String(url);
+    if (requestUrl.startsWith("/api/generate-episode")) {
+      return jsonResponse({ status: "ok" });
+    }
+    if (requestUrl.startsWith("/api/runtime-modes")) {
+      return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
+    }
+    if (requestUrl.startsWith("/api/library/lessons")) {
+      return jsonResponse({ status: "ok", lessons: [] });
+    }
+    return jsonResponse({ status: "ok" });
+  };
+  globalThis.fetch = fetchImpl;
+  fakeWindow.fetch = fetchImpl;
+
+  const appPath = require.resolve("../scripts/app.js");
+  delete require.cache[appPath];
+  require(appPath);
+  await nextTick();
+  await nextTick();
+
+  const dispatch = (id, type) => {
+    const element = registry.get(id);
+    assert.ok(element, `expected element #${id} to be registered`);
+    const handlers = element._handlers[type] || [];
+    assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+  };
+
+  dispatch("generateNewBtn", "click");
+  await nextTick();
+  registry.get("universalTextInput").value = "Мой запрос";
+  await dispatch("generateBtn", "click");
+
+  assert.equal(registry.get("retryGenerateBtn").hidden, true);
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Проверьте таблицу занятий")));
+  assert.equal(registry.get("generationRequestFields").disabled, false);
+});
