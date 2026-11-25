@@ -99,6 +99,14 @@
       deleteEpisode: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
         method: "DELETE"
       }),
+      renameEpisode: (lessonId, displayName) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName })
+      }),
+      restorePreviousVersion: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/restore-previous`, {
+        method: "POST"
+      }),
       // The text of one episode and its timings (no audio, no saved inputs). Local-only; read-only.
       getTranscript: (lessonId, revision) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/transcript${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`),
       setFavorite: (lessonId, isFavorite) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {

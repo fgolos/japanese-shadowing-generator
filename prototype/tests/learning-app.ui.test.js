@@ -44,22 +44,24 @@ const mixed = buildStudyMetadata({
   mixedReview: { currentTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"] }
 }, catalog);
 
-function pkg({ title, type = "active_production_drill", speech = "azure", generation = "real", kind = "real", study, seconds = 60 }) {
+function pkg({ title, type = "active_production_drill", speech = "azure", generation = "real", kind = "real", study, seconds = 60, sourceInputs }) {
   return {
     storageKind: kind === "real" ? "episode_real_package" : "episode_scaffold_preview",
     formatVersion: "episode_v1",
     episodeType: "podcast_drill",
     generationResult: {
-      kind: "episode_v1", formatVersion: "episode_v1",
-      episode: { format: "podcast_drill", episode_type: type, title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_en", text: "x", repeatCount: 1, pauseAfterMs: 0 }] }] }
+      kind: kind === "real" ? "episode_v1_podcast_drill_real" : "episode_v1_scaffolding",
+      formatVersion: "episode_v1",
+      episode: { format: "podcast_drill", episode_type: type, title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_en", interaction: "listen", text: "x", repeatCount: 1, pauseAfterMs: 0 }] }] }
     },
     settings: {},
     diagnostics: { generationMode: generation, speechMode: speech },
     validationMeta: { requestedTopic: title, calculatedEstimatedDurationSec: seconds },
     requestId: `req-${title}`,
     ...(kind === "real"
-      ? { sync: { sampleRate: 8000, durationMs: seconds * 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: seconds * 1000 }] }, scriptText: "x", audioBuffer: Buffer.from("fake-mp3-" + title) }
+      ? { sync: { sampleRate: 8000, durationMs: seconds * 1000, instances: [{ instanceId: "a#1", sourceStepId: "a", playbackIndex: 0, startMs: 0, speechEndMs: 900, endMs: seconds * 1000 }] }, scriptText: "x", audioBuffer: Buffer.from("fake-mp3-" + title) }
       : {}),
+    ...(sourceInputs ? { sourceInputs } : {}),
     ...(study ? { study } : {})
   };
 }
@@ -74,6 +76,25 @@ async function seedStandardLibrary(store) {
   await save("tone", { title: "Тестовый тон", speech: "mock", generation: "mock", study: lesson(["mn-25-tara", "mn-25-temo"]) });
   await save("text", { title: "Только текст", speech: "mock", generation: "mock", kind: "scaffold" });
   return ids;
+}
+
+async function seedManagedLesson(store) {
+  const sourceInputs = {
+    input: { text: "Synthetic source input for the UI test.", images: [] },
+    practiceFormat: "active_production_drill",
+    practiceLength: "normal"
+  };
+  const saved = await store.saveLessonPackage(pkg({
+    title: "Занятие с историей",
+    study: lesson(["mn-25-tara"]),
+    sourceInputs
+  }));
+  await store.replaceLessonPackage(saved.lessonId, pkg({
+    title: "Занятие с историей, новая версия",
+    study: lesson(["mn-25-tara"]),
+    sourceInputs
+  }));
+  return { managed: saved.lessonId };
 }
 
 // A stand-in for the browser's media element, installed before the app's scripts run.
@@ -137,7 +158,8 @@ async function withApp(options, fn) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
   const media = { loads: [], plays: 0, duration: 100, failing: [] };
-  const dom = await JSDOM.fromURL(`${origin}${options.url || "/app/"}`, {
+  const pageUrl = typeof options.url === "function" ? options.url(ids) : (options.url || "/app/");
+  const dom = await JSDOM.fromURL(`${origin}${pageUrl}`, {
     runScripts: "dangerously",
     resources: "usable",
     pretendToBeVisual: true,
@@ -158,12 +180,15 @@ async function withApp(options, fn) {
               status: "ok",
               session: { signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
               check: { fresh: true, at: new Date().toISOString(), error: null },
-              episodes: Object.fromEntries(Object.values(ids).map((id) => [id, { state: "not_published", differs: [] }]))
+              episodes: Object.fromEntries(Object.values(ids).map((id) => [id, { state: options.cloudState || "not_published", differs: [] }]))
             };
           return Promise.resolve({ ok: true, json: async () => payload });
         }
         return fetch(new URL(url, origin), init);
       };
+      if (options.beforeParse) {
+        options.beforeParse(window);
+      }
     }
   });
   const { document } = dom.window;
@@ -279,6 +304,121 @@ test("My lessons defaults to cards and switches to the sortable expanded table",
   });
 });
 
+test("My lessons keeps frequent actions visible and groups available local actions in a keyboard-accessible menu", async () => {
+  await withApp({
+    seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store)),
+    verifiedCloud: true
+  }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.managed;
+    const card = page.document.querySelector(`[data-episode="${id}"]`);
+    await waitFor(() => card.querySelector('[data-action="cloud-toggle"]'), "the visible cloud switch");
+
+    assert.ok(card.querySelector('[data-action="play"]'), "listening stays on the card");
+    assert.ok(card.querySelector('[data-action="fav"]'), "favorite stays on the card");
+    const menu = card.querySelector(".episode-actions-menu");
+    const summary = menu.querySelector("summary");
+    assert.equal(summary.tagName, "SUMMARY", "the native disclosure can be opened by mouse and keyboard");
+    assert.equal(summary.tabIndex, 0, "the disclosure is reachable by keyboard");
+    summary.click();
+    assert.equal(menu.open, true);
+
+    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
+    assert.equal(menu.querySelector('a[href="/episodes/' + id + '?reuse=1"]').textContent, "Исходные данные и повторное создание");
+    assert.equal(menu.querySelector('a[download$=".mp3"]').textContent, "Скачать аудио");
+    assert.equal(menu.querySelector('a[download$=".txt"]').textContent, "Скачать текст");
+    assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
+    assert.equal(menu.querySelector('[data-action="lesson-delete"]').textContent, "Удалить только локально");
+    const freshRecordMenu = page.document.querySelector(`[data-episode="${page.ids.both}"] .episode-actions-menu`);
+    assert.equal(freshRecordMenu.querySelector('[data-action="lesson-restore"]'), null, "restore is absent when there is no previous version");
+
+    page.click('[data-action="lib-view"][data-value="table"]');
+    assert.ok(page.document.querySelector(".lessons-table"));
+    assert.ok(page.document.querySelector('[data-action="lib-download"]'), "the expanded table retains bulk MP3 download");
+    assert.ok(page.document.querySelector('[data-action="lib-delete"]'), "the expanded table retains bulk deletion");
+  });
+});
+
+test("lesson menu renames through the local library API and restores only an available previous version", async () => {
+  await withApp({ seed: seedManagedLesson }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.managed;
+    page.dom.window.prompt = () => "Новое название занятия";
+    page.click(`[data-episode="${id}"] [data-action="lesson-rename"]`);
+    await waitFor(() => page.calls.some((call) => call.method === "PATCH" && call.url.endsWith(`/lessons/${id}`)), "the local rename");
+    await waitFor(() => /Новое название занятия/.test(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent), "the renamed lesson");
+    assert.match(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent, /Новое название занятия/);
+
+    const confirmations = [];
+    page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
+    const listCallsBeforeRestore = page.calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/library/episodes")).length;
+    page.click(`[data-episode="${id}"] [data-action="lesson-restore"]`);
+    await waitFor(() => page.calls.some((call) => call.method === "POST" && call.url.endsWith(`/lessons/${id}/restore-previous`)), "the previous-version restore");
+    await waitFor(() => page.calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/library/episodes")).length > listCallsBeforeRestore, "the refreshed lesson list");
+    const restored = await (await fetch(`${page.origin}/api/library/lessons/${id}`)).json();
+    assert.equal(restored.generationResult.episode.title, "Занятие с историей");
+    assert.equal(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent, "Новое название занятия", "the custom display name survives a version restore");
+    assert.ok(page.document.querySelector(`[data-episode="${id}"] [data-action="lesson-restore"]`), "the swapped-out version remains available to restore again");
+    assert.match(confirmations[0], /только на этом компьютере/);
+    assert.match(confirmations[0], /Облачная копия не изменится/);
+  });
+});
+
+test("single local deletion has an explicit local-only confirmation and never calls cloud removal", async () => {
+  await withApp({ seed: seedManagedLesson, verifiedCloud: true, cloudState: "published" }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.managed;
+    await waitFor(() => page.document.querySelector(`[data-episode="${id}"] .cloud-badge[data-cloud="published"]`), "a published cloud status");
+    const confirmations = [];
+    page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
+    page.click(`[data-episode="${id}"] [data-action="lesson-delete"]`);
+    await waitFor(() => page.calls.some((call) => call.method === "DELETE" && call.url.endsWith(`/lessons/${id}`)), "the local deletion");
+    await waitFor(() => !page.document.querySelector(`[data-episode="${id}"]`), "the deleted local card");
+    assert.match(confirmations[0], /локальную запись/);
+    assert.match(confirmations[0], /Копия в облаке не удаляется/);
+    assert.equal(page.calls.some((call) => /^\/api\/publish\//.test(new URL(call.url, page.origin).pathname) && call.method !== "GET"), false);
+  });
+});
+
+test("the saved-input menu link opens the creation form with the stored request", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedManagedLesson,
+    url: (ids) => `/episodes/${ids.managed}?reuse=1`
+  }, async (page) => {
+    await waitFor(() => {
+      const input = page.document.getElementById("universalTextInput");
+      return input && !page.document.getElementById("generateView").hidden && input.value.includes("Synthetic source input");
+    }, "the prefilled create form");
+    assert.equal(page.media.plays, 0, "opening saved inputs never starts playback or generation");
+    assert.deepEqual(page.generateCalls(), []);
+    assert.equal(page.calls.some((call) => call.method === "POST" && /\/api\/library\/lessons\/[^/]+\/play$/.test(new URL(call.url, page.origin).pathname)), false);
+  });
+});
+
+test("the TXT menu link downloads the existing script without autoplay", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedManagedLesson,
+    url: (ids) => `/episodes/${ids.managed}?download=txt`,
+    beforeParse(window) {
+      window.HTMLAnchorElement.prototype.click = function () {
+        if (this.id === "scriptDownload") {
+          window.__scriptDownloadClicked = this.download;
+        }
+      };
+    }
+  }, async (page) => {
+    await waitFor(() => page.dom.window.__scriptDownloadClicked, "the existing script download");
+    assert.equal(page.dom.window.__scriptDownloadClicked, "lesson.txt");
+    assert.equal(page.media.plays, 0, "downloading text never starts playback");
+    assert.equal(page.calls.some((call) => call.method === "POST" && /\/api\/library\/lessons\/[^/]+\/play$/.test(new URL(call.url, page.origin).pathname)), false);
+  });
+});
+
 test("bulk MP3 downloads request only selected playable episodes", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
@@ -362,7 +502,7 @@ test("bulk deletion confirms first and deletes exactly the selected lesson ids",
     };
     page.click('[data-action="lib-delete"]');
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(confirmations[0], "Удалить выбранные занятия (2)? Это нельзя отменить.");
+    assert.equal(confirmations[0], "Удалить выбранные занятия (2) только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.");
     assert.equal(page.calls.filter((call) => call.method === "DELETE").length, 0, "canceling the confirmation changes nothing");
 
     page.click('[data-action="lib-delete"]');

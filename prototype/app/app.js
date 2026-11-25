@@ -289,6 +289,36 @@
       : "";
   }
 
+  function episodeActionsMenu(record) {
+    if (!isDesktop()) {
+      return "";
+    }
+    const id = esc(record.id);
+    const encodedId = encodeURIComponent(record.id);
+    const items = [
+      "<button type=\"button\" data-action=\"lesson-rename\" data-id=\"" + id + "\">Переименовать</button>"
+    ];
+    if (record.sourceInputsAvailable) {
+      items.push("<a href=\"/episodes/" + encodedId + "?reuse=1\">Исходные данные и повторное создание</a>");
+    }
+    if (record.playable) {
+      items.push("<a href=\"" + esc(Api.audioUrl(record.id, record.audioRevision)) + "\" download=\"" + esc(downloadFileName(record.title, record.id)) + "\">Скачать аудио</a>");
+    }
+    if (record.transcriptSizeBytes > 0) {
+      const textName = downloadFileName(record.title, record.id).replace(/\.mp3$/i, ".txt");
+      items.push("<a href=\"/episodes/" + encodedId + "?download=txt\" download=\"" + esc(textName) + "\">Скачать текст</a>");
+    }
+    if (record.previousVersionAvailable) {
+      items.push("<button type=\"button\" data-action=\"lesson-restore\" data-id=\"" + id + "\">Вернуть предыдущую версию</button>");
+    }
+    items.push("<button type=\"button\" class=\"is-danger\" data-action=\"lesson-delete\" data-id=\"" + id + "\">Удалить только локально</button>");
+    const menuId = "episode-actions-" + id;
+    return "<details class=\"episode-actions-menu\"><summary aria-label=\"Дополнительные действия: " + esc(record.title)
+      + "\" aria-controls=\"" + menuId + "\" title=\"Дополнительные действия\">···</summary>"
+      + "<div class=\"episode-menu-items\" id=\"" + menuId + "\" aria-label=\"Действия с занятием\">"
+      + items.join("") + "</div></details>";
+  }
+
   function applyDevice() {
     const effective = (globalScope.innerWidth || 0) >= DESKTOP_MIN_WIDTH ? "desktop" : "phone";
     const changed = appEl.getAttribute("data-device") !== effective;
@@ -368,7 +398,7 @@
     let actions;
     if (!record.playable) {
       actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>"
-        + (opts.publish ? cloudToggle(record) : "");
+        + (opts.publish ? cloudToggle(record) + leftoversButton(record) : "");
     } else {
       actions = "<button type=\"button\" class=\"btn btn-primary\" data-action=\"play\" data-id=\"" + id + "\">" + icon("play") + "<span>" + esc(playLabel) + "</span></button>"
         + (record.studyReady
@@ -390,7 +420,7 @@
       + recordMeta(record)
       + progressBar(record)
       + (opts.note ? "<p class=\"match-note\">" + opts.note + "</p>" : "")
-      + "<div class=\"actions\">" + actions + "</div></article>";
+      + "<div class=\"actions\">" + actions + (opts.manage ? episodeActionsMenu(record) : "") + "</div></article>";
   }
 
   function createLink(selection, label) {
@@ -949,10 +979,10 @@
         + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-reset\">Сбросить фильтры</button></div>";
     }
     const body = ui.library.sort === "title"
-      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record, { publish: true }); }).join("") + "</div>"
+      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record, { publish: true, manage: true }); }).join("") + "</div>"
       : groupByLesson(records).map(function (group) {
         return "<section class=\"group\" aria-label=\"" + esc(group.title) + "\"><h2 class=\"group-title\">" + esc(group.title) + "</h2>"
-          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record, { publish: true }); }).join("") + "</div></section>";
+          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record, { publish: true, manage: true }); }).join("") + "</div></section>";
       }).join("");
     return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + total + "</p>" + body;
   }
@@ -1202,8 +1232,81 @@
     }
   }
 
-  async function deleteSelectedLessons() {
-    const selectedIds = Array.from(ui.library.selectedIds).filter(function (id) { return data.records.has(id); });
+  async function renameLesson(id) {
+    const record = data.records.get(id);
+    if (!record || ui.library.bulkBusy) {
+      return;
+    }
+    const proposedName = globalScope.prompt("Новое название занятия:", record.title);
+    if (proposedName === null) {
+      return;
+    }
+    const displayName = String(proposedName || "").trim();
+    if (!displayName) {
+      toast("Название занятия не может быть пустым.");
+      return;
+    }
+    if (displayName === record.title) {
+      return;
+    }
+    try {
+      await api.renameEpisode(id, displayName);
+      record.title = displayName;
+      toast("Занятие переименовано.");
+      rerender();
+    } catch (error) {
+      toast("Не удалось переименовать занятие. " + error.message);
+    }
+  }
+
+  async function refreshLessonRecords() {
+    const body = await api.listEpisodes({});
+    data.records = new Map((body.episodes || []).map(function (record) { return [record.id, record]; }));
+    player.reconcile();
+    refreshLibraryList();
+  }
+
+  async function restorePreviousLessonVersion(id) {
+    const record = data.records.get(id);
+    if (!record || !record.previousVersionAvailable || ui.library.bulkBusy) {
+      return;
+    }
+    const playerState = player.getState();
+    if (playerState.currentId === id && playerState.playing) {
+      toast("Поставьте занятие на паузу в плеере перед восстановлением версии.");
+      return;
+    }
+    if (!globalScope.confirm("Вернуть предыдущую версию занятия «" + record.title + "» только на этом компьютере? Текущая версия станет предыдущей. Облачная копия не изменится.")) {
+      return;
+    }
+
+    ui.library.bulkBusy = true;
+    try {
+      if (playerState.currentId === id) {
+        player.unload();
+      }
+      const result = await api.restorePreviousVersion(id);
+      record.previousVersionAvailable = result.previousVersionAvailable === true;
+      record.sourceInputsAvailable = result.sourceInputsAvailable === true;
+      try {
+        await refreshLessonRecords();
+        toast("Предыдущая версия восстановлена локально. Облачная копия не изменена.");
+      } catch (error) {
+        toast("Версия восстановлена, но список не обновился. " + error.message);
+      }
+    } catch (error) {
+      toast("Не удалось вернуть предыдущую версию. " + error.message);
+    } finally {
+      ui.library.bulkBusy = false;
+      refreshLibraryList();
+    }
+  }
+
+  async function deleteSelectedLessons(singleId) {
+    const isSingle = typeof singleId === "string" && singleId.length > 0;
+    const selectedIds = isSingle
+      ? (data.records.has(singleId) ? [singleId] : [])
+      : Array.from(ui.library.selectedIds).filter(function (id) { return data.records.has(id); });
     if (selectedIds.length === 0 || ui.library.bulkBusy) {
       return;
     }
@@ -1212,47 +1315,52 @@
       toast("Сначала остановите текущее занятие в плеере.");
       return;
     }
-    const cloudStatuses = selectedIds.map(function (id) {
-      return cloud && cloud.state.configured ? cloud.describe(id) : null;
-    });
-    if (selectedIds.some(function (id) { return cloudVerificationUnknown.has(id); })) {
-      toast("Проверка облака для выбранного занятия не завершена. Повторите проверку через действие в его строке или проверьте остатки, затем обновите статусы перед удалением.");
-      return;
+    if (!isSingle) {
+      const cloudStatuses = selectedIds.map(function (id) {
+        return cloud && cloud.state.configured ? cloud.describe(id) : null;
+      });
+      if (selectedIds.some(function (id) { return cloudVerificationUnknown.has(id); })) {
+        toast("Проверка облака для выбранного занятия не завершена. Повторите проверку через действие в его строке или проверьте остатки, затем обновите статусы перед удалением.");
+        return;
+      }
+      if (cloudStatuses.some(function (status) {
+        return status && (status.state === "published" || status.state === "different");
+      })) {
+        const nextAction = cloud && cloud.fresh()
+          ? "Сначала удалите облачную копию через действия в строках выбранных занятий."
+          : "Войдите в облако и обновите статусы выбранных занятий.";
+        toast(nextAction + " Локальные записи не удалены.");
+        return;
+      }
+      const cloudManagedIds = selectedIds.filter(function (id) {
+        const record = data.records.get(id);
+        return record && record.audioKind !== "test_audio" && record.storage !== "text_only";
+      });
+      if (cloudManagedIds.length > 0) {
+        if (!cloud || !cloud.state.configured) {
+          const cloudError = cloud && cloud.state.message;
+          toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
+          return;
+        }
+        if (!cloud.fresh()) {
+          toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
+          return;
+        }
+        const managedStatuses = cloudManagedIds.map(function (id) { return cloud.describe(id); });
+        if (managedStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
+          toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
+          return;
+        }
+        if (managedStatuses.some(function (status) { return status.state !== "not_published"; })) {
+          toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
+          return;
+        }
+      }
     }
-    if (cloudStatuses.some(function (status) {
-      return status && (status.state === "published" || status.state === "different");
-    })) {
-      const nextAction = cloud && cloud.fresh()
-        ? "Сначала удалите облачную копию через действия в строках выбранных занятий."
-        : "Войдите в облако и обновите статусы выбранных занятий.";
-      toast(nextAction + " Локальные записи не удалены.");
-      return;
-    }
-    const cloudManagedIds = selectedIds.filter(function (id) {
-      const record = data.records.get(id);
-      return record && record.audioKind !== "test_audio" && record.storage !== "text_only";
-    });
-    if (cloudManagedIds.length > 0) {
-      if (!cloud || !cloud.state.configured) {
-        const cloudError = cloud && cloud.state.message;
-        toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
-        return;
-      }
-      if (!cloud.fresh()) {
-        toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
-        return;
-      }
-      const managedStatuses = cloudManagedIds.map(function (id) { return cloud.describe(id); });
-      if (managedStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
-        toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
-        return;
-      }
-      if (managedStatuses.some(function (status) { return status.state !== "not_published"; })) {
-        toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
-        return;
-      }
-    }
-    if (!globalScope.confirm("Удалить выбранные занятия (" + selectedIds.length + ")? Это нельзя отменить.")) {
+    const confirmation = isSingle
+      ? "Удалить локальную запись «" + data.records.get(selectedIds[0]).title + "»? Копия в облаке не удаляется. Это нельзя отменить."
+      : "Удалить выбранные занятия (" + selectedIds.length + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
+    if (!globalScope.confirm(confirmation)) {
       return;
     }
 
@@ -1374,9 +1482,9 @@
       + "</div>";
   }
 
-  // The local episode page (/episodes/:id) stays as the place for managing an episode (rename, downloads, saved
-  // inputs, previous version, delete) and as a fallback for the text player. The link pauses this player first and
-  // hands over the place, so the two never play at once and nothing is lost. Desktop only, like the other local pages.
+  // The local episode page (/episodes/:id) remains the full management view and a fallback for the text player.
+  // This link pauses the player first and hands over the place, so the two never play at once and nothing is lost.
+  // Desktop only, like the other local pages.
   function textPlayerUrl(id, position) {
     const seconds = Math.floor(Number(position) || 0);
     return "/episodes/" + encodeURIComponent(id) + (seconds > 0 ? "?t=" + seconds : "");
@@ -1603,6 +1711,15 @@
       case "fav":
         toggleFavorite(id);
         break;
+      case "lesson-rename":
+        renameLesson(id);
+        break;
+      case "lesson-restore":
+        restorePreviousLessonVersion(id);
+        break;
+      case "lesson-delete":
+        deleteSelectedLessons(id);
+        break;
       case "queue-add": {
         const result = player.enqueue(id);
         toast(result.added ? "Добавлено в очередь: " + result.size : (result.already ? "Уже в очереди" : "Это занятие нельзя добавить в очередь."));
@@ -1742,6 +1859,10 @@
     if (target.getAttribute("aria-disabled") === "true" && target.getAttribute("data-action") === "queue-add") {
       toast("Уже в очереди");
       return;
+    }
+    const menu = target.closest ? target.closest(".episode-actions-menu") : null;
+    if (menu) {
+      menu.open = false;
     }
     handleAction(target.getAttribute("data-action"), target);
   });

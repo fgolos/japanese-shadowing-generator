@@ -68,9 +68,9 @@ function positiveNumberOrNull(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-// `audioRevision` (optional) is the active audio revision of this episode, from the version pointers. Only the
-// player's lean view passes it; other callers (publication) get the record exactly as before.
-function toLibraryRecord(entry, audioRevision) {
+// `audioRevision` and `versionState` are supplied only by the player's lean view; other callers (publication)
+// get the record exactly as before.
+function toLibraryRecord(entry, audioRevision, versionState) {
   const study = readStudyMetadata(entry && entry.study);
   const format = String(entry && entry.canonicalEpisodeType || "").trim() || null;
   const goal = (format && GOAL_BY_FORMAT[format]) || null;
@@ -107,6 +107,10 @@ function toLibraryRecord(entry, audioRevision) {
     playCount: Number.isFinite(Number(stats.playCount)) ? Number(stats.playCount) : 0,
     generationMode: stats.generationMode || null,
     speechMode: stats.speechMode || null,
+    ...(versionState && typeof versionState === "object" && !Array.isArray(versionState) ? {
+      sourceInputsAvailable: versionState.sourceInputsAvailable === true,
+      previousVersionAvailable: versionState.previousVersionAvailable === true
+    } : {}),
     ...(playable && typeof audioRevision === "string" && audioRevision ? { audioRevision } : {})
   };
 }
@@ -198,7 +202,8 @@ function parseLibrarySearchQuery(searchParams, catalogIndex) {
 //   studyReadyOnly    keep only study-ready episodes (real speech, not a mock run)
 //   topicIds          ordinary practice: the chosen catalog topic ids
 //   mixedReview       { currentTopicIds, reviewTopicIds } for an actual Mixed Review search
-//   revisions         optional { lessonId: activeRevision }, shown on each record as `audioRevision`
+//   versionStates     optional { lessonId: { revision, sourceInputsAvailable, previousVersionAvailable } }
+//                     from small package pointers/manifests, never source input contents
 // The ids must already be validated against the catalog by the caller.
 function searchLibrary(entries, params, catalogIndex) {
   const options = params || {};
@@ -206,7 +211,11 @@ function searchLibrary(entries, params, catalogIndex) {
   const records = sortNewestFirst(
     (entries || [])
       .filter((entry) => entry && !entry.deletedAt && entry.lessonId)
-      .map((entry) => toLibraryRecord(entry, options.revisions ? options.revisions[entry.lessonId] : undefined))
+      .map((entry) => {
+        const versionState = options.versionStates ? options.versionStates[entry.lessonId] : undefined;
+        const revision = versionState && versionState.revision;
+        return toLibraryRecord(entry, revision, versionState);
+      })
   ).filter((record) => (!options.playableOnly || record.playable)
     && (!options.studyReadyOnly || record.studyReady)
     && (goal === "any" || record.goal === goal)
