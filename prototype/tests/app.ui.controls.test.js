@@ -168,3 +168,16 @@ test("removed settings controls are not exposed", () => {
   assert.equal(html.includes("id=\"pauseStyleSelect\""), false);
   assert.equal(html.includes("Advanced settings (optional)"), false);
 });
+
+test("Windows UI audit keeps the cloud switch visible and progress indeterminate", () => {
+  const auditPath = path.join(__dirname, "..", "..", "docs", "WINDOWS_UI_AUDIT.md");
+  const audit = fs.readFileSync(auditPath, "utf8");
+
+  assert.match(audit, /основной переключатель «В облаке» остаётся видимым/);
+  assert.match(audit, /«Обновить» .*явного подтверждения/);
+  assert.match(audit, /«Проверить остатки в облаке» остаётся явной недеструктивной проверкой/);
+  assert.match(audit, /Полоса в макете обозначает только активность, не процент/);
+  assert.doesNotMatch(audit, /████████████████/);
+  assert.match(audit, /Сопоставимые макеты до и после/);
+  assert.match(audit, /схемы для обсуждения, а не снимки рабочего UI/);
+});
