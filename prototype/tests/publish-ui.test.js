@@ -329,6 +329,43 @@ test("bulk local deletion blocks real episodes when configured cloud status is n
   });
 });
 
+test("bulk local deletion blocks an episode after failed cloud verification even with an unpublished cached status", async () => {
+  await withApp(async (page) => {
+    await publishTwo(page);
+    await openRemoval(page, page.ids.real);
+    page.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/"), times: 1, drop: true });
+    await page.clickButton("Удалить из облака");
+    await page.see(/Удаление могло выполниться частично/);
+    await page.clickButton("Закрыть");
+    await page.seeBadge(page.ids.real, "unknown");
+
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "unknown");
+    await page.seeBar(/Статусы проверены в/);
+    assert.equal(page.badge(page.ids.real).text, "Проверка не завершена");
+    const config = await (await page.dom.window.fetch("/api/publish/config")).json();
+    const cloudStatus = await (await page.dom.window.fetch("/api/publish/cloud-status", {
+      headers: { "X-Publish-Token": config.token }
+    })).json();
+    assert.equal(cloudStatus.check.fresh, true);
+    assert.equal(cloudStatus.episodes[page.ids.real].state, "not_published", "the fresh catalog omits the row despite leftover cloud audio");
+    assert.equal(page.mock.episodes.has(page.ids.real), false, "the failed removal already removed the catalog row");
+
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "the failed verification flag blocks deletion even if the cached status is unpublished");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await page.libraryStore.readLesson(page.ids.real));
+    assert.ok([...page.mock.objects.keys()].some((key) => key.startsWith(`episodes/${page.ids.real}/`)), "leftover cloud audio remains manageable");
+  });
+});
+
 test("a paused current episode can be selected and deleted after it is unloaded", async () => {
   await withApp(async (page) => {
     await page.publishViaDialog(page.ids.real);
@@ -973,6 +1010,37 @@ test("a published cloud copy remains removable when the local episode is not pla
 
     assert.ok(!page.mock.episodes.has(page.ids.real));
     assert.equal(await localState(page), localBefore, "removal leaves the local episode and audio unchanged");
+  });
+});
+
+test("bulk local deletion blocks an unavailable local episode that is still published in the cloud", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    const audio = await page.libraryStore.getLessonAudioFile(page.ids.real);
+    await fsp.unlink(audio.filePath);
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+
+    const record = page.dom.window.LearningApp.data.records.get(page.ids.real);
+    record.playable = false;
+    record.studyReady = false;
+    record.audioKind = "none";
+    record.storage = "text_only";
+    page.document.getElementById("showTest").click();
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    assert.ok(checkbox, "the unavailable lesson remains available for local selection");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "a known cloud copy blocks local deletion regardless of local playability");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok((await page.libraryStore.listLessons()).some((entry) => entry.lessonId === page.ids.real));
+    assert.ok(page.mock.episodes.has(page.ids.real));
   });
 });
 
