@@ -843,6 +843,7 @@
     errorDetails: document.getElementById("errorDetails"),
     errorDetailsList: document.getElementById("errorDetailsList"),
     retryGenerateBtn: document.getElementById("retryGenerateBtn"),
+    checkLibraryBtn: document.getElementById("checkLibraryBtn"),
     episodeRenameBtn: document.getElementById("episodeRenameBtn"),
     episodeReuseInputsBtn: document.getElementById("episodeReuseInputsBtn"),
     episodeRestorePreviousBtn: document.getElementById("episodeRestorePreviousBtn"),
@@ -1900,6 +1901,13 @@
 
     if (dom.retryGenerateBtn) {
       dom.retryGenerateBtn.addEventListener("click", onRetryGenerationClicked);
+    }
+
+    if (dom.checkLibraryBtn) {
+      dom.checkLibraryBtn.addEventListener("click", function () {
+        openLibrary();
+        return refreshLibraryLessons();
+      });
     }
 
     if (dom.universalTextInput) {
@@ -4478,18 +4486,9 @@
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {
-        const failure = RuMessages.describeGenerationFailure(payload);
-        const errorLines = [failure.headline].concat(failure.hints);
-        if (regenerateLessonId) {
-          errorLines.push("Существующее занятие не изменилось. Ваши правки остались в форме.");
-        }
         const failedStage = payload && payload.orchestrationStage
           ? String(payload.orchestrationStage)
           : state.progressStageLog[state.progressStageLog.length - 1];
-        const failedPhase = getProgressPhaseLabel(failedStage);
-        if (failedPhase) {
-          errorLines.push("Последний этап: " + failedPhase);
-        }
         const validationDiagnostics = payload && payload.validationMeta
           && Array.isArray(payload.validationMeta.diagnostics)
           ? payload.validationMeta.diagnostics
@@ -4529,7 +4528,35 @@
           }
         }
         technicalDetails.push("Коды ошибок: " + (errorCodes.join(", ") || "нет"));
-        showErrors(errorLines, { retryGeneration: true, technicalDetails });
+
+        if (!payload || payload.status !== "error") {
+          showErrors(
+            ["Не удалось подтвердить, завершилось ли создание. Проверьте таблицу занятий перед повторным запуском."],
+            { checkLibrary: true, technicalDetails }
+          );
+          return;
+        }
+
+        const failure = RuMessages.describeGenerationFailure(payload);
+        const errorLines = [failure.headline].concat(failure.hints);
+        if (regenerateLessonId) {
+          errorLines.push("Существующее занятие не изменилось. Ваши правки остались в форме.");
+        }
+        const failedPhase = getProgressPhaseLabel(failedStage);
+        if (failedPhase) {
+          errorLines.push("Последний этап: " + failedPhase);
+        }
+        const canRetry = payload.retryable === true;
+        if (payload.retryable === false) {
+          errorLines.push("Измените запрос или настройки перед новой попыткой.");
+        } else if (!canRetry) {
+          errorLines.push("Сначала проверьте таблицу занятий, прежде чем запускать создание повторно.");
+        }
+        showErrors(errorLines, {
+          retryGeneration: canRetry,
+          checkLibrary: !canRetry && payload.retryable !== false,
+          technicalDetails
+        });
         return;
       }
 
@@ -4537,7 +4564,7 @@
       if (!normalizedResponse.lesson) {
         showErrors(
           ["Создание завершилось, но приложение не смогло открыть занятие. Проверьте таблицу занятий, чтобы не создавать его повторно."],
-          { technicalDetails: ["В успешном ответе сервера отсутствует содержимое занятия."] }
+          { checkLibrary: true, technicalDetails: ["В успешном ответе сервера отсутствует содержимое занятия."] }
         );
         return;
       }
@@ -4623,10 +4650,9 @@
       refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
     } catch (error) {
       showErrors([
-        RuMessages.DEFAULT_FAILURE,
-        "Нет связи с сервером. Проверьте, что приложение запущено, и попробуйте ещё раз."
+        "Не удалось подтвердить, завершилось ли создание. Проверьте таблицу занятий перед повторным запуском."
       ], {
-        retryGeneration: true,
+        checkLibrary: true,
         technicalDetails: [
           "Сбой запроса: " + String(error && error.message || error),
           ...state.progressStageLog.map(function (stage) {
@@ -4759,6 +4785,9 @@
       dom.retryGenerateBtn.hidden = settings.retryGeneration !== true;
       dom.retryGenerateBtn.disabled = false;
     }
+    if (dom.checkLibraryBtn) {
+      dom.checkLibraryBtn.hidden = settings.checkLibrary !== true;
+    }
     if (dom.errorDetails && dom.errorDetailsList) {
       const technicalDetails = Array.isArray(settings.technicalDetails) ? settings.technicalDetails : [];
       dom.errorDetailsList.innerHTML = "";
@@ -4777,6 +4806,9 @@
     dom.errorList.innerHTML = "";
     if (dom.retryGenerateBtn) {
       dom.retryGenerateBtn.hidden = true;
+    }
+    if (dom.checkLibraryBtn) {
+      dom.checkLibraryBtn.hidden = true;
     }
     if (dom.errorDetails) {
       dom.errorDetails.hidden = true;
