@@ -59,8 +59,11 @@ scaffolds have nothing to play.
 - **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters. The compact card
   list is the default; «Расширенная таблица» shows the same saved episodes with sortable columns, explicit row
   selection, bulk MP3 download and confirmed deletion. Both views keep the cloud status and per-episode actions.
-  Selection is cleared when filters change; bulk requests use only the selected episode IDs. The standalone
-  `/library` table remains available for saved links.
+  Selection is cleared when filters change; bulk requests use only the selected episode IDs. A playing episode
+  cannot be selected, while a paused loaded episode is safely unloaded after deletion is confirmed. Before deleting
+  a real playable lesson, the app requires a fresh signed-in cloud check confirming it is not published; unknown,
+  stale or published/different statuses block the entire batch. Cloud copies are handled only through the per-episode
+  actions. The standalone `/library` table remains available for saved links.
 - **Плеер**: two modes on a desktop-width window, **«Слушать»** (audio only) and **«Слушать с текстом»** (the
   synchronized Japanese text; see "Listening with the text" below), over one audio element. Play/pause, ±15 s
   (±5 s while reading along), seek, speed, previous/next, favourite and the queue (add, reorder,

@@ -282,6 +282,34 @@
       emit();
     }
 
+    function unload() {
+      if (!currentId) {
+        return false;
+      }
+      if (playing) {
+        audio.pause();
+        playing = false;
+      }
+      savePosition();
+      currentId = null;
+      position = 0;
+      duration = 0;
+      error = null;
+      pendingSeek = null;
+      loadedRevision = null;
+      lastSavedAt = 0;
+      if (typeof audio.removeAttribute === "function") {
+        audio.removeAttribute("src");
+      } else {
+        audio.src = "";
+      }
+      if (typeof audio.load === "function") {
+        audio.load();
+      }
+      emit();
+      return true;
+    }
+
     // Hide the mini player: pause (so nothing plays unseen) and keep the place. The episode stays
     // loaded, so the full player still shows it; the resume episode and the queue are untouched.
     function dismissMini() {
@@ -580,6 +608,7 @@
       openAt,
       play,
       pause,
+      unload,
       dismissMini,
       toggle,
       seek,

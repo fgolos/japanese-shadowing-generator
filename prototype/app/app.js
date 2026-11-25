@@ -1011,6 +1011,7 @@
     }
 
     const selectedCount = ui.library.selectedIds.size;
+    const playerState = player.getState();
     const headings = [
       ["type", "Тип"], ["topic", "Тема"], ["created", "Создано"], ["transcript", "Текст"],
       ["audio", "Аудио"], ["plays", "Прослушано"], ["favorite", "★"]
@@ -1032,7 +1033,7 @@
       const topics = (record.requestedTopicIds || []).map(function (topicId) {
         return F.topicLabel(topicOf(topicId)) || topicId;
       });
-      const current = player.getState().currentId === id;
+      const current = playerState.playing && playerState.currentId === id;
       const favoriteLabel = record.isFavorite ? "Убрать из избранного: " : "Добавить в избранное: ";
       const favorite = "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "")
         + "\" data-action=\"fav\" data-id=\"" + esc(id) + "\" aria-pressed=\"" + Boolean(record.isFavorite)
@@ -1041,7 +1042,7 @@
       const topicLink = "<a data-legacy-page href=\"/episodes/" + encodeURIComponent(id) + "\">" + rich(record.title) + "</a>";
       return "<tr data-episode=\"" + esc(id) + "\">"
         + "<td><input type=\"checkbox\" data-select-episode data-id=\"" + esc(id) + "\" aria-label=\"Выбрать занятие " + esc(record.title) + "\""
-        + (selected ? " checked" : "") + (current || ui.library.bulkBusy ? " disabled" : "")
+        + (selected && !current ? " checked" : "") + (current || ui.library.bulkBusy ? " disabled" : "")
         + (current ? " title=\"Сначала остановите текущее занятие в плеере.\"" : "") + "></td>"
         + "<td>" + esc(F.GOAL_LABELS[record.goal] || record.goal || "—") + "</td>"
         + "<td class=\"table-topic-cell\">" + topicLink + (topics.length ? "<span class=\"table-topic-meta\">" + topics.map(rich).join(", ") + "</span>" : "") + "</td>"
@@ -1108,10 +1109,15 @@
   function syncTableSelection() {
     const selectedIds = ui.library.selectedIds;
     const visibleBoxes = Array.from(mainEl.querySelectorAll("input[data-select-episode]"));
-    const currentId = player.getState().currentId;
+    const playerState = player.getState();
+    const currentId = playerState.playing ? playerState.currentId : null;
+    if (currentId) {
+      selectedIds.delete(currentId);
+    }
     for (const box of visibleBoxes) {
       const current = box.getAttribute("data-id") === currentId;
       box.disabled = current || ui.library.bulkBusy;
+      box.checked = !current && selectedIds.has(box.getAttribute("data-id"));
       if (current) {
         box.title = "Сначала остановите текущее занятие в плеере.";
       } else {
@@ -1201,9 +1207,38 @@
     if (selectedIds.length === 0 || ui.library.bulkBusy) {
       return;
     }
-    if (selectedIds.includes(player.getState().currentId)) {
+    const playerState = player.getState();
+    if (playerState.playing && selectedIds.includes(playerState.currentId)) {
       toast("Сначала остановите текущее занятие в плеере.");
       return;
+    }
+    const cloudEligibleIds = selectedIds.filter(function (id) {
+      const record = data.records.get(id);
+      return record && record.studyReady && record.playable;
+    });
+    if (cloudEligibleIds.length > 0) {
+      if (!cloud || !cloud.state.configured) {
+        const cloudError = cloud && cloud.state.message;
+        toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
+        return;
+      }
+      if (!cloud.fresh()) {
+        toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
+        return;
+      }
+      const cloudStatuses = cloudEligibleIds.map(function (id) { return cloud.describe(id); });
+      if (cloudStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
+        toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
+        return;
+      }
+      if (cloudStatuses.some(function (status) { return status.state === "published" || status.state === "different"; })) {
+        toast("Сначала удалите облачную копию через действия в строках выбранных занятий, затем обновите статусы.");
+        return;
+      }
+      if (cloudStatuses.some(function (status) { return status.state !== "not_published"; })) {
+        toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
+        return;
+      }
     }
     if (!globalScope.confirm("Удалить выбранные занятия (" + selectedIds.length + ")? Это нельзя отменить.")) {
       return;
@@ -1211,6 +1246,9 @@
 
     ui.library.bulkBusy = true;
     syncTableSelection();
+    if (selectedIds.includes(playerState.currentId) && !playerState.playing) {
+      player.unload();
+    }
     for (const id of selectedIds) {
       player.dequeue(id);
     }
@@ -1218,7 +1256,7 @@
     const failed = [];
     const skipped = [];
     for (const id of selectedIds) {
-      if (player.getState().currentId === id) {
+      if (player.getState().playing && player.getState().currentId === id) {
         skipped.push(id);
         continue;
       }
@@ -1376,6 +1414,9 @@
       lastQueueKey = queueKey;
       lastErrorKey = errorKey;
       lastMiniDismissed = state.miniDismissed;
+      if (ui.route.name === "lessons" && ui.library.view === "table") {
+        syncTableSelection();
+      }
       if (ui.route.name === "player") {
         renderMain();
       }
@@ -1397,6 +1438,9 @@
     }
     if (state.playing !== lastPlaying) {
       lastPlaying = state.playing;
+      if (ui.route.name === "lessons" && ui.library.view === "table") {
+        syncTableSelection();
+      }
       // Update the buttons in place: rebuilding them would drop keyboard focus.
       [$("#miniBtn", miniEl), $("#playBtn", mainEl)].forEach(function (button) {
         if (button) {
@@ -1727,7 +1771,8 @@
       ui.showTest = t.checked;
       refreshLibraryList();
     } else if (t.id === "lessonsSelectAll") {
-      const currentId = player.getState().currentId;
+      const playerState = player.getState();
+      const currentId = playerState.playing ? playerState.currentId : null;
       const visibleIds = filteredRecords().map(function (record) { return record.id; }).filter(function (id) { return id !== currentId; });
       if (t.checked) {
         visibleIds.forEach(function (id) { ui.library.selectedIds.add(id); });

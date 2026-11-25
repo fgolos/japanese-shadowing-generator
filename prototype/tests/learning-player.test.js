@@ -26,6 +26,7 @@ class FakeAudio {
   }
   addEventListener(type, listener) { (this.listeners[type] = this.listeners[type] || []).push(listener); }
   fire(type) { (this.listeners[type] || []).forEach((listener) => listener()); }
+  removeAttribute(name) { if (name === "src") this.src = ""; }
   load() {
     this.loads.push(this.src);
     this.currentTime = 0;
@@ -109,6 +110,20 @@ test("position is saved at most every couple of seconds and on pause, and resume
   assert.equal(reopened.getState().resumeId, "a");
   assert.equal(reopened.getState().resumePosition, 6);
   assert.equal(reopened.getState().playing, false);
+});
+
+test("unloading clears the audio source while preserving the saved resume position and queue", () => {
+  const { audio, player, storage } = setup({ saved: { version: 1, positions: { b: 12 }, completed: {}, queue: ["b"], resumeId: null, speed: 1 } });
+  player.playEpisode("a");
+  audio.loadMetadata(100);
+  audio.tickTo(37.4);
+  player.pause();
+
+  assert.equal(player.unload(), true);
+  assert.equal(audio.src, "");
+  assert.deepEqual([player.getState().currentId, player.getState().playing], [null, false]);
+  assert.deepEqual([storage.raw().positions.a, storage.raw().resumeId, storage.raw().queue], [37, "a", ["b"]]);
+  assert.equal(player.unload(), false, "an empty player has nothing to unload");
 });
 
 test("seek and skip use the real element, clamp to the file, and wait for metadata when it is not loaded yet", () => {

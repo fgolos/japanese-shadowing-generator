@@ -150,6 +150,18 @@ async function withApp(options, fn) {
       }
       window.fetch = (url, init) => {
         calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
+        if (options.verifiedCloud && String(url).startsWith("/api/publish/")) {
+          const pathname = new URL(url, origin).pathname;
+          const payload = pathname === "/api/publish/config"
+            ? { status: "ok", configured: true, email: "owner@example.test", token: "test-token" }
+            : {
+              status: "ok",
+              session: { signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
+              check: { fresh: true, at: new Date().toISOString(), error: null },
+              episodes: Object.fromEntries(Object.values(ids).map((id) => [id, { state: "not_published", differs: [] }]))
+            };
+          return Promise.resolve({ ok: true, json: async () => payload });
+        }
         return fetch(new URL(url, origin), init);
       };
     }
@@ -330,10 +342,11 @@ test("bulk work temporarily disables row selection", async () => {
 });
 
 test("bulk deletion confirms first and deletes exactly the selected lesson ids", async () => {
-  await withApp(seeded, async (page) => {
+  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     page.click('[data-action="lib-view"][data-value="table"]');
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
     const selectedIds = [page.ids.both, page.ids.tara];
     for (const id of selectedIds) {
       const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
@@ -368,9 +381,10 @@ test("bulk deletion confirms first and deletes exactly the selected lesson ids",
 });
 
 test("bulk deletion removes selected queue items and skips any episode that becomes active", async () => {
-  await withApp(seeded, async (page) => {
+  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
     page.app.player.playEpisode(page.ids.review);
     page.app.player.enqueue(page.ids.both);
     page.app.player.enqueue(page.ids.tara);
@@ -408,7 +422,7 @@ test("bulk deletion removes selected queue items and skips any episode that beco
       .map((call) => decodeURIComponent(/\/lessons\/([^/?]+)/.exec(call.url)[1]));
     assert.deepEqual(deletedIds, [page.ids.both]);
     assert.equal(page.app.data.records.has(page.ids.tara), true, "the newly active episode stays in the library");
-    assert.equal(page.app.ui.library.selectedIds.has(page.ids.tara), true, "the skipped row stays selected for a later retry");
+    assert.equal(page.app.ui.library.selectedIds.has(page.ids.tara), false, "an episode that becomes active is removed from the selection");
   });
 });
 
