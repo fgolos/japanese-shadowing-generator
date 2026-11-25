@@ -78,11 +78,35 @@ The last result is kept **in server memory only** (never in a file or in the bro
 refresh, labelled as historical with the time of its check, and it is gone when the app restarts (then: «Не проверено»).
 After a publication or a verification the status is refreshed from the live catalog immediately.
 
+## One cloud switch in «Мои занятия» (issue #78)
+
+On desktop, each episode card has one «В облаке» switch. It is disabled for test recordings and episodes without playable audio,
+with the reason shown on the card. The account bar and its sign-in/refresh controls are unchanged.
+If the live status still confirms a cloud copy, the switch remains available to remove that copy even when the local audio is no
+longer playable; the server still checks the selected episode and removal confirmation, and never changes the local library.
+
+- Turning the switch on runs the existing eligibility and current-version approval checks, creates the existing read-only plan,
+  publishes the selected episode, and verifies the audio, matching metadata and available episode text before showing success.
+  The plan and upload progress stay in one dialog; there is no separate review-plan screen. The click is consent to publish this
+  selected episode and its text to the configured private cloud.
+- If the owner session is missing or expired, the app asks for the password then continues. It is sent once to the local server
+  and is not retained in the page.
+- If the cloud already contains another version, the switch does not overwrite it. The card shows the difference and offers
+  «Обновить»; that action shows a short confirmation before applying the existing reviewed plan.
+- Turning the switch off first reads a plan for this exact episode, then asks for a brief confirmation. Only the cloud copy is
+  removed; the local recording, metadata and approval remain. The existing extra guard for removing the last published episode
+  still applies. A partial failure is reported as unverified, with a retry that plans from the current cloud state.
+- The switch is shown as on after this flow only when its final verification succeeds. If verification fails or the result is
+  uncertain, the card says «Проверка не завершена» and offers a retry; it never claims success optimistically.
+- «Проверить остатки в облаке» remains available for recovering files left by an interrupted earlier removal. It only checks the
+  selected episode and does not run on every card.
+
 ## One sign-in per app run (issue #51)
 
 - «Войти в облако» (or the password field of the first publication) signs in as the single owner account. The password is sent once
   to your own PC (loopback), used for that one sign-in and not kept. After that, you can publish or verify **several different
-  episodes** with no password. Each episode still needs its own approval, its own reviewed plan and its own confirmation.
+  episodes** with no password. Each episode still gets its own approval and reviewed plan. The «Мои занятия» switch can run these
+  steps automatically after your explicit click; the player’s full dialog still asks you to review and confirm each step.
 - The Supabase session (access and refresh tokens) lives **only in server memory**. It is never written to a file, `localStorage`,
   a cookie, a URL, a log or an environment variable, and the browser never receives it. The browser holds only the per-run local
   token that the security guard below requires.
@@ -100,11 +124,11 @@ After a publication or a verification the status is refreshed from the live cata
   fails too, the statuses are marked as historical rather than live.
 - Five wrong passwords in ten minutes lock sign-in for a while.
 
-## Publishing, step by step
+## Publishing from the player, step by step
 
 1. Run `npm run dev` and open <http://localhost:3000/> (use `localhost` or `127.0.0.1`, not the PC's network name).
-2. Open «Мои занятия». Real-speech episodes have a button «Опубликовать на iPhone» (so does the player). Test
-   recordings and text-only episodes do not.
+2. In the player, press «Опубликовать на iPhone» for a real-speech episode. For the one-action flow, use its «В облаке» switch
+   in «Мои занятия» instead. Test recordings and episodes without playable audio cannot be published.
 3. **Review.** You see the title, lesson, format, topics, duration and file size, and whether it is approved.
    «Утвердить для публикации» approves **this recording** and **exactly these details**. Change the audio, title or
    topics later and the approval no longer applies; the dialog says what changed. The listed topics are what you
@@ -125,29 +149,26 @@ After a publication or a verification the status is refreshed from the live cata
 Closing the dialog or pressing Escape drops the reviewed plan and removes its temporary package copy; you stay signed in. Closing is
 blocked while an upload is running.
 
-## Removing one episode from the cloud («Удалить из облака», issue #52)
+## Removing one episode from the cloud (issue #52, from the issue #78 switch)
 
 Removes **one** episode from your private Supabase, **without touching the local recording**. The local episode, its audio, its
-metadata and its approval stay exactly as they are, so it can be published again the ordinary way. It is a different button
-(red outline) from «Опубликовать на iPhone», offered only in «Мои занятия», only on the desktop, and only for an episode that the
-**live** cloud check of the current sign-in shows as published (or changed after publication). After sign-out or expiry the button
-disappears until the statuses are checked again.
+metadata and its approval stay exactly as they are, so it can be published again the ordinary way. On desktop, turn off the «В облаке»
+switch on that episode's card. It is available only when the **live** cloud check of the current sign-in shows that episode as
+published or changed after publication. If the owner session is missing or expired, sign in first.
 
-1. Press «Удалить из облака» on the episode. Signed in: the plan appears at once; otherwise the password is asked first (once per app run).
-2. **Read-only plan.** Title, episode id, destination, whether the catalog row will be removed, and the audio files that will be removed:
-   how many, how many bytes, and each file by name (current and older versions). It states «Локальное занятие останется на компьютере». It warns that removal cannot be undone, that the
-   iPhone stops listing the episode after it refreshes, that signed links issued earlier may keep working until they expire, and that
-   copies already on devices are not cleared. Nothing has been removed yet.
-3. **Dedicated confirmation.** The delete button stays disabled until you type `УДАЛИТЬ`; the server refuses the job without that word too.
-4. **Last published episode.** The plan is blocked by default (the CLI's `--allow-empty-catalog` guard). The dialog shows why and offers a separate
-   «Понимаю, удалить последнее занятие…» step, which makes a new plan with that permission; you still type the word. A
-   record that is not a library episode (for example one added by hand) is never a target and never counts as an episode.
-5. **Result.** The same apply as the CLI re-plans from the live cloud and refuses unless the plan is identical (otherwise «План устарел», nothing
-   removed), removes the **catalog row first**, then only this episode's audio files (re-reading the catalog before each, so a file a row points
-   at is never removed), and then reads the cloud again to confirm nothing is left. The badge becomes «Не опубликовано».
-6. **Partial failure.** If the connection or Supabase fails midway, the dialog says it may be partial and lists what did happen (for example «Запись
-   убрана из каталога»); no success is claimed. «Составить план заново» (no password) plans only what is left and finishes safely. Planning
-   an episode that is already gone says there is nothing to remove. If you close that dialog instead, see the next section.
+1. **Brief confirmation.** The dialog names the selected episode, summarizes the cloud files and their total size, says that only
+   this episode's cloud copy will be removed, and warns that removal cannot be undone. The local version stays on the computer;
+   links issued earlier may work until they expire, and copies already on devices are not cleared. Nothing has been removed yet.
+2. **Last published episode.** The normal guard still applies. The dialog explains that removing it leaves no published episodes on
+   the iPhone, then offers a separate «Понимаю, убрать последнее занятие» choice before showing the removal confirmation. A record
+   that is not a library episode (for example one added by hand) is never a target and never counts as an episode.
+3. **Result.** The existing server re-plans from the live cloud and refuses unless the plan is still current (otherwise «План
+   устарел», nothing is removed), removes the **catalog row first**, then only this episode's audio files (re-reading the catalog
+   before each, so a file a row points at is never removed), and reads the cloud again to confirm nothing is left. Progress is
+   shown in the same dialog.
+4. **Partial failure.** If the connection or Supabase fails midway, the dialog reports what did happen (for example «Запись убрана
+   из каталога») and does not claim success. «Проверить и повторить» makes a fresh plan for what remains. You can also close the
+   dialog and use «Проверить остатки в облаке» after signing in again; see the next section.
 
 Only the exact UUID of a local library episode can be chosen: anything else (including a non-library record id such as `poc-synthetic-tone`, malformed ids and
 test recordings) is refused before Supabase is asked anything. It is not garbage collection, bulk removal or synchronization.

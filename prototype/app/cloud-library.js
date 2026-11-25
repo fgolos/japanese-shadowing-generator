@@ -30,6 +30,7 @@
 
   const DIFF_LABELS = Object.freeze({
     audio: "звук", text: "текст на iPhone", text_unverified: "опубликованный текст не удалось сверить с библиотекой", title: "название", goal: "формат", intent: "тип занятия", lessonNumber: "номер урока",
+    audio_unverified: "локальный звук недоступен для сверки",
     currentTopicIds: "темы урока", reviewTopicIds: "темы повторения", requestedTopicIds: "темы",
     coverage: "сведения о покрытии тем", durationSec: "длительность", createdAt: "дата создания"
   });
@@ -205,8 +206,11 @@
       let text = STATE_TEXT[entry.state] || STATE_TEXT.unknown;
       let title = "";
       if (entry.state === "different") {
-        const what = (entry.differs || []).map(function (key) { return DIFF_LABELS[key] || key; }).join(", ");
-        title = "В облаке другая версия: отличается " + what + ". Откройте «Опубликовать на iPhone», чтобы обновить.";
+        const differs = entry.differs || [];
+        const what = differs.map(function (key) { return DIFF_LABELS[key] || key; }).join(", ");
+        title = differs.indexOf("audio_unverified") !== -1
+          ? "В облаке есть копия, но локальный звук недоступен для сверки."
+          : "В облаке другая версия: отличается " + what + ". Откройте «Опубликовать на iPhone», чтобы обновить.";
       } else if (entry.state === "unknown") {
         title = "Состояние облака не проверено. Войдите в облако и нажмите «Обновить статусы».";
       } else if (entry.state === "not_publishable") {
@@ -216,7 +220,7 @@
         text += " · проверено в " + at;
         title = "Это результат прошлой проверки (" + at + "), а не текущее состояние облака. " + title;
       }
-      return { state: entry.state, text: text, title: title.trim(), historical: historical };
+      return { state: entry.state, text: text, title: title.trim(), historical: historical, differs: (entry.differs || []).slice() };
     }
 
     // «Удалить из облака» is offered only for an episode the live catalog read of this sign-in shows as published:

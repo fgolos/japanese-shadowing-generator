@@ -21,6 +21,7 @@ const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
 const { seedSynthetic } = require("../../tests/generation/support/syntheticFixture");
 const { startMockSupabase } = require("../../tests/generation/support/mockSupabase");
+const { episodePackage } = require("./support/shellHarness");
 
 const PASSWORD = "owner-password-1";
 const LISTENER = "https://listener.example.test";
@@ -49,7 +50,7 @@ async function waitFor(check, description, timeoutMs = 8000) {
   }
 }
 
-async function withApp(fn, { width = 1280, config = {}, configured = true } = {}) {
+async function withApp(fn, { width = 1280, config = {}, configured = true, includeScaffold = false } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-panel-"));
   const libraryRoot = path.join(base, "library");
   const libraryStore = createLibraryStore({ libraryRoot });
@@ -73,6 +74,9 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
   ids.real = (await libraryStore.saveLessonPackage(pkg({ title: "Говорю сам: ～たら", audio: mp3(3) }))).lessonId;
   ids.test = (await libraryStore.saveLessonPackage(pkg({ title: "Тестовый тон", audio: mp3(4), real: false }))).lessonId;
   ids.second = (await libraryStore.saveLessonPackage(pkg({ title: "Второе занятие: ～ても", audio: mp3(9) }))).lessonId;
+  if (includeScaffold) {
+    ids.scaffold = (await libraryStore.saveLessonPackage(episodePackage({ title: "Только текст", textOnly: true }))).lessonId;
+  }
   let dom = null;
   try {
     dom = await JSDOM.fromURL(`${origin}/app/#/lessons`, {
@@ -102,10 +106,37 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
       async clickButton(label) {
         const button = await waitFor(() => [...document.querySelectorAll("[data-publish-overlay] button:not([disabled])")].find((b) => b.textContent.trim() === label), `button «${label}»`);
         button.click();
+        if (page.returnLessonsAfterPublish && ["Закрыть", "Отмена"].includes(label)) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (!page.dialog()) {
+            page.returnLessonsAfterPublish = false;
+            dom.window.location.hash = "#/lessons";
+            await waitFor(() => document.getElementById("cloudBar"), "the library to return");
+            const toggle = document.querySelector(`[data-action="cloud-toggle"][data-id="${page._lastPublishId}"]`);
+            if (toggle) toggle.focus();
+          }
+        }
       },
       async see(pattern) { await waitFor(() => pattern.test(page.dialogText()), `${pattern} in the dialog; now: ${page.dialogText().slice(0, 400)}`); },
       openFor: async (id) => {
-        const button = await waitFor(() => document.querySelector(`button[data-action="publish"][data-id="${id}"]`), "the publish button");
+        if (!document.querySelector(`button[data-action="publish"][data-id="${id}"]`)) {
+          if (!document.getElementById("libList")) {
+            dom.window.location.hash = "#/lessons";
+            await waitFor(() => document.getElementById("libList"), "the library before opening the player");
+          }
+          const play = await waitFor(() => document.querySelector(`button[data-action="play"][data-id="${id}"]`), "the episode play button");
+          play.click();
+          dom.window.location.hash = "#/player";
+          await waitFor(() => document.querySelector(`button[data-action="publish"][data-id="${id}"]`), "the player publish button");
+          page.returnLessonsAfterPublish = true;
+          page._lastPublishId = id;
+        }
+        const button = document.querySelector(`button[data-action="publish"][data-id="${id}"]`);
+        button.click();
+        return button;
+      },
+      openToggle: async (id) => {
+        const button = await waitFor(() => document.querySelector(`button[data-action="cloud-toggle"][data-id="${id}"]`), "the cloud switch");
         button.click();
         return button;
       },
@@ -120,9 +151,21 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
       passwordSignIns: () => mock.rawUrls.filter((url) => url.includes("grant_type=password")).length - passwordSignInsAtStart,
       catalogReads: () => mock.log.filter((line) => line === "GET /rest/v1/episodes").length,
       barText: () => { const bar = document.getElementById("cloudBar"); return bar ? bar.textContent.replace(/\s+/g, " ") : ""; },
-      async seeBar(pattern) { await waitFor(() => pattern.test(page.barText()), `${pattern} in the account bar; now: ${page.barText()}`); },
+      async seeBar(pattern) {
+        if (page.returnLessonsAfterPublish && !page.dialog()) {
+          page.returnLessonsAfterPublish = false;
+          dom.window.location.hash = "#/lessons";
+          await waitFor(() => document.getElementById("cloudBar"), "the library to return");
+        }
+        await waitFor(() => pattern.test(page.barText()), `${pattern} in the account bar; now: ${page.barText()}`);
+      },
       barButtons: () => [...document.querySelectorAll("#cloudBar button")].map((b) => b.textContent.trim()),
       async clickBar(label) {
+        if (page.returnLessonsAfterPublish && !page.dialog()) {
+          page.returnLessonsAfterPublish = false;
+          dom.window.location.hash = "#/lessons";
+          await waitFor(() => document.getElementById("cloudBar"), "the library to return");
+        }
         const button = await waitFor(() => [...document.querySelectorAll("#cloudBar button:not([disabled])")].find((b) => b.textContent.trim() === label), `bar button «${label}»`);
         button.click();
         return button;
@@ -131,7 +174,14 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
         const el = document.querySelector(`[data-episode="${id}"] .cloud-badge`);
         return el ? { state: el.getAttribute("data-cloud"), text: el.textContent.trim(), stale: el.classList.contains("is-stale"), title: el.getAttribute("title") || "" } : null;
       },
-      async seeBadge(id, state) { await waitFor(() => (page.badge(id) || {}).state === state, `badge ${state} on ${id}; now ${JSON.stringify(page.badge(id))}`); },
+      async seeBadge(id, state) {
+        if (page.returnLessonsAfterPublish) {
+          page.returnLessonsAfterPublish = false;
+          dom.window.location.hash = "#/lessons";
+          await waitFor(() => document.querySelector(`[data-episode="${id}"]`), "the library to return");
+        }
+        await waitFor(() => (page.badge(id) || {}).state === state, `badge ${state} on ${id}; now ${JSON.stringify(page.badge(id))}`);
+      },
       async fillPassword(password) {
         const field = await waitFor(() => document.getElementById("pubPassword"), "the password field");
         field.value = password;
@@ -161,11 +211,13 @@ async function withApp(fn, { width = 1280, config = {}, configured = true } = {}
   }
 }
 
-test("the button appears only on real-speech episodes, on the desktop, and opening the dialog changes nothing", async () => {
+test("the cloud switch appears on eligible desktop cards, and opening the legacy player dialog changes nothing", async () => {
   await withApp(async (page) => {
     await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the real episode card");
-    assert.ok(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.real}"]`));
-    assert.equal(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.test}"]`), null, "a test/scaffold episode has no publish button");
+    const toggle = await waitFor(() => page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.real}"]`), "the cloud switch");
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute("role"), "switch");
+    assert.equal(toggle.getAttribute("aria-checked"), "false");
     assert.equal(page.nonGetCalls().length, 0, "listing the library sends nothing");
     await page.seeBar(/вход не выполнен/);
     assert.deepEqual(page.publishCalls(), ["GET /api/publish/config", "GET /api/publish/cloud-status"], "loading the library only reads the local server: no sign-in, no Supabase");
@@ -180,6 +232,70 @@ test("the button appears only on real-speech episodes, on the desktop, and openi
     assert.equal(page.mock.log.filter((line) => line.startsWith("POST /auth")).length, page.signInsAtStart, "no sign-in while reviewing");
     assert.equal(page.dialog().querySelector('[role="dialog"]').getAttribute("aria-modal"), "true");
     assert.equal(page.document.getElementById("app").hasAttribute("inert"), true, "the page behind is inert");
+  });
+});
+
+test("one switch approves, plans, publishes and verifies the selected episode after sign-in", async () => {
+  await withApp(async (page) => {
+    const toggle = await page.openToggle(page.ids.real);
+    await page.see(/Войти и продолжить/);
+    assert.equal(page.mock.writes.length, 0, "sign-in and planning have not changed the cloud");
+    await page.fillPassword(PASSWORD);
+    await page.see(/Готово: опубликовано и проверено/);
+    assert.doesNotMatch(page.dialogText(), /Утвердить для публикации|Составить план|План №/, "the owner does not step through the old review screens");
+    assert.ok(page.mock.episodes.has(page.ids.real));
+    assert.ok([...page.mock.transcripts.keys()].some((key) => key.startsWith(`${page.ids.real}|`)));
+    assert.ok(page.mock.writes.some((w) => w.path.startsWith(`/storage/v1/object/listening-audio/episodes/${page.ids.real}/`)));
+    await page.seeBadge(page.ids.real, "published");
+    const current = page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.real}"]`);
+    assert.equal(current.getAttribute("aria-checked"), "true");
+    assert.ok(!page.dom.serialize().includes(PASSWORD));
+    assert.equal(toggle.isConnected, false, "the card was redrawn from the verified cloud status");
+  });
+});
+
+test("a failed final audio check is visible as unverified, never as «В облаке»", async () => {
+  await withApp(async (page) => {
+    page.mock.faults.push({
+      match: (method, p) => method === "GET" && p.startsWith(`/storage/v1/object/authenticated/listening-audio/episodes/${page.ids.real}/`) && page.mock.episodes.has(page.ids.real),
+      times: 1, status: 500
+    });
+    await page.openToggle(page.ids.real);
+    await page.fillPassword(PASSWORD);
+    await page.see(/проверка не прошла/i);
+    await waitFor(() => page.badge(page.ids.real).text === "Проверка не завершена", "the unverified result on the card");
+    const toggle = page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.real}"]`);
+    assert.equal(toggle.getAttribute("aria-checked"), "false");
+    assert.match(page.dialogText(), /проверка не прошла/i);
+    assert.ok(page.mock.episodes.has(page.ids.real), "the failure is reported even if the catalog row was already written");
+    assert.ok(page.buttons().includes("Проверить и повторить"));
+
+    await page.clickButton("Проверить и повторить");
+    await page.see(/Проверено: звук в облаке совпадает с утверждённым/);
+    await page.seeBadge(page.ids.real, "published");
+    assert.equal(page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.real}"]`).getAttribute("aria-checked"), "true");
+  });
+});
+
+test("a changed episode is not silently replaced; the card offers a separately confirmed update", async () => {
+  await withApp(async (page) => {
+    await page.openToggle(page.ids.real);
+    await page.fillPassword(PASSWORD);
+    await page.see(/Готово: опубликовано и проверено/);
+    await page.clickButton("Закрыть");
+    await page.libraryStore.updateLesson(page.ids.real, { displayName: "Новое название" });
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+    assert.equal(page.document.querySelector(`[data-action="cloud-update"][data-id="${page.ids.real}"]`).textContent.trim(), "Обновить");
+    const oldTitle = page.mock.episodes.get(page.ids.real).title;
+    page.mock.writes.length = 0;
+    page.document.querySelector(`[data-action="cloud-update"][data-id="${page.ids.real}"]`).click();
+    await page.see(/В облаке есть другая версия занятия/);
+    assert.equal(page.mock.episodes.get(page.ids.real).title, oldTitle);
+    assert.equal(page.mock.writes.length, 0, "opening the update confirmation changes nothing");
+    await page.clickButton("Обновить в облаке");
+    await page.see(/Готово: опубликовано и проверено/);
+    assert.equal(page.mock.episodes.get(page.ids.real).title, "Новое название");
   });
 });
 
@@ -240,7 +356,7 @@ test("the whole journey: approve, sign in, review the plan, confirm, watch it pu
     await waitFor(() => !page.dialog(), "the dialog to close");
     assert.equal(page.document.getElementById("app").hasAttribute("inert"), false);
     // The list was redrawn behind the dialog (the new status), so the original button is gone: focus is on its replacement.
-    assert.equal(page.document.activeElement.getAttribute("data-action"), "publish", "focus goes back to the button");
+    assert.equal(page.document.activeElement.getAttribute("data-action"), "cloud-toggle", "focus goes back to the library switch");
     assert.equal(page.document.activeElement.getAttribute("data-id"), page.ids.real);
     assert.equal(opener.isConnected, false);
     await page.seeBar(/вы вошли как owner@example\.test/);
@@ -540,8 +656,27 @@ test("an episode that is not for the cloud is marked as such, never as published
     page.document.getElementById("showTest").click();
     await page.seeBadge(page.ids.test, "not_publishable");
     assert.equal(page.badge(page.ids.test).text, "Не для облака");
-    assert.equal(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.test}"]`), null);
+    const disabled = page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.test}"]`);
+    assert.ok(disabled);
+    assert.equal(disabled.disabled, true);
+    assert.match(disabled.title, /нельзя отправить в облако/);
+    const reason = page.document.querySelector(`[data-action="cloud-toggle-reason"][data-id="${page.ids.test}"]`);
+    assert.equal(reason.textContent.trim(), "Тестовую запись нельзя отправить в облако.");
+    assert.equal(disabled.getAttribute("aria-describedby"), reason.id);
   });
+});
+
+test("the cloud switch is visible but disabled for an episode without audio", async () => {
+  await withApp(async (page) => {
+    page.document.getElementById("showTest").click();
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.scaffold}"]`), "the text-only episode card");
+    const toggle = await waitFor(() => page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${page.ids.scaffold}"]`), "the disabled cloud switch");
+    assert.equal(toggle.disabled, true);
+    assert.match(toggle.title, /нет звукового файла/);
+    const reason = page.document.querySelector(`[data-action="cloud-toggle-reason"][data-id="${page.ids.scaffold}"]`);
+    assert.equal(reason.textContent.trim(), "У занятия нет звукового файла, поэтому его нельзя отправить в облако.");
+    assert.equal(toggle.getAttribute("aria-describedby"), reason.id);
+  }, { includeScaffold: true });
 });
 
 test("an unconfigured install shows no account bar and no cloud badges", async () => {
@@ -567,13 +702,13 @@ test("the dialog code never stores anything, never uses timers that run forever,
 // ---- «Удалить из облака» (issue #52) ---------------------------------------------------------------------------
 
 const CONFIRM = "УДАЛИТЬ";
-const removeCard = (page, id) => page.document.querySelector(`button[data-action="unpublish"][data-id="${id}"]`);
+const removeCard = (page, id) => page.document.querySelector(`button[data-action="cloud-toggle"][data-id="${id}"][aria-checked="true"]`);
 const deleteWrites = (page) => page.mock.writes.filter((w) => w.method === "DELETE");
 
 async function openRemoval(page, id) {
-  const button = await waitFor(() => removeCard(page, id), `the «Удалить из облака» button of ${id}`);
+  const button = await waitFor(() => removeCard(page, id), `the active «В облаке» switch of ${id}`);
   button.click();
-  await page.see(/Составляем план удаления|Звук в облаке|Войти и составить план удаления/);
+  await page.see(/Удалить «|Это последнее опубликованное занятие|Войти и продолжить/);
   return button;
 }
 
@@ -584,7 +719,7 @@ async function typeConfirmation(page, text = CONFIRM) {
   return field;
 }
 
-const deleteButton = (page) => page.document.querySelector("[data-publish-overlay] [data-pub-delete]");
+const deleteButton = (page) => page.document.querySelector("[data-publish-overlay] [data-pub-delete], [data-publish-overlay] [data-pub=\"quick-remove\"]");
 
 // Two published episodes, so that removing one is not the "last episode" case.
 async function publishTwo(page) {
@@ -597,23 +732,22 @@ async function publishTwo(page) {
 test("«Удалить из облака» is offered only for an episode the live check shows as published, and opening it removes nothing", async () => {
   await withApp(async (page) => {
     await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the card");
-    assert.equal(page.document.querySelector('[data-action="unpublish"]'), null, "not signed in: nothing is known about the cloud");
+    assert.equal(removeCard(page, page.ids.real), null, "not signed in: nothing is known about the cloud");
     await page.publishViaDialog(page.ids.real);
     await page.seeBadge(page.ids.real, "published");
     assert.ok(removeCard(page, page.ids.real));
     assert.equal(removeCard(page, page.ids.second), null, "a not published episode has no removal");
-    assert.equal(page.document.querySelector('[data-action="unpublish"][data-id="' + page.ids.test + '"]'), null);
-    assert.ok(page.document.querySelector(`button[data-action="publish"][data-id="${page.ids.real}"]`), "the publish button is still there, and a different button");
-    assert.equal(removeCard(page, page.ids.real).textContent.trim(), "Удалить из облака");
+    assert.equal(page.document.querySelector('[data-action="cloud-toggle"][data-id="' + page.ids.test + '"]'), null);
+    assert.equal(removeCard(page, page.ids.real).textContent.trim(), "В облаке");
 
-    // After signing out the status is only historical: the destructive button disappears.
+    // After signing out the status is historical, and the same switch can ask for sign-in before removing.
     await page.clickBar("Выйти из облака");
-    await waitFor(() => !removeCard(page, page.ids.real), "the removal button to go away without a live check");
     await page.seeBar(/вход не выполнен/);
+    assert.equal(removeCard(page, page.ids.real).getAttribute("aria-checked"), "true");
   });
 });
 
-test("the removal dialog shows the exact plan, keeps the local episode out of it, and the final button needs the confirmation word", async () => {
+test("turning the switch off shows a brief exact-episode confirmation and keeps the local episode out of the removal", async () => {
   await withApp(async (page) => {
     await publishTwo(page);
     const row = page.mock.episodes.get(page.ids.real);
@@ -624,47 +758,28 @@ test("the removal dialog shows the exact plan, keeps the local episode out of it
     page.mock.writes.length = 0;
     const signInsBefore = page.passwordSignIns();
     await openRemoval(page, page.ids.real);
-    await page.see(/Звук в облаке/);
     const text = page.dialogText();
     assert.match(text, /Удалить из облака/);
     assert.match(text, /Говорю сам/, "the title");
-    assert.ok(text.includes(page.ids.real), "the episode id");
-    assert.match(text, /Куда\s*127\.0\.0\.1:\d+/, "the destination");
-    assert.match(text, /Запись в каталоге\s*будет удалена/);
-    assert.match(text, /Звук в облаке\s*3 файла, .*текущая версия: 1, прежних версий: 2/);
-    assert.match(text, /Локальное занятие останется на компьютере/);
-    assert.match(text, /Удаление нельзя отменить/);
-    assert.match(text, /Ссылки на звук, выданные раньше, могут работать до конца своего срока/);
-    assert.match(text, /тестовую запись проекта/);
+    assert.match(text, /Файлов звука: 3/);
+    assert.match(text, /Локальная версия останется на компьютере/);
+    assert.match(text, /Это удаление нельзя отменить/);
     assert.equal(page.passwordSignIns(), signInsBefore, "the owner was already signed in: no password asked");
     assert.equal(deleteWrites(page).length, 0, "a plan is read-only");
     assert.equal(page.mock.episodes.get(page.ids.real).revision, row.revision);
-
-    const button = deleteButton(page);
-    assert.equal(button.disabled, true, "disabled until the word is typed");
-    await typeConfirmation(page, "УДАЛИ");
-    assert.equal(deleteButton(page).disabled, true);
-    await typeConfirmation(page, "delete");
-    assert.equal(deleteButton(page).disabled, true);
-    // Even a forced submit with the wrong word starts nothing.
-    const jobCallsBefore = page.calls.filter((c) => c.url === "/api/publish/jobs").length;
-    const form = page.document.querySelector("[data-pub-form=\"remove\"]");
-    form.dispatchEvent(new page.dom.window.Event("submit", { bubbles: true, cancelable: true }));
-    await page.see(/Чтобы удалить, введите слово УДАЛИТЬ/);
-    assert.equal(page.calls.filter((c) => c.url === "/api/publish/jobs").length, jobCallsBefore, "no job was requested");
-    await typeConfirmation(page, CONFIRM);
-    assert.equal(deleteButton(page).disabled, false);
-    assert.equal(deleteWrites(page).length, 0, "typing is not deleting");
+    const planCall = page.calls.find((call) => call.url === "/api/publish/unpublish-plan");
+    assert.equal(JSON.parse(planCall.body).lessonId, page.ids.real, "the read-only plan names only the selected episode");
+    assert.ok(deleteButton(page));
     await page.clickButton("Отмена");
     await waitFor(() => !page.dialog(), "the dialog to close");
-    assert.equal(page.document.activeElement.getAttribute("data-action"), "unpublish", "focus goes back to the removal button, not to the publish button");
+    assert.equal(page.document.activeElement.getAttribute("data-action"), "cloud-toggle");
     assert.equal(deleteWrites(page).length, 0, "cancel removes nothing");
     assert.ok(page.mock.episodes.has(page.ids.real));
     assert.ok(page.calls.some((c) => c.url === "/api/publish/cancel"), "the reviewed plan was dropped");
   });
 });
 
-test("the whole removal: plan, type the word, delete, see the result; the badge becomes «Не опубликовано» and the local episode is untouched", async () => {
+test("turning the switch off removes only the cloud copy after confirmation; the local episode is untouched", async () => {
   await withApp(async (page) => {
     await publishTwo(page);
     const { inspectEpisodes } = require("../../server/publication/publicationPackage");
@@ -674,8 +789,6 @@ test("the whole removal: plan, type the word, delete, see the result; the badge 
     page.mock.writes.length = 0;
 
     const opener = await openRemoval(page, page.ids.real);
-    await page.see(/Звук в облаке/);
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/Готово: занятие удалено из облака/);
     await page.seeBadge(page.ids.real, "not_published"); // the list behind the dialog has been redrawn
@@ -700,7 +813,7 @@ test("the whole removal: plan, type the word, delete, see the result; the badge 
     assert.equal(page.badge(page.ids.second).state, "published");
     assert.equal(removeCard(page, page.ids.real), null, "nothing left to remove");
     assert.equal(opener.isConnected, false);
-    assert.equal(page.document.activeElement.getAttribute("data-action"), "publish", "focus goes to the same card's publish button");
+    assert.equal(page.document.activeElement.getAttribute("data-action"), "cloud-toggle", "focus goes to the same card's switch");
     assert.equal(page.document.activeElement.getAttribute("data-id"), page.ids.real);
 
     const localAfter = JSON.stringify((await inspectEpisodes({ libraryStore: page.libraryStore, approvalStore: page.approvalStore })).map((r) => [r.id, r.status, r.revision, r.sha256, r.bytes]));
@@ -715,6 +828,31 @@ test("the whole removal: plan, type the word, delete, see the result; the badge 
   });
 });
 
+test("a published cloud copy remains removable when the local episode is not playable", async () => {
+  await withApp(async (page) => {
+    await publishTwo(page);
+    const audio = await page.libraryStore.getLessonAudioFile(page.ids.real);
+    await fsp.unlink(audio.filePath);
+    const localBefore = await localState(page);
+    await page.clickBar("Обновить статусы");
+
+    await page.seeBadge(page.ids.real, "different");
+    assert.match(page.badge(page.ids.real).title, /локальный звук недоступен для сверки/);
+    const toggle = await waitFor(() => removeCard(page, page.ids.real), "the checked switch for the published episode");
+    assert.equal(toggle.disabled, false);
+    assert.equal(page.document.querySelector(`[data-action="cloud-update"][data-id="${page.ids.real}"]`), null, "an unavailable local audio file cannot be uploaded as an update");
+    assert.match(toggle.title, /Локальный звук недоступен/);
+    await openRemoval(page, page.ids.real);
+    assert.match(page.dialogText(), /Локальная версия останется на компьютере/);
+    assert.equal(deleteWrites(page).length, 0, "the plan is still read-only until confirmed");
+    await page.clickButton("Удалить из облака");
+    await page.see(/Готово: занятие удалено из облака/);
+
+    assert.ok(!page.mock.episodes.has(page.ids.real));
+    assert.equal(await localState(page), localBefore, "removal leaves the local episode and audio unchanged");
+  });
+});
+
 test("the last published episode needs its own explicit step, and the synthetic test record stays", async () => {
   await withApp(async (page) => {
     await page.publishViaDialog(page.ids.real);
@@ -722,16 +860,14 @@ test("the last published episode needs its own explicit step, and the synthetic 
     page.mock.writes.length = 0;
     await openRemoval(page, page.ids.real);
     await page.see(/Это последнее опубликованное занятие/);
-    assert.match(page.dialogText(), /на iPhone не останется ни одного занятия/);
-    assert.equal(page.document.getElementById("pubConfirm"), null, "no confirmation field yet");
+    assert.match(page.dialogText(), /на iPhone не останется опубликованных занятий/);
     assert.ok(!page.buttons().includes("Удалить из облака"), "and no delete button");
     assert.equal(deleteWrites(page).length, 0);
 
-    await page.clickButton("Понимаю, удалить последнее занятие…");
-    await page.see(/Вы подтвердили это отдельно/);
-    assert.equal(deleteButton(page).disabled, true, "the typed word is still required");
+    await page.clickButton("Понимаю, убрать последнее занятие");
+    await page.see(/Удалить «/);
+    assert.ok(deleteButton(page), "the separate last-episode choice is followed by the removal confirmation");
     assert.equal(deleteWrites(page).length, 0);
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/Готово: занятие удалено из облака/);
     assert.deepEqual([...page.mock.episodes.keys()], ["poc-synthetic-tone"]);
@@ -744,23 +880,20 @@ test("a plan that went stale deletes nothing and offers a safe re-plan, without 
   await withApp(async (page) => {
     await publishTwo(page);
     await openRemoval(page, page.ids.real);
-    await page.see(/Звук в облаке/);
     // Someone adds another file for this episode after the plan was shown.
     const extra = `episodes/${page.ids.real}/3333333333333333.mp3`;
     page.mock.objects.set(extra, mp3(17, 400));
     page.mock.objectMeta.set(extra, { createdAt: "2026-01-01T00:00:00.000Z" });
     page.mock.writes.length = 0;
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/План устарел/);
     assert.equal(deleteWrites(page).length, 0, "nothing was deleted");
     assert.ok(page.mock.episodes.has(page.ids.real));
 
     const signIns = page.passwordSignIns();
-    await page.clickButton("Составить план заново");
-    await page.see(/Звук в облаке\s*2 файла/);
+    await page.clickButton("Проверить и повторить");
+    await page.see(/Удалить «/);
     assert.equal(page.passwordSignIns(), signIns, "no second password sign-in");
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/Готово: занятие удалено из облака/);
     assert.ok(!page.mock.objects.has(extra));
@@ -771,9 +904,7 @@ test("a failure after the catalog row was removed is reported honestly as partia
   await withApp(async (page) => {
     await publishTwo(page);
     await openRemoval(page, page.ids.real);
-    await page.see(/Звук в облаке/);
     page.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/"), times: 1, drop: true });
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/Нет связи с Supabase\. Удаление могло выполниться частично/);
     const text = page.dialogText();
@@ -781,11 +912,10 @@ test("a failure after the catalog row was removed is reported honestly as partia
     assert.match(text, /Запись убрана из каталога/);
     assert.doesNotMatch(text, /Готово/, "no false success");
     assert.ok(!page.mock.episodes.has(page.ids.real));
-    await page.seeBadge(page.ids.real, "not_published");
+    await page.seeBadge(page.ids.real, "unknown");
 
-    await page.clickButton("Составить план заново");
-    await page.see(/её уже нет, осталось убрать только звук/);
-    await typeConfirmation(page);
+    await page.clickButton("Проверить и повторить");
+    await page.see(/Удалить «/);
     await page.clickButton("Удалить из облака");
     await page.see(/Готово: занятие удалено из облака/);
     assert.ok(![...page.mock.objects.keys()].some((p) => p.startsWith(`episodes/${page.ids.real}/`)));
@@ -801,11 +931,11 @@ test("an expired sign-in asks for the password before any removal plan, and plan
     await fetch(`${page.origin}/api/publish/logout`, { method: "POST", headers: { "Content-Type": "application/json", Origin: page.origin, "Sec-Fetch-Site": "same-origin", "X-Publish-Token": (await (await fetch(`${page.origin}/api/publish/config`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()).token }, body: "{}" });
     page.mock.writes.length = 0;
     button.click();
-    await page.see(/Войти и составить план удаления/);
+    await page.see(/Войти и продолжить/);
     assert.ok(page.document.getElementById("pubPassword"), "the password form is shown");
     assert.equal(deleteWrites(page).length, 0);
     await page.fillPassword(PASSWORD);
-    await page.see(/Звук в облаке/);
+    await page.see(/Удалить «/);
     assert.ok(!page.dom.serialize().includes(PASSWORD));
   });
 });
@@ -842,10 +972,9 @@ test("an interrupted removal can be finished later: after closing the dialog and
 
     // The removal stops on the second file: the catalog row and one file are gone, two files are stranded.
     await openRemoval(page, id);
-    await page.see(/Звук в облаке\s*3 файла/);
+    await page.see(/Удалить «/);
     let seen = 0;
     page.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/") && (seen += 1) === 2, times: 1, drop: true });
-    await typeConfirmation(page);
     await page.clickButton("Удалить из облака");
     await page.see(/Удаление могло выполниться частично/);
     assert.match(page.dialogText(), /Это окно можно закрыть\..*«Проверить остатки в облаке»/, "the dialog says how to come back");
@@ -856,7 +985,8 @@ test("an interrupted removal can be finished later: after closing the dialog and
     // The owner closes the failed dialog; the reviewed plan is dropped with it.
     await page.clickButton("Закрыть");
     await waitFor(() => !page.dialog(), "the dialog to close");
-    await page.seeBadge(id, "not_published");
+    await page.seeBadge(id, "unknown");
+    assert.equal(page.badge(id).text, "Проверка не завершена", "a partial removal is not reported as a verified cloud state");
     assert.equal(removeCard(page, id), null, "«Удалить из облака» is gone with the catalog row");
 
     // Refreshing the library reads the catalog only: no Storage listing for every card.
@@ -864,7 +994,7 @@ test("an interrupted removal can be finished later: after closing the dialog and
     const reads = page.catalogReads();
     await page.clickBar("Обновить статусы");
     await waitFor(() => page.catalogReads() > reads, "the status refresh");
-    await page.seeBadge(id, "not_published");
+    await page.seeBadge(id, "unknown");
     assert.equal(page.badge(id).stale, false);
     assert.equal(storageListings(page), listings, "a refresh does not scan Storage");
     assert.equal(cloudFilesOf(page, id).length, 2, "and «Не опубликовано» is not proof that nothing is stored");

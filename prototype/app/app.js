@@ -148,6 +148,7 @@
     })
     : null;
   let cloudStarted = false;
+  const cloudVerificationUnknown = new Set();
 
   const publishPanel = globalScope.PublishPanel && cloud
     ? globalScope.PublishPanel.create({
@@ -156,7 +157,12 @@
       esc: esc,
       cloud: cloud,
       topicLabel: function (id) { const topic = data.topics.get(id); return (topic && F.topicLabel(topic)) || id; },
-      goalLabels: F.GOAL_LABELS
+      goalLabels: F.GOAL_LABELS,
+      onVerification: function (id, verified, quick) {
+        if (verified) cloudVerificationUnknown.delete(id);
+        else if (quick) cloudVerificationUnknown.add(id);
+        refreshLibraryList();
+      }
     })
     : null;
 
@@ -166,7 +172,14 @@
     if (!cloud || !isDesktop() || !cloud.state.configured) {
       return "";
     }
-    const d = cloud.describe(record.id, Boolean(record.studyReady));
+    const cloudStatus = cloud.describe(record.id);
+    const hasCloudCopy = cloudStatus && (cloudStatus.state === "published" || cloudStatus.state === "different");
+    const d = !record.studyReady || !record.playable
+      ? (hasCloudCopy ? cloudStatus : cloud.describe(record.id, false))
+      : cloudStatus;
+    if (cloudVerificationUnknown.has(record.id)) {
+      return "<span class=\"badge cloud-badge cloud-unknown\" data-cloud=\"unknown\" title=\"После последнего действия не удалось подтвердить звук и текст в облаке. Повторите проверку.\">Проверка не завершена</span>";
+    }
     return d ? "<span class=\"badge cloud-badge cloud-" + d.state + (d.historical ? " is-stale" : "") + "\" data-cloud=\"" + d.state + "\""
       + (d.title ? " title=\"" + esc(d.title) + "\"" : "") + ">" + esc(d.text) + "</span>" : "";
   }
@@ -237,12 +250,32 @@
       : "";
   }
 
-  // «Удалить из облака»: only in «Мои занятия», only for an episode the live cloud check shows as published. It is a
-  // different, clearly marked button from any local action, and it opens a plan: nothing is removed by this click.
-  function removeButton(record) {
-    return publishPanel && isDesktop() && record.studyReady && cloud.canRemove(record.id)
-      ? "<button type=\"button\" class=\"btn btn-danger\" data-action=\"unpublish\" data-id=\"" + esc(record.id) + "\" title=\"Убирает занятие только из облака. Локальное занятие останется на компьютере.\">Удалить из облака</button>"
-      : "";
+  function cloudToggle(record) {
+    if (!publishPanel || !isDesktop() || !cloud || !cloud.state.configured) return "";
+    const status = cloud.describe(record.id);
+    const published = !cloudVerificationUnknown.has(record.id) && status && (status.state === "published" || status.state === "different");
+    const audioUnverified = status && status.differs.indexOf("audio_unverified") !== -1;
+    const audioUnavailable = !record.playable || audioUnverified;
+    const unavailable = !record.studyReady || audioUnavailable;
+    const reason = record.audioKind === "test_audio"
+      ? "Тестовую запись нельзя отправить в облако."
+      : !record.playable ? "У занятия нет звукового файла, поэтому его нельзя отправить в облако."
+        : audioUnverified ? "Локальный звук недоступен, поэтому занятие нельзя опубликовать или обновить."
+        : !record.studyReady ? "Занятие ещё не готово для облака." : status && status.title;
+    const disabledByEligibility = unavailable && !published;
+    const disabled = cloud.state.working || disabledByEligibility;
+    const reasonId = "cloud-toggle-help-" + esc(record.id);
+    return "<button type=\"button\" class=\"cloud-toggle" + (published ? " is-on" : "") + "\" role=\"switch\" aria-checked=\"" + Boolean(published) + "\""
+      + " data-action=\"cloud-toggle\" data-id=\"" + esc(record.id) + "\""
+      + (disabled ? " disabled" : "")
+      + (reason ? " title=\"" + esc(reason) + "\"" : "")
+      + (disabledByEligibility && reason ? " aria-describedby=\"" + reasonId + "\"" : "")
+      + " aria-label=\"В облаке: " + esc(record.title) + "\">"
+      + "<span class=\"cloud-toggle-track\" aria-hidden=\"true\"><span></span></span><span>В облаке</span></button>"
+      + (status && status.state === "different" && !unavailable
+        ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"cloud-update\" data-id=\"" + esc(record.id) + "\" title=\"Обновить только это занятие после явного подтверждения\">Обновить</button>"
+        : "")
+      + (disabledByEligibility && reason ? "<span class=\"cloud-toggle-reason\" id=\"" + reasonId + "\" data-action=\"cloud-toggle-reason\" data-id=\"" + esc(record.id) + "\">" + esc(reason) + "</span>" : "");
   }
 
   // «Проверить остатки в облаке»: for an episode the live check shows as not published. That status only says the catalog
@@ -331,14 +364,15 @@
     const id = esc(record.id);
     let actions;
     if (!record.playable) {
-      actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>";
+      actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>"
+        + (opts.publish ? cloudToggle(record) : "");
     } else {
       actions = "<button type=\"button\" class=\"btn btn-primary\" data-action=\"play\" data-id=\"" + id + "\">" + icon("play") + "<span>" + esc(playLabel) + "</span></button>"
         + (record.studyReady
           ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
           : "")
         + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>"
-        + (opts.publish ? publishButton(record, "btn btn-quiet") + removeButton(record) + leftoversButton(record) : "");
+        + (opts.publish ? cloudToggle(record) + leftoversButton(record) : "");
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
       + "<div class=\"ep-head\">" + goalBadge(record) + (opts.publish ? cloudBadge(record) : "")
@@ -1289,6 +1323,16 @@
       case "publish":
         if (publishPanel && isDesktop()) {
           publishPanel.open(id, target);
+        }
+        break;
+      case "cloud-toggle":
+        if (publishPanel && isDesktop()) {
+          publishPanel.openToggle(id, target, target.getAttribute("aria-checked") !== "true", false);
+        }
+        break;
+      case "cloud-update":
+        if (publishPanel && isDesktop()) {
+          publishPanel.openToggle(id, target, true, true);
         }
         break;
       case "unpublish":
