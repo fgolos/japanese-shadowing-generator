@@ -2,7 +2,8 @@
 
 // Learning app: «Опубликовать на iPhone» (issue #46). A dialog that walks one saved real-speech episode
 // through the reviewed publication steps of the local server (/api/publish/*): look at it, approve it,
-// sign in as the owner, review the plan, confirm, watch it publish and verify.
+// sign in as the owner, review the plan, confirm, watch it publish and verify. The library switch (issue #78)
+// runs the same checks in one progress dialog, with a brief confirmation for updates and removals.
 //
 // Nothing is automatic: every step that changes something is its own button. The owner signs in once per app run
 // (cloud-library.js holds that state; the password is read from the field at the moment of the click, sent once,
@@ -92,6 +93,7 @@
     const esc = options.esc;
     const appEl = options.appEl;
     const cloud = options.cloud;
+    const onVerification = options.onVerification || function () {};
     const request = cloud.request;
     const topicLabel = options.topicLabel || function (id) { return id; };
     const goalLabels = options.goalLabels || {};
@@ -103,7 +105,7 @@
     let pollTimer = null;
     let config = null;
     // `recovery`: the removal dialog opened as «Проверить остатки в облаке» (same plan and confirmation, check-first wording).
-    const view = { mode: "publish", recovery: false, step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
+    const view = { mode: "publish", quick: false, quickIntent: "", recovery: false, step: "closed", lessonId: null, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" };
 
     // ---- views -------------------------------------------------------------------------------------------
 
@@ -194,6 +196,11 @@
       return passwordForm("Войти в облако", "Входим…",
         "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. После входа статусы занятий проверятся по облаку, а публиковать можно без пароля.");
     }
+
+    function quickLoginHtml() {
+      return passwordForm("Войти и продолжить", "Входим…",
+        "Чтобы продолжить с выбранным занятием, войдите как владелец: <strong>" + esc(config.email) + "</strong>. После входа приложение продолжит проверку и публикацию или удаление. Пароль нигде не сохраняется.");
+    }
     // One line about the text of the episode in the plan: what will be sent, how many lines, and whether it can be followed.
     function textSummary(plan) {
       const t = plan.text;
@@ -246,6 +253,47 @@
         + "<ol class=\"pub-steps\" aria-live=\"polite\">" + steps + "</ol>";
     }
 
+    function quickConfirmHtml() {
+      const plan = view.plan;
+      const entry = plan && plan.entry;
+      if (view.step === "quick-confirm-update") {
+        return "<p>" + (entry && entry.action === "new" ? "В облаке больше нет этой записи." : "В облаке есть другая версия занятия.")
+          + " Ничего ещё не изменено.</p>"
+          + "<p><strong>" + esc(ACTION_TEXT[entry && entry.action] || "Данные занятия будут обновлены.") + "</strong></p>"
+          + (plan && plan.audioLeavesPc ? "<p class=\"notice pub-leaves\" role=\"status\">Звук (" + esc(plan.uploadText) + ") и нужный текст будут отправлены в ваше частное облако.</p>" : "")
+          + "<p class=\"fine\">Занятие: " + esc(view.episode.title) + ". Подтвердите обновление, только если хотите заменить облачную версию.</p>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"quick-update\">Обновить в облаке</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Отмена</button></div>";
+      }
+      if (view.step === "quick-confirm-last-remove") {
+        return "<p><strong>Это последнее опубликованное занятие.</strong> После удаления на iPhone не останется опубликованных занятий. Ничего не удалено.</p>"
+          + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-danger\" data-pub=\"quick-allow-empty\">Понимаю, убрать последнее занятие</button>"
+          + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Отмена</button></div>";
+      }
+      const removal = plan && plan.audio || {};
+      return "<p><strong>Удалить «" + esc((plan && plan.title) || view.episode.title) + "» из облака?</strong></p>"
+        + "<p>Будут удалены только облачные запись, звук" + (plan && plan.textCount > 0 ? " и японский текст" : "") + " этого занятия. "
+        + (removal.total ? "Файлов звука: " + esc(removal.total) + " (" + esc(removal.sizeText || "размер неизвестен") + "). " : "")
+        + "Локальная версия останется на компьютере.</p>"
+        + "<p class=\"fine\">Это удаление нельзя отменить. Затрагивается только выбранное занятие; копии на устройствах и ранее выданные ссылки не удаляются.</p>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-danger\" data-pub=\"quick-remove\">Удалить из облака</button>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Отмена</button></div>";
+    }
+
+    function quickErrorHtml(err) {
+      const errorText = err && err.userMessage ? esc(err.userMessage) : "Не удалось выполнить действие. Проверьте состояние облака и повторите.";
+      const labels = view.quickIntent === "remove" ? REMOVE_STEP_LABELS : STEP_LABELS;
+      const steps = view.job && view.job.steps && view.job.steps.length
+        ? "<p class=\"fine\">Что успело выполниться:</p><ol class=\"pub-steps\">" + view.job.steps.map(function (key) { return "<li>" + esc(labels[key] || key) + "</li>"; }).join("") + "</ol>"
+        : "";
+      return "<div class=\"notice notice-error\" role=\"alert\"><p>" + errorText + "</p>"
+        + (err && err.detail ? "<details><summary class=\"fine\">Технические подробности</summary><p class=\"fine\">" + esc(err.detail) + "</p></details>" : "")
+        + "</div>" + steps
+        + (view.quickIntent === "remove" && view.job ? "<p class=\"fine\">Это окно можно закрыть. Чтобы закончить позже, войдите в облако и нажмите на карточке этого занятия «Проверить остатки в облаке».</p>" : "")
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"quick-retry\">Проверить и повторить</button>"
+        + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\">Закрыть</button></div>";
+    }
+
     function doneHtml() {
       const job = view.job;
       const result = job.result || {};
@@ -257,7 +305,8 @@
           + (result.problems && result.problems.length ? "<ul>" + result.problems.map(function (p) { return "<li class=\"fine\">" + esc(p) + "</li>"; }).join("") + "</ul>" : "") + "</div>")
         + "<ol class=\"pub-steps\">" + job.steps.map(function (key) { return "<li>" + esc(STEP_LABELS[key] || key) + "</li>"; }).join("") + "</ol>"
         + (ok ? "<p>Откройте на iPhone <a href=\"" + esc(listener) + "\" target=\"_blank\" rel=\"noopener noreferrer\" data-pub-listener>" + esc(listener) + "</a> и войдите тем же e-mail. Занятие «" + esc(view.episode.title) + "» появится в списке.</p>" : "")
-        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
+        + "<div class=\"actions\">" + (!ok && view.quick ? "<button type=\"button\" class=\"btn btn-primary\" data-pub=\"quick-retry\">Проверить и повторить</button>" : "")
+        + "<button type=\"button\" class=\"btn " + (!ok && view.quick ? "btn-quiet" : "btn-primary") + "\" data-pub=\"close\">Закрыть</button></div>";
     }
 
     function errorHtml() {
@@ -385,6 +434,13 @@
 
     function body() {
       const ep = view.episode;
+      if (view.quick && view.step === "error") return quickErrorHtml(view.error);
+      if (view.quick && ["quick-confirm-update", "quick-confirm-remove", "quick-confirm-last-remove"].includes(view.step)) return quickConfirmHtml();
+      if (view.quick && view.step === "quick-checking") return "<p role=\"status\">Проверяем занятие и облако…</p>";
+      if (view.quick && view.step === "quick-planning") return "<p role=\"status\">Проверяем возможность публикации… Ничего не отправляется.</p>";
+      if (view.quick && view.step === "quick-nothing") return "<p class=\"pub-status pub-ok\" role=\"status\">В облаке уже нет данных этого занятия. Удалять нечего; локальная версия осталась.</p>"
+        + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-pub=\"close\">Закрыть</button></div>";
+      if (view.quick && view.step === "login") return quickLoginHtml();
       switch (view.step) {
         case "remove-login": return removeLoginHtml();
         case "remove-planning": return "<p role=\"status\">" + (view.recovery ? "Проверяем, что осталось в облаке…" : "Составляем план удаления…") + " Ничего не удаляется.</p>";
@@ -402,11 +458,108 @@
       }
     }
 
+    async function quickPlan() {
+      if (!cloud.signedIn()) {
+        show("login", { busy: "", message: "Войдите в облако, чтобы продолжить." });
+        return;
+      }
+      show("quick-planning", { busy: "plan", message: "" });
+      try {
+        const payload = await request("POST", "/api/publish/plan", { lessonId: view.lessonId, operationId: view.operationId || undefined });
+        view.plan = payload.plan;
+        view.operationId = payload.plan.operationId;
+        const plan = payload.plan;
+        if (plan.blockers.length > 0) {
+          const first = plan.blockers[0];
+          fail({ code: "PUBLISH_BLOCKED", userMessage: first.kind === "text_table_missing"
+            ? "В Supabase ещё нет таблицы для текста. Ничего не опубликовано; примените миграцию и повторите."
+            : "Публикация сейчас заблокирована. Ничего не изменено; проверьте настройки и повторите." });
+          return;
+        }
+        const action = plan.entry && plan.entry.action;
+        if (action !== "new" && action !== "unchanged" && view.quickIntent !== "update") {
+          show("quick-confirm-update", { busy: "", message: "В облаке есть другая версия. Ничего не изменено." });
+          return;
+        }
+        if (view.quickIntent === "update" && action !== "unchanged") {
+          show("quick-confirm-update", { busy: "", message: "" });
+          return;
+        }
+        await startJob(action === "unchanged" ? "verify" : "apply");
+      } catch (error) {
+        if (error && SIGN_IN_CODES.indexOf(error.code) !== -1) {
+          show("login", { busy: "", message: error.userMessage });
+          return;
+        }
+        if (error && error.code === "PUBLISH_SESSION") {
+          view.operationId = null;
+          await cloud.load();
+          show("login", { busy: "", message: error.userMessage });
+          return;
+        }
+        fail(error);
+      }
+    }
+
+    async function quickRemovePlan(options) {
+      const wanted = options || {};
+      if (!wanted.password && !cloud.signedIn()) {
+        show("login", { busy: "", message: "Войдите в облако, чтобы продолжить." });
+        return;
+      }
+      show("quick-planning", { busy: wanted.password ? "login" : "plan", message: "" });
+      try {
+        if (wanted.password) {
+          await cloud.login(wanted.password);
+          await cloud.refresh();
+        }
+        const payload = await request("POST", "/api/publish/unpublish-plan", {
+          lessonId: view.lessonId, operationId: view.operationId || undefined, allowEmptyCatalog: wanted.allowEmpty === true
+        });
+        view.plan = payload.plan;
+        view.operationId = payload.plan.operationId;
+        const otherBlockers = payload.plan.blockers.filter(function (blocker) { return blocker.kind !== "empties_catalog"; });
+        if (otherBlockers.length > 0) {
+          fail({ code: "PUBLISH_BLOCKED", userMessage: "Удалить сейчас нельзя. Ничего не удалено; проверьте облако и повторите." });
+          return;
+        }
+        if (payload.plan.nothingToDo) {
+          cloud.refresh();
+          show("quick-nothing", { busy: "", message: "" });
+          return;
+        }
+        show(payload.plan.emptiesCatalog && !payload.plan.allowEmptyCatalog ? "quick-confirm-last-remove" : "quick-confirm-remove", { busy: "", message: "" });
+      } catch (error) {
+        if (error && error.code === "PUBLISH_SESSION") {
+          view.operationId = null;
+          await cloud.load();
+          show("login", { busy: "", message: error.userMessage });
+          return;
+        }
+        fail(error);
+      }
+    }
+
+    async function quickAction(action) {
+      if (action === "quick-update") {
+        await startJob("apply");
+      } else if (action === "quick-remove") {
+        await startRemoval(REMOVE_CONFIRMATION);
+      } else if (action === "quick-allow-empty") {
+        await quickRemovePlan({ allowEmpty: true });
+      } else if (action === "quick-retry") {
+        view.plan = null;
+        view.operationId = null;
+        view.error = null;
+        await load();
+      }
+    }
+
     function render() {
       if (!overlay) return;
       const title = view.episode ? view.episode.title : (view.plan ? view.plan.title : "");
       overlay.innerHTML = "<div class=\"pub-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pubTitle\" tabindex=\"-1\">"
-        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.mode === "remove" ? (view.recovery ? "Остатки в облаке" : "Удалить из облака") : view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
+        + "<h2 id=\"pubTitle\" tabindex=\"-1\">" + (view.quick ? (view.quickIntent === "remove" ? "Выключить «В облаке»" : "Публикация в облако") : view.mode === "remove" ? (view.recovery ? "Остатки в облаке" : "Удалить из облака") : view.step === "login" ? "Вход в облако" : "Опубликовать на iPhone") + "</h2>"
         + (title ? "<p class=\"pub-sub\">" + esc(title) + "</p>" : "")
         + (view.message ? "<p class=\"fine\" role=\"status\">" + esc(view.message) + "</p>" : "")
         + body() + "</div>";
@@ -432,8 +585,21 @@
         await cloud.load();
         config = cloud.config();
         if (!config || !config.configured) { if (!config) throw { userMessage: cloud.state.message }; show("setup"); return; }
+        if (view.quick) show("quick-checking");
         const payload = await request("GET", "/api/publish/episodes/" + encodeURIComponent(view.lessonId));
         view.episode = payload.episode;
+        if (view.quick) {
+          if (view.quickIntent === "remove") {
+            await quickRemovePlan();
+            return;
+          }
+          if (view.episode.state !== "approved") {
+            await approve();
+            return;
+          }
+          await quickPlan();
+          return;
+        }
         show(payload.episode.state === "approved" ? "ready" : "review", { busy: "" });
       } catch (error) {
         fail(error);
@@ -442,14 +608,22 @@
 
     async function approve() {
       const ep = view.episode;
-      show("review", { busy: "approve" });
+      show(view.quick ? "quick-checking" : "review", { busy: "approve" });
       try {
         const payload = await request("POST", "/api/publish/approve", { lessonId: ep.id, revision: ep.revision, metadataHash: ep.metadataHash });
         view.episode = payload.episode;
+        if (view.quick) {
+          await quickPlan();
+          return;
+        }
         show("ready", { busy: "", message: cloud.signedIn() ? "Утверждено. Теперь можно составить план." : "Утверждено. Теперь можно войти и составить план." });
       } catch (error) {
         // A stale review (the episode changed while it was open) shows the fresh values again.
         if (error && error.code === "PUBLISH_REVIEW_STALE") {
+          if (view.quick) {
+            fail({ code: error.code, userMessage: "Занятие изменилось во время проверки. Ничего не опубликовано; проверьте его и повторите." });
+            return;
+          }
           try { view.episode = (await request("GET", "/api/publish/episodes/" + encodeURIComponent(view.lessonId))).episode; } catch (_e) { /* keep the old view */ }
           show("review", { busy: "", message: error.userMessage });
           return;
@@ -461,16 +635,29 @@
     // `password` only when signing in; with the owner already signed in, planning needs none.
     async function plan(password) {
       if (!password && !cloud.signedIn()) {
+        if (view.quick) {
+          show("login", { busy: "", message: "Войдите в облако, чтобы продолжить." });
+          return;
+        }
         show("ready", { busy: "", message: "Вход в облако закончился. Войдите заново." });
         return;
       }
-      show("ready", { busy: password ? "login" : "plan", message: "" });
+      show(view.quick ? "quick-planning" : "ready", { busy: password ? "login" : "plan", message: "" });
       try {
         if (password) {
           await cloud.login(password);
           await cloud.refresh(); // the first live check of the cloud: every card's status
-          view.busy = "plan";
-          render();
+          if (view.quick) {
+            view.busy = "plan";
+            render();
+          } else {
+            view.busy = "plan";
+            render();
+          }
+        }
+        if (view.quick) {
+          await quickPlan();
+          return;
         }
         const payload = await request("POST", "/api/publish/plan", { lessonId: view.lessonId, operationId: view.operationId || undefined });
         view.plan = payload.plan;
@@ -478,7 +665,7 @@
         show("plan", { busy: "", message: "" });
       } catch (error) {
         if (error && SIGN_IN_CODES.indexOf(error.code) !== -1) {
-          show("ready", { busy: "", message: error.userMessage });
+          show(view.quick ? "login" : "ready", { busy: "", message: error.userMessage });
           return;
         }
         if (error && error.code === "PUBLISH_SESSION") {
@@ -571,6 +758,7 @@
         const started = await request("POST", "/api/publish/jobs", { operationId: view.operationId, planId: view.plan.planId, kind: "unpublish", confirmation: typed });
         poll(started.jobId);
       } catch (error) {
+        if (view.quick) onVerification(view.lessonId, false, true);
         fail(error);
       }
     }
@@ -585,6 +773,7 @@
         const started = await request("POST", "/api/publish/jobs", { operationId: view.operationId, planId: view.plan.planId, kind: kind });
         poll(started.jobId);
       } catch (error) {
+        if (view.quick) onVerification(view.lessonId, false, true);
         fail(error);
       }
     }
@@ -603,6 +792,8 @@
             return;
           }
           if (job.state === "done") {
+            if (job.result && job.result.verified === true) onVerification(view.lessonId, true, view.quick);
+            else if (view.quick) onVerification(view.lessonId, false, true);
             if (job.kind === "unpublish") {
               if (job.result && job.result.verified) view.operationId = null; // the server removed the finished plan
               cloud.load(); // the server has already re-read the cloud: the card shows «Не опубликовано»
@@ -614,6 +805,7 @@
             show("done");
             return;
           }
+          if (view.quick) onVerification(view.lessonId, false, true);
           cloud.load(); // a failed job may have ended the sign-in
           fail({
             code: job.error && job.error.code,
@@ -621,6 +813,7 @@
             detail: job.error && job.error.detail
           });
         } catch (error) {
+          if (view.quick) onVerification(view.lessonId, false, true);
           fail(error);
         }
       }, POLL_MS);
@@ -696,10 +889,16 @@
       if (action === "unpublish" && itemId) {
         // After a removal this button is gone (the card no longer says "published"): focus goes to the same card's publish button.
         openerSelectors = ["[data-action=\"unpublish\"][data-id=\"" + itemId + "\"]", "[data-action=\"publish\"][data-id=\"" + itemId + "\"]"];
+      } else if (action === "publish" && itemId) {
+        openerSelectors = ["[data-action=\"publish\"][data-id=\"" + itemId + "\"]", "[data-action=\"cloud-toggle\"][data-id=\"" + itemId + "\"]"];
+      } else if (action === "cloud-toggle" && itemId) {
+        openerSelectors = ["[data-action=\"cloud-toggle\"][data-id=\"" + itemId + "\"]", "#cloudBar button:not([disabled])"];
+      } else if (action === "cloud-update" && itemId) {
+        openerSelectors = ["[data-action=\"cloud-update\"][data-id=\"" + itemId + "\"]", "[data-action=\"cloud-toggle\"][data-id=\"" + itemId + "\"]", "#cloudBar button:not([disabled])"];
       } else {
         openerSelectors = action && action.indexOf("cloud-") === 0 ? ["#cloudBar button:not([disabled])"] : action ? ["[data-action=\"" + action + "\"]" + (itemId ? "[data-id=\"" + itemId + "\"]" : "")] : [];
       }
-      Object.assign(view, { mode: mode || "publish", recovery: false, step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
+      Object.assign(view, { mode: mode || "publish", quick: false, quickIntent: "", recovery: false, step: "loading", lessonId: lessonId, episode: null, plan: null, operationId: null, job: null, error: null, busy: "", message: "" });
       overlay = doc.createElement("div");
       overlay.className = "pub-overlay";
       overlay.setAttribute("data-publish-overlay", "");
@@ -717,6 +916,7 @@
         else if (action === "replan") plan("");
         else if (action === "rm-replan") removePlan({});
         else if (action === "rm-allow-empty") removePlan({ allowEmpty: true });
+        else if (view.quick && action.indexOf("quick-") === 0) quickAction(action);
         else if (action === "logout") signOut();
         else if (action === "restart") { view.plan = null; view.error = null; show("loading", { busy: "", message: "" }); load(); }
       });
@@ -737,7 +937,9 @@
         const password = field ? field.value : "";
         if (!password) return;
         field.value = ""; // the password lives only in this local variable, for this one call
-        if (view.mode === "remove") removePlan({ password: password });
+        if (view.quick && view.quickIntent === "remove") quickRemovePlan({ password: password });
+        else if (view.mode === "remove") removePlan({ password: password });
+        else if (view.step === "login" && view.quick) plan(password);
         else if (view.step === "login") signInOnly(password);
         else plan(password);
       });
@@ -746,6 +948,15 @@
     function open(lessonId, openerElement) {
       if (overlay) return;
       mount(lessonId, openerElement);
+      render();
+      load();
+    }
+
+    function openToggle(lessonId, openerElement, desired, update) {
+      if (overlay) return;
+      mount(lessonId, openerElement);
+      view.quick = true;
+      view.quickIntent = update ? "update" : (desired ? "publish" : "remove");
       render();
       load();
     }
@@ -773,7 +984,7 @@
       else show("login", { busy: "" });
     }
 
-    return { open: open, openRemove: openRemove, openLogin: openLogin, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
+    return { open: open, openRemove: openRemove, openToggle: openToggle, openLogin: openLogin, close: function () { return close(true); }, isOpen: function () { return overlay !== null; } };
   }
 
   return { create, STEP_LABELS, CHANGE_LABELS, REMOVE_CONFIRMATION };
