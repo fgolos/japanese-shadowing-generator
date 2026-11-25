@@ -727,7 +727,9 @@
     mixedReview: null,
     studySelection: null,
     progressStartedAtMs: null,
-    progressTimerId: null
+    progressTimerId: null,
+    progressStageLog: [],
+    lastGenerationRequest: null
   };
 
   const PROGRESS_STAGE_LABELS = {
@@ -747,6 +749,19 @@
     script_generated: "generating_script",
     episode_composed: "composing_episode",
     audio_generated: "generating_audio"
+  };
+  const PROGRESS_STAGE_PHASES = {
+    input_validation: "Проверяю запрос",
+    planning: "Проверяю запрос",
+    plan_validation: "Проверяю запрос",
+    adaptation: "Собираю занятие",
+    planned_input_validation: "Собираю занятие",
+    execution: "Собираю занятие",
+    validate_input: "Собираю занятие",
+    generating_script: "Собираю занятие",
+    composing_episode: "Собираю занятие",
+    generating_audio: "Готовлю озвучку",
+    saving_artifacts: "Сохраняю"
   };
   const PROGRESS_STAGE_SEQUENCE = Object.keys(PROGRESS_STAGE_LABELS);
 
@@ -793,8 +808,11 @@
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
+    generationRequestFields: document.getElementById("generationRequestFields"),
     generationNavigationNotice: document.getElementById("generationNavigationNotice"),
     progressElapsedTimer: document.getElementById("progressElapsedTimer"),
+    progressPhaseLabel: document.getElementById("progressPhaseLabel"),
+    progressDetails: document.getElementById("progressDetails"),
     progressMilestoneLog: document.getElementById("progressMilestoneLog"),
     lessonTitle: document.getElementById("lessonTitle"),
     enteredTopicLabel: document.getElementById("enteredTopicLabel"),
@@ -822,6 +840,9 @@
     developerReviewGrid: document.getElementById("developerReviewGrid"),
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList"),
+    errorDetails: document.getElementById("errorDetails"),
+    errorDetailsList: document.getElementById("errorDetailsList"),
+    retryGenerateBtn: document.getElementById("retryGenerateBtn"),
     episodeRenameBtn: document.getElementById("episodeRenameBtn"),
     episodeReuseInputsBtn: document.getElementById("episodeReuseInputsBtn"),
     episodeRestorePreviousBtn: document.getElementById("episodeRestorePreviousBtn"),
@@ -1876,6 +1897,10 @@
     });
 
     dom.generateBtn.addEventListener("click", onGenerateClicked);
+
+    if (dom.retryGenerateBtn) {
+      dom.retryGenerateBtn.addEventListener("click", onRetryGenerationClicked);
+    }
 
     if (dom.universalTextInput) {
       dom.universalTextInput.addEventListener("input", function () {
@@ -3866,10 +3891,13 @@
   }
 
   function canIngestReferenceImage() {
-    return viewManager.currentView === "generate";
+    return viewManager.currentView === "generate" && !state.isGenerating;
   }
 
   function clearReferenceImageState() {
+    if (state.isGenerating) {
+      return;
+    }
     state.referenceImages = [];
     if (dom.universalImageInput) {
       dom.universalImageInput.value = "";
@@ -3946,7 +3974,7 @@
   }
 
   function removeReferenceImage(index) {
-    if (index < 0 || index >= state.referenceImages.length) {
+    if (state.isGenerating || index < 0 || index >= state.referenceImages.length) {
       return;
     }
     state.referenceImages.splice(index, 1);
@@ -3955,7 +3983,7 @@
 
   function moveReferenceImage(index, offset) {
     const target = index + offset;
-    if (index < 0 || index >= state.referenceImages.length || target < 0 || target >= state.referenceImages.length) {
+    if (state.isGenerating || index < 0 || index >= state.referenceImages.length || target < 0 || target >= state.referenceImages.length) {
       return;
     }
     const moved = state.referenceImages.splice(index, 1)[0];
@@ -3984,6 +4012,10 @@
   }
 
   function updateGenerationFormState() {
+    if (dom.generationRequestFields) {
+      dom.generationRequestFields.disabled = state.isGenerating;
+      dom.generationRequestFields.setAttribute("aria-busy", state.isGenerating ? "true" : "false");
+    }
     renderReferenceImageState();
     renderReuseInputsNotice();
     updateGenerateButtonState();
@@ -4088,6 +4120,11 @@
     return key || "Обработка";
   }
 
+  function getProgressPhaseLabel(stage) {
+    const key = normalizeProgressStage(stage);
+    return PROGRESS_STAGE_PHASES[key] || "";
+  }
+
   function normalizeProgressStage(stage) {
     const key = String(stage || "").trim();
     if (!key) {
@@ -4138,25 +4175,43 @@
 
   function stopProgressElapsedTimer() {
     if (state.progressTimerId !== null) {
-      globalScope.clearInterval(state.progressTimerId);
+      globalScope.clearTimeout(state.progressTimerId);
       state.progressTimerId = null;
     }
+    state.progressStartedAtMs = null;
+  }
+
+  function scheduleProgressElapsedTimer() {
+    state.progressTimerId = globalScope.setTimeout(function tickProgressElapsedTimer() {
+      state.progressTimerId = null;
+      if (!Number.isFinite(state.progressStartedAtMs)) {
+        return;
+      }
+      updateProgressElapsedTimer();
+      scheduleProgressElapsedTimer();
+    }, 250);
   }
 
   function startProgressElapsedTimer() {
     stopProgressElapsedTimer();
     state.progressStartedAtMs = Date.now();
     updateProgressElapsedTimer();
-    state.progressTimerId = globalScope.setInterval(updateProgressElapsedTimer, 250);
+    scheduleProgressElapsedTimer();
   }
 
   function resetProgressDisplay() {
     startProgressElapsedTimer();
+    state.progressStageLog = [];
     if (dom.progressElapsedTimer) {
       dom.progressElapsedTimer.textContent = "00:00";
     }
+    if (dom.progressPhaseLabel) {
+      dom.progressPhaseLabel.textContent = "Проверяю запрос";
+    }
+    if (dom.progressDetails) {
+      dom.progressDetails.open = false;
+    }
     if (dom.progressMilestoneLog) {
-      dom.progressMilestoneLog.hidden = false;
       dom.progressMilestoneLog.innerHTML = "";
 
       for (const stage of PROGRESS_STAGE_SEQUENCE) {
@@ -4219,6 +4274,13 @@
       return;
     }
 
+    if (!state.progressStageLog.includes(stage)) {
+      state.progressStageLog.push(stage);
+    }
+    const phase = getProgressPhaseLabel(stage);
+    if (phase && dom.progressPhaseLabel) {
+      dom.progressPhaseLabel.textContent = phase;
+    }
     updateProgressMilestoneVisuals(stage);
   }
 
@@ -4328,6 +4390,17 @@
     await startGeneration({});
   }
 
+  async function onRetryGenerationClicked() {
+    const previousRequest = state.lastGenerationRequest;
+    if (!previousRequest || state.isGenerating) {
+      return;
+    }
+    await startGeneration({
+      regenerateLessonId: previousRequest.regenerateLessonId,
+      requestPayload: previousRequest.requestPayload
+    });
+  }
+
   function showRegenerateConfirmModal() {
     const reuse = state.reuseSource;
     if (!reuse || state.isGenerating) {
@@ -4362,7 +4435,8 @@
 
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
-    if (!text && state.referenceImages.length === 0) {
+    const retryPayload = options && options.requestPayload;
+    if (!retryPayload && !text && state.referenceImages.length === 0) {
       showErrors(["Введите текст или добавьте картинку, прежде чем создавать занятие."]);
       return;
     }
@@ -4370,7 +4444,7 @@
     // Build the immutable universal request payload BEFORE mutating state or
     // navigating. This guarantees image-only input keeps input.text === "" and
     // that no synthetic topic is ever written into the textarea and read back.
-    const requestPayload = buildUniversalEpisodeRequestPayload({
+    const requestPayload = retryPayload || buildUniversalEpisodeRequestPayload({
       text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
@@ -4379,8 +4453,12 @@
     });
 
     state.enteredTopic = text;
+    state.lastGenerationRequest = {
+      requestPayload,
+      regenerateLessonId
+    };
     state.isGenerating = true;
-    updateGenerateButtonState();
+    updateGenerationFormState();
     hideGenerationNavigationNotice();
     dom.progressPanel.hidden = false;
     dom.lessonView.hidden = true;
@@ -4405,11 +4483,13 @@
         if (regenerateLessonId) {
           errorLines.push("Существующее занятие не изменилось. Ваши правки остались в форме.");
         }
-        if (payload && payload.orchestrationStage) {
-          const stageKey = String(payload.orchestrationStage);
-          errorLines.push("Этап: " + (PROGRESS_STAGE_LABELS[stageKey] || stageKey));
+        const failedStage = payload && payload.orchestrationStage
+          ? String(payload.orchestrationStage)
+          : state.progressStageLog[state.progressStageLog.length - 1];
+        const failedPhase = getProgressPhaseLabel(failedStage);
+        if (failedPhase) {
+          errorLines.push("Последний этап: " + failedPhase);
         }
-        // Reviewer notes are free English text written for developers; they are shown as such, after the Russian explanation.
         const validationDiagnostics = payload && payload.validationMeta
           && Array.isArray(payload.validationMeta.diagnostics)
           ? payload.validationMeta.diagnostics
@@ -4431,17 +4511,34 @@
             return String(item || "").trim();
           })
           .filter(Boolean);
-        for (const line of combinedDiagnostics.slice(0, 4)) {
-          errorLines.push("Техническая подробность: " + line);
+        const technicalDetails = [];
+        if (failedStage) {
+          technicalDetails.push("Технический этап: " + failedStage);
         }
-        errorLines.push("Коды ошибок: " + String(((payload && payload.errorCodes) || []).join(", ") || "нет"));
-        showErrors(errorLines);
+        for (const stage of state.progressStageLog) {
+          technicalDetails.push("Этап: " + stage + " — " + getProgressStageLabel(stage));
+        }
+        for (const line of combinedDiagnostics.slice(0, 4)) {
+          technicalDetails.push("Проверка: " + line);
+        }
+        const errorCodes = Array.isArray(payload && payload.errorCodes) ? payload.errorCodes.map(String) : [];
+        for (const message of [payload && payload.userMessage, payload && payload.errorMessage]) {
+          const text = String(message || "").trim();
+          if (text) {
+            technicalDetails.push("Ответ сервера: " + text);
+          }
+        }
+        technicalDetails.push("Коды ошибок: " + (errorCodes.join(", ") || "нет"));
+        showErrors(errorLines, { retryGeneration: true, technicalDetails });
         return;
       }
 
       const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
       if (!normalizedResponse.lesson) {
-        showErrors(["Занятие создано, но в ответе нет его содержимого."]);
+        showErrors(
+          ["Создание завершилось, но приложение не смогло открыть занятие. Проверьте таблицу занятий, чтобы не создавать его повторно."],
+          { technicalDetails: ["В успешном ответе сервера отсутствует содержимое занятия."] }
+        );
         return;
       }
 
@@ -4524,17 +4621,25 @@
       dom.audio.load();
 
       refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
-    } catch (_error) {
+    } catch (error) {
       showErrors([
         RuMessages.DEFAULT_FAILURE,
         "Нет связи с сервером. Проверьте, что приложение запущено, и попробуйте ещё раз."
-      ]);
+      ], {
+        retryGeneration: true,
+        technicalDetails: [
+          "Сбой запроса: " + String(error && error.message || error),
+          ...state.progressStageLog.map(function (stage) {
+            return "Этап: " + stage + " — " + getProgressStageLabel(stage);
+          })
+        ]
+      });
     } finally {
       stopProgressElapsedTimer();
       dom.progressPanel.hidden = true;
       hideGenerationNavigationNotice();
       state.isGenerating = false;
-      updateGenerateButtonState();
+      updateGenerationFormState();
     }
   }
 
@@ -4639,7 +4744,7 @@
     }
   }
 
-  function showErrors(errors) {
+  function showErrors(errors, options) {
     dom.errorPanel.hidden = false;
     dom.errorList.innerHTML = "";
 
@@ -4648,11 +4753,38 @@
       li.textContent = message;
       dom.errorList.appendChild(li);
     }
+
+    const settings = options && typeof options === "object" ? options : {};
+    if (dom.retryGenerateBtn) {
+      dom.retryGenerateBtn.hidden = settings.retryGeneration !== true;
+      dom.retryGenerateBtn.disabled = false;
+    }
+    if (dom.errorDetails && dom.errorDetailsList) {
+      const technicalDetails = Array.isArray(settings.technicalDetails) ? settings.technicalDetails : [];
+      dom.errorDetailsList.innerHTML = "";
+      for (const detail of technicalDetails) {
+        const li = document.createElement("li");
+        li.textContent = String(detail);
+        dom.errorDetailsList.appendChild(li);
+      }
+      dom.errorDetails.hidden = technicalDetails.length === 0;
+      dom.errorDetails.open = false;
+    }
   }
 
   function clearErrors() {
     dom.errorPanel.hidden = true;
     dom.errorList.innerHTML = "";
+    if (dom.retryGenerateBtn) {
+      dom.retryGenerateBtn.hidden = true;
+    }
+    if (dom.errorDetails) {
+      dom.errorDetails.hidden = true;
+      dom.errorDetails.open = false;
+    }
+    if (dom.errorDetailsList) {
+      dom.errorDetailsList.innerHTML = "";
+    }
   }
 
   initialize();

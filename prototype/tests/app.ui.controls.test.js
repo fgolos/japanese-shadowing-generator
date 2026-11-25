@@ -69,7 +69,21 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("id=\"progressPanel\""));
   assert.ok(html.includes("Занятие создаётся"));
   assert.ok(html.includes("id=\"progressElapsedTimer\""));
+  assert.ok(html.includes("id=\"progressPhaseLabel\""));
+  assert.ok(html.includes("id=\"progressDetails\""));
   assert.ok(html.includes("id=\"progressMilestoneLog\""));
+  assert.ok(html.includes("class=\"progress-activity\""));
+  assert.ok(html.includes("id=\"generationRequestFields\""));
+  assert.ok(html.includes("id=\"retryGenerateBtn\""));
+  assert.ok(html.includes("id=\"errorDetails\""));
+  assert.equal(html.includes("role=\"progressbar\""), false);
+});
+
+test("the generation timer polls without setInterval", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
+
+  assert.equal(source.includes("setInterval"), false);
+  assert.match(source, /function scheduleProgressElapsedTimer\(\)[\s\S]*globalScope\.setTimeout/);
 });
 
 test("the universal reference image control accepts several images", () => {

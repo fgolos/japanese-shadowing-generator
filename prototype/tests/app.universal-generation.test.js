@@ -202,7 +202,7 @@ test("planned generation failures display sanitized validation diagnostics", () 
 
 test("active generation flow uses the universal builder, not the legacy content-source builder", () => {
   const source = readAppSource();
-  assert.match(source, /const requestPayload = buildUniversalEpisodeRequestPayload\(\{/);
+  assert.match(source, /const requestPayload = retryPayload \|\| buildUniversalEpisodeRequestPayload\(\{/);
   assert.equal(source.includes("const requestPayload = buildGenerationRequestPayload("), false);
 });
 

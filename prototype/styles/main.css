@@ -623,8 +623,21 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   color: var(--amber-ink);
   font-size: 0.9375rem;
 }
+.generation-request-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.generation-request-fields:disabled {
+  opacity: 0.72;
+}
+
 .progress-panel-inline {
-  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: var(--indigo-soft);
 }
@@ -651,9 +664,68 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   font-variant-numeric: tabular-nums;
 }
 
+.progress-inline-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 20px;
+}
+
+.progress-activity {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(57, 72, 143, 0.2);
+}
+
+.progress-activity::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: inherit;
+  background: var(--indigo);
+  content: "";
+  animation: progress-activity-shift 1.2s ease-in-out infinite alternate;
+}
+
+.progress-phase-label {
+  color: var(--indigo-dark);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.progress-details {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.progress-details summary,
+.error-details summary {
+  cursor: pointer;
+  color: var(--indigo-dark);
+  font-weight: 600;
+}
+
+@keyframes progress-activity-shift {
+  from { transform: translateX(0); }
+  to { transform: translateX(165%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-activity::after {
+    width: 38%;
+    animation: none;
+    opacity: 0.55;
+  }
+}
+
 .progress-milestone-log {
   list-style: none;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -664,10 +736,7 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--card);
+  padding: 2px 0;
   color: var(--muted);
   font-size: 0.8125rem;
 }
@@ -685,7 +754,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
 }
 
 .progress-milestone.is-active {
-  border-color: var(--indigo);
   color: var(--indigo-dark);
   font-weight: 600;
 }
@@ -696,13 +764,25 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
 }
 
 .progress-milestone.is-completed {
-  background: var(--green-soft);
   color: var(--green);
 }
 
 .progress-milestone.is-completed .progress-milestone-marker {
   border-color: var(--green);
   background: var(--green);
+}
+
+.error-details {
+  margin-top: 12px;
+}
+
+.error-details ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.error-details li {
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------------------------------------------ /episodes/:id: player and text */

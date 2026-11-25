@@ -130,6 +130,7 @@
       <p id="generationNavigationNotice" class="navigation-notice" role="status" hidden></p>
 
       <div class="generate-content">
+        <fieldset id="generationRequestFields" class="generation-request-fields" aria-label="Данные для создания занятия">
         <section id="studyContextCard" class="study-context-card" aria-label="Моё обучение">
           <div class="study-context-row">
             <p id="studyContextSummary" class="study-context-summary">Загружаю данные об обучении...</p>
@@ -227,20 +228,32 @@
           <button id="generateBtn" class="button primary" type="button" disabled>Создать занятие</button>
           <button id="regenerateBtn" class="button" type="button" hidden disabled>Создать это занятие заново</button>
         </div>
+        </fieldset>
 
-        <section id="progressPanel" class="progress-panel-inline" hidden aria-live="polite">
+        <section id="progressPanel" class="progress-panel-inline" hidden>
           <div class="progress-inline-header">
             <strong class="progress-inline-title">Занятие создаётся</strong>
             <span id="progressElapsedTimer" class="progress-elapsed-timer" aria-label="Прошло времени">00:00</span>
           </div>
-          <ul id="progressMilestoneLog" class="progress-milestone-log" hidden></ul>
+          <div class="progress-inline-status">
+            <span class="progress-activity" aria-hidden="true"></span>
+            <span id="progressPhaseLabel" class="progress-phase-label" role="status" aria-live="polite">Проверяю запрос</span>
+            <details id="progressDetails" class="progress-details">
+              <summary>Подробности</summary>
+              <ul id="progressMilestoneLog" class="progress-milestone-log"></ul>
+            </details>
+          </div>
         </section>
       </div>
 
       <section id="errorPanel" class="card error" hidden aria-live="assertive">
         <h2>Не удалось создать занятие</h2>
-        <p>Посмотрите подробности ниже и попробуйте ещё раз.</p>
         <ul id="errorList"></ul>
+        <button id="retryGenerateBtn" class="button primary" type="button" hidden>Попробовать снова</button>
+        <details id="errorDetails" class="error-details" hidden>
+          <summary>Подробности</summary>
+          <ul id="errorDetailsList"></ul>
+        </details>
       </section>
 
     </section>
