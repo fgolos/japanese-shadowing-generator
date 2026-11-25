@@ -177,7 +177,7 @@ test("a lean record needs no audio or script, and only a real audio package is p
     assert.deepEqual(Object.keys(record).sort(), [
       "audioKind", "coverage", "createdAt", "currentTopicIds", "durationSec", "format", "generationMode", "goal", "id",
       "intent", "isFavorite", "lessonNumber", "playCount", "playable", "requestedTopicIds", "reviewTopicIds", "savedAt",
-      "speechMode", "storage", "studyReady", "title"
+      "speechMode", "storage", "studyReady", "title", "transcriptSizeBytes"
     ]);
   }
 });

@@ -235,6 +235,166 @@ test("the cloud switch appears on eligible desktop cards, and opening the legacy
   });
 });
 
+test("the expanded table keeps cloud statuses, refresh, publish and leftover checks available", async () => {
+  await withApp(async (page) => {
+    await page.seeBadge(page.ids.real, "unknown");
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    let row = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.real}"]`);
+    assert.ok(row);
+    assert.equal(row.querySelector('[data-cloud="unknown"]').textContent, "Не проверено");
+    assert.ok(row.querySelector('[data-action="cloud-toggle"]'), "the publish switch stays in the row");
+    assert.ok(page.document.querySelector('[data-action="cloud-login"]'), "the cloud account action remains in the account bar");
+
+    await page.openToggle(page.ids.real);
+    await page.fillPassword(PASSWORD);
+    await page.seeBadge(page.ids.real, "published");
+    assert.ok(page.document.querySelector('[data-action="cloud-refresh"]'), "cloud refresh remains available after sign-in");
+    await page.libraryStore.updateLesson(page.ids.real, { displayName: "Переименовано после публикации" });
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+
+    row = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.real}"]`);
+    assert.equal(row.querySelector('[data-cloud="different"]').textContent, "Изменено после публикации");
+    assert.ok(row.querySelector('[data-action="cloud-update"]'), "the existing per-episode update action stays available");
+    const notPublishedRow = page.document.querySelector(`.lessons-table tr[data-episode="${page.ids.second}"]`);
+    assert.ok(notPublishedRow.querySelector('[data-action="leftovers"]'), "leftover checks remain available for freshly checked unpublished episodes");
+  });
+});
+
+test("bulk local deletion blocks a mixed selection when any episode is published", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    await page.seeBadge(page.ids.real, "published");
+    await page.seeBadge(page.ids.second, "not_published");
+    page.dom.window.LearningApp.player.playEpisode(page.ids.test);
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+
+    for (const id of [page.ids.real, page.ids.second]) {
+      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+      assert.ok(checkbox);
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    }
+
+    const cloudBefore = JSON.stringify({ episodes: [...page.mock.episodes.entries()], objects: [...page.mock.objects.keys()] });
+    const cloudWritesBefore = page.mock.writes.length;
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "the unsafe batch is blocked before confirmation");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await page.libraryStore.readLesson(page.ids.real), "the published local record is retained");
+    assert.ok(await page.libraryStore.readLesson(page.ids.second), "the other selected local record is not partially deleted");
+    assert.equal(JSON.stringify({ episodes: [...page.mock.episodes.entries()], objects: [...page.mock.objects.keys()] }), cloudBefore);
+    assert.equal(page.mock.writes.length, cloudWritesBefore, "the local-delete guard never changes the cloud");
+  });
+});
+
+test("bulk local deletion blocks real episodes when cloud status cannot be verified", async () => {
+  await withApp(async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the real episode");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0);
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await page.libraryStore.readLesson(page.ids.real));
+  }, { configured: false });
+});
+
+test("bulk local deletion blocks real episodes when configured cloud status is not fresh", async () => {
+  await withApp(async (page) => {
+    await page.seeBadge(page.ids.real, "unknown");
+    await page.seeBar(/вход не выполнен/);
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "a configured cloud connection is not enough without a fresh signed-in check");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await page.libraryStore.readLesson(page.ids.real));
+  });
+});
+
+test("bulk local deletion blocks an episode after failed cloud verification even with an unpublished cached status", async () => {
+  await withApp(async (page) => {
+    await publishTwo(page);
+    await openRemoval(page, page.ids.real);
+    page.mock.faults.push({ match: (method, p) => method === "DELETE" && p.startsWith("/storage/"), times: 1, drop: true });
+    await page.clickButton("Удалить из облака");
+    await page.see(/Удаление могло выполниться частично/);
+    await page.clickButton("Закрыть");
+    await page.seeBadge(page.ids.real, "unknown");
+
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "unknown");
+    await page.seeBar(/Статусы проверены в/);
+    assert.equal(page.badge(page.ids.real).text, "Проверка не завершена");
+    const config = await (await page.dom.window.fetch("/api/publish/config")).json();
+    const cloudStatus = await (await page.dom.window.fetch("/api/publish/cloud-status", {
+      headers: { "X-Publish-Token": config.token }
+    })).json();
+    assert.equal(cloudStatus.check.fresh, true);
+    assert.equal(cloudStatus.episodes[page.ids.real].state, "not_published", "the fresh catalog omits the row despite leftover cloud audio");
+    assert.equal(page.mock.episodes.has(page.ids.real), false, "the failed removal already removed the catalog row");
+
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "the failed verification flag blocks deletion even if the cached status is unpublished");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await page.libraryStore.readLesson(page.ids.real));
+    assert.ok([...page.mock.objects.keys()].some((key) => key.startsWith(`episodes/${page.ids.real}/`)), "leftover cloud audio remains manageable");
+  });
+});
+
+test("a paused current episode can be selected and deleted after it is unloaded", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    await page.seeBadge(page.ids.second, "not_published");
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+    const app = page.dom.window.LearningApp;
+    const id = page.ids.second;
+    app.player.playEpisode(id);
+    page.document.querySelector('[data-action="lib-table-sort"][data-value="created"]').click();
+
+    let checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+    assert.equal(checkbox.disabled, true, "an actively playing episode cannot be selected");
+    page.document.querySelector('[data-action="mini-close"]').click();
+    assert.equal(app.player.getState().currentId, id, "hiding the mini player keeps the episode loaded until deletion");
+    assert.equal(app.player.getState().playing, false);
+    checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+    assert.equal(checkbox.disabled, false, "a paused episode can be selected without starting another");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    page.dom.window.confirm = () => true;
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    await waitFor(() => !app.ui.library.bulkBusy, "the paused episode deletion");
+    assert.equal(app.player.getState().currentId, null, "the deleted episode is no longer loaded");
+    assert.equal(page.document.getElementById("audio").hasAttribute("src"), false, "the audio source is detached");
+    assert.ok(!(await page.libraryStore.listLessons()).some((entry) => entry.lessonId === id));
+  });
+});
+
 test("one switch approves, plans, publishes and verifies the selected episode after sign-in", async () => {
   await withApp(async (page) => {
     const toggle = await page.openToggle(page.ids.real);
@@ -850,6 +1010,37 @@ test("a published cloud copy remains removable when the local episode is not pla
 
     assert.ok(!page.mock.episodes.has(page.ids.real));
     assert.equal(await localState(page), localBefore, "removal leaves the local episode and audio unchanged");
+  });
+});
+
+test("bulk local deletion blocks an unavailable local episode that is still published in the cloud", async () => {
+  await withApp(async (page) => {
+    await page.publishViaDialog(page.ids.real);
+    const audio = await page.libraryStore.getLessonAudioFile(page.ids.real);
+    await fsp.unlink(audio.filePath);
+    await page.clickBar("Обновить статусы");
+    await page.seeBadge(page.ids.real, "different");
+
+    const record = page.dom.window.LearningApp.data.records.get(page.ids.real);
+    record.playable = false;
+    record.studyReady = false;
+    record.audioKind = "none";
+    record.storage = "text_only";
+    page.document.getElementById("showTest").click();
+    page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
+
+    const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
+    assert.ok(checkbox, "the unavailable lesson remains available for local selection");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    let confirmations = 0;
+    page.dom.window.confirm = () => { confirmations += 1; return true; };
+    page.document.querySelector('[data-action="lib-delete"]').click();
+
+    assert.equal(confirmations, 0, "a known cloud copy blocks local deletion regardless of local playability");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok((await page.libraryStore.listLessons()).some((entry) => entry.lessonId === page.ids.real));
+    assert.ok(page.mock.episodes.has(page.ids.real));
   });
 });
 

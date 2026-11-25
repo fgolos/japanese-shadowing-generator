@@ -150,6 +150,18 @@ async function withApp(options, fn) {
       }
       window.fetch = (url, init) => {
         calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
+        if (options.verifiedCloud && String(url).startsWith("/api/publish/")) {
+          const pathname = new URL(url, origin).pathname;
+          const payload = pathname === "/api/publish/config"
+            ? { status: "ok", configured: true, email: "owner@example.test", token: "test-token" }
+            : {
+              status: "ok",
+              session: { signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
+              check: { fresh: true, at: new Date().toISOString(), error: null },
+              episodes: Object.fromEntries(Object.values(ids).map((id) => [id, { state: "not_published", differs: [] }]))
+            };
+          return Promise.resolve({ ok: true, json: async () => payload });
+        }
         return fetch(new URL(url, origin), init);
       };
     }
@@ -234,6 +246,193 @@ test("Home shows the current lesson from the Study Context and only real, study-
     assert.ok(!titles.includes("Тестовый тон") && !titles.includes("Только текст"), "mock tone and text-only never appear");
     assert.equal(page.media.plays, 0, "opening the page never starts playback");
     assert.deepEqual(page.generateCalls(), [], "and never starts a generation");
+  });
+});
+
+test("My lessons defaults to cards and switches to the sortable expanded table", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    assert.equal(page.document.querySelector('[data-action="lib-view"][data-value="list"]').getAttribute("aria-pressed"), "true");
+    assert.equal(page.document.querySelectorAll("#libList article").length, 3);
+    assert.equal(page.document.querySelector(".lessons-table"), null);
+
+    page.click('[data-action="lib-view"][data-value="table"]');
+    const table = page.document.querySelector(".lessons-table");
+    assert.ok(table);
+    assert.equal(page.document.querySelector('[data-action="lib-view"][data-value="table"]').getAttribute("aria-pressed"), "true");
+    assert.equal(table.querySelectorAll("tbody tr").length, 3);
+    assert.deepEqual(
+      [...table.querySelectorAll("thead th")].map((cell) => cell.textContent.trim().replace(/\s*[▲▼]$/, "")),
+      ["", "Тип", "Тема", "Создано", "Текст", "Аудио", "Прослушано", "★", "В облаке"]
+    );
+    assert.ok([...table.querySelectorAll("tbody td")].some((cell) => cell.textContent.trim() === "1 Б"), "text size comes from the existing episode stats");
+
+    const createdHeader = table.querySelector('[data-action="lib-table-sort"][data-value="created"]');
+    assert.equal(createdHeader.closest("th").getAttribute("aria-sort"), "descending");
+    page.click('[data-action="lib-table-sort"][data-value="type"]');
+    assert.equal(page.document.querySelector('[data-action="lib-table-sort"][data-value="type"]').closest("th").getAttribute("aria-sort"), "ascending");
+
+    page.click('[data-action="lib-view"][data-value="list"]');
+    assert.equal(page.document.querySelector(".lessons-table"), null);
+    assert.equal(page.document.querySelectorAll("#libList article").length, 3);
+  });
+});
+
+test("bulk MP3 downloads request only selected playable episodes", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.click('[data-action="lib-view"][data-value="table"]');
+    const rows = [...page.document.querySelectorAll(".lessons-table tbody tr")];
+    const selectedIds = rows.slice(0, 2).map((row) => row.getAttribute("data-episode"));
+    for (const id of selectedIds) {
+      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+      checkbox.checked = true;
+      page.fire(checkbox, "change");
+    }
+
+    const downloads = [];
+    let objectUrlIndex = 0;
+    page.dom.window.URL.createObjectURL = () => `blob:mock-${++objectUrlIndex}`;
+    page.dom.window.URL.revokeObjectURL = () => {};
+    page.dom.window.HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ href: this.href, name: this.download });
+    };
+    page.click('[data-action="lib-download"]');
+
+    await waitFor(() => downloads.length === 2, "both selected downloads");
+    const audioRequests = page.calls.filter((call) => /\/api\/library\/lessons\/[^/]+\/audio(?:\?|$)/.test(call.url));
+    const downloadedIds = audioRequests.map((call) => decodeURIComponent(/\/lessons\/([^/]+)\/audio/.exec(call.url)[1]));
+    assert.deepEqual(downloadedIds.sort(), selectedIds.slice().sort());
+    assert.equal(audioRequests.length, 2, "an unselected episode is not fetched");
+    assert.ok(downloads.every((download) => download.name.endsWith(".mp3")));
+  });
+});
+
+test("bulk work temporarily disables row selection", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.click('[data-action="lib-view"][data-value="table"]');
+    const checkbox = page.document.querySelector("input[data-select-episode]");
+    checkbox.checked = true;
+    page.fire(checkbox, "change");
+
+    let finishAudioRequest;
+    const originalFetch = page.dom.window.fetch.bind(page.dom.window);
+    page.dom.window.fetch = (url, init) => {
+      if (/\/audio(?:\?|$)/.test(String(url))) {
+        return new Promise((resolve) => { finishAudioRequest = resolve; });
+      }
+      return originalFetch(url, init);
+    };
+    page.dom.window.URL.createObjectURL = () => "blob:mock-download";
+    page.dom.window.URL.revokeObjectURL = () => {};
+    page.dom.window.HTMLAnchorElement.prototype.click = function () {};
+
+    page.click('[data-action="lib-download"]');
+    await waitFor(() => finishAudioRequest, "the selected audio request");
+    assert.equal(checkbox.disabled, true);
+    assert.equal(page.document.getElementById("lessonsSelectAll").disabled, true);
+
+    finishAudioRequest({ ok: true, blob: async () => new page.dom.window.Blob(["audio"]) });
+    await waitFor(() => !checkbox.disabled, "selection to be enabled after download");
+  });
+});
+
+test("bulk deletion confirms first and deletes exactly the selected lesson ids", async () => {
+  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    page.click('[data-action="lib-view"][data-value="table"]');
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
+    const selectedIds = [page.ids.both, page.ids.tara];
+    for (const id of selectedIds) {
+      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+      assert.ok(checkbox, `expected selectable row for ${id}`);
+      checkbox.checked = true;
+      page.fire(checkbox, "change");
+    }
+
+    const confirmations = [];
+    page.dom.window.confirm = (message) => {
+      confirmations.push(message);
+      return confirmations.length > 1;
+    };
+    page.click('[data-action="lib-delete"]');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(confirmations[0], "Удалить выбранные занятия (2)? Это нельзя отменить.");
+    assert.equal(page.calls.filter((call) => call.method === "DELETE").length, 0, "canceling the confirmation changes nothing");
+
+    page.click('[data-action="lib-delete"]');
+    await waitFor(() => page.calls.filter((call) => call.method === "DELETE").length === 2, "both selected deletes");
+    await waitFor(() => page.app.data.records.size === 3, "the table to drop the deleted episodes");
+    const deletedIds = page.calls.filter((call) => call.method === "DELETE")
+      .map((call) => decodeURIComponent(/\/lessons\/([^/?]+)/.exec(call.url)[1]));
+    assert.deepEqual(deletedIds.sort(), selectedIds.slice().sort());
+
+    const remaining = await (await fetch(`${page.origin}/api/library/lessons`)).json();
+    const remainingIds = remaining.lessons.map((entry) => entry.lessonId);
+    assert.equal(remaining.lessons.length, 3);
+    assert.ok(!selectedIds.some((id) => remainingIds.includes(id)));
+    assert.ok(remainingIds.includes(page.ids.review), "an unselected episode remains in the library");
+  });
+});
+
+test("bulk deletion removes selected queue items and skips any episode that becomes active", async () => {
+  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
+    page.app.player.playEpisode(page.ids.review);
+    page.app.player.enqueue(page.ids.both);
+    page.app.player.enqueue(page.ids.tara);
+    page.click('[data-action="lib-view"][data-value="table"]');
+    for (const id of [page.ids.both, page.ids.tara]) {
+      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
+      checkbox.checked = true;
+      page.fire(checkbox, "change");
+    }
+
+    let finishFirstDelete;
+    const originalFetch = page.dom.window.fetch.bind(page.dom.window);
+    page.dom.window.fetch = (url, init) => {
+      if (init && init.method === "DELETE" && !finishFirstDelete) {
+        return new Promise((resolve) => {
+          finishFirstDelete = () => originalFetch(url, init).then(resolve);
+        });
+      }
+      return originalFetch(url, init);
+    };
+    page.dom.window.confirm = () => true;
+    page.click('[data-action="lib-delete"]');
+    await waitFor(() => finishFirstDelete, "the first selected deletion");
+
+    assert.deepEqual(Array.from(page.app.player.getState().queue, (record) => record.id), []);
+    page.finishAudio();
+    assert.notEqual(page.app.player.getState().currentId, page.ids.both);
+    assert.notEqual(page.app.player.getState().currentId, page.ids.tara);
+
+    page.app.player.playEpisode(page.ids.tara);
+    finishFirstDelete();
+    await waitFor(() => !page.app.ui.library.bulkBusy, "the deletion batch to finish");
+
+    const deletedIds = page.calls.filter((call) => call.method === "DELETE")
+      .map((call) => decodeURIComponent(/\/lessons\/([^/?]+)/.exec(call.url)[1]));
+    assert.deepEqual(deletedIds, [page.ids.both]);
+    assert.equal(page.app.data.records.has(page.ids.tara), true, "the newly active episode stays in the library");
+    assert.equal(page.app.ui.library.selectedIds.has(page.ids.tara), false, "an episode that becomes active is removed from the selection");
+  });
+});
+
+test("the saved /library route still serves the existing sortable table", async () => {
+  await withApp({ ...seeded, legacy: true, url: "/library" }, async (page) => {
+    await waitFor(() => page.document.querySelector("#librarySortCreated"), "the legacy table");
+    assert.ok(page.document.querySelector("#librarySortType"));
+    assert.ok(page.document.querySelector("#bulkDownloadMp3Btn"));
+    assert.ok(page.document.querySelector("#bulkDeleteBtn"));
+    assert.ok(page.document.querySelector("#deleteConfirmModal"));
   });
 });
 
