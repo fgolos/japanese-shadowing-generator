@@ -5,11 +5,11 @@ Issue #49, phase B. The desktop experience has two documents:
 | Address | Document | What it is |
 | --- | --- | --- |
 | `/`, `/app/` | `prototype/app/index.html` | the Learning App: Главная, Практика, Мои занятия, Плеер ([LEARNING_APP.md](LEARNING_APP.md)) |
-| `/create`, `/library`, `/episodes/:id` | `prototype/index.html` | the local pages: the generator form, the table of saved episodes, the episode player with its synchronized text |
+| `/create`, `/library` | `prototype/index.html` | the local pages: the generator form and the table of saved episodes |
 
-Phase B gives both the same frame and the same look. It does **not** merge them into one document. Phase B2 (issue
-#57) then brought the synchronized text into the Learning App's player as a second mode, «Слушать с текстом»: see
-[LEARNING_APP.md](LEARNING_APP.md#listening-with-the-text-issue-57). The page described below stays as the fallback.
+The documents share the same frame and look. The Learning App owns the only episode player, including the
+synchronized-text mode. `/episodes/:id` is retired and returns 404; generator results and episode links open the
+Learning App directly. See [LEARNING_APP.md](LEARNING_APP.md#listening-with-the-text-issue-57).
 
 ## The shared pieces
 
@@ -39,10 +39,9 @@ The same five sections everywhere, in the same order:
 | Таблица занятий | `/library` | `/library` |
 
 «Таблица занятий» used to be a small link in the sidebar's footer note; it is now a section like the others, so
-every page has an active state. The episode page (`/episodes/:id`) marks no section, like the app's own player
-screen, and has a «‹ Таблица занятий» link above its title. On a local page the two local sections switch in
+every page has an active state. On a local page the two local sections switch in
 place (no reload), exactly like the buttons in the page headers. The brand leads Home from everywhere. The browser
-tab is named after the page («Таблица занятий · Мой японский», the episode's own title, …).
+tab is named after the page («Таблица занятий · Мой японский», «Создать занятие · Мой японский»).
 
 Phone-sized windows of the Learning App are unchanged (three sections in the bottom bar). The local pages are
 desktop pages; in a window narrower than 900 px their sidebar becomes a bar across the top.
@@ -64,10 +63,10 @@ its progress and receives the result. So while it runs:
 - When the result is ready the episode opens by itself, as before. If it fails, the notice goes, the request stays
   in the form to retry, and navigation is the ordinary one again. Without a running creation nothing is intercepted.
 
-## The episode player with synchronized text (`/episodes/:id`)
+## Retired standalone episode player (`/episodes/:id`)
 
-This player is a learning feature, not legacy to be removed. What it does, as audited before the change, and what
-phase B did with each part:
+Issue #101 moved episode playback and management into the Learning App's single player. The route now returns 404.
+The following table records the former page's behavior as historical context; it is not a description of a served page.
 
 | Capability | Where | Phase B |
 | --- | --- | --- |
@@ -88,7 +87,7 @@ phase B did with each part:
 Layout changes: the player is a card that **stays in view** while the text scrolls under it, and the text is set
 larger with room for the furigana.
 
-### Following the text: it was switched off, and is now a choice
+### Historical behavior: following the text
 
 The audit found that automatic scrolling to the current line had been **disabled since June 2026** (commit
 `7abb8d3` set `autoScrollEnabled: false` and removed its controls); the highlight moved, the page did not.
@@ -99,19 +98,10 @@ Phase B does not silently turn it back on. It adds a checkbox next to «Авто
 - Scrolling by hand (wheel, touch, Page Up/Down, Home/End) suspends it and shows **«К текущей фразе»**; that
   button, or a click on any line, resumes it. Dragging the scrollbar is not detected.
 
-### From the Learning App's player and back
+### Historical handoff behavior
 
-Since phase B2 the app's player has the text itself (**«Слушать с текстом»**), and the two players hand each other
-the position:
-
-- The app's **«Страница занятия»** pauses its own audio and opens `/episodes/:id?t=<seconds>`; the episode page
-  continues from that position (paused unless «Автозапуск» is on) and removes `?t=` from the address.
-- The episode page's **«Открыть в новом плеере»** (first in its row of actions) pauses its audio and opens
-  `/?play=<id>&t=<seconds>&mode=text#/player`; the app opens that episode at that position, paused, with the text,
-  and removes the query from the address. An unknown id is ignored.
-- Only one of the two (or two tabs of either) makes sound at a time: starting playback in one pauses the other (a
-  `BroadcastChannel`, with a `storage`-event fallback; only the episode id and a time are exchanged).
-- Both read the same remembered choice for «Следить за текстом».
+Before #101, the app and standalone page handed position to one another. That two-player handoff was removed; links
+now open the unified player at `/?play=<id>&t=<seconds>&mode=text#/player`.
 
 ## Not changed
 
@@ -121,13 +111,8 @@ Supabase or the iPhone listener: the text is read from the local library only.
 
 ## Tests
 
-- `prototype/tests/desktop-shell.ui.test.js`: the shared sidebar markup; both documents loading tokens and frame
-  first and using only defined tokens; the local pages in jsdom against the real server (sections, current state,
-  in-place switching, tab names); the synchronized text (sections, furigana, unsafe markup, highlight through
-  speech and pause, repeat dots, seek, end of audio, click-to-seek, controls and keys); «Следить за текстом»;
-  text-only episodes; the hand-over from the app's player; and, with a held mock generation request, navigation
-  while an episode is being created (sidebar, header button, Back, Forward stopped with the notice and nothing lost
-  or repeated; the result opening by itself; a failure freeing the page; ordinary navigation afterwards).
+- `prototype/tests/desktop-shell.ui.test.js`: shared sidebar and styles, local-page navigation, held mock generation
+  navigation, and the retired episode route returning 404.
 - A real-browser run (headless Edge, mock mode, a silent MP3 exactly as long as its sync data) covers what jsdom
   cannot: real playback moving the highlight, real scrolling, the stuck player, real history Back/Forward during a held generation, widths 900, 1024 and 1440.
 
@@ -140,21 +125,19 @@ npm run dev
 
 1. Open <http://localhost:3000/>. The sidebar has five sections. Open «Создать занятие», then «Таблица занятий»:
    the sidebar, fonts and buttons stay the same and the open section is marked.
-2. In the table, click an episode with real speech. Press play: the line being spoken is highlighted; in the pause
+2. Open «Мои занятия», choose an episode with real speech and press play: the line being spoken is highlighted; in the pause
    after a line you repeat it turns amber and its dot turns red.
 3. Scroll down: the player stays at the top. Click any line: it plays from there.
 4. Tick «Следить за текстом»: the text follows. Scroll with the wheel: «К текущей фразе» appears; press it.
-5. Open «Мои занятия», play an episode, open the player, press «Слушать с текстом» (the player's second mode; the
-   text appears under a compact player). «Страница занятия» opens this page at the same place, and «Открыть в новом
-   плеере» brings you back.
+5. In «Мои занятия», open an episode and press «Слушать с текстом». Opening another episode from the table or a
+   generation result uses this same player; playback and text remain in one audio element.
 6. Start creating an episode in demo mode (`APP_MODE=mock`) and, while «Занятие создаётся» is shown, press
    «Таблица занятий» in the sidebar, the same button in the header, and the browser's Back: the form and the progress
    stay and a notice explains why; when the episode is ready it opens by itself.
 
 ## Deferred
 
-- **Removing this page.** The app's player now has the text (issue #57), but `/episodes/:id` stays as the fallback,
-  with all its management actions, until the owner explicitly accepts the new player.
+- Removing obsolete player styles and unreachable script paths from the legacy shell.
 - The table scrolls sideways inside its card in windows narrower than about 1150 px.
 - Cancelling a rename with Escape logs a harmless error in the browser console (older than this work).
 - **Phase C (iPhone):** the listener's own look, and any text or timings on the phone. Publishing transcripts or

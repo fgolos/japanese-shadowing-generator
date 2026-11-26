@@ -423,7 +423,7 @@ test("static /create route serves the SPA shell", async () => {
   }
 });
 
-test("static /episodes/{id} SPA route serves the SPA shell", async () => {
+test("retired /episodes/{id} route returns 404 instead of serving the SPA shell", async () => {
   const server = createNonGenerationServer();
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
@@ -434,8 +434,8 @@ test("static /episodes/{id} SPA route serves the SPA shell", async () => {
       "GET",
       "/episodes/11111111-1111-1111-1111-111111111111"
     );
-    assert.equal(res.statusCode, 200);
-    assert.match(res.body, /<!DOCTYPE html>/i);
+    assert.equal(res.statusCode, 404);
+    assert.doesNotMatch(res.body, /<!DOCTYPE html>/i);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

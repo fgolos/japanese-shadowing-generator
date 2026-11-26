@@ -8,9 +8,8 @@
 })(typeof window !== "undefined" ? window : globalThis, function (root) {
   "use strict";
 
-  // One voice at a time. The Learning App and the local episode page (/episodes/:id) are separate documents with
-  // their own <audio> elements; open in two tabs, both could play at once. Each page announces when its audio starts
-  // playing, and a page that hears another page's announcement pauses its own audio. The newest start wins.
+  // One voice at a time across Learning App tabs. Each tab announces when its audio starts playing, and a tab that
+  // hears another announcement pauses its own audio. The newest start wins.
   //
   // The announcement carries only a random page id and a time: no episode, no position, nothing private. It stays
   // inside this browser (BroadcastChannel, or the "storage" event of localStorage where that is missing).

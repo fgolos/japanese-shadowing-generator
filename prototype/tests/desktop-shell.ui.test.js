@@ -1,7 +1,6 @@
 "use strict";
 
-// Issue #49, phase B: one desktop shell for the Learning App (/app/) and the local pages (/create, /library,
-// /episodes/:id), and the synchronized Japanese text of the episode page, which must keep working.
+// Issue #49, phase B: one desktop shell for the Learning App (/app/) and the local pages (/create, /library).
 //
 // The real server (temp library, mock mode) serves the real pages into jsdom. jsdom has no media engine and no
 // layout, so the <audio> element is a small fake that fires the events a browser would, and scrolling is
@@ -13,12 +12,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const shell = require("../scripts/app-shell.js");
-const { waitFor, withServer, RUBY_LINE, UNSAFE_TEXT } = require("./support/shellHarness");
+const { waitFor, withServer } = require("./support/shellHarness");
 
 const PROTOTYPE = path.join(__dirname, "..");
 const read = (...parts) => fs.readFileSync(path.join(PROTOTYPE, ...parts), "utf8");
-const FOLLOW_KEY = "jsg.playback.followTranscript";
-
 // ---------------------------------------------------------------------------
 // The shared shell
 // ---------------------------------------------------------------------------
@@ -45,8 +42,7 @@ test("the sidebar is one piece of markup: the same sections inside the Learning 
   // A phone gets the three listening sections only: creating and the table are desktop pages.
   assert.deepEqual(titles(shell.navHtml({ current: "home", inApp: true, desktop: false })), ["Главная -> #/home", "Практика -> #/practice", "Мои занятия -> #/lessons"]);
 
-  // The episode page is a player and marks no section, like the app's own player screen.
-  assert.deepEqual(["/library", "/", "/create", "/episodes/abc"].map(shell.sectionForPath), ["table", "table", "create", ""]);
+  assert.deepEqual(["/library", "/", "/create"].map(shell.sectionForPath), ["table", "table", "create"]);
   assert.equal((shell.navHtml({ current: "", desktop: true }).match(/aria-current/g) || []).length, 0);
 
   // Text from the server is escaped.
@@ -58,9 +54,12 @@ test("the sidebar is one piece of markup: the same sections inside the Learning 
 test("both documents load the shared tokens and frame before their own styles, and every colour token exists", () => {
   const app = read("app", "index.html");
   const local = read("index.html");
-  for (const [name, html, own] of [["app", app, "/app/app.css"], ["local", local, "styles/main.css"]]) {
+  for (const [name, html, expected] of [
+    ["app", app, ["styles/tokens.css", "styles/shell.css", "styles/transcript.css", "app/app.css"]],
+    ["local", local, ["styles/tokens.css", "styles/shell.css", "styles/main.css"]]
+  ]) {
     const order = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((match) => match[1].replace(/^\//, ""));
-    assert.deepEqual(order, ["styles/tokens.css", "styles/shell.css", "styles/transcript.css", own.replace(/^\//, "")], name);
+    assert.deepEqual(order, expected, name);
     assert.match(html, /<script src="\/?scripts\/app-shell\.js"><\/script>/, name);
     assert.match(html, /<nav class="nav"[^>]*id="nav"/, name);
   }
@@ -119,19 +118,11 @@ test("the local pages wear the Learning App's sidebar: same links, the open sect
     assert.equal(page.$("#libraryView").hidden, false);
     assert.deepEqual(page.nav().filter((link) => link.current).map((link) => link.text), ["Таблица занятий"]);
 
-    // The table still opens an episode; the player page marks no section and names the tab after the episode.
+    // The table opens the canonical Learning App player directly, never a second player page.
     await waitFor(() => page.$("#libraryList .library-table-topic-link"), "the table rows");
-    const link = page.all("#libraryList .library-table-topic-link").find((entry) => entry.getAttribute("href") === `/episodes/${ids.drill}`);
-    link.dispatchEvent(new page.dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    await page.episodeReady();
-    assert.equal(page.dom.window.location.pathname, `/episodes/${ids.drill}`);
-    assert.deepEqual(page.nav().filter((entry) => entry.current), []);
-    assert.equal(page.document.title, "Слушаю и повторяю: ～たら · Мой японский");
-
-    // Back to the table by the link above the title.
-    page.$("#backToLibraryFromPlayBtn").click();
-    assert.equal(page.dom.window.location.pathname, "/library");
-    assert.equal(page.$("#libraryList tr.library-row.is-active .library-table-topic-link").getAttribute("href"), `/episodes/${ids.drill}`);
+    const link = page.all("#libraryList .library-table-topic-link").find((entry) => entry.getAttribute("href") === `/?play=${ids.drill}&mode=text#/player`);
+    assert.ok(link);
+    assert.equal(page.all('a[href^="/episodes/"]').length, 0);
   });
 });
 
@@ -213,7 +204,6 @@ function createPageIsStillShown(page, text) {
   assert.equal(page.$("#generateView").hidden, false, "the form stays");
   // (A page opened straight at /create leaves the table's hidden flag alone and relies on the route class in CSS.)
   assert.equal(page.$("#libraryView").classList.contains("is-active"), false);
-  assert.equal(page.$("#playView").hidden, true);
   assert.ok(root.classList.contains("route-create") && !root.classList.contains("route-library"));
   assert.equal(page.$("#progressPanel").hidden, false, "the progress stays");
   assert.equal(page.$("#universalTextInput").value, text, "the request stays");
@@ -274,26 +264,19 @@ test("while an episode is being created, the sidebar, the header button and Back
     assert.equal(sent.input.text, text);
     assert.equal(sent.input.text === "" || held.requests.length > 1, false);
 
-    // The result arrives: it opens by itself, the notice is gone, and the episode is the one that was asked for.
+    // The result arrives and asks the browser to hand off to the unified player.
     held.go();
-    await waitFor(() => /^\/episodes\//.test(page.dom.window.location.pathname) && page.lines().length > 0, "the result");
+    await waitFor(() => page.$("#progressPanel").hidden && page.$("#errorPanel").hidden, "the result handoff");
     assert.equal(held.requests.length, 1, "still one request");
-    assert.equal(page.$("#playView").hidden, false);
-    assert.equal(page.$("#generateView").hidden, true);
     assert.equal(page.$("#generationNavigationNotice").hidden, true);
-    assert.equal(page.$("#progressPanel").hidden, true);
-    assert.deepEqual(page.nav().filter((link) => link.current), []);
-    assert.ok(page.$("#lessonTitle").textContent.trim().length > 0);
-    const episodeId = decodeURIComponent(page.dom.window.location.pathname.split("/").pop());
-    await waitFor(() => page.all("#libraryList .library-table-topic-link").some((link) => link.getAttribute("href").endsWith(episodeId)), "the new episode in the table");
 
-    // After completion navigation is the ordinary one again: in place, with its history.
+    // After completion navigation is ordinary again.
     page.$('#nav a[data-nav="table"]').click();
     assert.equal(page.dom.window.location.pathname, "/library");
     assert.equal(page.$("#libraryView").hidden, false);
     assert.equal(page.$("#generationNavigationNotice").hidden, true);
     page.dom.window.history.back();
-    await waitFor(() => page.dom.window.location.pathname === `/episodes/${encodeURIComponent(episodeId)}` && page.$("#playView").hidden === false, "Back to the episode");
+    await waitFor(() => page.dom.window.location.pathname === "/create" && page.$("#generateView").hidden === false, "Back to the form");
     page.$('#nav a[data-nav="create"]').click();
     assert.equal(page.dom.window.location.pathname, "/create");
     assert.equal(page.$("#generateView").hidden, false);
@@ -328,7 +311,7 @@ test("browser Forward away from the Create page is stopped the same way while an
     createPageIsStillShown(page, text);
 
     held.go();
-    await waitFor(() => /^\/episodes\//.test(page.dom.window.location.pathname) && page.lines().length > 0, "the result");
+    await waitFor(() => page.$("#progressPanel").hidden && page.$("#errorPanel").hidden, "the result handoff");
     assert.equal(held.requests.length, 1);
   });
 });
@@ -359,281 +342,10 @@ test("when a held generation fails, the form and the request are kept and the pa
   });
 });
 
-// ---------------------------------------------------------------------------
-// The synchronized text of the episode page
-// ---------------------------------------------------------------------------
-
-test("the episode text is rendered by section with furigana, and unsafe markup stays text", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}`);
-    await page.episodeReady();
-
-    assert.deepEqual(page.all("#transcriptList .section-heading").map((heading) => heading.textContent), ["Вступление", "Узнаём форму", "Предложения по нарастанию", "Завершение"]);
-    assert.deepEqual(page.lines().map((button) => button.dataset.segmentId), ["intro-1", "listen-ru", "listen-ja", "repeat-0", "repeat-1", "outro-1"]);
-    assert.deepEqual(page.all("#transcriptList .segment-role-icon").map((icon) => icon.textContent), ["RU", "RU", "F", "F", "M", "日"]);
-
-    // Furigana: real <ruby>/<rt> elements, base text and reading in place.
-    const rubyLine = page.line("listen-ja").querySelector(".segment-text");
-    assert.deepEqual([...rubyLine.querySelectorAll("ruby")].map((ruby) => [ruby.childNodes[0].textContent, ruby.querySelector("rt").textContent]), [["雨", "あめ"], ["降", "ふ"], ["出", "で"]]);
-    assert.equal(rubyLine.textContent, "雨あめが降ふったら、出でかけません。");
-
-    // Anything but ruby/rt/rp never becomes an element: only its words are shown.
-    const unsafe = page.line("repeat-1").querySelector(".segment-text");
-    assert.equal(unsafe.querySelectorAll("b, script, [onclick]").length, 0);
-    assert.equal(unsafe.querySelectorAll("ruby").length, 1);
-    assert.equal(unsafe.textContent, UNSAFE_TEXT);
-
-    // Lines the learner repeats show one dot per repetition; lines that are only heard show none.
-    assert.deepEqual(page.dots("repeat-0"), ["is-pending", "is-pending"]);
-    assert.deepEqual(page.dots("listen-ja"), []);
-    assert.equal(page.line("repeat-0").getAttribute("aria-label"), "Фраза: " + RUBY_LINE + ". Женский голос. Повторов: 2");
-  });
-});
-
-test("the line being spoken is highlighted as the audio plays, the learner's pause is a call to repeat, and the dots count repetitions", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}`);
-    await page.episodeReady();
-    assert.deepEqual(page.activeIds(), ["intro-1"], "at 0:00 the first line is current");
-    assert.equal(page.$("#totalTime").textContent, "0:26");
-
-    page.playhead(4.5);
-    assert.deepEqual(page.activeIds(), ["listen-ja"]);
-    assert.equal(page.line("listen-ja").getAttribute("aria-current"), "true");
-    assert.equal(page.line("intro-1").hasAttribute("aria-current"), false);
-    assert.equal(page.$("#currentTime").textContent, "0:04");
-    assert.ok(Math.abs(Number(page.$("#seekBar").value) - 4.5 / 26 * 100) < 0.2, "the seek bar follows");
-
-    // First repetition, while it is spoken.
-    page.playhead(7);
-    assert.deepEqual(page.activeIds(), ["repeat-0"]);
-    assert.equal(page.line("repeat-0").classList.contains("active-call"), false);
-    assert.deepEqual(page.dots("repeat-0"), ["is-active", "is-pending"]);
-
-    // The pause after it: the learner's turn.
-    page.playhead(9);
-    assert.deepEqual(page.activeIds(), ["repeat-0"]);
-    assert.equal(page.line("repeat-0").classList.contains("active-call"), true);
-    assert.deepEqual(page.dots("repeat-0"), ["is-active-pause", "is-pending"]);
-
-    // Second repetition, then its pause.
-    page.playhead(11);
-    assert.equal(page.line("repeat-0").classList.contains("active-call"), false);
-    assert.deepEqual(page.dots("repeat-0"), ["is-done", "is-active"]);
-    page.playhead(14);
-    assert.equal(page.line("repeat-0").classList.contains("active-call"), true);
-    assert.deepEqual(page.dots("repeat-0"), ["is-done", "is-active-pause"]);
-
-    // The next line: the finished one keeps its dots, the highlight moves on.
-    page.playhead(16);
-    assert.deepEqual(page.activeIds(), ["repeat-1"]);
-    assert.deepEqual(page.dots("repeat-0"), ["is-done", "is-done"]);
-    assert.deepEqual(page.dots("repeat-1"), ["is-active", "is-pending"]);
-
-    // A line that is only heard is never a call to repeat, even at its very end.
-    page.playhead(25.9);
-    assert.deepEqual(page.activeIds(), ["outro-1"]);
-    assert.equal(page.all("#transcriptList .active-call").length, 0);
-
-    // Seeking back with the slider moves the highlight back.
-    page.$("#seekBar").value = String(4.5 / 26 * 100);
-    page.$("#seekBar").dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
-    assert.ok(Math.abs(page.audio().currentTime - 4.5) < 0.01);
-    assert.deepEqual(page.activeIds(), ["listen-ja"]);
-    assert.deepEqual(page.dots("repeat-0"), ["is-pending", "is-pending"]);
-
-    // The end of the audio clears the highlight.
-    page.audio().dispatchEvent(new page.dom.window.Event("ended"));
-    assert.deepEqual(page.activeIds(), []);
-  });
-});
-
-test("clicking a line plays from that line, and the player controls and keys still work", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}`);
-    await page.episodeReady();
-    const audio = page.audio();
-    const play = page.$("#playPauseBtn");
-    assert.equal(audio.paused, true);
-    assert.deepEqual([play.getAttribute("aria-label"), play.classList.contains("is-paused"), play.querySelectorAll("svg.icon").length], ["Воспроизвести", true, 1]);
-
-    // A click on a line seeks to its first repetition and starts playing.
-    page.line("repeat-1").click();
-    await waitFor(() => !audio.paused, "playback after the click");
-    assert.ok(Math.abs(audio.currentTime - 15.001) < 0.0005, `position ${audio.currentTime}`);
-    assert.deepEqual(page.activeIds(), ["repeat-1"]);
-    assert.deepEqual([play.getAttribute("aria-label"), play.classList.contains("is-playing"), play.querySelectorAll("svg.icon").length], ["Поставить на паузу", true, 1]);
-
-    // While playing, a click on another line only moves the position.
-    const playsBefore = page.media.plays;
-    page.line("listen-ja").click();
-    assert.ok(Math.abs(audio.currentTime - 4.001) < 0.0005);
-    assert.deepEqual(page.activeIds(), ["listen-ja"]);
-    assert.equal(page.media.plays, playsBefore);
-
-    // Play/pause button.
-    play.click();
-    assert.equal(audio.paused, true);
-    assert.equal(play.getAttribute("aria-label"), "Воспроизвести");
-    play.click();
-    assert.equal(audio.paused, false);
-
-    // Five seconds back and forward, with their icons and accessible names.
-    page.$("#jumpForwardBtn").click();
-    assert.ok(Math.abs(audio.currentTime - 9.001) < 0.0005);
-    assert.deepEqual(page.activeIds(), ["repeat-0"]);
-    page.$("#jumpBackBtn").click();
-    page.$("#jumpBackBtn").click();
-    assert.equal(audio.currentTime, 0, "never before the start");
-    assert.deepEqual(["#jumpBackBtn", "#jumpForwardBtn"].map((id) => [page.$(id).getAttribute("aria-label"), page.$(id).querySelectorAll("svg.icon").length, page.$(id).textContent]),
-      [["Назад на пять секунд", 1, "5"], ["Вперёд на пять секунд", 1, "5"]]);
-
-    // Speed cycles through the same four values.
-    const speed = page.$("#speedBtn");
-    const seen = [];
-    for (let i = 0; i < 4; i += 1) {
-      speed.click();
-      seen.push([audio.playbackRate, speed.textContent]);
-    }
-    assert.deepEqual(seen, [[1.2, "1.2x"], [1.5, "1.5x"], [0.8, "0.8x"], [1, "1.0x"]]);
-
-    // Keyboard: Space plays and pauses, the arrows move by five seconds and change the volume.
-    assert.equal(page.key("Space").defaultPrevented, true);
-    assert.equal(audio.paused, true);
-    page.key("Space");
-    assert.equal(audio.paused, false);
-    page.key("ArrowRight");
-    page.key("ArrowRight");
-    assert.equal(audio.currentTime, 10);
-    page.key("ArrowLeft");
-    assert.equal(audio.currentTime, 5);
-    page.key("ArrowDown");
-    assert.equal(audio.volume, 0.9);
-    page.key("ArrowUp");
-    assert.equal(audio.volume, 1);
-
-    // The downloads and the episode actions are still there, next to the player.
-    assert.equal(page.$("#audioDownload").hidden, false);
-    assert.match(page.$("#audioDownload").getAttribute("href"), /^data:audio\/mpeg;base64,/);
-    for (const id of ["scriptDownload", "episodeRenameBtn", "episodeReuseInputsBtn", "episodeFavoriteBtn", "episodeDeleteBtn", "autoplayToggle"]) {
-      assert.ok(page.$(`#${id}`), id);
-    }
-  });
-});
-
-test("\"Следить за текстом\" is off unless turned on; on, the text follows the audio until the learner scrolls away", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}`);
-    await page.episodeReady();
-    const toggle = page.$("#followTranscriptToggle");
-    const back = page.$("#returnToCurrentBtn");
-
-    // Off by default, as before: the highlight moves, the page does not.
-    assert.equal(toggle.checked, false);
-    page.playhead(4.5);
-    page.playhead(7);
-    assert.deepEqual(page.scrolled, []);
-    assert.equal(back.hidden, true);
-
-    // Turned on: the current line is brought into view at once, then every new line as it starts.
-    toggle.click();
-    assert.equal(toggle.checked, true);
-    assert.deepEqual(page.scrolled, ["repeat-0"]);
-    page.playhead(9);
-    assert.deepEqual(page.scrolled, ["repeat-0", "repeat-0"], "the learner's pause is a change of state of the same line");
-    page.playhead(16);
-    assert.deepEqual(page.scrolled.slice(2), ["repeat-1"]);
-    assert.equal(page.dom.window.localStorage.getItem(FOLLOW_KEY), "1");
-
-    // The learner scrolls the page by hand: following stops and a way back appears.
-    page.dom.window.dispatchEvent(new page.dom.window.Event("wheel"));
-    assert.equal(back.hidden, false);
-    assert.equal(back.textContent, "К текущей фразе");
-    const before = page.scrolled.length;
-    page.playhead(24.5);
-    assert.deepEqual(page.activeIds(), ["outro-1"], "the highlight still follows");
-    assert.equal(page.scrolled.length, before, "the page is left where the learner put it");
-
-    // "К текущей фразе" returns to the line being spoken and resumes following.
-    back.click();
-    assert.equal(back.hidden, true);
-    assert.deepEqual(page.scrolled.slice(before), ["outro-1"]);
-    page.playhead(4.5);
-    assert.deepEqual(page.scrolled.slice(before + 1), ["listen-ja"]);
-
-    // The paging keys count as scrolling by hand; choosing a line resumes following without moving the page.
-    page.key("PageDown");
-    assert.equal(back.hidden, false);
-    const beforeClick = page.scrolled.length;
-    page.line("repeat-0").click();
-    assert.equal(back.hidden, true);
-    assert.equal(page.scrolled.length, beforeClick, "the clicked line is already in view");
-    page.playhead(16);
-    assert.deepEqual(page.scrolled.slice(beforeClick), ["repeat-1"]);
-
-    // Turned off: nothing scrolls, nothing to return to.
-    toggle.click();
-    assert.equal(page.dom.window.localStorage.getItem(FOLLOW_KEY), "0");
-    const beforeOff = page.scrolled.length;
-    page.dom.window.dispatchEvent(new page.dom.window.Event("wheel"));
-    page.playhead(24.5);
-    assert.equal(page.scrolled.length, beforeOff);
-    assert.equal(back.hidden, true);
-
-    // The choice is remembered for the next visit.
-    const again = await open(`/episodes/${ids.drill}`, { storage: { [FOLLOW_KEY]: "1" } });
-    await again.episodeReady();
-    assert.equal(again.$("#followTranscriptToggle").checked, true);
-    again.playhead(4.5);
-    assert.deepEqual(again.scrolled, ["intro-1", "listen-ja"], "from the first line on");
-  });
-});
-
-test("a text-only episode shows its text without a player, and its lines do nothing when pressed", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.textOnly}`);
-    await waitFor(() => page.lines().length > 0, "the text");
-    assert.equal(page.$("#playerWrap").hidden, true);
-    assert.equal(page.$("#audioNotice").hidden, false);
-    assert.match(page.$("#audioNotice").textContent, /Только текст/);
-    assert.equal(page.lines().length, 6);
-    assert.ok(page.lines().every((button) => button.disabled));
-    assert.equal(page.line("listen-ja").querySelectorAll("ruby").length, 3, "furigana is shown without audio too");
-    page.line("listen-ja").click();
-    page.key("Space");
-    assert.equal(page.media.plays, 0);
-    assert.deepEqual(page.activeIds(), []);
-
-    // As before, the downloads and episode actions belong to the player: no player, none of them. The rule is CSS
-    // on the element that follows the player, so the order of the two matters.
-    assert.equal(page.$("#playerWrap").nextElementSibling, page.$(".episode-actions-group"));
-    assert.match(read("styles", "main.css"), /#playerWrap\[hidden\] \+ \.episode-actions-group\s*\{\s*display:\s*none;/);
-    assert.deepEqual(page.all("#playerWrap ~ .episode-actions-group > *").map((element) => element.id),
-      ["openInPlayerBtn", "audioDownload", "scriptDownload", "episodeRenameBtn", "episodeReuseInputsBtn", "episodeRestorePreviousBtn", "episodeFavoriteBtn", "episodeDeleteBtn"]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// A start position handed to the episode page
-// ---------------------------------------------------------------------------
-
-test("the episode page continues from a position in its address, once, and ignores nonsense", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}?t=16`);
-    await page.episodeReady();
-    assert.equal(page.audio().currentTime, 16);
-    assert.deepEqual(page.activeIds(), ["repeat-1"]);
-    assert.equal(page.$("#currentTime").textContent, "0:16");
-    assert.equal(page.dom.window.location.search, "", "the address is cleaned, so a reload starts from 0:00");
-    assert.equal(page.audio().paused, true, "it does not start playing by itself");
-
-    // A position past the end is clamped; nonsense is ignored.
-    const late = await open(`/episodes/${ids.drill}?t=999`);
-    await late.episodeReady();
-    assert.equal(late.audio().currentTime, 25);
-    const bad = await open(`/episodes/${ids.drill}?t=abc`);
-    await bad.episodeReady();
-    assert.equal(bad.audio().currentTime, 0);
-    assert.deepEqual(bad.activeIds(), ["intro-1"]);
+test("the retired episode page is a 404 and the shared sidebar is not served for that route", async () => {
+  await withServer(async ({ origin, ids }) => {
+    const response = await fetch(`${origin}/episodes/${ids.drill}`);
+    assert.equal(response.status, 404);
+    assert.match(await response.text(), /not found/i);
   });
 });

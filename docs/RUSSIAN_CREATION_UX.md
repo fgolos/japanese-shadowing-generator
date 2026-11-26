@@ -12,7 +12,8 @@ routes and this documentation stay in English.
 | `/` | The learning app: Home, Practice, My lessons, player (it was at `/app/`, which still works) |
 | `/create` | "Создать занятие": the creation page with the Study Context card and the topic picker |
 | `/library` | The old table of saved episodes (sorting, bulk MP3 download, bulk delete) |
-| `/episodes/:id` | One saved episode in the old player view |
+| `/?play=<id>&t=<seconds>&mode=text#/player` | One-time handoff to the unified player; cleaned after opening |
+| `/episodes/:id` | Retired; returns 404 |
 | `/ux-preview/` | The demo prototype from issue #29 (unchanged) |
 
 The handoff from the learning app is unchanged: "Создать занятие" in Practice opens

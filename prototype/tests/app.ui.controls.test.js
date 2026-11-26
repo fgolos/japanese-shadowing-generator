@@ -63,7 +63,7 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("value=\"guided_grammar_lesson\""));
   assert.ok(html.includes("value=\"active_production_drill\""));
   assert.ok(html.includes("Таблица занятий"));
-  assert.ok(html.includes("id=\"lessonTitle\""));
+  assert.equal(html.includes("id=\"lessonTitle\""), false);
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
   assert.ok(html.includes("id=\"progressPanel\""));
@@ -133,20 +133,19 @@ test("only Auto and the four accepted practice formats are listed, by their Russ
   assert.equal(html.includes("Coming later"), false);
 });
 
-test("playback controls use compact speed button", () => {
+test("the generator shell does not include a second episode player", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"speedBtn\""));
-  assert.ok(html.includes("id=\"autoplayToggle\""));
-  assert.ok(html.includes(">Автозапуск<"));
-  assert.equal(html.includes("id=\"speedSelect\""), false);
+  for (const id of ["lessonAudio", "playerWrap", "speedBtn", "autoplayToggle", "speedSelect"]) {
+    assert.equal(html.includes(`id="${id}"`), false, id);
+  }
 });
 
-test("library and episode headers expose Create actions", () => {
+test("the library keeps its Create action and has no standalone episode header", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"generateNewBtn\""));
-  assert.ok(html.includes("id=\"playNewBtn\""));
+  assert.equal(html.includes("id=\"playNewBtn\""), false);
 });
 
 test("library footer exposes bulk MP3 download action", () => {
@@ -156,13 +155,12 @@ test("library footer exposes bulk MP3 download action", () => {
   assert.ok(html.includes(">Скачать MP3<"));
 });
 
-test("create and episode headers expose the saved-episodes list action", () => {
+test("the create header links to the table; the retired episode header is absent", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("id=\"backToLibraryFromGenBtn\""));
-  assert.ok(html.includes("id=\"backToLibraryFromPlayBtn\""));
-  // Named like the sidebar section they lead to.
-  assert.equal((html.match(/id="backToLibraryFrom(?:Gen|Play)Btn"[^>]*>Таблица занятий</g) || []).length, 2);
+  assert.equal(html.includes("id=\"backToLibraryFromPlayBtn\""), false);
+  assert.equal((html.match(/id="backToLibraryFromGenBtn"[^>]*>Таблица занятий</g) || []).length, 1);
 });
 
 test("progressive sentence drill option is visible", () => {

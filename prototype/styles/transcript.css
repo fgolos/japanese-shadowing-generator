@@ -1,6 +1,6 @@
 /* The synchronized Japanese text: sections, one button per line, furigana, who speaks, the line being spoken, the
-   learner's pause and the repetition dots. Shared by the local episode page (main.css) and the Learning App's player
-   (app.css); the markup comes from scripts/transcript-core.js. Needs tokens.css. */
+   learner's pause and the repetition dots. Used by the Learning App's player; the markup comes from
+   scripts/transcript-core.js. Needs tokens.css. */
 
 /* The text of the episode. Each line is a button: pressing it plays from that line. */
 .transcript-panel {

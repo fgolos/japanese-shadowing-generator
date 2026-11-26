@@ -1,5 +1,5 @@
 /* The local desktop pages served from prototype/index.html: the saved-episodes table (/library), the
-   generator form (/create) and the episode player with its synchronized text (/episodes/:id).
+   generator form (/create) and the retired episode view, which is not served at /episodes/:id.
    Colours, radii and fonts come from tokens.css; the frame, sidebar, buttons and inputs from shell.css.
    This file holds only what these pages add. */
 
@@ -785,7 +785,7 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------------------ /episodes/:id: player and text */
+/* ------------------------------------------------------------------ dormant legacy player styles */
 
 .play-content {
   display: flex;

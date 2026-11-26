@@ -19,7 +19,7 @@ const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
-const { buildTranscriptPayload } = require("./generation/transcriptView");
+const { buildTranscriptPayload, buildTranscriptText } = require("./generation/transcriptView");
 const { checkLocalRequest } = require("./cloudPublish/uiGuard");
 const { createApprovalStore } = require("./publication/approvalStore");
 const { createPublishService } = require("./cloudPublish/uiService");
@@ -494,7 +494,27 @@ function createAppServer(options) {
         try {
           // `?rev=` asks for the text of the exact revision of the audio the player has loaded.
           const rev = url.searchParams.has("rev") ? url.searchParams.get("rev") : null;
-          sendJson(res, 200, buildTranscriptPayload(await libraryStore.readLessonTranscript(lessonId, rev)));
+          const record = await libraryStore.readLessonTranscript(lessonId, rev);
+          if (url.searchParams.get("download") === "txt") {
+            const text = buildTranscriptText(record);
+            if (!text) {
+              sendJson(res, 404, {
+                status: "error",
+                retryable: false,
+                errorCodes: ["LIBRARY_TRANSCRIPT_NOT_FOUND"],
+                userMessage: "Текст этого занятия недоступен."
+              });
+              return;
+            }
+            res.writeHead(200, {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Content-Disposition": `attachment; filename="episode-${encodeURIComponent(lessonId)}.txt"`,
+              "Cache-Control": "no-store"
+            });
+            res.end(text);
+          } else {
+            sendJson(res, 200, buildTranscriptPayload(record));
+          }
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -1537,8 +1557,12 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  // The learning app is the front door. The generator page (/create), the old library and the
-  // episode pages are all client-side routes of prototype/index.html and fall through below.
+  if (/^\/episodes(?:\/|$)/.test(pathname)) {
+    sendJson(res, 404, { status: "error", message: "Not found" });
+    return;
+  }
+
+  // The learning app is the front door. The generator page (/create) and the old library fall through below.
   let cleanPath = pathname === "/" ? "/app/index.html" : pathname;
   if (cleanPath === "/favicon.ico") {
     cleanPath = "/favicon.svg";

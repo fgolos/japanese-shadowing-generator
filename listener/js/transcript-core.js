@@ -1,8 +1,7 @@
 (function (globalScope) {
   "use strict";
 
-  // The synchronized Japanese transcript, shared by every page that shows one: the local episode page
-  // (/episodes/:id, scripts/app.js) and the Learning App's player (app/transcript-player.js).
+  // The synchronized Japanese transcript shown by the Learning App's player.
   //
   // What lives here, none of it tied to a particular player:
   //  - safe furigana: only <ruby>, <rt> and <rp> ever become elements; anything else is shown as text;
@@ -11,8 +10,7 @@
   //  - the DOM of the transcript (one button per line) and its highlight;
   //  - sanitizing a transcript payload (text and timings) from the server before anything is drawn.
   //
-  // The functions between the two markers below were moved verbatim from the local episode page, so that page
-  // and the Learning App run the same code. Nothing here reads a player, an audio element or browser storage.
+  // Nothing here reads a player, an audio element or browser storage.
 
   // The line lookups use ShadowingSync (scripts/sync.js): a plain script in the page, a module under Node.
   function getSync() {

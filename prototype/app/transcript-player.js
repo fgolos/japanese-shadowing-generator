@@ -6,9 +6,8 @@
 // reads the position from the player's state, and a press on a line asks the player to seek (and to play, as a
 // deliberate press does). Switching between «Слушать» and «Слушать с текстом» therefore changes only what is drawn.
 //
-// The drawing, the safe furigana and the timing lookups are the shared scripts/transcript-core.js, the same code
-// the local episode page runs. What is new here is loading the text (GET /api/library/lessons/:id/transcript),
-// saying honestly what is missing, and following the text (a remembered choice, suspended by scrolling by hand).
+// The drawing, safe furigana and timing lookups live in scripts/transcript-core.js. This module loads the text
+// (GET /api/library/lessons/:id/transcript), explains what is missing, and follows the text when enabled.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -17,7 +16,7 @@
     root.TranscriptPlayer = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  // The same key as the local episode page: one choice for both.
+  // The learner's remembered text-following preference.
   const FOLLOW_KEY = "jsg.playback.followTranscript";
 
   const MESSAGES = Object.freeze({
@@ -80,8 +79,11 @@
     }
 
     // The revision of the recording the player has really loaded (read from the URL it gave the audio element).
-    function loadedRevision() {
+    function loadedRevision(id) {
       const state = deps.player.getState();
+      if (id && state && state.currentId !== id) {
+        return null;
+      }
       return state && typeof state.audioRevision === "string" && state.audioRevision ? state.audioRevision : null;
     }
 
@@ -97,8 +99,8 @@
           return;
         }
         // The recording may have been replaced while the request was out: ask again for the one that is loaded now.
-        if (loadedRevision() !== current.rev && deps.player.getState().currentId === id) {
-          startLoad(id, loadedRevision());
+        if (loadedRevision(id) !== current.rev && deps.player.getState().currentId === id) {
+          startLoad(id, loadedRevision(id));
           if (stillMounted(id)) {
             paint();
           }
@@ -197,7 +199,7 @@
         const retry = container.querySelector("[data-transcript-retry]");
         if (retry) {
           retry.addEventListener("click", function () {
-            startLoad(mounted.id, loadedRevision());
+            startLoad(mounted.id, loadedRevision(mounted.id));
             paint();
           });
         }
@@ -344,11 +346,12 @@
       if (!container || !id) {
         return;
       }
-      const sameEpisode = Boolean(entry && entry.id === id && entry.rev === loadedRevision());
+      const revision = loadedRevision(id);
+      const sameEpisode = Boolean(entry && entry.id === id && entry.rev === revision);
       mounted = { id, container, body: null };
       if (!sameEpisode) {
         suspended = false;
-        startLoad(id, loadedRevision());
+        startLoad(id, revision);
       }
       paint();
     }

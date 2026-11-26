@@ -40,9 +40,11 @@ async function waitFor(check, description, timeoutMs = 6000) {
 }
 
 const lesson = (ids) => buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ids } }, catalog);
-const mixed = buildStudyMetadata({
-  mixedReview: { currentTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"] }
-}, catalog);
+const MIXED_INTENT = {
+  currentTopicIds: ["mn-25-tara", "mn-25-temo"],
+  reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional"]
+};
+const mixed = buildStudyMetadata({ mixedReview: MIXED_INTENT }, catalog);
 
 function pkg({ title, type = "active_production_drill", speech = "azure", generation = "real", kind = "real", study, seconds = 60, sourceInputs }) {
   return {
@@ -82,7 +84,8 @@ async function seedManagedLesson(store) {
   const sourceInputs = {
     input: { text: "Synthetic source input for the UI test.", images: [] },
     practiceFormat: "active_production_drill",
-    practiceLength: "normal"
+    practiceLength: "normal",
+    studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara"] }
   };
   const saved = await store.saveLessonPackage(pkg({
     title: "Занятие с историей",
@@ -95,6 +98,20 @@ async function seedManagedLesson(store) {
     sourceInputs
   }));
   return { managed: saved.lessonId };
+}
+
+async function seedMixedReviewReusableLesson(store) {
+  const saved = await store.saveLessonPackage(pkg({
+    title: "Занятие для повтора",
+    study: mixed,
+    sourceInputs: {
+      input: { text: "Synthetic Mixed Review source input for the UI test.", images: [] },
+      practiceFormat: "active_production_drill",
+      practiceLength: "long",
+      mixedReview: MIXED_INTENT
+    }
+  }));
+  return { mixedReusable: saved.lessonId };
 }
 
 // A stand-in for the browser's media element, installed before the app's scripts run.
@@ -304,6 +321,27 @@ test("My lessons defaults to cards and switches to the sortable expanded table",
   });
 });
 
+test("the table link hands off the live playback position, not the last saved checkpoint", async () => {
+  await withApp(seeded, async (page) => {
+    await page.loaded();
+    const id = page.ids.both;
+    assert.equal(page.app.player.openAt(id, 10), true);
+    await page.go("#/lessons");
+    page.click('[data-action="lib-view"][data-value="table"]');
+
+    const link = page.document.querySelector(`[data-player-link-id="${id}"]`);
+    assert.ok(link);
+    assert.equal(page.app.player.progressOf(id).position, 10);
+
+    page.audio().currentTime = 11.5;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+
+    assert.equal(page.app.player.getState().position, 11.5);
+    assert.equal(page.app.player.progressOf(id).position, 10, "the periodic save has not reached its threshold");
+    assert.equal(link.getAttribute("href"), `/?play=${id}&t=11&mode=text#/player`);
+  });
+});
+
 test("My lessons keeps frequent actions visible and groups available local actions in a keyboard-accessible menu", async () => {
   await withApp({
     seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store)),
@@ -325,15 +363,16 @@ test("My lessons keeps frequent actions visible and groups available local actio
     assert.equal(menu.open, true);
 
     assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
-    assert.equal(menu.querySelector('a[href="/episodes/' + id + '?reuse=1"]').textContent, "Исходные данные и повторное создание");
+    assert.equal(menu.querySelector('a[href="/create?reuseFrom=' + id + '"]').textContent, "Исходные данные и повторное создание");
     assert.equal(menu.querySelector('a[download$=".mp3"]').textContent, "Скачать аудио");
-    const textLink = menu.querySelector('a[href="/episodes/' + id + '?download=txt"]');
+    const textLink = menu.querySelector('a[href^="/api/library/lessons/' + id + '/transcript?download=txt"]');
     assert.equal(textLink.textContent, "Скачать текст");
-    assert.equal(textLink.hasAttribute("download"), false, "the browser navigates to the page that creates the text download");
+    assert.equal(textLink.hasAttribute("download"), true);
     assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
     assert.equal(menu.querySelector('[data-action="lesson-delete"]').textContent, "Удалить только локально");
     const freshRecordMenu = page.document.querySelector(`[data-episode="${page.ids.both}"] .episode-actions-menu`);
     assert.equal(freshRecordMenu.querySelector('[data-action="lesson-restore"]'), null, "restore is absent when there is no previous version");
+    assert.equal(freshRecordMenu.querySelector('[data-action="lesson-reuse"]'), null, "reuse is absent when inputs were not saved");
 
     page.click('[data-action="lib-view"][data-value="table"]');
     assert.ok(page.document.querySelector(".lessons-table"));
@@ -368,6 +407,40 @@ test("lesson menu renames through the local library API and restores only an ava
   });
 });
 
+test("the canonical player keeps management actions and persists the autoplay preference", async () => {
+  await withApp({ seed: seedManagedLesson }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.managed;
+    assert.equal(page.app.player.openAt(id, 4), true);
+    await page.go("#/player");
+    await waitFor(() => page.document.querySelector(".page-player .now-title"), "the unified player");
+
+    const menu = page.document.querySelector(".page-player .episode-actions-menu");
+    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
+    assert.ok(menu.querySelector('a[href="/create?reuseFrom=' + id + '"]'));
+    assert.ok(menu.querySelector('a[download$=".mp3"]'));
+    assert.ok(menu.querySelector('a[download$=".txt"]'));
+    assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
+    assert.ok(menu.querySelector('[data-action="lesson-delete"]'));
+
+    const autoplay = page.document.getElementById("autoplayOnOpen");
+    autoplay.checked = true;
+    autoplay.dispatchEvent(new page.dom.window.Event("change", { bubbles: true }));
+    assert.equal(page.dom.window.localStorage.getItem("jsg.playback.autoplayOnOpen"), "1");
+
+    const reuseLink = menu.querySelector('[data-action="lesson-reuse"]');
+    await page.app.player.play();
+    await waitFor(() => !page.audio().paused, "the current lesson to play");
+    page.audio().currentTime = 6;
+    page.audio().dispatchEvent(new page.dom.window.Event("timeupdate"));
+    reuseLink.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    reuseLink.dispatchEvent(new page.dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    assert.equal(page.audio().paused, true, "leaving to the generator saves and pauses the one player");
+    assert.equal(JSON.parse(page.dom.window.localStorage.getItem("learningApp.v1")).positions[id], 6);
+  });
+});
+
 test("single local deletion has an explicit local-only confirmation and never calls cloud removal", async () => {
   await withApp({ seed: seedManagedLesson, verifiedCloud: true }, async (page) => {
     await page.loaded();
@@ -389,35 +462,52 @@ test("the saved-input menu link opens the creation form with the stored request"
   await withApp({
     legacy: true,
     seed: seedManagedLesson,
-    url: (ids) => `/episodes/${ids.managed}?reuse=1`
+    url: (ids) => `/create?reuseFrom=${ids.managed}`
   }, async (page) => {
     await waitFor(() => {
       const input = page.document.getElementById("universalTextInput");
       return input && !page.document.getElementById("generateView").hidden && input.value.includes("Synthetic source input");
     }, "the prefilled create form");
+    assert.equal(page.document.getElementById("studySelectionNotice").hidden, false);
+    assert.match(page.document.getElementById("studySelectionSummary").textContent, /урок 25/);
     assert.equal(page.media.plays, 0, "opening saved inputs never starts playback or generation");
     assert.deepEqual(page.generateCalls(), []);
     assert.equal(page.calls.some((call) => call.method === "POST" && /\/api\/library\/lessons\/[^/]+\/play$/.test(new URL(call.url, page.origin).pathname)), false);
   });
 });
 
-test("the TXT menu link downloads the existing script without autoplay", async () => {
+test("reusing a Mixed Review restores its saved topics and format in the create form", async () => {
   await withApp({
-    legacy: true,
-    seed: seedManagedLesson,
-    url: (ids) => `/episodes/${ids.managed}?download=txt`,
-    beforeParse(window) {
-      window.HTMLAnchorElement.prototype.click = function () {
-        if (this.id === "scriptDownload") {
-          window.__scriptDownloadClicked = this.download;
-        }
-      };
-    }
+  legacy: true,
+  seed: seedMixedReviewReusableLesson,
+  url: (ids) => `/create?reuseFrom=${ids.mixedReusable}`
   }, async (page) => {
-    await waitFor(() => page.dom.window.__scriptDownloadClicked, "the existing script download");
-    assert.equal(page.dom.window.__scriptDownloadClicked, "lesson.txt");
+  await waitFor(() => {
+    const input = page.document.getElementById("universalTextInput");
+    return input && !page.document.getElementById("generateView").hidden && input.value.includes("Synthetic Mixed Review");
+  }, "the prefilled Mixed Review request");
+  assert.equal(page.document.getElementById("practiceFormatSelect").value, "active_production_drill");
+  assert.equal(page.document.getElementById("mixedReviewNotice").hidden, false);
+  assert.match(page.document.getElementById("mixedReviewSummary").textContent, /～たら/);
+  assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("the TXT menu link targets the revision-pinned local download without starting playback", async () => {
+  await withApp({
+    seed: seedManagedLesson,
+    url: "/app/#/lessons"
+  }, async (page) => {
+    await page.loaded();
+    await page.go("#/lessons");
+    const id = page.ids.managed;
+    const textLink = page.document.querySelector(`[data-episode="${id}"] .episode-actions-menu a[download$=".txt"]`);
+    assert.ok(textLink);
+    assert.match(textLink.href, new RegExp(`/api/library/lessons/${id}/transcript\\?download=txt&rev=`));
     assert.equal(page.media.plays, 0, "downloading text never starts playback");
-    assert.equal(page.calls.some((call) => call.method === "POST" && /\/api\/library\/lessons\/[^/]+\/play$/.test(new URL(call.url, page.origin).pathname)), false);
+    const response = await fetch(new URL(textLink.getAttribute("href"), page.origin));
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /\[EN\] x/);
   });
 });
 
@@ -568,13 +658,14 @@ test("bulk deletion removes selected queue items and skips any episode that beco
   });
 });
 
-test("the saved /library route still serves the existing sortable table", async () => {
+test("the saved /library route serves the sortable table without a second player", async () => {
   await withApp({ ...seeded, legacy: true, url: "/library" }, async (page) => {
     await waitFor(() => page.document.querySelector("#librarySortCreated"), "the legacy table");
     assert.ok(page.document.querySelector("#librarySortType"));
     assert.ok(page.document.querySelector("#bulkDownloadMp3Btn"));
     assert.ok(page.document.querySelector("#bulkDeleteBtn"));
-    assert.ok(page.document.querySelector("#deleteConfirmModal"));
+    assert.equal(page.document.querySelector("#lessonAudio"), null);
+    assert.equal(page.document.querySelector("#playView"), null);
   });
 });
 
@@ -703,6 +794,18 @@ test("My lessons: study-ready only by default, search, goal, favourite and sort 
     assert.equal(tone.querySelector('[data-action="queue-add"]'), null, "a test recording cannot be queued");
     const textOnly = [...page.document.querySelectorAll("#libList article")].find((card) => /Только текст/.test(card.textContent));
     assert.equal(textOnly.querySelector('[data-action="play"]'), null, "nothing to listen to");
+    const readLink = textOnly.querySelector(".actions a[href^=\"#/player/text-only/\"]");
+    assert.ok(readLink, "the text-only card has a reading action");
+    assert.equal(readLink.textContent, "Читать текст");
+    readLink.click();
+    await waitFor(() => page.document.querySelector("#textOnlyNotice"), "the text-only player opened from the card");
+    await waitFor(() => page.document.querySelector("#transcript .segment-button"), "the text-only episode rows");
+    assert.match(page.document.querySelector("#transcript").textContent, /x/);
+    assert.equal(page.document.querySelector("#playBtn"), null, "the text-only view has no playback controls");
+    assert.equal(page.media.plays, 0, "opening the text-only card does not start audio");
+    const menu = page.document.querySelector(".page-player .episode-actions-menu");
+    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
+    assert.ok(menu.querySelector('[data-action="lesson-delete"]'));
   });
 });
 

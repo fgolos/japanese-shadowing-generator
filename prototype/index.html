@@ -11,11 +11,6 @@
         : "/";
       var root = document.documentElement;
 
-      if (/^\/episodes\/[^/]+$/.test(pathname)) {
-        root.classList.add("route-episode");
-        return;
-      }
-
       if (pathname === "/create") {
         root.classList.add("route-create");
         return;
@@ -29,7 +24,6 @@
   <link rel="alternate icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/shell.css">
-  <link rel="stylesheet" href="styles/transcript.css">
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
@@ -259,99 +253,6 @@
 
     </section>
 
-    <!-- Play View: Listen to episode -->
-    <section id="playView" class="view play-view" aria-label="Прослушивание занятия" hidden>
-      <header class="header play-header">
-        <button id="backToLibraryFromPlayBtn" class="button back-button" type="button" aria-label="Назад к таблице занятий">Таблица занятий</button>
-        <div class="title-wrap">
-          <h1 id="lessonTitle" class="page-title">Занятие</h1>
-        </div>
-        <div class="header-actions">
-          <button id="playNewBtn" class="button" type="button" aria-label="Создать новое занятие">Создать занятие</button>
-        </div>
-      </header>
-      <p id="repairStatus" class="status" hidden></p>
-      <p id="episodeActionStatus" class="status episode-action-status" role="status" hidden></p>
-
-      <div class="play-content">
-        <p id="audioNotice" class="sample-note" hidden></p>
-
-        <!-- The player stays in view while the text scrolls under it. -->
-        <div id="playerWrap" class="player-wrap">
-          <audio id="lessonAudio" preload="metadata"></audio>
-
-          <div class="controls-row">
-            <div class="transport">
-              <button id="jumpBackBtn" class="round-button" type="button" aria-label="Назад на пять секунд" title="Назад на 5 секунд">-5 с</button>
-              <button id="playPauseBtn" class="play-pause-btn is-paused" type="button" aria-label="Воспроизвести" title="Воспроизвести / пауза">▶</button>
-              <button id="jumpForwardBtn" class="round-button" type="button" aria-label="Вперёд на пять секунд" title="Вперёд на 5 секунд">+5 с</button>
-            </div>
-            <div class="seek-row">
-              <span id="currentTime">0:00</span>
-              <input id="seekBar" type="range" min="0" max="100" step="0.1" value="0" aria-label="Перемотка">
-              <span id="totalTime">0:00</span>
-            </div>
-            <button id="speedBtn" class="button speed-btn" type="button" aria-label="Скорость воспроизведения" title="Скорость воспроизведения">1.0x</button>
-            <div class="player-options">
-              <label for="autoplayToggle" class="autoplay-toggle" title="Запускать при открытии занятия">
-                <input id="autoplayToggle" type="checkbox" aria-label="Запускать при открытии занятия">
-                <span>Автозапуск</span>
-              </label>
-              <label for="followTranscriptToggle" class="autoplay-toggle" title="Прокручивать текст к фразе, которая сейчас звучит">
-                <input id="followTranscriptToggle" type="checkbox">
-                <span>Следить за текстом</span>
-              </label>
-              <button id="returnToCurrentBtn" class="button compact" type="button" hidden>К текущей фразе</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Shown only together with the player (see main.css): a text-only episode has neither. -->
-        <div class="episode-actions-group">
-          <button id="openInPlayerBtn" class="button compact" type="button" title="Открыть это занятие в плеере приложения (с очередью и синхронным текстом). Звук здесь встанет на паузу.">Открыть в новом плеере</button>
-          <a id="audioDownload" class="button compact download-btn" href="assets/audio/lesson-sample.mp3" download="lesson-sample.mp3" aria-label="Скачать MP3" title="Скачать MP3">⬇ MP3</a>
-          <a id="scriptDownload" class="button compact download-btn" href="assets/downloads/lesson-script.txt" download="lesson-script.txt" aria-label="Скачать текст" title="Скачать текст">⬇ TXT</a>
-          <button id="episodeRenameBtn" class="button compact" type="button" aria-label="Переименовать занятие" title="Переименовать">✎ Переименовать</button>
-          <button id="episodeReuseInputsBtn" class="button compact" type="button" aria-label="Использовать исходные данные этого занятия в форме создания" title="Использовать исходные данные">Исходные данные</button>
-          <button id="episodeRestorePreviousBtn" class="button compact" type="button" aria-label="Вернуть предыдущую версию занятия" title="Вернуться к версии, которая была до повторного создания" hidden>Вернуть предыдущую версию</button>
-          <button id="episodeFavoriteBtn" class="button compact star-toggle-btn" type="button" aria-label="Добавить в избранное" title="Избранное">☆</button>
-          <button id="episodeDeleteBtn" class="button compact button-delete" type="button" aria-label="Удалить занятие" title="Удалить">Удалить</button>
-        </div>
-
-        <div id="transcriptPanel" class="transcript-panel" aria-label="Текст занятия">
-          <div id="transcriptList" class="transcript-wrapper"></div>
-        </div>
-
-        <details id="developerReviewPanel" class="developer-review" hidden>
-          <summary>Служебные данные проверки (для разработчика)</summary>
-          <dl id="developerReviewGrid" class="developer-review-grid"></dl>
-        </details>
-      </div>
-    </section>
-
-    <!-- Delete Confirmation Modal -->
-    <div id="deleteConfirmModal" class="modal-overlay" hidden>
-      <div class="modal-card">
-        <h3 class="modal-title">Удалить занятия?</h3>
-        <p id="deleteConfirmMessage" class="modal-message">Удалить занятие только с этого компьютера? Облачная копия не удаляется. Это нельзя отменить.</p>
-        <div class="modal-actions">
-          <button id="deleteConfirmCancel" class="button" type="button">Отмена</button>
-          <button id="deleteConfirmOk" class="button button-delete" type="button">Удалить</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Regenerate Confirmation Modal -->
-    <div id="regenerateConfirmModal" class="modal-overlay" hidden>
-      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="regenerateConfirmTitle">
-        <h3 id="regenerateConfirmTitle" class="modal-title">Создать это занятие заново?</h3>
-        <p id="regenerateConfirmMessage" class="modal-message"></p>
-        <div class="modal-actions">
-          <button id="regenerateConfirmCancel" class="button" type="button">Отмена</button>
-          <button id="regenerateConfirmOk" class="button button-confirm" type="button">Создать заново</button>
-        </div>
-      </div>
-    </div>
   </main>
   </div>
   </div>
@@ -362,7 +263,6 @@
   <script src="scripts/study-context.js"></script>
   <script src="scripts/lesson-view-model.js"></script>
   <script src="scripts/transcript-core.js"></script>
-  <script src="scripts/playback-lock.js"></script>
   <script src="scripts/app.js"></script>
 </body>
 </html>
