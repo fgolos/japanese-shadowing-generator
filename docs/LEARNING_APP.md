@@ -40,8 +40,8 @@ else with an MP3 is `test_audio`; a text-only scaffold is `none`.
 
 In the app, study-ready episodes are the only ones in Home, Practice and My lessons by default and
 the only ones that can be queued. "Показать тестовые записи" in My lessons is a developer view: tone
-recordings are labelled "Тест: не озвучка", can be played on their own, cannot be queued, and text-only
-scaffolds have nothing to play.
+recordings are labelled "Тест: не озвучка", can be played on their own, and cannot be queued. A text-only
+scaffold has no listening action; its card opens the text with «Читать текст».
 
 ## Screens
 
@@ -320,8 +320,9 @@ npm run dev
 1. Open <http://localhost:3000/> in Chrome. With a clean library: the empty state and a link to
    the generator. With only mock episodes: the same empty state, and a note that test recordings are
    hidden.
-2. **Mock check (test audio only):** in "Мои занятия" tick "Показать тестовые записи". A mock episode shows
-   "Тест: не озвучка", plays a synthetic tone and has no "В очередь".
+2. **Mock check:** in "Мои занятия" tick "Показать тестовые записи". A mock episode shows
+   "Тест: не озвучка", plays a synthetic tone and has no "В очередь". A text-only scaffold offers
+   «Читать текст»; open it and confirm its text appears without audio controls or playback.
    Switch between «Список» and «Расширенная таблица»; the table keeps the active filters and shows the same
    cloud statuses/actions. Verify download and deletion only with a disposable test library.
 3. **Real-audio check (needs one real Azure episode you already generated; no extra paid call):**

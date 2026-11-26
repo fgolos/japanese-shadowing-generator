@@ -794,6 +794,18 @@ test("My lessons: study-ready only by default, search, goal, favourite and sort 
     assert.equal(tone.querySelector('[data-action="queue-add"]'), null, "a test recording cannot be queued");
     const textOnly = [...page.document.querySelectorAll("#libList article")].find((card) => /Только текст/.test(card.textContent));
     assert.equal(textOnly.querySelector('[data-action="play"]'), null, "nothing to listen to");
+    const readLink = textOnly.querySelector(".actions a[href^=\"#/player/text-only/\"]");
+    assert.ok(readLink, "the text-only card has a reading action");
+    assert.equal(readLink.textContent, "Читать текст");
+    readLink.click();
+    await waitFor(() => page.document.querySelector("#textOnlyNotice"), "the text-only player opened from the card");
+    await waitFor(() => page.document.querySelector("#transcript .segment-button"), "the text-only episode rows");
+    assert.match(page.document.querySelector("#transcript").textContent, /x/);
+    assert.equal(page.document.querySelector("#playBtn"), null, "the text-only view has no playback controls");
+    assert.equal(page.media.plays, 0, "opening the text-only card does not start audio");
+    const menu = page.document.querySelector(".page-player .episode-actions-menu");
+    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
+    assert.ok(menu.querySelector('[data-action="lesson-delete"]'));
   });
 });
 

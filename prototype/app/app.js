@@ -421,6 +421,7 @@
     let actions;
     if (!record.playable) {
       actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>"
+        + "<a class=\"btn btn-primary\" href=\"" + esc("#/player/text-only/" + encodeURIComponent(record.id)) + "\">Читать текст</a>"
         + (opts.publish ? cloudToggle(record) + leftoversButton(record) : "");
     } else {
       actions = "<button type=\"button\" class=\"btn btn-primary\" data-action=\"play\" data-id=\"" + id + "\">" + icon("play") + "<span>" + esc(playLabel) + "</span></button>"
