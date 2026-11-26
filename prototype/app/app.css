@@ -313,6 +313,7 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .app[data-device="desktop"] .page-home > .notice,
 .app[data-device="desktop"] .page-home > .continue,
 .app[data-device="desktop"] .page-home > .queue-card { grid-column: 1 / -1; }
+.app[data-device="desktop"] .page-home > .home-library-link { grid-column: 2; justify-self: end; align-self: start; }
 /* Next to the taller Continue card, the lesson card keeps its own height instead of stretching into an empty box. */
 .app[data-device="desktop"] .page-home > .lesson-card { align-self: start; }
 .app[data-device="desktop"] .scroller { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }

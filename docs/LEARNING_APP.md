@@ -46,9 +46,12 @@ scaffold has no listening action; its card opens the text with «Читать т
 ## Screens
 
 - **Главная**: the episode to continue (from the saved position), «С начала» when the saved position is available,
-  «Слушать дальше», «Все мои занятия», the current lesson with «Практиковать урок», and the short queue. Creation
-  stays in the desktop sidebar and in Практика; Home has no repeated generator cards or phone-only creation tile.
-  With no study-ready episode it shows one clear «Создать занятие» action on desktop and no fictional cards.
+  «Слушать дальше», «Все мои занятия», the current lesson with «Практиковать урок», and the short queue. When no
+  resume episode is saved, Home offers a study-ready episode explicitly from the beginning; if all are finished, it
+  offers the most recently created one without implying saved progress. The «Все мои занятия» link remains available
+  whenever study-ready episodes exist. Creation stays in the desktop sidebar and in Практика; Home has no repeated
+  generator cards or phone-only creation tile. With no study-ready episode it shows one clear «Создать занятие»
+  action on desktop and no fictional cards.
 - **Практика**: *По уроку* (a lesson and its catalog topics, current lesson preselected) and
   *Повторение* (Mixed Review from the Study Context's current and earlier topics). Results come from
   `GET /api/library/episodes?topics=...&ready=true` or `?current=...&review=...&ready=true`, grouped

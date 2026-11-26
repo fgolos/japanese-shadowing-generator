@@ -1444,6 +1444,77 @@ test("Home resume card keeps the saved position and never starts playback", asyn
   });
 });
 
+test("Home keeps the lessons link when the only ready episode is the resume episode", async () => {
+  let onlyId;
+  await withApp({
+    seed: async (store) => {
+      const saved = await store.saveLessonPackage(pkg({
+        title: "Единственное занятие",
+        study: lesson(["mn-25-tara"]),
+        seconds: 90
+      }));
+      return { only: saved.lessonId };
+    },
+    localStorage: (ids) => {
+      onlyId = ids.only;
+      return { version: 1, positions: { [onlyId]: 24 }, completed: {}, queue: [], resumeId: onlyId };
+    }
+  }, async (page) => {
+    await page.loaded();
+    assert.match(page.text(), /Продолжить с 00:24/);
+    const lessonLinks = page.document.querySelectorAll('#main a[href="#/lessons"]');
+    assert.equal(lessonLinks.length, 1);
+    assert.equal(lessonLinks[0].textContent.trim(), "Все мои занятия (1)");
+  });
+});
+
+test("Home offers a specific episode from the beginning when there is no saved resume", async () => {
+  let ids;
+  await withApp({
+    ...seeded,
+    localStorage: (seededIds) => {
+      ids = seededIds;
+      return { version: 1, positions: {}, completed: {}, queue: [], resumeId: null };
+    }
+  }, async (page) => {
+    await page.loaded();
+    const start = page.document.querySelector("#main .hero [data-action='restart']");
+    assert.ok(start);
+    assert.ok([ids.both, ids.tara, ids.review].includes(start.getAttribute("data-id")));
+    assert.equal(start.textContent.trim(), "Слушать с начала");
+    assert.equal(page.document.querySelectorAll('#main a[href="#/lessons"]').length, 1);
+    assert.equal(page.document.querySelector("#main .hero .bar"), null, "no saved position is implied");
+    page.click("#main .hero [data-action='restart']");
+    await waitFor(() => page.dom.window.location.hash === "#/player", "the chosen episode to open in the player");
+    assert.equal(page.app.player.getState().position, 0);
+    assert.equal(page.media.plays, 1);
+  });
+});
+
+test("Home offers a completed episode from the beginning when all ready episodes are done", async () => {
+  let ids;
+  await withApp({
+    ...seeded,
+    localStorage: (seededIds) => {
+      ids = seededIds;
+      return {
+        version: 1,
+        positions: {},
+        completed: { [seededIds.both]: true, [seededIds.tara]: true, [seededIds.review]: true },
+        queue: [],
+        resumeId: null
+      };
+    }
+  }, async (page) => {
+    await page.loaded();
+    const start = page.document.querySelector("#main .hero [data-action='restart']");
+    assert.ok(start);
+    assert.ok([ids.both, ids.tara, ids.review].includes(start.getAttribute("data-id")));
+    assert.equal(start.textContent.trim(), "Слушать с начала");
+    assert.equal(page.document.querySelectorAll('#main a[href="#/lessons"]').length, 1);
+  });
+});
+
 test("Practice and navigation links prepare the generator and still wait for an explicit generate", async () => {
   await withApp({ legacy: true, url: "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&format=dialogue_practice" }, async (page) => {
     const { document } = page;

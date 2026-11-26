@@ -633,18 +633,24 @@
     const context = data.studyContext;
     const resume = state.resumeId ? data.records.get(state.resumeId) : null;
     const queue = state.queue;
+    const fallback = ready.filter(function (record) { return statusOf(record) !== "done"; })
+      .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })[0]
+      || ready.slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); })[0]
+      || null;
+    const featured = resume || fallback;
 
     let hero = "";
-    if (resume) {
-      const hasPosition = state.resumePosition > 0;
+    if (featured) {
+      const hasResume = Boolean(resume);
+      const hasPosition = hasResume && state.resumePosition > 0;
       hero = "<section class=\"card hero\" aria-labelledby=\"hero-h\">"
-        + "<p class=\"eyebrow\">" + (hasPosition ? "Продолжить" : "Начать") + "</p>"
-        + "<h2 id=\"hero-h\" class=\"hero-title\">" + rich(resume.title) + "</h2>"
-        + topicChips(resume) + recordMeta(resume) + progressBar(resume)
-        + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"resume\" data-id=\"" + esc(resume.id) + "\">" + icon("play")
-        + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : "Слушать") + "</span></button>"
-        + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(resume.id) + "\">С начала</button>" : "")
-        + "<p class=\"fine\">Место сохраняется только в этом браузере.</p>"
+        + "<p class=\"eyebrow\">" + (hasResume ? (hasPosition ? "Продолжить" : "Начать") : "Слушать") + "</p>"
+        + "<h2 id=\"hero-h\" class=\"hero-title\">" + rich(featured.title) + "</h2>"
+        + topicChips(featured) + recordMeta(featured) + (hasResume ? progressBar(featured) : "")
+        + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"" + (hasResume ? "resume" : "restart") + "\" data-id=\"" + esc(featured.id) + "\">" + icon("play")
+        + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : (hasResume ? "Слушать" : "Слушать с начала")) + "</span></button>"
+        + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(featured.id) + "\">С начала</button>" : "")
+        + "<p class=\"fine\">" + (hasResume ? "Место сохраняется только в этом браузере." : "Это занятие начнётся с начала.") + "</p>"
         + "</section>";
     } else if (ready.length === 0) {
       hero = "<section class=\"card\">" + emptyLibraryHtml() + "</section>";
@@ -665,14 +671,16 @@
         + "</section>";
     }
 
-    const continueRow = ready.filter(function (record) { return !resume || record.id !== resume.id; })
+    const continueRow = ready.filter(function (record) { return !featured || record.id !== featured.id; })
       .filter(function (record) { return statusOf(record) !== "done"; })
       .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })
       .slice(0, 3);
     const continueSection = continueRow.length > 0
-      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2>"
-        + "<a class=\"link\" href=\"#/lessons\">Все мои занятия (" + ready.length + ")</a></div>"
+      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2></div>"
         + "<div class=\"scroller\">" + continueRow.map(function (record) { return episodeCard(record, { compact: true }); }).join("") + "</div></section>"
+      : "";
+    const lessonsLink = ready.length > 0
+      ? "<div class=\"home-library-link\"><a class=\"link\" href=\"#/lessons\">Все мои занятия (" + ready.length + ")</a></div>"
       : "";
 
     const queueMinutes = queue.reduce(function (sum, entry) { return sum + (Number(entry.durationSec) || 0); }, 0);
@@ -684,7 +692,7 @@
       : "";
 
     return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
-      + modeNotice() + hero + lessonCard + continueSection + queueCard + "</div>";
+      + lessonsLink + modeNotice() + hero + lessonCard + continueSection + queueCard + "</div>";
   }
 
   // ---------------------------------------------------------------------------
