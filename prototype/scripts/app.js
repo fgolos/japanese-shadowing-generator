@@ -829,7 +829,6 @@
     speedBtn: document.getElementById("speedBtn"),
     autoplayToggle: document.getElementById("autoplayToggle"),
     followTranscriptToggle: document.getElementById("followTranscriptToggle"),
-    openInPlayerBtn: document.getElementById("openInPlayerBtn"),
     transcriptList: document.getElementById("transcriptList"),
     transcriptPanel: document.getElementById("transcriptPanel"),
     autoScrollStatus: document.getElementById("autoScrollStatus"),
@@ -861,10 +860,10 @@
     deleteConfirmOk: document.getElementById("deleteConfirmOk")
   };
 
-  // View management for single-page Library -> Generate -> Play flow.
+  // View management for the local Library -> Generate flow.
   const viewManager = {
     currentView: "library",
-    views: ["library", "generate", "play"],
+    views: ["library", "generate"],
 
     getViewElement(viewName) {
       if (viewName === "library") {
@@ -872,9 +871,6 @@
       }
       if (viewName === "generate") {
         return dom.generateView;
-      }
-      if (viewName === "play") {
-        return dom.playView;
       }
       return null;
     },
@@ -932,9 +928,6 @@
       this.setCurrentView("generate");
     },
 
-    showPlay() {
-      this.setCurrentView("play");
-    }
   };
 
   viewManager.updateVisibility();
@@ -951,7 +944,7 @@
     }
 
     const view = String(routeLike.view || "").trim().toLowerCase();
-    const normalizedView = (view === "library" || view === "create" || view === "episode")
+    const normalizedView = (view === "library" || view === "create")
       ? view
       : "library";
     const episodeId = String(routeLike.episodeId || "").trim() || null;
@@ -970,9 +963,6 @@
     if (route.view === "create") {
       return "/create";
     }
-    if (route.view === "episode" && route.episodeId) {
-      return "/episodes/" + encodeURIComponent(route.episodeId);
-    }
     return "/library";
   }
 
@@ -983,16 +973,6 @@
     }
     if (pathname === "/create") {
       return { view: "create", episodeId: null };
-    }
-    const episodeMatch = /^\/episodes\/([^/]+)$/.exec(pathname);
-    if (episodeMatch) {
-      let episodeId = null;
-      try {
-        episodeId = decodeURIComponent(episodeMatch[1]);
-      } catch (_e) {
-        episodeId = episodeMatch[1];
-      }
-      return { view: "episode", episodeId };
     }
     return { view: "library", episodeId: null };
   }
@@ -1015,7 +995,7 @@
       return;
     }
 
-    root.classList.add("route-episode");
+    root.classList.add("route-library");
   }
 
   // The sidebar is the one the Learning App shows (scripts/app-shell.js, loaded before this script; absent only
@@ -1030,9 +1010,7 @@
       return;
     }
     const view = state.route ? state.route.view : "library";
-    const heading = view === "create"
-      ? "Создать занятие"
-      : (view === "episode" ? String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim() || "Занятие" : "Таблица занятий");
+    const heading = view === "create" ? "Создать занятие" : "Таблица занятий";
     doc.title = heading + " · Мой японский";
 
     if (!appShell) {
@@ -1040,7 +1018,7 @@
     }
     const context = studyContextController ? studyContextController.getState().context : null;
     const html = appShell.navHtml({
-      current: view === "create" ? "create" : (view === "episode" ? "" : "table"),
+      current: view === "create" ? "create" : "table",
       desktop: true,
       lesson: context ? context.currentLesson : null,
       runtime: state.runtimeMode
@@ -1082,7 +1060,7 @@
       return;
     }
 
-    viewManager.setCurrentView("play");
+    viewManager.setCurrentView("library");
   }
 
   // While an episode is being created (a request that may be paid and cannot be taken back), the Create page
@@ -1181,7 +1159,8 @@
   }
 
   async function openEpisodeById(lessonId, options) {
-    await loadLibraryLesson(lessonId, options);
+    const seconds = options && Number.isFinite(options.startAt) ? options.startAt : 0;
+    globalScope.location.assign(buildLearningPlayerUrl(lessonId, seconds));
   }
 
   const NO_SAVED_INPUTS_MESSAGE = "У этого занятия нет сохранённых исходных данных, использовать нечего. "
@@ -1468,7 +1447,7 @@
 
   // Fetch the loaded episode's saved inputs (only now, on demand) and open them
   // in the create form.
-  async function reuseInputsFromCurrentEpisode() {
+  async function reuseInputsFromCurrentEpisode(lessonIdOverride) {
     if (state.isLoadingSourceInputs) {
       return;
     }
@@ -1478,15 +1457,32 @@
       return;
     }
 
-    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
-    if (!lessonId || !state.sourceInputsAvailable) {
+    const lessonId = String(lessonIdOverride || state.currentLoadedLibraryLessonId || "").trim();
+    const libraryEntry = (state.libraryLessons || []).find(function (entry) {
+      return String(entry && entry.lessonId || "").trim() === lessonId;
+    });
+    const isCurrentEpisode = state.currentLoadedLibraryLessonId === lessonId
+      && state.route && state.route.view === "episode";
+    const sourceInputsAvailable = lessonIdOverride
+      ? true
+      : (isCurrentEpisode
+      ? state.sourceInputsAvailable
+      : Boolean(libraryEntry && libraryEntry.sourceInputsAvailable));
+    if (!lessonId || !sourceInputsAvailable) {
       showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
       return;
     }
 
-    const displayName = String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim();
+    if (lessonIdOverride) {
+      state.currentLoadedLibraryLessonId = lessonId;
+    }
+    const displayName = isCurrentEpisode
+      ? String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim()
+      : String(libraryEntry && (libraryEntry.customDisplayName || libraryEntry.title) || "").trim();
     // Captured now: opening the form resets what is known about the loaded episode.
-    const previousVersionAvailable = state.previousVersionAvailable;
+    const previousVersionAvailable = isCurrentEpisode
+      ? state.previousVersionAvailable
+      : Boolean(libraryEntry && libraryEntry.previousVersionAvailable);
     state.isLoadingSourceInputs = true;
     showEpisodeActionStatus("Загружаю сохранённые исходные данные...");
 
@@ -1500,9 +1496,9 @@
       }
 
       // The user moved on while the inputs were loading; leave their view alone.
-      const stillOnEpisode = state.currentLoadedLibraryLessonId === lessonId
-        && state.route && state.route.view === "episode";
-      if (!stillOnEpisode) {
+      const stillOnSource = state.currentLoadedLibraryLessonId === lessonId
+        && state.route && (state.route.view === "episode" || state.route.view === "create");
+      if (!stillOnSource) {
         showEpisodeActionStatus("");
         return;
       }
@@ -1530,11 +1526,11 @@
 
   function openGeneratedEpisode(normalizedResponse) {
     const generatedLessonId = String(normalizedResponse && normalizedResponse.lessonId || "").trim() || null;
-    state.currentLoadedLibraryLessonId = generatedLessonId;
-    applyRoute({
-      view: "episode",
-      episodeId: generatedLessonId
-    });
+    if (!generatedLessonId) {
+      return false;
+    }
+    globalScope.location.assign(buildLearningPlayerUrl(generatedLessonId, 0));
+    return true;
   }
 
   async function refreshLibraryAfterGeneration(normalizedResponse) {
@@ -1544,19 +1540,6 @@
     const resolvedLessonId = resolveLibraryLessonIdForRequestId(state.libraryLessons, generatedRequestId);
     if (!resolvedLessonId) {
       return null;
-    }
-
-    state.currentLoadedLibraryLessonId = resolvedLessonId;
-
-    // When the late-resolved library ID differs from the route we are already on,
-    // replace history with the canonical /episodes/{lessonId} URL so a reload (or
-    // back/forward) lands on the saved episode rather than a stale or empty route.
-    const onEpisodeView = state.route && state.route.view === "episode";
-    const alreadyCanonical = onEpisodeView && state.route.episodeId === resolvedLessonId;
-    if (onEpisodeView && !alreadyCanonical) {
-      applyRoute({ view: "episode", episodeId: resolvedLessonId }, { historyMode: "replace" });
-    } else if (state.route) {
-      state.route.episodeId = resolvedLessonId;
     }
 
     if (state.route && state.route.view === "library") {
@@ -1634,20 +1617,6 @@
     }
     state.manualScrollSuspendedByUser = true;
     updateFollowTranscriptControls();
-  }
-
-  // Hand this episode over to the Learning App's player (the one that keeps the queue and the place): this page's
-  // audio is paused first and the place goes in the address, so the two never play at once and nothing is lost.
-  function openInLearningPlayer() {
-    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
-    if (!lessonId) {
-      return;
-    }
-    const seconds = hasLoadedAudio() ? Math.floor(dom.audio.currentTime) : 0;
-    if (!dom.audio.paused) {
-      dom.audio.pause();
-    }
-    globalScope.location.assign(buildLearningPlayerUrl(lessonId, seconds));
   }
 
   function resumeFollowTranscript() {
@@ -1804,65 +1773,25 @@
   }
 
   async function initialize() {
-    applyAutoplayPreference(readAutoplayPreference());
-    applyFollowTranscriptPreference(readStoredFlag(FOLLOW_TRANSCRIPT_STORAGE_KEY));
-    decoratePlayerControls();
     bindEvents();
-    // One voice at a time: starting this page's audio pauses the Learning App's player open in another tab, and the other way round.
-    if (globalScope.PlaybackLock && dom.audio) {
-      globalScope.PlaybackLock.create({ audio: dom.audio, win: globalScope });
-    }
     initializeStudyContext();
-    setPlaybackRate(1);
 
     // Determine the target view from the URL before touching the DOM.
     const createHandoff = readCreateHandoff(globalScope.location ? globalScope.location.search : "");
     const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
-    const isEpisodeReload = initialRoute.view === "episode" && Boolean(initialRoute.episodeId);
     const episodeQuery = new URLSearchParams(globalScope.location ? globalScope.location.search : "");
-    const reuseInputsOnOpen = isEpisodeReload && episodeQuery.get("reuse") === "1";
-    const downloadTextOnOpen = isEpisodeReload && episodeQuery.get("download") === "txt";
-    if (isEpisodeReload) {
-      // "/episodes/<id>?t=95": the Learning App's player hands over where the learner was listening.
-      // It applies to this opening only, so it is taken out of the address: a reload starts from the beginning.
-      const startSeconds = Number(episodeQuery.get("t"));
-      state.pendingStartSeconds = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : null;
-      if ((state.pendingStartSeconds !== null || reuseInputsOnOpen || downloadTextOnOpen)
-        && globalScope.history && typeof globalScope.history.replaceState === "function") {
-        globalScope.history.replaceState(globalScope.history.state, "", globalScope.location.pathname);
-      }
-    }
+    const reuseInputsOnOpen = initialRoute.view === "create" ? String(episodeQuery.get("reuseFrom") || "").trim() : "";
 
     // Record initial route in state/UI without creating a duplicate history entry.
     applyRoute(initialRoute, { skipHistoryPush: true });
 
-    if (isEpisodeReload) {
-      // Set up state/controls without switching the visible view to library,
-      // so the user never sees the library list before the episode appears.
-      await applyMode({ skipViewSwitch: true, suppressEpisodePlaceholder: true });
-      // Fetch runtime badge and library data in the background — don't block episode load.
-      refreshRuntimeModeBadge();
-      refreshLibraryLessons();
-      // Load the episode directly without pushing a new history entry.
-      await openEpisodeById(initialRoute.episodeId, {
-        skipHistoryPush: true,
-        ...(reuseInputsOnOpen || downloadTextOnOpen ? { autoplay: false, skipPlayCount: true } : {})
-      });
-      if (reuseInputsOnOpen) {
-        await reuseInputsFromCurrentEpisode();
-      } else if (downloadTextOnOpen) {
-        if (dom.scriptDownload && !dom.scriptDownload.hidden) {
-          dom.scriptDownload.click();
-        } else {
-          showEpisodeActionStatus("У этого занятия нет текста для скачивания.");
-        }
-      }
-    } else {
-      await applyMode({ skipViewSwitch: true });
-      await refreshRuntimeModeBadge();
-      await refreshLibraryLessons();
-      // Replace the current history entry so the initial state is properly recorded.
-      applyRoute(initialRoute, { historyMode: "replace" });
+    await applyMode({ skipViewSwitch: true });
+    await refreshRuntimeModeBadge();
+    await refreshLibraryLessons();
+    // Replace the current history entry so the initial state is properly recorded.
+    applyRoute(initialRoute, { historyMode: "replace" });
+    if (reuseInputsOnOpen) {
+      await reuseInputsFromCurrentEpisode(reuseInputsOnOpen);
     }
 
     if (createHandoff && initialRoute.view === "create" && studyContextController && studyContextLoadPromise) {
@@ -1895,7 +1824,7 @@
   function bindEvents() {
     // Restore view when the user navigates with browser Back / Forward.
     globalScope.addEventListener("popstate", function (event) {
-      const routeFromState = event.state && (event.state.view === "library" || event.state.view === "create" || event.state.view === "episode")
+        const routeFromState = event.state && (event.state.view === "library" || event.state.view === "create")
         ? event.state
         : pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
       const normalized = normalizeRoute(routeFromState);
@@ -1908,9 +1837,6 @@
 
       applyRoute(normalized, { skipHistoryPush: true });
 
-      if (normalized.view === "episode" && normalized.episodeId) {
-        openEpisodeById(normalized.episodeId, { skipHistoryPush: true });
-      }
     });
 
     dom.generateBtn.addEventListener("click", onGenerateClicked);
@@ -2182,76 +2108,6 @@
       });
     }
 
-    dom.playPauseBtn.addEventListener("click", function () {
-      if (!hasLoadedAudio()) {
-        return;
-      }
-
-      if (dom.audio.paused) {
-        dom.audio.play();
-      } else {
-        dom.audio.pause();
-      }
-    });
-
-    dom.jumpBackBtn.addEventListener("click", function () {
-      if (!hasLoadedAudio()) {
-        return;
-      }
-      dom.audio.currentTime = Math.max(0, dom.audio.currentTime - 5);
-      syncNow();
-    });
-
-    dom.jumpForwardBtn.addEventListener("click", function () {
-      if (!hasLoadedAudio()) {
-        return;
-      }
-      dom.audio.currentTime = Math.min(dom.audio.duration || 0, dom.audio.currentTime + 5);
-      syncNow();
-    });
-
-    if (dom.speedBtn) {
-      dom.speedBtn.addEventListener("click", function () {
-        cyclePlaybackRate();
-      });
-    }
-
-    if (dom.autoplayToggle) {
-      dom.autoplayToggle.addEventListener("change", function () {
-        const enabled = Boolean(dom.autoplayToggle.checked);
-        applyAutoplayPreference(enabled);
-        writeAutoplayPreference(enabled);
-      });
-    }
-
-    if (dom.followTranscriptToggle) {
-      dom.followTranscriptToggle.addEventListener("change", function () {
-        const enabled = Boolean(dom.followTranscriptToggle.checked);
-        applyFollowTranscriptPreference(enabled);
-        writeStoredFlag(FOLLOW_TRANSCRIPT_STORAGE_KEY, enabled);
-        if (enabled) {
-          scrollToActiveSegment();
-        }
-      });
-    }
-
-    if (dom.returnToCurrentBtn) {
-      dom.returnToCurrentBtn.addEventListener("click", resumeFollowTranscript);
-    }
-
-    if (dom.openInPlayerBtn) {
-      dom.openInPlayerBtn.addEventListener("click", openInLearningPlayer);
-    }
-
-    // Scrolling by hand (wheel, touch, the paging keys) means the learner is reading elsewhere.
-    globalScope.addEventListener("wheel", suspendFollowTranscript, { passive: true });
-    globalScope.addEventListener("touchmove", suspendFollowTranscript, { passive: true });
-    document.addEventListener("keydown", function (event) {
-      if (["PageUp", "PageDown", "Home", "End"].includes(event.key)) {
-        suspendFollowTranscript();
-      }
-    });
-
     // The sidebar offers ways out of this page. While an episode is being created (possibly a paid call),
     // leaving would lose its progress and its result on screen, so the browser asks first.
     globalScope.addEventListener("beforeunload", function (event) {
@@ -2283,66 +2139,13 @@
       }
     });
 
-    dom.seekBar.addEventListener("input", function () {
-      if (!Number.isFinite(dom.audio.duration) || dom.audio.duration <= 0) {
-        return;
-      }
-      const seekPercent = Number(dom.seekBar.value);
-      const seekSeconds = (seekPercent / 100) * dom.audio.duration;
-      dom.audio.currentTime = seekSeconds;
-      syncNow();
-    });
-
-    dom.audio.addEventListener("timeupdate", syncNow);
-    dom.audio.addEventListener("seeked", syncNow);
-
-    dom.audio.addEventListener("play", function () {
-      renderPlayPauseButton(true);
-    });
-
-    dom.audio.addEventListener("pause", function () {
-      renderPlayPauseButton(false);
-    });
-
-    dom.audio.addEventListener("loadedmetadata", function () {
-      state.audioReady = Number.isFinite(dom.audio.duration) && dom.audio.duration > 0;
-      dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
-      // Continue from the position the Learning App's player handed over (once, and never past the end).
-      if (state.audioReady && Number.isFinite(state.pendingStartSeconds) && state.pendingStartSeconds > 0) {
-        dom.audio.currentTime = Math.min(state.pendingStartSeconds, Math.max(0, dom.audio.duration - 1));
-      }
-      state.pendingStartSeconds = null;
-      updateTranscriptButtonInteractivity();
-      syncNow();
-      void tryAutoPlayAfterLoad();
-    });
-
-    dom.audio.addEventListener("error", function () {
-      state.audioReady = false;
-      updateTranscriptButtonInteractivity();
-      showErrors([
-        "Не удалось загрузить звук этого занятия.",
-        "Создайте занятие заново, чтобы обновить звук и данные воспроизведения."
-      ]);
-    });
-
-    dom.audio.addEventListener("ended", function () {
-      if (state.activeSegmentId !== null) {
-        state.activeSegmentId = null;
-        updateTranscriptHighlight();
-      }
-    });
-
     document.addEventListener("keydown", onGlobalKeyDown);
   }
 
   async function applyMode(options) {
     const skipViewSwitch = options && options.skipViewSwitch;
-    const suppressEpisodePlaceholder = options && options.suppressEpisodePlaceholder;
     clearErrors();
     dom.progressPanel.hidden = true;
-    dom.lessonView.hidden = suppressEpisodePlaceholder ? false : true;
-    dom.repairStatus.hidden = true;
     if (!skipViewSwitch) {
       openLibrary({ pauseAudio: false, skipHistoryPush: true });
     }
@@ -2364,15 +2167,6 @@
 
     resetLoadedLessonState();
     state.assetsReady = true;
-    dom.playerWrap.hidden = true;
-    dom.audioNotice.hidden = suppressEpisodePlaceholder ? true : false;
-    if (!suppressEpisodePlaceholder) {
-      dom.audioNotice.textContent = "Создайте занятие, чтобы загрузить звук и синхронный текст.";
-    }
-    dom.audioDownload.hidden = true;
-    dom.scriptDownload.hidden = true;
-    dom.transcriptList.innerHTML = "";
-    hideDeveloperReviewPanel();
     if (dom.libraryPanel) {
       dom.libraryPanel.hidden = false;
     }
@@ -2683,25 +2477,7 @@
       if (lessonId) {
         const topicLink = document.createElement("a");
         topicLink.className = "library-table-topic-link";
-        topicLink.href = routeToPath({
-          view: "episode",
-          episodeId: lessonId
-        });
-        topicLink.addEventListener("click", async function (event) {
-          if (event.defaultPrevented) {
-            return;
-          }
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-            return;
-          }
-          const target = String(topicLink.getAttribute("target") || "").trim().toLowerCase();
-          if (target && target !== "_self") {
-            return;
-          }
-
-          event.preventDefault();
-          await openEpisodeById(lessonId);
-        });
+        topicLink.href = buildLearningPlayerUrl(lessonId, 0);
         topicLink.textContent = displayName;
         topicLink.setAttribute("aria-label", "Открыть занятие " + displayName);
         title.appendChild(topicLink);
@@ -3688,7 +3464,7 @@
   }
 
   function hasLoadedAudio() {
-    return Boolean(state.audioReady && Number.isFinite(dom.audio.duration) && dom.audio.duration > 0);
+    return Boolean(dom.audio && state.audioReady && Number.isFinite(dom.audio.duration) && dom.audio.duration > 0);
   }
 
   function buildSyncInstancesForCurrentLesson() {
@@ -3713,9 +3489,11 @@
   }
 
   function resetLoadedLessonState() {
-    dom.audio.pause();
-    dom.audio.removeAttribute("src");
-    dom.audio.load();
+    if (dom.audio) {
+      dom.audio.pause();
+      dom.audio.removeAttribute("src");
+      dom.audio.load();
+    }
 
     state.lesson = null;
     state.sync = null;
@@ -3737,18 +3515,30 @@
     state.activeSegmentInPause = false;
     state.requestAutoPlay = false;
 
-    dom.currentTime.textContent = "0:00";
-    dom.totalTime.textContent = "0:00";
-    dom.seekBar.value = "0";
-    dom.transcriptList.innerHTML = "";
+    if (dom.currentTime) {
+      dom.currentTime.textContent = "0:00";
+    }
+    if (dom.totalTime) {
+      dom.totalTime.textContent = "0:00";
+    }
+    if (dom.seekBar) {
+      dom.seekBar.value = "0";
+    }
+    if (dom.transcriptList) {
+      dom.transcriptList.innerHTML = "";
+    }
     if (dom.autoScrollStatus) {
       dom.autoScrollStatus.hidden = true;
     }
     if (dom.returnToCurrentBtn) {
       dom.returnToCurrentBtn.hidden = true;
     }
-    dom.audioDownload.hidden = true;
-    dom.scriptDownload.hidden = true;
+    if (dom.audioDownload) {
+      dom.audioDownload.hidden = true;
+    }
+    if (dom.scriptDownload) {
+      dom.scriptDownload.hidden = true;
+    }
     hideDeveloperReviewPanel();
   }
 
@@ -4485,9 +4275,7 @@
     updateGenerationFormState();
     hideGenerationNavigationNotice();
     dom.progressPanel.hidden = false;
-    dom.lessonView.hidden = true;
     resetProgressDisplay();
-    dom.repairStatus.hidden = true;
     clearErrors();
 
     await generateMilestone2Lesson(requestPayload, { regenerateLessonId });
@@ -4585,85 +4373,12 @@
         return;
       }
 
-      state.responseKind = resolveResponseKind(normalizedResponse);
-      state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
-      state.lesson.displayName = String(payload.customDisplayName || "").trim();
-      if (regenerateLessonId) {
-        // The regenerated episode keeps its favorite status.
-        const regeneratedEntry = (state.libraryLessons || []).find(function (entry) {
-          return String(entry && entry.lessonId || "").trim() === regenerateLessonId;
-        });
-        state.lesson.isFavorite = Boolean(regeneratedEntry && regeneratedEntry.isFavorite);
-      }
-      state.sync = normalizedResponse.sync;
-      state.syncInstances = buildSyncInstancesForCurrentLesson();
-      state.audioMeta = normalizedResponse.audio;
-      state.scriptMeta = normalizedResponse.script;
-      state.diagnostics = normalizedResponse.diagnostics;
-
-      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
-      state.transcriptSections = transcriptModel.sections;
-      state.transcriptTrailingLines = transcriptModel.trailingLines;
-
-      dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
-      updateEpisodeFavoriteBtnState();
-      dom.lessonView.hidden = false;
-      openGeneratedEpisode(normalizedResponse);
-      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
-      setPreviousVersionAvailability(payload.previousVersionAvailable === true);
-      if (regenerateLessonId) {
-        if (state.reuseSource && state.reuseSource.lessonId === regenerateLessonId) {
-          state.reuseSource.previousVersionAvailable = payload.previousVersionAvailable === true;
-        }
-        showEpisodeActionStatus(
-          "Занятие создано заново. Заменённая версия сохранена: нажмите «Вернуть предыдущую версию», чтобы переключиться обратно."
+      if (!openGeneratedEpisode(normalizedResponse)) {
+        showErrors(
+          ["Занятие создано, но в ответе сервера нет его идентификатора. Проверьте таблицу занятий перед повторным запуском."],
+          { checkLibrary: true, technicalDetails: ["В успешном ответе сервера отсутствует lessonId."] }
         );
       }
-
-      showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
-      renderDeveloperReviewPanel(normalizedResponse);
-
-      renderTranscript();
-      markProgressMilestonesCompleted();
-
-      if (state.responseKind === "episode_preview") {
-        state.audioMeta = null;
-        state.scriptMeta = null;
-        applyDownloadState();
-        dom.playerWrap.hidden = true;
-        dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Только текст: звука, синхронизации и скачивания у этого занятия нет.";
-        refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
-        return;
-      }
-
-      if (!normalizedResponse.script || !normalizedResponse.script.src) {
-        state.scriptMeta = buildGeneratedScriptFallback(state.lesson);
-      }
-
-      applyDownloadState();
-
-      if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
-        dom.playerWrap.hidden = true;
-        dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Текст занятия есть, но данные для воспроизведения звука неполные.";
-        if (state.syncInstances.length === 0) {
-          normalizedResponse.missingSyncFields.push("sync.instances (пусто)");
-        }
-        showPhase6MissingFieldsError(normalizedResponse);
-        refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
-        return;
-      }
-
-      dom.playerWrap.hidden = false;
-      dom.audioNotice.hidden = true;
-
-      state.audioReady = false;
-      state.requestAutoPlay = state.autoplayOnOpen;
-      dom.audio.src = normalizedResponse.audio.src;
-      dom.audio.load();
-
-      refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);
     } catch (error) {
       showErrors([
         "Не удалось подтвердить, завершилось ли создание. Проверьте таблицу занятий перед повторным запуском."

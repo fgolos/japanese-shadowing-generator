@@ -318,6 +318,21 @@ test("the audio and the text of a revision are asked for by that revision: anoth
   });
 });
 
+test("the text can be downloaded as a revision-pinned plain-text file and retired episode routes are not redirected", async () => {
+  await withServer(async ({ origin, store }) => {
+    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
+    const download = await fetch(`${origin}/api/library/lessons/${lessonId}/transcript?download=txt&rev=initial`);
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get("content-type"), /^text\/plain; charset=utf-8/);
+    assert.equal(download.headers.get("content-disposition"), `attachment; filename="episode-${lessonId}.txt"`);
+    assert.match(await download.text(), /あめがふる/);
+
+    const retiredRoute = await fetch(`${origin}/episodes/${lessonId}`, { redirect: "manual" });
+    assert.equal(retiredRoute.status, 404);
+    assert.equal(retiredRoute.headers.get("location"), null);
+  });
+});
+
 test("a revision that is no longer stored is refused with 410, for the audio and the text alike; restoring brings the older one back", async () => {
   await withServer(async ({ origin, store }) => {
     const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));

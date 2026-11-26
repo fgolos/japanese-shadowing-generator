@@ -10,6 +10,7 @@
 // the highlight needs, and records that cannot be right are left out (see transcript-core.js).
 
 const { sanitizeEpisodeText, sanitizeSyncInstances } = require("../../prototype/scripts/transcript-core");
+const { exportEpisodeScript } = require("./episodeScriptExporter");
 
 // -> the response body, or null when the record has no transcript lines at all.
 function buildTranscriptPayload(record) {
@@ -39,4 +40,20 @@ function buildTranscriptPayload(record) {
   };
 }
 
-module.exports = { buildTranscriptPayload };
+function buildTranscriptText(record) {
+  const source = record && typeof record === "object" ? record : {};
+  const payload = buildTranscriptPayload(source);
+  const sections = payload.episode.sections;
+  if (!sections.some((section) => Array.isArray(section.steps) && section.steps.some((step) => String(step.text || "").trim()))) {
+    return "";
+  }
+  const episode = source.episode && typeof source.episode === "object" ? source.episode : {};
+  return exportEpisodeScript({
+    title: payload.title,
+    topic: episode.topic,
+    episode_type: episode.episode_type,
+    sections
+  }).text;
+}
+
+module.exports = { buildTranscriptPayload, buildTranscriptText };

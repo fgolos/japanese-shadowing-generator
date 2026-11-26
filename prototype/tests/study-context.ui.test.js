@@ -780,32 +780,6 @@ test("shortcuts do not stack or overwrite: Practice after Mixed drops the intent
   }, { savedContext: v2(MIXED_TOPICS) });
 });
 
-test("a Mixed Review episode's Reuse inputs restores the same topics; an ordinary episode restores none", async () => {
-  await withPage(async (page) => {
-    page.click("studyContextMixedBtn");
-    page.click("generateBtn");
-    await waitFor(() => page.generateCalls()[0], "the generate request");
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
-    const reuse = await waitFor(() => {
-      const button = page.byId("episodeReuseInputsBtn");
-      return button && !button.hidden && button.getAttribute("aria-disabled") !== "true" ? button : null;
-    }, "the Reuse inputs button", 20000);
-
-    reuse.click();
-    await waitFor(() => !page.byId("reuseInputsNotice").hidden, "the reuse notice", 20000);
-    assert.equal(page.byId("practiceFormatSelect").value, "active_production_drill");
-    assert.equal(page.byId("mixedReviewNotice").hidden, false, "the Mixed Review topics are restored and visible");
-    assert.ok(page.byId("mixedReviewSummary").textContent.includes(TARA));
-
-    // Generating as new sends the restored topics again.
-    page.click("generateBtn");
-    const second = await waitFor(() => page.generateCalls()[1], "the second generate request", 20000);
-    assert.deepEqual(JSON.parse(second.body).mixedReview, MIXED_INTENT);
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 2, "the second saved episode", 20000);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  }, { savedContext: v2(MIXED_TOPICS) });
-});
-
 test("the Mixed Review page controls exist, and the controller never reaches the generation route", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
   for (const id of ["studyContextMixedBtn", "studyContextMixedHint", "mixedReviewNotice", "mixedReviewSummary", "mixedReviewRemoveBtn"]) {
@@ -930,27 +904,6 @@ test("a Mixed Review saves its explicit ids and is found by a Mixed Review searc
     assert.equal(record.coverage.verified, false);
     assert.equal(record.coverage.note, "mixed_review_samples_review_topics");
   }, { savedContext: v2(MIXED_TOPICS) });
-});
-
-test("Reuse inputs restores the library tags, and generating again keeps them on the new episode", async () => {
-  await withPage(async (page) => {
-    page.click("studyContextPracticeBtn");
-    page.click("generateBtn");
-    await waitForSavedCount(page, 1);
-    const reuse = await waitFor(() => {
-      const button = page.byId("episodeReuseInputsBtn");
-      return button && !button.hidden && button.getAttribute("aria-disabled") !== "true" ? button : null;
-    }, "the Reuse inputs button", 20000);
-    reuse.click();
-    await waitFor(() => !page.byId("reuseInputsNotice").hidden, "the reuse notice", 20000);
-    assert.equal(page.byId("studySelectionNotice").hidden, false, "the saved tags are visible again");
-
-    page.click("generateBtn");
-    const second = await waitFor(() => page.generateCalls()[1], "the second generate request", 20000);
-    assert.deepEqual(JSON.parse(second.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
-    await waitForSavedCount(page, 2);
-    assert.equal((await searchLibrary(page, "topics=mn-25-tara,mn-25-temo")).exact.length, 2);
-  });
 });
 
 test("the server refuses contradictory or invalid selections before any generation starts", async () => {

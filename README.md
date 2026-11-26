@@ -18,8 +18,8 @@ the offline and paid commands, and the review sheet.
 UI: Home, Practice, My lessons, player). The player listens in two ways over one audio element:
 «Слушать» and «Слушать с текстом» (synchronized Japanese text with furigana, see
 [docs/LEARNING_APP.md](docs/LEARNING_APP.md)). The page for creating new episodes is at
-`/create`, the table of saved episodes at `/library` and the older episode page with its
-synchronized text, kept as a fallback, at `/episodes/:id`; all of them share one sidebar and one look
+`/create` and the table of saved episodes at `/library`. Generation results and lesson links open the
+Learning App's unified player; the retired `/episodes/:id` route returns 404
 ([docs/DESKTOP_UI.md](docs/DESKTOP_UI.md)). One setting, `APP_MODE=mock|live`, decides whether the
 app is a free demo or really calls Azure. See
 [docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).
@@ -212,7 +212,7 @@ runtime/library/<lessonId>/source-inputs/manifest.json   (schemaVersion 1)
 runtime/library/<lessonId>/source-inputs/image-001.png   (one file per image)
 ```
 
-On an episode page, **Reuse inputs** opens the create form with those inputs
+In My lessons, **Reuse inputs** opens the create form with those inputs
 restored, every image included and in order. **Generate as new** is the default:
 it creates a separate episode and leaves the original unchanged. If generation
 fails, the edited form stays as it was for a retry. Episodes saved before this

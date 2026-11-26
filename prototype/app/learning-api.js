@@ -17,6 +17,14 @@
     return `/api/library/lessons/${encodeURIComponent(lessonId)}/audio${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`;
   }
 
+  function transcriptDownloadUrl(lessonId, revision) {
+    const query = new URLSearchParams({ download: "txt" });
+    if (revision) {
+      query.set("rev", revision);
+    }
+    return `/api/library/lessons/${encodeURIComponent(lessonId)}/transcript?${query}`;
+  }
+
   // Query for GET /api/library/episodes. `topics` for an ordinary search, or
   // `current` + `review` for a real Mixed Review search; `ready` keeps study-ready only.
   function buildSearchQuery(params) {
@@ -117,5 +125,5 @@
     };
   }
 
-  return { audioUrl, buildSearchQuery, buildCreateUrl, createApi };
+  return { audioUrl, transcriptDownloadUrl, buildSearchQuery, buildCreateUrl, createApi };
 });

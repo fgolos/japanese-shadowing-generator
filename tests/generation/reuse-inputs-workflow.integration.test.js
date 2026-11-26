@@ -12,13 +12,8 @@ const {
   snapshotDirectory
 } = require("./support/mockEpisodeServer");
 
-// End-to-end workflows: the real page (index.html + scripts) in jsdom, talking to
-// the real server over HTTP with mock planner, mock generation, and mock speech.
-//
-//   open a saved episode -> Reuse inputs -> edit the prefilled form
-//     -> Generate as new            (a separate episode; the original is untouched)
-//     -> Regenerate this episode    (same episode, new content, previous kept)
-//     -> Restore previous version   (back again, nothing generated)
+// End-to-end workflows: the create handoff opens saved inputs directly, while the
+// Learning App owns episode playback and management.
 
 const PROTOTYPE_ROOT = path.join(__dirname, "..", "..", "prototype");
 
@@ -138,17 +133,12 @@ function openApp(baseUrl, pathname) {
   };
 }
 
-async function openSavedEpisode(lessonId) {
-  const app = openApp(context.server.baseUrl, `/episodes/${lessonId}`);
-  await waitFor("the saved episode to open", () => !app.byId("playView").hidden
-    && app.byId("transcriptList").childElementCount > 0);
+async function openSavedInputs(lessonId) {
+  const app = openApp(context.server.baseUrl, `/create?reuseFrom=${encodeURIComponent(lessonId)}`);
+  await waitFor("the create form to open", () => !app.byId("generateView").hidden);
+  await waitFor("the saved inputs to be requested", () => app.requestsMatching("GET", /\/source-inputs$/).length > 0);
   await app.networkIdle();
   return app;
-}
-
-async function reuseInputs(app) {
-  app.byId("episodeReuseInputsBtn").click();
-  await waitFor("the create form to open", () => !app.byId("generateView").hidden);
 }
 
 async function readIndexEntry(lessonId) {
@@ -211,21 +201,13 @@ test.after(async () => {
 test("reuse inputs, edit, fail, retry, and generate as new without changing the original", async () => {
   const { libraryRoot, planner } = context.server;
   const originalId = context.originalId;
-  const app = await openSavedEpisode(originalId);
+  const app = await openSavedInputs(originalId);
 
   try {
-    // Opening and playing the episode never fetched its source inputs.
-    assert.deepEqual(app.requestsMatching("GET", /\/source-inputs$/), []);
-    assert.equal(app.byId("episodeReuseInputsBtn").classList.contains("is-unavailable"), false);
-    assert.equal(app.byId("episodeRestorePreviousBtn").hidden, true, "nothing to restore before any regeneration");
-    assert.equal(app.byId("playerWrap").hidden, false);
+    assert.equal(app.requestsMatching("GET", /\/source-inputs$/).length, 1);
 
     const originalFiles = await snapshotDirectory(path.join(libraryRoot, originalId));
     const originalIndexEntry = await readIndexEntry(originalId);
-    const requestCountBeforeReuse = app.requests.length;
-
-    // --- Reuse inputs: the existing create form opens prefilled ---
-    await reuseInputs(app);
 
     assert.equal(app.window.location.pathname, "/create");
     assert.equal(app.requestsMatching("GET", /\/source-inputs$/).length, 1);
@@ -266,14 +248,16 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.equal(fs.existsSync(path.join(libraryRoot, originalId)), true);
     assert.equal((await readIndexEntry(originalId)).lessonId, originalId);
 
-    // --- Retry with the same edits succeeds and opens a NEW episode ---
+    // --- Retry with the same edits saves a NEW episode ---
     const lessonCountBefore = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8")).lessons.length;
     app.byId("generateBtn").click();
-    await waitFor("the new episode to open", () => /^\/episodes\/[^/]+$/.test(app.window.location.pathname)
-      && !app.byId("playView").hidden);
+    await waitFor("the new episode to be saved", () => JSON.parse(
+      fs.readFileSync(path.join(libraryRoot, "index.json"), "utf8")
+    ).lessons.length === lessonCountBefore + 1);
     await app.networkIdle();
 
-    const newId = decodeURIComponent(app.window.location.pathname.split("/").pop());
+    const savedIndex = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8"));
+    const newId = savedIndex.lessons.find((entry) => entry.lessonId !== originalId).lessonId;
     assert.notEqual(newId, originalId);
 
     const generateRequests = app.requestsMatching("POST", /^\/api\/generate-episode/);
@@ -290,16 +274,11 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     // --- The original episode is unchanged; the page only ever read it ---
     assert.deepEqual(await snapshotDirectory(path.join(libraryRoot, originalId)), originalFiles);
     assert.deepEqual(await readIndexEntry(originalId), originalIndexEntry);
-    const requestsTouchingOriginal = app.requests
-      .slice(requestCountBeforeReuse)
-      .filter((request) => request.route.includes(originalId));
+    const requestsTouchingOriginal = app.requests.filter((request) => request.route.includes(originalId));
     assert.deepEqual(
       requestsTouchingOriginal.map((request) => `${request.method} ${request.route}`),
       [`GET /api/library/lessons/${originalId}/source-inputs`]
     );
-
-    const index = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8"));
-    assert.equal(index.lessons.length, lessonCountBefore + 1);
 
     const originalSource = await context.server.libraryStore.readLessonSourceInputs(originalId);
     assert.equal(originalSource.input.text, ORIGINAL_TEXT);
@@ -311,37 +290,6 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     // The old saved volume never silently returns: the new episode is long (#82).
     assert.equal(newSource.practiceLength, "long");
 
-    // The new episode offers its own saved inputs, and has nothing to restore.
-    assert.equal(app.byId("episodeReuseInputsBtn").classList.contains("is-unavailable"), false);
-    assert.equal(app.byId("episodeRestorePreviousBtn").hidden, true);
-    assert.deepEqual(app.pageErrors, []);
-  } finally {
-    app.close();
-  }
-});
-
-test("an episode without saved inputs still plays and explains why reuse is unavailable", async () => {
-  const legacyId = await saveCopyOfOriginal();
-  const app = await openSavedEpisode(legacyId);
-
-  try {
-    assert.equal(app.byId("playerWrap").hidden, false, "the player must be shown");
-    assert.match(app.byId("lessonAudio").getAttribute("src"), /^data:audio\/mpeg;base64,/);
-    assert.ok(app.byId("transcriptList").childElementCount > 0, "the transcript must be shown");
-
-    const reuseButton = app.byId("episodeReuseInputsBtn");
-    assert.equal(reuseButton.classList.contains("is-unavailable"), true);
-    assert.equal(reuseButton.getAttribute("aria-disabled"), "true");
-    assert.equal(app.byId("episodeActionStatus").hidden, true);
-
-    reuseButton.click();
-    await delay(50);
-
-    assert.equal(app.byId("episodeActionStatus").hidden, false);
-    assert.match(app.byId("episodeActionStatus").textContent, /нет сохранённых исходных данных/);
-    assert.equal(app.window.location.pathname, `/episodes/${legacyId}`);
-    assert.equal(app.byId("generateView").hidden, true);
-    assert.deepEqual(app.requestsMatching("GET", /\/source-inputs$/), []);
     assert.deepEqual(app.pageErrors, []);
   } finally {
     app.close();
@@ -356,11 +304,9 @@ test("several images are restored in order and can be reordered, removed, and ad
       practiceLength: "long"
     }
   });
-  const app = await openSavedEpisode(multiImageId);
+  const app = await openSavedInputs(multiImageId);
 
   try {
-    await reuseInputs(app);
-
     // Every saved image is loaded, in its saved order, with nothing left out.
     assert.deepEqual(app.imageSources(), [JPEG.dataUrl, PNG.dataUrl, WEBP.dataUrl]);
     assert.equal(app.byId("reuseInputsLimitations").hidden, true);
@@ -398,14 +344,19 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.match(app.byId("errorList").textContent, /Файл \u00abnotes\.pdf\u00bb не добавлен\. Поддерживаются только картинки PNG, JPEG и WebP\./);
 
     // Generate as new sends the images exactly as shown.
+    const lessonsBefore = await context.server.libraryStore.listLessons();
+    const lessonIdsBefore = new Set(lessonsBefore.map((entry) => entry.lessonId));
+    const lessonCountBefore = lessonsBefore.length;
     app.byId("generateBtn").click();
-    await waitFor("the new episode to open", () => /^\/episodes\/[^/]+$/.test(app.window.location.pathname)
-      && !app.byId("playView").hidden);
+    await waitFor("the new episode to be saved", () => JSON.parse(
+      fs.readFileSync(path.join(context.server.libraryRoot, "index.json"), "utf8")
+    ).lessons.length === lessonCountBefore + 1);
     await app.networkIdle();
     const [generateRequest] = app.requestsMatching("POST", /^\/api\/generate-episode/);
     assert.deepEqual(generateRequest.body.input.images, [WEBP, PNG, ADDED_PNG]);
 
-    const newId = decodeURIComponent(app.window.location.pathname.split("/").pop());
+    const savedIndex = JSON.parse(await fsp.readFile(path.join(context.server.libraryRoot, "index.json"), "utf8"));
+    const newId = savedIndex.lessons.find((entry) => !lessonIdsBefore.has(entry.lessonId)).lessonId;
     assert.deepEqual(
       (await context.server.libraryStore.readLessonSourceInputs(newId)).input.images,
       [WEBP, PNG, ADDED_PNG]
@@ -415,16 +366,6 @@ test("several images are restored in order and can be reordered, removed, and ad
       (await context.server.libraryStore.readLessonSourceInputs(multiImageId)).input.images,
       [JPEG, PNG, WEBP]
     );
-
-    // "New" leaves reuse mode and clears the reused values with their notice.
-    app.byId("playNewBtn").click();
-    assert.equal(app.byId("generateView").hidden, false);
-    assert.equal(app.byId("reuseInputsNotice").hidden, true);
-    assert.equal(app.byId("generateBtn").textContent, "Создать занятие");
-    assert.equal(app.byId("regenerateBtn").hidden, true);
-    assert.deepEqual(app.imageSources(), []);
-    assert.equal(app.byId("universalImageList").hidden, true);
-    assert.equal(app.byId("practiceFormatSelect").value, "auto");
     assert.deepEqual(app.pageErrors, []);
   } finally {
     app.close();
@@ -440,11 +381,9 @@ test("a saved request with more images than the form holds shows an explicit lim
       practiceLength: "long"
     }
   });
-  const app = await openSavedEpisode(manyImagesId);
+  const app = await openSavedInputs(manyImagesId);
 
   try {
-    await reuseInputs(app);
-
     assert.deepEqual(app.imageSources(), savedImages.slice(0, 6).map((image) => image.dataUrl));
     const limitations = app.byId("reuseInputsLimitations");
     assert.equal(limitations.hidden, false);
@@ -480,158 +419,4 @@ test("several images are accepted by an accepted format and saved, in order, for
   const saved = await context.server.libraryStore.readLessonSourceInputs(response.payload.lessonId);
   assert.deepEqual(saved.input.images, images);
   assert.equal(saved.practiceFormat, "dialogue_practice");
-});
-
-test("regenerate this episode in place, then restore the previous version", async () => {
-  const { baseUrl, libraryRoot, libraryStore, planner } = context.server;
-  const episodeId = await saveCopyOfOriginal({
-    sourceInputs: {
-      input: { text: ORIGINAL_TEXT, images: [PNG] },
-      practiceFormat: "auto",
-      practiceLength: "short"
-    }
-  });
-  await requestJson(baseUrl, "PATCH", `/api/library/lessons/${episodeId}`, {
-    displayName: "My renamed episode",
-    isFavorite: true
-  });
-  const lessonDir = path.join(libraryRoot, episodeId);
-  const app = await openSavedEpisode(episodeId);
-  // Read after opening: opening the episode counts as a play.
-  const entryBefore = await readIndexEntry(episodeId);
-
-  try {
-    // The custom name is the heading, and nothing can be restored yet.
-    assert.equal(app.byId("lessonTitle").textContent, "My renamed episode");
-    assert.equal(app.byId("episodeFavoriteBtn").textContent, "★");
-    assert.equal(app.byId("episodeRestorePreviousBtn").hidden, true);
-    const originalTranscript = app.byId("transcriptList").textContent;
-
-    await reuseInputs(app);
-    app.setValue("universalTextInput", EDITED_TEXT, "input");
-    app.setValue("practiceFormatSelect", "dialogue_practice", "change");
-    app.imageButton("Убрать картинку 1").click();
-    await app.chooseImageFiles([new app.window.File([Buffer.from(ADDED_BYTES)], "added.png", { type: "image/png" })]);
-    await waitFor("the added image to appear", () => app.imageSources().length === 1);
-    const expectedRequest = {
-      input: { text: EDITED_TEXT, images: [ADDED_PNG] },
-      // The form no longer sends a practiceLength (#82): regeneration is long too.
-      practiceFormat: "dialogue_practice"
-    };
-
-    // --- Regenerate is explicit: it asks first, and cancelling does nothing ---
-    assert.equal(app.byId("regenerateConfirmModal").hidden, true);
-    app.byId("regenerateBtn").click();
-    assert.equal(app.byId("regenerateConfirmModal").hidden, false);
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /Содержимое занятия \u00abMy renamed episode\u00bb будет заменено/);
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /можно будет вернуть один раз/);
-    assert.doesNotMatch(app.byId("regenerateConfirmMessage").textContent, /удалена навсегда/);
-    app.byId("regenerateConfirmCancel").click();
-    assert.equal(app.byId("regenerateConfirmModal").hidden, true);
-    await delay(30);
-    assert.deepEqual(app.requestsMatching("POST", /\/regenerate/), []);
-
-    // --- A failed regeneration keeps the old version and the edits ---
-    const filesBeforeFailure = await snapshotDirectory(lessonDir);
-    planner.failNextCall = true;
-    app.byId("regenerateBtn").click();
-    app.byId("regenerateConfirmOk").click();
-    await waitFor("the regeneration failure to be shown", () => !app.byId("errorPanel").hidden);
-    await waitFor("the form to become usable again", () => !app.byId("regenerateBtn").disabled);
-    await app.networkIdle();
-
-    assert.match(app.byId("errorList").textContent, /Существующее занятие не изменилось/);
-    assert.equal(app.window.location.pathname, "/create");
-    assert.equal(app.byId("universalTextInput").value, EDITED_TEXT);
-    assert.deepEqual(app.imageSources(), [ADDED_PNG.dataUrl]);
-    assert.equal(app.byId("practiceFormatSelect").value, "dialogue_practice");
-    assert.deepEqual(await snapshotDirectory(lessonDir), filesBeforeFailure, "the old version must be untouched");
-    assert.deepEqual(await readIndexEntry(episodeId), entryBefore);
-
-    // --- Retry: the same episode gets the new content ---
-    const lessonCountBefore = (await libraryStore.listLessons()).length;
-    app.byId("regenerateBtn").click();
-    app.byId("regenerateConfirmOk").click();
-    await waitFor("the regenerated episode to open", () => app.window.location.pathname === `/episodes/${episodeId}`
-      && !app.byId("playView").hidden);
-    await app.networkIdle();
-
-    const regenerateRequests = app.requestsMatching("POST", /\/regenerate/);
-    assert.equal(regenerateRequests.length, 2);
-    for (const request of regenerateRequests) {
-      assert.equal(request.route, `/api/library/lessons/${episodeId}/regenerate?streamProgress=1`);
-      assert.deepEqual(request.body, expectedRequest);
-    }
-    assert.deepEqual(app.requestsMatching("POST", /^\/api\/generate-episode/), [], "no new episode was requested");
-
-    // Same URL, same name, same favorite status, same creation date, one entry.
-    assert.equal(app.byId("lessonTitle").textContent, "My renamed episode");
-    assert.equal(app.byId("episodeFavoriteBtn").textContent, "★");
-    assert.equal(app.byId("episodeRestorePreviousBtn").hidden, false);
-    assert.match(app.byId("episodeActionStatus").textContent, /Занятие создано заново/);
-    const regeneratedTranscript = app.byId("transcriptList").textContent;
-    assert.notEqual(regeneratedTranscript, originalTranscript, "the page must show the new content");
-
-    assert.equal((await libraryStore.listLessons()).length, lessonCountBefore, "no duplicate library entry");
-    const entryAfter = await readIndexEntry(episodeId);
-    assert.equal(entryAfter.displayName, "My renamed episode");
-    assert.equal(entryAfter.isFavorite, true);
-    assert.equal(entryAfter.createdAt, entryBefore.createdAt);
-    assert.equal(entryAfter.canonicalEpisodeType, "dialogue_practice");
-    assert.deepEqual((await libraryStore.readLessonSourceInputs(episodeId)).input, expectedRequest.input);
-
-    // --- Restore previous version: back again, with nothing generated ---
-    const plannerCallsBefore = planner.callCount;
-    const requestsBeforeRestore = app.requests.length;
-    app.byId("episodeRestorePreviousBtn").click();
-    await waitFor("the restore to be confirmed", () => /Предыдущая версия возвращена/.test(
-      app.byId("episodeActionStatus").textContent
-    ));
-    await app.networkIdle();
-
-    assert.equal(app.window.location.pathname, `/episodes/${episodeId}`);
-    assert.equal(app.byId("transcriptList").textContent, originalTranscript, "the original content is shown again");
-    assert.equal(app.byId("lessonTitle").textContent, "My renamed episode");
-    assert.equal(app.byId("episodeFavoriteBtn").textContent, "★");
-    assert.equal(app.byId("episodeRestorePreviousBtn").hidden, false);
-    assert.equal(planner.callCount, plannerCallsBefore, "restore must not plan or generate");
-    const restoreRequests = app.requests.slice(requestsBeforeRestore);
-    assert.deepEqual(
-      restoreRequests.filter((request) => request.method === "POST").map((request) => request.route),
-      [`/api/library/lessons/${episodeId}/restore-previous`],
-      "restore posts once and does not count as a play"
-    );
-    const restoredSource = await libraryStore.readLessonSourceInputs(episodeId);
-    assert.deepEqual(restoredSource.input, { text: ORIGINAL_TEXT, images: [PNG] });
-    assert.equal(restoredSource.practiceFormat, "auto");
-
-    // The saved inputs offered for reuse are the restored ones.
-    await reuseInputs(app);
-    assert.equal(app.byId("universalTextInput").value, ORIGINAL_TEXT);
-    assert.deepEqual(app.imageSources(), [PNG.dataUrl]);
-    assert.equal(app.byId("practiceFormatSelect").value, "auto");
-    // Regenerating now would discard the retained version, and the dialog says so.
-    app.byId("regenerateBtn").click();
-    assert.match(app.byId("regenerateConfirmMessage").textContent, /будет удалена навсегда/);
-    app.byId("regenerateConfirmCancel").click();
-
-    // Restoring again switches back to the regenerated version.
-    app.byId("backToLibraryFromGenBtn").click();
-    const reopened = await openSavedEpisode(episodeId);
-    try {
-      reopened.byId("episodeRestorePreviousBtn").click();
-      await waitFor("the second restore to be confirmed", () => /Предыдущая версия возвращена/.test(
-        reopened.byId("episodeActionStatus").textContent
-      ));
-      assert.equal(reopened.byId("transcriptList").textContent, regeneratedTranscript);
-      assert.deepEqual(reopened.pageErrors, []);
-    } finally {
-      reopened.close();
-    }
-
-    assert.equal(planner.callCount, plannerCallsBefore);
-    assert.deepEqual(app.pageErrors, []);
-  } finally {
-    app.close();
-  }
 });

@@ -5,14 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-// DOM/browser-flow navigation test for Task 4.
-//
-// Covers: generate -> canonical /episodes/{lessonId} URL -> reload.
-//   * After a successful generation, the app routes to the saved lessonId and
-//     pushes the canonical /episodes/{lessonId} history entry (wiring asserted
-//     against the real source, since the full success render path is heavy).
-//   * Reloading that canonical URL re-fetches the same episode by id (driven as
-//     a real browser flow inside a minimal fake DOM).
+// Navigation contract for the retired episode route and the unified player.
 
 function readAppSource() {
   return fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
@@ -208,63 +201,24 @@ function loadFreshApp() {
 
 const CANONICAL_LESSON_ID = "lesson-canonical-001";
 
-test("generation routes to the canonical /episodes/{lessonId} URL", () => {
+test("generation and table links hand episodes to the unified Learning App player", () => {
   const source = readAppSource();
 
-  // A successful generation routes to the episode view using the saved
-  // lessonId returned in the normalized response.
   assert.match(
     source,
-    /function openGeneratedEpisode\(normalizedResponse\) \{\s+const generatedLessonId = String\(normalizedResponse && normalizedResponse\.lessonId \|\| ""\)\.trim\(\) \|\| null;\s+state\.currentLoadedLibraryLessonId = generatedLessonId;\s+applyRoute\(\{\s+view: "episode",\s+episodeId: generatedLessonId\s+\}\);/m
+    /function openGeneratedEpisode\(normalizedResponse\) \{\s+const generatedLessonId = String\(normalizedResponse && normalizedResponse\.lessonId \|\| ""\)\.trim\(\) \|\| null;\s+if \(!generatedLessonId\) \{\s+return false;\s+\}\s+globalScope\.location\.assign\(buildLearningPlayerUrl\(generatedLessonId, 0\)\);/m
   );
-  assert.ok(source.includes("openGeneratedEpisode(normalizedResponse);"));
+  assert.match(source, /openGeneratedEpisode\(normalizedResponse\)/);
 
-  // The episode route serializes to the canonical /episodes/{lessonId} path.
-  assert.match(
-    source,
-    /if \(route\.view === "episode" && route\.episodeId\) \{\s+return "\/episodes\/" \+ encodeURIComponent\(route\.episodeId\);/m
-  );
-
-  // When the saved library ID resolves after the async refresh, history is
-  // REPLACED with the canonical episode route (not merely mutated in state).
-  assert.match(
-    source,
-    /if \(onEpisodeView && !alreadyCanonical\) \{\s+applyRoute\(\{ view: "episode", episodeId: resolvedLessonId \}, \{ historyMode: "replace" \}\);/m
-  );
+  assert.match(source, /topicLink\.href = buildLearningPlayerUrl\(lessonId, 0\);/);
+  assert.equal(require("../scripts/app.js").buildLearningPlayerUrl(CANONICAL_LESSON_ID, 0), `/?play=${CANONICAL_LESSON_ID}&mode=text#/player`);
+  const legacyShell = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  assert.doesNotMatch(legacyShell, /id="(?:playView|lessonAudio|transcriptList)"/);
 });
 
-test("reloading the canonical /episodes/{lessonId} URL re-fetches that episode", async () => {
-  const canonicalPath = "/episodes/" + CANONICAL_LESSON_ID;
-  const harness = installFakeDom(canonicalPath);
-  const { fakeWindow } = harness;
-
-  const fetchedUrls = [];
-  const fetchImpl = async function (url) {
-    const requestUrl = String(url);
-    fetchedUrls.push(requestUrl);
-    if (requestUrl.startsWith("/api/runtime-modes")) {
-      return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
-    }
-    if (requestUrl === "/api/library/lessons") {
-      return jsonResponse({ status: "ok", lessons: [] });
-    }
-    if (requestUrl.startsWith("/api/library/lessons/")) {
-      // Episode lookup during reload — respond with a benign error so we do not
-      // exercise the heavy render path; the fetched URL is what we assert on.
-      return jsonResponse({ status: "error" });
-    }
-    return jsonResponse({ status: "ok" });
-  };
-  globalThis.fetch = fetchImpl;
-  fakeWindow.fetch = fetchImpl;
-
-  loadFreshApp();
-  await nextTick();
-  await nextTick();
-  await nextTick();
-
-  assert.ok(
-    fetchedUrls.includes("/api/library/lessons/" + CANONICAL_LESSON_ID),
-    `expected reload to fetch the canonical episode, saw: ${JSON.stringify(fetchedUrls)}`
-  );
+test("the legacy pathname is not routed or fetched by the generator page", () => {
+  const source = readAppSource();
+  const routeParser = source.match(/function pathToRoute\(pathname\) \{([\s\S]*?)\n  \}/)[1];
+  assert.match(routeParser, /return \{ view: "library", episodeId: null \};/);
+  assert.doesNotMatch(routeParser, /episodes/);
 });

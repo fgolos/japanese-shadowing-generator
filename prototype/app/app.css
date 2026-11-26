@@ -409,6 +409,7 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .page-player[data-mode="text"] .seek input[type="range"] { height: 32px; }
 .page-player[data-mode="text"] .controls { flex: 0 0 auto; width: auto; justify-content: flex-start; }
 /* Next to the controls when there is room, on a row of its own when there is not. */
+.player-autoplay { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.9375rem; }
 .page-player[data-mode="text"] .secondary { flex: 1 1 auto; justify-content: flex-end; }
 .page-player[data-mode="text"] .play-btn { width: 56px; height: 56px; }
 .page-player[data-mode="text"] .play-btn .icon { width: 28px; height: 28px; }

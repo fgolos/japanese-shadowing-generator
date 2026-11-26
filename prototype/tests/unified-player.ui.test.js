@@ -1,8 +1,7 @@
 "use strict";
 
-// Issue #57: one Windows player. The Learning App's player («Слушать» / «Слушать с текстом») shows the synchronized
-// Japanese text of the episode that is playing, from the SAME audio element, position, speed and queue; the local
-// episode page (/episodes/:id) stays as a fallback and hands over in both directions.
+// Issues #57 and #101: the Learning App's player («Слушать» / «Слушать с текстом») owns the audio, position,
+// speed, queue and synchronized Japanese text.
 //
 // Real server (disposable library, mock mode), real pages, jsdom with a fake media element (see support/shellHarness.js).
 // jsdom has no media engine or layout, so real playback, scrolling and widths are checked in a real browser separately.
@@ -12,12 +11,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { waitFor, withServer, createHub, DURATION } = require("./support/shellHarness");
+const { waitFor, withServer, DURATION } = require("./support/shellHarness");
 const { buildLearningPlayerUrl } = require("../scripts/app.js");
 
 const STORE = "learningApp.v1";
 const MODE = "learningApp.playerMode";
 const FOLLOW = "jsg.playback.followTranscript";
+const AUTOPLAY = "jsg.playback.autoplayOnOpen";
 const LOADING = "Загружаю текст…";
 
 const transcriptUrl = (id, revision = "initial") => `/api/library/lessons/${id}/transcript?rev=${revision}`;
@@ -179,6 +179,17 @@ test("reload keeps the mode, the place and the queue, and never starts the sound
     assert.deepEqual(stored(second).queue, [ids.drill, ids.second]);
     assert.equal(stored(second).resumeId, ids.drill);
     assert.equal(second.$("#modeText").getAttribute("aria-pressed"), "true");
+  });
+});
+
+test("the saved autoplay preference applies only when an episode is explicitly handed to the player", async () => {
+  await withServer(async ({ open, ids }) => {
+    const page = await open(`/app/?play=${ids.drill}&t=9&mode=text#/player`, { storage: { [AUTOPLAY]: "1" } });
+    await waitFor(() => !audioOf(page).paused && lineIds(page).length > 0, "the handed-off episode playing with text");
+    assert.equal(audioOf(page).currentTime, 9);
+    assert.equal(page.media.plays, 1);
+    assert.equal(page.$("#autoplayOnOpen").checked, true);
+    assert.equal(page.dom.window.location.search, "", "the one-time handoff is removed from the address");
   });
 });
 
@@ -605,10 +616,10 @@ test("keys on the player screen: Space plays and pauses, the arrows jump by the 
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Between the Learning App and the local episode page
+// Handoffs into the unified player
 // ---------------------------------------------------------------------------------------------------------------
 
-test("from the local page: the episode opens paused at the handed-over place, in the text mode; nothing unknown is opened; the address is cleaned", async () => {
+test("from a generator handoff: the episode opens paused at the handed-over place in text mode; the address is cleaned", async () => {
   await withServer(async ({ open, ids }) => {
     const url = (id, query) => `/?play=${id}${query}#/player`;
     const page = await open(url(ids.drill, "&t=16&mode=text"), { storage: { [STORE]: savedState(ids, { positions: {}, resumeId: null }) } });
@@ -644,69 +655,15 @@ test("from the local page: the episode opens paused at the handed-over place, in
   });
 });
 
-test("to the local page: the link pauses this player and carries the place; the address builder is plain", async () => {
+test("the canonical player has no link to a second player; generator handoffs use the app route", async () => {
   await withServer(async ({ open, ids }) => {
     const page = await openPlayer(open, ids);
-    const link = page.$("a[data-legacy-page]");
-    assert.equal(link.textContent, "Страница занятия");
-    assert.equal(link.getAttribute("href"), `/episodes/${ids.drill}?t=9`);
-
-    page.$("#playBtn").click();
-    tick(page, 16.4);
-    link.dispatchEvent(new page.dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    assert.equal(link.getAttribute("href"), `/episodes/${ids.drill}?t=16`);
-    assert.equal(audioOf(page).paused, true, "paused before the page is left");
-    assert.equal(stored(page).positions[ids.drill], 16, "and the place is kept");
+    assert.equal(page.$("a[data-legacy-page]"), null);
   });
 
   assert.equal(buildLearningPlayerUrl("abc", 95.7), "/?play=abc&t=95&mode=text#/player");
   assert.equal(buildLearningPlayerUrl("abc", 0), "/?play=abc&mode=text#/player");
   assert.equal(buildLearningPlayerUrl("a b&c=d", NaN), "/?play=a+b%26c%3Dd&mode=text#/player", "the id cannot add parameters");
-});
-
-test("the local page offers the new player, pauses before handing over, and stays fully usable", async () => {
-  await withServer(async ({ open, ids }) => {
-    const page = await open(`/episodes/${ids.drill}`);
-    await page.episodeReady();
-    const button = page.$("#openInPlayerBtn");
-    assert.equal(button.textContent, "Открыть в новом плеере");
-    // Everything that was on the page is still there.
-    for (const id of ["audioDownload", "scriptDownload", "episodeRenameBtn", "episodeReuseInputsBtn", "episodeFavoriteBtn", "episodeDeleteBtn", "playPauseBtn", "followTranscriptToggle"]) {
-      assert.ok(page.$(`#${id}`), id);
-    }
-
-    page.$("#playPauseBtn").click();
-    await waitFor(() => !page.audio().paused, "playback");
-    button.click();
-    assert.equal(page.audio().paused, true, "paused before the page is left");
-
-    // A text-only episode has no player to hand over: the whole action row is hidden, as before.
-    const textOnly = await open(`/episodes/${ids.textOnly}`);
-    await waitFor(() => textOnly.lines().length > 0, "the text");
-    assert.equal(textOnly.$("#playerWrap").hidden, true);
-    assert.match(fs.readFileSync(path.join(__dirname, "..", "styles", "main.css"), "utf8"), /#playerWrap\[hidden\] \+ \.episode-actions-group\s*\{\s*display:\s*none;/);
-  });
-});
-
-test("two tabs never play at once: starting one pauses the other, whichever page it is", async () => {
-  await withServer(async ({ open, ids }) => {
-    const hub = createHub();
-    const app = await openPlayer(open, ids, { hub });
-    const legacy = await open(`/episodes/${ids.drill}`, { hub });
-    await legacy.episodeReady();
-
-    legacy.$("#playPauseBtn").click();
-    await waitFor(() => !legacy.audio().paused, "the local page playing");
-    app.$("#playBtn").click();
-    await waitFor(() => !audioOf(app).paused && legacy.audio().paused, "the local page paused by the app");
-    assert.equal(legacy.$("#playPauseBtn").getAttribute("aria-label"), "Воспроизвести", "and it shows it");
-    assert.equal(audioOf(app).paused, false, "the newer one keeps the sound");
-
-    legacy.$("#playPauseBtn").click();
-    await waitFor(() => audioOf(app).paused && !legacy.audio().paused, "the app paused by the local page");
-    assert.equal(stored(app).positions[ids.drill] >= 0, true);
-    assert.equal(app.$("#playBtn").getAttribute("aria-label"), "Играть", "the app shows it, and keeps its place");
-  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------

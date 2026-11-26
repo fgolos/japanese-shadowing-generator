@@ -2,7 +2,7 @@
   "use strict";
 
   // The frame every desktop page shares: the icon set and the sidebar (brand, sections, footer note).
-  // The Learning App (/app/) and the local pages (/create, /library, /episodes/:id) both render their
+  // The Learning App (/app/) and the local pages (/create, /library) both render their
   // sidebar from here, so the navigation cannot drift apart. Pure functions: they return markup and read
   // nothing from the page.
 
@@ -46,14 +46,13 @@
     Object.freeze({ id: "table", title: "Таблица занятий", icon: "table", path: "/library" })
   ]);
 
-  // Which sidebar section a local page belongs to. The episode page is a player, like the app's own
-  // player screen, and marks no section.
+  // Which sidebar section a served local page belongs to.
   function sectionForPath(pathname) {
     const path = String(pathname || "");
     if (path === "/create") {
       return "create";
     }
-    return /^\/episodes\//.test(path) ? "" : "table";
+    return "table";
   }
 
   // options.current  the id of the section being shown ("" for none)

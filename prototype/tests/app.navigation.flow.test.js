@@ -22,20 +22,21 @@ test("intent-level navigation functions are defined", () => {
   assert.ok(source.includes("function openGeneratedEpisode(normalizedResponse)"));
 });
 
-test("generation success path opens episode view via navigation intent", () => {
+test("generation success path hands the saved episode to the unified player", () => {
   const source = readAppSource();
 
-  assert.ok(source.includes("openGeneratedEpisode(normalizedResponse);"));
+  assert.ok(source.includes("if (!openGeneratedEpisode(normalizedResponse)) {"));
+  assert.match(
+    source,
+    /function openGeneratedEpisode\(normalizedResponse\) \{\s+const generatedLessonId = String\(normalizedResponse && normalizedResponse\.lessonId \|\| ""\)\.trim\(\) \|\| null;\s+if \(!generatedLessonId\) \{\s+return false;\s+\}\s+globalScope\.location\.assign\(buildLearningPlayerUrl\(generatedLessonId, 0\)\);/m
+  );
 });
 
-test("generation refresh path remaps requestId to saved lessonId for active-row state", () => {
+test("library topic links hand off to the unified player without intercepting browser navigation", () => {
   const source = readAppSource();
 
-  assert.ok(source.includes("async function refreshLibraryAfterGeneration(normalizedResponse)"));
-  assert.ok(source.includes("const resolvedLessonId = resolveLibraryLessonIdForRequestId(state.libraryLessons, generatedRequestId);"));
-  assert.ok(source.includes("state.currentLoadedLibraryLessonId = resolvedLessonId;"));
-  assert.ok(source.includes("state.route.episodeId = resolvedLessonId;"));
-  assert.ok(source.includes("refreshLibraryAfterGeneration(normalizedResponse).catch(() => null);"));
+  assert.match(source, /topicLink\.href = buildLearningPlayerUrl\(lessonId, 0\);/m);
+  assert.match(source, /topicLink\.setAttribute\("aria-label", "Открыть занятие " \+ displayName\);/m);
 });
 
 test("back/list buttons route to library via navigation intent", () => {
@@ -96,19 +97,6 @@ test("play view New action carries the viewed episode topic into create view", (
   assert.match(
     source,
     /dom\.playNewBtn\.addEventListener\("click", function \(\) \{\s+const currentEpisodeTopic = state\.lesson \? resolveLibraryLessonRequestedTopic\(state\.lesson\) : state\.enteredTopic;\s+openCreateEpisode\(\{ topic: currentEpisodeTopic \}\);/m
-  );
-});
-
-test("library topic link keeps real href and intercepts only plain left-clicks for SPA episode navigation", () => {
-  const source = readAppSource();
-
-  assert.match(
-    source,
-    /topicLink\.href = routeToPath\(\{\s+view: "episode",\s+episodeId: lessonId\s+\}\);/m
-  );
-  assert.match(
-    source,
-    /topicLink\.addEventListener\("click", async function \(event\) \{\s+if \(event\.defaultPrevented\) \{\s+return;\s+\}\s+if \(event\.button !== 0 \|\| event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey\) \{\s+return;\s+\}\s+const target = String\(topicLink\.getAttribute\("target"\) \|\| ""\)\.trim\(\)\.toLowerCase\(\);\s+if \(target && target !== "_self"\) \{\s+return;\s+\}\s+event\.preventDefault\(\);\s+await openEpisodeById\(lessonId\);\s+\}\);/m
   );
 });
 

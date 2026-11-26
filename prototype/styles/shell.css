@@ -1,6 +1,6 @@
 /* The page frame shared by every desktop page: base typography, focus ring, the sidebar with the brand and
    navigation, and the content column. Needs tokens.css. The Learning App adds app.css; the local pages
-   (/create, /library, /episodes/:id) add main.css. The layout switches on [data-device]. */
+   (/create, /library) add main.css. The layout switches on [data-device]. */
 
 *, *::before, *::after { box-sizing: border-box; }
 

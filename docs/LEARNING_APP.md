@@ -6,9 +6,9 @@ real `<audio>` element. The demo at `/ux-preview/` and the generator page stay a
 
 Open it with `npm run dev`, then <http://localhost:3000/> (since issue #36 the app is the front door;
 `/app/` still works). The creation page lives at `/create`; My lessons has a compact list and an expanded table,
-and the existing `/library` route continues to serve the standalone table. The
-episode player with its synchronized text at `/episodes/:id`. Since issue #49 (phase B) all of them share the
-app's sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
+and the existing `/library` route continues to serve the standalone table. Episode links and completed
+generation open the Learning App's single player; `/episodes/:id` is retired and returns 404. The desktop
+pages share the app's sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
 The app shows the one resolved `APP_MODE` (Home and the side panel) and, in demo mode, warns that new
 recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 
@@ -71,8 +71,8 @@ scaffolds have nothing to play.
   (±5 s while reading along), seek, speed, previous/next, favourite and the queue (add, reorder,
   remove, clear). A mini player shows on the other screens and can be hidden with its «Скрыть плеер» button
   (see "Hiding the mini player" below). Media Session metadata and controls are
-  set where the browser supports them; this is **not verified on iPhone**. «Страница занятия» opens the older
-  episode page at the same position, which stays as a fallback ([DESKTOP_UI.md](DESKTOP_UI.md)). A phone-width
+  set where the browser supports them; this is **not verified on iPhone**. Opening an episode from My lessons,
+  the standalone table or a generation result uses this same player. A phone-width
   window has only «Слушать».
 
 The sidebar's brand (the logo tile and «Мой японский») is one link to Home. The sidebar and the icons are shared
@@ -131,8 +131,7 @@ sound is not restarted, paused or doubled, the queue and the resume point are un
 remembered in this browser (`learningApp.playerMode`, nothing else about the episode). The mini player behaves as
 before, including hiding it.
 
-What «Слушать с текстом» shows is the logic of the episode page, taken out of its script into
-`prototype/scripts/transcript-core.js` (used by both pages, and by the server to check the data it sends) and drawn by
+What «Слушать с текстом» shows is drawn by
 `prototype/app/transcript-player.js` from the player's own state:
 
 - Japanese with **furigana** over the kanji (`<ruby>/<rt>/<rp>` only; every other tag becomes plain text), by section,
@@ -140,12 +139,11 @@ What «Слушать с текстом» shows is the logic of the episode page
 - The line being spoken is **highlighted**; in the pause after a line the learner repeats, it turns into an amber
   **call to repeat**; one **dot per repetition** shows pending, speaking, your turn and done.
 - **Click (or Enter/Space on) a line**: the audio jumps to its first repetition, and plays if it was paused.
-- **«Следить за текстом»** (off by default, remembered in this browser under the same key as the episode page,
+- **«Следить за текстом»** (off by default, remembered in this browser,
   `jsg.playback.followTranscript`): each line scrolls into view as it starts, without animation if the system asks
   for reduced motion. Scrolling by hand suspends it and shows **«К текущей фразе»**, which resumes it.
-- While reading along, the player is a compact band that stays at the top; ±5 s replaces ±15 s (as on the episode
-  page), and Space, ← and → work when no control has the focus. Speeds are the app player's (0.75 / 1 / 1.25 / 1.5),
-  not the episode page's (0.8 / 1 / 1.2 / 1.5).
+- While reading along, the player is a compact band that stays at the top; ±5 s replaces ±15 s, and Space, ← and →
+  work when no control has the focus. Speeds are 0.75 / 1 / 1.25 / 1.5.
 - If the text cannot be shown, the sound goes on and a Russian notice says why: the text is missing or damaged,
   the episode has no timings (text without highlight), the timings do not fit this audio (more than 5 s off the end of
   the recording; highlight and seeking are switched off), they cannot be proven to belong to this recording (see
@@ -167,15 +165,13 @@ by the stored version's id (its *revision*), not by guesswork:
 - The server keeps the active and the previous version. Asking for either gives exactly that version (so a tab that
   was playing the previous one keeps correct text and timings, and a restore brings the same revision, with the same
   bytes, back). Asking for any other valid revision gives `410` («Эта версия занятия уже заменена другой.»), a malformed
-  one `400`; no path is ever built from it. With no `?rev=` both endpoints answer with the active version, as before
-  (the episode page uses that).
+  one `400`; no path is ever built from it. With no `?rev=` both endpoints answer with the active version.
 - If the proof is missing the text may be shown but **never as cues**: no highlight and a press on a line does not seek.
   A revision that is gone shows only the explanation «Эта запись занятия уже заменена другой версией…» with «Обновить
   страницу» (a reload plays the active version). If the revision the player holds changes under the same episode, or an
   answer arrives for a recording that has been replaced, the view asks again for the loaded one and drops the stale answer.
 - The MP3 is not downloaded or hashed in the browser for any of this.
-- Not covered: the episode page (`/episodes/:id`) reads the active version for both audio and text, and the hand-over
-  of a position between the two pages is a second count, not a revision check.
+- Plain-text downloads also pin the requested revision, so a link cannot silently download text from a newer version.
 
 ### The transcript endpoint
 
@@ -188,12 +184,12 @@ diagnostics or study metadata. It is read-only and, like the publication endpoin
 malformed id gives `400`, an unknown episode `404`. Nothing about it is uploaded: the cloud and iPhone code never read
 it, and the browser keeps neither text nor timings (only the choices above).
 
-### Handing over to the episode page, and back
+### Opening the unified player
 
-«Страница занятия» pauses the app's audio and opens the episode page at the same second; that page's **«Открыть в
-новом плеере»** does the same the other way (`/?play=<id>&t=<seconds>&mode=text#/player`, cleaned from the address
-at once; an unknown id is ignored). Starting playback in either page, or in another tab of it, pauses the others (one
-voice at a time; `prototype/scripts/playback-lock.js`, which only exchanges an episode id and a time).
+Lesson links and successful generation open `/?play=<id>&t=<seconds>&mode=text#/player`. The player validates the
+episode against the local library, restores the requested place without auto-playing, and removes the handoff query
+from the address. An unknown or unplayable id is ignored. Separate tabs still coordinate playback through
+`prototype/scripts/playback-lock.js`.
 
 ## How the player works
 
@@ -265,7 +261,7 @@ shows only "Создание занятий доступно на компьют
 | `next-ideas.js` | pure logic for the Home ideas (no DOM, no network) |
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
 | `transcript-player.js` | the «Слушать с текстом» view: loads the text, draws it with `../scripts/transcript-core.js`, follows the player's position (no audio of its own) |
-| `../scripts/transcript-core.js`, `../scripts/playback-lock.js`, `../styles/transcript.css` | transcript logic, styling and the one-voice lock, shared with the episode page |
+| `../scripts/transcript-core.js`, `../scripts/playback-lock.js`, `../styles/transcript.css` | shared transcript logic, styling and the one-voice lock |
 | `cloud-library.js` | desktop-only: the cloud sign-in state and the per-episode cloud status for the account bar and badges (see [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)); keeps nothing in browser storage |
 | `publish-panel.js` | the desktop-only «Опубликовать на iPhone» dialog and the «Войти в облако» dialog; keeps nothing in browser storage |
 | `app.js` | the views and event wiring (plain DOM, no framework) |
@@ -291,12 +287,12 @@ the server's validated results.
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
 - `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
   fallbacks, missing context, wording, short titles with every topic still listed).
-- `prototype/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, the synchronized text of the
-  episode page and the hand-over to the player ([DESKTOP_UI.md](DESKTOP_UI.md)).
+- `prototype/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, generation navigation, and
+  the retired episode route returning 404 ([DESKTOP_UI.md](DESKTOP_UI.md)).
 - `prototype/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
   an unbroken position across mode switches, the queue and resume in both modes, hiding the mini player, active line,
   repeat pause and dots, line seeking, follow and «К текущей фразе», ±5 s, text-only, missing, damaged and stale data,
-  hostile markup, a late response for an episode already left, the hand-over both ways and the one-voice lock.
+  hostile markup, a late response for an episode already left, generator handoff and the one-voice lock.
 - `prototype/tests/transcript-core.test.js`, `prototype/tests/playback-lock.test.js`,
   `tests/generation/transcript-endpoint.test.js`: the shared transcript logic (ruby, repeat dots, highlight, data
   limits), the lock, and the endpoint (whitelist, guard, ids, damaged files, revisions: pinned audio and text, 410
@@ -333,9 +329,9 @@ npm run dev
    ～たら and ～ても (lesson 25) should show that episode under "Точное совпадение". Press "Слушать".
 4. **Seek and speed:** use the slider, ±15 s and the speed button on the player.
    **Text:** press «Слушать с текстом»: the sound does not stop or restart, the text appears under a compact player and
-   the line being spoken is highlighted. Click a line: it plays from there. Tick «Следить за текстом», scroll by hand,
-   press «К текущей фразе». Press «Слушать»: still the same place, still playing. «Страница занятия» and «Открыть в
-   новом плеере» pass the position to each other and only one of them plays.
+   the    line being spoken is highlighted. Click a line: it plays from there. Tick «Следить за текстом», scroll by hand,
+   press «К текущей фразе». Press «Слушать»: still the same place, still playing. Open an episode from My lessons
+   or the table: it uses the same player and does not create a second audio element.
    **Versions (disposable library only):** play an episode, then regenerate it (mock mode) in another tab; in the
    playing tab press «Слушать с текстом»: the text is still the one that matches the sound. After a reload the new
    version's sound and text go together. If it was replaced twice, the old tab says so and offers «Обновить страницу».
@@ -366,6 +362,6 @@ tests cannot prove it.
 ## Deferred
 
 Automatic or background cloud sync, bulk cloud removal, and phone generation
-(Issue #30), a PWA or offline downloads, replacing the legacy generator page, and removing the episode page's own
-player (it stays as the fallback until the new one is accepted). Showing the text on the phone, and publishing any text
+(Issue #30), a PWA or offline downloads, and replacing the legacy generator page. The old `/episodes/:id` route and
+player markup are retired; unreachable player code and styles remain in the legacy generator script for now. Showing the text on the phone, and publishing any text
 or timings to the cloud or the iPhone, need a separate privacy review and explicit authorization (phase C).

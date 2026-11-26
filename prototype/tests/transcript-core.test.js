@@ -1,7 +1,7 @@
 "use strict";
 
-// The shared transcript code (scripts/transcript-core.js, issue #57): what both the local episode page and the
-// Learning App's player draw and check. Pure data in, DOM out; no player, no network.
+// The shared transcript code (scripts/transcript-core.js, issue #57): what the Learning App's player draws and the
+// transcript endpoint checks. Pure data in, DOM out; no player, no network.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");

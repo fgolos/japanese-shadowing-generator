@@ -1,7 +1,6 @@
 "use strict";
 
-// One voice at a time (scripts/playback-lock.js, issue #57): the Learning App and the local episode page are
-// separate documents; whichever starts playing last keeps the sound, the other is paused.
+// One voice at a time across Learning App tabs; whichever starts playing last keeps the sound.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");

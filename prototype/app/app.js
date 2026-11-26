@@ -22,6 +22,7 @@
   const DESKTOP_MIN_WIDTH = 900;
   const MAX_CHIPS = 3;
   const PLAYER_MODE_KEY = "learningApp.playerMode";
+  const AUTOPLAY_ON_OPEN_KEY = "jsg.playback.autoplayOnOpen";
   // How far the ? buttons and keys jump: a podcast-sized step for listening, a phrase-sized one while reading along.
   const SKIP_TEXT_SECONDS = 5;
 
@@ -45,6 +46,28 @@
         return index % 2 === 1 ? "<span lang=\"ja\" class=\"jp\">" + esc(part) + "</span>" : esc(part);
       })
       .join("");
+  }
+
+  function readStoredFlag(key) {
+    try {
+      if (!storage) {
+        return false;
+      }
+      const raw = String(storage.getItem(key) || "").trim().toLowerCase();
+      return raw === "1" || raw === "true" || raw === "on";
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function writeStoredFlag(key, value) {
+    try {
+      if (storage) {
+        storage.setItem(key, value ? "1" : "0");
+      }
+    } catch (_error) {
+      // Best effort: the setting remains active until the page is closed.
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -86,7 +109,8 @@
     toastTimer: null,
     // "audio" («Слушать») or "text" («Слушать с текстом»): what the player screen draws. Both use the same audio element,
     // position and queue. Remembered in this browser; the text exists on a desktop-width window only.
-    playerMode: readPlayerMode()
+    playerMode: readPlayerMode(),
+    autoplayOnOpen: readStoredFlag(AUTOPLAY_ON_OPEN_KEY)
   };
 
   const player = Pl.createPlayer({
@@ -102,7 +126,7 @@
   const transcript = Tp && globalScope.TranscriptCore && globalScope.LessonViewModel && globalScope.ShadowingSync
     ? Tp.create({ doc: doc, win: globalScope, core: globalScope.TranscriptCore, lessonModel: globalScope.LessonViewModel, api: api, player: player, audio: audioEl, storage: storage })
     : null;
-  // One voice at a time across this app and the local episode page open in another tab.
+  // One voice at a time across Learning App tabs.
   if (globalScope.PlaybackLock) {
     globalScope.PlaybackLock.create({ audio: audioEl, win: globalScope });
   }
@@ -299,13 +323,13 @@
       "<button type=\"button\" data-action=\"lesson-rename\" data-id=\"" + id + "\">Переименовать</button>"
     ];
     if (record.sourceInputsAvailable) {
-      items.push("<a href=\"/episodes/" + encodedId + "?reuse=1\">Исходные данные и повторное создание</a>");
+      items.push("<a href=\"/create?reuseFrom=" + encodedId + "\" data-action=\"lesson-reuse\">Исходные данные и повторное создание</a>");
     }
     if (record.playable) {
       items.push("<a href=\"" + esc(Api.audioUrl(record.id, record.audioRevision)) + "\" download=\"" + esc(downloadFileName(record.title, record.id)) + "\">Скачать аудио</a>");
     }
     if (record.transcriptSizeBytes > 0) {
-      items.push("<a href=\"/episodes/" + encodedId + "?download=txt\">Скачать текст</a>");
+      items.push("<a href=\"" + esc(Api.transcriptDownloadUrl(record.id, record.audioRevision)) + "\" download=\"episode-" + id + ".txt\">Скачать текст</a>");
     }
     if (record.previousVersionAvailable) {
       items.push("<button type=\"button\" data-action=\"lesson-restore\" data-id=\"" + id + "\">Вернуть предыдущую версию</button>");
@@ -1068,7 +1092,9 @@
         + "\" data-action=\"fav\" data-id=\"" + esc(id) + "\" aria-pressed=\"" + Boolean(record.isFavorite)
         + "\" aria-label=\"" + esc(favoriteLabel + record.title) + "\">" + icon("star") + "</button>";
       const cloudActions = "<div class=\"table-cloud-actions\">" + cloudToggle(record) + leftoversButton(record) + "</div>";
-      const topicLink = "<a data-legacy-page href=\"/episodes/" + encodeURIComponent(id) + "\">" + rich(record.title) + "</a>";
+      const position = playerState.currentId === id ? playerState.position : player.progressOf(id).position;
+      const playerUrl = buildPlayerUrl(id, position);
+      const topicLink = "<a href=\"" + esc(playerUrl) + "\" data-player-link-id=\"" + esc(id) + "\">" + rich(record.title) + "</a>";
       return "<tr data-episode=\"" + esc(id) + "\">"
         + "<td><input type=\"checkbox\" data-select-episode data-id=\"" + esc(id) + "\" aria-label=\"Выбрать занятие " + esc(record.title) + "\""
         + (selected && !current ? " checked" : "") + (current || ui.library.bulkBusy ? " disabled" : "")
@@ -1092,6 +1118,16 @@
       + "<div class=\"lessons-table-actions\"><span id=\"lessonsSelectedCount\" role=\"status\">Выбрано: " + selectedCount + "</span>"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-download\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Скачать MP3</button>"
       + "<button type=\"button\" class=\"btn btn-danger\" data-action=\"lib-delete\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Удалить</button></div>";
+  }
+
+  function buildPlayerUrl(id, position) {
+    const query = new globalScope.URLSearchParams({ play: String(id || "") });
+    const whole = Math.floor(Number(position));
+    if (Number.isFinite(whole) && whole > 0) {
+      query.set("t", String(whole));
+    }
+    query.set("mode", "text");
+    return "/?" + query.toString() + "#/player";
   }
 
   function libraryContentHtml() {
@@ -1462,8 +1498,9 @@
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"speed\" id=\"speedBtn\">Скорость " + speedLabel(state.speed) + "</button>"
       + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\" data-action=\"fav\" data-id=\"" + esc(record.id) + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное\">" + icon("star") + "</button>"
       + publishButton(record, "btn btn-quiet")
-      + legacyPageLink(record, state.position)
+      + episodeActionsMenu(record)
       + "</div></section>"
+      + (isDesktop() ? "<label class=\"player-autoplay\"><input type=\"checkbox\" id=\"autoplayOnOpen\"" + (ui.autoplayOnOpen ? " checked" : "") + "> <span>Автозапуск при открытии занятия</span></label>" : "")
       + (textMode ? "<section class=\"card transcript\" id=\"transcript\" aria-label=\"Текст занятия\"></section>" : "")
       + queueSection + "</div>";
   }
@@ -1477,20 +1514,6 @@
       + "<button type=\"button\" class=\"pill\" id=\"modeAudio\" data-action=\"mode\" data-value=\"audio\" aria-pressed=\"" + (!textMode) + "\">Слушать</button>"
       + "<button type=\"button\" class=\"pill\" id=\"modeText\" data-action=\"mode\" data-value=\"text\" aria-pressed=\"" + textMode + "\">Слушать с текстом</button>"
       + "</div>";
-  }
-
-  // The local episode page (/episodes/:id) remains the full management view and a fallback for the text player.
-  // This link pauses the player first and hands over the place, so the two never play at once and nothing is lost.
-  // Desktop only, like the other local pages.
-  function textPlayerUrl(id, position) {
-    const seconds = Math.floor(Number(position) || 0);
-    return "/episodes/" + encodeURIComponent(id) + (seconds > 0 ? "?t=" + seconds : "");
-  }
-
-  function legacyPageLink(record, position) {
-    return isDesktop()
-      ? "<a class=\"btn btn-quiet\" data-legacy-page href=\"" + esc(textPlayerUrl(record.id, position)) + "\" title=\"Страница занятия: переименование, скачивание, исходные данные, удаление. Звук здесь встанет на паузу.\">Страница занятия</a>"
-      : "";
   }
 
   // The mini player appears on every screen except the full player, unless the learner has hidden it. Hidden, it stays
@@ -1520,7 +1543,20 @@
   let lastQueueKey = "";
   let lastErrorKey = "";
   let lastMiniDismissed = false;
+  function syncTablePlayerLinks(state) {
+    if (ui.route.name !== "lessons" || ui.library.view !== "table" || !state.currentId) {
+      return;
+    }
+    doc.querySelectorAll(".lessons-table a[data-player-link-id]").forEach(function (link) {
+      const id = link.getAttribute("data-player-link-id");
+      if (state.currentId === id) {
+        link.href = buildPlayerUrl(id, state.position);
+      }
+    });
+  }
+
   function onPlayerChange(state) {
+    syncTablePlayerLinks(state);
     const queueKey = state.queue.map(function (entry) { return entry.id; }).join(",");
     const errorKey = state.error ? state.error.id + state.error.message : "";
     if (state.currentId !== lastId || queueKey !== lastQueueKey || errorKey !== lastErrorKey) {
@@ -1838,16 +1874,9 @@
   }
 
   doc.addEventListener("click", function (event) {
-    // The player screen is not re-rendered on every tick, so the link to the episode page takes the place at the click,
-    // and this page's audio is paused (saving the place) before the page is left.
-    const pageLink = event.target.closest ? event.target.closest("a[data-legacy-page]") : null;
-    const playing = pageLink ? player.getState() : null;
-    if (playing && playing.current) {
-      pageLink.setAttribute("href", textPlayerUrl(playing.current.id, playing.position));
-      if (playing.playing) {
+    const reuseLink = event.target.closest ? event.target.closest("a[data-action=\"lesson-reuse\"]") : null;
+    if (reuseLink && player.getState().playing) {
         player.pause();
-      }
-      return;
     }
     const target = event.target.closest ? event.target.closest("[data-action]") : null;
     if (!target || target.disabled) {
@@ -1866,7 +1895,10 @@
 
   doc.addEventListener("change", function (event) {
     const t = event.target;
-    if (t.matches && t.matches("input[data-topic]")) {
+    if (t.id === "autoplayOnOpen") {
+      ui.autoplayOnOpen = t.checked;
+      writeStoredFlag(AUTOPLAY_ON_OPEN_KEY, ui.autoplayOnOpen);
+    } else if (t.matches && t.matches("input[data-topic]")) {
       const group = t.getAttribute("data-group");
       const set = group === "current" ? ui.practice.current : (group === "review" ? ui.practice.review : ui.practice.selected);
       if (t.checked) {
@@ -1992,9 +2024,9 @@
     });
   }
 
-  // "/?play=<id>&t=95&mode=text#/player": the local episode page hands its listener over to this player. The page has
-  // paused its own audio; here the episode opens at that place, paused (never an automatic start), in the mode the
-  // address names. Only a known, playable episode is opened; the address is cleaned at once, so a reload is an ordinary one.
+  // "/?play=<id>&t=95&mode=text#/player": the generator hands its result to this player at that place, paused
+  // (never an automatic start), in the mode the address names. Only a known, playable episode is opened; the
+  // address is cleaned at once, so a reload is an ordinary one.
   function applyHandoff() {
     let params;
     try {
@@ -2017,6 +2049,9 @@
       if (mode === "text" && transcript && isDesktop()) {
         ui.playerMode = "text";
         writePlayerMode("text");
+      }
+      if (ui.autoplayOnOpen) {
+        player.play();
       }
       go("#/player");
     }
