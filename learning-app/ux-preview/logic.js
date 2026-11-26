@@ -59,7 +59,7 @@
     return `${Math.max(1, Math.round((Number(totalSeconds) || 0) / 60))} мин`;
   }
 
-  // Topic matching lives in the shared, environment-neutral prototype/scripts/topic-matching.js
+  // Topic matching lives in the shared, environment-neutral learning-app/scripts/topic-matching.js
   // (also used by the server's library search). Only the demo-specific dialogue lookup stays here.
   const { normalizeQuery, byRecency, matchByTopics, matchMixedReview } = TopicMatching;
 

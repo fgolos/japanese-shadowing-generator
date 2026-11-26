@@ -89,7 +89,7 @@ The audio package pipeline remains separate from the text generation pipeline:
 
 ### 3. Current Frontend Controls
 
-The prototype UI in `prototype/index.html` and `prototype/scripts/app.js` currently exposes:
+The Learning App UI in `learning-app/index.html` and `learning-app/scripts/app.js` currently exposes:
 
 - Mode selector:
   - Milestone 3 generation through `POST /api/generate-lesson`.

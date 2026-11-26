@@ -4,8 +4,8 @@ Issue #49, phase B. The desktop experience has two documents:
 
 | Address | Document | What it is |
 | --- | --- | --- |
-| `/`, `/app/` | `prototype/app/index.html` | the Learning App: Главная, Практика, Мои занятия, Плеер ([LEARNING_APP.md](LEARNING_APP.md)) |
-| `/create`, `/library` | `prototype/index.html` | the local pages: the generator form and the table of saved episodes |
+| `/`, `/app/` | `learning-app/app/index.html` | the Learning App: Главная, Практика, Мои занятия, Плеер ([LEARNING_APP.md](LEARNING_APP.md)) |
+| `/create`, `/library` | `learning-app/index.html` | the local pages: the generator form and the table of saved episodes |
 
 The documents share the same frame and look. The Learning App owns the only episode player, including the
 synchronized-text mode. `/episodes/:id` is retired and returns 404; generator results and episode links open the
@@ -15,11 +15,11 @@ Learning App directly. See [LEARNING_APP.md](LEARNING_APP.md#listening-with-the-
 
 | File | Shared by both documents |
 | --- | --- |
-| `prototype/styles/tokens.css` | design tokens: colours, radius, tap size, fonts. The only place a colour token is defined |
-| `prototype/styles/shell.css` | the frame: base typography, focus ring, skip link, sidebar (brand, sections, footer note with the mode badge), content column, page title, buttons, inputs |
-| `prototype/scripts/app-shell.js` | the icon set and the sidebar markup (`AppShell.navHtml`), so the navigation cannot drift apart |
+| `learning-app/styles/tokens.css` | design tokens: colours, radius, tap size, fonts. The only place a colour token is defined |
+| `learning-app/styles/shell.css` | the frame: base typography, focus ring, skip link, sidebar (brand, sections, footer note with the mode badge), content column, page title, buttons, inputs |
+| `learning-app/scripts/app-shell.js` | the icon set and the sidebar markup (`AppShell.navHtml`), so the navigation cannot drift apart |
 
-`prototype/app/app.css` (Learning App) and `prototype/styles/main.css` (local pages) are loaded after them and
+`learning-app/app/app.css` (Learning App) and `learning-app/styles/main.css` (local pages) are loaded after them and
 hold only what their own pages add. The Learning App looks exactly as it did after phase A, except for the sidebar
 section and the «Слушать с текстом» link of that time (now a mode, see below); this was checked by comparing full-page screenshots of
 `master` and of this change pixel by pixel (Home, Practice, My lessons and the player, at 1440, 900 and 600 px).
@@ -70,10 +70,10 @@ The following table records the former page's behavior as historical context; it
 
 | Capability | Where | Phase B |
 | --- | --- | --- |
-| Text rendered by section (heading per section), one button per line | `renderTranscript` in `prototype/scripts/app.js`, model from `LessonViewModel.buildTranscriptRenderModel` | kept; restyled |
+| Text rendered by section (heading per section), one button per line | `renderTranscript` in `learning-app/scripts/app.js`, model from `LessonViewModel.buildTranscriptRenderModel` | kept; restyled |
 | Furigana: `<ruby>/<rt>/<rp>` only, anything else never becomes an element | `renderSafeRubyText` | kept |
 | Who speaks: F / M / RU / EN / 日 badge, with details for the developer on hover | `buildTranscriptRoleBadge` | kept; restyled |
-| The line being spoken is highlighted (`.active`, `aria-current`) from the sync instances | `syncNow`, `updateTranscriptHighlight`, `prototype/scripts/sync.js` | kept; restyled |
+| The line being spoken is highlighted (`.active`, `aria-current`) from the sync instances | `syncNow`, `updateTranscriptHighlight`, `learning-app/scripts/sync.js` | kept; restyled |
 | The pause after a line the learner repeats is shown as a call to repeat (`.active-call`) | same | kept; now a distinct amber state |
 | One dot per repetition: pending, speaking, your turn, done | `buildRepeatProgressForSources` | kept; restyled |
 | Click a line: seek to its first repetition and play | line click handler | kept |
@@ -111,7 +111,7 @@ Supabase or the iPhone listener: the text is read from the local library only.
 
 ## Tests
 
-- `prototype/tests/desktop-shell.ui.test.js`: shared sidebar and styles, local-page navigation, held mock generation
+- `learning-app/tests/desktop-shell.ui.test.js`: shared sidebar and styles, local-page navigation, held mock generation
   navigation, and the retired episode route returning 404.
 - A real-browser run (headless Edge, mock mode, a silent MP3 exactly as long as its sync data) covers what jsdom
   cannot: real playback moving the highlight, real scrolling, the stuck player, real history Back/Forward during a held generation, widths 900, 1024 and 1440.

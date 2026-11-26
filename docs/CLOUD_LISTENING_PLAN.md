@@ -20,8 +20,8 @@ Labels used below: **Implemented** (in this PR, tested), **Proposed** (a design,
 | Library | `runtime/library/index.json` plus one folder per episode id (UUID). Each package: `audio.mp3`, `sync.json`, `script.txt`, `generation-result.json`, `diagnostics.json`, `study.json`, and `source-inputs/` (the request, **possibly including the owner's textbook images**). Later versions live under `versions/<id>/`, `package-versions.json` names the active one. | `server/generation/libraryStore.js` |
 | Listener metadata | `GET /api/library/episodes`: lean records built from the index only. `studyReady` is true only when the recorded speech mode is real **and** generation was not mock. Topic tags are what was *requested* (`requestedTopicIds`), never proven coverage. | `libraryEpisodeView.js`, [REAL_LIBRARY_METADATA.md](REAL_LIBRARY_METADATA.md) |
 | Media | `GET\|HEAD /api/library/lessons/:id/audio` streams the active MP3 with `Accept-Ranges` and `206`/`416`. Separate `/artifacts/<requestId>/lesson.mp3` URLs are short-lived (TTL) and are **not** a publishing source. | `server/index.js` |
-| Player | Plain-DOM static app, one `<audio>` element, real `ended`/`timeupdate` events. Resume, queue, listened marks and speed live in `localStorage` (`learningApp.v1`). | `prototype/app/`, [LEARNING_APP.md](LEARNING_APP.md) |
-| Matching | Pure, environment-neutral functions in `prototype/scripts/topic-matching.js`, run on the server today and loadable in a browser. | |
+| Player | Plain-DOM static app, one `<audio>` element, real `ended`/`timeupdate` events. Resume, queue, listened marks and speed live in `localStorage` (`learningApp.v1`). | `learning-app/app/`, [LEARNING_APP.md](LEARNING_APP.md) |
+| Matching | Pure, environment-neutral functions in `learning-app/scripts/topic-matching.js`, run on the server today and loadable in a browser. | |
 | Study Context | A local file (`runtime/study-context.json`): your current lesson and topics. Desktop only. | |
 
 Consequences that shape the design:

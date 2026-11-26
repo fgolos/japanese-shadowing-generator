@@ -47,8 +47,8 @@ All automated tests pass (485 tests, 100% coverage).
    ```
 
 4. **Frontend Ready**
-   - Open `prototype/index.html` in a browser
-   - Or run through a local server: `python -m http.server 8000` (in prototype directory)
+   - Open `learning-app/index.html` in a browser
+   - Or run through a local server: `python -m http.server 8000` (in learning-app directory)
 
 ## Manual Testing Scenarios
 
@@ -58,7 +58,7 @@ All automated tests pass (485 tests, 100% coverage).
 
 **Steps:**
 
-1. Open the prototype UI
+1. Open the Learning App UI
 2. Select **"Textbook drill"** from the format dropdown
 3. Click the **image input field** and select a real Japanese textbook image with a grammar transformation exercise
 4. Verify **image preview appears** below the file input

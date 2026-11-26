@@ -26,7 +26,7 @@ Not implemented (by scope):
 
 Single Node server:
 
-- serves static frontend from `prototype/`
+- serves static frontend from `learning-app/`
 - exposes `GET /api/health`
 - exposes `POST /api/generate-lesson`
 - serves frontend/API same-origin for Milestone 2 development
@@ -34,7 +34,7 @@ Single Node server:
 
 Milestone 1 static regression path remains available with:
 
-- `npx serve prototype`
+- `npx serve learning-app`
 
 ## Provider adapter behavior
 
@@ -183,14 +183,14 @@ Added:
 - `server/generation/schema/lesson.schema.json`
 - `server/fixtures/*` Milestone 2 fixtures
 - `tests/generation/*.test.js`
-- `prototype/scripts/lesson-view-model.js`
+- `learning-app/scripts/lesson-view-model.js`
 - `docs/MILESTONE_2_RESULT.md`
 - `docs/MILESTONE_2_TEST_CHECKLIST.md`
 
 Updated:
 
-- `prototype/index.html`
-- `prototype/scripts/app.js`
+- `learning-app/index.html`
+- `learning-app/scripts/app.js`
 - `README.md`
 
 ## Tests run and results

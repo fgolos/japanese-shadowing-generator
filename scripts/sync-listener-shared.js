@@ -13,7 +13,7 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const SHARED = Object.freeze(["sync.js", "transcript-core.js"]);
-const FROM = path.join(ROOT, "prototype", "scripts");
+const FROM = path.join(ROOT, "learning-app", "scripts");
 const TO = path.join(ROOT, "listener", "js");
 
 const same = (a, b) => fs.existsSync(a) && fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));

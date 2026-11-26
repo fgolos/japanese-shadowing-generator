@@ -50,35 +50,35 @@ Confirmed in plan and implemented:
 
 ## Files created
 
-- prototype/index.html
-- prototype/styles/main.css
-- prototype/scripts/app.js
-- prototype/scripts/sync.js
-- prototype/data/lesson.mock.json
-- prototype/data/sync.mock.json
-- prototype/assets/downloads/lesson-script.txt
-- prototype/tests/sync.lookup.test.js
-- prototype/tests/sync.validation.test.js
-- prototype/tests/test-runner.html
+- learning-app/index.html
+- learning-app/styles/main.css
+- learning-app/scripts/app.js
+- learning-app/scripts/sync.js
+- learning-app/data/lesson.mock.json
+- learning-app/data/sync.mock.json
+- learning-app/assets/downloads/lesson-script.txt
+- learning-app/tests/sync.lookup.test.js
+- learning-app/tests/sync.validation.test.js
+- learning-app/tests/test-runner.html
 - README.md
 - docs/MILESTONE_1_RESULT.md
 
 ## Files updated in this fix pass
 
-- prototype/assets/audio/lesson-sample.mp3 (fully rebuilt from transcript)
-- prototype/data/lesson.mock.json (duration metadata updated)
-- prototype/data/sync.mock.json (timestamps regenerated)
-- prototype/scripts/app.js
-- prototype/scripts/rebuild-sample-audio.ps1
-- prototype/scripts/sync.js
-- prototype/styles/main.css
+- learning-app/assets/audio/lesson-sample.mp3 (fully rebuilt from transcript)
+- learning-app/data/lesson.mock.json (duration metadata updated)
+- learning-app/data/sync.mock.json (timestamps regenerated)
+- learning-app/scripts/app.js
+- learning-app/scripts/rebuild-sample-audio.ps1
+- learning-app/scripts/sync.js
+- learning-app/styles/main.css
 - docs/MILESTONE_1_TEST_CHECKLIST.md
 
 ## Tests and validation performed
 
 Automated tests:
 
-- Command: node --test "prototype/tests/*.test.js"
+- Command: node --test "learning-app/tests/*.test.js"
 - Result: pass (13/13).
 
 Audio duration and coverage:
@@ -91,7 +91,7 @@ Audio duration and coverage:
 Sample audio source and alignment method:
 
 - Source: locally synthesized from transcript text using Windows `System.Speech.Synthesis.SpeechSynthesizer` with `Microsoft Haruka Desktop` (`ja-JP`).
-- Rebuild script: `prototype/scripts/rebuild-sample-audio.ps1`.
+- Rebuild script: `learning-app/scripts/rebuild-sample-audio.ps1`.
 - Process:
   - each transcript segment is synthesized as an individual WAV in exact order,
   - fixed 350 ms pause is inserted between consecutive segments,
@@ -121,7 +121,7 @@ Offline/runtime constraints check:
 Local server behavior for media seeking:
 
 - Python `http.server` in this setup exposed an unusable seekable MP3 range (`0..0`), which broke practical seek and click-to-seek verification.
-- `npx serve prototype` provided working byte-range behavior for the same assets, and seeking/click-to-seek worked correctly.
+- `npx serve learning-app` provided working byte-range behavior for the same assets, and seeking/click-to-seek worked correctly.
 - Root cause was local media serving behavior (HTTP range handling), not synchronization logic.
 
 Editor diagnostics:
@@ -132,7 +132,7 @@ Editor diagnostics:
 
 - This is a static mock; generation does not create new content.
 - Entered topic does not change lesson content by design for Milestone 1.
-- Browser fallback test page (prototype/tests/test-runner.html) was not executed in this pass.
+- Browser fallback test page (learning-app/tests/test-runner.html) was not executed in this pass.
 - Full manual browser interaction verification for progress-bar seeking, jump controls, and transcript click-to-seek was completed with `npx serve` local serving.
 - iPhone Safari manual verification remains unverified in this environment.
 

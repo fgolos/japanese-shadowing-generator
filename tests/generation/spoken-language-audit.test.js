@@ -8,7 +8,7 @@ const { createAppServer } = require("../../server/index");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
-const { deriveEpisodeSectionLabel } = require("../../prototype/scripts/lesson-view-model");
+const { deriveEpisodeSectionLabel } = require("../../learning-app/scripts/lesson-view-model");
 const { listLearnerPracticeFormats } = require("../../server/generation/episodePracticeFormatRegistry");
 
 // Spoken language audit (issue #36). Every accepted format must speak only Russian (narrator_ru) and

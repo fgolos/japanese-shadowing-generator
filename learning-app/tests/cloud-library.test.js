@@ -1,6 +1,6 @@
 "use strict";
 
-// The page-side cloud state (prototype/app/cloud-library.js) against a stub of the local server: a sign-in that has
+// The page-side cloud state (learning-app/app/cloud-library.js) against a stub of the local server: a sign-in that has
 // run out, by its own expiry times, is never shown as current, and a status is never shown as live after that.
 
 const test = require("node:test");

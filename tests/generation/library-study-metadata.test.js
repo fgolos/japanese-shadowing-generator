@@ -315,8 +315,8 @@ test("search queries are validated: unknown, repeated or contradictory input is 
 test("the server and the UX preview share one matching implementation, and the server never loads the demo module", () => {
   const fs = require("node:fs");
   const path = require("node:path");
-  const Shared = require("../../prototype/scripts/topic-matching.js");
-  const Preview = require("../../prototype/ux-preview/logic.js");
+  const Shared = require("../../learning-app/scripts/topic-matching.js");
+  const Preview = require("../../learning-app/ux-preview/logic.js");
   assert.equal(Preview.matchByTopics, Shared.matchByTopics);
   assert.equal(Preview.matchMixedReview, Shared.matchMixedReview);
   assert.equal(Preview.normalizeQuery, Shared.normalizeQuery);
@@ -326,7 +326,7 @@ test("the server and the UX preview share one matching implementation, and the s
     assert.ok(!/ux-preview/.test(fs.readFileSync(path.join(root, file), "utf8").replace(/\/\/.*$/gm, "")), `${file} must not import the demo`);
   }
   // The preview itself holds no second copy of the rules.
-  assert.ok(!/function matchByTopics|function matchMixedReview/.test(fs.readFileSync(path.join(root, "prototype/ux-preview/logic.js"), "utf8")));
+  assert.ok(!/function matchByTopics|function matchMixedReview/.test(fs.readFileSync(path.join(root, "learning-app/ux-preview/logic.js"), "utf8")));
   // The shared module is environment-neutral.
-  assert.ok(!/localStorage|document\.|window\.|require\(/.test(fs.readFileSync(path.join(root, "prototype/scripts/topic-matching.js"), "utf8").replace(/\/\/.*$/gm, "").replace(/module\.exports/g, "")));
+  assert.ok(!/localStorage|document\.|window\.|require\(/.test(fs.readFileSync(path.join(root, "learning-app/scripts/topic-matching.js"), "utf8").replace(/\/\/.*$/gm, "").replace(/module\.exports/g, "")));
 });

@@ -6,7 +6,7 @@
 // was read from is the version the lines and timings are read from, and the audio bytes are hashed again here, so
 // text from another version of the episode can never be attached to a recording. The body is the same whitelist the
 // desktop player gets (server/generation/transcriptView.js) run through the same sanitizer the phone uses
-// (prototype/scripts/transcript-core.js): lines, furigana markup, roles and timings, and nothing else. No source
+// (learning-app/scripts/transcript-core.js): lines, furigana markup, roles and timings, and nothing else. No source
 // inputs, textbook images, prompts, diagnostics, local paths or request ids can be in it.
 //
 // Timings are published only when they are all valid, point at lines that exist, and fit the recording. Otherwise
@@ -14,7 +14,7 @@
 
 const fsp = require("node:fs/promises");
 
-const core = require("../../prototype/scripts/transcript-core");
+const core = require("../../learning-app/scripts/transcript-core");
 const { buildTranscriptPayload } = require("../generation/transcriptView");
 const { TRANSCRIPT_MAX_BYTES, canonicalJson, sha256Hex } = require("./common");
 

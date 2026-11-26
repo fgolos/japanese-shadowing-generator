@@ -39,9 +39,9 @@ active, and completed states, but no failed state.
 - Decide how the summary remains accessible after successful navigation to the
   episode; keeping a panel visible only on the now-hidden create view is not enough.
 
-Evidence: [generation UI](../prototype/scripts/app.js) (`generateMilestone2Lesson`,
+Evidence: [generation UI](../learning-app/scripts/app.js) (`generateMilestone2Lesson`,
 `updateProgressMilestoneVisuals`) and
-[progress panel markup](../prototype/index.html).
+[progress panel markup](../learning-app/index.html).
 
 ### BL-02 - Simplify the reference-image panel on `/create`
 
@@ -58,9 +58,9 @@ BL-03.
 - Remove the redundant Upload images button.
 - Preserve keyboard access and the existing upload, paste, and drag/drop flows.
 
-Evidence: [create-view markup](../prototype/index.html)
+Evidence: [create-view markup](../learning-app/index.html)
 (`universalImageDropZone`, `universalImageList`, `universalImageSelectBtn`,
-`universalImageRemoveBtn`) and [styles](../prototype/styles/main.css).
+`universalImageRemoveBtn`) and [styles](../learning-app/styles/main.css).
 
 ### BL-03 - Support multiple reference images in the browser
 
@@ -92,7 +92,7 @@ Still open:
   only. The wording that asks the model to read several images as one worksheet
   has not been run against the real model.
 
-Evidence: [browser form](../prototype/scripts/app.js)
+Evidence: [browser form](../learning-app/scripts/app.js)
 (`planReferenceImageAdditions`, `buildUniversalEpisodeRequestPayload`),
 [input contract](../server/generation/episodeInputContract.js),
 [planner input limits](AI_EPISODE_PLANNER.md),
@@ -119,7 +119,7 @@ Explore organization that accommodates:
 Compare a hierarchy, tags, collections, or a combination before choosing a data
 model. Textbook names are user metadata, not hard-coded categories.
 
-Evidence: [library UI](../prototype/index.html) and
+Evidence: [library UI](../learning-app/index.html) and
 [library storage/index](../server/generation/libraryStore.js).
 
 ### BL-05 - Save original inputs for editing and regeneration
@@ -169,7 +169,7 @@ Evidence: [universal result persistence](../server/index.js)
 (`finalizeUniversalEpisodeResult`, `buildSourceInputsForLibrary`),
 [package storage](../server/generation/libraryStore.js) (`saveLessonPackage`,
 `readLessonSourceInputs`, `replaceLessonPackage`,
-`restorePreviousLessonVersion`), and [reuse UI](../prototype/scripts/app.js)
+`restorePreviousLessonVersion`), and [reuse UI](../learning-app/scripts/app.js)
 (`reuseInputsFromCurrentEpisode`, `buildReusedInputsFormModel`,
 `startGeneration`, `restorePreviousVersionOfCurrentEpisode`).
 
@@ -225,7 +225,7 @@ and [grounding capabilities](../server/generation/groundingPolicy.js).
 | Do not require input keywords such as `Topic:` or infer Auto in browser code | Implemented at the universal input/planner boundary. The downstream audit remains BL-06. |
 | Rework controls named `textbookImageDropZone`, `textbookImagePreview`, and `textbookRequirementHint` | Those identifiers are retired. Preserve the UX intent against the current universal image panel instead (BL-02). |
 
-Evidence: [current create form](../prototype/index.html),
-[universal request builder](../prototype/scripts/app.js),
-[request-builder regression tests](../prototype/tests/app.universal-generation.test.js),
+Evidence: [current create form](../learning-app/index.html),
+[universal request builder](../learning-app/scripts/app.js),
+[request-builder regression tests](../learning-app/tests/app.universal-generation.test.js),
 and [AI planner documentation](AI_EPISODE_PLANNER.md).

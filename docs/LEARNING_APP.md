@@ -78,7 +78,7 @@ scaffold has no listening action; its card opens the text with «Читать т
   window has only «Слушать».
 
 The sidebar's brand (the logo tile and «Мой японский») is one link to Home. The sidebar and the icons are shared
-with the local pages (`prototype/scripts/app-shell.js`). Icons drawn only with lines (the plus
+with the local pages (`learning-app/scripts/app-shell.js`). Icons drawn only with lines (the plus
 of «Создать занятие», the cross of «Скрыть плеер») are marked as such there
 (`LINE_ICONS`) and stroked wherever they are used; a button that only fills its icons would show them as a blank.
 
@@ -100,7 +100,7 @@ remembered in this browser (`learningApp.playerMode`, nothing else about the epi
 before, including hiding it.
 
 What «Слушать с текстом» shows is drawn by
-`prototype/app/transcript-player.js` from the player's own state:
+`learning-app/app/transcript-player.js` from the player's own state:
 
 - Japanese with **furigana** over the kanji (`<ruby>/<rt>/<rp>` only; every other tag becomes plain text), by section,
   with who speaks (F / M / RU / EN / 日).
@@ -157,11 +157,11 @@ it, and the browser keeps neither text nor timings (only the choices above).
 Lesson links and successful generation open `/?play=<id>&t=<seconds>&mode=text#/player`. The player validates the
 episode against the local library, restores the requested place without auto-playing, and removes the handoff query
 from the address. An unknown or unplayable id is ignored. Separate tabs still coordinate playback through
-`prototype/scripts/playback-lock.js`.
+`learning-app/scripts/playback-lock.js`.
 
 ## How the player works
 
-`prototype/app/learning-player.js` drives the page's one `<audio>` element and reacts to its real
+`learning-app/app/learning-player.js` drives the page's one `<audio>` element and reacts to its real
 events: `loadedmetadata`, `timeupdate`, `ended`, `error`. There is no timer. It never plays on its
 own: only a tap starts playback. After a reload the resume episode is loaded paused, and shown in the mini
 player unless you had hidden it.
@@ -218,7 +218,7 @@ Study Context and does not generate**. Generation still needs your own click on 
 Unknown ids are refused with a message instead of being guessed. On a phone-width window the app
 shows only "Создание занятий доступно на компьютере".
 
-## Code layout (`prototype/app/`)
+## Code layout (`learning-app/app/`)
 
 | File | Role |
 | --- | --- |
@@ -234,34 +234,34 @@ shows only "Создание занятий доступно на компьют
 | `app.js` | the views and event wiring (plain DOM, no framework) |
 
 The server does not import any of it, and the app does not import `ux-preview/`. Topic matching stays
-on the server (`prototype/scripts/topic-matching.js`, shared with the preview); the app only displays
+on the server (`learning-app/scripts/topic-matching.js`, shared with the preview); the app only displays
 the server's validated results.
 
 ## Tests
 
 - `tests/generation/library-audio-endpoint.test.js`: real HTTP: headers, HEAD, Range 200/206/416, id
   validation, 404s, new version after regeneration, study-ready classification, `ready=true`.
-- `prototype/tests/learning-player.test.js`: the player against a fake audio element, including hiding the mini
+- `learning-app/tests/learning-player.test.js`: the player against a fake audio element, including hiding the mini
   player (what is kept, what brings it back, what does not, a reload).
-- `prototype/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
+- `learning-app/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
   default card view and expanded-table sorting, selected-only downloads and confirmed selected-only deletion,
   `/library` compatibility,
   handoff, Russian-only copy, Home listening/lesson/queue behavior, hiding the mini player (pause, place, queue,
   reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
-- `prototype/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
+- `learning-app/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
-- `prototype/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, generation navigation, and
+- `learning-app/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, generation navigation, and
   the retired episode route returning 404 ([DESKTOP_UI.md](DESKTOP_UI.md)).
-- `prototype/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
+- `learning-app/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
   an unbroken position across mode switches, the queue and resume in both modes, hiding the mini player, active line,
   repeat pause and dots, line seeking, follow and «К текущей фразе», ±5 s, text-only, missing, damaged and stale data,
   hostile markup, a late response for an episode already left, generator handoff and the one-voice lock.
-- `prototype/tests/transcript-core.test.js`, `prototype/tests/playback-lock.test.js`,
+- `learning-app/tests/transcript-core.test.js`, `learning-app/tests/playback-lock.test.js`,
   `tests/generation/transcript-endpoint.test.js`: the shared transcript logic (ruby, repeat dots, highlight, data
   limits), the lock, and the endpoint (whitelist, guard, ids, damaged files, revisions: pinned audio and text, 410
   for a version no longer stored, 400 for malformed ones, restore).
-- `prototype/tests/audio-revision.ui.test.js`: two versions of one episode with different sentences and timings and the
+- `learning-app/tests/audio-revision.ui.test.js`: two versions of one episode with different sentences and timings and the
   same length of audio. Version A plays, B becomes active, then the text mode is entered: B's timings cannot highlight
   or seek A's audio; after a reload B is in step; restoring an older version; a version that is no longer stored says
   so with no cues; audio without a revision and an answer for another revision get no cues; the races in the text view

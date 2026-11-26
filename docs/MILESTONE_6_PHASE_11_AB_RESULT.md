@@ -76,7 +76,7 @@ Manual smoke validation outcome:
 
 Commands used for validation during this phase:
 
-1. `node --test "prototype/tests/*.test.js"`
+1. `node --test "learning-app/tests/*.test.js"`
 2. `node --test tests/generation/server-api.test.js`
 3. `npm test`
 
@@ -107,9 +107,9 @@ Backend/API:
 
 Frontend:
 
-3. `prototype/index.html`
-4. `prototype/scripts/app.js`
-5. `prototype/scripts/lesson-view-model.js`
-6. `prototype/styles/main.css`
-7. `prototype/tests/app.settings.test.js`
-8. `prototype/tests/lesson-view-model.phase7.test.js`
+3. `learning-app/index.html`
+4. `learning-app/scripts/app.js`
+5. `learning-app/scripts/lesson-view-model.js`
+6. `learning-app/styles/main.css`
+7. `learning-app/tests/app.settings.test.js`
+8. `learning-app/tests/lesson-view-model.phase7.test.js`

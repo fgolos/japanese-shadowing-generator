@@ -13,7 +13,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { buildPracticeRequest, indexCatalog } = require("../../prototype/scripts/study-context.js");
+const { buildPracticeRequest, indexCatalog } = require("../../learning-app/scripts/study-context.js");
 const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
 const { adaptEpisodePlanToGenerationInput } = require("../../server/generation/episodePlanToGenerationInputAdapter");
 const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");

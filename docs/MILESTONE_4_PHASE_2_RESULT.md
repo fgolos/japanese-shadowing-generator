@@ -8,7 +8,7 @@ Phase 2 frontend controls were implemented for prototype lesson generation reque
 
 Implemented items:
 
-- Added generation controls to the prototype UI for:
+- Added generation controls to the Learning App UI for:
   - target duration
   - learner level
   - lesson focus
@@ -77,14 +77,14 @@ Frontend normalizes to supported values and backend defaults before sending, so 
 
 Frontend prototype:
 
-- `prototype/index.html`
-- `prototype/styles/main.css`
-- `prototype/scripts/app.js`
+- `learning-app/index.html`
+- `learning-app/styles/main.css`
+- `learning-app/scripts/app.js`
 
 Frontend tests:
 
-- `prototype/tests/app.settings.test.js` (new)
-- `prototype/tests/lesson-view-model.phase7.test.js`
+- `learning-app/tests/app.settings.test.js` (new)
+- `learning-app/tests/lesson-view-model.phase7.test.js`
 
 Documentation:
 

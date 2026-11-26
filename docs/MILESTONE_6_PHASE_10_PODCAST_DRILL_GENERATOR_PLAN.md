@@ -17,7 +17,7 @@ In scope:
 Out of scope:
 
 - Public API behavior changes.
-- Frontend controls, prototype/player changes, or UI rendering changes.
+- Frontend controls, learning-app/player changes, or UI rendering changes.
 - Library or persistence changes.
 - Azure calls, audio synthesis, audio assembly, or artifact writes.
 - Fake audio/script/sync URLs or fake library/artifact identifiers.
@@ -236,8 +236,8 @@ Optional if needed for test fixtures only:
 Must not change in Phase 10:
 
 1. server/index.js
-2. prototype/scripts/app.js
-3. prototype/styles and player-related frontend files
+2. learning-app/scripts/app.js
+3. learning-app/styles and player-related frontend files
 4. library and persistence modules
 5. Azure and speech runtime modules
 6. audio assembly and artifact store modules

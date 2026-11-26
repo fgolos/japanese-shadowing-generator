@@ -1,6 +1,6 @@
 /* The private iPhone listener. Mobile first, self-contained (this folder is deployed on its own: no shared files,
    no web fonts, no images, no third-party origin). The look follows the Windows Learning App: warm paper, navy
-   accents, restrained red for the playback controls. Tokens are the same names and values as prototype/styles/tokens.css. */
+   accents, restrained red for the playback controls. Tokens are the same names and values as learning-app/styles/tokens.css. */
 
 :root {
   --paper: #faf7f2;

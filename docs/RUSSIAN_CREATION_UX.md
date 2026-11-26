@@ -120,13 +120,13 @@ after the first live run (checklist below).
 
 The creation page, the Study Context card and picker, progress stages, errors, confirmation dialogs and
 accessibility labels are Russian. Server error messages are English and developer-facing, so the page never
-shows them: it shows a Russian explanation chosen from the error code (`prototype/scripts/ru-messages.js`)
+shows them: it shows a Russian explanation chosen from the error code (`learning-app/scripts/ru-messages.js`)
 plus the technical codes. Free-text reviewer notes, when the server provides some, are shown after the
 Russian explanation under "Техническая подробность". The request text that the "Практика текущего урока"
 button prepares is an instruction to the AI (English), editable and labelled as such; it is not UI copy.
 
-Tests: `prototype/tests/study-context.ui.test.js` ("the creation page is Russian…"),
-`prototype/tests/learning-app.ui.test.js` (Russian-only copy, the mode notice, routes),
+Tests: `learning-app/tests/study-context.ui.test.js` ("the creation page is Russian…"),
+`learning-app/tests/learning-app.ui.test.js` (Russian-only copy, the mode notice, routes),
 `tests/generation/runtime-mode.test.js` (resolver, no secrets in output, no outbound calls in mock),
 `tests/generation/learner-format-policy.test.js` (four formats, retired formats refused).
 

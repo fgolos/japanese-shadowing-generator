@@ -32,7 +32,7 @@ Reference sources:
 - `server/generation/schema/lesson.schema.json`
 - `server/generation/durationReview.js`
 - `server/generation/validators/naturalnessValidator.js`
-- `prototype/scripts/lesson-view-model.js`
+- `learning-app/scripts/lesson-view-model.js`
 - `tests/generation/server-api.test.js`
 - `tests/generation/server-phase6-api.test.js`
 - `tests/generation/service-flow.test.js`

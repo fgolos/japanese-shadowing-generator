@@ -44,7 +44,7 @@ Use one local Node server for normal Milestone 2 development.
   - GET /api/health
 - Frontend and API are same-origin in Milestone 2 development.
 - No CORS requirement for the default local Milestone 2 workflow.
-- Keep npx serve prototype only for Milestone 1 regression testing.
+- Keep npx serve learning-app only for Milestone 1 regression testing.
 
 ### Why
 
@@ -510,8 +510,8 @@ Milestone 2 is accepted when:
 
 ### Change
 
-- prototype/scripts/app.js (same-origin API generation flow + truthful generic status + repair indicator + no-audio messaging)
-- prototype/index.html (generation status text and Milestone 3 audio note)
+- learning-app/scripts/app.js (same-origin API generation flow + truthful generic status + repair indicator + no-audio messaging)
+- learning-app/index.html (generation status text and Milestone 3 audio note)
 - README.md (single-server Milestone 2 run instructions and env setup; keep npx serve path for M1 regression)
 - docs/MILESTONE_2_PLAN.md
 
@@ -544,15 +544,15 @@ From repository root (examples, no cloud provisioning):
 - Run Milestone 2 local same-origin server (static + API):
   - npm run dev
 - Milestone 1 regression-only static hosting:
-  - npx serve prototype
+  - npx serve learning-app
 - Run automated tests:
-  - node --test "prototype/tests/*.test.js"
+  - node --test "learning-app/tests/*.test.js"
   - node --test "tests/generation/*.test.js"
 
 Note:
 
 - Exact command names depend on scripts introduced during implementation.
-- Keep npx serve prototype available for Milestone 1 regression testing only.
+- Keep npx serve learning-app available for Milestone 1 regression testing only.
 
 ---
 

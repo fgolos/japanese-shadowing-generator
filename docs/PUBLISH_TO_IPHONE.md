@@ -271,8 +271,8 @@ phone, and a second account. The library on this PC stays the source of truth.
   nothing-to-do, referenced objects never removed, hostile requests, busy protection, republishing afterwards. **Resuming an interrupted
   removal:** after a restart (a fresh service with nothing in memory) the plan names only the files that are left and removes only them,
   the no-op check of an episode that has nothing in the cloud, and leftovers of the only episode (the last-episode guard does not block them).
-- `prototype/tests/cloud-library.test.js`: the page-side state: a sign-in past its idle or absolute time is not shown as current, and the page asks the server again at expiry.
-- `prototype/tests/publish-ui.test.js`: the account bar, the badges and the dialog end to end in jsdom against the real server:
+- `learning-app/tests/cloud-library.test.js`: the page-side state: a sign-in past its idle or absolute time is not shown as current, and the page asks the server again at expiry.
+- `learning-app/tests/publish-ui.test.js`: the account bar, the badges and the dialog end to end in jsdom against the real server:
   journey, two episodes with one password, switching episodes, statuses and historical labels, wrong password, unconfigured,
   re-approval, stale plan and retry, lost connection, nothing-to-do, Escape, phone width, foreign requests; removal: visibility of the
   button, the read-only plan, the confirmation word, the full removal and badge, the last-episode step, stale and partial failures, expired sign-in;

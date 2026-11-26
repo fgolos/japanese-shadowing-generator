@@ -1,4 +1,4 @@
-/* The local desktop pages served from prototype/index.html: the saved-episodes table (/library), the
+/* The local desktop pages served from learning-app/index.html: the saved-episodes table (/library), the
    generator form (/create) and the retired episode view, which is not served at /episodes/:id.
    Colours, radii and fonts come from tokens.css; the frame, sidebar, buttons and inputs from shell.css.
    This file holds only what these pages add. */

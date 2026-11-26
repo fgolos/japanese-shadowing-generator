@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { deriveSectionLabel, buildLessonRenderModel } = require("../../prototype/scripts/lesson-view-model.js");
+const { deriveSectionLabel, buildLessonRenderModel } = require("../../learning-app/scripts/lesson-view-model.js");
 
 test("UI section-label mapping derives labels from type", () => {
   assert.equal(deriveSectionLabel("introduction"), "Introduction");

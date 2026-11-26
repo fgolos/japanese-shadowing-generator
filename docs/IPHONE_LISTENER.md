@@ -117,7 +117,7 @@ that keeps furigana above the text are untouched, and so are the active-line hig
 | **What is stored in the browser** | Only the two display choices above (`listener-view`, `listener-furigana`) in `localStorage`, plus what was stored before (`sessionStorage`: the session and `listener-progress`). Never text, ids, titles or tokens. |
 
 **The shared scripts.** `listener/` is deployed as a folder of its own, so `js/sync.js` and `js/transcript-core.js` are **copies** of
-`prototype/scripts/`. `tests/generation/listener-shared.test.js` fails if a copy differs from its original; after editing an original
+`learning-app/scripts/`. `tests/generation/listener-shared.test.js` fails if a copy differs from its original; after editing an original
 run `node scripts/sync-listener-shared.js`.
 
 ### Release and live check (C2)

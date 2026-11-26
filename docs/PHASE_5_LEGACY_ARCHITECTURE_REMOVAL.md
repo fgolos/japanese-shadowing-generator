@@ -30,7 +30,7 @@ Server modules:
 
 Browser modules:
 
-- `prototype/scripts/generationModelConfig.js`
+- `learning-app/scripts/generationModelConfig.js`
 
 Server code (`server/index.js`):
 
@@ -43,7 +43,7 @@ Server code (`server/index.js`):
   `episodeGenerationService` (the scaffolding `episodePreviewService` was
   dropped).
 
-Browser code (`prototype/scripts/app.js`):
+Browser code (`learning-app/scripts/app.js`):
 
 - `GENERATION_FORMATS`, `CONTENT_SOURCES`, the `generationModel` resolver,
   `resolveLegacySourceAndPractice`, `buildGenerationRequestPayload`,

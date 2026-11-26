@@ -11,11 +11,11 @@ Implemented items:
 - Added backend naturalness review validator (`server/generation/validators/naturalnessValidator.js`).
 - Added 6 new naturalness warning codes to `server/generation/constants.js`.
 - Integrated naturalness review into `generateLessonService.js`; result appears in `validationMeta.naturalnessReview` on successful generation.
-- Extended `buildDeveloperReviewModel` in `prototype/scripts/lesson-view-model.js` to include `naturalnessReviewSummary`.
-- Extended `renderDeveloperReviewPanel` in `prototype/scripts/app.js` to surface naturalness findings in the existing review panel.
+- Extended `buildDeveloperReviewModel` in `learning-app/scripts/lesson-view-model.js` to include `naturalnessReviewSummary`.
+- Extended `renderDeveloperReviewPanel` in `learning-app/scripts/app.js` to surface naturalness findings in the existing review panel.
 - Added backend unit tests for each heuristic (`tests/generation/naturalness-validator.test.js`).
 - Added service-flow tests confirming naturalness review appears on success, does not fail generation, and does not trigger repair (`tests/generation/service-flow.test.js`).
-- Added frontend model tests confirming the review panel model tolerates and summarizes `naturalnessReview` (`prototype/tests/lesson-view-model.phase7.test.js`).
+- Added frontend model tests confirming the review panel model tolerates and summarizes `naturalnessReview` (`learning-app/tests/lesson-view-model.phase7.test.js`).
 
 ## Heuristics added
 
@@ -82,7 +82,7 @@ All checks are simple token-level or character-level heuristics. No model calls 
 - `naturalness review does not affect existing validation error behavior`
 - `naturalness review tolerates missing natural_speed section`
 
-### Frontend: `prototype/tests/lesson-view-model.phase7.test.js` (4 tests added)
+### Frontend: `learning-app/tests/lesson-view-model.phase7.test.js` (4 tests added)
 
 - `buildDeveloperReviewModel includes naturalness review summary when present`
 - `buildDeveloperReviewModel returns null for naturalness review when no findings`
@@ -116,14 +116,14 @@ Backend:
 
 Frontend prototype:
 
-- `prototype/scripts/lesson-view-model.js` (add `summarizeNaturalnessReview`; add `naturalnessReviewSummary` to `buildDeveloperReviewModel`)
-- `prototype/scripts/app.js` (display naturalness warning count, codes, and findings in `renderDeveloperReviewPanel`)
+- `learning-app/scripts/lesson-view-model.js` (add `summarizeNaturalnessReview`; add `naturalnessReviewSummary` to `buildDeveloperReviewModel`)
+- `learning-app/scripts/app.js` (display naturalness warning count, codes, and findings in `renderDeveloperReviewPanel`)
 
 Tests:
 
 - `tests/generation/naturalness-validator.test.js` (new)
 - `tests/generation/service-flow.test.js` (4 tests added)
-- `prototype/tests/lesson-view-model.phase7.test.js` (4 tests added)
+- `learning-app/tests/lesson-view-model.phase7.test.js` (4 tests added)
 
 Documentation:
 

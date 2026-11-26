@@ -134,7 +134,7 @@ Latest full-suite result:
 Still deferred beyond Phase 9:
 
 1. Public API exposure of episode mode selection.
-2. Frontend/prototype/player controls and episode rendering flows.
+2. Frontend/learning-app/player controls and episode rendering flows.
 3. Library/persistence changes for mixed-format episode records.
 4. Episode runtime audio synthesis and assembly.
 5. Azure voice/runtime integration for episode generation.
