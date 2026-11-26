@@ -22,7 +22,8 @@ UI: Home, Practice, My lessons, player). The player listens in two ways over one
 Learning App's unified player; the retired `/episodes/:id` route returns 404
 ([docs/DESKTOP_UI.md](docs/DESKTOP_UI.md)). One setting, `APP_MODE=mock|live`, decides whether the
 app is a free demo or really calls Azure. See
-[docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md).
+[docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md). The current keep/remove decisions and evidence for
+retired surfaces are in [docs/LEGACY_SURFACE_AUDIT.md](docs/LEGACY_SURFACE_AUDIT.md).
 
 The creation page also has a small **Study Context** card that remembers
 your Minna no Nihongo lesson, lets you tick the grammar topics the textbook lists

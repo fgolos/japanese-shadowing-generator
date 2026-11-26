@@ -327,5 +327,6 @@ tests cannot prove it.
 
 Automatic or background cloud sync, bulk cloud removal, and phone generation
 (Issue #30), a PWA or offline downloads, and replacing the legacy generator page. The old `/episodes/:id` route and
-player markup are retired; unreachable player code and styles remain in the legacy generator script for now. Showing the text on the phone, and publishing any text
+player markup and styles are retired; dormant player JavaScript remains in the legacy generator script for a focused
+call-site review. Showing the text on the phone, and publishing any text
 or timings to the cloud or the iPhone, need a separate privacy review and explicit authorization (phase C).

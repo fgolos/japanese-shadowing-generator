@@ -1,20 +1,10 @@
-/* The local desktop pages served from learning-app/index.html: the saved-episodes table (/library), the
-   generator form (/create) and the retired episode view, which is not served at /episodes/:id.
+/* The local desktop pages served from learning-app/index.html: the saved-episodes table (/library) and the
+   generator form (/create).
    Colours, radii and fonts come from tokens.css; the frame, sidebar, buttons and inputs from shell.css.
    This file holds only what these pages add. */
 
 /* Prepaint route guard: prevent library flash on hard reload of deep links. */
-html.route-episode #libraryView,
-html.route-episode #generateView {
-  display: none !important;
-}
-
-html.route-episode #playView {
-  display: flex !important;
-}
-
-html.route-create #libraryView,
-html.route-create #playView {
+html.route-create #libraryView {
   display: none !important;
 }
 
@@ -22,8 +12,7 @@ html.route-create #generateView {
   display: flex !important;
 }
 
-html.route-library #generateView,
-html.route-library #playView {
+html.route-library #generateView {
   display: none !important;
 }
 
@@ -91,39 +80,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   margin-left: auto;
 }
 
-/* The episode page: the way back sits above the title, as a link. */
-.play-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-
-.play-header .back-button {
-  grid-column: 1 / -1;
-  justify-self: start;
-  min-height: 36px;
-  padding: 0 8px 0 2px;
-  border-color: transparent;
-  background: none;
-  font-size: 0.9375rem;
-}
-
-.play-header .back-button::before {
-  content: "\2039";
-  font-size: 1.4em;
-  line-height: 1;
-  margin-top: -0.12em;
-}
-
-.play-header .back-button:hover {
-  background: none;
-  text-decoration: underline;
-}
-
-.play-header .header-actions {
-  align-self: start;
-}
-
 /* ------------------------------------------------------------------ controls these pages add */
 
 .button:disabled {
@@ -172,9 +128,8 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   color: var(--muted);
 }
 
-/* Plain notes and notices: text-only episodes, reused inputs, the result of an episode action. */
+/* Plain notes and notices: sample mode and reused inputs. */
 .sample-note,
-.episode-action-status,
 .reuse-inputs-notice {
   padding: 12px 14px;
   border-radius: 12px;
@@ -785,220 +740,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------------------ dormant legacy player styles */
-
-.play-content {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-
-/* The player stays in view while the text scrolls under it. The wrapper is a band of page colour, so the text
-   disappears cleanly behind the stuck player instead of showing around the card's corners. */
-.player-wrap {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  margin: -8px 0;
-  padding: 8px 0;
-  background: var(--paper);
-}
-
-.controls-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
-  box-shadow: 0 6px 24px rgba(27, 35, 48, 0.12);
-}
-
-.transport {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.play-pause-btn {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--vermilion);
-  color: #fff;
-  font-size: 1.25rem;
-  cursor: pointer;
-}
-
-.play-pause-btn:hover {
-  background: #9b3322;
-}
-
-.play-pause-btn .icon {
-  width: 28px;
-  height: 28px;
-  fill: currentColor;
-}
-
-.round-button {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--control-line);
-  border-radius: 50%;
-  background: var(--card);
-  color: var(--indigo-dark);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.round-button:hover {
-  background: var(--indigo-soft);
-}
-
-.round-button .icon {
-  width: 24px;
-  height: 24px;
-  fill: currentColor;
-}
-
-.round-button .skip-num {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -38%);
-  font-size: 0.625rem;
-  font-weight: 700;
-}
-
-.seek-row {
-  flex: 1 1 260px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 0.9375rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.seek-row input[type="range"] {
-  flex: 1;
-  min-width: 80px;
-  height: 44px;
-  margin: 0;
-  background: transparent;
-  accent-color: var(--vermilion);
-  cursor: pointer;
-}
-
-.speed-btn {
-  min-height: 44px;
-  min-width: 64px;
-  padding: 0 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.player-options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-}
-
-.autoplay-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-size: 0.9375rem;
-  cursor: pointer;
-  user-select: none;
-}
-
-.autoplay-toggle input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--indigo);
-}
-
-.episode-actions-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* A text-only episode has no player, and then no downloads or episode actions either. */
-#playerWrap[hidden] + .episode-actions-group {
-  display: none;
-}
-
-.episode-actions-group .button {
-  white-space: nowrap;
-}
-
-/* Reuse inputs: stays clickable when nothing is saved so it can explain why. */
-.episode-actions-group .button.is-unavailable {
-  opacity: 0.55;
-}
-
-.episode-title-input {
-  flex: 1;
-  min-width: 180px;
-  min-height: var(--tap);
-  padding: 0 14px;
-  border: 2px solid var(--indigo);
-  border-radius: 12px;
-  background: var(--card);
-  color: var(--ink);
-  font: inherit;
-  font-size: 1.25rem;
-  font-weight: 700;
-}
-
-.developer-review {
-  padding: 10px 14px;
-  border: 1px dashed var(--field-line);
-  border-radius: 12px;
-  background: var(--paper-soft);
-  font-size: 0.875rem;
-}
-
-.developer-review > summary {
-  color: var(--muted);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.developer-review-grid {
-  margin: 12px 0 0;
-  display: grid;
-  grid-template-columns: minmax(170px, 230px) 1fr;
-  gap: 6px 14px;
-}
-
-.developer-review-grid dt {
-  margin: 0;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.developer-review-grid dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
 /* ------------------------------------------------------------------ confirmation dialogs */
 
 .modal-overlay {
@@ -1089,10 +830,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
 
   .app[data-device="desktop"] main {
     padding: 16px;
-  }
-
-  .developer-review-grid {
-    grid-template-columns: 1fr;
   }
 }
 
