@@ -546,7 +546,15 @@
   function parseHash() {
     const parts = String(globalScope.location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
     const name = Object.prototype.hasOwnProperty.call(ROUTES, parts[0]) ? parts[0] : "home";
-    return { name: name, sub: parts[1] || "" };
+    let episodeId = null;
+    if (name === "player" && parts[1] === "text-only" && parts[2]) {
+      try {
+        episodeId = decodeURIComponent(parts.slice(2).join("/"));
+      } catch (_error) {
+        episodeId = null;
+      }
+    }
+    return { name: name, sub: parts[1] || "", episodeId: episodeId };
   }
 
   function go(hash) {
@@ -561,6 +569,9 @@
     ui.route = parseHash();
     if (ui.route.name === "practice" && !["lesson", "review"].includes(ui.route.sub)) {
       ui.route.sub = "lesson";
+    }
+    if (ui.route.name === "player" && ui.route.sub === "text-only") {
+      player.unload();
     }
     renderNav();
     renderMain();
@@ -596,8 +607,9 @@
     if (!transcript) {
       return;
     }
-    const holder = ui.route.name === "player" && textModeOn() ? $("#transcript", mainEl) : null;
-    const id = player.getState().currentId;
+    const textOnlyId = ui.route.name === "player" && ui.route.sub === "text-only" ? ui.route.episodeId : null;
+    const holder = ui.route.name === "player" && (textOnlyId || textModeOn()) ? $("#transcript", mainEl) : null;
+    const id = textOnlyId || player.getState().currentId;
     if (holder && id) {
       transcript.mount(holder, id);
     } else {
@@ -1455,6 +1467,23 @@
   }
 
   function viewPlayer() {
+    if (ui.route.sub === "text-only") {
+      const record = ui.route.episodeId ? data.records.get(ui.route.episodeId) : null;
+      if (!record || record.playable) {
+        return "<div class=\"page page-player\"><h1 class=\"page-title\">Занятие недоступно</h1>"
+          + "<p class=\"notice notice-error\" role=\"alert\">Это текстовое занятие больше недоступно.</p>"
+          + "<a class=\"btn btn-primary\" href=\"#/lessons\">Мои занятия</a></div>";
+      }
+      return "<div class=\"page page-player page-player-text-only\"><h1 class=\"page-title\">Занятие</h1>"
+        + "<section class=\"now card\" aria-labelledby=\"now-h\">"
+        + "<p id=\"textOnlyNotice\" class=\"notice\" role=\"status\">Только текст, звука нет. Ниже показан текст занятия.</p>"
+        + "<h2 id=\"now-h\" class=\"now-title\">" + rich(record.title) + "</h2>"
+        + topicChips(record, 4)
+        + "<div class=\"secondary\">" + episodeActionsMenu(record) + "</div>"
+        + "</section>"
+        + "<section class=\"card transcript\" id=\"transcript\" aria-label=\"Текст занятия\"></section>"
+        + "<a class=\"btn btn-quiet\" href=\"#/lessons\">Вернуться к занятиям</a></div>";
+    }
     const state = player.getState();
     const record = state.current;
     const queueHtml = state.queue.length > 0
@@ -2045,6 +2074,12 @@
     } catch (_error) {
       // Not supported in every test DOM.
     }
+    const record = data.records.get(id);
+    if (record && !record.playable) {
+      player.unload();
+      go("#/player/text-only/" + encodeURIComponent(id));
+      return;
+    }
     if (player.openAt(id, Number.isFinite(seconds) && seconds > 0 ? seconds : 0)) {
       if (mode === "text" && transcript && isDesktop()) {
         ui.playerMode = "text";
@@ -2074,7 +2109,9 @@
       // Forget saved queue/resume entries that no longer exist or are not study-ready, then
       // show the resume episode (paused) so a reload never loses the place.
       player.reconcile();
-      player.prepareResume();
+      if (ui.route.name !== "player" || ui.route.sub !== "text-only") {
+        player.prepareResume();
+      }
       applyHandoff();
     } else {
       data.loadError = true;

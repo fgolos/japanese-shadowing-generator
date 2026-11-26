@@ -643,8 +643,8 @@ test("from a generator handoff: the episode opens paused at the handed-over plac
     assert.equal(audioOf(bad).currentTime, 0);
     assert.equal(bad.$("#modeAudio").getAttribute("aria-pressed"), "true", "no mode named: the remembered one");
 
-    // Unknown ids, a text-only episode and a made-up id open nothing, and still clean the address.
-    for (const id of ["99999999-9999-4999-8999-999999999999", ids.textOnly, "../../etc/passwd", "<script>"]) {
+    // Unknown ids and made-up ids open nothing, and still clean the address.
+    for (const id of ["99999999-9999-4999-8999-999999999999", "../../etc/passwd", "<script>"]) {
       const none = await open(url(encodeURIComponent(id), "&t=5&mode=text"), { storage: { [STORE]: savedState(ids) } });
       await waitFor(() => none.$("#main").getAttribute("data-view"), "the app");
       await new Promise((resolve) => setTimeout(resolve, 80));
@@ -652,6 +652,119 @@ test("from a generator handoff: the episode opens paused at the handed-over plac
       assert.equal(stored(none).positions[ids.drill], 9, "the saved place is untouched");
       assert.equal(none.media.plays, 0);
     }
+  });
+});
+
+test("successful scaffold generation opens its text in the unified app without audio controls", async () => {
+  const generatedTitle = "Сгенерировано без звука";
+  const orchestrator = {
+    async generate() {
+      return {
+        ok: true,
+        generationResult: {
+          status: "ok",
+          requestId: "scaffold-ui-test",
+          generationResult: {
+            kind: "episode_v1_scaffolding",
+            formatVersion: "episode_v1",
+            episode: {
+              formatVersion: "episode_v1",
+              format: "podcast_drill",
+              episode_type: "progressive_grammar_drill",
+              title: generatedTitle,
+              topic: "practice",
+              language: "ja",
+              sections: [{
+                id: "text",
+                type: "setup",
+                steps: [{ id: "line", role: "narrator_ru", interaction: "listen", text: "Текстовый результат", repeatCount: 1, pauseAfterMs: 0 }]
+              }]
+            }
+          },
+          validationMeta: { settings: { targetDurationSec: 300 }, errorCodes: [] }
+        }
+      };
+    }
+  };
+
+  await withServer(async ({ open, origin, ids }) => {
+    const response = await fetch(`${origin}/api/generate-episode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: { text: "practice", images: [] }, practiceFormat: "auto", targetDurationSec: 300 })
+    });
+    const generated = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(generated.status, "ok");
+    const page = await open(`/?play=${generated.lessonId}&mode=text#/player`, { storage: { [STORE]: savedState(ids) } });
+    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the generated text-only episode");
+
+    assert.match(text(page), new RegExp(generatedTitle));
+    assert.match(text(page), /Текстовый результат/);
+    assert.match(page.$("#textOnlyNotice").textContent, /Только текст, звука нет/);
+    assert.match(page.$("#now-h").textContent, new RegExp(generatedTitle), "the saved resume episode is not shown instead");
+    assert.equal(page.$("#playBtn"), null);
+    assert.equal(page.$("#seek"), null);
+    assert.equal(page.$("#modeAudio"), null);
+    assert.equal(page.$("#modeText"), null);
+    assert.equal(page.media.plays, 0);
+    assert.equal(page.dom.window.LearningApp.player.getState().currentId, null, "no other episode remains loaded");
+    assert.equal(audioOf(page).getAttribute("src"), null);
+    assert.equal(stored(page).resumeId, ids.drill, "the previous study resume is preserved");
+    page.key("Space");
+    assert.equal(page.media.plays, 0, "keyboard playback shortcuts cannot start another episode");
+    const generatedMenu = page.$(".episode-actions-menu");
+    assert.ok(generatedMenu, "management actions remain available");
+    assert.ok(generatedMenu.querySelector('[data-action="lesson-rename"]'));
+    assert.ok(generatedMenu.querySelector('[data-action="lesson-delete"]'));
+    const location = new URL(page.dom.window.location.href);
+    assert.equal(location.search, "", "the one-time handoff is cleaned");
+    assert.equal(location.hash, `#/player/text-only/${generated.lessonId}`);
+
+    const reloaded = await open(location.pathname + location.search + location.hash, { storage: { [STORE]: savedState(ids) } });
+    await waitFor(() => reloaded.$("#textOnlyNotice") && lineIds(reloaded).length > 0, "the text-only episode after reload");
+    assert.match(reloaded.$("#now-h").textContent, new RegExp(generatedTitle));
+    assert.equal(reloaded.$("#playBtn"), null);
+    assert.equal(reloaded.media.plays, 0);
+    assert.equal(reloaded.dom.window.LearningApp.player.getState().currentId, null);
+  }, { plannedEpisodeOrchestrator: orchestrator });
+});
+
+test("a saved text-only episode opens from the legacy library table without starting another episode", async () => {
+  await withServer(async ({ open, ids }) => {
+    const library = await open("/library");
+    const link = await waitFor(() => library.$(`.library-table-topic-link[href^="/?play=${ids.textOnly}"]`), "the text-only library link");
+    const page = await open(link.getAttribute("href"), { storage: { [STORE]: savedState(ids) } });
+    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the saved text-only episode");
+
+    assert.equal(page.$("#now-h").textContent, "Только текст", "the saved resume episode is not shown instead");
+    assert.match(page.$("#textOnlyNotice").textContent, /Только текст, звука нет/);
+    assert.equal(page.$("#playBtn"), null);
+    assert.equal(page.media.plays, 0);
+    assert.equal(page.dom.window.LearningApp.player.getState().currentId, null);
+    const savedMenu = page.$(".episode-actions-menu");
+    assert.ok(savedMenu, "management actions remain available");
+    assert.ok(savedMenu.querySelector('[data-action="lesson-rename"]'));
+    assert.ok(savedMenu.querySelector('[data-action="lesson-delete"]'));
+  });
+});
+
+test("direct navigation to a text-only route stops the currently playing episode", async () => {
+  await withServer(async ({ open, ids }) => {
+    const page = await openPlayer(open, ids);
+    page.$("#playBtn").click();
+    assert.equal(page.media.plays, 1);
+    assert.equal(audioOf(page).paused, false);
+
+    page.dom.window.location.hash = `#/player/text-only/${encodeURIComponent(ids.textOnly)}`;
+    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the directly opened text-only episode");
+
+    assert.equal(page.dom.window.LearningApp.player.getState().currentId, null);
+    assert.equal(audioOf(page).paused, true);
+    assert.equal(audioOf(page).getAttribute("src"), null);
+    assert.equal(page.media.plays, 1, "keyboard shortcuts cannot restart hidden audio");
+    page.key("Space");
+    assert.equal(page.media.plays, 1);
   });
 });
 

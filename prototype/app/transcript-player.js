@@ -79,8 +79,11 @@
     }
 
     // The revision of the recording the player has really loaded (read from the URL it gave the audio element).
-    function loadedRevision() {
+    function loadedRevision(id) {
       const state = deps.player.getState();
+      if (id && state && state.currentId !== id) {
+        return null;
+      }
       return state && typeof state.audioRevision === "string" && state.audioRevision ? state.audioRevision : null;
     }
 
@@ -96,8 +99,8 @@
           return;
         }
         // The recording may have been replaced while the request was out: ask again for the one that is loaded now.
-        if (loadedRevision() !== current.rev && deps.player.getState().currentId === id) {
-          startLoad(id, loadedRevision());
+        if (loadedRevision(id) !== current.rev && deps.player.getState().currentId === id) {
+          startLoad(id, loadedRevision(id));
           if (stillMounted(id)) {
             paint();
           }
@@ -196,7 +199,7 @@
         const retry = container.querySelector("[data-transcript-retry]");
         if (retry) {
           retry.addEventListener("click", function () {
-            startLoad(mounted.id, loadedRevision());
+            startLoad(mounted.id, loadedRevision(mounted.id));
             paint();
           });
         }
@@ -343,11 +346,12 @@
       if (!container || !id) {
         return;
       }
-      const sameEpisode = Boolean(entry && entry.id === id && entry.rev === loadedRevision());
+      const revision = loadedRevision(id);
+      const sameEpisode = Boolean(entry && entry.id === id && entry.rev === revision);
       mounted = { id, container, body: null };
       if (!sameEpisode) {
         suspended = false;
-        startLoad(id, loadedRevision());
+        startLoad(id, revision);
       }
       paint();
     }

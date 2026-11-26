@@ -180,7 +180,7 @@ async function listenOnUsablePort(server) {
   }
 }
 
-async function withServer(fn) {
+async function withServer(fn, serverOptions) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-shell-"));
   const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
   const ids = await seed(store);
@@ -189,12 +189,12 @@ async function withServer(fn) {
     schemaVersion: 2, course: "minna_no_nihongo_2nd", currentLesson: 25, currentLessonStatus: "studying",
     currentFocusTopicIds: ["mn-25-tara"], reviewTopicIds: [], legacyFocusText: [], languageForCues: "ru"
   }));
-  const server = createAppServer({
+  const server = createAppServer(Object.assign({
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
     studyContextStore: createStudyContextStore({ filePath: studyContextFile })
-  });
+  }, serverOptions || {}));
   await listenOnUsablePort(server);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const pages = [];
