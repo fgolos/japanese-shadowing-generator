@@ -137,7 +137,8 @@ npm run dev
 
 ## Deferred
 
-- Removing obsolete player styles and unreachable script paths from the legacy shell.
+- Reviewing the dormant standalone-player JavaScript in `learning-app/scripts/app.js`; the live `/create` flow and
+  its input handoff are in the same legacy script, so that cleanup needs a focused call-site pass.
 - The table scrolls sideways inside its card in windows narrower than about 1150 px.
 - Cancelling a rename with Escape logs a harmless error in the browser console (older than this work).
 - **Phase C (iPhone):** the listener's own look, and any text or timings on the phone. Publishing transcripts or

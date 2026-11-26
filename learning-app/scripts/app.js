@@ -983,7 +983,7 @@
     }
 
     const root = globalScope.document.documentElement;
-    root.classList.remove("route-library", "route-create", "route-episode");
+    root.classList.remove("route-library", "route-create");
 
     if (!route || route.view === "library") {
       root.classList.add("route-library");

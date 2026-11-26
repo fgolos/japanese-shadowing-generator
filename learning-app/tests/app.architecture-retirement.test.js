@@ -5,9 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Phase 5 browser-side retirement assertions. These pin the removal of the
-// legacy content-source generation architecture from the browser bundle so the
-// only active generation path is the universal /api/generate-episode endpoint.
+// Browser-side retirement assertions for the legacy generation and player paths.
 
 function readAppSource() {
   return fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
@@ -15,6 +13,14 @@ function readAppSource() {
 
 function readIndexHtml() {
   return fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+}
+
+function readLegacyStyles() {
+  return fs.readFileSync(path.join(__dirname, "..", "styles", "main.css"), "utf8");
+}
+
+function readLegacySurfaceAudit() {
+  return fs.readFileSync(path.join(__dirname, "..", "..", "docs", "LEGACY_SURFACE_AUDIT.md"), "utf8");
 }
 
 test("index.html does not load the retired generationModelConfig.js script", () => {
@@ -46,4 +52,19 @@ test("the browser generates only through the universal pipeline: new episodes an
   assert.match(source, /"\/api\/library\/lessons\/" \+ encodeURIComponent\(regenerateLessonId\) \+ "\/regenerate\?streamProgress=1"/);
   // The retired legacy generation endpoint is never fetched.
   assert.equal(source.includes("/api/generate-lesson"), false);
+});
+
+test("the legacy shell stylesheet contains no retired standalone-player rules", () => {
+  assert.doesNotMatch(
+    readLegacyStyles(),
+    /route-episode|#playView|\.play-header|\.play-content|\.player-wrap|\.controls-row|\.transport|\.play-pause-btn|\.round-button|\.seek-row|\.speed-btn|\.player-options|\.autoplay-toggle|\.episode-actions-group|\.episode-title-input|\.developer-review/
+  );
+});
+
+test("the legacy surface audit records deferred owner decisions and the separate player follow-up", () => {
+  const audit = readLegacySurfaceAudit();
+  for (const surface of ["/app/", "/ux-preview/", "migrate-library-v1-to-v2.js", "#112"]) {
+    assert.ok(audit.includes(surface), `audit should account for ${surface}`);
+  }
+  assert.match(audit, /separate owner decision/i);
 });
