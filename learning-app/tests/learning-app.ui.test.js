@@ -174,6 +174,7 @@ async function withApp(options, fn) {
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
+  let cloudStatusReads = 0;
   const media = { loads: [], plays: 0, duration: 100, failing: [] };
   const pageUrl = typeof options.url === "function" ? options.url(ids) : (options.url || "/app/");
   const dom = await JSDOM.fromURL(`${origin}${pageUrl}`, {
@@ -191,13 +192,22 @@ async function withApp(options, fn) {
         calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
         if (options.verifiedCloud && String(url).startsWith("/api/publish/")) {
           const pathname = new URL(url, origin).pathname;
+          if (pathname === "/api/publish/refresh-status" && options.cloudUnavailable) {
+            return Promise.resolve({ ok: false, json: async () => ({ status: "error" }) });
+          }
+          const currentRead = cloudStatusReads;
+          if (pathname === "/api/publish/refresh-status") cloudStatusReads += 1;
+          const states = options.cloudStates || [];
+          const cloudState = states.length
+            ? states[Math.min(currentRead, states.length - 1)]
+            : (options.cloudState || "not_published");
           const payload = pathname === "/api/publish/config"
-            ? { status: "ok", configured: true, email: "owner@example.test", token: "test-token" }
+            ? { status: "ok", configured: options.cloudConfigured !== false, email: "owner@example.test", token: "test-token" }
             : {
               status: "ok",
-              session: { signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
-              check: { fresh: true, at: new Date().toISOString(), error: null },
-              episodes: Object.fromEntries(Object.values(ids).map((id) => [id, { state: options.cloudState || "not_published", differs: [] }]))
+              session: { signedIn: options.cloudSignedIn !== false, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
+              check: { fresh: options.cloudFresh !== false, at: new Date().toISOString(), error: null },
+              episodes: Object.fromEntries(Object.entries(ids).map(([key, id]) => [id, { state: (options.cloudStatesById && options.cloudStatesById[key]) || cloudState, differs: [] }]))
             };
           return Promise.resolve({ ok: true, json: async () => payload });
         }
@@ -769,6 +779,159 @@ test("the saved /library route serves the sortable table without a second player
     assert.ok(page.document.querySelector("#bulkDeleteBtn"));
     assert.equal(page.document.querySelector("#lessonAudio"), null);
     assert.equal(page.document.querySelector("#playView"), null);
+  });
+});
+
+test("the legacy /library table blocks the whole selection before confirmation when a real recording is published", async () => {
+  await withApp({
+    ...seeded,
+    legacy: true,
+    url: "/library",
+    verifiedCloud: true,
+    cloudStatesById: { both: "published" }
+  }, async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
+
+    for (const id of [page.ids.both, page.ids.tara]) {
+      const checkbox = page.document.querySelector(`input[data-library-lesson-id="${id}"]`);
+      assert.ok(checkbox, `expected selectable row for ${id}`);
+      checkbox.click();
+    }
+
+    let confirmations = 0;
+    page.dom.window.confirm = () => {
+      confirmations += 1;
+      return true;
+    };
+    page.click("#bulkDeleteBtn");
+    const status = await waitFor(() => {
+      const element = page.document.getElementById("libraryStatus");
+      return element && element.classList.contains("is-error") ? element : null;
+    }, "the visible published-recording deletion refusal");
+
+    assert.equal(status.hidden, false);
+    assert.equal(status.getAttribute("role"), "alert");
+    assert.match(status.textContent, /найдена облачная копия/);
+    assert.equal(status.querySelector("a").getAttribute("href"), "/#/lessons");
+    assert.match(status.querySelector("a").textContent, /Мои занятия/);
+
+    assert.equal(confirmations, 0);
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.tara}`)).json());
+  });
+});
+
+test("the legacy /library table deletes a verified unpublished recording only after confirmation", async () => {
+  await withApp({ ...seeded, legacy: true, url: "/library", verifiedCloud: true }, async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
+    page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
+
+    let confirmationCount = 0;
+    page.dom.window.confirm = (message) => {
+      confirmationCount += 1;
+      assert.match(message, /только с этого компьютера/);
+      return false;
+    };
+    page.click("#bulkDeleteBtn");
+    await waitFor(() => page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length === 1,
+      "the first fresh cloud check");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(confirmationCount, 1);
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0,
+      "canceling the native confirmation does not delete");
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
+
+    page.dom.window.confirm = () => {
+      confirmationCount += 1;
+      return true;
+    };
+    page.click("#bulkDeleteBtn");
+    await waitFor(() => page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length === 1,
+      "the confirmed local delete");
+    assert.equal(confirmationCount, 2);
+    assert.equal(page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length, 3,
+      "each attempt checks the cloud before confirmation and again before deletion");
+    const remaining = await (await fetch(`${page.origin}/api/library/lessons`)).json();
+    assert.ok(!remaining.lessons.some((lessonEntry) => lessonEntry.lessonId === page.ids.both));
+  });
+});
+
+test("the legacy /library table explains published, different, unknown, unconfigured, signed-out, and unavailable cloud checks visibly", async () => {
+  const scenarios = [
+    { name: "different", cloudState: "different", message: /найдена облачная копия/ },
+    { name: "unknown", cloudState: "unknown", message: /Не удалось подтвердить состояние облака/ },
+    { name: "not configured", cloudConfigured: false, message: /не настроено/ },
+    { name: "signed out", cloudSignedIn: false, message: /не подтверждён/ },
+    { name: "unavailable", cloudUnavailable: true, message: /Не удалось проверить состояние облака/ }
+  ];
+  for (const scenario of scenarios) {
+    await withApp({ ...seeded, legacy: true, url: "/library", verifiedCloud: true, ...scenario }, async (page) => {
+      await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
+      page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
+      let confirmations = 0;
+      page.dom.window.confirm = () => {
+        confirmations += 1;
+        return true;
+      };
+      page.click("#bulkDeleteBtn");
+      const status = await waitFor(() => {
+        const element = page.document.getElementById("libraryStatus");
+        return element && element.classList.contains("is-error") ? element : null;
+      }, `the visible ${scenario.name} refusal`);
+      assert.equal(status.hidden, false, `${scenario.name} refusal is not hidden`);
+      assert.equal(status.getAttribute("role"), "alert", `${scenario.name} refusal is announced`);
+      assert.match(status.textContent, scenario.message);
+      assert.equal(status.querySelector("a").getAttribute("href"), "/#/lessons");
+      assert.equal(confirmations, 0, `${scenario.name} blocks before confirmation`);
+      assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+      assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
+    });
+  }
+});
+
+test("the legacy /library table rechecks cloud status after confirmation and blocks a newly published lesson", async () => {
+  await withApp({
+    ...seeded,
+    legacy: true,
+    url: "/library",
+    verifiedCloud: true,
+    cloudStates: ["not_published", "published"]
+  }, async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
+    page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
+    page.dom.window.confirm = () => true;
+    page.click("#bulkDeleteBtn");
+    const status = await waitFor(() => {
+      const element = page.document.getElementById("libraryStatus");
+      return element && element.classList.contains("is-error") ? element : null;
+    }, "the second-check refusal");
+
+    assert.match(status.textContent, /найдена облачная копия/);
+    assert.equal(page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length, 2);
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
+  });
+});
+
+test("the legacy /library table keeps test-audio and text-only deletion available without cloud setup", async () => {
+  await withApp({ ...seeded, legacy: true, url: "/library" }, async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.tone}"]`), "the legacy test-audio row");
+    for (const id of [page.ids.tone, page.ids.text]) {
+      page.document.querySelector(`input[data-library-lesson-id="${id}"]`).click();
+    }
+    page.dom.window.confirm = () => true;
+    page.click("#bulkDeleteBtn");
+    await waitFor(() => page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length === 2,
+      "both confirmed non-managed records to be deleted");
+    assert.equal(page.calls.some((call) => call.url.startsWith("/api/publish/")), false, "non-managed records do not need cloud checks");
+    const remaining = await waitFor(async () => {
+      const payload = await (await fetch(`${page.origin}/api/library/lessons`)).json();
+      return payload.lessons.some((lessonEntry) => [page.ids.tone, page.ids.text].includes(lessonEntry.lessonId))
+        ? null
+        : payload;
+    }, "test-audio and text-only records to leave the temporary library");
+    assert.ok(!remaining.lessons.some((lessonEntry) => [page.ids.tone, page.ids.text].includes(lessonEntry.lessonId)));
   });
 });
 

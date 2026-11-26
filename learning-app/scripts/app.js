@@ -713,6 +713,7 @@
     librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     bulkDownloadMp3Btn: document.getElementById("bulkDownloadMp3Btn"),
+    libraryStatus: document.getElementById("libraryStatus"),
     libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
@@ -732,11 +733,7 @@
     regenerateConfirmModal: document.getElementById("regenerateConfirmModal"),
     regenerateConfirmMessage: document.getElementById("regenerateConfirmMessage"),
     regenerateConfirmCancel: document.getElementById("regenerateConfirmCancel"),
-    regenerateConfirmOk: document.getElementById("regenerateConfirmOk"),
-    deleteConfirmModal: document.getElementById("deleteConfirmModal"),
-    deleteConfirmMessage: document.getElementById("deleteConfirmMessage"),
-    deleteConfirmCancel: document.getElementById("deleteConfirmCancel"),
-    deleteConfirmOk: document.getElementById("deleteConfirmOk")
+    regenerateConfirmOk: document.getElementById("regenerateConfirmOk")
   };
 
   // View management for the local Library -> Generate flow.
@@ -1660,18 +1657,6 @@
       });
     }
 
-    if (dom.deleteConfirmCancel) {
-      dom.deleteConfirmCancel.addEventListener("click", function () {
-        hideDeleteConfirmModal();
-      });
-    }
-
-    if (dom.deleteConfirmOk) {
-      dom.deleteConfirmOk.addEventListener("click", async function () {
-        await confirmEpisodeDelete();
-      });
-    }
-
     // The sidebar offers ways out of this page. While an episode is being created (possibly a paid call),
     // leaving would lose its progress and its result on screen, so the browser asks first.
     globalScope.addEventListener("beforeunload", function (event) {
@@ -1739,7 +1724,28 @@
     if (!dom.libraryStatus) {
       return;
     }
-    dom.libraryStatus.textContent = String(message || "");
+    const text = String(message || "");
+    dom.libraryStatus.textContent = text;
+    dom.libraryStatus.hidden = !text;
+    dom.libraryStatus.setAttribute("role", "status");
+    dom.libraryStatus.setAttribute("aria-live", "polite");
+    dom.libraryStatus.classList.remove("is-error");
+  }
+
+  function showLibraryDeleteBlocked(message) {
+    setLibraryStatus(message);
+    if (!dom.libraryStatus) {
+      return;
+    }
+    dom.libraryStatus.setAttribute("role", "alert");
+    dom.libraryStatus.setAttribute("aria-live", "assertive");
+    dom.libraryStatus.classList.add("is-error");
+
+    const link = document.createElement("a");
+    link.href = "/#/lessons";
+    link.textContent = "Открыть «Мои занятия» для проверки облака";
+    dom.libraryStatus.appendChild(document.createTextNode(" "));
+    dom.libraryStatus.appendChild(link);
   }
 
   function updateLibraryFooterSummary() {
@@ -1971,6 +1977,7 @@
       const isSelected = state.librarySelectedLessonIds.has(lessonId);
       const row = document.createElement("tr");
       row.className = "library-row";
+      row.dataset.lessonId = lessonId;
 
       const selectCell = document.createElement("td");
       selectCell.className = "library-cell library-cell-select";
@@ -1979,6 +1986,7 @@
       selectWrap.className = "library-table-select";
       const selectCheckbox = document.createElement("input");
       selectCheckbox.type = "checkbox";
+      selectCheckbox.dataset.libraryLessonId = lessonId;
       selectCheckbox.checked = isSelected;
       selectCheckbox.setAttribute("aria-label", "Выбрать занятие " + resolveLibraryLessonDisplayName(lesson));
       selectCheckbox.addEventListener("click", function (event) {
@@ -2226,8 +2234,121 @@
       return;
     }
 
+    const safety = await verifyLibraryLessonsBeforeDelete(selectedIds);
+    if (!safety.allowed) {
+      showLibraryDeleteBlocked(safety.message);
+      return;
+    }
+
     state.pendingDeleteEpisodeIds = selectedIds;
-    showDeleteConfirmModal(selectedIds.length);
+    if (!globalScope.confirm(deleteConfirmationMessage(selectedIds.length))) {
+      state.pendingDeleteEpisodeIds = [];
+      return;
+    }
+    await confirmEpisodeDelete();
+  }
+
+  function isRealManagedLibraryLesson(lesson) {
+    if (!lesson || lesson.storageKind !== "episode_real_package") {
+      return false;
+    }
+    const stats = lesson.episodeStats && typeof lesson.episodeStats === "object"
+      ? lesson.episodeStats
+      : {};
+    const speech = String(stats.speechMode || "").trim().toLowerCase();
+    const generation = String(stats.generationMode || "").trim().toLowerCase();
+    return (speech === "azure" || speech === "real") && generation !== "" && generation !== "mock";
+  }
+
+  async function readPublishJson(method, path, body, token) {
+    const headers = {};
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    if (token) {
+      headers["X-Publish-Token"] = token;
+    }
+    try {
+      const response = await fetch(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_error) {
+        payload = null;
+      }
+      if (!response.ok || !payload || payload.status === "error") {
+        return null;
+      }
+      return payload;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function verifyLibraryLessonsBeforeDelete(selectedIds) {
+    const lessonsById = new Map((state.libraryLessons || []).map(function (lesson) {
+      return [String(lesson && lesson.lessonId || "").trim(), lesson];
+    }));
+    const realIds = selectedIds.filter(function (id) {
+      return isRealManagedLibraryLesson(lessonsById.get(id));
+    });
+
+    if (realIds.length === 0) {
+      return { allowed: true, message: "" };
+    }
+
+    const config = await readPublishJson("GET", "/api/publish/config");
+    if (!config || config.status !== "ok" || !config.configured) {
+      return {
+        allowed: false,
+        message: "Подключение к облаку не настроено. Перейдите в «Мои занятия», чтобы проверить настройки перед удалением реальных занятий."
+      };
+    }
+
+    const status = await readPublishJson("POST", "/api/publish/refresh-status", {}, config.token);
+    if (!status || status.status !== "ok") {
+      return {
+        allowed: false,
+        message: "Не удалось проверить состояние облака. Перейдите в «Мои занятия» и повторите проверку перед удалением реальных занятий."
+      };
+    }
+    if (!status.session || status.session.signedIn !== true || !status.check || status.check.fresh !== true || status.check.error) {
+      return {
+        allowed: false,
+        message: "Облачный статус не подтверждён. Перейдите в «Мои занятия», войдите в облако и повторите проверку перед удалением реальных занятий."
+      };
+    }
+
+    const episodes = status.episodes && typeof status.episodes === "object" ? status.episodes : {};
+    const blockedPublished = [];
+    const blockedUnknown = [];
+    for (const lessonId of realIds) {
+      const entry = episodes[lessonId];
+      const cloudState = entry && String(entry.state || "").trim();
+      if (cloudState === "published" || cloudState === "different") {
+        blockedPublished.push(lessonId);
+      } else if (!entry || cloudState !== "not_published") {
+        blockedUnknown.push(lessonId);
+      }
+    }
+
+    if (blockedPublished.length > 0) {
+      return {
+        allowed: false,
+        message: "Для выбранного занятия найдена облачная копия. Локальные записи не удалены. Перейдите в «Мои занятия», чтобы управлять публикацией."
+      };
+    }
+    if (blockedUnknown.length > 0) {
+      return {
+        allowed: false,
+        message: "Не удалось подтвердить состояние облака для выбранного занятия. Перейдите в «Мои занятия» и повторите проверку."
+      };
+    }
+    return { allowed: true, message: "" };
   }
 
   function sanitizeMp3DownloadNameBase(input, fallback) {
@@ -2367,32 +2488,24 @@
     setLibraryStatus("Скачано MP3: " + downloadedCount + ".");
   }
 
-  function showDeleteConfirmModal(episodeCount) {
+  function deleteConfirmationMessage(episodeCount) {
     const count = Number(episodeCount) || 1;
-    if (dom.deleteConfirmMessage) {
-      if (count === 1) {
-        dom.deleteConfirmMessage.textContent = "Удалить занятие только с этого компьютера? Облачная копия не удаляется. Это нельзя отменить.";
-      } else {
-        dom.deleteConfirmMessage.textContent = "Удалить выбранные занятия (" + count + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
-      }
-    }
-    if (dom.deleteConfirmModal) {
-      dom.deleteConfirmModal.hidden = false;
-    }
-  }
-
-  function hideDeleteConfirmModal() {
-    state.pendingDeleteEpisodeIds = [];
-    if (dom.deleteConfirmModal) {
-      dom.deleteConfirmModal.hidden = true;
-    }
+    return count === 1
+      ? "Удалить занятие только с этого компьютера? Облачная копия не удаляется. Это нельзя отменить."
+      : "Удалить выбранные занятия (" + count + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
   }
 
   async function confirmEpisodeDelete() {
     const bulkIds = state.pendingDeleteEpisodeIds.slice();
-    hideDeleteConfirmModal();
+    state.pendingDeleteEpisodeIds = [];
 
     if (bulkIds.length === 0) {
+      return;
+    }
+
+    const safety = await verifyLibraryLessonsBeforeDelete(bulkIds);
+    if (!safety.allowed) {
+      showLibraryDeleteBlocked(safety.message);
       return;
     }
 
