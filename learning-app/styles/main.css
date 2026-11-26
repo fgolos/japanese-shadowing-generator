@@ -128,6 +128,25 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   color: var(--muted);
 }
 
+.library-status {
+  margin: 0 0 1rem;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--indigo-soft);
+  color: var(--indigo-dark);
+}
+
+.library-status.is-error {
+  background: var(--vermilion-soft);
+  color: var(--vermilion-dark);
+}
+
+.library-status a {
+  display: inline-block;
+  margin-left: 0.35rem;
+  font-weight: 600;
+}
+
 /* Plain notes and notices: sample mode and reused inputs. */
 .sample-note,
 .reuse-inputs-notice {
