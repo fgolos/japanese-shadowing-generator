@@ -630,6 +630,7 @@
     // { mimeType, dataUrl, byteLength, name }.
     referenceImages: [],
     isLoadingSourceInputs: false,
+    pendingReuseRequest: null,
     // Set while the create form holds inputs reused from a saved episode:
     // { lessonId, displayName, limitations, previousVersionAvailable }.
     reuseSource: null,
@@ -902,6 +903,9 @@
   // options.historyMode = "replace" → use replaceState instead of pushState
   function applyRoute(routeLike, options) {
     const nextRoute = normalizeRoute(routeLike);
+    if (state.route && state.route.view !== nextRoute.view) {
+      state.pendingReuseRequest = null;
+    }
     state.route = nextRoute;
     applyDocumentRouteClass(nextRoute);
     updateShell();
@@ -997,6 +1001,7 @@
   }
 
   function openCreateEpisode(options) {
+    state.pendingReuseRequest = null;
     // "New" starts a fresh request. An in-flight generation keeps its form so a
     // failure still leaves the edited inputs available to retry.
     if (!state.isGenerating) {
@@ -1199,7 +1204,14 @@
   }
 
   // Fetch a saved episode's inputs on demand and open them in the create form.
-  async function reuseInputsFromLibraryLesson(lessonId) {
+  async function reuseInputsFromLibraryLesson(lessonId, request) {
+    const isCurrentRequest = function () {
+      return state.pendingReuseRequest === request && request.lessonId === lessonId
+        && state.route.view === "create" && !state.isGenerating;
+    };
+    if (!isCurrentRequest()) {
+      return;
+    }
     if (state.isLoadingSourceInputs) {
       return;
     }
@@ -1231,6 +1243,9 @@
         payload = null;
       }
 
+      if (!isCurrentRequest()) {
+        return;
+      }
       if (!response.ok || !payload || payload.status !== "ok" || !payload.sourceInputs) {
         const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
         if (errorCodes.includes("LIBRARY_SOURCE_INPUTS_NOT_FOUND")) {
@@ -1249,9 +1264,14 @@
         previousVersionAvailable
       });
     } catch (_error) {
-      showErrors([SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Попробуйте ещё раз."]);
+      if (isCurrentRequest()) {
+        showErrors([SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Попробуйте ещё раз."]);
+      }
     } finally {
       state.isLoadingSourceInputs = false;
+      if (state.pendingReuseRequest === request) {
+        state.pendingReuseRequest = null;
+      }
     }
   }
 
@@ -1313,6 +1333,7 @@
       form: {
         getText: function () { return dom.universalTextInput ? dom.universalTextInput.value : ""; },
         setText: function (text) {
+          state.pendingReuseRequest = null;
           state.enteredTopic = text;
           if (dom.universalTextInput) {
             dom.universalTextInput.value = text;
@@ -1321,6 +1342,7 @@
         },
         getFormat: function () { return dom.practiceFormatSelect ? dom.practiceFormatSelect.value : PRACTICE_FORMATS.AUTO; },
         setFormat: function (format) {
+          state.pendingReuseRequest = null;
           if (dom.practiceFormatSelect) {
             dom.practiceFormatSelect.value = format;
           }
@@ -1328,8 +1350,14 @@
         },
         isBusy: function () { return state.isGenerating; },
         isReusing: function () { return Boolean(state.reuseSource); },
-        setMixedReview: setMixedReviewIntent,
-        setStudySelection: setStudySelection
+        setMixedReview: function (intent) {
+          state.pendingReuseRequest = null;
+          setMixedReviewIntent(intent);
+        },
+        setStudySelection: function (selection) {
+          state.pendingReuseRequest = null;
+          setStudySelection(selection);
+        }
       }
     });
     studyContextController = controller;
@@ -1355,14 +1383,16 @@
 
     // Record initial route in state/UI without creating a duplicate history entry.
     applyRoute(initialRoute, { skipHistoryPush: true });
+    // Replace the initial history entry before asynchronous startup can race with navigation.
+    applyRoute(initialRoute, { historyMode: "replace" });
+    const reuseRequest = reuseInputsOnOpen ? { lessonId: reuseInputsOnOpen } : null;
+    state.pendingReuseRequest = reuseRequest;
 
     await applyMode({ skipViewSwitch: true });
     await refreshRuntimeModeBadge();
     await refreshLibraryLessons();
-    // Replace the current history entry so the initial state is properly recorded.
-    applyRoute(initialRoute, { historyMode: "replace" });
     if (reuseInputsOnOpen) {
-      await reuseInputsFromLibraryLesson(reuseInputsOnOpen);
+      await reuseInputsFromLibraryLesson(reuseInputsOnOpen, reuseRequest);
     }
 
     if (createHandoff && initialRoute.view === "create" && studyContextController && studyContextLoadPromise) {
@@ -1406,11 +1436,17 @@
         return;
       }
 
+      state.pendingReuseRequest = null;
       applyRoute(normalized, { skipHistoryPush: true });
 
     });
 
     dom.generateBtn.addEventListener("click", onGenerateClicked);
+
+    if (dom.generateView) {
+      dom.generateView.addEventListener("input", function () { state.pendingReuseRequest = null; });
+      dom.generateView.addEventListener("change", function () { state.pendingReuseRequest = null; });
+    }
 
     if (dom.retryGenerateBtn) {
       dom.retryGenerateBtn.addEventListener("click", onRetryGenerationClicked);
@@ -2590,6 +2626,7 @@
     if (!canIngestReferenceImage()) {
       return false;
     }
+    state.pendingReuseRequest = null;
 
     const messageConfig = messages && typeof messages === "object" ? messages : {};
     const candidates = Array.isArray(files) ? files.filter(Boolean) : [];
@@ -2977,6 +3014,7 @@
     if (state.isGenerating) {
       return;
     }
+    state.pendingReuseRequest = null;
 
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();

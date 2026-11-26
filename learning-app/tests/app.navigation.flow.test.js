@@ -34,7 +34,7 @@ test("saved-input reuse handoff still fetches inputs by the requested library le
   const source = readAppSource();
 
   assert.match(source, /episodeQuery\.get\("reuseFrom"\)/);
-  assert.match(source, /await reuseInputsFromLibraryLesson\(reuseInputsOnOpen\);/);
+  assert.match(source, /await reuseInputsFromLibraryLesson\(reuseInputsOnOpen, reuseRequest\);/);
   assert.match(
     source,
     /fetch\("\/api\/library\/lessons\/" \+ encodeURIComponent\(normalizedLessonId\) \+ "\/source-inputs"\)/
@@ -96,7 +96,7 @@ test("new action leaves the retired player flow and opens the create view", () =
   // then routes to the create view without restoring legacy player state.
   assert.match(
     source,
-    /function openCreateEpisode\(options\) \{\s+(?:\/\/[^\n]*\s+)*if \(!state\.isGenerating\) \{\s+endReuseInputsMode\(\);\s+\}\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
+    /function openCreateEpisode\(options\) \{\s+state\.pendingReuseRequest = null;\s+(?:\/\/[^\n]*\s+)*if \(!state\.isGenerating\) \{\s+endReuseInputsMode\(\);\s+\}\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
   );
   assert.doesNotMatch(source, /resetLoadedLessonState|currentLoadedLibraryLessonId/);
 });
