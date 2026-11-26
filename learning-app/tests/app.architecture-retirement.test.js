@@ -74,8 +74,16 @@ test("the legacy generator shell has no dormant episode-player handlers or contr
 
 test("the legacy surface audit records deferred owner decisions and the separate player follow-up", () => {
   const audit = readLegacySurfaceAudit();
-  for (const surface of ["/app/", "/ux-preview/", "migrate-library-v1-to-v2.js", "#112"]) {
+  for (const surface of ["/app/", "/ux-preview/", "#112"]) {
     assert.ok(audit.includes(surface), `audit should account for ${surface}`);
   }
   assert.match(audit, /separate owner decision/i);
+});
+
+test("the v1 to v2 library migration utility is absent", () => {
+  const repoRoot = path.join(__dirname, "..", "..");
+  assert.equal(fs.existsSync(path.join(repoRoot, "scripts", "migrate-library-v1-to-v2.js")), false);
+
+  const audit = readLegacySurfaceAudit();
+  assert.match(audit, /removed.*migrate-library-v1-to-v2\.js/i);
 });

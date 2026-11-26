@@ -355,6 +355,47 @@ test("library store: list normalizes stale duplicated displayName entries", asyn
   assert.equal(indexContent.lessons[0].displayName, "Form Transformation: polite -> casual (丁寧形 -> 普通形)");
 });
 
+test("library store: temporary old-format index keeps title favorite and play metadata", async () => {
+  const tempDir = makeTempDir("lib-store-old-format-");
+  const lessonId = "22222222-2222-4222-8222-222222222222";
+  fs.mkdirSync(path.join(tempDir, lessonId), { recursive: true });
+  fs.writeFileSync(path.join(tempDir, "index.json"), JSON.stringify({
+    version: 1,
+    lastUpdatedAt: "2026-11-26T21:00:00.000Z",
+    lessons: [{
+      lessonId,
+      generationRequestId: "req-old-format",
+      formatVersion: "episode_v1",
+      episodeType: "podcast_drill",
+      title: "Старое название занятия",
+      topic: "travel",
+      estimatedDurationSec: 300,
+      actualAudioDurationSec: 12,
+      storageKind: "episode_real_package",
+      isFavorite: true,
+      episodeStats: {
+        type: "playback_ready",
+        estimatedDurationSec: 300,
+        actualAudioDurationSec: 12,
+        playCount: 3
+      },
+      createdAt: "2026-11-26T20:00:00.000Z",
+      savedAt: "2026-11-26T21:00:00.000Z"
+    }]
+  }, null, 2), "utf8");
+
+  const store = createLibraryStore({ libraryRoot: tempDir });
+  const [entry] = await store.listLessons();
+
+  assert.equal(entry.title, "Старое название занятия");
+  assert.equal(entry.displayName, "Старое название занятия - travel");
+  assert.equal(entry.topic, "travel");
+  assert.equal(entry.isFavorite, true);
+  assert.equal(entry.episodeStats.estimatedDurationSec, 300);
+  assert.equal(entry.episodeStats.actualAudioDurationSec, 12);
+  assert.equal(entry.episodeStats.playCount, 3);
+});
+
 test("library store: read returns complete episode preview data", async () => {
   const tempDir = makeTempDir("lib-store-");
   const store = createLibraryStore({ libraryRoot: tempDir });
