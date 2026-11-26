@@ -772,6 +772,38 @@ test("the saved /library route serves the sortable table without a second player
   });
 });
 
+test("the legacy /library table blocks the whole selection before confirmation when a real recording is published", async () => {
+  await withApp({
+    ...seeded,
+    legacy: true,
+    url: "/library",
+    verifiedCloud: true,
+    cloudState: "published"
+  }, async (page) => {
+    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
+
+    for (const id of [page.ids.both, page.ids.tara]) {
+      const checkbox = page.document.querySelector(`input[data-library-lesson-id="${id}"]`);
+      assert.ok(checkbox, `expected selectable row for ${id}`);
+      checkbox.click();
+    }
+
+    let confirmations = 0;
+    page.dom.window.confirm = () => {
+      confirmations += 1;
+      return true;
+    };
+    page.click("#bulkDeleteBtn");
+    await waitFor(() => /Сначала удалите облачную копию/.test(page.document.getElementById("errorList").textContent),
+      "the published-recording deletion refusal");
+
+    assert.equal(confirmations, 0);
+    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
+    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.tara}`)).json());
+  });
+});
+
 test("Practice: the current lesson is preselected and exact matches come before partial ones, with real titles and ids", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
