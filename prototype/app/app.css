@@ -61,6 +61,27 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+.episode-actions-menu { position: relative; }
+.episode-actions-menu > summary {
+  display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 10px;
+  border: 1px solid var(--control-line); border-radius: 22px; background: #fff;
+  color: var(--indigo-dark); font-size: 1.25rem; font-weight: 700; cursor: pointer; list-style: none;
+}
+.episode-actions-menu > summary::-webkit-details-marker { display: none; }
+.episode-actions-menu > summary:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.episode-menu-items {
+  position: absolute; z-index: 12; top: calc(100% + 4px); right: 0; min-width: 240px; padding: 6px;
+  display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); box-shadow: 0 8px 24px rgba(27, 35, 48, 0.18);
+}
+.episode-menu-items a, .episode-menu-items button {
+  display: flex; align-items: center; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+.episode-menu-items a:hover, .episode-menu-items button:hover { background: var(--hover); }
+.episode-menu-items a:focus-visible, .episode-menu-items button:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; }
+.episode-menu-items .is-danger { color: var(--vermilion-dark); }
+
 .cloud-toggle {
   display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px;
   border: 1px solid var(--control-line); border-radius: 22px; background: #fff;

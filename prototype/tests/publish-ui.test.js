@@ -261,11 +261,24 @@ test("the expanded table keeps cloud statuses, refresh, publish and leftover che
   });
 });
 
+async function assertSingleLocalDeletionBlocked(page, id) {
+  page.dom.window.LearningApp.player.pause();
+  let confirmations = 0;
+  page.dom.window.confirm = () => { confirmations += 1; return true; };
+  const before = page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length;
+  const button = await waitFor(() => page.document.querySelector(`[data-episode="${id}"] [data-action="lesson-delete"]`), "the local-delete menu action");
+  button.click();
+  assert.equal(confirmations, 0, "unsafe single deletion is blocked before confirmation");
+  assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, before);
+  assert.ok((await page.libraryStore.listLessons()).some((entry) => entry.lessonId === id), "the local record remains");
+}
+
 test("bulk local deletion blocks a mixed selection when any episode is published", async () => {
   await withApp(async (page) => {
     await page.publishViaDialog(page.ids.real);
     await page.seeBadge(page.ids.real, "published");
     await page.seeBadge(page.ids.second, "not_published");
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     page.dom.window.LearningApp.player.playEpisode(page.ids.test);
     page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
 
@@ -295,6 +308,7 @@ test("bulk local deletion blocks real episodes when cloud status cannot be verif
   await withApp(async (page) => {
     await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.real}"]`), "the real episode");
     await new Promise((resolve) => setTimeout(resolve, 100));
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
     const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
     checkbox.checked = true;
@@ -314,6 +328,7 @@ test("bulk local deletion blocks real episodes when configured cloud status is n
   await withApp(async (page) => {
     await page.seeBadge(page.ids.real, "unknown");
     await page.seeBar(/вход не выполнен/);
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
     const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
     checkbox.checked = true;
@@ -351,6 +366,7 @@ test("bulk local deletion blocks an episode after failed cloud verification even
     assert.equal(cloudStatus.episodes[page.ids.real].state, "not_published", "the fresh catalog omits the row despite leftover cloud audio");
     assert.equal(page.mock.episodes.has(page.ids.real), false, "the failed removal already removed the catalog row");
 
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
     const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);
     checkbox.checked = true;
@@ -776,6 +792,7 @@ test("statuses: published, changed after publication, not published, and an old 
     const reads = page.catalogReads();
     await page.clickBar("Обновить статусы");
     await page.seeBadge(page.ids.real, "different");
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     assert.equal(page.catalogReads(), reads + 1, "one catalog read per refresh, however many episodes");
     assert.match(page.badge(page.ids.real).text, /^Изменено после публикации$/);
     assert.match(page.badge(page.ids.real).title, /отличается название/);
@@ -1027,6 +1044,7 @@ test("bulk local deletion blocks an unavailable local episode that is still publ
     record.audioKind = "none";
     record.storage = "text_only";
     page.document.getElementById("showTest").click();
+    await assertSingleLocalDeletionBlocked(page, page.ids.real);
     page.document.querySelector('[data-action="lib-view"][data-value="table"]').click();
 
     const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${page.ids.real}"]`);

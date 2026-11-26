@@ -1819,12 +1819,16 @@
     const createHandoff = readCreateHandoff(globalScope.location ? globalScope.location.search : "");
     const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
     const isEpisodeReload = initialRoute.view === "episode" && Boolean(initialRoute.episodeId);
+    const episodeQuery = new URLSearchParams(globalScope.location ? globalScope.location.search : "");
+    const reuseInputsOnOpen = isEpisodeReload && episodeQuery.get("reuse") === "1";
+    const downloadTextOnOpen = isEpisodeReload && episodeQuery.get("download") === "txt";
     if (isEpisodeReload) {
       // "/episodes/<id>?t=95": the Learning App's player hands over where the learner was listening.
       // It applies to this opening only, so it is taken out of the address: a reload starts from the beginning.
-      const startSeconds = Number(new URLSearchParams(globalScope.location ? globalScope.location.search : "").get("t"));
+      const startSeconds = Number(episodeQuery.get("t"));
       state.pendingStartSeconds = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : null;
-      if (state.pendingStartSeconds !== null && globalScope.history && typeof globalScope.history.replaceState === "function") {
+      if ((state.pendingStartSeconds !== null || reuseInputsOnOpen || downloadTextOnOpen)
+        && globalScope.history && typeof globalScope.history.replaceState === "function") {
         globalScope.history.replaceState(globalScope.history.state, "", globalScope.location.pathname);
       }
     }
@@ -1840,7 +1844,19 @@
       refreshRuntimeModeBadge();
       refreshLibraryLessons();
       // Load the episode directly without pushing a new history entry.
-      await openEpisodeById(initialRoute.episodeId, { skipHistoryPush: true });
+      await openEpisodeById(initialRoute.episodeId, {
+        skipHistoryPush: true,
+        ...(reuseInputsOnOpen || downloadTextOnOpen ? { autoplay: false, skipPlayCount: true } : {})
+      });
+      if (reuseInputsOnOpen) {
+        await reuseInputsFromCurrentEpisode();
+      } else if (downloadTextOnOpen) {
+        if (dom.scriptDownload && !dom.scriptDownload.hidden) {
+          dom.scriptDownload.click();
+        } else {
+          showEpisodeActionStatus("У этого занятия нет текста для скачивания.");
+        }
+      }
     } else {
       await applyMode({ skipViewSwitch: true });
       await refreshRuntimeModeBadge();
@@ -3219,9 +3235,9 @@
     const count = Number(episodeCount) || 1;
     if (dom.deleteConfirmMessage) {
       if (count === 1) {
-        dom.deleteConfirmMessage.textContent = "Удалить это занятие? Это нельзя отменить.";
+        dom.deleteConfirmMessage.textContent = "Удалить занятие только с этого компьютера? Облачная копия не удаляется. Это нельзя отменить.";
       } else {
-        dom.deleteConfirmMessage.textContent = "Удалить выбранные занятия (" + count + ")? Это нельзя отменить.";
+        dom.deleteConfirmMessage.textContent = "Удалить выбранные занятия (" + count + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
       }
     }
     state.pendingDeleteEpisodeId = episodeId;

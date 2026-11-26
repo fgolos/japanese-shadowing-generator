@@ -1925,30 +1925,35 @@ function createLibraryStore(options) {
     }
   }
 
-  // The active revision of each episode, { lessonId: revision }, read from the small version pointers only. The
-  // lean library view hands it to the player, which pins its audio (and asks for its text) by that revision.
-  // An episode whose pointer cannot be read simply has no entry: nothing is then claimed about its revision.
-  async function listLessonRevisions() {
+  // The active revision and availability of optional actions for the lean library view.
+  // Only small version pointers and the source-input manifest are read; episode content is not loaded.
+  async function listLessonVersionStates() {
     try {
       const index = await readIndex();
-      const revisions = {};
+      const states = {};
       for (const entry of index.lessons || []) {
         const lessonId = String(entry && entry.lessonId || "").trim();
         if (!lessonId || (entry && entry.deletedAt)) {
           continue;
         }
         try {
-          revisions[lessonId] = (await readPackageVersions(getLessonDir(lessonId))).activeVersionId;
+          const versions = await readPackageVersions(getLessonDir(lessonId));
+          const activePackageDir = resolveVersionDir(getLessonDir(lessonId), versions.activeVersionId);
+          states[lessonId] = {
+            revision: versions.activeVersionId,
+            sourceInputsAvailable: await hasSourceInputsManifest(activePackageDir),
+            previousVersionAvailable: versions.previousVersionId !== null
+          };
         } catch (_error) {
           // Unreadable or invalid pointer: no revision is claimed.
         }
       }
-      return revisions;
+      return states;
     } catch (error) {
       if (error && error.code && error.code.startsWith("LIBRARY_")) {
         throw error;
       }
-      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, `Failed to list lesson revisions: ${error && error.message}`);
+      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, `Failed to list lesson version states: ${error && error.message}`);
     }
   }
 
@@ -2086,7 +2091,7 @@ function createLibraryStore(options) {
     restorePreviousLessonVersion,
     getLessonVersionState,
     listLessons,
-    listLessonRevisions,
+    listLessonVersionStates,
     readLesson,
     readLessonTranscript,
     readLessonSourceInputs,

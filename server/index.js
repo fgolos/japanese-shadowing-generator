@@ -424,8 +424,8 @@ function createAppServer(options) {
         }
         try {
           const entries = await libraryStore.listLessons();
-          const revisions = await libraryStore.listLessonRevisions();
-          sendJson(res, 200, { status: "ok", ...searchLibrary(entries, { ...parsed.params, revisions }, minnaCatalog) });
+          const versionStates = await libraryStore.listLessonVersionStates();
+          sendJson(res, 200, { status: "ok", ...searchLibrary(entries, { ...parsed.params, versionStates }, minnaCatalog) });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
