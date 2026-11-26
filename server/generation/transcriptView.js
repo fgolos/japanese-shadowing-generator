@@ -9,7 +9,7 @@
 // The text keeps its furigana markup; the page makes it safe when it draws it. Timings are reduced to what
 // the highlight needs, and records that cannot be right are left out (see transcript-core.js).
 
-const { sanitizeEpisodeText, sanitizeSyncInstances } = require("../../prototype/scripts/transcript-core");
+const { sanitizeEpisodeText, sanitizeSyncInstances } = require("../../learning-app/scripts/transcript-core");
 const { exportEpisodeScript } = require("./episodeScriptExporter");
 
 // -> the response body, or null when the record has no transcript lines at all.

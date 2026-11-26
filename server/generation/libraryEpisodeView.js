@@ -8,7 +8,7 @@
 // whether it is playable, and how long it is.
 //
 // Topic matching is NOT implemented here. It uses the shared, environment-neutral
-// prototype/scripts/topic-matching.js (the same module the UX preview uses): exact = every
+// learning-app/scripts/topic-matching.js (the same module the UX preview uses): exact = every
 // chosen target, partial = some, only grammar `target` topics count, tightest fit first, a
 // Mixed Review episode first only for an actual Mixed Review request. This module only
 // adapts library records to that shape.
@@ -17,7 +17,7 @@
 // `coverage.verified` is always false: nothing here claims the Japanese was proven to
 // contain every topic.
 
-const Matching = require("../../prototype/scripts/topic-matching.js");
+const Matching = require("../../learning-app/scripts/topic-matching.js");
 const { readStudyMetadata } = require("./studySelection");
 const { resolveMixedReviewSelection } = require("./mixedReviewPlan");
 

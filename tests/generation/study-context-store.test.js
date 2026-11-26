@@ -24,7 +24,7 @@ const {
 const { indexCatalog } = require("../../server/minnaCatalog");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
-const StudyContext = require("../../prototype/scripts/study-context.js");
+const StudyContext = require("../../learning-app/scripts/study-context.js");
 
 const TARA = "\uFF5E\u305F\u3089";
 const TEMO = "\uFF5E\u3066\u3082";

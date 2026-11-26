@@ -158,14 +158,14 @@ not textbook text.
 
 ## Tests
 
-- `prototype/tests/ux-preview.logic.test.js`: matching, library, state and player logic,
+- `learning-app/tests/ux-preview.logic.test.js`: matching, library, state and player logic,
   and a guard that every demo topic exists in the real catalog with the same lesson and kind.
-- `prototype/tests/ux-preview.ui.test.js`: the real server and jsdom: routes, one-tap
+- `learning-app/tests/ux-preview.ui.test.js`: the real server and jsdom: routes, one-tap
   resume, no autoplay, matches before the create section, phone vs desktop, queue
   auto-advance, no API calls, Russian-only copy, basic accessibility, and that the
   production page does not link to the preview.
 
 ```powershell
-node --test prototype/tests/ux-preview.logic.test.js prototype/tests/ux-preview.ui.test.js
+node --test learning-app/tests/ux-preview.logic.test.js learning-app/tests/ux-preview.ui.test.js
 npm test
 ```

@@ -252,8 +252,8 @@ the saved text (for example "lesson 25") exactly as it was.
 | HTTP contract (catalog and context); prepared request through the real mock pipeline; saved episode unchanged | `tests/generation/study-context-store.test.js` |
 | Scope through the planner prompt, request contract (every lesson's largest request) and generator inputs | `tests/generation/study-context-planning.test.js` |
 | A stated scope replaces the default level in Progressive and Guided; Active Production and Dialogue unchanged | `tests/generation/learner-scope-authority.test.js` |
-| Request text by topic role, search, form-update rules | `prototype/tests/study-context.test.js` |
-| The real page in jsdom against the real server: picker, several topics, review ticks, later-lesson safety, lesson change, empty selection, migration, corrupt file, nothing generated before Generate | `prototype/tests/study-context.ui.test.js` |
+| Request text by topic role, search, form-update rules | `learning-app/tests/study-context.test.js` |
+| The real page in jsdom against the real server: picker, several topics, review ticks, later-lesson safety, lesson change, empty selection, migration, corrupt file, nothing generated before Generate | `learning-app/tests/study-context.ui.test.js` |
 
 These are offline. They prove the plumbing, not that a real planner or model obeys
 the scope or the topic roles.

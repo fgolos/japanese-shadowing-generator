@@ -10,11 +10,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-// jsdom UI suites that each take 25 s or more; together about 100 s of the prototype suite.
+// jsdom UI suites that each take 25 s or more; together about 100 s of the Learning App suite.
 const HEAVY_TESTS = new Set([
-  "prototype/tests/study-context.ui.test.js",
-  "prototype/tests/publish-ui.test.js",
-  "prototype/tests/learning-app.ui.test.js"
+  "learning-app/tests/study-context.ui.test.js",
+  "learning-app/tests/publish-ui.test.js",
+  "learning-app/tests/learning-app.ui.test.js"
 ]);
 
 function parseArgs(argv) {

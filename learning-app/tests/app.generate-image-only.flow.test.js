@@ -6,7 +6,7 @@ const path = require("node:path");
 
 // DOM/browser-flow test for the universal generation path.
 //
-// This test drives the real prototype UI flow inside a minimal fake DOM:
+// This test drives the real Learning App UI flow inside a minimal fake DOM:
 //   1. Open the Generate (create) view.
 //   2. Ingest a single valid image via the image input change handler.
 //   3. Leave the universal textarea empty.

@@ -99,9 +99,9 @@ Without `topics`/`current` it returns `{ episodes: [...] }`. With them it return
 `{ episode, coveredTopicIds, missingTopicIds, extraTargetIds }`.
 
 The rules are the ones the accepted UX prototype defined. They live in one shared,
-environment-neutral module, `prototype/scripts/topic-matching.js` (pure functions: no DOM,
+environment-neutral module, `learning-app/scripts/topic-matching.js` (pure functions: no DOM,
 storage or server code), which both the server's library search and the UX preview load.
-The demo-only `prototype/ux-preview/logic.js` just uses it too; the server never imports it:
+The demo-only `learning-app/ux-preview/logic.js` just uses it too; the server never imports it:
 
 - Only grammar `target` topics count. Supporting words and usage rules never make an episode
   match; choosing only those returns `needs: "target"`.

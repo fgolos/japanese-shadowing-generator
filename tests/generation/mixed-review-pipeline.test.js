@@ -22,7 +22,7 @@ const { adaptEpisodePlanToGenerationInput } = require("../../server/generation/e
 const { validatePlannedGenerationInput } = require("../../server/generation/plannedGenerationInputContract");
 const { buildGenerationServiceInput } = require("../../server/generation/plannedGenerationExecutor");
 const { EPISODE_PLAN_SCHEMA_VERSION, GROUNDING_MODES } = require("../../server/generation/episodePlanContract");
-const StudyContext = require("../../prototype/scripts/study-context.js");
+const StudyContext = require("../../learning-app/scripts/study-context.js");
 
 const MIXED = {
   currentTopicIds: ["mn-25-tara", "mn-25-temo"],

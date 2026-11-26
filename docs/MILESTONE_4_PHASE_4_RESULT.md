@@ -43,14 +43,14 @@ Missing optional values render as a placeholder.
 
 Frontend prototype:
 
-- `prototype/index.html`
-- `prototype/styles/main.css`
-- `prototype/scripts/app.js`
-- `prototype/scripts/lesson-view-model.js`
+- `learning-app/index.html`
+- `learning-app/styles/main.css`
+- `learning-app/scripts/app.js`
+- `learning-app/scripts/lesson-view-model.js`
 
 Frontend tests:
 
-- `prototype/tests/lesson-view-model.phase7.test.js`
+- `learning-app/tests/lesson-view-model.phase7.test.js`
 
 Documentation:
 

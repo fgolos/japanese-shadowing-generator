@@ -108,7 +108,7 @@ function logInfo(entry) {
 }
 
 function createAppServer(options) {
-  const root = path.resolve((options && options.root) || path.join(__dirname, "..", "prototype"));
+  const root = path.resolve((options && options.root) || path.join(__dirname, "..", "learning-app"));
   const env = (options && options.env && typeof options.env === "object") ? options.env : process.env;
   // ONE resolved runtime mode (APP_MODE, or the old three variables when they are unambiguous).
   // Every service below is built from this same environment, and the mode endpoint reports it,

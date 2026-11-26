@@ -208,7 +208,7 @@ test("nothing in the server or the generation path can run the reset", () => {
     }
   };
   scan(path.join(root, "server"));
-  scan(path.join(root, "prototype", "scripts"));
+  scan(path.join(root, "learning-app", "scripts"));
   assert.deepEqual(offenders, []);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));

@@ -145,7 +145,7 @@ Implementation boundary:
 Strong reason to keep API unchanged:
 
 - episode_v1 branch still has no runtime audio/script/sync artifacts.
-- exposing it publicly would create partial product behavior that conflicts with current client expectations in prototype/scripts/app.js.
+- exposing it publicly would create partial product behavior that conflicts with current client expectations in learning-app/scripts/app.js.
 
 ## 6. Tests To Add in Eventual Phase 9 Implementation
 
@@ -189,7 +189,7 @@ Optional (only if needed for helper separation):
 ## 8. Files That Must Remain Untouched
 
 1. server/index.js (no public API behavior changes)
-2. prototype/scripts/app.js (no client behavior changes)
+2. learning-app/scripts/app.js (no client behavior changes)
 3. frontend/prototype player and styles
 4. server/generation/playbackInstanceExpander.js (legacy)
 5. server/generation/synthesisPlanner.js (legacy)

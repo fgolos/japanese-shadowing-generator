@@ -31,7 +31,7 @@ Delivered outcome areas:
 - Kept this review measurement-only (non-blocking) and separate from generation-time repair logic.
 
 4. Developer review/debug panel
-- Added a read-only, collapsible review panel in the prototype UI.
+- Added a read-only, collapsible review panel in the Learning App UI.
 - Surfaced generation metadata, validation metadata, duration review values, diagnostics, and artifact metadata.
 - Kept panel hidden for Milestone 1 mode and collapsed by default.
 

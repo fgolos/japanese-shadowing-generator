@@ -40,7 +40,7 @@ The following reusable modules remain in place because podcast-drill real transc
 - Full test run passes after cleanup: 460 total, 459 passing, 0 failing, 1 skipped.
 - The only skipped test is the optional Azure smoke test gated by `RUN_AZURE_SPEECH_SMOKE=1`.
 - Legacy `test.skip` placeholders were removed from `tests/generation/server-api.test.js` and replaced with active canonical assertions.
-- `prototype/favicon.svg` was intentionally kept.
+- `learning-app/favicon.svg` was intentionally kept.
 
 ## Deferred Features (Still Deferred)
 

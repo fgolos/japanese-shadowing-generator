@@ -22,13 +22,13 @@ the owner speak Japanese more fluently, not code coverage or architectural elega
 
 ```
 npm run check:mojibake
-npm test            # prototype suite, then generation suite
+npm test            # Learning App suite, then generation suite
 npm run test:eval
 ```
 
 CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows paths, symlink privileges or file locks.
 It runs once per PR and on `master` (a push to a PR branch is covered by the `pull_request` run, so a branch without a PR gets
-no CI), as three parallel `test` legs: `prototype` (mojibake, `test:m1`, `test:eval`) and `generation 1/2`, `generation 2/2`
+no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `test:eval`) and `generation 1/2`, `generation 2/2`
 (`test:m2`, split with `scripts/run-tests.js --shard`). On a PR the three slowest jsdom UI suites (`HEAVY_TESTS` in
 `scripts/run-tests.js`) are skipped and run only on `master`, so run the full `npm test` locally before a PR. Docs-only changes
 (`docs/**`, `*.md`) skip `ci.yml`; `docs-check.yml` still runs the mojibake guard on them.
@@ -56,7 +56,7 @@ no CI), as three parallel `test` legs: `prototype` (mojibake, `test:m1`, `test:e
 
 - `APP_MODE` (`server/config/runtimeMode.js`) refuses to start if `.env` still contradicts it. `.env` is read at
   start, so removing an environment variable in PowerShell is not enough.
-- Some prototype tests regex-match exact `prototype/app/app.js` function bodies (for example `openCreateEpisode`,
+- Some prototype tests regex-match exact `learning-app/app/app.js` function bodies (for example `openCreateEpisode`,
   `openGeneratedEpisode`). Editing such a function means updating its regex test.
 - jsdom UI tests listen on port 0; the OS can pick a fetch-blocked port ("URL uses a disallowed port"). Rerun.
 - On Windows a few tests flake on file locks (`evaluation/tests/rejudge.test.js`, `study-context-store.test.js`,
@@ -66,7 +66,7 @@ no CI), as three parallel `test` legs: `prototype` (mojibake, `test:m1`, `test:e
   desktop-only actions (`isDesktop()`).
 - Planner brief rules must be data in `GENERATION_BRIEF_CONTRACTS`: the prompt renders from it.
 - Minna topics live only in `server/data/minna-catalog.json`.
-- `listener/js/sync.js` and `listener/js/transcript-core.js` are **copies** of `prototype/scripts/` (the listener deploys as a folder of
+- `listener/js/sync.js` and `listener/js/transcript-core.js` are **copies** of `learning-app/scripts/` (the listener deploys as a folder of
   its own). After editing an original run `node scripts/sync-listener-shared.js`; a test fails when a copy drifts.
 - The episode's text for the iPhone lives in `public.episode_transcripts` (`supabase/migrations/20261121000100_...`), keyed by episode
   and **audio revision**; the publisher builds it from the same stored version as the audio (`server/cloudPublish/transcript.js`).
@@ -77,7 +77,7 @@ no CI), as three parallel `test` legs: `prototype` (mojibake, `test:m1`, `test:e
 
 ## Where things are
 
-`server/` backend, `prototype/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static; merging a change
+`server/` backend, `learning-app/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static; merging a change
 under it to `master` deploys it to Vercel through `.github/workflows/deploy-listener.yml`, so keep PRs to it reviewable),
-`server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `prototype/tests/`
+`server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `learning-app/tests/`
 suites, `docs/` design notes (`LEARNING_APP.md`, `PUBLISH_TO_IPHONE.md`, `CLOUD_LISTENING_PLAN.md`).

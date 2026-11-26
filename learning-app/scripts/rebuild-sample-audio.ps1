@@ -1,11 +1,11 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$lessonPath = Join-Path $repoRoot "prototype/data/lesson.mock.json"
-$syncPath = Join-Path $repoRoot "prototype/data/sync.mock.json"
-$txtPath = Join-Path $repoRoot "prototype/assets/downloads/lesson-script.txt"
-$audioPath = Join-Path $repoRoot "prototype/assets/audio/lesson-sample.mp3"
-$buildDir = Join-Path $repoRoot "prototype/assets/audio/build"
+$lessonPath = Join-Path $repoRoot "learning-app/data/lesson.mock.json"
+$syncPath = Join-Path $repoRoot "learning-app/data/sync.mock.json"
+$txtPath = Join-Path $repoRoot "learning-app/assets/downloads/lesson-script.txt"
+$audioPath = Join-Path $repoRoot "learning-app/assets/audio/lesson-sample.mp3"
+$buildDir = Join-Path $repoRoot "learning-app/assets/audio/build"
 
 $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
 $ffprobeCmd = Get-Command ffprobe -ErrorAction SilentlyContinue

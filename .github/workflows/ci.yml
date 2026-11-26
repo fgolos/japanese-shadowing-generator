@@ -36,10 +36,10 @@ jobs:
         include:
           # The three slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
           # check is shorter; `npm test` locally and the master run still cover them.
-          - suite: prototype
+          - suite: learning-app
             command: >-
               npm run check:mojibake
-              && node scripts/run-tests.js prototype/tests ${{ github.event_name == 'pull_request' && '--skip-heavy' || '' }}
+              && node scripts/run-tests.js learning-app/tests ${{ github.event_name == 'pull_request' && '--skip-heavy' || '' }}
               && npm run test:eval
           - suite: generation 1/2
             command: node scripts/run-tests.js tests/generation --shard 1/2

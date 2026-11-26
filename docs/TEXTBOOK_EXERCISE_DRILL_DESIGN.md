@@ -360,9 +360,9 @@ Treat these as generation targets. The existing duration review remains the fina
 Modify:
 
 ```text
-prototype/index.html
-prototype/scripts/app.js
-prototype/styles/main.css
+learning-app/index.html
+learning-app/scripts/app.js
+learning-app/styles/main.css
 ```
 
 Add:
@@ -422,7 +422,7 @@ Map them to plain user-facing messages.
 
 - validate MIME type from both declared type and data URL prefix;
 - enforce size before decoding and after decoding;
-- never write the image into the public prototype directory;
+- never write the image into the public learning-app directory;
 - never expose local file paths;
 - never log base64;
 - do not persist the image in the library during the first slice;

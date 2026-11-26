@@ -41,8 +41,8 @@
 
 ## Automated tests
 
-- [x] PASS - node --test "prototype/tests/*.test.js" passes.
-- [ ] FAIL (not executed in this pass) - Browser fallback tests in prototype/tests/test-runner.html pass.
+- [x] PASS - node --test "learning-app/tests/*.test.js" passes.
+- [ ] FAIL (not executed in this pass) - Browser fallback tests in learning-app/tests/test-runner.html pass.
 
 ## Environment checks
 

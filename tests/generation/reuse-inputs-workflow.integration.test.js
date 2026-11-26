@@ -15,7 +15,7 @@ const {
 // End-to-end workflows: the create handoff opens saved inputs directly, while the
 // Learning App owns episode playback and management.
 
-const PROTOTYPE_ROOT = path.join(__dirname, "..", "..", "prototype");
+const LEARNING_APP_ROOT = path.join(__dirname, "..", "..", "learning-app");
 
 function imageOf(mimeType, bytes) {
   return { mimeType, dataUrl: `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}` };
@@ -59,7 +59,7 @@ function openApp(baseUrl, pathname) {
     }
   });
 
-  const dom = new JSDOM(fs.readFileSync(path.join(PROTOTYPE_ROOT, "index.html"), "utf8"), {
+  const dom = new JSDOM(fs.readFileSync(path.join(LEARNING_APP_ROOT, "index.html"), "utf8"), {
     url: `http://localhost${pathname}`,
     runScripts: "outside-only",
     pretendToBeVisual: true,
@@ -88,7 +88,7 @@ function openApp(baseUrl, pathname) {
   };
 
   for (const script of ["ru-messages.js", "sync.js", "lesson-view-model.js", "transcript-core.js", "app.js"]) {
-    window.eval(fs.readFileSync(path.join(PROTOTYPE_ROOT, "scripts", script), "utf8"));
+    window.eval(fs.readFileSync(path.join(LEARNING_APP_ROOT, "scripts", script), "utf8"));
   }
 
   const byId = (id) => {

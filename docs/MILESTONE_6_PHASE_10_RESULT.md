@@ -81,7 +81,7 @@ Preserved boundaries:
 
 Phase 10 avoided the following by design:
 
-1. Frontend/prototype/player changes.
+1. Frontend/learning-app/player changes.
 2. Public API exposure or request/response contract changes for `POST /api/generate-lesson`.
 3. Library/persistence changes.
 4. Azure calls, audio synthesis/assembly, artifact writes, fake URLs, fake library/artifact identifiers.

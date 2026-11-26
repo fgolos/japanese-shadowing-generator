@@ -284,7 +284,7 @@ artifactStore.writeArtifacts()
 - `tests/generation/podcast-drill-real-audio.test.js` - Simplified fallback & regression tests
 
 **Intentionally Kept**:
-- `prototype/favicon.svg` remains in the repo and was not removed as part of the canonical cleanup.
+- `learning-app/favicon.svg` remains in the repo and was not removed as part of the canonical cleanup.
 
 **Test Results**:
 - Total: 460 tests

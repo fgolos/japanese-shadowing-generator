@@ -61,7 +61,7 @@ Use vanilla HTML + CSS + JavaScript (no framework) for Milestone 1.
 Create a self-contained static prototype area.
 
 ```text
-prototype/
+learning-app/
   index.html
   styles/
     main.css
@@ -429,38 +429,38 @@ The following are planned local commands only (no installs, no cloud):
 - PowerShell:
   - Get-Location
   - Get-ChildItem
-  - New-Item -ItemType Directory -Force prototype, prototype/styles, prototype/scripts, prototype/data, prototype/assets, prototype/assets/audio, prototype/assets/downloads
+  - New-Item -ItemType Directory -Force learning-app, learning-app/styles, learning-app/scripts, learning-app/data, learning-app/assets, learning-app/assets/audio, learning-app/assets/downloads
 
 ### Static file creation and updates
 
 - PowerShell examples:
-  - New-Item -ItemType File prototype/index.html
-  - New-Item -ItemType File prototype/styles/main.css
-  - New-Item -ItemType File prototype/scripts/app.js
-  - New-Item -ItemType File prototype/scripts/sync.js
-  - New-Item -ItemType File prototype/data/lesson.mock.json
-  - New-Item -ItemType File prototype/data/sync.mock.json
-  - New-Item -ItemType File prototype/assets/downloads/lesson-script.txt
+  - New-Item -ItemType File learning-app/index.html
+  - New-Item -ItemType File learning-app/styles/main.css
+  - New-Item -ItemType File learning-app/scripts/app.js
+  - New-Item -ItemType File learning-app/scripts/sync.js
+  - New-Item -ItemType File learning-app/data/lesson.mock.json
+  - New-Item -ItemType File learning-app/data/sync.mock.json
+  - New-Item -ItemType File learning-app/assets/downloads/lesson-script.txt
 
 ### Local preview server
 
 - Preferred if Python is available:
-  - python -m http.server 8080 --directory prototype
+  - python -m http.server 8080 --directory learning-app
 - Fallback if Node is available without installs:
-  - npx --yes serve prototype -l 8080
+  - npx --yes serve learning-app -l 8080
 
 ### Verification helpers
 
 - PowerShell:
-  - Get-ChildItem -Recurse prototype
-  - Select-String -Path prototype/scripts/*.js -Pattern "fetch\(|http|https|apiKey|token"
+  - Get-ChildItem -Recurse learning-app
+  - Select-String -Path learning-app/scripts/*.js -Pattern "fetch\(|http|https|apiKey|token"
 
 ### Automated test run (no package installs)
 
 - Preferred if Node built-in test runner is available:
-  - node --test prototype/tests/*.test.js
+  - node --test learning-app/tests/*.test.js
 - Fallback (browser-only):
-  - open prototype/tests/test-runner.html and verify all test cases pass locally.
+  - open learning-app/tests/test-runner.html and verify all test cases pass locally.
 
 Note: final command selection depends on tools already available locally; no package installation is part of this milestone.
 
@@ -468,22 +468,22 @@ Note: final command selection depends on tools already available locally; no pac
 
 ## 12) Files expected to be created
 
-- prototype/index.html
-- prototype/styles/main.css
-- prototype/scripts/app.js
-- prototype/scripts/sync.js
-- prototype/data/lesson.mock.json
-- prototype/data/sync.mock.json
-- prototype/assets/audio/lesson-sample.mp3
-- prototype/assets/downloads/lesson-script.txt
-- prototype/tests/sync.lookup.test.js
-- prototype/tests/sync.validation.test.js
-- prototype/tests/test-runner.html
+- learning-app/index.html
+- learning-app/styles/main.css
+- learning-app/scripts/app.js
+- learning-app/scripts/sync.js
+- learning-app/data/lesson.mock.json
+- learning-app/data/sync.mock.json
+- learning-app/assets/audio/lesson-sample.mp3
+- learning-app/assets/downloads/lesson-script.txt
+- learning-app/tests/sync.lookup.test.js
+- learning-app/tests/sync.validation.test.js
+- learning-app/tests/test-runner.html
 - docs/MILESTONE_1_TEST_CHECKLIST.md
 
 Optional helper files:
 
-- prototype/README.md
+- learning-app/README.md
 
 ---
 
