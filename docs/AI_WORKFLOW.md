@@ -16,7 +16,9 @@ The rules that used to be pasted into every prompt now live in the repo: `.githu
 1. **Idea → issue.** Talk to ChatGPT. Ask it to write a GitHub issue (template below) and post it with you.
 2. **Issue → PR.** In Copilot CLI, one line:
    `Implement #54 using issue-to-pr.`
-   For a big or risky issue, Copilot posts a plan first and waits for your "OK".
+   This explicitly authorizes Copilot to commit and push that issue's changes and open an unmerged PR without a
+   separate commit approval. For a big or risky issue, Copilot posts a plan first and waits for your "OK". Required
+   checks and independent review still apply; merging and deployment are not authorized.
 3. **PR → review.** Give ChatGPT the **PR link** and nothing else. It reads the PR, the diff and the CI status through
    its GitHub connection and posts its review as a comment on the PR. Do not paste Copilot's summary back: the PR
    description already has it, and the pasted copy is where mistakes creep in. (If the connection ever fails, the old

@@ -7,6 +7,11 @@ description: Implement a GitHub issue end to end in this repository: read it, br
 
 Follow `.github/copilot-instructions.md` (hard rules, commands, gotchas). Steps:
 
+An explicit request to implement an issue using `issue-to-pr` authorizes committing and pushing that issue's
+task-related changes and opening its unmerged PR without a separate user review or commit approval. It does not
+authorize unrelated changes, merging or deployment. Plan approval for big or risky issues and all checks and
+independent reviews below still apply.
+
 1. **Read.** `gh issue view N --comments`, then the docs the issue names and the code it touches. Investigate before
    changing anything; do not assume the issue's diagnosis is right.
 2. **Plan.** For security, auth, session, storage or architecture changes, state the plan and the simplifications you
