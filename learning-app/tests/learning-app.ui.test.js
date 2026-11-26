@@ -476,6 +476,109 @@ test("the saved-input menu link opens the creation form with the stored request"
   });
 });
 
+for (const action of ["leave", "leave-return", "leave-error", "edit", "format"]) {
+  test(`a delayed saved-input response does not override the user's decision to ${action}`, async () => {
+    let releaseResponse;
+    let responseDelivered;
+    const released = new Promise((resolve) => { releaseResponse = resolve; });
+    const delivered = new Promise((resolve) => { responseDelivered = resolve; });
+    await withApp({
+      legacy: true,
+      seed: seedManagedLesson,
+      url: (ids) => `/create?reuseFrom=${ids.managed}`,
+      beforeParse(window) {
+        const originalFetch = window.fetch;
+        window.fetch = async (url, init) => {
+          const response = await originalFetch(url, init);
+          if (String(url).endsWith("/source-inputs")) {
+            await released;
+            responseDelivered();
+            if (action === "leave-error") {
+              throw new Error("Synthetic network failure");
+            }
+          }
+          return response;
+        };
+      }
+    }, async (page) => {
+      try {
+        await waitFor(() => page.calls.some((call) => call.url.endsWith("/source-inputs")), "the saved-input request");
+        const input = page.document.getElementById("universalTextInput");
+        if (action.startsWith("leave")) {
+          page.click("#backToLibraryFromGenBtn");
+          assert.equal(page.dom.window.location.pathname, "/library");
+          if (action === "leave-return") {
+            page.click("#generateNewBtn");
+            assert.equal(page.dom.window.location.pathname, "/create");
+          }
+        } else if (action === "format") {
+          const format = page.document.getElementById("practiceFormatSelect");
+          format.value = "dialogue_practice";
+          page.fire(format, "change");
+        } else {
+          input.value = "My new request";
+          page.fire(input, "input");
+        }
+        releaseResponse();
+        await delivered;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (action === "leave" || action === "leave-error") {
+          assert.equal(page.dom.window.location.pathname, "/library");
+          assert.equal(page.document.getElementById("libraryView").hidden, false);
+          assert.equal(input.value, "");
+        } else if (action === "edit") {
+          assert.equal(page.dom.window.location.pathname, "/create");
+          assert.equal(input.value, "My new request");
+        } else {
+          assert.equal(page.dom.window.location.pathname, "/create");
+          assert.equal(input.value, "");
+          if (action === "format") {
+            assert.equal(page.document.getElementById("practiceFormatSelect").value, "dialogue_practice");
+          }
+        }
+        assert.equal(page.document.getElementById("reuseInputsNotice").hidden, true);
+        assert.equal(page.document.getElementById("errorPanel").hidden, true);
+        assert.deepEqual(page.generateCalls(), []);
+      } finally {
+        releaseResponse();
+      }
+    });
+  });
+}
+
+test("leaving during startup does not restore Create or start a stale saved-input request", async () => {
+  let releaseRuntime;
+  const released = new Promise((resolve) => { releaseRuntime = resolve; });
+  await withApp({
+    legacy: true,
+    seed: seedManagedLesson,
+    url: (ids) => `/create?reuseFrom=${ids.managed}`,
+    beforeParse(window) {
+      const originalFetch = window.fetch;
+      window.fetch = async (url, init) => {
+        const response = await originalFetch(url, init);
+        if (String(url) === "/api/runtime-modes") {
+          await released;
+        }
+        return response;
+      };
+    }
+  }, async (page) => {
+    try {
+      await waitFor(() => page.calls.some((call) => call.url === "/api/runtime-modes"), "startup runtime request");
+      page.click("#backToLibraryFromGenBtn");
+      releaseRuntime();
+      await waitFor(() => page.calls.some((call) => call.url === "/api/library/lessons"), "startup library request");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(page.dom.window.location.pathname, "/library");
+      assert.equal(page.document.getElementById("libraryView").hidden, false);
+      assert.equal(page.calls.some((call) => call.url.endsWith("/source-inputs")), false);
+    } finally {
+      releaseRuntime();
+    }
+  });
+});
+
 test("reusing a Mixed Review restores its saved topics and format in the create form", async () => {
   await withApp({
   legacy: true,

@@ -61,6 +61,17 @@ test("the legacy shell stylesheet contains no retired standalone-player rules", 
   );
 });
 
+test("the legacy generator shell has no dormant episode-player handlers or controls", () => {
+  const source = readAppSource();
+  const html = readIndexHtml();
+
+  assert.doesNotMatch(source, /loadLibraryLesson|startEpisodeRenameEdit|toggleEpisodeFavorite|showEpisodeDeleteConfirm|restorePreviousVersionOfCurrentEpisode|onGlobalKeyDown/);
+  assert.doesNotMatch(source, /episode(Rename|ReuseInputs|RestorePrevious|Favorite|Delete)Btn|backToLibraryFromPlayBtn|playNewBtn|loadLibraryLesson|startEpisodeRenameEdit|toggleEpisodeFavorite|showEpisodeDeleteConfirm|restorePreviousVersionOfCurrentEpisode|onGlobalKeyDown/);
+  assert.doesNotMatch(source, /formatPlaybackRate|applyAutoplayPreference|applyFollowTranscriptPreference|renderDeveloperReviewPanel|incrementLibraryLessonPlayCount|deleteLibraryLesson/);
+  assert.doesNotMatch(source, /currentLoadedLibraryLessonId|pendingStartSeconds|autoplayOnOpen|manualScrollIntent/);
+  assert.doesNotMatch(html, /id="(?:playView|lessonAudio|playerWrap|seekBar|speedBtn|autoplayToggle|episodeRenameBtn|episodeReuseInputsBtn|episodeRestorePreviousBtn|episodeFavoriteBtn|episodeDeleteBtn)"/);
+});
+
 test("the legacy surface audit records deferred owner decisions and the separate player follow-up", () => {
   const audit = readLegacySurfaceAudit();
   for (const surface of ["/app/", "/ux-preview/", "migrate-library-v1-to-v2.js", "#112"]) {

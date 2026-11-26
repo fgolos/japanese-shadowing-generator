@@ -231,9 +231,3 @@ test("the runtime badge shows the one resolved mode from the runtime-modes endpo
   // Badge must read only the runtime-modes endpoint.
   assert.match(source, /fetch\("\/api\/runtime-modes"\)/);
 });
-
-test("developer review surfaces selected practice format and planner mode from server metadata", () => {
-  const source = readAppSource();
-  assert.match(source, /appendReviewRow\("Планировщик \(режим\)", orchestrationReviewMeta\.plannerMode\)/);
-  assert.match(source, /appendReviewRow\("Выбранный формат", orchestrationReviewMeta\.selectedPracticeFormat\)/);
-});

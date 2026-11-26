@@ -219,6 +219,6 @@ test("generation and table links hand episodes to the unified Learning App playe
 test("the legacy pathname is not routed or fetched by the generator page", () => {
   const source = readAppSource();
   const routeParser = source.match(/function pathToRoute\(pathname\) \{([\s\S]*?)\n  \}/)[1];
-  assert.match(routeParser, /return \{ view: "library", episodeId: null \};/);
+  assert.match(routeParser, /return \{ view: "library" \};/);
   assert.doesNotMatch(routeParser, /episodes/);
 });
