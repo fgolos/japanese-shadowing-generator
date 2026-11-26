@@ -454,56 +454,6 @@
     return "<a class=\"btn btn-quiet\" data-create href=\"" + esc(Api.buildCreateUrl(selection)) + "\">" + icon("create") + "<span>" + esc(label || "Создать занятие") + "</span></a>";
   }
 
-  // "Что создать дальше": up to three ideas for the next podcast, from the Study Context, the verified
-  // catalog and what the saved real-speech episodes were created with. An idea only OPENS the generator
-  // page with a prepared, editable request; nothing is generated until the learner presses the
-  // generate button there. Hidden on a phone (creating is a desktop action).
-  function ideasSection() {
-    if (!isDesktop()) {
-      return "";
-    }
-    const result = globalScope.NextIdeas.suggestNext({
-      context: data.studyContext,
-      topics: data.topics,
-      lessons: data.lessons,
-      records: allRecords(),
-      isSeed: data.studyContextIsSeed,
-      catalogLoaded: data.catalogLoaded
-    });
-    const items = result.ideas.map(function (idea) {
-      // Only a non-default format is put in the link: the generator's default for a lesson request is already the drill.
-      const href = idea.href || Api.buildCreateUrl(Object.assign({}, idea.selection, {
-        format: idea.format && idea.format !== globalScope.NextIdeas.FORMAT_DRILL ? idea.format : "",
-        fromIdea: true
-      }));
-      // The title stays short; the topics it is about are listed right under it, every one of them.
-      const groups = idea.topicGroups || [];
-      const topics = groups.map(function (group) {
-        return "<div class=\"idea-topics\">" + (groups.length > 1 ? "<span class=\"idea-topics-label\">" + esc(group.label) + "</span>" : "")
-          + "<ul class=\"chips\" aria-label=\"" + esc(group.label) + "\">"
-          + group.topics.map(function (label) { return "<li class=\"chip\">" + rich(label) + "</li>"; }).join("") + "</ul></div>";
-      }).join("");
-      return "<li class=\"card idea idea-" + esc(idea.kind) + "\" data-idea=\"" + esc(idea.id) + "\">"
-        + "<p class=\"eyebrow\">" + esc(idea.kindLabel) + "</p>"
-        + "<h3 class=\"idea-title\">" + rich(idea.title) + "</h3>"
-        + topics
-        + "<p class=\"idea-why\">" + rich(idea.why) + "</p>"
-        + (idea.formatLabel ? "<p class=\"fine\">Формат: " + esc(idea.formatLabel) + "</p>" : "")
-        + "<div class=\"actions\"><a class=\"btn " + (idea.kind === "setup" ? "btn-quiet" : "btn-primary") + "\" data-idea-link href=\"" + esc(href) + "\">"
-        + (idea.kind === "setup" ? "" : icon("create")) + "<span>" + esc(idea.cta || "Подготовить запрос") + "</span></a></div></li>";
-    }).join("");
-    const notes = result.notes.map(function (note) { return "<p class=\"fine\">" + esc(note) + "</p>"; }).join("");
-    const hasCreateIdea = result.ideas.some(function (idea) { return idea.kind !== "setup"; });
-    return "<section class=\"ideas\" aria-labelledby=\"ideas-h\"><h2 id=\"ideas-h\">Что создать дальше</h2>"
-      + notes
-      + "<ol class=\"ideas-list\">" + items + "</ol>"
-      // What a click does and does not do stays in plain sight; how the ideas are chosen is one click away.
-      + (hasCreateIdea ? "<p class=\"fine\">Откроется страница создания с готовым запросом, который можно изменить. Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там.</p>" : "")
-      + "<details class=\"help\"><summary>Как выбираются предложения</summary>"
-      + "<p class=\"fine\">По вашему уроку, вашим темам и готовым занятиям. «Ещё нет» значит только, что тему ни разу не выбирали при создании занятия. Это не проверка, что она прозвучала, и не оценка вашего знания.</p></details>"
-      + "</section>";
-  }
-
   function loadFailedHtml() {
     return "<div class=\"notice notice-error\" role=\"alert\"><p>Не удалось загрузить занятия. Запущен ли сервер приложения?</p>"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"reload\">Повторить</button></div>";
@@ -683,18 +633,24 @@
     const context = data.studyContext;
     const resume = state.resumeId ? data.records.get(state.resumeId) : null;
     const queue = state.queue;
+    const fallback = ready.filter(function (record) { return statusOf(record) !== "done"; })
+      .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })[0]
+      || ready.slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); })[0]
+      || null;
+    const featured = resume || fallback;
 
     let hero = "";
-    if (resume) {
-      const hasPosition = state.resumePosition > 0;
+    if (featured) {
+      const hasResume = Boolean(resume);
+      const hasPosition = hasResume && state.resumePosition > 0;
       hero = "<section class=\"card hero\" aria-labelledby=\"hero-h\">"
-        + "<p class=\"eyebrow\">" + (hasPosition ? "Продолжить" : "Начать") + "</p>"
-        + "<h2 id=\"hero-h\" class=\"hero-title\">" + rich(resume.title) + "</h2>"
-        + topicChips(resume) + recordMeta(resume) + progressBar(resume)
-        + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"resume\" data-id=\"" + esc(resume.id) + "\">" + icon("play")
-        + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : "Слушать") + "</span></button>"
-        + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(resume.id) + "\">С начала</button>" : "")
-        + "<p class=\"fine\">Место сохраняется только в этом браузере.</p>"
+        + "<p class=\"eyebrow\">" + (hasResume ? (hasPosition ? "Продолжить" : "Начать") : "Слушать") + "</p>"
+        + "<h2 id=\"hero-h\" class=\"hero-title\">" + rich(featured.title) + "</h2>"
+        + topicChips(featured) + recordMeta(featured) + (hasResume ? progressBar(featured) : "")
+        + "<button type=\"button\" class=\"btn btn-hero\" data-action=\"" + (hasResume ? "resume" : "restart") + "\" data-id=\"" + esc(featured.id) + "\">" + icon("play")
+        + "<span>" + (hasPosition ? "Продолжить с " + F.formatTime(state.resumePosition) : (hasResume ? "Слушать" : "Слушать с начала")) + "</span></button>"
+        + (hasPosition ? "<button type=\"button\" class=\"btn btn-link\" data-action=\"restart\" data-id=\"" + esc(featured.id) + "\">С начала</button>" : "")
+        + "<p class=\"fine\">" + (hasResume ? "Место сохраняется только в этом браузере." : "Это занятие начнётся с начала.") + "</p>"
         + "</section>";
     } else if (ready.length === 0) {
       hero = "<section class=\"card\">" + emptyLibraryHtml() + "</section>";
@@ -710,18 +666,21 @@
         + (focusIds.length > 0
           ? "<ul class=\"chips\" aria-label=\"Темы урока\">" + focusIds.map(function (id) { return "<li class=\"chip\">" + topicText(id) + "</li>"; }).join("") + "</ul>"
           : "<p>Темы урока не выбраны. Выберите их в карточке учебного контекста на странице создания или прямо в разделе «Практика».</p>")
+        + (data.studyContextIsSeed ? "<p class=\"fine\">Это стартовый урок. Укажите свой урок и темы в «Практике» или на странице создания.</p>" : "")
         + "<div class=\"actions\"><button type=\"button\" class=\"btn btn-primary\" data-action=\"practice-lesson\">Практиковать урок " + esc(context.currentLesson) + "</button></div>"
         + "</section>";
     }
 
-    const continueRow = ready.filter(function (record) { return !resume || record.id !== resume.id; })
+    const continueRow = ready.filter(function (record) { return !featured || record.id !== featured.id; })
       .filter(function (record) { return statusOf(record) !== "done"; })
       .sort(function (a, b) { return (statusOf(a) === "inProgress" ? 0 : 1) - (statusOf(b) === "inProgress" ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)); })
       .slice(0, 3);
     const continueSection = continueRow.length > 0
-      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2>"
-        + "<a class=\"link\" href=\"#/lessons\">Все занятия: " + ready.length + "</a></div>"
+      ? "<section aria-labelledby=\"cont-h\" class=\"continue\"><div class=\"row-head\"><h2 id=\"cont-h\">Слушать дальше</h2></div>"
         + "<div class=\"scroller\">" + continueRow.map(function (record) { return episodeCard(record, { compact: true }); }).join("") + "</div></section>"
+      : "";
+    const lessonsLink = ready.length > 0
+      ? "<div class=\"home-library-link\"><a class=\"link\" href=\"#/lessons\">Все мои занятия (" + ready.length + ")</a></div>"
       : "";
 
     const queueMinutes = queue.reduce(function (sum, entry) { return sum + (Number(entry.durationSec) || 0); }, 0);
@@ -732,14 +691,8 @@
         + "<a class=\"btn btn-quiet\" href=\"#/player\">Открыть очередь</a></div></section>"
       : "";
 
-    // On a computer the sidebar's «Создать занятие» and the ideas above already lead to the creation page, so Home does
-    // not repeat them. A phone has neither, and is told where creating happens.
-    const createCard = isDesktop() ? "" : "<section class=\"card\" aria-labelledby=\"home-create\"><h2 id=\"home-create\">Нужно что-то новое?</h2>"
-      + "<p>Новые занятия создаются на компьютере: выберите темы в «Практике» и нажмите «Создать занятие» либо откройте страницу создания.</p>"
-      + "<div class=\"actions\">" + createLink(null, "Открыть страницу создания") + "</div></section>";
-
     return "<div class=\"page page-home\"><h1 class=\"page-title\">Главная</h1>"
-      + modeNotice() + hero + lessonCard + ideasSection() + continueSection + queueCard + createCard + "</div>";
+      + lessonsLink + modeNotice() + hero + lessonCard + continueSection + queueCard + "</div>";
   }
 
   // ---------------------------------------------------------------------------

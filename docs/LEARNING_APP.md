@@ -45,11 +45,13 @@ scaffold has no listening action; its card opens the text with «Читать т
 
 ## Screens
 
-- **Главная**: the episode to continue (from the saved position), the current lesson with its chosen topics,
-  **«Что создать дальше»** (below), more to listen to and the queue. It does not repeat the sidebar: there are no
-  navigation tiles, and on a computer no second link to the creation page (the sidebar has «Создать занятие»; a phone,
-  which has none, is told that creating happens on the computer). With no study-ready episode it says so and points to
-  the generator. No fictional cards.
+- **Главная**: the episode to continue (from the saved position), «С начала» when the saved position is available,
+  «Слушать дальше», «Все мои занятия», the current lesson with «Практиковать урок», and the short queue. When no
+  resume episode is saved, Home offers a study-ready episode explicitly from the beginning; if all are finished, it
+  offers the most recently created one without implying saved progress. The «Все мои занятия» link remains available
+  whenever study-ready episodes exist. Creation stays in the desktop sidebar and in Практика; Home has no repeated
+  generator cards or phone-only creation tile. With no study-ready episode it shows one clear «Создать занятие»
+  action on desktop and no fictional cards.
 - **Практика**: *По уроку* (a lesson and its catalog topics, current lesson preselected) and
   *Повторение* (Mixed Review from the Study Context's current and earlier topics). Results come from
   `GET /api/library/episodes?topics=...&ready=true` or `?current=...&review=...&ready=true`, grouped
@@ -77,51 +79,17 @@ scaffold has no listening action; its card opens the text with «Читать т
 
 The sidebar's brand (the logo tile and «Мой японский») is one link to Home. The sidebar and the icons are shared
 with the local pages (`prototype/scripts/app-shell.js`). Icons drawn only with lines (the plus
-of «Создать занятие» and «Подготовить запрос», the cross of «Скрыть плеер») are marked as such there
+of «Создать занятие», the cross of «Скрыть плеер») are marked as such there
 (`LINE_ICONS`) and stroked wherever they are used; a button that only fills its icons would show them as a blank.
 
-## Home: ideas for the next podcast («Что создать дальше»)
+## Home: listening first
 
-Two or three ideas for what to create next, shown on a desktop-width window (creating is a desktop
-action, so a phone does not show them). They are computed in the browser by `prototype/app/next-ideas.js`
-from three things the app already has: the saved **Study Context** (current lesson, chosen topics, chosen
-review topics), the verified **catalog**, and the lean metadata of the **study-ready** episodes. No model
-call, no new endpoint, no stored state.
-
-| Idea | Built from | Opens |
-| --- | --- | --- |
-| **Текущий урок**: «Практика урока 25» | the grammar targets chosen for the current lesson, least-recorded first | `/create?lesson=…&topics=…&from=home` |
-| **Повторение**: «Повторение уроков 23–25» (a Mixed Review) or «Повторение урока 24» (one earlier lesson) | the review topics you chose; with none chosen, the nearest earlier lesson with grammar topics, **labelled as a fallback** | `/create?current=…&review=…&from=home` or `/create?lesson=…&topics=…&from=home` |
-| **Разговор**: «Диалог по уроку 25» | the same current topics (or the reviewed lesson when no current topic is chosen) | `/create?lesson=…&topics=…&format=dialogue_practice&from=home` |
-
-How they are shown:
-
-- A **title is short and names lessons**, never grammar patterns. Consecutive lessons are a range («уроков 23–25»);
-  lessons with a gap are listed («уроков 23 и 25»), so a range never implies a lesson that is not in the request.
-- **Every topic of the request is listed under the title** as chips (for a Mixed Review in two groups: «Прошлые темы»
-  and «Урок N»). Shortening the heading hides nothing.
-- This is presentation only: the selection of topics, the ranking, the link and the prepared request are unchanged.
-
-How they are chosen:
-
-- A topic is a **gap** when no study-ready episode was *created with* it (a dialogue idea checks dialogues only). Ideas
-  that fill a gap come first; with equal gaps the order is current lesson, review, conversation. At most three ideas.
-- Only **study-ready** episodes count. A mock tone or a text-only scaffold is never coverage.
-- Wording is honest: «занятий, созданных по теме, ещё нет» means the topic was never *chosen at creation*. The server
-  stores what was requested, not what was proven to be spoken; the folded note «Как выбираются предложения» under the
-  cards says "это не проверка, что она прозвучала". Nothing is called learned, mastered or covered.
-- Nothing is invented. Topics come from your Study Context or, for the review fallback, from the catalog; a lesson the
-  catalog has no verified topics for gets one explanation instead of an idea, a missing Study Context gets one "укажите,
-  на каком вы уроке" step, a focus of only supporting words or usage rules asks for a grammar topic, and a starter
-  (never saved) Study Context is flagged.
-- An empty library works: every topic is a gap, and the empty-library message stays.
-
-Each idea has a short Russian title, its topics, one or two sentences on why, the format, and «Подготовить запрос». The link opens the **existing**
-`/create` page with the request text, format and library tags prepared **and editable**; the status line there says it was
-prepared from a Home suggestion. **Nothing is generated and nothing is paid until you press «Создать занятие» on that page**
-(this sentence stays visible under the cards).
-The link's `format` is honoured only if it is one of the four offered formats (never `auto`, a retired format or any other
-text), and a Mixed Review is always the drill. Opening an idea does not change the saved Study Context.
+Home answers “what to listen to now?” It shows one concrete saved resume position, «С начала» when there is a
+position, «Слушать дальше», «Все мои занятия», the current Study Context lesson with «Практиковать урок», and a short
+queue. A starter, not-yet-saved Study Context is explicitly labelled as a starter rather than as the owner's lesson.
+Creation is available from the desktop sidebar and Practice, not from repeated cards or an extra phone-only tile.
+An empty library shows a truthful empty state and one clear desktop «Создать занятие» action; on a phone it explains
+that creating happens on the computer. Demo audio warnings stay visible.
 
 ## Listening with the text (issue #57)
 
@@ -242,7 +210,7 @@ streams from the file instead of base64 inside JSON, so seeking works.
 
 - `/create?lesson=25&topics=mn-25-tara,mn-25-temo` for an ordinary request
 - `/create?current=...&review=...` for a Mixed Review
-- an optional `format=dialogue_practice` (or another of the four offered formats) and `from=home` (the request comes from a Home idea)
+- an optional `format=dialogue_practice` (or another of the four offered formats)
 
 The generator validates the ids against the catalog, prepares its usual editable request and its
 library tags (the same flow as the Study Context shortcut), and says so. It **does not change the saved
@@ -258,7 +226,6 @@ shows only "Создание занятий доступно на компьют
 | `../styles/tokens.css`, `../styles/shell.css`, `../scripts/app-shell.js` | design tokens, the page frame with the sidebar and shared controls, and the icon set with the sidebar markup; shared with the local pages ([DESKTOP_UI.md](DESKTOP_UI.md)) |
 | `learning-format.js` | pure Russian text helpers |
 | `learning-api.js` | the only code that calls the server; search query and generator link builders, and the read-only transcript request |
-| `next-ideas.js` | pure logic for the Home ideas (no DOM, no network) |
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
 | `transcript-player.js` | the «Слушать с текстом» view: loads the text, draws it with `../scripts/transcript-core.js`, follows the player's position (no audio of its own) |
 | `../scripts/transcript-core.js`, `../scripts/playback-lock.js`, `../styles/transcript.css` | shared transcript logic, styling and the one-voice lock |
@@ -280,13 +247,10 @@ the server's validated results.
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
   default card view and expanded-table sorting, selected-only downloads and confirmed selected-only deletion,
   `/library` compatibility,
-  handoff, Russian-only copy, the Home ideas end to end (the idea's own link opened on the real `/create`
-  page: prepared and editable, no generation, an explicit click needed), hiding the mini player (pause, place, queue,
+  handoff, Russian-only copy, Home listening/lesson/queue behavior, hiding the mini player (pause, place, queue,
   reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
 - `prototype/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
-- `prototype/tests/next-ideas.test.js`: the suggestion logic on the real catalog (gaps, mock exclusion, Mixed Review,
-  fallbacks, missing context, wording, short titles with every topic still listed).
 - `prototype/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, generation navigation, and
   the retired episode route returning 404 ([DESKTOP_UI.md](DESKTOP_UI.md)).
 - `prototype/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
@@ -345,10 +309,9 @@ npm run dev
    press "Слушать очередь с начала" and let the first one end: the next starts on its own.
 7. **Handoff:** in "Практика" press "Создать занятие": the generator opens with the request and library
    tags prepared, and nothing is generated until you press «Создать занятие».
-8. **Home ideas (no CLI needed):** open <http://localhost:3000/> in a wide window. Under "Сейчас в учебнике" you see
-   "Что создать дальше" with two or three cards. Press «Подготовить запрос» on «Диалог по уроку …»: `/create` opens with the
-   format «Диалоги», the request text and the library tags already filled in, and the status line says it comes from a
-   Home suggestion. Edit anything you like, or just go back. Nothing is created until you press «Создать занятие».
+8. **Home (no CLI needed):** open <http://localhost:3000/> in a wide or phone-sized window. The screen shows the concrete
+   «Продолжить» card, «С начала» where a position is saved, «Слушать дальше», «Все мои занятия», «Практиковать урок» and
+   the short queue. Creation is not repeated on Home. In an empty library only one desktop «Создать занятие» action appears.
 
 9. **Publish to iPhone (desktop only, optional):** in «Мои занятия» a bar shows the cloud sign-in («Войти в облако» / «Выйти из облака» / «Обновить статусы»)
    and each episode has a cloud badge (Опубликовано, Изменено после публикации, Не опубликовано, Не проверено); a real-speech episode has «Опубликовать на iPhone».

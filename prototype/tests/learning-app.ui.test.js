@@ -282,7 +282,7 @@ test("Home shows the current lesson from the Study Context and only real, study-
     await page.loaded();
     assert.equal(page.document.getElementById("lesson-h").textContent, "Урок 25", "a short heading");
     assert.deepEqual(page.titles(".lesson-card .chip"), ["～たら", "～ても"], "the lesson's topics are listed under it");
-    assert.match(page.text(), /Все занятия: 3/);
+    assert.match(page.text(), /Все мои занятия \(3\)/);
     const titles = page.titles("article h3");
     assert.ok(titles.includes("Говорю сам: ～たら и ～ても"));
     assert.ok(!titles.includes("Тестовый тон") && !titles.includes("Только текст"), "mock tone and text-only never appear");
@@ -1179,18 +1179,12 @@ test("outline icons are drawn: the request buttons show their plus, with no phan
 
   await withApp(seeded, async (page) => {
     await page.loaded();
-    const links = [...page.document.querySelectorAll("a[data-idea-link]")];
-    assert.ok(links.length >= 2);
-    for (const link of links) {
-      const svgs = link.querySelectorAll("svg");
-      assert.equal(svgs.length, 1);
-      assert.ok(svgs[0].classList.contains("icon-line"), "the plus is a stroked icon");
-      assert.equal(svgs[0].getAttribute("aria-hidden"), "true");
-      assert.equal(link.textContent.trim(), "Подготовить запрос", "the link is named by its text");
-      const card = link.closest("[data-idea]");
-      assert.equal(card.querySelectorAll("a, button, input, [tabindex]").length, 1, "one control per idea: no extra hit target");
-    }
-    assert.ok(page.document.querySelector('#nav a[href="/create"] svg.icon-line'));
+    const createNav = page.document.querySelector('#nav a[href="/create"]');
+    assert.ok(createNav, "creation stays available in desktop navigation");
+    const svgs = createNav.querySelectorAll("svg");
+    assert.equal(svgs.length, 1);
+    assert.ok(svgs[0].classList.contains("icon-line"), "the plus is a stroked icon");
+    assert.equal(svgs[0].getAttribute("aria-hidden"), "true");
     // Filled icons are not turned into outlines.
     assert.equal(page.document.querySelector('[data-action="play"] svg.icon-line'), null);
     await page.go("#/practice/lesson");
@@ -1383,187 +1377,155 @@ test("Home names the one resolved mode and warns that demo recordings are test a
 });
 
 // ---------------------------------------------------------------------------------------------
-// Home: ideas for the next podcast ("Что создать дальше"). They only OPEN the generator with a
-// prepared, editable request. Nothing is generated and nothing is paid until the owner clicks.
+// Home (issue #102): listening, current lesson and queue. Creation stays in navigation and Practice.
 // ---------------------------------------------------------------------------------------------
 
-const ideaCards = (page) => [...page.document.querySelectorAll("[data-idea]")].map((card) => ({
-  id: card.getAttribute("data-idea"),
-  title: card.querySelector(".idea-title").textContent.trim(),
-  topics: [...card.querySelectorAll(".idea-topics .chip")].map((chip) => chip.textContent.trim()),
-  text: card.textContent.replace(/\s+/g, " "),
-  href: card.querySelector("a[data-idea-link]").getAttribute("href")
-}));
-
-test("Home offers two or three ideas built from the saved lesson and the real recordings, each opening the generator", async () => {
+test("Home answers what to listen to now without repeated creation tiles", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
-    const cards = ideaCards(page);
-    assert.ok(cards.length >= 2 && cards.length <= 3, `got ${cards.length}`);
-    assert.match(page.text(), /Что создать дальше/);
-
-    // The seeded library: current lesson is covered twice; nothing is a dialogue; no earlier topic is recorded.
-    assert.deepEqual(cards.map((card) => card.id), ["review", "dialogue", "current"], "real gaps first");
-    const [review, dialogue, current] = cards;
-    // Short headings that name lessons; the grammar patterns are listed under them, not inside them.
-    assert.deepEqual([review.title, dialogue.title, current.title], ["Повторение урока 24", "Диалог по уроку 25", "Практика урока 25"]);
-    assert.deepEqual(current.topics, ["～たら", "～ても"]);
-    assert.deepEqual(dialogue.topics, ["～たら", "～ても"]);
-    assert.equal(review.topics.length, 3, "all three topics of the review request are shown");
-    assert.match(review.text, /пока не отметили темы для повторения/);
-    assert.match(dialogue.text, /Диалогов, созданных по этим темам, ещё нет/);
-    assert.match(dialogue.text, /Формат: Диалоги/);
-    assert.match(current.text, /уже есть готовые занятия \(3\)/, "three study-ready episodes; the mock tone is not counted");
-
-    assert.equal(dialogue.href, "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&format=dialogue_practice&from=home");
-    assert.equal(current.href, "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&from=home");
-    assert.match(review.href, /^\/create\?lesson=24&topics=mn-24-kuremasu/);
-    // What a click does stays in plain sight; how the ideas are chosen is folded away but still there.
-    assert.ok(page.titles(".ideas > p.fine").some((text) => /Ничего не создаётся и ничего не платится, пока вы сами не нажмёте «Создать занятие» там/.test(text)));
-    const help = page.document.querySelector(".ideas details.help");
-    assert.equal(help.open, false);
-    assert.equal(help.querySelector("summary").textContent, "Как выбираются предложения");
-    assert.match(help.textContent, /Это не проверка, что она прозвучала/, "requested, not proven");
-
-    // Home is the lesson, the ideas, what to listen to next and the queue. Nothing repeats the sidebar.
-    assert.doesNotMatch(page.text(), /Быстрая практика|Нужно что-то новое/);
+    assert.equal(page.document.querySelector("[data-idea]"), null);
+    assert.doesNotMatch(page.text(), /Что создать дальше|Нужно что-то новое/);
     assert.equal(page.document.querySelector("#main .tile"), null);
-    assert.equal(page.document.querySelector("#main a[data-create]"), null, "the sidebar already has «Создать занятие»");
+    assert.equal(page.document.querySelector("#main a[data-create]"), null);
     assert.match(page.text(), /Слушать дальше/);
-    for (const href of ["#/home", "#/practice", "#/lessons", "/create", "/library"]) {
-      assert.ok(page.document.querySelector(`#nav a[href="${href}"]`), `the sidebar still leads to ${href}`);
-    }
-    assert.equal(page.document.querySelector('#main a.link[href="#/lessons"]').textContent, "Все занятия: 3");
-    page.click('[data-action="practice-lesson"]');
-    await waitFor(() => page.dom.window.location.hash === "#/practice/lesson", "the lesson's own practice button");
-    await page.go("#/practice/review");
-    assert.ok(page.document.querySelector('.tab[href="#/practice/review"][aria-current="page"]'), "the review practice is one tab away");
-    await page.go("#/home");
-
-    // Showing the ideas is passive: no click, no playback, no generation, no write of any kind.
+    assert.match(page.text(), /Все мои занятия \(3\)/);
+    assert.equal(page.document.getElementById("lesson-h").textContent, "Урок 25");
+    assert.equal(page.document.querySelector('[data-action="practice-lesson"]') !== null, true);
     assert.equal(page.media.plays, 0);
     assert.deepEqual(page.generateCalls(), []);
-    assert.deepEqual(page.calls.filter((call) => call.method !== "GET"), []);
   });
 });
 
-test("an empty library still gets ideas, says nothing was recorded, and keeps the truthful empty state", async () => {
+test("an empty library keeps one clear create action and no fictional listening cards", async () => {
   await withApp({}, async (page) => {
     await page.loaded();
     assert.match(page.text(), /Пока нет готовых занятий/);
-    const cards = ideaCards(page);
-    assert.ok(cards.length >= 2);
-    const current = cards.find((card) => card.id === "current");
-    assert.deepEqual(current.topics, ["～たら", "～ても"]);
-    assert.match(current.text, /Занятий, созданных по этим темам, ещё нет/);
-    assert.match(page.text(), /Данные об обучении пока стартовые/, "the unsaved starter lesson is flagged");
-    assert.equal(page.document.querySelectorAll("article").length, 0, "no fictional episodes");
-    assert.deepEqual(page.generateCalls(), []);
+    assert.match(page.text(), /Это стартовый урок/);
+    assert.equal(page.document.querySelectorAll("#main article").length, 0);
+    assert.equal(page.document.querySelectorAll("#main a[data-create]").length, 1);
+    assert.equal(page.document.querySelector("#main a[data-create]").textContent.trim().includes("Создать занятие"), true);
   });
 });
 
-test("saved review topics give a Mixed Review idea whose link carries the current and earlier topics", async () => {
-  await withApp({
-    ...seeded,
-    studyContext: {
-      schemaVersion: 2, course: "minna_no_nihongo_2nd", currentLesson: 25, currentLessonStatus: "studying",
-      currentFocusTopicIds: ["mn-25-tara", "mn-25-temo"], reviewTopicIds: ["mn-23-toki-tense", "mn-23-to-conditional", "mn-24-kuremasu"],
-      legacyFocusText: [], languageForCues: "ru"
-    }
-  }, async (page) => {
+test("phone empty-library Home explains that creation is desktop-only and has no create link", async () => {
+  await withApp({ width: 400 }, async (page) => {
     await page.loaded();
-    const review = ideaCards(page).find((card) => card.id === "review");
-    assert.equal(review.title, "Повторение уроков 23–25");
-    assert.equal(review.topics.length, 4, "two earlier topics and the two current ones, all shown");
-    assert.deepEqual(page.titles('[data-idea="review"] .idea-topics-label'), ["Прошлые темы", "Урок 25"]);
-    const params = new URL(review.href, "http://x").searchParams;
-    assert.deepEqual(params.get("current").split(","), ["mn-25-tara", "mn-25-temo"]);
-    assert.ok(params.get("review").split(",").length >= 2);
-    assert.equal(params.get("from"), "home");
-    assert.equal(params.has("format"), false, "a Mixed Review is always the drill");
-    assert.doesNotMatch(page.text(), /Данные об обучении пока стартовые/, "a saved context is not called a starter");
+    assert.match(page.text(), /Пока нет готовых занятий/);
+    assert.match(page.text(), /Создание занятий доступно на компьютере/);
+    assert.equal(page.document.querySelectorAll("#main a[data-create]").length, 0);
   });
 });
 
-test("a missing or unreadable Study Context gives one setup step, no invented topics, and still no generation", async () => {
-  await withApp(seeded, async (page) => {
-    await page.loaded();
-    const realFetch = page.dom.window.fetch;
-    page.dom.window.fetch = (url, init) => (String(url).includes("/api/study-context")
-      ? Promise.resolve({ ok: false, status: 500, json: async () => ({ status: "error", userMessage: "x" }) })
-      : realFetch(url, init));
-    await page.app.reload();
-    await page.loaded();
-    const cards = ideaCards(page);
-    assert.deepEqual(cards.map((card) => card.id), ["setup-context"]);
-    assert.equal(cards[0].href, "/create");
-    assert.match(cards[0].title, /Укажите, на каком вы уроке/);
-    assert.deepEqual(page.generateCalls(), []);
-  });
-});
-
-test("when the catalog request fails, Home says the catalog did not load instead of blaming the lesson", async () => {
-  await withApp(seeded, async (page) => {
-    await page.loaded();
-    const realFetch = page.dom.window.fetch;
-    page.dom.window.fetch = (url, init) => (String(url).includes("/api/minna-catalog")
-      ? Promise.resolve({ ok: false, status: 500, json: async () => ({ status: "error" }) })
-      : realFetch(url, init));
-    await page.app.reload();
-    await page.loaded();
-    assert.deepEqual(ideaCards(page).map((card) => card.id), ["setup-catalog"]);
-    assert.match(page.text(), /Каталог тем не загрузился/);
-    assert.doesNotMatch(page.text(), /в каталоге ещё нет тем/);
-    assert.deepEqual(page.generateCalls(), []);
-  });
-});
-
-test("the ideas are hidden on a phone, where creating is not offered, and Home listening is untouched", async () => {
+test("phone Home hides creation and keeps listening, lesson and queue readable", async () => {
   await withApp({ ...seeded, width: 400 }, async (page) => {
     await page.loaded();
     assert.equal(page.document.querySelector("[data-idea]"), null);
-    assert.doesNotMatch(page.text(), /Что создать дальше/);
+    assert.equal(page.document.querySelector("#main a[data-create]"), null);
+    assert.doesNotMatch(page.text(), /Что создать дальше|Нужно что-то новое/);
     assert.match(page.text(), /Слушать дальше/);
+    assert.match(page.text(), /Практиковать урок 25/);
   });
 });
 
-test("Home keeps its resume card next to the ideas, and the ideas never start or change playback", async () => {
+test("Home resume card keeps the saved position and never starts playback", async () => {
   let ids;
   await withApp({
     ...seeded,
-    localStorage: (seededIds) => { ids = seededIds; return { version: 1, positions: { [seededIds.both]: 42 }, completed: {}, queue: [], resumeId: seededIds.both }; }
+    localStorage: (seededIds) => { ids = seededIds; return { version: 1, positions: { [seededIds.both]: 42 }, completed: {}, queue: [seededIds.both], resumeId: seededIds.both }; }
   }, async (page) => {
     await page.loaded();
     assert.match(page.text(), /Продолжить с 00:42/);
-    assert.ok(ideaCards(page).length >= 2);
+    assert.equal(page.document.querySelector('[data-action="restart"][data-id="' + ids.both + '"]')?.textContent.trim(), "С начала");
+    assert.equal(page.document.querySelector('#main a.link[href="#/lessons"]')?.textContent.trim(), "Все мои занятия (3)");
+    assert.match(page.text(), /Слушать очередь/);
+    assert.equal(page.document.querySelector('#main a[href="#/player"]')?.textContent.trim(), "Открыть очередь");
     assert.equal(page.media.plays, 0);
     assert.ok(ids.both);
   });
 });
 
-test("opening an idea's own link prepares the generator form and waits: a dialogue idea selects the dialogue format", async () => {
-  let dialogueHref;
-  let currentHref;
-  let reviewHref;
-  await withApp(seeded, async (page) => {
+test("Home keeps the lessons link when the only ready episode is the resume episode", async () => {
+  let onlyId;
+  await withApp({
+    seed: async (store) => {
+      const saved = await store.saveLessonPackage(pkg({
+        title: "Единственное занятие",
+        study: lesson(["mn-25-tara"]),
+        seconds: 90
+      }));
+      return { only: saved.lessonId };
+    },
+    localStorage: (ids) => {
+      onlyId = ids.only;
+      return { version: 1, positions: { [onlyId]: 24 }, completed: {}, queue: [], resumeId: onlyId };
+    }
+  }, async (page) => {
     await page.loaded();
-    const cards = ideaCards(page);
-    dialogueHref = cards.find((card) => card.id === "dialogue").href;
-    currentHref = cards.find((card) => card.id === "current").href;
-    reviewHref = cards.find((card) => card.id === "review").href;
+    assert.match(page.text(), /Продолжить с 00:24/);
+    const lessonLinks = page.document.querySelectorAll('#main a[href="#/lessons"]');
+    assert.equal(lessonLinks.length, 1);
+    assert.equal(lessonLinks[0].textContent.trim(), "Все мои занятия (1)");
   });
+});
 
-  await withApp({ legacy: true, url: dialogueHref }, async (page) => {
+test("Home offers a specific episode from the beginning when there is no saved resume", async () => {
+  let ids;
+  await withApp({
+    ...seeded,
+    localStorage: (seededIds) => {
+      ids = seededIds;
+      return { version: 1, positions: {}, completed: {}, queue: [], resumeId: null };
+    }
+  }, async (page) => {
+    await page.loaded();
+    const start = page.document.querySelector("#main .hero [data-action='restart']");
+    assert.ok(start);
+    assert.ok([ids.both, ids.tara, ids.review].includes(start.getAttribute("data-id")));
+    assert.equal(start.textContent.trim(), "Слушать с начала");
+    assert.equal(page.document.querySelectorAll('#main a[href="#/lessons"]').length, 1);
+    assert.equal(page.document.querySelector("#main .hero .bar"), null, "no saved position is implied");
+    page.click("#main .hero [data-action='restart']");
+    await waitFor(() => page.dom.window.location.hash === "#/player", "the chosen episode to open in the player");
+    assert.equal(page.app.player.getState().position, 0);
+    assert.equal(page.media.plays, 1);
+  });
+});
+
+test("Home offers a completed episode from the beginning when all ready episodes are done", async () => {
+  let ids;
+  await withApp({
+    ...seeded,
+    localStorage: (seededIds) => {
+      ids = seededIds;
+      return {
+        version: 1,
+        positions: {},
+        completed: { [seededIds.both]: true, [seededIds.tara]: true, [seededIds.review]: true },
+        queue: [],
+        resumeId: null
+      };
+    }
+  }, async (page) => {
+    await page.loaded();
+    const start = page.document.querySelector("#main .hero [data-action='restart']");
+    assert.ok(start);
+    assert.ok([ids.both, ids.tara, ids.review].includes(start.getAttribute("data-id")));
+    assert.equal(start.textContent.trim(), "Слушать с начала");
+    assert.equal(page.document.querySelectorAll('#main a[href="#/lessons"]').length, 1);
+  });
+});
+
+test("Practice and navigation links prepare the generator and still wait for an explicit generate", async () => {
+  await withApp({ legacy: true, url: "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo&format=dialogue_practice" }, async (page) => {
     const { document } = page;
     await waitFor(() => (document.getElementById("universalTextInput") || {}).value, "the prepared request");
     assert.match(document.getElementById("universalTextInput").value, /lesson 25/);
     assert.match(document.getElementById("universalTextInput").value, /mn-25-tara, mn-25-temo/);
     assert.equal(document.getElementById("practiceFormatSelect").value, "dialogue_practice");
-    assert.match(document.getElementById("studyContextStatus").textContent, /по предложению с главной страницы/);
     assert.match(document.getElementById("studyContextStatus").textContent, /Ничего ещё не создано/);
     assert.equal(document.getElementById("studySelectionNotice").hidden, false, "the library tags are shown");
     await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.deepEqual(page.generateCalls(), [], "opening an idea never generates");
+    assert.deepEqual(page.generateCalls(), [], "opening Practice never generates");
     assert.equal(page.calls.filter((call) => call.method !== "GET").length, 0, "and saves nothing");
 
     // The request stays editable, and only an explicit click sends it, with the chosen format and the same tags.
@@ -1578,37 +1540,28 @@ test("opening an idea's own link prepares the generator form and waits: a dialog
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
 
-  // An ordinary lesson idea keeps the drill the form already defaults to.
-  await withApp({ legacy: true, url: currentHref }, async (page) => {
+  await withApp({ legacy: true, url: "/create?lesson=25&topics=mn-25-tara%2Cmn-25-temo" }, async (page) => {
     await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared request");
     assert.equal(page.document.getElementById("practiceFormatSelect").value, "active_production_drill");
-    assert.deepEqual(page.generateCalls(), []);
-  });
-
-  // The earlier-lesson idea names its own lesson in the prepared request.
-  await withApp({ legacy: true, url: reviewHref }, async (page) => {
-    await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared request");
-    assert.match(page.document.getElementById("universalTextInput").value, /lesson 24/);
     assert.deepEqual(page.generateCalls(), []);
   });
 });
 
-test("a Mixed Review idea opens the generator as a Mixed Review, whatever format the link names", async () => {
+test("a Mixed Review Practice link opens the generator as a Mixed Review, whatever format the link names", async () => {
   await withApp({
     legacy: true,
-    url: "/create?current=mn-25-tara%2Cmn-25-temo&review=mn-23-toki-tense&format=dialogue_practice&from=home"
+    url: "/create?current=mn-25-tara%2Cmn-25-temo&review=mn-23-toki-tense&format=dialogue_practice"
   }, async (page) => {
     await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared Mixed Review");
     assert.equal(page.document.getElementById("mixedReviewNotice").hidden, false);
     assert.equal(page.document.getElementById("practiceFormatSelect").value, "active_production_drill");
-    assert.match(page.document.getElementById("studyContextStatus").textContent, /по предложению с главной страницы/);
     assert.deepEqual(page.generateCalls(), []);
   });
 });
 
 test("an unknown or hostile format in the link is ignored, and a plain link keeps the old message", async () => {
   for (const format of ["auto", "nonsense", "transformation_drill", "%3Cscript%3E"]) {
-    await withApp({ legacy: true, url: `/create?lesson=25&topics=mn-25-tara&format=${format}&from=home` }, async (page) => {
+    await withApp({ legacy: true, url: `/create?lesson=25&topics=mn-25-tara&format=${format}` }, async (page) => {
       await waitFor(() => (page.document.getElementById("universalTextInput") || {}).value, "the prepared request");
       assert.equal(page.document.getElementById("practiceFormatSelect").value, "active_production_drill", `format ${format}`);
       assert.deepEqual(page.generateCalls(), []);
@@ -1621,9 +1574,7 @@ test("an unknown or hostile format in the link is ignored, and a plain link keep
   });
 });
 
-test("the ideas run no timer and call no generation route: the code has no path to a paid call", () => {
-  const source = ["next-ideas.js", "app.js", "learning-api.js"].map((name) => fs.readFileSync(path.join(__dirname, "..", "app", name), "utf8")).join("\n");
+test("Home and generator code run no timer and call no paid generation route", () => {
+  const source = ["app.js", "learning-api.js"].map((name) => fs.readFileSync(path.join(__dirname, "..", "app", name), "utf8")).join("\n");
   assert.doesNotMatch(source, /generate-episode|\/api\/generate|setInterval/);
-  const ideas = fs.readFileSync(path.join(__dirname, "..", "app", "next-ideas.js"), "utf8");
-  assert.doesNotMatch(ideas, /fetch\(|XMLHttpRequest|document\.|window\.|localStorage/, "the suggestion logic is pure");
 });
