@@ -327,7 +327,9 @@ test("My lessons keeps frequent actions visible and groups available local actio
     assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
     assert.equal(menu.querySelector('a[href="/episodes/' + id + '?reuse=1"]').textContent, "Исходные данные и повторное создание");
     assert.equal(menu.querySelector('a[download$=".mp3"]').textContent, "Скачать аудио");
-    assert.equal(menu.querySelector('a[download$=".txt"]').textContent, "Скачать текст");
+    const textLink = menu.querySelector('a[href="/episodes/' + id + '?download=txt"]');
+    assert.equal(textLink.textContent, "Скачать текст");
+    assert.equal(textLink.hasAttribute("download"), false, "the browser navigates to the page that creates the text download");
     assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
     assert.equal(menu.querySelector('[data-action="lesson-delete"]').textContent, "Удалить только локально");
     const freshRecordMenu = page.document.querySelector(`[data-episode="${page.ids.both}"] .episode-actions-menu`);
@@ -367,11 +369,11 @@ test("lesson menu renames through the local library API and restores only an ava
 });
 
 test("single local deletion has an explicit local-only confirmation and never calls cloud removal", async () => {
-  await withApp({ seed: seedManagedLesson, verifiedCloud: true, cloudState: "published" }, async (page) => {
+  await withApp({ seed: seedManagedLesson, verifiedCloud: true }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     const id = page.ids.managed;
-    await waitFor(() => page.document.querySelector(`[data-episode="${id}"] .cloud-badge[data-cloud="published"]`), "a published cloud status");
+    await waitFor(() => page.document.querySelector(`[data-episode="${id}"] .cloud-badge[data-cloud="not_published"]`), "a verified unpublished cloud status");
     const confirmations = [];
     page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
     page.click(`[data-episode="${id}"] [data-action="lesson-delete"]`);

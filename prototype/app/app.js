@@ -305,8 +305,7 @@
       items.push("<a href=\"" + esc(Api.audioUrl(record.id, record.audioRevision)) + "\" download=\"" + esc(downloadFileName(record.title, record.id)) + "\">Скачать аудио</a>");
     }
     if (record.transcriptSizeBytes > 0) {
-      const textName = downloadFileName(record.title, record.id).replace(/\.mp3$/i, ".txt");
-      items.push("<a href=\"/episodes/" + encodedId + "?download=txt\" download=\"" + esc(textName) + "\">Скачать текст</a>");
+      items.push("<a href=\"/episodes/" + encodedId + "?download=txt\">Скачать текст</a>");
     }
     if (record.previousVersionAvailable) {
       items.push("<button type=\"button\" data-action=\"lesson-restore\" data-id=\"" + id + "\">Вернуть предыдущую версию</button>");
@@ -1315,46 +1314,44 @@
       toast("Сначала остановите текущее занятие в плеере.");
       return;
     }
-    if (!isSingle) {
-      const cloudStatuses = selectedIds.map(function (id) {
-        return cloud && cloud.state.configured ? cloud.describe(id) : null;
-      });
-      if (selectedIds.some(function (id) { return cloudVerificationUnknown.has(id); })) {
-        toast("Проверка облака для выбранного занятия не завершена. Повторите проверку через действие в его строке или проверьте остатки, затем обновите статусы перед удалением.");
+    const cloudStatuses = selectedIds.map(function (id) {
+      return cloud && cloud.state.configured ? cloud.describe(id) : null;
+    });
+    if (selectedIds.some(function (id) { return cloudVerificationUnknown.has(id); })) {
+      toast("Проверка облака для выбранного занятия не завершена. Повторите проверку через действие в его строке или проверьте остатки, затем обновите статусы перед удалением.");
+      return;
+    }
+    if (cloudStatuses.some(function (status) {
+      return status && (status.state === "published" || status.state === "different");
+    })) {
+      const nextAction = cloud && cloud.fresh()
+        ? "Сначала удалите облачную копию через действия в строках выбранных занятий."
+        : "Войдите в облако и обновите статусы выбранных занятий.";
+      toast(nextAction + " Локальные записи не удалены.");
+      return;
+    }
+    const cloudManagedIds = selectedIds.filter(function (id) {
+      const record = data.records.get(id);
+      return record && record.audioKind !== "test_audio" && record.storage !== "text_only";
+    });
+    if (cloudManagedIds.length > 0) {
+      if (!cloud || !cloud.state.configured) {
+        const cloudError = cloud && cloud.state.message;
+        toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
         return;
       }
-      if (cloudStatuses.some(function (status) {
-        return status && (status.state === "published" || status.state === "different");
-      })) {
-        const nextAction = cloud && cloud.fresh()
-          ? "Сначала удалите облачную копию через действия в строках выбранных занятий."
-          : "Войдите в облако и обновите статусы выбранных занятий.";
-        toast(nextAction + " Локальные записи не удалены.");
+      if (!cloud.fresh()) {
+        toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
         return;
       }
-      const cloudManagedIds = selectedIds.filter(function (id) {
-        const record = data.records.get(id);
-        return record && record.audioKind !== "test_audio" && record.storage !== "text_only";
-      });
-      if (cloudManagedIds.length > 0) {
-        if (!cloud || !cloud.state.configured) {
-          const cloudError = cloud && cloud.state.message;
-          toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
-          return;
-        }
-        if (!cloud.fresh()) {
-          toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
-          return;
-        }
-        const managedStatuses = cloudManagedIds.map(function (id) { return cloud.describe(id); });
-        if (managedStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
-          toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
-          return;
-        }
-        if (managedStatuses.some(function (status) { return status.state !== "not_published"; })) {
-          toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
-          return;
-        }
+      const managedStatuses = cloudManagedIds.map(function (id) { return cloud.describe(id); });
+      if (managedStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
+        toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
+        return;
+      }
+      if (managedStatuses.some(function (status) { return status.state !== "not_published"; })) {
+        toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
+        return;
       }
     }
     const confirmation = isSingle

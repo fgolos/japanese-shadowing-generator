@@ -37,14 +37,14 @@ const mp3 = (seed, length = 3000) => Buffer.concat([Buffer.from("ID3\x04\x00\x00
 function episodePackage(title, { audio, scaffold = false }) {
   const base = {
     storageKind: scaffold ? "episode_scaffold_preview" : "episode_real_package", formatVersion: "episode_v1", episodeType: "podcast_drill",
-    generationResult: { kind: "episode_v1", formatVersion: "episode_v1", episode: { format: "podcast_drill", episode_type: "active_production_drill", title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_ru", text: "TRANSCRIPT-MARKER", repeatCount: 1, pauseAfterMs: 0 }] }] } },
+    generationResult: { kind: scaffold ? "episode_v1_scaffolding" : "episode_v1_podcast_drill_real", formatVersion: "episode_v1", episode: { format: "podcast_drill", episode_type: "active_production_drill", title, topic: title, language: "ja", sections: [{ id: "s", type: "setup", steps: [{ id: "a", role: "narrator_ru", interaction: "listen", text: "TRANSCRIPT-MARKER", repeatCount: 1, pauseAfterMs: 0 }] }] } },
     settings: {}, diagnostics: { generationMode: audio === "real" ? "real" : "mock", speechMode: audio === "real" ? "azure" : "mock" },
     validationMeta: { requestedTopic: title, calculatedEstimatedDurationSec: 60 }, requestId: `req-${title}`, study
   };
   if (scaffold) return base;
   return {
     ...base,
-    sync: { sampleRate: 8000, durationMs: 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: 60000 }] },
+    sync: { sampleRate: 8000, durationMs: 60000, instances: [{ instanceId: "a#1", sourceStepId: "a", playbackIndex: 0, startMs: 0, speechEndMs: 900, endMs: 60000 }] },
     scriptText: "TRANSCRIPT-MARKER", audioBuffer: mp3(audio === "real" ? title.length : 4),
     sourceInputs: { input: { text: "PRIVATE-SOURCE-MARKER", images: [] }, practiceFormat: "active_production_drill", practiceLength: "normal" }
   };
