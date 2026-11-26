@@ -14,10 +14,7 @@
     buildTranscriptRepeatBadge,
     renderSafeRubyText,
     buildRepeatProgressBySource,
-    buildTranscriptDebugEntries,
-    parseSegmentIds,
-    getFirstInstanceForAnySources,
-    findCurrentPlaybackInstanceIncludingPause
+    buildTranscriptDebugEntries
   } = TranscriptCore;
 
   const PRACTICE_FORMATS = Object.freeze({
@@ -43,9 +40,6 @@
   // the "long" content volume. These labels only describe a saved old length in
   // the reuse notice.
   const PRACTICE_LENGTH_LABELS_RU = Object.freeze({ short: "Короткое", normal: "Обычное", long: "Длинное" });
-  const AUTOPLAY_STORAGE_KEY = "jsg.playback.autoplayOnOpen";
-  // "Следить за текстом": scroll the transcript to the line being spoken. Off unless the learner turns it on.
-  const FOLLOW_TRANSCRIPT_STORAGE_KEY = "jsg.playback.followTranscript";
 
   function resolveResponseKind(normalizedResponse) {
     const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
@@ -305,40 +299,6 @@
     return { acceptedIndexes, rejections };
   }
 
-  function resolveDownloadState(audioMeta, scriptMeta) {
-    const hasAudioLink = audioMeta && typeof audioMeta.src === "string" && audioMeta.src.trim();
-    const hasScriptLink = scriptMeta && typeof scriptMeta.src === "string" && scriptMeta.src.trim();
-
-    return {
-      audio: hasAudioLink
-        ? {
-            visible: true,
-            href: audioMeta.src,
-            downloadName: audioMeta.downloadName || "lesson.mp3",
-            text: "⬇ MP3"
-          }
-        : {
-            visible: false,
-            href: "",
-            downloadName: "",
-            text: "⬇ MP3"
-          },
-      script: hasScriptLink
-        ? {
-            visible: true,
-            href: scriptMeta.src,
-            downloadName: scriptMeta.downloadName || "lesson.txt",
-            text: "⬇ TXT"
-          }
-        : {
-            visible: false,
-            href: "",
-            downloadName: "",
-            text: "⬇ TXT"
-          }
-    };
-  }
-
   function utf8ByteLength(text) {
     const value = String(text || "");
     if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
@@ -390,15 +350,6 @@
     }
 
     return `${trimmed.slice(0, maxLength - 3)}...`;
-  }
-
-  function formatPauseSeconds(ms) {
-    const value = Number(ms);
-    if (!Number.isFinite(value) || value <= 0) {
-      return "";
-    }
-
-    return (value / 1000).toFixed(2).replace(/\.00$/, "") + " с";
   }
 
   function normalizeLibraryLessonResponse(payload) {
@@ -557,12 +508,6 @@
     return null;
   }
 
-  function isLibraryLessonActive(currentLoadedLibraryLessonId, lessonId) {
-    const currentId = String(currentLoadedLibraryLessonId || "").trim();
-    const candidateId = String(lessonId || "").trim();
-    return Boolean(currentId) && Boolean(candidateId) && currentId === candidateId;
-  }
-
   function isLibraryRowInteractiveTarget(target) {
     return Boolean(target && typeof target.closest === "function" && target.closest("input, button, label, select, a"));
   }
@@ -640,7 +585,6 @@
     describeReferenceImageLimits,
     describeKnownGenerationFailures,
     resolveResponseKind,
-    resolveDownloadState,
     sanitizeMp3DownloadNameBase,
     resolveBulkDownloadTitle,
     buildBase64AudioDataUrl,
@@ -654,7 +598,6 @@
     resolveLibraryLessonDisplayName,
     normalizeLibraryLessonResponse,
     resolveLibraryLessonIdForRequestId,
-    isLibraryLessonActive,
     isLibraryRowInteractiveTarget,
     validateReferenceImageFile,
     extractReferenceImageFilesFromDataTransfer
@@ -671,54 +614,22 @@
   }
 
   const state = {
-    lesson: null,
-    sync: null,
-    syncInstances: [],
-    transcriptSections: [],
-    transcriptTrailingLines: [],
     assetsReady: false,
     enteredTopic: "",
-    activeSegmentId: null,
-    audioReady: false,
-    audioMeta: null,
-    scriptMeta: null,
-    responseKind: "legacy_lesson",
-    diagnostics: null,
     libraryLessons: [],
     librarySelectedLessonIds: new Set(),
     libraryLastClickedLessonId: null,
     librarySortKey: "created",
     librarySortDirection: "desc",
-    libraryEditingLessonId: null,
-    currentLoadedLibraryLessonId: null,
     isGenerating: false,
-    route: {
-      view: "library",
-      episodeId: null
-    },
-    autoScrollEnabled: false,
-    manualScrollSuspendedByUser: false,
-    manualScrollIntent: false,
-    activeSegmentInPause: false,
-    autoplayOnOpen: false,
-    requestAutoPlay: false,
-    // A position (seconds) handed over in the URL (?t=) by the Learning App's player; used once.
-    pendingStartSeconds: null,
+    route: { view: "library" },
     // { appMode, label, warning } as resolved by the server; shown in the sidebar.
     runtimeMode: null,
-    pendingDeleteEpisodeId: null,
     pendingDeleteEpisodeIds: [],
-    pendingDeleteEpisodeCount: 1,
-    isRenamingEpisode: false,
     // Images attached to the create form, in the order they will be sent:
     // { mimeType, dataUrl, byteLength, name }.
     referenceImages: [],
-    // Whether the loaded episode has saved source inputs (fetched only on demand)
-    // and a previous version kept for restore.
-    sourceInputsAvailable: false,
-    previousVersionAvailable: false,
     isLoadingSourceInputs: false,
-    isRestoringPreviousVersion: false,
     // Set while the create form holds inputs reused from a saved episode:
     // { lessonId, displayName, limitations, previousVersionAvailable }.
     reuseSource: null,
@@ -769,8 +680,6 @@
     page: document.querySelector(".page"),
     libraryView: document.getElementById("libraryView"),
     generateView: document.getElementById("generateView"),
-    playView: document.getElementById("playView"),
-    lessonView: document.getElementById("playView"),
     libraryPanel: document.getElementById("libraryView"),
     libraryHeaderTitle: document.getElementById("libraryHeaderTitle"),
     nav: document.getElementById("nav"),
@@ -779,8 +688,6 @@
     librarySortHeaders: document.querySelectorAll(".library-sort-btn"),
     generateNewBtn: document.getElementById("generateNewBtn"),
     backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
-    backToLibraryFromPlayBtn: document.getElementById("backToLibraryFromPlayBtn"),
-    playNewBtn: document.getElementById("playNewBtn"),
     universalTextInput: document.getElementById("universalTextInput"),
     universalTextHelp: document.getElementById("universalTextHelp"),
     universalImageDropZone: document.getElementById("universalImageDropZone"),
@@ -814,46 +721,17 @@
     progressPhaseLabel: document.getElementById("progressPhaseLabel"),
     progressDetails: document.getElementById("progressDetails"),
     progressMilestoneLog: document.getElementById("progressMilestoneLog"),
-    lessonTitle: document.getElementById("lessonTitle"),
-    enteredTopicLabel: document.getElementById("enteredTopicLabel"),
-    repairStatus: document.getElementById("repairStatus"),
-    audioNotice: document.getElementById("audioNotice"),
-    playerWrap: document.getElementById("playerWrap"),
-    audio: document.getElementById("lessonAudio"),
-    playPauseBtn: document.getElementById("playPauseBtn"),
-    seekBar: document.getElementById("seekBar"),
-    currentTime: document.getElementById("currentTime"),
-    totalTime: document.getElementById("totalTime"),
-    jumpBackBtn: document.getElementById("jumpBackBtn"),
-    jumpForwardBtn: document.getElementById("jumpForwardBtn"),
-    speedBtn: document.getElementById("speedBtn"),
-    autoplayToggle: document.getElementById("autoplayToggle"),
-    followTranscriptToggle: document.getElementById("followTranscriptToggle"),
-    transcriptList: document.getElementById("transcriptList"),
-    transcriptPanel: document.getElementById("transcriptPanel"),
-    autoScrollStatus: document.getElementById("autoScrollStatus"),
-    returnToCurrentBtn: document.getElementById("returnToCurrentBtn"),
-    audioDownload: document.getElementById("audioDownload"),
-    scriptDownload: document.getElementById("scriptDownload"),
-    developerReviewPanel: document.getElementById("developerReviewPanel"),
-    developerReviewGrid: document.getElementById("developerReviewGrid"),
     errorPanel: document.getElementById("errorPanel"),
     errorList: document.getElementById("errorList"),
     errorDetails: document.getElementById("errorDetails"),
     errorDetailsList: document.getElementById("errorDetailsList"),
     retryGenerateBtn: document.getElementById("retryGenerateBtn"),
     checkLibraryBtn: document.getElementById("checkLibraryBtn"),
-    episodeRenameBtn: document.getElementById("episodeRenameBtn"),
-    episodeReuseInputsBtn: document.getElementById("episodeReuseInputsBtn"),
-    episodeRestorePreviousBtn: document.getElementById("episodeRestorePreviousBtn"),
-    episodeActionStatus: document.getElementById("episodeActionStatus"),
     regenerateBtn: document.getElementById("regenerateBtn"),
     regenerateConfirmModal: document.getElementById("regenerateConfirmModal"),
     regenerateConfirmMessage: document.getElementById("regenerateConfirmMessage"),
     regenerateConfirmCancel: document.getElementById("regenerateConfirmCancel"),
     regenerateConfirmOk: document.getElementById("regenerateConfirmOk"),
-    episodeFavoriteBtn: document.getElementById("episodeFavoriteBtn"),
-    episodeDeleteBtn: document.getElementById("episodeDeleteBtn"),
     deleteConfirmModal: document.getElementById("deleteConfirmModal"),
     deleteConfirmMessage: document.getElementById("deleteConfirmMessage"),
     deleteConfirmCancel: document.getElementById("deleteConfirmCancel"),
@@ -932,27 +810,17 @@
 
   viewManager.updateVisibility();
 
-  const REVIEW_PLACEHOLDER = "—";
-  const PLAYBACK_SPEEDS = [0.8, 1, 1.2, 1.5];
 
   function normalizeRoute(routeLike) {
     if (!routeLike || typeof routeLike !== "object") {
-      return {
-        view: "library",
-        episodeId: null
-      };
+      return { view: "library" };
     }
 
     const view = String(routeLike.view || "").trim().toLowerCase();
     const normalizedView = (view === "library" || view === "create")
       ? view
       : "library";
-    const episodeId = String(routeLike.episodeId || "").trim() || null;
-
-    return {
-      view: normalizedView,
-      episodeId
-    };
+    return { view: normalizedView };
   }
 
   // Convert a normalised route object to a URL path string.
@@ -969,12 +837,12 @@
   // Parse a URL pathname back into a route object.
   function pathToRoute(pathname) {
     if (!pathname || pathname === "/" || pathname === "/library") {
-      return { view: "library", episodeId: null };
+      return { view: "library" };
     }
     if (pathname === "/create") {
-      return { view: "create", episodeId: null };
+      return { view: "create" };
     }
-    return { view: "library", episodeId: null };
+    return { view: "library" };
   }
 
   function applyDocumentRouteClass(route) {
@@ -1041,7 +909,7 @@
     const skipHistoryPush = options && options.skipHistoryPush;
     if (!skipHistoryPush && typeof globalScope.history !== "undefined") {
       const targetPath = routeToPath(nextRoute);
-      const historyState = { view: nextRoute.view, episodeId: nextRoute.episodeId };
+      const historyState = { view: nextRoute.view };
       if (options && options.historyMode === "replace") {
         globalScope.history.replaceState(historyState, "", targetPath);
       } else {
@@ -1106,9 +974,9 @@
   // Browser Back/Forward cannot be cancelled, only undone. The Create page is put back as the newest history
   // entry, which leaves the entries before it as they were.
   function restoreCreateRouteAfterHistoryMove() {
-    const route = { view: "create", episodeId: state.route && state.route.episodeId ? state.route.episodeId : null };
+    const route = { view: "create" };
     if (globalScope.history && typeof globalScope.history.pushState === "function") {
-      globalScope.history.pushState({ view: route.view, episodeId: route.episodeId }, "", routeToPath(route));
+      globalScope.history.pushState({ view: route.view }, "", routeToPath(route));
     }
     showGenerationNavigationNotice();
   }
@@ -1118,15 +986,7 @@
       return;
     }
 
-    const shouldPauseAudio = !(options && options.pauseAudio === false);
-    if (shouldPauseAudio && dom.audio && !dom.audio.paused) {
-      dom.audio.pause();
-    }
-
-    applyRoute({
-      view: "library",
-      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
-    }, options);
+    applyRoute({ view: "library" }, options);
   }
 
   function resolveCreateEpisodeTopic(options) {
@@ -1144,122 +1004,19 @@
     }
     const nextTopic = resolveCreateEpisodeTopic(options);
 
-    resetLoadedLessonState();
     state.enteredTopic = nextTopic;
     if (dom.universalTextInput && nextTopic) {
       dom.universalTextInput.value = nextTopic;
     }
 
-    applyRoute({
-      view: "create",
-      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
-    });
+    applyRoute({ view: "create" });
 
     updateGenerationFormState();
-  }
-
-  async function openEpisodeById(lessonId, options) {
-    const seconds = options && Number.isFinite(options.startAt) ? options.startAt : 0;
-    globalScope.location.assign(buildLearningPlayerUrl(lessonId, seconds));
   }
 
   const NO_SAVED_INPUTS_MESSAGE = "У этого занятия нет сохранённых исходных данных, использовать нечего. "
     + "Занятия, созданные до их сохранения, по-прежнему воспроизводятся как обычно.";
   const SOURCE_INPUTS_LOAD_FAILED_MESSAGE = "Не удалось загрузить сохранённые исходные данные этого занятия.";
-
-  function showEpisodeActionStatus(message) {
-    if (!dom.episodeActionStatus) {
-      return;
-    }
-    const text = String(message || "").trim();
-    dom.episodeActionStatus.textContent = text;
-    dom.episodeActionStatus.hidden = !text;
-  }
-
-  // The button stays clickable when nothing is saved so that it can explain why,
-  // instead of being a disabled control with no visible reason.
-  function setSourceInputsAvailability(available) {
-    state.sourceInputsAvailable = Boolean(available);
-    if (!dom.episodeReuseInputsBtn) {
-      return;
-    }
-    dom.episodeReuseInputsBtn.classList.toggle("is-unavailable", !state.sourceInputsAvailable);
-    dom.episodeReuseInputsBtn.setAttribute("aria-disabled", state.sourceInputsAvailable ? "false" : "true");
-    dom.episodeReuseInputsBtn.title = state.sourceInputsAvailable
-      ? "Открыть форму создания с сохранёнными исходными данными этого занятия"
-      : "У этого занятия нет сохранённых исходных данных";
-  }
-
-  // A previous version exists only after an episode has been regenerated, so the
-  // button is hidden until there is something to restore.
-  function setPreviousVersionAvailability(available) {
-    state.previousVersionAvailable = Boolean(available);
-    if (dom.episodeRestorePreviousBtn) {
-      dom.episodeRestorePreviousBtn.hidden = !state.previousVersionAvailable;
-    }
-  }
-
-  // Switch the loaded episode back to its retained previous version. The server
-  // restores content and saved inputs from disk; nothing is generated again.
-  async function restorePreviousVersionOfCurrentEpisode() {
-    if (state.isRestoringPreviousVersion) {
-      return;
-    }
-
-    if (state.isGenerating) {
-      showEpisodeActionStatus("Занятие создаётся. Дождитесь окончания, прежде чем возвращать версию.");
-      return;
-    }
-
-    const lessonId = String(state.currentLoadedLibraryLessonId || "").trim();
-    if (!lessonId || !state.previousVersionAvailable) {
-      return;
-    }
-
-    state.isRestoringPreviousVersion = true;
-    showEpisodeActionStatus("Возвращаю предыдущую версию...");
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/restore-previous", {
-        method: "POST"
-      });
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
-        if (errorCodes.includes("LIBRARY_PREVIOUS_VERSION_NOT_FOUND")) {
-          setPreviousVersionAvailability(false);
-        }
-        showEpisodeActionStatus(
-          RuMessages.describeActionFailure("Не удалось вернуть предыдущую версию.", payload)
-          + " Занятие не изменилось. Попробуйте ещё раз."
-        );
-        return;
-      }
-
-      // Show the restored content. Reloading resets the status line, so the
-      // confirmation is written afterwards.
-      await loadLibraryLesson(lessonId, { skipHistoryPush: true, autoplay: false, skipPlayCount: true });
-      if (state.currentLoadedLibraryLessonId === lessonId) {
-        showEpisodeActionStatus(
-          "Предыдущая версия возвращена. Версия, с которой вы ушли, сохранена: "
-          + "нажмите «Вернуть предыдущую версию» ещё раз, чтобы переключиться обратно."
-        );
-      }
-      refreshLibraryLessons().catch(function () {
-        return null;
-      });
-    } catch (_error) {
-      showEpisodeActionStatus("Не удалось вернуть предыдущую версию. Попробуйте ещё раз. Занятие не изменилось.");
-    } finally {
-      state.isRestoringPreviousVersion = false;
-    }
-  }
 
   function listPracticeFormatOptionValues() {
     const options = dom.practiceFormatSelect ? listFromArrayLike(dom.practiceFormatSelect.options) : [];
@@ -1373,7 +1130,6 @@
       availablePracticeFormats: listPracticeFormatOptionValues()
     });
 
-    resetLoadedLessonState();
     clearErrors();
 
     state.enteredTopic = model.text;
@@ -1437,57 +1193,37 @@
       }
     }
 
-    applyRoute({
-      view: "create",
-      episodeId: state.route && state.route.episodeId ? state.route.episodeId : null
-    });
+    applyRoute({ view: "create" });
 
     updateGenerationFormState();
   }
 
-  // Fetch the loaded episode's saved inputs (only now, on demand) and open them
-  // in the create form.
-  async function reuseInputsFromCurrentEpisode(lessonIdOverride) {
+  // Fetch a saved episode's inputs on demand and open them in the create form.
+  async function reuseInputsFromLibraryLesson(lessonId) {
     if (state.isLoadingSourceInputs) {
       return;
     }
 
     if (state.isGenerating) {
-      showEpisodeActionStatus("Занятие создаётся. Дождитесь окончания, прежде чем использовать исходные данные.");
+      showErrors(["Занятие создаётся. Дождитесь окончания, прежде чем использовать исходные данные."]);
       return;
     }
 
-    const lessonId = String(lessonIdOverride || state.currentLoadedLibraryLessonId || "").trim();
+    const normalizedLessonId = String(lessonId || "").trim();
     const libraryEntry = (state.libraryLessons || []).find(function (entry) {
-      return String(entry && entry.lessonId || "").trim() === lessonId;
+      return String(entry && entry.lessonId || "").trim() === normalizedLessonId;
     });
-    const isCurrentEpisode = state.currentLoadedLibraryLessonId === lessonId
-      && state.route && state.route.view === "episode";
-    const sourceInputsAvailable = lessonIdOverride
-      ? true
-      : (isCurrentEpisode
-      ? state.sourceInputsAvailable
-      : Boolean(libraryEntry && libraryEntry.sourceInputsAvailable));
-    if (!lessonId || !sourceInputsAvailable) {
-      showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+    if (!normalizedLessonId) {
+      showErrors([NO_SAVED_INPUTS_MESSAGE]);
       return;
     }
 
-    if (lessonIdOverride) {
-      state.currentLoadedLibraryLessonId = lessonId;
-    }
-    const displayName = isCurrentEpisode
-      ? String(dom.lessonTitle && dom.lessonTitle.textContent || "").trim()
-      : String(libraryEntry && (libraryEntry.customDisplayName || libraryEntry.title) || "").trim();
-    // Captured now: opening the form resets what is known about the loaded episode.
-    const previousVersionAvailable = isCurrentEpisode
-      ? state.previousVersionAvailable
-      : Boolean(libraryEntry && libraryEntry.previousVersionAvailable);
+    const displayName = String(libraryEntry && (libraryEntry.customDisplayName || libraryEntry.title) || "").trim();
+    const previousVersionAvailable = Boolean(libraryEntry && libraryEntry.previousVersionAvailable);
     state.isLoadingSourceInputs = true;
-    showEpisodeActionStatus("Загружаю сохранённые исходные данные...");
 
     try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId) + "/source-inputs");
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs");
       let payload = null;
       try {
         payload = await response.json();
@@ -1495,30 +1231,25 @@
         payload = null;
       }
 
-      // The user moved on while the inputs were loading; leave their view alone.
-      const stillOnSource = state.currentLoadedLibraryLessonId === lessonId
-        && state.route && (state.route.view === "episode" || state.route.view === "create");
-      if (!stillOnSource) {
-        showEpisodeActionStatus("");
-        return;
-      }
-
       if (!response.ok || !payload || payload.status !== "ok" || !payload.sourceInputs) {
         const errorCodes = payload && Array.isArray(payload.errorCodes) ? payload.errorCodes : [];
         if (errorCodes.includes("LIBRARY_SOURCE_INPUTS_NOT_FOUND")) {
-          setSourceInputsAvailability(false);
-          showEpisodeActionStatus(NO_SAVED_INPUTS_MESSAGE);
+          showErrors([NO_SAVED_INPUTS_MESSAGE]);
           return;
         }
-        showEpisodeActionStatus(
+        showErrors([
           RuMessages.describeActionFailure(SOURCE_INPUTS_LOAD_FAILED_MESSAGE, payload) + " Попробуйте ещё раз."
-        );
+        ]);
         return;
       }
 
-      openCreateEpisodeWithReusedInputs(payload.sourceInputs, { lessonId, displayName, previousVersionAvailable });
+      openCreateEpisodeWithReusedInputs(payload.sourceInputs, {
+        lessonId: normalizedLessonId,
+        displayName,
+        previousVersionAvailable
+      });
     } catch (_error) {
-      showEpisodeActionStatus(SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Попробуйте ещё раз.");
+      showErrors([SOURCE_INPUTS_LOAD_FAILED_MESSAGE + " Попробуйте ещё раз."]);
     } finally {
       state.isLoadingSourceInputs = false;
     }
@@ -1547,166 +1278,6 @@
     }
 
     return resolvedLessonId;
-  }
-
-  function formatPlaybackRate(rate) {
-    return Number(rate).toFixed(1) + "x";
-  }
-
-  function readStoredFlag(key) {
-    try {
-      if (!globalScope.localStorage) {
-        return false;
-      }
-      const raw = String(globalScope.localStorage.getItem(key) || "").trim().toLowerCase();
-      return raw === "1" || raw === "true" || raw === "on";
-    } catch (_error) {
-      return false;
-    }
-  }
-
-  function writeStoredFlag(key, value) {
-    try {
-      if (!globalScope.localStorage) {
-        return;
-      }
-      globalScope.localStorage.setItem(key, value ? "1" : "0");
-    } catch (_error) {
-      // Best-effort persistence; continue with in-memory state.
-    }
-  }
-
-  function readAutoplayPreference() {
-    return readStoredFlag(AUTOPLAY_STORAGE_KEY);
-  }
-
-  function writeAutoplayPreference(value) {
-    writeStoredFlag(AUTOPLAY_STORAGE_KEY, value);
-  }
-
-  function applyAutoplayPreference(value) {
-    const enabled = Boolean(value);
-    state.autoplayOnOpen = enabled;
-    if (dom.autoplayToggle) {
-      dom.autoplayToggle.checked = enabled;
-      dom.autoplayToggle.setAttribute("aria-label", enabled ? "Автозапуск включён" : "Автозапуск выключен");
-      dom.autoplayToggle.title = enabled ? "Автозапуск включён" : "Автозапуск выключен";
-    }
-  }
-
-  // "Следить за текстом". While it is on, the text scrolls to each line as it starts. Scrolling the page by
-  // hand suspends that (the learner is reading something else) until "К текущей фразе" or a click on a line.
-  function applyFollowTranscriptPreference(value) {
-    state.autoScrollEnabled = Boolean(value);
-    state.manualScrollSuspendedByUser = false;
-    if (dom.followTranscriptToggle) {
-      dom.followTranscriptToggle.checked = state.autoScrollEnabled;
-    }
-    updateFollowTranscriptControls();
-  }
-
-  function updateFollowTranscriptControls() {
-    if (dom.returnToCurrentBtn) {
-      dom.returnToCurrentBtn.hidden = !(state.autoScrollEnabled && state.manualScrollSuspendedByUser);
-    }
-  }
-
-  function suspendFollowTranscript() {
-    if (!state.autoScrollEnabled || state.manualScrollSuspendedByUser || !state.route || state.route.view !== "episode") {
-      return;
-    }
-    state.manualScrollSuspendedByUser = true;
-    updateFollowTranscriptControls();
-  }
-
-  function resumeFollowTranscript() {
-    state.manualScrollSuspendedByUser = false;
-    updateFollowTranscriptControls();
-    if (state.autoScrollEnabled) {
-      scrollToActiveSegment();
-    }
-  }
-
-  // The play button shows what a press will do, with the same icons as the Learning App's player.
-  function renderPlayPauseButton(isPlaying) {
-    if (appShell) {
-      dom.playPauseBtn.innerHTML = appShell.icon(isPlaying ? "pause" : "play");
-    } else {
-      dom.playPauseBtn.textContent = isPlaying ? "⏸" : "▶";
-    }
-    dom.playPauseBtn.setAttribute("aria-label", isPlaying ? "Поставить на паузу" : "Воспроизвести");
-    dom.playPauseBtn.title = isPlaying ? "Пауза" : "Воспроизвести";
-    dom.playPauseBtn.classList.toggle("is-playing", isPlaying);
-    dom.playPauseBtn.classList.toggle("is-paused", !isPlaying);
-  }
-
-  function decoratePlayerControls() {
-    if (!appShell) {
-      return;
-    }
-    renderPlayPauseButton(false);
-    dom.jumpBackBtn.innerHTML = appShell.icon("back") + "<span class=\"skip-num\" aria-hidden=\"true\">5</span>";
-    dom.jumpForwardBtn.innerHTML = appShell.icon("forward") + "<span class=\"skip-num\" aria-hidden=\"true\">5</span>";
-  }
-
-  function setPlaybackRate(rate) {
-    const numeric = Number(rate);
-    const safeRate = PLAYBACK_SPEEDS.includes(numeric) ? numeric : 1;
-    dom.audio.playbackRate = safeRate;
-    if (dom.speedBtn) {
-      const text = formatPlaybackRate(safeRate);
-      dom.speedBtn.textContent = text;
-      dom.speedBtn.title = "Скорость воспроизведения: " + text + " (нажмите, чтобы изменить)";
-      dom.speedBtn.setAttribute("aria-label", "Скорость воспроизведения " + text + ". Нажмите, чтобы изменить");
-    }
-  }
-
-  function cyclePlaybackRate() {
-    const current = Number(dom.audio.playbackRate || 1);
-    const index = PLAYBACK_SPEEDS.indexOf(current);
-    const nextRate = index >= 0 ? PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length] : 1;
-    setPlaybackRate(nextRate);
-  }
-
-  function getConsolidatedLessonHeading(lesson) {
-    const displayName = lesson && typeof lesson.displayName === "string" ? lesson.displayName.trim() : "";
-    if (displayName) {
-      return displayName;
-    }
-
-    const title = lesson && typeof lesson.title === "string" ? lesson.title.trim() : "";
-    const topic = lesson && typeof lesson.topic === "string" ? lesson.topic.trim() : "";
-
-    if (!title && !topic) {
-      return "Занятие";
-    }
-    if (!title) {
-      return topic;
-    }
-    if (!topic) {
-      return title;
-    }
-    if (title.toLowerCase().includes(topic.toLowerCase())) {
-      return title;
-    }
-    return title + " - " + topic;
-  }
-
-  async function tryAutoPlayAfterLoad() {
-    if (!state.requestAutoPlay) {
-      return;
-    }
-
-    state.requestAutoPlay = false;
-    if (!hasLoadedAudio()) {
-      return;
-    }
-
-    try {
-      await dom.audio.play();
-    } catch (_error) {
-      // Autoplay can be blocked by browser policy; manual Play remains available.
-    }
   }
 
   // Study Context card (scripts/study-context.js). It only prepares this form;
@@ -1791,7 +1362,7 @@
     // Replace the current history entry so the initial state is properly recorded.
     applyRoute(initialRoute, { historyMode: "replace" });
     if (reuseInputsOnOpen) {
-      await reuseInputsFromCurrentEpisode(reuseInputsOnOpen);
+      await reuseInputsFromLibraryLesson(reuseInputsOnOpen);
     }
 
     if (createHandoff && initialRoute.view === "create" && studyContextController && studyContextLoadPromise) {
@@ -1972,19 +1543,6 @@
       });
     }
 
-    if (dom.backToLibraryFromPlayBtn) {
-      dom.backToLibraryFromPlayBtn.addEventListener("click", function () {
-        openLibrary();
-      });
-    }
-
-    if (dom.playNewBtn) {
-      dom.playNewBtn.addEventListener("click", function () {
-        const currentEpisodeTopic = state.lesson ? resolveLibraryLessonRequestedTopic(state.lesson) : state.enteredTopic;
-        openCreateEpisode({ topic: currentEpisodeTopic });
-      });
-    }
-
     if (dom.librarySearch) {
       dom.librarySearch.addEventListener("input", function () {
         renderLibraryLessons();
@@ -2044,24 +1602,6 @@
       });
     }
 
-    if (dom.episodeRenameBtn) {
-      dom.episodeRenameBtn.addEventListener("click", function () {
-        startEpisodeRenameEdit();
-      });
-    }
-
-    if (dom.episodeReuseInputsBtn) {
-      dom.episodeReuseInputsBtn.addEventListener("click", async function () {
-        await reuseInputsFromCurrentEpisode();
-      });
-    }
-
-    if (dom.episodeRestorePreviousBtn) {
-      dom.episodeRestorePreviousBtn.addEventListener("click", async function () {
-        await restorePreviousVersionOfCurrentEpisode();
-      });
-    }
-
     if (dom.regenerateBtn) {
       dom.regenerateBtn.addEventListener("click", function () {
         showRegenerateConfirmModal();
@@ -2081,18 +1621,6 @@
         if (lessonId) {
           await startGeneration({ regenerateLessonId: lessonId });
         }
-      });
-    }
-
-    if (dom.episodeFavoriteBtn) {
-      dom.episodeFavoriteBtn.addEventListener("click", async function () {
-        await toggleEpisodeFavorite();
-      });
-    }
-
-    if (dom.episodeDeleteBtn) {
-      dom.episodeDeleteBtn.addEventListener("click", function () {
-        showEpisodeDeleteConfirm();
       });
     }
 
@@ -2139,7 +1667,6 @@
       }
     });
 
-    document.addEventListener("keydown", onGlobalKeyDown);
   }
 
   async function applyMode(options) {
@@ -2147,7 +1674,7 @@
     clearErrors();
     dom.progressPanel.hidden = true;
     if (!skipViewSwitch) {
-      openLibrary({ pauseAudio: false, skipHistoryPush: true });
+      openLibrary({ skipHistoryPush: true });
     }
 
     setGenerationControlsEnabled(true);
@@ -2165,7 +1692,6 @@
     }
     clearReferenceImageState();
 
-    resetLoadedLessonState();
     state.assetsReady = true;
     if (dom.libraryPanel) {
       dom.libraryPanel.hidden = false;
@@ -2407,12 +1933,8 @@
       const lessonId = String(lesson && lesson.lessonId || "").trim();
       const isFavorite = Boolean(lesson && lesson.isFavorite);
       const isSelected = state.librarySelectedLessonIds.has(lessonId);
-      const isActive = isLibraryLessonActive(state.currentLoadedLibraryLessonId, lessonId);
       const row = document.createElement("tr");
-      row.className = "library-row" + (isActive ? " is-active" : "");
-      if (isActive) {
-        row.setAttribute("aria-current", "true");
-      }
+      row.className = "library-row";
 
       const selectCell = document.createElement("td");
       selectCell.className = "library-cell library-cell-select";
@@ -2669,8 +2191,7 @@
     }
 
     state.pendingDeleteEpisodeIds = selectedIds;
-    state.pendingDeleteEpisodeId = null;
-    showDeleteConfirmModal(selectedIds.length, null);
+    showDeleteConfirmModal(selectedIds.length);
   }
 
   function sanitizeMp3DownloadNameBase(input, fallback) {
@@ -2810,204 +2331,7 @@
     setLibraryStatus("Скачано MP3: " + downloadedCount + ".");
   }
 
-  async function incrementLibraryLessonPlayCount(lessonId) {
-    const normalizedId = String(lessonId || "").trim();
-    if (!normalizedId) {
-      return;
-    }
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId) + "/play", {
-        method: "POST"
-      });
-
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        return;
-      }
-
-      const nextPlayCount = Number(payload.playCount || 0);
-      state.libraryLessons = (state.libraryLessons || []).map(function (entry) {
-        const entryId = String(entry && entry.lessonId || "").trim();
-        if (entryId !== normalizedId) {
-          return entry;
-        }
-        const stats = Object.assign({}, entry.episodeStats || {});
-        stats.playCount = nextPlayCount;
-        return Object.assign({}, entry, { episodeStats: stats });
-      });
-    } catch (_error) {
-      // best effort; do not block episode loading
-    }
-  }
-
-  async function loadLibraryLesson(lessonId, options) {
-    const normalizedId = String(lessonId || "").trim();
-    if (!normalizedId) {
-      return;
-    }
-
-    const shouldAutoplay = options && typeof options === "object" && typeof options.autoplay === "boolean"
-      ? options.autoplay
-      : state.autoplayOnOpen;
-    // A start position from the URL belongs to this one opening only, whether or not it has audio.
-    const startSeconds = state.pendingStartSeconds;
-    state.pendingStartSeconds = null;
-
-    setLibraryStatus("Открываю занятие...");
-    clearErrors();
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId));
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors(buildActionFailureLines("Не удалось открыть занятие.", payload));
-        setLibraryStatus("Не удалось открыть занятие.");
-        return;
-      }
-
-      const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(
-        normalizeLibraryLessonResponse(payload)
-      );
-
-      if (!normalizedResponse.lesson) {
-        showErrors(["В сохранённом занятии нет данных о содержимом."]);
-        setLibraryStatus("Не удалось открыть занятие.");
-        return;
-      }
-
-      resetLoadedLessonState();
-      state.responseKind = resolveResponseKind(normalizedResponse);
-      state.lesson = mapApiLessonToUiLesson(normalizedResponse.lesson);
-      // A name the user gave the episode takes the place of the generated title.
-      state.lesson.displayName = String(payload.customDisplayName || "").trim();
-      const loadedLessonId = String(normalizedId || "").trim();
-      const libraryEntry = (state.libraryLessons || []).find(function (entry) {
-        return String(entry && entry.lessonId || "").trim() === loadedLessonId;
-      });
-      state.lesson.isFavorite = Boolean(libraryEntry && libraryEntry.isFavorite);
-      state.sync = normalizedResponse.sync;
-      state.syncInstances = buildSyncInstancesForCurrentLesson();
-      state.audioMeta = normalizedResponse.audio;
-      state.scriptMeta = normalizedResponse.script;
-      state.diagnostics = normalizedResponse.diagnostics;
-      state.currentLoadedLibraryLessonId = normalizedId;
-      setSourceInputsAvailability(payload.sourceInputsAvailable === true);
-      setPreviousVersionAvailability(payload.previousVersionAvailable === true);
-      // Reloading an episode after switching its version is not another play.
-      if (!(options && options.skipPlayCount === true)) {
-        void incrementLibraryLessonPlayCount(normalizedId);
-      }
-
-      const transcriptModel = LessonViewModel.buildTranscriptRenderModel(state.lesson, state.syncInstances);
-      state.transcriptSections = transcriptModel.sections;
-      state.transcriptTrailingLines = transcriptModel.trailingLines;
-
-      dom.lessonTitle.textContent = getConsolidatedLessonHeading(state.lesson);
-      updateEpisodeFavoriteBtnState();
-      state.enteredTopic = (normalizedResponse.validationMeta && normalizedResponse.validationMeta.requestedTopic)
-        ? normalizedResponse.validationMeta.requestedTopic
-        : state.lesson.topic;
-      dom.lessonView.hidden = false;
-      applyRoute({
-        view: "episode",
-        episodeId: normalizedId
-      }, options);
-
-      showRepairStatus(normalizedResponse.validationMeta, normalizedResponse.diagnostics);
-      renderDeveloperReviewPanel(normalizedResponse);
-      renderTranscript();
-      applyDownloadState();
-
-      if (state.responseKind === "episode_preview") {
-        state.audioMeta = null;
-        state.scriptMeta = null;
-        applyDownloadState();
-        dom.playerWrap.hidden = true;
-        dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Только текст: звука, синхронизации и скачивания у этого занятия нет.";
-        setLibraryStatus("Открыт текст занятия: " + getConsolidatedLessonHeading(state.lesson));
-        return;
-      }
-
-      if (!normalizedResponse.hasRequiredAudioAndSync || state.syncInstances.length === 0) {
-        dom.playerWrap.hidden = true;
-        dom.audioNotice.hidden = false;
-        dom.audioNotice.textContent = "Текст занятия сохранён, но данные для воспроизведения звука неполные.";
-        if (state.syncInstances.length === 0) {
-          normalizedResponse.missingSyncFields.push("sync.instances (пусто)");
-        }
-        showPhase6MissingFieldsError(normalizedResponse);
-        setLibraryStatus("Занятие открыто, но данные воспроизведения неполные.");
-        return;
-      }
-
-      dom.playerWrap.hidden = false;
-      dom.audioNotice.hidden = true;
-
-      state.audioReady = false;
-      state.requestAutoPlay = shouldAutoplay;
-      state.pendingStartSeconds = startSeconds;
-      dom.audio.src = normalizedResponse.audio.src;
-      dom.audio.load();
-
-      setLibraryStatus("Открыто занятие: " + getConsolidatedLessonHeading(state.lesson));
-    } catch (_error) {
-      showErrors(["Не удалось открыть занятие."]);
-      setLibraryStatus("Не удалось открыть занятие.");
-    }
-  }
-
-  async function deleteLibraryLesson(lessonId) {
-    const normalizedId = String(lessonId || "").trim();
-    if (!normalizedId) {
-      return;
-    }
-
-    setLibraryStatus("Удаляю занятие...");
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
-        method: "DELETE"
-      });
-
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors(buildActionFailureLines("Не удалось удалить занятие.", payload));
-        setLibraryStatus("Не удалось удалить занятие.");
-        return;
-      }
-
-      state.librarySelectedLessonIds.delete(normalizedId);
-      await refreshLibraryLessons();
-      if (state.currentLoadedLibraryLessonId === normalizedId) {
-        setLibraryStatus("Занятие удалено из библиотеки. Открытое занятие остаётся на экране, пока вы не перейдёте дальше.");
-      }
-    } catch (_error) {
-      showErrors(["Не удалось удалить занятие."]);
-      setLibraryStatus("Не удалось удалить занятие.");
-    }
-  }
-
-  function showDeleteConfirmModal(episodeCount, episodeId) {
+  function showDeleteConfirmModal(episodeCount) {
     const count = Number(episodeCount) || 1;
     if (dom.deleteConfirmMessage) {
       if (count === 1) {
@@ -3016,423 +2340,76 @@
         dom.deleteConfirmMessage.textContent = "Удалить выбранные занятия (" + count + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
       }
     }
-    state.pendingDeleteEpisodeId = episodeId;
-    state.pendingDeleteEpisodeCount = count;
     if (dom.deleteConfirmModal) {
       dom.deleteConfirmModal.hidden = false;
     }
   }
 
   function hideDeleteConfirmModal() {
-    state.pendingDeleteEpisodeId = null;
     state.pendingDeleteEpisodeIds = [];
-    state.pendingDeleteEpisodeCount = 1;
     if (dom.deleteConfirmModal) {
       dom.deleteConfirmModal.hidden = true;
     }
   }
 
   async function confirmEpisodeDelete() {
-    // Capture state before clearing modal
-    const bulkIds = state.pendingDeleteEpisodeIds && state.pendingDeleteEpisodeIds.length > 0 ? state.pendingDeleteEpisodeIds.slice() : null;
-    const singleId = state.pendingDeleteEpisodeId;
+    const bulkIds = state.pendingDeleteEpisodeIds.slice();
     hideDeleteConfirmModal();
-    
-    if (bulkIds) {
-      // Bulk delete
-      setLibraryStatus("Удаляю занятия: " + bulkIds.length + "...");
 
-      let deletedCount = 0;
-      const failedIds = [];
-
-      for (const lessonId of bulkIds) {
-        try {
-          const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
-            method: "DELETE"
-          });
-
-          let payload = null;
-          try {
-            payload = await response.json();
-          } catch (_error) {
-            payload = null;
-          }
-
-          if (!response.ok || !payload || payload.status !== "ok") {
-            failedIds.push(lessonId);
-            continue;
-          }
-
-          deletedCount += 1;
-          state.librarySelectedLessonIds.delete(lessonId);
-        } catch (_error) {
-          failedIds.push(lessonId);
-        }
-      }
-
-      await refreshLibraryLessons();
-
-      if (failedIds.length > 0) {
-        showErrors([
-          "Некоторые выбранные занятия не удалось удалить.",
-          "Идентификаторы: " + failedIds.join(", ")
-        ]);
-      }
-
-      if (deletedCount > 0 && failedIds.length === 0) {
-        setLibraryStatus("Удалено занятий: " + deletedCount + ".");
-        return;
-      }
-
-      if (deletedCount > 0) {
-        setLibraryStatus("Удалено занятий: " + deletedCount + ". Не удалось удалить: " + failedIds.length + ".");
-        return;
-      }
-
-      setLibraryStatus("Не удалось удалить выбранные занятия.");
-      return;
-    }
-    
-    if (singleId) {
-      // Single delete from episode view
-      await deleteLibraryLesson(singleId);
-      if (state.currentLoadedLibraryLessonId === singleId) {
-        applyRoute({ view: "library", episodeId: null });
-        setLibraryStatus("Занятие удалено. Возвращаюсь к списку занятий.");
-      }
-    }
-  }
-
-  function startEpisodeRenameEdit() {
-    if (!dom.lessonTitle || state.isRenamingEpisode) {
+    if (bulkIds.length === 0) {
       return;
     }
 
-    const currentTitle = dom.lessonTitle.textContent;
-    state.isRenamingEpisode = true;
+    setLibraryStatus("Удаляю занятия: " + bulkIds.length + "...");
 
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "episode-title-input";
-    input.value = currentTitle;
-    input.maxLength = "200";
+    let deletedCount = 0;
+    const failedIds = [];
 
-    function finishEdit(save) {
-      state.isRenamingEpisode = false;
-      dom.lessonTitle.style.display = "";
-      if (input.parentNode) {
-        input.parentNode.removeChild(input);
-      }
-
-      if (!save || input.value.trim() === currentTitle) {
-        return;
-      }
-
-      const newName = input.value.trim();
-      if (!newName) {
-        setLibraryStatus("Название занятия не может быть пустым.");
-        return;
-      }
-
-      saveEpisodeRename(newName);
-    }
-
-    input.addEventListener("blur", function () {
-      finishEdit(true);
-    });
-
-    input.addEventListener("keydown", function (event) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        finishEdit(true);
-      } else if (event.key === "Escape") {
-        finishEdit(false);
-      }
-    });
-
-    dom.lessonTitle.style.display = "none";
-    dom.lessonTitle.parentNode.insertBefore(input, dom.lessonTitle);
-    input.focus();
-    input.select();
-  }
-
-  async function saveEpisodeRename(newName) {
-    const episodeId = state.currentLoadedLibraryLessonId;
-    if (!episodeId) {
-      return;
-    }
-
-    setLibraryStatus("Переименовываю занятие...");
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(episodeId), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName: newName })
-      });
-
-      let payload = null;
+    for (const lessonId of bulkIds) {
       try {
-        payload = await response.json();
+        const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
+          method: "DELETE"
+        });
+
+        let payload = null;
+        try {
+          payload = await response.json();
+        } catch (_error) {
+          payload = null;
+        }
+
+        if (!response.ok || !payload || payload.status !== "ok") {
+          failedIds.push(lessonId);
+          continue;
+        }
+
+        deletedCount += 1;
+        state.librarySelectedLessonIds.delete(lessonId);
       } catch (_error) {
-        payload = null;
+        failedIds.push(lessonId);
       }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors(buildActionFailureLines("Не удалось переименовать занятие.", payload));
-        setLibraryStatus("Не удалось переименовать занятие.");
-        dom.lessonTitle.style.display = "";
-        return;
-      }
-
-      dom.lessonTitle.textContent = newName;
-      dom.lessonTitle.style.display = "";
-      updateShell();
-      await refreshLibraryLessons();
-      setLibraryStatus("Занятие переименовано: " + newName);
-    } catch (_error) {
-      showErrors(["Не удалось переименовать занятие."]);
-      setLibraryStatus("Не удалось переименовать занятие.");
-      dom.lessonTitle.style.display = "";
-    }
-  }
-
-  async function toggleEpisodeFavorite() {
-    const episodeId = state.currentLoadedLibraryLessonId;
-    const lesson = state.lesson;
-    if (!episodeId || !lesson) {
-      return;
     }
 
-    const isFavorite = Boolean(lesson && lesson.isFavorite);
-    const newFavoriteState = !isFavorite;
-
-    const ok = await updateLibraryLesson(episodeId, { isFavorite: newFavoriteState });
-    if (!ok) {
-      return;
-    }
-
-    if (lesson) {
-      lesson.isFavorite = newFavoriteState;
-    }
-    updateEpisodeFavoriteBtnState();
     await refreshLibraryLessons();
-    setLibraryStatus(newFavoriteState ? "Занятие добавлено в избранное." : "Занятие убрано из избранного.");
-  }
 
-  function updateEpisodeFavoriteBtnState() {
-    if (!dom.episodeFavoriteBtn || !state.lesson) {
-      return;
-    }
-    const isFavorite = Boolean(state.lesson.isFavorite);
-    dom.episodeFavoriteBtn.textContent = isFavorite ? "★" : "☆";
-    dom.episodeFavoriteBtn.title = isFavorite ? "Убрать из избранного" : "В избранное";
-    dom.episodeFavoriteBtn.setAttribute("aria-label", isFavorite ? "Убрать занятие из избранного" : "Добавить занятие в избранное");
-    if (isFavorite) {
-      dom.episodeFavoriteBtn.classList.add("is-favorite");
-    } else {
-      dom.episodeFavoriteBtn.classList.remove("is-favorite");
-    }
-  }
-
-  function showEpisodeDeleteConfirm() {
-    const episodeId = state.currentLoadedLibraryLessonId;
-    if (!episodeId) {
-      return;
-    }
-    showDeleteConfirmModal(1, episodeId);
-  }
-
-  function formatReviewValue(value, options) {
-    const cfg = options || {};
-
-    if (Array.isArray(value)) {
-      return value.length > 0 ? value.join(", ") : REVIEW_PLACEHOLDER;
+    if (failedIds.length > 0) {
+      showErrors([
+        "Некоторые выбранные занятия не удалось удалить.",
+        "Идентификаторы: " + failedIds.join(", ")
+      ]);
     }
 
-    if (typeof value === "boolean") {
-      return value ? "true" : "false";
-    }
-
-    if (Number.isFinite(value)) {
-      return cfg.unit ? `${value} ${cfg.unit}` : String(value);
-    }
-
-    if (typeof value === "string") {
-      const trimmed = value.trim();
-      return trimmed || REVIEW_PLACEHOLDER;
-    }
-
-    if (!value || typeof value !== "object") {
-      return REVIEW_PLACEHOLDER;
-    }
-
-    try {
-      return JSON.stringify(value);
-    } catch (_error) {
-      return REVIEW_PLACEHOLDER;
-    }
-  }
-
-  function buildSettingsSummary(settings) {
-    if (!settings || typeof settings !== "object") {
-      return REVIEW_PLACEHOLDER;
-    }
-
-    const keys = ["practiceLength", "targetDurationSec", "learnerLevel", "lessonFocus", "repetitionIntensity", "pauseStyle"];
-    const pairs = keys
-      .filter((key) => Object.prototype.hasOwnProperty.call(settings, key))
-      .map((key) => `${key}=${String(settings[key])}`);
-
-    return pairs.length > 0 ? pairs.join(", ") : REVIEW_PLACEHOLDER;
-  }
-
-  function appendReviewRow(label, value, options) {
-    const term = document.createElement("dt");
-    term.textContent = label;
-
-    const definition = document.createElement("dd");
-    definition.textContent = formatReviewValue(value, options);
-
-    dom.developerReviewGrid.appendChild(term);
-    dom.developerReviewGrid.appendChild(definition);
-  }
-
-  function hideDeveloperReviewPanel() {
-    if (!dom.developerReviewPanel || !dom.developerReviewGrid) {
+    if (deletedCount > 0 && failedIds.length === 0) {
+      setLibraryStatus("Удалено занятий: " + deletedCount + ".");
       return;
     }
 
-    dom.developerReviewPanel.hidden = true;
-    dom.developerReviewPanel.open = false;
-    dom.developerReviewGrid.innerHTML = "";
-  }
-
-  function renderDeveloperReviewPanel(normalizedResponse) {
-    if (!dom.developerReviewPanel || !dom.developerReviewGrid) {
+    if (deletedCount > 0) {
+      setLibraryStatus("Удалено занятий: " + deletedCount + ". Не удалось удалить: " + failedIds.length + ".");
       return;
     }
 
-    const review = LessonViewModel.buildDeveloperReviewModel(normalizedResponse);
-    const durationReview = review.durationReview || {};
-    const naturalnessReviewSummary = review.naturalnessReviewSummary || {};
-
-    dom.developerReviewGrid.innerHTML = "";
-
-    appendReviewRow("ID запроса", review.requestId);
-    appendReviewRow("Версия формата", review.formatVersion);
-    appendReviewRow("Тип занятия", review.episodeType);
-    appendReviewRow("Основной формат", review.format);
-    appendReviewRow("Основной тип занятия", review.episode_type);
-
-    const orchestrationReviewMeta = normalizedResponse && normalizedResponse.validationMeta
-      && typeof normalizedResponse.validationMeta === "object"
-      ? normalizedResponse.validationMeta
-      : {};
-    if (orchestrationReviewMeta.plannerMode) {
-      appendReviewRow("Планировщик (режим)", orchestrationReviewMeta.plannerMode);
-    }
-    if (orchestrationReviewMeta.requestedPracticeFormat) {
-      appendReviewRow("Запрошенный формат", orchestrationReviewMeta.requestedPracticeFormat);
-    }
-    if (orchestrationReviewMeta.selectedPracticeFormat) {
-      appendReviewRow("Выбранный формат", orchestrationReviewMeta.selectedPracticeFormat);
-    }
-    if (orchestrationReviewMeta.groundingMode) {
-      appendReviewRow("Опора на материал (режим)", orchestrationReviewMeta.groundingMode);
-    }
-    if (Number.isFinite(Number(orchestrationReviewMeta.plannerConfidence))) {
-      appendReviewRow("Уверенность планировщика", Number(orchestrationReviewMeta.plannerConfidence));
-    }
-
-    appendReviewRow("Как создано (режим)", review.generationMode);
-    appendReviewRow("Провайдер озвучки", review.speechProvider);
-    appendReviewRow("Запрошенная тема", review.requestedTopic);
-    appendReviewRow("Использованные настройки", buildSettingsSummary(review.settings));
-    appendReviewRow("Было исправление", review.repairApplied);
-    appendReviewRow("Расчётная длительность", review.calculatedEstimatedDurationSec, { unit: "с" });
-    appendReviewRow("Диапазон длительности", review.durationBand);
-    appendReviewRow("Коды предупреждений", review.warningCodes);
-    appendReviewRow("Коды ошибок", review.errorCodes);
-    appendReviewRow("Этапы создания", formatGenerationMilestonesSummary(normalizedResponse && normalizedResponse.generationLog));
-    appendReviewRow("Экспериментальная диагностика", review.experimentalDiagnosticsSummary);
-
-    if (naturalnessReviewSummary.warningCodeCount && naturalnessReviewSummary.warningCodeCount > 0) {
-      appendReviewRow("Предупреждения о естественности", naturalnessReviewSummary.warningCodeCount);
-      appendReviewRow("Коды предупреждений о естественности", naturalnessReviewSummary.warningCodes);
-      if (naturalnessReviewSummary.findings && naturalnessReviewSummary.findings.length > 0) {
-        const findingMessages = naturalnessReviewSummary.findings
-          .map(f => `${f.code}: ${f.message}`)
-          .join(" | ");
-        appendReviewRow("Замечания о естественности", findingMessages);
-      }
-    }
-
-    appendReviewRow("Основа проверки длительности", durationReview.basis || "observational");
-    appendReviewRow("Длина занятия при проверке", durationReview.practiceLength);
-    appendReviewRow("Расчётная длительность при проверке", durationReview.estimatedDurationSec, { unit: "с" });
-    appendReviewRow("Фактическая длительность звука", durationReview.actualAudioDurationSec, { unit: "с" });
-    appendReviewRow("Длительность синхронизации", durationReview.syncDurationSec, { unit: "с" });
-    appendReviewRow("Калибровка длительности выполнена", durationReview.calibrationApplied);
-    appendReviewRow("Статус калибровки длительности", durationReview.calibrationStatus);
-    appendReviewRow("Расхождение расчёта и факта", durationReview.estimateToActualDeltaSec, { unit: "с" });
-
-    appendReviewRow("Число воспроизводимых фрагментов", review.playbackInstanceCount);
-    appendReviewRow("Число уникальных запросов озвучки", review.uniqueSynthesisRequestCount);
-    appendReviewRow("Длительность MP3", review.audioDurationMs, { unit: "мс" });
-    appendReviewRow("Длительность синхронизации", review.syncDurationMs, { unit: "мс" });
-    appendReviewRow("Расхождение звука и синхронизации", review.audioSyncDurationDeltaMs, { unit: "мс" });
-    appendReviewRow(
-      "Источник MP3",
-      summarizeArtifactSource(review.artifacts && review.artifacts.audioSrc, {
-        sourceLabel: "MP3",
-        byteLength: review.artifacts && review.artifacts.audioByteLength
-      })
-    );
-    appendReviewRow("Размер MP3, байт", review.artifacts && review.artifacts.audioByteLength);
-    appendReviewRow(
-      "Источник текста",
-      summarizeArtifactSource(review.artifacts && review.artifacts.scriptSrc, {
-        sourceLabel: "Текст",
-        byteLength: review.artifacts && review.artifacts.scriptByteLength
-      })
-    );
-    appendReviewRow("Размер текста, байт", review.artifacts && review.artifacts.scriptByteLength);
-
-    dom.developerReviewPanel.hidden = false;
-    dom.developerReviewPanel.open = false;
-  }
-
-  function formatGenerationMilestonesSummary(generationLog) {
-    if (!Array.isArray(generationLog) || generationLog.length === 0) {
-      return REVIEW_PLACEHOLDER;
-    }
-
-    const collapsedMilestones = generationLog.reduce(function (acc, entry) {
-      const stage = normalizeProgressStage(entry && entry.stage);
-      if (!stage) {
-        return acc;
-      }
-
-      const previous = acc.length > 0 ? acc[acc.length - 1] : null;
-      if (previous && previous.stage === stage) {
-        return acc;
-      }
-
-      acc.push({
-        stage,
-        elapsedMs: entry && entry.elapsedMs
-      });
-      return acc;
-    }, []);
-
-    return collapsedMilestones
-      .map(function (entry) {
-        const label = getProgressStageLabel(entry && entry.stage);
-        const elapsed = formatProgressElapsedMs(entry && entry.elapsedMs);
-        return "[+" + elapsed + "] " + label;
-      })
-      .join(" | ");
+    setLibraryStatus("Не удалось удалить выбранные занятия.");
   }
 
   function setGenerationControlsEnabled(enabled) {
@@ -3448,252 +2425,6 @@
         control.disabled = !enabled;
       }
     }
-  }
-
-  function flattenSections(sections) {
-    const output = [];
-    for (const section of sections || []) {
-      for (const segment of section.segments || []) {
-        if (typeof segment === "string") {
-          continue;
-        }
-        output.push(segment);
-      }
-    }
-    return output;
-  }
-
-  function hasLoadedAudio() {
-    return Boolean(dom.audio && state.audioReady && Number.isFinite(dom.audio.duration) && dom.audio.duration > 0);
-  }
-
-  function buildSyncInstancesForCurrentLesson() {
-    if (state.sync && Array.isArray(state.sync.instances)) {
-      return state.sync.instances;
-    }
-
-    if (state.sync && Array.isArray(state.sync.segments)) {
-      return state.sync.segments.map(function (segment, index) {
-        return {
-          instanceId: "m1-" + index,
-          sourceSegmentId: segment.id,
-          playbackIndex: index,
-          startMs: segment.startMs,
-          speechEndMs: segment.endMs,
-          endMs: segment.endMs
-        };
-      });
-    }
-
-    return [];
-  }
-
-  function resetLoadedLessonState() {
-    if (dom.audio) {
-      dom.audio.pause();
-      dom.audio.removeAttribute("src");
-      dom.audio.load();
-    }
-
-    state.lesson = null;
-    state.sync = null;
-    state.syncInstances = [];
-    state.transcriptSections = [];
-    state.transcriptTrailingLines = [];
-    state.activeSegmentId = null;
-    state.audioReady = false;
-    state.audioMeta = null;
-    state.scriptMeta = null;
-    state.responseKind = "legacy_lesson";
-    state.diagnostics = null;
-    state.currentLoadedLibraryLessonId = null;
-    setSourceInputsAvailability(false);
-    setPreviousVersionAvailability(false);
-    showEpisodeActionStatus("");
-    state.manualScrollSuspendedByUser = false;
-    state.manualScrollIntent = false;
-    state.activeSegmentInPause = false;
-    state.requestAutoPlay = false;
-
-    if (dom.currentTime) {
-      dom.currentTime.textContent = "0:00";
-    }
-    if (dom.totalTime) {
-      dom.totalTime.textContent = "0:00";
-    }
-    if (dom.seekBar) {
-      dom.seekBar.value = "0";
-    }
-    if (dom.transcriptList) {
-      dom.transcriptList.innerHTML = "";
-    }
-    if (dom.autoScrollStatus) {
-      dom.autoScrollStatus.hidden = true;
-    }
-    if (dom.returnToCurrentBtn) {
-      dom.returnToCurrentBtn.hidden = true;
-    }
-    if (dom.audioDownload) {
-      dom.audioDownload.hidden = true;
-    }
-    if (dom.scriptDownload) {
-      dom.scriptDownload.hidden = true;
-    }
-    hideDeveloperReviewPanel();
-  }
-
-  function applyDownloadState() {
-    const view = resolveDownloadState(state.audioMeta, state.scriptMeta);
-
-    dom.audioDownload.hidden = !view.audio.visible;
-    dom.audioDownload.textContent = view.audio.text;
-    dom.audioDownload.setAttribute("aria-label", "Скачать MP3");
-    dom.audioDownload.title = "Скачать MP3";
-    if (view.audio.visible) {
-      dom.audioDownload.href = view.audio.href;
-      dom.audioDownload.download = view.audio.downloadName;
-    } else {
-      dom.audioDownload.removeAttribute("href");
-      dom.audioDownload.removeAttribute("download");
-    }
-
-    dom.scriptDownload.hidden = !view.script.visible;
-    dom.scriptDownload.textContent = view.script.text;
-    dom.scriptDownload.setAttribute("aria-label", "Скачать текст");
-    dom.scriptDownload.title = "Скачать текст";
-    if (view.script.visible) {
-      dom.scriptDownload.href = view.script.href;
-      dom.scriptDownload.download = view.script.downloadName;
-    } else {
-      dom.scriptDownload.removeAttribute("href");
-      dom.scriptDownload.removeAttribute("download");
-    }
-  }
-
-  // The transcript itself (sections, furigana, badges, repetition dots) is drawn by the shared scripts/transcript-core.js,
-  // the same code the Learning App's player uses. This page only says what pressing a line does.
-  function renderTranscript() {
-    TranscriptCore.renderTranscript(dom.transcriptList, {
-      sections: state.transcriptSections,
-      trailingLines: state.transcriptTrailingLines
-    }, {
-      deriveSectionLabel: LessonViewModel.deriveSectionLabel,
-      onSelect: selectTranscriptLine
-    });
-
-    updateTranscriptButtonInteractivity();
-    updateTranscriptHighlight();
-  }
-
-  async function selectTranscriptLine(line) {
-    if (!hasLoadedAudio()) {
-      return;
-    }
-
-    const targetInstance = getFirstInstanceForAnySources(
-      state.syncInstances,
-      Array.isArray(line.sourceSegmentIds) && line.sourceSegmentIds.length > 0
-        ? line.sourceSegmentIds
-        : [line.sourceSegmentId]
-    );
-    if (!targetInstance || !Number.isFinite(targetInstance.startMs)) {
-      return;
-    }
-
-    // Seek slightly inside the target segment to avoid boundary rounding selecting the previous row.
-    const targetMs = Math.max(0, Number(targetInstance.startMs) + 1);
-    dom.audio.currentTime = targetMs / 1000;
-    state.activeSegmentId = line.sourceSegmentId;
-    state.activeSegmentInPause = false;
-    // Choosing a line by hand is a way back to the current phrase: following the text resumes.
-    state.manualScrollSuspendedByUser = false;
-    updateFollowTranscriptControls();
-    updateTranscriptHighlight();
-    syncNow();
-
-    if (dom.audio.paused) {
-      try {
-        await dom.audio.play();
-      } catch (_error) {
-        // Playback can be blocked by browser policy; user can press Play manually.
-      }
-    }
-  }
-
-  function updateTranscriptButtonInteractivity() {
-    TranscriptCore.setLinesEnabled(dom.transcriptList, state.syncInstances, hasLoadedAudio() && state.syncInstances.length > 0);
-  }
-
-  function buildGeneratedScriptFallback(lessonModel) {
-    const exportLines = [];
-    exportLines.push("Название: " + (lessonModel.title || "Занятие"));
-    exportLines.push("Тема: " + (lessonModel.topic || ""));
-    exportLines.push("");
-
-    for (const section of lessonModel.sections || []) {
-      const label = section.label || section.derivedLabel || LessonViewModel.deriveSectionLabel(section.type);
-      exportLines.push("# " + label);
-      for (const segment of section.segments || []) {
-        if (typeof segment === "string") {
-          continue;
-        }
-        exportLines.push(segment.text || segment.textJapanese || segment.text_japanese || "");
-      }
-      exportLines.push("");
-    }
-
-    return {
-      src: "data:text/plain;charset=utf-8," + encodeURIComponent(exportLines.join("\n")),
-      downloadName: "generated-lesson-script.txt"
-    };
-  }
-
-  function mapApiLessonToUiLesson(lessonPayload) {
-    const renderModel = LessonViewModel.buildLessonRenderModel(lessonPayload, { generated: true });
-    
-    // Wrapper metadata
-    const wrapperFormatVersion = String((lessonPayload && lessonPayload.formatVersion) || "").trim() || null;
-    const wrapperEpisodeType = String((lessonPayload && lessonPayload.episodeType) || "").trim() || null;
-    
-    // Canonical episode metadata
-    const canonicalFormat = String((lessonPayload && lessonPayload.format) || "").trim() || null;
-    const canonicalEpisodeType = String((lessonPayload && lessonPayload.episode_type) || "").trim() || null;
-
-    return {
-      title: lessonPayload.title,
-      topic: lessonPayload.topic,
-      formatVersion: wrapperFormatVersion,
-      episodeType: wrapperEpisodeType,
-      format: canonicalFormat,
-      episode_type: canonicalEpisodeType,
-      sections: renderModel.sections,
-      segments: flattenSections(renderModel.sections)
-    };
-  }
-
-  function showRepairStatus(validationMeta, diagnostics) {
-    const details = [];
-    if (validationMeta && validationMeta.repairApplied) {
-      details.push("Перед сохранением текст занятия один раз исправили автоматически.");
-    }
-
-    if (details.length === 0) {
-      dom.repairStatus.hidden = true;
-      dom.repairStatus.textContent = "";
-      return;
-    }
-
-    dom.repairStatus.hidden = false;
-    dom.repairStatus.textContent = details.join(" ");
-  }
-
-  function showPhase6MissingFieldsError(normalizedResponse) {
-    const fields = normalizedResponse.missingAudioFields.concat(normalizedResponse.missingSyncFields);
-    showErrors([
-      "Текст занятия создан, но данные для воспроизведения звука неполные.",
-      "Не хватает полей: " + fields.join(", "),
-      "Попробуйте создать занятие ещё раз."
-    ]);
   }
 
   function getSelectedPracticeFormatFromDom() {
@@ -4284,8 +3015,6 @@
   async function generateMilestone2Lesson(requestPayload, options) {
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     try {
-      resetLoadedLessonState();
-
       const payload = await requestGenerationWithProgress(requestPayload, { regenerateLessonId });
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
@@ -4397,107 +3126,6 @@
       hideGenerationNavigationNotice();
       state.isGenerating = false;
       updateGenerationFormState();
-    }
-  }
-
-  function syncNow() {
-    dom.currentTime.textContent = ShadowingSync.formatTime(dom.audio.currentTime);
-    if (Number.isFinite(dom.audio.duration) && dom.audio.duration > 0) {
-      dom.totalTime.textContent = ShadowingSync.formatTime(dom.audio.duration);
-      dom.seekBar.value = String((dom.audio.currentTime / dom.audio.duration) * 100);
-    } else {
-      dom.seekBar.value = "0";
-    }
-
-    if (!hasLoadedAudio() || state.syncInstances.length === 0) {
-      if (state.activeSegmentId !== null) {
-        state.activeSegmentId = null;
-        updateTranscriptHighlight();
-      }
-      return;
-    }
-
-    const currentMs = dom.audio.currentTime * 1000;
-    const activeInstance = findCurrentPlaybackInstanceIncludingPause(state.syncInstances, currentMs);
-    const activeId = activeInstance ? activeInstance.sourceSegmentId : null;
-    const activeInPause = Boolean(
-      activeInstance
-      && Number.isFinite(activeInstance.speechEndMs)
-      && currentMs >= Number(activeInstance.speechEndMs)
-    );
-
-    if (activeId !== state.activeSegmentId || activeInPause !== state.activeSegmentInPause) {
-      state.activeSegmentId = activeId;
-      state.activeSegmentInPause = activeInPause;
-      updateTranscriptHighlight();
-
-      if (state.autoScrollEnabled && !state.manualScrollSuspendedByUser) {
-        scrollToActiveSegment();
-      }
-    }
-  }
-
-  function updateTranscriptHighlight() {
-    TranscriptCore.updateHighlight(dom.transcriptList, state.syncInstances, Number(dom.audio && dom.audio.currentTime) * 1000, {
-      id: state.activeSegmentId,
-      inPause: state.activeSegmentInPause
-    });
-  }
-
-  function scrollToActiveSegment() {
-    const active = state.activeSegmentId ? dom.transcriptList.querySelector(".segment-button.active") : null;
-    if (!active || typeof active.scrollIntoView !== "function") {
-      return;
-    }
-
-    const reduceMotion = Boolean(globalScope.matchMedia && globalScope.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    active.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
-  }
-
-  function onGlobalKeyDown(event) {
-    const tag = (event.target && event.target.tagName ? event.target.tagName : "").toLowerCase();
-    const editable = event.target && event.target.isContentEditable;
-    if (editable || tag === "input" || tag === "textarea" || tag === "select") {
-      return;
-    }
-
-    if (!hasLoadedAudio()) {
-      return;
-    }
-
-    if (event.code === "Space") {
-      event.preventDefault();
-      if (dom.audio.paused) {
-        dom.audio.play();
-      } else {
-        dom.audio.pause();
-      }
-      return;
-    }
-
-    if (event.code === "ArrowLeft") {
-      event.preventDefault();
-      dom.audio.currentTime = Math.max(0, dom.audio.currentTime - 5);
-      syncNow();
-      return;
-    }
-
-    if (event.code === "ArrowRight") {
-      event.preventDefault();
-      dom.audio.currentTime = Math.min(dom.audio.duration || 0, dom.audio.currentTime + 5);
-      syncNow();
-      return;
-    }
-
-    if (event.code === "ArrowUp") {
-      event.preventDefault();
-      dom.audio.volume = Math.min(1, Number((dom.audio.volume + 0.1).toFixed(2)));
-      return;
-    }
-
-    if (event.code === "ArrowDown") {
-      event.preventDefault();
-      dom.audio.volume = Math.max(0, Number((dom.audio.volume - 0.1).toFixed(2)));
     }
   }
 

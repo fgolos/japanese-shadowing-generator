@@ -4,7 +4,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const {
-  isLibraryLessonActive,
   isLibraryRowInteractiveTarget
 } = require("../scripts/app.js");
 
@@ -18,7 +17,6 @@ test("intent-level navigation functions are defined", () => {
 
   assert.ok(source.includes("function openLibrary(options)"));
   assert.ok(source.includes("function openCreateEpisode(options)"));
-  assert.ok(source.includes("async function openEpisodeById(lessonId, options)"));
   assert.ok(source.includes("function openGeneratedEpisode(normalizedResponse)"));
 });
 
@@ -32,6 +30,17 @@ test("generation success path hands the saved episode to the unified player", ()
   );
 });
 
+test("saved-input reuse handoff still fetches inputs by the requested library lesson id", () => {
+  const source = readAppSource();
+
+  assert.match(source, /episodeQuery\.get\("reuseFrom"\)/);
+  assert.match(source, /await reuseInputsFromLibraryLesson\(reuseInputsOnOpen\);/);
+  assert.match(
+    source,
+    /fetch\("\/api\/library\/lessons\/" \+ encodeURIComponent\(normalizedLessonId\) \+ "\/source-inputs"\)/
+  );
+});
+
 test("library topic links hand off to the unified player without intercepting browser navigation", () => {
   const source = readAppSource();
 
@@ -39,11 +48,11 @@ test("library topic links hand off to the unified player without intercepting br
   assert.match(source, /topicLink\.setAttribute\("aria-label", "Открыть занятие " \+ displayName\);/m);
 });
 
-test("back/list buttons route to library via navigation intent", () => {
+test("the active create Back button routes to library via navigation intent", () => {
   const source = readAppSource();
 
   assert.ok(source.includes("dom.backToLibraryFromGenBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
-  assert.ok(source.includes("dom.backToLibraryFromPlayBtn.addEventListener(\"click\", function () {\n        openLibrary();"));
+  assert.doesNotMatch(source, /backToLibraryFromPlayBtn|playNewBtn/);
 });
 
 test("popstate restores route through applyRoute without history push", () => {
@@ -80,30 +89,22 @@ test("universal text input updates the generate button state on input", () => {
   assert.equal(source.includes("dom.topicInput.addEventListener(\"keydown\""), false);
 });
 
-test("new action resets loaded playback state before opening create view", () => {
+test("new action leaves the retired player flow and opens the create view", () => {
   const source = readAppSource();
 
-  // "New" first leaves reuse-inputs mode (unless a generation is in flight), then
-  // resets loaded playback state before routing to the create view.
+  // "New" first leaves reuse-inputs mode (unless a generation is in flight),
+  // then routes to the create view without restoring legacy player state.
   assert.match(
     source,
-    /function openCreateEpisode\(options\) \{\s+(?:\/\/[^\n]*\s+)*if \(!state\.isGenerating\) \{\s+endReuseInputsMode\(\);\s+\}\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+resetLoadedLessonState\(\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
+    /function openCreateEpisode\(options\) \{\s+(?:\/\/[^\n]*\s+)*if \(!state\.isGenerating\) \{\s+endReuseInputsMode\(\);\s+\}\s+const nextTopic = resolveCreateEpisodeTopic\(options\);\s+state\.enteredTopic = nextTopic;\s+if \(dom\.universalTextInput && nextTopic\) \{\s+dom\.universalTextInput\.value = nextTopic;\s+\}\s+applyRoute\(\{\s+view: "create"/m
   );
+  assert.doesNotMatch(source, /resetLoadedLessonState|currentLoadedLibraryLessonId/);
 });
 
-test("play view New action carries the viewed episode topic into create view", () => {
+test("the retired play view New action is absent", () => {
   const source = readAppSource();
 
-  assert.match(
-    source,
-    /dom\.playNewBtn\.addEventListener\("click", function \(\) \{\s+const currentEpisodeTopic = state\.lesson \? resolveLibraryLessonRequestedTopic\(state\.lesson\) : state\.enteredTopic;\s+openCreateEpisode\(\{ topic: currentEpisodeTopic \}\);/m
-  );
-});
-
-test("active library row helper tracks currentLoadedLibraryLessonId", () => {
-  assert.equal(isLibraryLessonActive("lesson-1", "lesson-1"), true);
-  assert.equal(isLibraryLessonActive("lesson-1", "lesson-2"), false);
-  assert.equal(isLibraryLessonActive(null, "lesson-2"), false);
+  assert.doesNotMatch(source, /dom\.playNewBtn|backToLibraryFromPlayBtn/);
 });
 
 test("library row interactive guard includes links", () => {
