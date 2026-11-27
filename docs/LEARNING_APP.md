@@ -60,9 +60,10 @@ scaffold has no listening action; its card opens the text with «Читать т
   stays honest: matches are by the topics chosen **when the episode was created**, not proof that every
   construction was heard; a Mixed Review may not contain all selected earlier topics.
 - **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters. The compact card
-  list is the default; its square covers and the player artwork are deterministic local illustrations (situation
-  clues from the title, otherwise the practice format). They use no image provider, save no new data and do not delay
-  audio generation. «Расширенная таблица» shows the same saved episodes with sortable columns, explicit row
+  list is the default; its square covers and the player artwork are deterministic local illustrations (a limited set of
+  situation clues from the title, otherwise the practice format; dialogue and speaking use conversation art). The renderer
+  does not inspect episode text, use an image provider, save new data or delay audio generation. «Расширенная таблица» shows
+  the same saved episodes with sortable columns, explicit row
   selection, bulk MP3 download and confirmed deletion. Both views keep the cloud status and per-episode actions.
   Selection is cleared when filters change; bulk requests use only the selected episode IDs. A playing episode
   cannot be selected, while a paused loaded episode is safely unloaded after deletion is confirmed. Before deleting

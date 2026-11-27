@@ -30,3 +30,21 @@ test("a format supplies a consistent fallback scene when the title has no situat
   assert.equal(Cover.dataUrl(grammar), Cover.dataUrl({ ...grammar }));
   assert.notEqual(Cover.dataUrl(grammar), Cover.dataUrl({ ...grammar, id: "another-episode" }));
 });
+
+test("specific places outrank generic meeting words and speaking formats get conversation art", () => {
+  const cases = [
+    [{ title: "Готовим японский ужин", goal: "dialogue" }, "kitchen"],
+    [{ title: "Встретимся на вокзале", goal: "dialogue" }, "station"],
+    [{ title: "Разговор по телефону", goal: "dialogue" }, "phone"],
+    [{ title: "Встретимся в кафе", goal: "dialogue" }, "cafe"],
+    [{ title: "Встретимся", goal: "dialogue" }, "conversation"],
+    [{ title: "Упражнение", goal: "dialogue" }, "conversation"],
+    [{ title: "Японская практика", goal: "speak" }, "conversation"],
+    [{ title: "Встретимся в выходные", goal: "dialogue" }, "park"],
+    [{ title: "Японская грамматика", goal: "grammar" }, "study"]
+  ];
+
+  for (const [episode, expected] of cases) {
+    assert.equal(Cover.sceneFor(episode), expected, episode.title);
+  }
+});

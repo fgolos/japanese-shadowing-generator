@@ -90,10 +90,12 @@ small once an iPhone check says it behaves.
 ## Privacy and scope
 
 The square cover and player artwork are generated locally from the episode id, title and practice format by the shared
-`episode-cover.js`; title clues select a small, fixed scene (for example a meeting or a park), with a format-based illustration
-otherwise. It is deterministic, so the same published episode keeps the same art across the list, player and reloads. The SVG is
-fixed local artwork: the title is never inserted into it, sent to an image provider or uploaded to Supabase. No cover request or
-extra catalog field is needed. If an image cannot be drawn, the styled tile remains as a placeholder and playback is unaffected.
+`episode-cover.js`; a limited set of title clues selects fixed scenes such as a kitchen, station or park. When no clue applies,
+speaking and dialogue episodes use conversation art, with a format-based illustration for other goals. This is not script analysis:
+an unrecognized situation cannot be inferred without reading the private episode text. It is deterministic, so the same published
+episode keeps the same art across the list, player and reloads. The SVG is fixed local artwork: the title is never inserted into it,
+sent to an image provider or uploaded to Supabase. No cover request or extra catalog field is needed. If an image cannot be drawn,
+the styled tile remains as a placeholder and playback is unaffected.
 
 The listening view asks for nothing new: the catalog request names only the columns it already did, the page makes no request to any
 other origin and writes nothing to the cloud. The text view makes **one more kind of read**, only while it is open (below).

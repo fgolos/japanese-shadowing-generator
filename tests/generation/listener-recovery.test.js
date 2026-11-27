@@ -490,7 +490,11 @@ test("the reset page keeps the strict CSP, loads only its own scripts and has no
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i);
   assert.deepEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ["config.js", "js/supabase-lite.js", "js/reset-password.js"]);
-  assert.equal(/Content-Security-Policy" content="([^"]+)"/.exec(html)[1], /Content-Security-Policy" content="([^"]+)"/.exec(read("index.html"))[1], "same policy as the main page");
+  const resetCsp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+  const appCsp = /Content-Security-Policy" content="([^"]+)"/.exec(read("index.html"))[1];
+  assert.doesNotMatch(resetCsp, /img-src/, "the reset page does not permit images it does not use");
+  assert.match(appCsp, /img-src data:/, "the listener enables local covers only on the app page");
+  assert.equal(resetCsp, appCsp.replace("img-src data:; ", ""), "the rest of the strict policy stays consistent");
   assert.match(html, /name="referrer" content="no-referrer"/);
   assert.doesNotMatch(html, /(href|src|action)="https?:/i, "no external link or resource");
 });

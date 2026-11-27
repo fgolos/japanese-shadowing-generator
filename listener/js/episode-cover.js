@@ -25,16 +25,20 @@
 
   function sceneFor(record) {
     const title = String(record && record.title || "").toLowerCase();
-    if (/выходн|прогул|парк|пикник|отдых|суббот|воскрес|weekend|park|公園/.test(title)) return "park";
-    if (/カフェ|喫茶|кофе|кафе|встретим|встреч|обед|ужин|ресторан/.test(title)) return "cafe";
     if (/вокзал|станци|поезд|электрич|метро|train|station|駅/.test(title)) return "station";
+    if (/готов|приготов|кухн|рецепт|cook|kitchen|料理|キッチン|台所/.test(title)) return "kitchen";
     if (/магазин|покуп|рынок|shopping|market|買い物/.test(title)) return "market";
+    if (/カフェ|喫茶|кофей|кафе|restaurant|ресторан|レストラン|cafe|coffee shop/.test(title)) return "cafe";
+    if (/парк|park|公園/.test(title)) return "park";
     if (/дожд|погод|зонт|rain|weather|雨/.test(title)) return "rain";
+    if (/телефон|звонок|phone|call|電話/.test(title)) return "phone";
+    if (/выходн|прогул|пикник|отдых|суббот|воскрес|weekend/.test(title)) return "park";
+    if (/разговор|встретим|встреч|обед|ужин|meeting/.test(title)) return "conversation";
 
     const goal = String(record && (record.goal || record.intent || record.format) || "").toLowerCase();
     if (/grammar|граммат|урок/.test(goal)) return "study";
     if (/shadow|повтор|тень/.test(goal)) return "mountain";
-    if (/dialogue|dialog|диалог|conversation/.test(goal)) return "cafe";
+    if (/speak|говор|dialogue|dialog|диалог|conversation/.test(goal)) return "conversation";
     return "city";
   }
 
@@ -42,6 +46,9 @@
     const [sky, accent, dark, light] = colors;
     const scenes = {
       cafe: `<rect x="226" y="188" width="214" height="170" rx="8" fill="${light}"/><path d="M206 188h254l-20-42H226z" fill="${accent}"/><path d="M236 210h72v68h-72zM323 210h105v68H323z" fill="${sky}"/><path d="M250 278v80m85-80v80m76-80v80" stroke="${dark}" stroke-width="8"/><path d="M42 390h430" stroke="${dark}" stroke-width="8" stroke-linecap="round"/><circle cx="150" cy="251" r="28" fill="${accent}"/><path d="M112 350q2-62 38-62t38 62" fill="${dark}"/><circle cx="365" cy="250" r="28" fill="${sky}"/><path d="M327 350q2-62 38-62t38 62" fill="${dark}"/><path d="M205 337h112l-16 20h-82z" fill="${accent}"/><path d="M257 310h18v27h-18z" fill="${light}"/><path d="M266 298v12" stroke="${dark}" stroke-width="4"/>`,
+      conversation: `<path d="M0 390h480v90H0z" fill="${sky}"/><path d="M48 174q0-45 54-45h102q50 0 50 45v53q0 44-50 44h-42l-37 33v-33h-23q-54 0-54-44z" fill="${light}"/><path d="M228 236q0-42 47-42h111q48 0 48 42v48q0 42-48 42h-25l-30 27v-27h-56q-47 0-47-42z" fill="${accent}"/><circle cx="111" cy="202" r="11" fill="${dark}"/><circle cx="151" cy="202" r="11" fill="${dark}"/><circle cx="191" cy="202" r="11" fill="${dark}"/><circle cx="289" cy="263" r="10" fill="${light}"/><circle cx="330" cy="263" r="10" fill="${light}"/><circle cx="371" cy="263" r="10" fill="${light}"/><circle cx="140" cy="368" r="39" fill="${accent}"/><path d="M68 480q3-100 72-100t72 100m63 0q3-100 72-100t72 100" fill="${dark}"/><circle cx="347" cy="368" r="39" fill="${light}"/>`,
+      kitchen: `<rect x="44" y="78" width="392" height="342" rx="18" fill="${light}"/><rect x="78" y="112" width="130" height="118" rx="8" fill="${sky}"/><path d="M143 112v118m-65-59h130" stroke="${dark}" stroke-width="7"/><path d="M58 260h364v22H58z" fill="${dark}"/><rect x="72" y="282" width="336" height="112" rx="8" fill="${accent}"/><path d="M184 282v112m112-112v112" stroke="${dark}" stroke-width="7"/><circle cx="169" cy="337" r="5" fill="${dark}"/><circle cx="282" cy="337" r="5" fill="${dark}"/><rect x="236" y="212" width="132" height="70" rx="8" fill="${sky}" stroke="${dark}" stroke-width="7"/><path d="M248 218h108m-82-37v30m52-30v30" stroke="${dark}" stroke-width="7" stroke-linecap="round"/><path d="M267 205q-8-18 4-30m30 30q-8-18 4-30" fill="none" stroke="${light}" stroke-width="7" stroke-linecap="round"/><path d="M215 480V420m50 60V420m50 60V420" stroke="${dark}" stroke-width="9"/>`,
+      phone: `<rect x="146" y="42" width="188" height="396" rx="34" fill="${dark}"/><rect x="160" y="78" width="160" height="310" rx="18" fill="${light}"/><path d="M204 105h72" stroke="${sky}" stroke-width="9" stroke-linecap="round"/><circle cx="240" cy="350" r="25" fill="${accent}"/><path d="M207 226q33-44 66 0m-93-28q60-76 120 0m-153-28q93-111 186 0" fill="none" stroke="${sky}" stroke-width="10" stroke-linecap="round"/><path d="M214 254h52m-26-26v52" stroke="${dark}" stroke-width="9" stroke-linecap="round"/>`,
       park: `<circle cx="385" cy="100" r="42" fill="${light}"/><path d="M0 316q120-70 240 0t240 0v164H0z" fill="${dark}"/><path d="M0 370q105-46 205 0t275-2v112H0z" fill="${accent}"/><path d="M65 300h16v102H65zM48 282q-6-44 25-66 32 22 26 66z" fill="${dark}"/><path d="M408 298h14v96h-14zM389 280q-5-40 26-61 30 20 24 61z" fill="${dark}"/><path d="M120 374q44-45 87 0m-50 0v51m112-61q38-38 76 0m-38 0v61" fill="none" stroke="${light}" stroke-width="10" stroke-linecap="round"/><path d="M0 432h480" stroke="${light}" stroke-width="8"/>`,
       station: `<rect x="70" y="153" width="340" height="210" rx="20" fill="${light}"/><path d="M48 166l192-95 192 95z" fill="${accent}"/><path d="M110 190h72v92h-72zM205 190h72v92h-72zM300 190h72v92h-72z" fill="${sky}"/><path d="M0 382h480m0 22H0" stroke="${dark}" stroke-width="10"/><path d="M40 435h400" stroke="${accent}" stroke-width="7" stroke-dasharray="14 14"/><circle cx="144" cy="363" r="18" fill="${dark}"/><circle cx="334" cy="363" r="18" fill="${dark}"/><path d="M113 337h248l-18 33H132z" fill="${dark}"/>`,
       market: `<path d="M62 192h356v218H62z" fill="${light}"/><path d="M42 196l35-75h326l35 75z" fill="${accent}"/><path d="M78 196v-58h64v58m18 0v-58h64v58m18 0v-58h64v58m18 0v-58h64v58" fill="${sky}"/><path d="M98 254h120v110H98zM246 254h142v44H246z" fill="${sky}"/><path d="M246 318h142v46H246z" fill="${accent}"/><circle cx="138" cy="309" r="20" fill="${accent}"/><circle cx="179" cy="309" r="20" fill="${dark}"/><path d="M62 410h356" stroke="${dark}" stroke-width="12"/>`,

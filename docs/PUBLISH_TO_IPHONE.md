@@ -39,11 +39,12 @@ Data model and access: [../supabase/README.md](../supabase/README.md#episode-tex
 
 ## Episode covers (issue #74)
 
-The Windows app and private iPhone listener use the same local-only SVG renderer. A few situation words in the approved episode
-title select an illustration; otherwise the practice format selects a consistent fallback scene. The episode id picks a stable
-palette. Reopening or publishing the same episode therefore does not generate a different random cover. The renderer does not read
-the episode script, contact a provider, add a database migration, or upload image bytes. Covers are decorative: if a browser cannot
-display one, its styled placeholder and all playback controls remain available. No live Supabase setting or release step is needed.
+The Windows app and private iPhone listener use the same local-only SVG renderer. A limited set of situation words in the approved
+episode title selects a fixed illustration; without a recognized clue, dialogue and speaking goals use conversation art and other
+formats use their consistent fallback scene. The episode id picks a stable palette. Reopening or publishing the same episode
+therefore does not generate a different random cover. The renderer does not infer unrecognized scenarios by reading the episode
+script, contact a provider, add a database migration, or upload image bytes. Covers are decorative: if a browser cannot display one,
+its styled placeholder and all playback controls remain available. No live Supabase setting or release step is needed.
 
 ## One-time setup (only you can do this; nothing in the repository touches your `.env`)
 
