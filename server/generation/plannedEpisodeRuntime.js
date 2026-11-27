@@ -21,6 +21,7 @@
 const { createMockEpisodePlanner } = require("./mockEpisodePlanner");
 const { createAiEpisodePlanner } = require("./aiEpisodePlanner");
 const { createPlannedGenerationExecutor } = require("./plannedGenerationExecutor");
+const { createProviderAdapter } = require("./providerAdapter");
 const {
   createPlannedEpisodeGenerationOrchestrator
 } = require("./plannedEpisodeGenerationOrchestrator");
@@ -119,7 +120,11 @@ function createConfiguredPlannedEpisodeRuntime(options) {
 
   let orchestrator = injectedOrchestrator;
   if (!orchestrator) {
-    orchestrator = createPlannedEpisodeGenerationOrchestrator({ planner, executor });
+    orchestrator = createPlannedEpisodeGenerationOrchestrator({
+      planner,
+      executor,
+      ownTextMeaningAdapter: cfg.ownTextMeaningAdapter || createProviderAdapter(env)
+    });
   }
 
   return {

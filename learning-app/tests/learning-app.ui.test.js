@@ -511,7 +511,7 @@ test("the saved-input menu link opens the creation form with the stored request"
   });
 });
 
-test("reused saved inputs cannot enter generation in own-text preview mode", async () => {
+test("reused saved inputs can open the optional own-text preview without generating", async () => {
   await withApp({
     legacy: true,
     seed: seedManagedLesson,
@@ -540,7 +540,7 @@ test("reused saved inputs cannot enter generation in own-text preview mode", asy
     assert.equal(regenerateModal.hidden, true, "switching to preview closes the stale confirmation");
     assert.equal(page.document.getElementById("universalImageField").hidden, true);
 
-    page.click("#generateBtn");
+    page.click("#memorizationManualBtn");
     assert.equal(page.document.getElementById("memorizationPreview").hidden, false);
 
     page.click("#retryGenerateBtn");
@@ -587,28 +587,11 @@ test("reused own text explicitly confirms replacement and retries the same episo
 
     page.click("#regenerateBtn");
     assert.equal(page.document.getElementById("regenerateConfirmModal").hidden, false);
-    page.click("#regenerateConfirmOk");
-    assert.equal(page.document.querySelector(".memorization-meaning-input").value, "Я поеду в Киото.");
-    assert.equal(page.document.querySelector(".memorization-hint-input").value, "京都へ");
-    assert.match(page.document.getElementById("memorizationConfirmBtn").textContent, /заменить/);
-    assert.match(page.document.getElementById("regenerateBtn").textContent, /Создать как новое/);
-    page.click("#regenerateBtn");
-    assert.match(page.document.getElementById("memorizationConfirmBtn").textContent, /создать занятие/);
-    page.click("#regenerateBtn");
-    page.click("#regenerateConfirmOk");
     const source = page.document.getElementById("universalTextInput");
     source.value = "京都へ行きます！";
     page.fire(source, "input");
-    const title = page.document.getElementById("memorizationTitleMode");
-    title.value = "none";
-    page.fire(title, "change");
-    page.click("#generateBtn");
-    assert.match(page.document.getElementById("memorizationConfirmBtn").textContent, /заменить/, "rebuilding the plan retains replacement intent");
-    const meaning = page.document.querySelector(".memorization-meaning-input");
-    meaning.value = "Я поеду в Киото.";
-    page.fire(meaning, "input");
-    page.click("#memorizationConfirmBtn");
-    page.click("#memorizationConfirmBtn");
+    page.click("#regenerateConfirmOk");
+    page.click("#regenerateConfirmOk");
     await waitFor(() => !page.document.getElementById("retryGenerateBtn").hidden, "the failed replacement");
     const unchanged = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
     assert.deepEqual(unchanged.generationResult, original.generationResult);
@@ -627,6 +610,44 @@ test("reused own text explicitly confirms replacement and retries the same episo
     assert.equal(restored.status, "ok");
     const previous = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
     assert.deepEqual(previous.generationResult, original.generationResult);
+  });
+});
+
+test("manual own-text edits are confirmed and used for replacement", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedOwnTextReusableLesson,
+    url: (ids) => `/create?reuseFrom=${ids.own}`,
+    beforeParse(window) {
+      Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
+      window.TextEncoder = TextEncoder;
+    }
+  }, async (page) => {
+    await waitFor(() => page.document.getElementById("universalTextInput").value === "京都へ行きます。", "saved own-text inputs");
+    const originalFetch = page.dom.window.fetch;
+    const replacements = [];
+    page.dom.window.fetch = (url, init) => {
+      if (String(url).includes(`/lessons/${page.ids.own}/regenerate?`)) {
+        replacements.push(JSON.parse(init.body));
+        return Promise.resolve({
+          body: null, headers: { get: () => "application/json" },
+          json: async () => ({ status: "error", retryable: true, errorCodes: ["PROVIDER_ERROR"] })
+        });
+      }
+      return originalFetch(url, init);
+    };
+    page.click("#memorizationManualBtn");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я отправлюсь в Киото.";
+    page.fire(meaning, "input");
+    page.click("#regenerateBtn");
+    page.click("#regenerateConfirmOk");
+    assert.equal(replacements.length, 0, "replacement still requires manual plan confirmation");
+    assert.match(page.document.getElementById("memorizationConfirmBtn").textContent, /заменить/);
+    page.click("#memorizationConfirmBtn");
+    await waitFor(() => replacements.length === 1, "the manually confirmed replacement");
+    assert.equal(replacements[0].ownTextConfirmation.meanings.S1, "Я отправлюсь в Киото.");
+    assert.equal(replacements[0].ownTextConfirmation.hints.P1, "京都へ");
   });
 });
 
@@ -655,16 +676,17 @@ test("a failed own-text replacement cannot be retried after leaving its reused i
     };
     page.click("#regenerateBtn");
     page.click("#regenerateConfirmOk");
-    page.click("#memorizationConfirmBtn");
     await waitFor(() => !page.document.getElementById("retryGenerateBtn").hidden, "the failed replacement");
-    page.click("#regenerateBtn");
+    const source = page.document.getElementById("universalTextInput");
+    source.value = "京都へ行きます！";
+    page.fire(source, "input");
     page.click("#retryGenerateBtn");
-    assert.match(page.document.getElementById("errorList").textContent, /Способ сохранения/);
+    assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
     assert.equal(attempts, 1);
     page.click('[data-nav="table"]');
     page.click('[data-nav="create"]');
     page.click("#retryGenerateBtn");
-    assert.match(page.document.getElementById("errorList").textContent, /исходное занятие изменились/);
+    assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
     assert.equal(attempts, 1);
   });
 });

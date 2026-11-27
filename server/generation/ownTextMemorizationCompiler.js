@@ -2,6 +2,7 @@
 
 const CRYPTO = require("node:crypto");
 const OWN_TEXT_FORMAT = "own_text_memorization";
+const MAX_OWN_TEXT_SOURCE_LENGTH = 20000;
 const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
 const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
 
@@ -132,6 +133,9 @@ function compileOwnTextMemorization(normalizedRequest) {
     : {};
   const source = typeof input.text === "string" ? input.text : "";
   if (!source.trim()) return { ok: false, errorCodes: ["OWN_TEXT_SOURCE_EMPTY"], userMessage: "Вставьте японское сочинение." };
+  if (source.length > MAX_OWN_TEXT_SOURCE_LENGTH) {
+    return failure("OWN_TEXT_SOURCE_INVALID", "Сократите японский текст до 20 000 символов.");
+  }
   if ((Array.isArray(input.images) && input.images.length > 0)
     || normalizedRequest.mixedReview
     || normalizedRequest.studySelection) {
@@ -333,6 +337,7 @@ function compileOwnTextMemorization(normalizedRequest) {
 
 module.exports = {
   OWN_TEXT_FORMAT,
+  MAX_OWN_TEXT_SOURCE_LENGTH,
   compileOwnTextMemorization,
   buildOwnTextPlanRevision,
   splitParagraphBlocks,

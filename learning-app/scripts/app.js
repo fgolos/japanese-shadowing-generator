@@ -2022,6 +2022,21 @@
       });
     }
 
+    const memorizationManualBtn = document.getElementById("memorizationManualBtn");
+    if (memorizationManualBtn) {
+      memorizationManualBtn.addEventListener("click", function () {
+        if (state.isGenerating || state.ownTextConfirmationInFlight) return;
+        state.ownTextReplaceLessonId = "";
+        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+          dom.memorizationPreview.hidden = true;
+          updateGenerationFormState();
+          return;
+        }
+        showOwnTextMemorizationPreview();
+        updateGenerationFormState();
+      });
+    }
+
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.addEventListener("change", function () {
         state.ownTextReplaceLessonId = "";
@@ -2200,12 +2215,6 @@
 
     if (dom.regenerateBtn) {
       dom.regenerateBtn.addEventListener("click", function () {
-        if (state.ownTextReplaceLessonId) {
-          state.ownTextReplaceLessonId = "";
-          updateGenerationFormState();
-          showOwnTextMemorizationPreview();
-          return;
-        }
         showRegenerateConfirmModal();
       });
     }
@@ -2224,11 +2233,13 @@
         if (lessonId) {
           if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
             state.ownTextReplaceLessonId = lessonId;
-            updateGenerationFormState();
-            showOwnTextMemorizationPreview();
-          } else {
-            await startGeneration({ regenerateLessonId: lessonId });
+            if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+              showOwnTextMemorizationPreview();
+              updateGenerationFormState();
+              return;
+            }
           }
+          await startGeneration({ regenerateLessonId: lessonId });
         }
       });
     }
@@ -3272,6 +3283,7 @@
     applyOwnTextMemorizationMode();
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
     const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
+    const manualPreviewOpen = ownTextMode && dom.memorizationPreview && !dom.memorizationPreview.hidden;
     const requestLocked = state.isGenerating || state.ownTextConfirmationInFlight;
     const ready = ownTextMode
       ? !requestLocked && Boolean(text.trim())
@@ -3281,16 +3293,13 @@
         isGenerating: requestLocked
       });
     dom.generateBtn.disabled = !ready;
-    dom.generateBtn.textContent = ownTextMode
-      ? "Показать план"
-      : (state.reuseSource ? "Создать как новое" : "Создать занятие");
+    dom.generateBtn.hidden = Boolean(manualPreviewOpen);
+    dom.generateBtn.textContent = state.reuseSource ? "Создать как новое" : "Создать занятие";
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
       dom.regenerateBtn.hidden = !state.reuseSource;
       dom.regenerateBtn.disabled = !ready || !state.reuseSource;
-      dom.regenerateBtn.textContent = ownTextMode && state.ownTextReplaceLessonId
-        ? "Создать как новое"
-        : "Создать это занятие заново";
+      dom.regenerateBtn.textContent = "Создать это занятие заново";
     }
   }
 
@@ -3349,7 +3358,7 @@
     }
     if (help) {
       help.textContent = ownTextMode
-        ? "Источник хранится неизменным: отделите название и абзацы пустыми строками. Предложение определяется знаками 。！？"
+        ? "Вставьте японский текст и нажмите «Создать занятие». Русские смыслы подготовит ИИ. Отделяйте абзацы пустыми строками и заканчивайте предложения знаками 。！？"
         : "Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать. Можно приложить только картинку.";
     }
     if (imageField) {
@@ -3360,7 +3369,14 @@
     }
     renderStudySelectionNotice();
     if (dom.memorizationTitleFields) {
-      dom.memorizationTitleFields.hidden = !ownTextMode;
+      dom.memorizationTitleFields.hidden = !ownTextMode || !dom.memorizationPreview || dom.memorizationPreview.hidden;
+    }
+    const manualButton = document.getElementById("memorizationManualBtn");
+    if (manualButton) {
+      manualButton.hidden = !ownTextMode;
+      manualButton.textContent = dom.memorizationPreview && !dom.memorizationPreview.hidden
+        ? "Закрыть ручной план"
+        : "Заполнить смыслы вручную";
     }
     if (dom.universalImageInput) {
       dom.universalImageInput.disabled = ownTextMode;
@@ -3574,6 +3590,7 @@
       }).join("");
     }
     updateOwnTextConfirmationState(preview);
+    updateGenerateButtonState();
   }
 
   function updateGenerationFormState() {
@@ -3966,10 +3983,8 @@
   }
 
   async function onGenerateClicked() {
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      showOwnTextMemorizationPreview();
-      return;
-    }
+    if (state.isGenerating || state.ownTextConfirmationInFlight || dom.generateBtn.hidden) return;
+    state.ownTextReplaceLessonId = "";
     await startGeneration({});
   }
 
@@ -3980,6 +3995,11 @@
     }
     const previousPayload = previousRequest.requestPayload;
     const previousOwnTextConfirmation = previousPayload && previousPayload.ownTextConfirmation;
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      && previousPayload && previousPayload.practiceFormat !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      showErrors(["Формат изменился после неудачной попытки. Создайте занятие заново из текущей формы."]);
+      return;
+    }
     if (previousOwnTextConfirmation) {
       if ((previousRequest.regenerateLessonId || "") !== state.ownTextReplaceLessonId
         || (previousRequest.regenerateLessonId
@@ -4012,9 +4032,16 @@
       });
       return;
     }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      showOwnTextMemorizationPreview();
-      return;
+    if (previousPayload && previousPayload.practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      const currentText = String(dom.universalTextInput && dom.universalTextInput.value || "");
+      if (getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+        || currentText !== previousPayload.input.text
+        || (previousRequest.regenerateLessonId || "") !== state.ownTextReplaceLessonId
+        || (previousRequest.regenerateLessonId
+          && (!state.reuseSource || state.reuseSource.lessonId !== previousRequest.regenerateLessonId))) {
+        showErrors(["Исходный текст или занятие изменились. Создайте занятие заново из текущей формы."]);
+        return;
+      }
     }
     await startGeneration({
       regenerateLessonId: previousRequest.regenerateLessonId,
@@ -4061,8 +4088,7 @@
       showErrors(["Формат изменился после подтверждения. Выберите режим заучивания и проверьте исходный план перед повторной попыткой."]);
       return;
     }
-    if (ownTextMode && (!(options && options.ownTextConfirmed)
-      || !ownTextSnapshot
+    if (ownTextMode && options && options.ownTextConfirmed && (!ownTextSnapshot
       || !currentOwnTextSnapshotMatches(ownTextSnapshot)
       || !/^[a-f0-9]{64}$/u.test(String(options.sourceRevision || "")))) {
       hideRegenerateConfirmModal();
@@ -4073,7 +4099,7 @@
     state.pendingReuseRequest = null;
 
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
-    const text = ownTextMode
+    const text = ownTextSnapshot
       ? ownTextSnapshot.source
       : String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
     if (!retryPayload && !text && state.referenceImages.length === 0) {
@@ -4085,14 +4111,14 @@
     // navigating. This guarantees image-only input keeps input.text === "" and
     // that no synthetic topic is ever written into the textarea and read back.
     const requestPayload = retryPayload || buildUniversalEpisodeRequestPayload({
-      text: ownTextMode
+      text: ownTextSnapshot
         ? ownTextSnapshot.source
         : String(dom.universalTextInput && dom.universalTextInput.value || ""),
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: selectedPracticeFormat,
       mixedReview: state.mixedReview,
       studySelection: state.studySelection,
-      ...(ownTextMode
+      ...(ownTextSnapshot
         ? {
             ownTextConfirmation: {
               titleMode: ownTextSnapshot.titleMode,
@@ -4210,6 +4236,7 @@
         return;
       }
 
+      state.isGenerating = false;
       if (!openGeneratedEpisode(normalizedResponse)) {
         showErrors(
           ["Занятие создано, но в ответе сервера нет его идентификатора. Проверьте таблицу занятий перед повторным запуском."],

@@ -312,7 +312,9 @@ function createAppServer(options) {
         episodeResult: orchestratorResult.generationResult,
         settings,
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
-        sourceInputs: buildSourceInputsForLibrary(requestBody),
+        sourceInputs: buildSourceInputsForLibrary(orchestratorResult.ownTextConfirmation
+          ? { ...requestBody, ownTextConfirmation: orchestratorResult.ownTextConfirmation }
+          : requestBody),
         study: buildStudyForLibrary(requestBody, minnaCatalog),
         replaceLessonId
       });

@@ -27,6 +27,7 @@ const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
 const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
 const { resolveEpisodeDisplayTitle } = require("./episodeDisplayTitle");
 const { compileOwnTextMemorization, OWN_TEXT_FORMAT } = require("./ownTextMemorizationCompiler");
+const { generateOwnTextPlan } = require("./ownTextMeanings");
 const { PRACTICE_FORMAT_IDS } = require("./episodePracticeFormatRegistry");
 const { DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
 const { MATERIAL_KEYS } = require("./episodePlanContract");
@@ -146,16 +147,27 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
     completedStages.push(ORCHESTRATION_STAGES.INPUT_VALIDATION);
     const normalizedRequest = normalization.normalizedRequest;
 
-    // The confirmed own-text format is a source-bound deterministic compiler.
-    // It never enters the universal AI planner or any free-text generator.
+    // The model supplies meanings only; the source-bound compiler owns the plan.
     if (normalizedRequest.practiceFormat === PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION
       || normalizedRequest.practiceFormat === OWN_TEXT_FORMAT) {
+      let confirmation = normalizedRequest.ownTextConfirmation;
+      let compiled;
+      if (confirmation) {
+        compiled = compileOwnTextMemorization(normalizedRequest);
+      } else {
+        emitOrchestration(ORCHESTRATION_STAGES.PLANNING);
+        compiled = await generateOwnTextPlan(normalizedRequest, cfg.ownTextMeaningAdapter);
+        if (compiled.ok) confirmation = compiled.confirmation;
+        completedStages.push(ORCHESTRATION_STAGES.PLANNING);
+      }
       emitOrchestration(ORCHESTRATION_STAGES.PLAN_VALIDATION);
-      const compiled = compileOwnTextMemorization(normalizedRequest);
       if (!compiled.ok) {
+        const meaningFailure = compiled.errorCodes && compiled.errorCodes.some((code) => code.startsWith("OWN_TEXT_MEANINGS_"));
         return failure(
-          ORCHESTRATION_STAGES.PLAN_VALIDATION,
-          PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
+          meaningFailure ? ORCHESTRATION_STAGES.PLANNING : ORCHESTRATION_STAGES.PLAN_VALIDATION,
+          meaningFailure
+            ? PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLANNER_FAILED
+            : PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
           compiled.errorCodes,
           compiled.userMessage
         );
@@ -194,12 +206,14 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
           generatorInput: {
             kind: OWN_TEXT_FORMAT,
             topic: normalizedRequest.input.text,
-            ownTextConfirmation: normalizedRequest.ownTextConfirmation,
+            ownTextConfirmation: confirmation,
             episode: compiled.episode
           },
           planningMetadata: {
             requestedPracticeFormat: OWN_TEXT_FORMAT,
-            selectionReason: "explicit_source_bound_confirmation",
+            selectionReason: normalizedRequest.ownTextConfirmation
+              ? "explicit_source_bound_confirmation"
+              : "automatic_source_bound_plan",
             confidence: 1,
             interpretedGoal: "own_text_memorization"
           },
@@ -228,7 +242,8 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
       completedStages.push(ORCHESTRATION_STAGES.EXECUTION);
       return {
         ok: true,
-        generationResult: executionResult.generationResult,
+        generationResult: applyDisplayTitle(executionResult.generationResult, compiled.episode.title),
+        ownTextConfirmation: confirmation,
         orchestrationMeta: {
           schemaVersion: PLANNED_ORCHESTRATION_SCHEMA_VERSION,
           requestedPracticeFormat: OWN_TEXT_FORMAT,

@@ -481,14 +481,6 @@ function normalizeEpisodeInputRequest(request) {
         : {})
     };
   }
-  if (practiceFormatResult.practiceFormat === PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION
-    && !ownTextConfirmation) {
-    return reject(
-      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
-      "The own-text plan must be confirmed before generation."
-    );
-  }
-
   return {
     ok: true,
     normalizedRequest: {

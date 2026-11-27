@@ -137,7 +137,18 @@ function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCa
     }
   );
   const executor = createPlannedGenerationExecutor({ generationService });
-  const orchestrator = createPlannedEpisodeGenerationOrchestrator({ planner, executor });
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner,
+    executor,
+    ownTextMeaningAdapter: {
+      async generateOwnTextMeanings({ sentences }) {
+        const meanings = sentences[0].text === "京都へ行きます。"
+          ? { S1: "Я поеду в Киото.", S2: "По выходным я читаю книги." }
+          : ORIGINAL_MEANINGS;
+        return { rawOutput: JSON.stringify(sentences.map(({ id }) => ({ id, meaning: meanings[id] }))) };
+      }
+    }
+  });
   const plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
     env: { EPISODE_PLANNER_MODE: "ai" },
     generationService,
@@ -200,10 +211,10 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         ]
       },
       {
-        source: "\n京都へ行きます。\n\n週末は本を読みます。\n",
+        source: "\n京都へ行きます。週末は本を読みます。\n",
         titleMode: "none",
         meanings: { S1: "Я поеду в Киото.", S2: "По выходным я читаю книги." },
-        hints: { P1: "京都へ", P2: "週末" },
+        hints: { P1: "京都へ" },
         expectedSentences: ["京都へ行きます。", "週末は本を読みます。"]
       }
     ];
@@ -211,7 +222,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
     const savedLessonIds = [];
     for (const item of cases) {
       synthRequests.length = 0;
-      const request = makeRequest(item.source, item.titleMode, item.meanings, item.hints);
+      const request = { input: { text: item.source, images: [] }, practiceFormat: "own_text_memorization" };
       const response = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(request));
       assert.equal(response.statusCode, 200, response.body);
       const payload = JSON.parse(response.body);
@@ -223,7 +234,9 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       const episode = payload.generationResult.episode;
       assert.equal(episode.episode_type, "own_text_memorization");
       assert.equal(episode.ownTextMemorization.source, item.source);
+      assert.equal(episode.ownTextMemorization.titleMode, item.titleMode);
       assert.deepEqual(episode.ownTextMemorization.sentences.map((sentence) => sentence.text), item.expectedSentences);
+      assert.deepEqual(episode.ownTextMemorization.confirmedMeanings, item.meanings);
       assert.ok(fs.existsSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")));
       assert.ok(fs.statSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")).size > 0);
 
@@ -237,7 +250,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         ...item.expectedSentences.flatMap((sentence, index) => [
           ru(item.meanings[`S${index + 1}`]), ja(sentence, 0.8), ja(sentence)
         ]),
-        ...Object.values(item.hints).map((hint) => ja(hint))
+        ...episode.ownTextMemorization.paragraphs.map((paragraph) => ja(paragraph.hint))
       ];
       const uniqueRequests = [...new Map(expectedRequests.map((entry) => [JSON.stringify(entry), entry])).values()];
       assert.deepEqual(synthRequests.map(({ text, synthesisSpeed, voice, locale }) => ({ text, synthesisSpeed, voice, locale })), uniqueRequests);
@@ -246,6 +259,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       const lessons = JSON.parse(listResponse.body).lessons;
       const saved = lessons[0];
       assert.ok(saved && saved.lessonId);
+      assert.equal(saved.displayName, item.titleMode === "none" ? "Собственный текст" : "私が一番欲しい物");
       savedLessonIds.push(saved.lessonId);
 
       const lessonResponse = await httpRequest(
@@ -268,7 +282,9 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       );
       const sourceInputs = JSON.parse(sourceInputsResponse.body).sourceInputs;
       assert.equal(sourceInputs.input.text, item.source);
-      assert.deepEqual(sourceInputs.ownTextConfirmation.hints, item.hints);
+      assert.deepEqual(sourceInputs.ownTextConfirmation.hints, Object.fromEntries(
+        episode.ownTextMemorization.paragraphs.map((paragraph) => [paragraph.id, paragraph.hint])
+      ));
       assert.equal(sourceInputs.ownTextConfirmation.title, item.titleMode === "none" ? "" : "私が一番欲しい物");
 
       const playResponse = await httpRequest(

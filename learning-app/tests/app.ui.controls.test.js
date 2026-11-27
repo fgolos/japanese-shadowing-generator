@@ -69,7 +69,7 @@ test("memorization title assignment is explicit and no title text is hardcoded i
   assert.equal(source.includes("canonicalHints"), false);
 });
 
-test("memorization mode requires explicit confirmation before generation", () => {
+test("optional manual memorization preview retains confirmation safeguards", () => {
   const html = readIndexHtml();
   const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
   const source = fs.readFileSync(sourcePath, "utf8");

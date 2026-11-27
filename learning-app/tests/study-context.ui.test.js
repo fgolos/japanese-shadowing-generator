@@ -156,7 +156,7 @@ function prepareOwnTextPreview(page, source, titleMode) {
   page.choose("practiceFormatSelect", "own_text_memorization");
   page.type("universalTextInput", source);
   page.choose("memorizationTitleMode", titleMode);
-  page.click("generateBtn");
+  page.click("memorizationManualBtn");
 }
 
 test("the card shows the seed topics, labelled as unsaved, and the generate form starts untouched", async () => {
@@ -187,17 +187,82 @@ test("own-text memorization shows the editable plan before confirmation and send
     page.choose("practiceFormatSelect", "own_text_memorization");
     page.type("universalTextInput", original);
     page.choose("memorizationTitleMode", "first_block");
-    assert.equal(page.byId("generateBtn").textContent, "Показать план");
+    assert.equal(page.byId("generateBtn").textContent, "Создать занятие");
     assert.equal(page.byId("universalImageField").hidden, true);
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
 
     assert.equal(page.byId("memorizationPreview").hidden, false);
+    assert.equal(page.byId("generateBtn").hidden, true, "automatic creation cannot silently discard manual edits");
     assert.match(page.byId("memorizationPreviewNotice").textContent, /8 предложений, 3 абзаца/);
     assert.match(page.byId("memorizationSourceContent").textContent, /私が一番欲しい物/);
     assert.equal(page.byId("memorizationSourceContent").querySelectorAll(".memorization-paragraph").length, 3);
     assert.equal(page.byId("memorizationStages").querySelectorAll(".memorization-stage").length, 5);
     assert.doesNotMatch(page.document.body.textContent, /Создание аудио по этому плану пока недоступно/);
     assert.deepEqual(page.generateCalls(), []);
+    page.click("memorizationManualBtn");
+    assert.equal(page.byId("memorizationPreview").hidden, true);
+    assert.equal(page.byId("generateBtn").hidden, false);
+  });
+});
+
+test("own-text creates from a single click without manually supplying meanings", async () => {
+  await withPage(async (page) => {
+    const source = "\n京都へ行きます。週末は本を読みます。\n";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", source);
+    assert.equal(page.byId("memorizationTitleFields").hidden, true);
+    page.click("generateBtn");
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the text-only request");
+    const request = JSON.parse(call.body);
+    assert.equal(request.input.text, source);
+    assert.equal("ownTextConfirmation" in request, false);
+    const lesson = await waitFor(async () => {
+      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+      return lessons[0];
+    }, "the generated lesson", 30000);
+    const saved = await (await fetch(`${page.origin}/api/library/lessons/${lesson.lessonId}`)).json();
+    assert.equal(saved.generationResult.episode.ownTextMemorization.source, source);
+    assert.equal(saved.generationResult.episode.ownTextMemorization.titleMode, "none");
+    assert.equal(page.generateCalls().length, 1);
+  });
+});
+
+test("the original titled essay also creates from text alone", async () => {
+  await withPage(async (page) => {
+    const source = "私が一番欲しい物\n\n"
+      + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+      + "日本が大好きですが、リトアニアからとても遠いです。\n"
+      + "それに、飛行機のチケットは高いです。\n\n"
+      + "このドアがあったら、毎日日本へ行くことができます。\n"
+      + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+      + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+      + "日本人とたくさん話したいです。\n"
+      + "そうしたら、日本語も上手になると思います。";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", source);
+    page.click("generateBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the text-only request");
+    assert.equal("ownTextConfirmation" in JSON.parse(call.body), false);
+    const lesson = await waitFor(async () => {
+      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+      return lessons[0];
+    }, "the generated titled essay", 30000);
+    const saved = await (await fetch(`${page.origin}/api/library/lessons/${lesson.lessonId}`)).json();
+    assert.equal(saved.generationResult.episode.ownTextMemorization.source, source);
+    assert.equal(saved.generationResult.episode.ownTextMemorization.title, "私が一番欲しい物");
+    assert.equal(saved.generationResult.episode.ownTextMemorization.sentences.length, 8);
+  });
+});
+
+test("an unfinished own-text sentence gets an actionable error", async () => {
+  await withPage(async (page) => {
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", "京都へ行きます");
+    page.click("generateBtn");
+    await waitFor(() => !page.byId("errorPanel").hidden, "the source-boundary error");
+    assert.match(page.byId("errorList").textContent, /закончите каждое предложение знаком/);
+    assert.equal(page.byId("universalTextInput").value, "京都へ行きます");
   });
 });
 
@@ -207,7 +272,7 @@ test("default hints are included in the immutable confirmation and the exact sou
     page.choose("practiceFormatSelect", "own_text_memorization");
     page.type("universalTextInput", source);
     page.choose("memorizationTitleMode", "first_block");
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
 
     let meanings = page.document.querySelectorAll(".memorization-meaning-input");
     assert.equal(meanings.length, 2);
@@ -245,7 +310,7 @@ test("current lesson topics stay out of an own-text request and survive switchin
     page.choose("practiceFormatSelect", "active_production_drill");
     assert.equal(page.byId("studySelectionNotice").hidden, false);
     page.choose("practiceFormatSelect", "own_text_memorization");
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
     const meaning = page.document.querySelector(".memorization-meaning-input");
     meaning.value = "Я поеду в Киото.";
     meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
@@ -412,7 +477,7 @@ test("own-text title and hint edits remain generic, strict, and current after th
     assert.match(page.byId("memorizationTitleCandidate").textContent, /日本へ行こう/);
     page.choose("memorizationTitleMode", "none");
     page.choose("memorizationTitleMode", "pending");
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
     assert.match(page.byId("memorizationPreviewWarning").textContent, /Название не выбрано/);
     page.choose("memorizationTitleMode", "none");
 
@@ -434,7 +499,7 @@ test("own-text title and hint edits remain generic, strict, and current after th
     page.type("universalTextInput", "東京へ行きます。\n\n友達に会います。");
     assert.equal(titleMode.value, "pending", "source edits require a fresh title decision");
     assert.match(page.byId("memorizationTitleCandidate").textContent, /東京へ行きます/);
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
     hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P1"]');
     assert.notEqual(hint.value, "京都へ", "source edits clear hints from the previous source");
     assert.deepEqual(page.generateCalls(), []);
@@ -447,7 +512,7 @@ test("memorization source is rendered literally in the DOM, including leading ne
     page.type("universalTextInput", "\n  京都へ行きます。 <img src=x onerror=alert(1)>\n\n  友達に会います。  ");
     const original = page.byId("universalTextInput").value;
     page.choose("memorizationTitleMode", "none");
-    page.click("generateBtn");
+    page.click("memorizationManualBtn");
 
     const source = page.byId("memorizationSourceContent");
     const originalBlock = source.querySelector(".memorization-original");
