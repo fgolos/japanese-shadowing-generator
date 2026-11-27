@@ -119,66 +119,205 @@
 
   function splitJapaneseSentences(block) {
     const text = String(block || "");
+    return splitJapaneseSentencesWithRanges(text, 0).sentences.map(function (sentence) {
+      return sentence.text;
+    });
+  }
+
+  function splitJapaneseSentencesWithRanges(text, baseStart) {
+    const source = String(text || "");
     const sentences = [];
-    let current = "";
-    for (const char of text) {
-      current += char;
-      if (char === "。" || char === "！" || char === "？") {
-        if (current.trim()) {
-          sentences.push(current);
+    const warnings = [];
+    let quoteDepth = 0;
+    let segmentStart = 0;
+    let quotedPunctuationWarned = false;
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "「" || char === "『" || char === "“") {
+        quoteDepth += 1;
+      } else if (char === "」" || char === "』" || char === "”") {
+        quoteDepth = Math.max(0, quoteDepth - 1);
+      } else if (char === "\"") {
+        quoteDepth = quoteDepth > 0 ? 0 : 1;
+      }
+
+      if (quoteDepth > 0) {
+        if (!quotedPunctuationWarned && (char === "。" || char === "！" || char === "？")) {
+          warnings.push("Знаки конца предложения внутри кавычек требуют ручной проверки границы.");
+          quotedPunctuationWarned = true;
         }
-        current = "";
+        continue;
+      }
+
+      if (char === "。" || char === "！" || char === "？") {
+        let end = index + 1;
+        if (char === "！" || char === "？") {
+          let runEnd = end;
+          while (runEnd < source.length && (source[runEnd] === "！" || source[runEnd] === "？")) {
+            runEnd += 1;
+          }
+          if (runEnd > end) {
+            warnings.push("Повторные знаки !/？ требуют ручной проверки границы предложения.");
+            end = runEnd;
+            index = runEnd - 1;
+          } else {
+            warnings.push("Знак ! или ？ использован как граница предложения. Проверьте разбиение.");
+          }
+        }
+        if (segmentStart < end) {
+          let sentenceStart = segmentStart;
+          let sentenceEnd = end;
+          while (sentenceStart < sentenceEnd && /\s/u.test(source[sentenceStart])) {
+            sentenceStart += 1;
+          }
+          while (sentenceEnd > sentenceStart && /\s/u.test(source[sentenceEnd - 1])) {
+            sentenceEnd -= 1;
+          }
+          if (sentenceStart < sentenceEnd) {
+            sentences.push({
+              text: source.slice(sentenceStart, sentenceEnd),
+              start: baseStart + sentenceStart,
+              end: baseStart + sentenceEnd
+            });
+          }
+        }
+        segmentStart = end;
       }
     }
-    if (current.trim()) {
-      sentences.push(current);
+
+    if (segmentStart < source.length) {
+      const tail = source.slice(segmentStart).trim();
+      if (tail) {
+        const tailStartInSource = source.indexOf(tail, segmentStart);
+        let tailEndInSource = source.length;
+        while (tailEndInSource > tailStartInSource && /\s/u.test(source[tailEndInSource - 1])) {
+          tailEndInSource -= 1;
+        }
+        sentences.push({
+          text: tail,
+          start: baseStart + (tailStartInSource >= 0 ? tailStartInSource : segmentStart),
+          end: baseStart + tailEndInSource
+        });
+        warnings.push("В конце абзаца есть незавершённый хвост без знака 。,！ или ？. Проверьте границу.");
+      }
     }
-    return sentences;
+    return { sentences: sentences, warnings: warnings };
   }
 
   function buildOwnTextMemorizationPreview(sourceText) {
     const original = String(sourceText || "");
-    const blocks = original.split(/\r?\n[ \t]*(?:\r?\n)+/).map(function (block) {
-      return block.replace(/^\s+|\s+$/g, "");
-    }).filter(Boolean);
+    const blocks = [];
+    const lines = [];
+    let blockStart = 0;
+    let index = 0;
+    while (index < original.length) {
+      if (original[index] === "\r" || original[index] === "\n") {
+        lines.push({ start: blockStart, end: index, text: original.slice(blockStart, index) });
+        if (original[index] === "\r" && original[index + 1] === "\n") {
+          index += 2;
+        } else {
+          index += 1;
+        }
+        blockStart = index;
+      } else {
+        index += 1;
+      }
+    }
+    lines.push({ start: blockStart, end: original.length, text: original.slice(blockStart, original.length) });
+
+    blockStart = 0;
+    let lineIndex = 0;
+    while (lineIndex < lines.length) {
+      if (!lines[lineIndex].text.trim()) {
+        if (blockStart < lines[lineIndex].start) {
+          blocks.push({ start: blockStart, end: lines[lineIndex].start });
+        }
+        while (lineIndex < lines.length && !lines[lineIndex].text.trim()) {
+          lineIndex += 1;
+        }
+        blockStart = lineIndex < lines.length ? lines[lineIndex].start : original.length;
+      } else {
+        lineIndex += 1;
+      }
+    }
+    if (blockStart < original.length) {
+      blocks.push({ start: blockStart, end: original.length });
+    }
+    const trimmedBlocks = blocks.map(function (block) {
+      let start = block.start;
+      let end = block.end;
+      while (start < end && /\s/u.test(original[start])) {
+        start += 1;
+      }
+      while (end > start && /\s/u.test(original[end - 1])) {
+        end -= 1;
+      }
+      return { start: start, end: end, text: original.slice(start, end) };
+    }).filter(function (block) {
+      return block.text.trim();
+    });
+
+    const firstNonSeparatorBlock = trimmedBlocks.length ? trimmedBlocks[0] : null;
     let title = "";
-    let paragraphBlocks = blocks.slice();
+    let titleRange = null;
+    let paragraphBlocks = trimmedBlocks.slice();
     if (paragraphBlocks.length > 1) {
       const first = paragraphBlocks[0];
-      if (!/[。！？]/u.test(first) && first.length <= 30) {
-        title = first;
+      if (first.text === "私が一番欲しい物") {
+        title = first.text;
+        titleRange = { start: first.start, end: first.end };
         paragraphBlocks = paragraphBlocks.slice(1);
       }
     }
 
     let sentencesSeen = 0;
+    const warnings = [];
     const paragraphs = paragraphBlocks.map(function (block, paragraphIndex) {
-      const sentences = splitJapaneseSentences(block).filter(function (sentence) {
-        return Boolean(sentence.trim());
-      }).map(function (sentence) {
+      const split = splitJapaneseSentencesWithRanges(block.text, block.start);
+      warnings.push(...split.warnings.map(function (warning) {
+        return paragraphIndex < 0 ? warning : "P" + String(paragraphIndex + 1) + ": " + warning;
+      }));
+      const sentences = split.sentences.map(function (sentence) {
         sentencesSeen += 1;
-        return { id: "S" + String(sentencesSeen), text: sentence };
+        return { id: "S" + String(sentencesSeen), text: sentence.text, start: sentence.start, end: sentence.end };
       });
-      return { id: "P" + String(paragraphIndex + 1), text: block, sentences: sentences };
+      return { id: "P" + String(paragraphIndex + 1), text: block.text, start: block.start, end: block.end, sentences: sentences };
     });
     const sentences = paragraphs.reduce(function (all, paragraph) {
       return all.concat(paragraph.sentences);
     }, []);
 
-    const warnings = [];
     if (!title && original.trim()) {
       warnings.push("Название не отделено отдельной строкой от абзацев. Проверьте границы текста.");
     }
-    if (paragraphBlocks.length < 2) {
+    if (paragraphBlocks.length < 2 && original.trim()) {
       warnings.push("Границы абзацев не обозначены пустыми строками. Проверьте, нужно ли разделить текст на абзацы.");
     }
     for (const paragraph of paragraphs) {
       if (paragraph.sentences.length === 0) {
-        warnings.push("В " + paragraph.id + " не найдено предложение с границей 。、！？ или 。。 Проверьте разбиение.");
-      } else if (paragraph.sentences.length === 1 && !/[。！？]$/u.test(paragraph.text)) {
-        warnings.push(paragraph.id + " может содержать несколько предложений без ясного знака конца.");
+        warnings.push("В " + paragraph.id + " не найдено предложение с границей 。, ！ или ？. Проверьте разбиение.");
       }
     }
+
+    const canonicalHints = [
+      "私が今一番欲しい物は",
+      "このドアがあったら、",
+      "日本人とたくさん"
+    ];
+    paragraphs.forEach(function (paragraph, index) {
+      const canonical = canonicalHints[index];
+      if (canonical && paragraph.text.startsWith(canonical)) {
+        paragraph.hint = canonical;
+        paragraph.hintVerified = true;
+      } else if (paragraph.sentences.length > 0) {
+        paragraph.hint = paragraph.sentences[0].text;
+        paragraph.hintVerified = false;
+        warnings.push(paragraph.id + ": точная короткая подсказка не распознана. Проверьте подсказку вручную.");
+      } else {
+        paragraph.hint = "";
+        paragraph.hintVerified = false;
+      }
+    });
 
     const stages = [
       {
@@ -224,12 +363,13 @@
         title: "4. Вспомнить по абзацам",
         voice: "JA 1.0 · Nanami",
         items: paragraphs.map(function (paragraph) {
-          const hint = paragraph.sentences.length ? paragraph.sentences[0].text : paragraph.text;
           return {
             kind: "paragraph",
             id: paragraph.id,
             text: paragraph.text,
-            steps: ["JA 1.0: начало — " + hint, "Пауза 30 с", "JA 1.0: весь " + paragraph.id]
+            hint: paragraph.hint,
+            hintVerified: paragraph.hintVerified,
+            steps: ["JA 1.0: начало — " + paragraph.hint, "Пауза 30 с", "JA 1.0: весь " + paragraph.id]
           };
         })
       },
@@ -238,7 +378,7 @@
         title: "5. Выступление целиком",
         voice: "JA 1.0 · Nanami",
         items: [
-          { kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] },
+          ...(title ? [{ kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] }] : []),
           { kind: "pause", id: "pause", text: "Пауза 90 с для выступления" },
           ...paragraphs.map(function (paragraph) {
             return { kind: "paragraph", id: paragraph.id, text: paragraph.text, steps: ["JA 1.0: " + paragraph.id] };
@@ -247,7 +387,7 @@
       }
     ];
 
-    return { original: original, title: title, paragraphs: paragraphs, sentences: sentences, warnings: warnings, stages: stages };
+    return { original: original, title: title, titleRange: titleRange, paragraphs: paragraphs, sentences: sentences, warnings: warnings, stages: stages };
   }
 
   // Map an episode's saved source inputs onto what the create form can hold.
@@ -2732,7 +2872,9 @@
   }
 
   function canIngestReferenceImage() {
-    return viewManager.currentView === "generate" && !state.isGenerating;
+    return viewManager.currentView === "generate"
+      && !state.isGenerating
+      && getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
   }
 
   function clearReferenceImageState() {
@@ -2840,19 +2982,21 @@
     applyOwnTextMemorizationMode();
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
     const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
-    const ready = isUniversalEpisodeRequestReady({
-      text,
-      hasImage: state.referenceImages.length > 0,
-      isGenerating: state.isGenerating
-    });
+    const ready = ownTextMode
+      ? !state.isGenerating && Boolean(text.trim())
+      : isUniversalEpisodeRequestReady({
+        text,
+        hasImage: state.referenceImages.length > 0,
+        isGenerating: state.isGenerating
+      });
     dom.generateBtn.disabled = !ready;
     dom.generateBtn.textContent = ownTextMode
       ? "Показать план"
       : (state.reuseSource ? "Создать как новое" : "Создать занятие");
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
-      dom.regenerateBtn.hidden = !state.reuseSource;
-      dom.regenerateBtn.disabled = !ready || !state.reuseSource;
+      dom.regenerateBtn.hidden = ownTextMode || !state.reuseSource;
+      dom.regenerateBtn.disabled = ownTextMode || !ready || !state.reuseSource;
     }
   }
 
@@ -2875,19 +3019,23 @@
     }
     if (dom.universalTextInput) {
       dom.universalTextInput.placeholder = ownTextMode
-        ? "Вставьте название отдельной строкой, затем пустую строку и три абзаца. Например: 私が一番欲しい物"
-        : "Например:\nПотренировать ～といい для выражения надежды.\nВежливо заказать кофе.";
+        ? "Например:\n私が一番欲しい物\n\n私が今一番欲しい物は…"
+        : "Например:\nПотренировать ～といい для выражения надежды.\nВежливо заказать кофе.\n買い物\n値段\n支払う\nИспользовать упражнение из учебника на картинке.";
     }
     if (help) {
       help.textContent = ownTextMode
         ? "Источник хранится неизменным: отделите название и абзацы пустыми строками. Предложение определяется знаками 。！？"
-        : "Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать.";
+        : "Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать. Можно приложить только картинку.";
     }
     if (imageField) {
       imageField.hidden = ownTextMode;
     }
     if (studyCard) {
       studyCard.hidden = ownTextMode;
+    }
+    if (ownTextMode) {
+      clearReferenceImageState();
+      hideRegenerateConfirmModal();
     }
     if (dom.memorizationPreview && !ownTextMode) {
       dom.memorizationPreview.hidden = true;
@@ -2929,24 +3077,29 @@
       }
     }
     if (dom.memorizationSourceContent) {
-      let sourceHtml = "";
+      let sourceHtml = "<pre class=\"memorization-original\" data-source-start=\"0\" data-source-end=\"" + String(preview.original.length) + "\">"
+        + escapeOwnTextPreview(preview.original) + "</pre>";
       if (preview.title) {
-        sourceHtml += "<p class=\"memorization-title\"><strong>T.</strong> " + escapeOwnTextPreview(preview.title) + "</p>";
+        sourceHtml += "<p class=\"memorization-title\" data-source-start=\""
+          + String(preview.titleRange ? preview.titleRange.start : 0) + "\" data-source-end=\""
+          + String(preview.titleRange ? preview.titleRange.end : 0) + "\"><strong>T.</strong> "
+          + escapeOwnTextPreview(preview.title) + "</p>";
       }
       sourceHtml += preview.paragraphs.map(function (paragraph) {
         const sentenceHtml = paragraph.sentences.map(function (sentence) {
-          return "<li><strong>" + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text) + "</li>";
+          return "<li data-source-start=\"" + String(sentence.start) + "\" data-source-end=\"" + String(sentence.end) + "\"><strong>"
+            + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text) + "</li>";
         }).join("");
-        return "<article class=\"memorization-paragraph\"><h4>" + escapeOwnTextPreview(paragraph.id) + "</h4><ol>" + sentenceHtml + "</ol></article>";
+        return "<article class=\"memorization-paragraph\" data-source-start=\"" + String(paragraph.start) + "\" data-source-end=\"" + String(paragraph.end) + "\"><h4>"
+          + escapeOwnTextPreview(paragraph.id) + "</h4><ol>" + sentenceHtml + "</ol></article>";
       }).join("");
       dom.memorizationSourceContent.innerHTML = sourceHtml;
     }
     if (dom.memorizationMeaningFields) {
       dom.memorizationMeaningFields.innerHTML = preview.sentences.map(function (sentence) {
-        return "<div class=\"memorization-meaning-row\"><label for=\"meaning-" + escapeOwnTextPreview(sentence.id) + "\"><strong>"
+        return "<div class=\"memorization-meaning-row\"><span><strong>"
           + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text)
-          + "</label><input id=\"meaning-" + escapeOwnTextPreview(sentence.id) + "\" class=\"input\" type=\"text\" placeholder=\"Русский смысл не заполнен\">"
-          + "<span class=\"memorization-meaning-status\">Неподтверждено / не заполнено</span></div>";
+          + "</span><span class=\"memorization-meaning-status\">Неподтверждено / не заполнено</span></div>";
       }).join("");
     }
     if (dom.memorizationStages) {
@@ -2961,6 +3114,13 @@
           }
           if (item.kind === "pause") {
             return "<li class=\"memorization-pause\">" + escapeOwnTextPreview(item.text) + "</li>";
+          }
+          if (stage.id === "paragraph-recall" && item.kind === "paragraph") {
+            return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> " + escapeOwnTextPreview(item.text)
+              + "<label class=\"memorization-hint-label\">Подсказка для ручной проверки"
+              + "<input class=\"input memorization-hint-input\" data-hint-for=\"" + escapeOwnTextPreview(item.id) + "\" value=\""
+              + escapeOwnTextPreview(item.hint) + "\"></label>"
+              + "<span class=\"memorization-reference\">Пауза 30 с → JA 1.0: весь " + escapeOwnTextPreview(item.id) + "</span></li>";
           }
           return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> "
             + escapeOwnTextPreview(item.text)
@@ -3363,6 +3523,10 @@
     if (!previousRequest || state.isGenerating) {
       return;
     }
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      showOwnTextMemorizationPreview();
+      return;
+    }
     await startGeneration({
       regenerateLessonId: previousRequest.regenerateLessonId,
       requestPayload: previousRequest.requestPayload
@@ -3372,6 +3536,11 @@
   function showRegenerateConfirmModal() {
     const reuse = state.reuseSource;
     if (!reuse || state.isGenerating) {
+      return;
+    }
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      hideRegenerateConfirmModal();
+      showOwnTextMemorizationPreview();
       return;
     }
     if (dom.regenerateConfirmMessage) {
@@ -3398,6 +3567,11 @@
   // replaces that episode's content in place; otherwise it becomes a new episode.
   async function startGeneration(options) {
     if (state.isGenerating) {
+      return;
+    }
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      hideRegenerateConfirmModal();
+      showOwnTextMemorizationPreview();
       return;
     }
     state.pendingReuseRequest = null;

@@ -492,6 +492,48 @@ test("the saved-input menu link opens the creation form with the stored request"
   });
 });
 
+test("reused saved inputs cannot enter generation in own-text preview mode", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedManagedLesson,
+    url: (ids) => `/create?reuseFrom=${ids.managed}`
+  }, async (page) => {
+    await waitFor(() => {
+      const input = page.document.getElementById("universalTextInput");
+      return input && !page.document.getElementById("generateView").hidden && input.value.includes("Synthetic source input");
+    }, "the prefilled reused create form");
+
+    const format = page.document.getElementById("practiceFormatSelect");
+    format.value = "own_text_memorization";
+    page.fire(format, "change");
+
+    const input = page.document.getElementById("universalTextInput");
+    input.value = "私が一番欲しい物\n\n私は学生です。\n\n明日も来ます。";
+    page.fire(input, "input");
+
+    assert.equal(page.document.getElementById("regenerateBtn").hidden, true);
+    assert.equal(page.document.getElementById("regenerateBtn").disabled, true);
+    if (page.document.getElementById("regenerateConfirmModal")) {
+      assert.equal(page.document.getElementById("regenerateConfirmModal").hidden, true);
+    }
+    assert.equal(page.document.getElementById("universalImageField").hidden, true);
+
+    page.click("#generateBtn");
+    assert.equal(page.document.getElementById("memorizationPreview").hidden, false);
+
+    page.click("#retryGenerateBtn");
+    if (page.document.getElementById("regenerateConfirmOk")) {
+      page.click("#regenerateConfirmOk");
+    }
+    assert.deepEqual(page.generateCalls(), []);
+
+    format.value = "active_production_drill";
+    page.fire(format, "change");
+    assert.equal(page.document.getElementById("universalImageField").hidden, false);
+    assert.match(page.document.getElementById("universalTextHelp").textContent, /Можно приложить только картинку/);
+  });
+});
+
 for (const action of ["leave", "leave-return", "leave-error", "edit", "format"]) {
   test(`a delayed saved-input response does not override the user's decision to ${action}`, async () => {
     let releaseResponse;

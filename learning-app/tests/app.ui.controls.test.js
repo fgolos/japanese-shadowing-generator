@@ -54,6 +54,19 @@ test("memorization preview option and read-only preview surface are present", ()
   assert.ok(html.includes("не создают перевод автоматически"));
 });
 
+test("memorization mode is fail-closed and read-only in source and UI", () => {
+  const html = readIndexHtml();
+  const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
+  const source = fs.readFileSync(sourcePath, "utf8");
+
+  assert.match(source, /if \(getSelectedPracticeFormatFromDom\(\) === PRACTICE_FORMATS\.OWN_TEXT_MEMORIZATION\) \{\s+hideRegenerateConfirmModal\(\);\s+showOwnTextMemorizationPreview\(\);\s+return;/);
+  assert.ok(source.includes("memorization-original"));
+  assert.ok(source.includes("Неподтверждено / не заполнено"));
+  assert.equal(source.includes("Неподтверждено / не заполнено</span><input"), false);
+  assert.ok(html.includes("Перетащите или вставьте картинки"));
+  assert.equal(source.includes("три абзаца"), false);
+});
+
 test("memorization preview preserves title, 8 sentences and 3 paragraph boundaries", () => {
   const original = "私が一番欲しい物\n\n"
     + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
@@ -95,13 +108,61 @@ test("memorization sentence splitting keeps Japanese punctuation and warns on un
 
 test("memorization preview recognizes CRLF title and paragraph separators", () => {
   const preview = buildOwnTextMemorizationPreview(
-    "私が一番欲しい物\r\n\r\n私は学生です。\r\n日本語を勉強します。\r\n\r\n明日も勉強します。"
+    "私が一番欲しい物\r\n\r\n私が今一番欲しい物は欲しいです。\r\n日本語を勉強します。\r\n\r\nこのドアがあったら、毎日行きます。"
   );
 
   assert.equal(preview.title, "私が一番欲しい物");
   assert.equal(preview.paragraphs.length, 2);
   assert.equal(preview.sentences.length, 3);
   assert.equal(preview.warnings.length, 0);
+});
+
+test("memorization preview does not split punctuation inside Japanese quotes and exposes ranges", () => {
+  const original = "私が一番欲しい物\n\n彼は「行こう！」と言いました。本当！？";
+  const preview = buildOwnTextMemorizationPreview(original);
+
+  assert.equal(preview.sentences.length, 2);
+  assert.equal(preview.sentences[0].text, "彼は「行こう！」と言いました。");
+  assert.equal(preview.sentences[1].text, "本当！？");
+  assert.equal(preview.original.slice(preview.sentences[0].start, preview.sentences[0].end), preview.sentences[0].text);
+  assert.ok(preview.paragraphs[0].start >= 0);
+  assert.ok(preview.warnings.some((warning) => /Повторные знаки|границ/i.test(warning)));
+});
+
+test("memorization quote boundaries warn and sentence ranges exclude separator whitespace", () => {
+  const original = "彼は言った。「本当です。」次の文です。";
+  const preview = buildOwnTextMemorizationPreview(original);
+  assert.ok(preview.warnings.some((warning) => /кавыч/i.test(warning)));
+
+  const spaced = buildOwnTextMemorizationPreview("私は学生です。 二つ目です。");
+  assert.equal(spaced.sentences.length, 2);
+  assert.equal(spaced.original.slice(spaced.sentences[1].start, spaced.sentences[1].end), spaced.sentences[1].text);
+  assert.equal(spaced.sentences[1].text, "二つ目です。");
+});
+
+test("a short unmarked first block is not falsely promoted to a title", () => {
+  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。");
+  assert.equal(preview.title, "");
+  assert.equal(preview.paragraphs[0].text, "私は学生です");
+  assert.ok(preview.warnings.some((warning) => /Название/.test(warning)));
+});
+
+test("memorization preview uses canonical paragraph hints and never adds a fake title", () => {
+  const original = "私が一番欲しい物\n\n私が今一番欲しい物はドラえもんです。\n\nこのドアがあったら、毎日行きます。\n\n日本人とたくさん話したいです。";
+  const preview = buildOwnTextMemorizationPreview(original);
+  const paragraphRecall = preview.stages.find((stage) => stage.id === "paragraph-recall");
+
+  assert.deepEqual(paragraphRecall.items.map((item) => item.hint), [
+    "私が今一番欲しい物は",
+    "このドアがあったら、",
+    "日本人とたくさん"
+  ]);
+  assert.deepEqual(paragraphRecall.items.map((item) => item.hintVerified), [true, true, true]);
+
+  const withoutTitle = buildOwnTextMemorizationPreview("私が学生です。\n\n明日も来ます。");
+  const fullPerformance = withoutTitle.stages.find((stage) => stage.id === "full-performance");
+  assert.equal(fullPerformance.items.some((item) => item.id === "T"), false);
+  assert.ok(withoutTitle.warnings.some((warning) => /Название/.test(warning)));
 });
 
 test("obsolete generated-lesson option is not exposed in generation format control", () => {

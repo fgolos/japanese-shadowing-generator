@@ -111,6 +111,31 @@ html.route-library #libraryView {
   color: var(--muted);
 }
 
+.memorization-original {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mixed);
+  line-height: 1.7;
+}
+
+.memorization-hint-label {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.memorization-hint-input {
+  max-width: 520px;
+  color: var(--ink);
+}
+
 @media (max-width: 899px) {
   .memorization-meaning-row {
     grid-template-columns: 1fr;
