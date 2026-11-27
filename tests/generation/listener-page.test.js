@@ -1118,6 +1118,16 @@ test("signing out, and a session that ends, clear the lock-screen card; no priva
     page.tick(30);
     await until(() => card.metadata && card.metadata.title === "Слушаю и повторяю: ～たら", "the lock-screen title");
     assert.equal(card.playbackState, "playing");
+    const firstArtwork = card.metadata.artwork[0].src;
+    assert.equal(firstArtwork, page.cards()[0].querySelector(".episode-cover").src, "system artwork matches the local episode cover");
+    assert.equal(card.metadata.artwork[0].sizes, "480x480");
+    assert.equal(card.metadata.artwork[0].type, "image/svg+xml");
+
+    page.cards()[1].click();
+    await until(() => card.metadata && card.metadata.title === "Повторение: уроки 23–25", "the next lock-screen title");
+    const nextArtwork = card.metadata.artwork[0].src;
+    assert.equal(nextArtwork, page.cards()[1].querySelector(".episode-cover").src, "the system card gets the newly selected episode cover");
+    assert.notEqual(nextArtwork, firstArtwork, "the previous episode cover is not retained");
 
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "sign-out");
