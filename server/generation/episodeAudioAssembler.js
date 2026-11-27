@@ -62,6 +62,12 @@ function assertAssemblyInputs(playbackInstances, limits) {
   }
 }
 
+function assertAssemblyWithinLimits(sampleCount, byteCount, limits) {
+  if (sampleCount > limits.MAX_ASSEMBLED_SAMPLES || byteCount > limits.MAX_PCM_BYTES) {
+    throw createError(ERROR_CODES.AUDIO_ASSEMBLY_TOO_LARGE, "Assembled audio exceeds the configured size or duration limit.");
+  }
+}
+
 function generateSilencePcmFromSampleCount(sampleCount, format) {
   const normalizedSampleCount = Number.isFinite(sampleCount) && sampleCount > 0 ? Math.floor(sampleCount) : 0;
   const pcmByteLength = normalizedSampleCount * format.blockAlign;
@@ -217,28 +223,46 @@ function assembleLosslessEpisodeWav(input, options) {
     }
 
     const synthesisKey = synthesisKeyByInstance.get(instanceId);
+    if (instance.pausePromptLabel === "full_performance"
+      && (instance.sectionType !== "own_full_performance"
+        || instance.pauseAfterMs !== 90000
+        || instance.expectsLearnerResponse !== true)) {
+      throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "Full-performance windows must be 90-second own-text learner-response pauses.");
+    }
     if (instance.pauseOnly === true) {
+      if (instance.pausePromptLabel !== "full_performance"
+        || instance.sectionType !== "own_full_performance"
+        || instance.pauseAfterMs !== 90000
+        || instance.expectsLearnerResponse !== true
+        || instance.text !== ""
+        || synthesisKey) {
+        throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "Pause-only audio is restricted to the own-text full-performance window.");
+      }
       const pauseAfterMs = Number.isInteger(instance.pauseAfterMs) ? instance.pauseAfterMs : 0;
       const startSample = currentSample;
       if (pauseAfterMs > 0) {
         const totalPauseSampleCount = durationMsToSampleCount(pauseAfterMs, config.format.sampleRate);
+        const nextBytes = totalPcmBytes + totalPauseSampleCount * config.format.blockAlign;
+        assertAssemblyWithinLimits(currentSample + totalPauseSampleCount, nextBytes, config.limits);
         const silence = generateSilencePcmFromSampleCount(totalPauseSampleCount, config.format);
-        pcmParts.push(silence);
-        totalPcmBytes += silence.length;
+        pcmParts.push(silence.pcmBuffer);
+        totalPcmBytes = nextBytes;
         currentSample += totalPauseSampleCount;
       }
       const endSample = currentSample;
-      const startMs = Math.round((startSample * 1000) / config.format.sampleRate);
-      const endMs = Math.round((endSample * 1000) / config.format.sampleRate);
       timingRecords.push({
         instanceId,
         sourceStepId: instance.sourceStepId,
         playbackIndex: instance.playbackIndex,
         playbackOrder: instance.sourcePlaybackOrder,
-        startMs,
-        speechStartMs: startMs,
-        speechEndMs: startMs,
-        endMs,
+        startSample,
+        speechEndSample: startSample,
+        endSample,
+        startMs: (startSample * 1000) / config.format.sampleRate,
+        speechStartMs: (startSample * 1000) / config.format.sampleRate,
+        speechEndMs: (startSample * 1000) / config.format.sampleRate,
+        endMs: (endSample * 1000) / config.format.sampleRate,
+        requestedPauseAfterMs: pauseAfterMs,
         pauseAfterMs,
         actualPauseAfterMs: pauseAfterMs
       });
@@ -280,23 +304,33 @@ function assembleLosslessEpisodeWav(input, options) {
     const speechStartSample = currentSample;
     const speechEndSample = currentSample + speechSampleCount;
 
-    pcmParts.push(speechPcm);
-    totalPcmBytes += speechPcm.length;
-    currentSample += speechSampleCount;
-
     // Insert pause and keep both requested and rendered pause duration for sync consumers.
     const pauseAfterMs = Number.isInteger(instance.pauseAfterMs) ? instance.pauseAfterMs : 0;
     let actualPauseAfterMs = 0;
+    let totalPauseSampleCount = 0;
+    let cueSampleCount = 0;
     if (pauseAfterMs > 0) {
-      const totalPauseSampleCount = durationMsToSampleCount(pauseAfterMs, config.format.sampleRate);
-      const shouldAddTurnCue = instance.expectsLearnerResponse === true;
-      const cueSampleCount = shouldAddTurnCue
+      totalPauseSampleCount = durationMsToSampleCount(pauseAfterMs, config.format.sampleRate);
+      const shouldAddTurnCue = instance.expectsLearnerResponse === true
+        && instance.pausePromptLabel !== "full_performance";
+      cueSampleCount = shouldAddTurnCue
         ? Math.min(totalPauseSampleCount, durationMsToSampleCount(TURN_CUE_MAX_MS, config.format.sampleRate))
         : 0;
+      actualPauseAfterMs = (totalPauseSampleCount * 1000) / config.format.sampleRate;
+    }
+
+    const nextSampleCount = speechEndSample + totalPauseSampleCount;
+    const nextByteCount = totalPcmBytes + speechPcm.length + totalPauseSampleCount * config.format.blockAlign;
+    assertAssemblyWithinLimits(nextSampleCount, nextByteCount, config.limits);
+
+    pcmParts.push(speechPcm);
+    totalPcmBytes += speechPcm.length;
+    currentSample = speechEndSample;
+
+    if (totalPauseSampleCount > 0) {
+      const shouldAddTurnCue = cueSampleCount > 0;
       const cue = shouldAddTurnCue ? generateTurnCuePcm(cueSampleCount, config.format) : null;
       const silence = generateSilencePcmFromSampleCount(totalPauseSampleCount - cueSampleCount, config.format);
-
-      actualPauseAfterMs = (totalPauseSampleCount * 1000) / config.format.sampleRate;
 
       if (cue && cue.pcmBuffer.length > 0) {
         pcmParts.push(cue.pcmBuffer);

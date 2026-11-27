@@ -6,7 +6,9 @@ const path = require("node:path");
 const {
   describeReferenceImageLimits,
   splitJapaneseSentences,
-  buildOwnTextMemorizationPreview
+  buildOwnTextMemorizationPreview,
+  buildUniversalEpisodeRequestPayload,
+  buildReusedInputsFormModel
 } = require("../scripts/app.js");
 
 function readIndexHtml() {
@@ -44,13 +46,14 @@ test("mode selector and removed static regression option are not exposed", () =>
   assert.equal(html.includes("id=\"modeHelp\""), false);
 });
 
-test("memorization preview option and read-only preview surface are present", () => {
+test("memorization preview and explicit audio-confirmation surface are present", () => {
   const html = readIndexHtml();
 
   assert.ok(html.includes("value=\"own_text_memorization\""));
   assert.ok(html.includes("Экспериментально: выучить свой текст"));
   assert.ok(html.includes("id=\"memorizationPreview\""));
-  assert.ok(html.includes("Создание аудио по этому плану пока недоступно"));
+  assert.ok(html.includes("id=\"memorizationConfirmBtn\""));
+  assert.equal(html.includes("Создание аудио по этому плану пока недоступно"), false);
   assert.ok(html.includes("не создают перевод автоматически"));
 });
 
@@ -66,7 +69,7 @@ test("memorization title assignment is explicit and no title text is hardcoded i
   assert.equal(source.includes("canonicalHints"), false);
 });
 
-test("memorization mode is fail-closed and read-only in source and UI", () => {
+test("memorization mode requires explicit confirmation before generation", () => {
   const html = readIndexHtml();
   const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
   const source = fs.readFileSync(sourcePath, "utf8");
@@ -80,6 +83,47 @@ test("memorization mode is fail-closed and read-only in source and UI", () => {
   assert.ok(source.includes("originalBlock.textContent = preview.original"));
   assert.ok(source.includes("hideRegenerateConfirmModal();"));
   assert.doesNotMatch(source, /function applyOwnTextMemorizationMode[\s\S]*?clearReferenceImageState\(\);/);
+});
+
+test("own-text request payload preserves the literal source and excludes hidden images", () => {
+  const source = "\n  京都へ行きます。  \n";
+  const payload = buildUniversalEpisodeRequestPayload({
+    text: source,
+    images: [{ mimeType: "image/png", dataUrl: "data:image/png;base64,abc" }],
+    practiceFormat: "own_text_memorization",
+    ownTextConfirmation: {
+      titleMode: "none",
+      title: "",
+      meanings: { S1: "Я еду в Киото." },
+      hints: { P1: "京都へ" },
+      sourceRevision: "a".repeat(64)
+    }
+  });
+
+  assert.equal(payload.input.text, source);
+  assert.deepEqual(payload.input.images, []);
+  assert.equal(payload.ownTextConfirmation.title, "");
+});
+
+test("reused own-text inputs restore the title, meanings, and confirmed hints", () => {
+  const confirmation = {
+    titleMode: "first_block",
+    title: "私の週末",
+    meanings: { S1: "Я поеду в Киото." },
+    hints: { P1: "京都へ" },
+    sourceRevision: "b".repeat(64)
+  };
+  const model = buildReusedInputsFormModel({
+    input: { text: "私の週末\n\n京都へ行きます。", images: [] },
+    practiceFormat: "own_text_memorization",
+    practiceLength: "long",
+    ownTextConfirmation: confirmation
+  }, {
+    availablePracticeFormats: ["auto", "own_text_memorization"]
+  });
+
+  assert.deepEqual(model.ownTextConfirmation, confirmation);
+  assert.equal(model.practiceFormat, "own_text_memorization");
 });
 
 test("memorization preview preserves title, 8 sentences and 3 paragraph boundaries", () => {

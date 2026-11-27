@@ -697,6 +697,72 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "episode_type": { "const": "own_text_memorization" }
+        },
+        "required": ["episode_type"]
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "items": {
+              "properties": {
+                "steps": {
+                  "items": {
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": { "text": { "const": "" } },
+                          "required": ["text"]
+                        },
+                        "then": {
+                          "properties": {
+                            "pausePromptLabel": { "const": "full_performance" },
+                            "pauseAfterMs": { "const": 90000 },
+                            "interaction": { "const": "answer" },
+                            "expectsLearnerResponse": { "const": true }
+                          },
+                          "required": ["pausePromptLabel"]
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": { "pausePromptLabel": { "const": "full_performance" } },
+                          "required": ["pausePromptLabel"]
+                        },
+                        "then": {
+                          "properties": { "pauseAfterMs": { "const": 90000 } }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "sections": {
+            "items": {
+              "properties": {
+                "steps": {
+                  "items": {
+                    "properties": {
+                      "text": { "minLength": 1 },
+                      "pauseAfterMs": { "maximum": 10000 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -746,8 +812,7 @@
           "enum": ["narrator_en", "narrator_ru", "speaker_male_ja", "speaker_female_ja"]
         },
         "text": {
-          "type": "string",
-          "minLength": 0
+          "type": "string"
         },
         "speechText": {
           "type": ["string", "null"]

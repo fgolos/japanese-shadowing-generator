@@ -718,7 +718,8 @@ function createAppServer(options) {
               practiceFormat: sourceInputs.practiceFormat,
               practiceLength: sourceInputs.practiceLength,
               ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {}),
-              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {})
+              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {}),
+              ...(sourceInputs.ownTextConfirmation ? { ownTextConfirmation: sourceInputs.ownTextConfirmation } : {})
             }
           });
         } catch (error) {

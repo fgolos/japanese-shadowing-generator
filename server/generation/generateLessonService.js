@@ -183,7 +183,21 @@ function createGenerateLessonService(env, options) {
         resolveEpisodeSynthesisOptions({ episodeSynthesisOptions }),
         { targetDurationSec: resolvedTargetDurationSec }
       );
-      const scaffoldingResult = await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+      const isSourceBoundOwnText = generated.episode.episode_type === "own_text_memorization";
+      const scaffoldingResult = isSourceBoundOwnText
+        ? scaffoldingResultRaw
+        : await maybeAnnotateRuby(scaffoldingResultRaw, generationInput);
+      if (isSourceBoundOwnText) {
+        const finalContractValidation = validateEpisodeV1(scaffoldingResult && scaffoldingResult.episode);
+        if (!finalContractValidation.valid) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            contractFailureCode,
+            "episode_contract",
+            finalContractValidation.diagnostics || []
+          );
+        }
+      }
       await trackStage("episode_composed");
 
       if (artifactStore && typeof podcastDrillAudioGenerator === "function") {

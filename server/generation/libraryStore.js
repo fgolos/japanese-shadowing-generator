@@ -89,7 +89,8 @@ const EPISODE_CANONICAL_TYPES = new Set([
   "textbook_exercise_drill",
   "vocabulary_drill",
   "guided_grammar_lesson",
-  "active_production_drill"
+  "active_production_drill",
+  "own_text_memorization"
 ]);
 
 function createError(code, message) {
@@ -403,8 +404,11 @@ function isStoredOwnTextConfirmation(value) {
   return isPlainObject(value)
     && value.confirmed === true
     && (value.titleMode === "none" || value.titleMode === "first_block")
+    && typeof value.title === "string"
     && isPlainObject(value.meanings)
+    && Object.values(value.meanings).every((meaning) => typeof meaning === "string")
     && isPlainObject(value.hints)
+    && Object.values(value.hints).every((hint) => typeof hint === "string")
     && typeof value.sourceRevision === "string"
     && /^[a-f0-9]{64}$/u.test(value.sourceRevision);
 }
@@ -514,6 +518,7 @@ function prepareSourceInputsForStorage(sourceInputs) {
           ownTextConfirmation: {
             confirmed: true,
             titleMode: sourceInputs.ownTextConfirmation.titleMode,
+            title: sourceInputs.ownTextConfirmation.title,
             meanings: Object.assign({}, sourceInputs.ownTextConfirmation.meanings),
             hints: Object.assign({}, sourceInputs.ownTextConfirmation.hints),
             ...(typeof sourceInputs.ownTextConfirmation.sourceRevision === "string"
@@ -1918,6 +1923,7 @@ function createLibraryStore(options) {
           ownTextConfirmation: {
             confirmed: true,
             titleMode: manifest.ownTextConfirmation.titleMode,
+            title: manifest.ownTextConfirmation.title,
             meanings: Object.assign({}, manifest.ownTextConfirmation.meanings),
             hints: Object.assign({}, manifest.ownTextConfirmation.hints),
             ...(typeof manifest.ownTextConfirmation.sourceRevision === "string"

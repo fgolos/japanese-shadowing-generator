@@ -321,7 +321,14 @@ function normalizeEpisodeInputRequest(request) {
     );
   }
 
-  const text = typeof input.text === "string" ? input.text.trim() : "";
+  const practiceFormatResult = normalizePracticeFormat(request.practiceFormat);
+  if (!practiceFormatResult.ok) {
+    return reject(practiceFormatResult.errorCode, practiceFormatResult.userMessage);
+  }
+  const isOwnTextRequest = practiceFormatResult.practiceFormat === PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION;
+  const text = typeof input.text === "string"
+    ? (isOwnTextRequest ? input.text : input.text.trim())
+    : "";
 
   let rawImages = input.images;
   if (typeof rawImages === "undefined" || rawImages === null) {
@@ -332,6 +339,18 @@ function normalizeEpisodeInputRequest(request) {
     return reject(
       EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGES_NOT_ARRAY,
       "input.images must be an array."
+    );
+  }
+  if (isOwnTextRequest && rawImages.length > 0) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+      "Own-text memorization accepts Japanese text only; remove attached images."
+    );
+  }
+  if (isOwnTextRequest && (typeof request.mixedReview !== "undefined" || typeof request.studySelection !== "undefined")) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+      "Own-text memorization cannot include study selections or mixed-review settings."
     );
   }
 
@@ -359,11 +378,6 @@ function normalizeEpisodeInputRequest(request) {
       EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_EMPTY,
       "Provide some text or at least one usable image."
     );
-  }
-
-  const practiceFormatResult = normalizePracticeFormat(request.practiceFormat);
-  if (!practiceFormatResult.ok) {
-    return reject(practiceFormatResult.errorCode, practiceFormatResult.userMessage);
   }
 
   const targetDurationResult = normalizeTargetDurationSec(request.targetDurationSec);
@@ -437,6 +451,7 @@ function normalizeEpisodeInputRequest(request) {
     if (!isPlainObject(request.ownTextConfirmation)
       || request.ownTextConfirmation.confirmed !== true
       || typeof request.ownTextConfirmation.titleMode !== "string"
+      || typeof request.ownTextConfirmation.title !== "string"
       || !isPlainObject(request.ownTextConfirmation.meanings)
       || !isPlainObject(request.ownTextConfirmation.hints)
       || typeof request.ownTextConfirmation.sourceRevision !== "string"
@@ -446,9 +461,19 @@ function normalizeEpisodeInputRequest(request) {
         "The own-text plan confirmation is incomplete."
       );
     }
+    const confirmationKeys = new Set(["confirmed", "titleMode", "title", "meanings", "hints", "sourceRevision"]);
+    if (Object.keys(request.ownTextConfirmation).some((key) => !confirmationKeys.has(key))
+      || Object.values(request.ownTextConfirmation.meanings).some((value) => typeof value !== "string")
+      || Object.values(request.ownTextConfirmation.hints).some((value) => typeof value !== "string")) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+        "The own-text confirmation contains unsupported or invalid fields."
+      );
+    }
     ownTextConfirmation = {
       confirmed: true,
       titleMode: request.ownTextConfirmation.titleMode,
+      title: request.ownTextConfirmation.title,
       meanings: request.ownTextConfirmation.meanings,
       hints: request.ownTextConfirmation.hints,
       ...(typeof request.ownTextConfirmation.sourceRevision === "string"

@@ -6,6 +6,8 @@ const Ajv2020 = require("ajv/dist/2020");
 const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./progressiveSentencePolicy");
 const { detectRussianStudyInstruction, detectEnglishInRussian } = require("./dialoguePracticeStructuredValidator");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
+const { isDeepStrictEqual } = require("node:util");
+const { compileOwnTextMemorization } = require("./ownTextMemorizationCompiler");
 const {
   SECTION_ORDER: ACTIVE_PRODUCTION_DRILL_SECTION_ORDER,
   PRODUCTION_WINDOW,
@@ -202,44 +204,71 @@ function containsLatinLetters(text) {
 }
 
 function validateOwnTextMemorizationSections(episode) {
-  const sections = episode && Array.isArray(episode.sections) ? episode.sections : [];
-  const expected = [
-    "own_full_read",
-    "own_sentence_drill",
-    "own_self_recall",
-    "own_paragraph_recall",
-    "own_full_performance"
-  ];
-  if (sections.length !== expected.length) {
-    return { valid: false, diagnostics: ["/sections must contain exactly 5 sections for own_text_memorization"] };
-  }
   const diagnostics = [];
-  sections.forEach((section, index) => {
-    if (!section || section.type !== expected[index]) {
-      diagnostics.push(`/sections/${index}/type must be ${expected[index]} for own_text_memorization`);
-    }
-  });
-  const performance = sections[4];
-  if (performance) {
-    const pauseSteps = performance.steps.filter((step) => step.pausePromptLabel === "full_performance");
-    const titleWindow = performance.steps.find((step) =>
-      step.pauseAfterMs === 90000
-      && step.interaction === "answer"
-      && step.expectsLearnerResponse === true
-    );
-    if (pauseSteps.length > 1 || (!titleWindow && pauseSteps.length !== 1)) {
-      diagnostics.push("/sections/4 must contain exactly one 90-second full-performance window");
-    }
-    pauseSteps.forEach((step) => {
-      if (step.text !== "" || step.speechText !== "" || step.pauseAfterMs !== 90000
-        || step.interaction !== "answer" || step.expectsLearnerResponse !== true) {
-        diagnostics.push("/sections/4/full_performance pause must be silent, 90000 ms, and expect a learner response");
-      }
-    });
-  }
   const metadata = episode.ownTextMemorization;
   if (!metadata || typeof metadata.source !== "string" || !metadata.source.trim()) {
     diagnostics.push("/ownTextMemorization/source must be the non-empty confirmed Japanese source");
+    return { valid: false, diagnostics };
+  }
+
+  if (!Array.isArray(metadata.sentences) || !Array.isArray(metadata.paragraphs)) {
+    return { valid: false, diagnostics: ["/ownTextMemorization must include the confirmed sentence and paragraph maps"] };
+  }
+  const meanings = metadata.confirmedMeanings && typeof metadata.confirmedMeanings === "object"
+    ? metadata.confirmedMeanings
+    : {};
+  const hints = {};
+  for (const sentence of metadata.sentences) {
+    if (!sentence || typeof sentence.id !== "string" || typeof sentence.meaning !== "string") {
+      return { valid: false, diagnostics: ["/ownTextMemorization/sentences contains an invalid entry"] };
+    }
+  }
+  for (const paragraph of metadata.paragraphs) {
+    if (!paragraph || typeof paragraph.id !== "string" || typeof paragraph.hint !== "string") {
+      return { valid: false, diagnostics: ["/ownTextMemorization/paragraphs contains an invalid entry"] };
+    }
+    hints[paragraph.id] = paragraph.hint;
+  }
+
+  const compiled = compileOwnTextMemorization({
+    input: { text: metadata.source, images: [] },
+    practiceFormat: "own_text_memorization",
+    ownTextConfirmation: {
+      confirmed: true,
+      titleMode: metadata.titleMode,
+      title: metadata.title,
+      meanings,
+      hints,
+      sourceRevision: metadata.sourceRevision
+    }
+  });
+  if (!compiled.ok) {
+    return {
+      valid: false,
+      diagnostics: ["/ownTextMemorization does not describe a valid confirmed source plan"]
+    };
+  }
+
+  const expected = buildEpisodeV1(compiled.episode);
+  for (const field of [
+    "formatVersion",
+    "format",
+    "episode_type",
+    "title",
+    "topic",
+    "language",
+    "learnerBoundary",
+    "speakerMap",
+    "sections",
+    "generationWarnings",
+    "ownTextMemorization"
+  ]) {
+    const actualValue = field === "sections"
+      ? buildEpisodeV1(episode).sections
+      : episode[field];
+    if (!isDeepStrictEqual(actualValue, expected[field])) {
+      diagnostics.push(`/${field} does not match the confirmed own-text plan`);
+    }
   }
   return { valid: diagnostics.length === 0, diagnostics };
 }

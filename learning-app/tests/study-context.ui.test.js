@@ -12,6 +12,8 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { webcrypto } = require("node:crypto");
+const { TextEncoder } = require("node:util");
 
 const { createAppServer } = require("../../server/index");
 const { createStudyContextStore } = require("../../server/studyContextStore");
@@ -90,6 +92,8 @@ async function withPage(fn, options) {
     pretendToBeVisual: true,
     virtualConsole,
     beforeParse(window) {
+      Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
+      window.TextEncoder = TextEncoder;
       window.fetch = (url, init) => {
         calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
         return fetch(new URL(url, origin), init);
@@ -103,6 +107,7 @@ async function withPage(fn, options) {
     calls,
     byId,
     document,
+    window: dom.window,
     studyContextFile,
     generateCalls: () => calls.filter((call) => call.url.split("?")[0] === GENERATE_ROUTE),
     type(id, value) {
@@ -147,6 +152,13 @@ async function saveAndWait(page) {
   await waitFor(() => page.byId("studyContextEditor").hidden && /Сохранено/.test(page.status()), "the save");
 }
 
+function prepareOwnTextPreview(page, source, titleMode) {
+  page.choose("practiceFormatSelect", "own_text_memorization");
+  page.type("universalTextInput", source);
+  page.choose("memorizationTitleMode", titleMode);
+  page.click("generateBtn");
+}
+
 test("the card shows the seed topics, labelled as unsaved, and the generate form starts untouched", async () => {
   await withPage(async (page) => {
     assert.equal(page.summary(), `Minna no Nihongo \u00B7 Урок 25 (изучаю) \u00B7 ${TARA}, ${TEMO}`);
@@ -161,7 +173,7 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
   });
 });
 
-test("own-text memorization shows a read-only 8-sentence preview and sends no generation request", async () => {
+test("own-text memorization shows the editable plan before confirmation and sends no early generation request", async () => {
   await withPage(async (page) => {
     const original = "私が一番欲しい物\n\n"
       + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
@@ -184,8 +196,181 @@ test("own-text memorization shows a read-only 8-sentence preview and sends no ge
     assert.match(page.byId("memorizationSourceContent").textContent, /私が一番欲しい物/);
     assert.equal(page.byId("memorizationSourceContent").querySelectorAll(".memorization-paragraph").length, 3);
     assert.equal(page.byId("memorizationStages").querySelectorAll(".memorization-stage").length, 5);
-    assert.match(page.document.querySelector(".memorization-unavailable").textContent, /пока недоступно/);
+    assert.doesNotMatch(page.document.body.textContent, /Создание аудио по этому плану пока недоступно/);
     assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("default hints are included in the immutable confirmation and the exact source is submitted", async () => {
+  await withPage(async (page) => {
+    const source = "\n私の週末\n\n京都へ行きます。 \n\n週末は本を読みます。\n";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", source);
+    page.choose("memorizationTitleMode", "first_block");
+    page.click("generateBtn");
+
+    let meanings = page.document.querySelectorAll(".memorization-meaning-input");
+    assert.equal(meanings.length, 2);
+    meanings[0].value = "Я поеду в Киото.";
+    meanings[0].dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    meanings = page.document.querySelectorAll(".memorization-meaning-input");
+    meanings[1].value = "По выходным я читаю книги.";
+    meanings[1].dispatchEvent(new page.window.Event("input", { bubbles: true }));
+
+    assert.match(page.byId("memorizationStages").textContent, /Я поеду в Киото/);
+    assert.equal(page.byId("memorizationConfirmBtn").disabled, false);
+    assert.deepEqual(
+      [...page.document.querySelectorAll(".memorization-hint-input")].map((input) => input.value),
+      ["京都へ行", "週末は本を"]
+    );
+    page.click("memorizationConfirmBtn");
+    await waitFor(() => page.generateCalls().length === 1, "the confirmed request");
+    const request = JSON.parse(page.generateCalls()[0].body);
+    assert.equal(request.input.text, source);
+    assert.deepEqual(request.input.images, []);
+    assert.deepEqual(Object.keys(request.ownTextConfirmation.meanings).sort(), ["S1", "S2"]);
+    assert.deepEqual(request.ownTextConfirmation.hints, { P1: "京都へ行", P2: "週末は本を" });
+    assert.equal(request.ownTextConfirmation.title, "私の週末");
+    assert.match(request.ownTextConfirmation.sourceRevision, /^[a-f0-9]{64}$/u);
+  });
+});
+
+test("an explicitly emptied default hint blocks confirmation", async () => {
+  await withPage(async (page) => {
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    const hint = page.document.querySelector(".memorization-hint-input");
+    hint.value = "";
+    hint.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+
+    assert.equal(page.byId("memorizationConfirmBtn").disabled, true);
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("confirmation locks edits and rejects a source changed while its hash is pending", async () => {
+  await withPage(async (page) => {
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+
+    let resolveDigest;
+    let digestCalls = 0;
+    Object.defineProperty(page.window, "crypto", {
+      configurable: true,
+      value: {
+        subtle: {
+          digest() {
+            digestCalls += 1;
+            return new Promise((resolve) => { resolveDigest = resolve; });
+          }
+        }
+      }
+    });
+
+    page.click("memorizationConfirmBtn");
+    await waitFor(() => digestCalls === 1, "the SHA-256 request to start");
+    assert.equal(page.byId("memorizationConfirmBtn").disabled, true);
+    assert.equal(meaning.disabled, true);
+    page.byId("memorizationConfirmBtn").dispatchEvent(new page.window.Event("click", { bubbles: true }));
+    assert.equal(digestCalls, 1, "duplicate confirmation cannot start another digest");
+
+    const sourceInput = page.byId("universalTextInput");
+    sourceInput.value = "週末は本を読みます。";
+    sourceInput.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    resolveDigest(new Uint8Array(32).buffer);
+    await waitFor(() => page.byId("errorPanel").hidden === false, "the stale confirmation warning");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("switching formats while confirmation is hashing cannot submit the stale own-text payload", async () => {
+  await withPage(async (page) => {
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+
+    let resolveDigest;
+    Object.defineProperty(page.window, "crypto", {
+      configurable: true,
+      value: {
+        subtle: {
+          digest() {
+            return new Promise((resolve) => { resolveDigest = resolve; });
+          }
+        }
+      }
+    });
+
+    page.click("memorizationConfirmBtn");
+    await waitFor(() => typeof resolveDigest === "function", "the SHA-256 request to start");
+    const format = page.byId("practiceFormatSelect");
+    format.value = "active_production_drill";
+    format.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+    resolveDigest(new Uint8Array(32).buffer);
+    await waitFor(() => page.byId("errorPanel").hidden === false, "the stale mode warning");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("retry refuses a previously confirmed own-text plan after the source changes", async () => {
+  await withPage(async (page) => {
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+
+    const originalFetch = page.window.fetch;
+    page.window.fetch = (url, init) => {
+      if (String(url) === "/api/generate-episode?streamProgress=1") {
+        page.calls.push({
+          method: (init && init.method) || "GET",
+          url: String(url),
+          body: init && init.body ? String(init.body) : null
+        });
+        return Promise.resolve({
+          body: null,
+          headers: { get: () => "application/json" },
+          json: async () => ({
+            status: "error",
+            retryable: true,
+            errorCodes: ["PROVIDER_ERROR"],
+            userMessage: "Mock failure for stale-retry coverage."
+          })
+        });
+      }
+      return originalFetch(url, init);
+    };
+
+    page.click("memorizationConfirmBtn");
+    await waitFor(() => page.byId("retryGenerateBtn").hidden === false, "the retry option");
+    assert.equal(page.generateCalls().length, 1);
+
+    const sourceInput = page.byId("universalTextInput");
+    sourceInput.value = "京都で本を読みます。";
+    sourceInput.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.click("retryGenerateBtn");
+    await waitFor(() => /план изменился после неудачной попытки/i.test(page.byId("errorList").textContent), "the stale-plan warning");
+    assert.equal(page.generateCalls().length, 1, "stale retry sends no second generation request");
+  });
+});
+
+test("confirmation fails closed when Web Crypto is unavailable", async () => {
+  await withPage(async (page) => {
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    Object.defineProperty(page.window, "crypto", { configurable: true, value: {} });
+
+    page.click("memorizationConfirmBtn");
+    await waitFor(() => page.byId("errorPanel").hidden === false, "the crypto support warning");
+    assert.deepEqual(page.generateCalls(), []);
+    assert.match(page.byId("errorList").textContent, /SHA-256/);
   });
 });
 

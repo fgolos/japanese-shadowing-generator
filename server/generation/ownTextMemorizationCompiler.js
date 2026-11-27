@@ -2,6 +2,8 @@
 
 const CRYPTO = require("node:crypto");
 const OWN_TEXT_FORMAT = "own_text_memorization";
+const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
+const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
 
 function splitLines(source) {
   const lines = [];
@@ -48,26 +50,72 @@ function splitParagraphBlocks(source) {
 function splitSentences(text, baseStart) {
   const sentences = [];
   let start = 0;
-  let quoteDepth = 0;
+  const quoteStack = [];
+  const quotePairs = new Map([
+    ["「", "」"],
+    ["『", "』"],
+    ["“", "”"]
+  ]);
+  const closingQuotes = new Set(quotePairs.values());
+  let straightQuoteOpen = false;
   for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === "「" || text[index] === "『") quoteDepth += 1;
-    if (text[index] === "」" || text[index] === "』") quoteDepth = Math.max(0, quoteDepth - 1);
-    if (quoteDepth === 0 && /[。！？]/u.test(text[index])) {
+    const character = text[index];
+    if (quotePairs.has(character)) {
+      quoteStack.push(quotePairs.get(character));
+    } else if (closingQuotes.has(character)) {
+      if (quoteStack[quoteStack.length - 1] !== character) {
+        return { sentences: [], error: "mismatched_quote" };
+      }
+      quoteStack.pop();
+    } else if (character === "\"") {
+      straightQuoteOpen = !straightQuoteOpen;
+    }
+
+    if (quoteStack.length === 0 && !straightQuoteOpen && /[。！？]/u.test(character)) {
       let end = index + 1;
-      if (text[index] === "！" || text[index] === "？") {
+      if (character === "！" || character === "？") {
         while (end < text.length && /[！？]/u.test(text[end])) end += 1;
       }
-      const part = text.slice(start, end);
-      if (part.trim()) sentences.push({ text: part, start: baseStart + start, end: baseStart + end });
+      let sentenceStart = start;
+      let sentenceEnd = end;
+      while (sentenceStart < sentenceEnd && /\s/u.test(text[sentenceStart])) sentenceStart += 1;
+      while (sentenceEnd > sentenceStart && /\s/u.test(text[sentenceEnd - 1])) sentenceEnd -= 1;
+      if (sentenceStart < sentenceEnd) {
+        sentences.push({
+          text: text.slice(sentenceStart, sentenceEnd),
+          start: baseStart + sentenceStart,
+          end: baseStart + sentenceEnd
+        });
+      }
       start = end;
       index = end - 1;
     }
   }
-  if (start < text.length) {
-    const tail = text.slice(start);
-    if (tail.trim()) sentences.push({ text: tail, start: baseStart + start, end: baseStart + text.length });
+  if (quoteStack.length > 0 || straightQuoteOpen) {
+    return { sentences: [], error: "unclosed_quote" };
   }
-  return sentences;
+  const tail = text.slice(start);
+  if (tail.trim()) return { sentences: [], error: "unfinished_tail" };
+  return sentences.length ? { sentences, error: null } : { sentences: [], error: "no_sentence_boundary" };
+}
+
+function sortedStringEntries(value) {
+  return Object.keys(value || {}).sort().map((key) => [key, value[key]]);
+}
+
+function buildOwnTextPlanRevision(snapshot) {
+  const canonicalSnapshot = [
+    String(snapshot.source || ""),
+    String(snapshot.titleMode || ""),
+    String(snapshot.title || ""),
+    sortedStringEntries(snapshot.meanings),
+    sortedStringEntries(snapshot.hints)
+  ];
+  return CRYPTO.createHash("sha256").update(JSON.stringify(canonicalSnapshot)).digest("hex");
+}
+
+function failure(errorCode, userMessage) {
+  return { ok: false, errorCodes: [errorCode], userMessage };
 }
 
 function compileOwnTextMemorization(normalizedRequest) {
@@ -75,8 +123,35 @@ function compileOwnTextMemorization(normalizedRequest) {
   if (!confirmation || confirmation.confirmed !== true) {
     return { ok: false, errorCodes: ["OWN_TEXT_CONFIRMATION_REQUIRED"], userMessage: "Подтвердите план перед созданием аудио." };
   }
-  const source = String(normalizedRequest.input && normalizedRequest.input.text || "");
+  const allowedConfirmationKeys = new Set(["confirmed", "titleMode", "title", "meanings", "hints", "sourceRevision"]);
+  if (Object.keys(confirmation).some((key) => !allowedConfirmationKeys.has(key))) {
+    return failure("OWN_TEXT_CONFIRMATION_INVALID", "План содержит неизвестные поля. Откройте предпросмотр и подтвердите его заново.");
+  }
+  const input = normalizedRequest.input && typeof normalizedRequest.input === "object"
+    ? normalizedRequest.input
+    : {};
+  const source = typeof input.text === "string" ? input.text : "";
   if (!source.trim()) return { ok: false, errorCodes: ["OWN_TEXT_SOURCE_EMPTY"], userMessage: "Вставьте японское сочинение." };
+  if ((Array.isArray(input.images) && input.images.length > 0)
+    || normalizedRequest.mixedReview
+    || normalizedRequest.studySelection) {
+    return failure("OWN_TEXT_INPUT_FIELDS_INCOMPATIBLE", "Для заучивания используйте только японский текст, без картинок и учебных тем.");
+  }
+
+  const submittedRevision = confirmation.sourceRevision;
+  if (typeof submittedRevision !== "string" || !/^[a-f0-9]{64}$/u.test(submittedRevision)) {
+    return failure("OWN_TEXT_CONFIRMATION_REQUIRED", "Подтвердите план по проверенному исходнику.");
+  }
+  const currentRevision = buildOwnTextPlanRevision({
+    source,
+    titleMode: confirmation.titleMode,
+    title: confirmation.title,
+    meanings: confirmation.meanings,
+    hints: confirmation.hints
+  });
+  if (submittedRevision !== currentRevision) {
+    return failure("OWN_TEXT_SOURCE_CHANGED", "Исходник или подтверждённый план изменился. Проверьте и подтвердите его заново.");
+  }
 
   const titleMode = String(confirmation.titleMode || "");
   if (titleMode !== "none" && titleMode !== "first_block") {
@@ -95,32 +170,44 @@ function compileOwnTextMemorization(normalizedRequest) {
     paragraphBlocks = blocks.slice(1);
   }
   if (titleMode === "none") titleRange = null;
-  if (typeof confirmation.sourceRevision !== "string"
-    || !/^[a-f0-9]{64}$/u.test(confirmation.sourceRevision)) {
-    return { ok: false, errorCodes: ["OWN_TEXT_CONFIRMATION_REQUIRED"], userMessage: "Подтвердите план по проверенному исходнику." };
+  if (typeof confirmation.title !== "string" || confirmation.title !== title) {
+    return failure("OWN_TEXT_TITLE_CHANGED", "Название изменилось после проверки плана. Откройте предпросмотр и подтвердите его заново.");
   }
-  const sourceHash = CRYPTO.createHash("sha256").update(source).digest("hex");
-  if (confirmation.sourceRevision !== sourceHash) return { ok: false, errorCodes: ["OWN_TEXT_SOURCE_CHANGED"], userMessage: "Исходник изменился после предпросмотра. Повторите подтверждение." };
 
   const paragraphs = [];
   const sentences = [];
   for (let p = 0; p < paragraphBlocks.length; p += 1) {
     const block = paragraphBlocks[p];
-    const parts = splitSentences(block.text, block.start);
-    if (!parts.length) return { ok: false, errorCodes: ["OWN_TEXT_BOUNDARY_AMBIGUOUS"], userMessage: "Не удалось определить границы предложений. Проверьте исходник." };
-    const mapped = parts.map((part, s) => ({ id: "S" + String(sentences.length + s + 1), text: part.text, start: part.start, end: part.end }));
+    const parsed = splitSentences(block.text, block.start);
+    if (parsed.error) {
+      const message = parsed.error === "unclosed_quote" || parsed.error === "mismatched_quote"
+        ? "В исходнике не совпадают кавычки. Исправьте текст и проверьте границы предложений."
+        : "В каждом абзаце закончите предложения знаком 。, ！ или ？ перед созданием аудио.";
+      return failure("OWN_TEXT_BOUNDARY_AMBIGUOUS", message);
+    }
+    const mapped = parsed.sentences.map((part, s) => ({ id: "S" + String(sentences.length + s + 1), text: part.text, start: part.start, end: part.end }));
     sentences.push(...mapped);
     paragraphs.push({ id: "P" + String(p + 1), text: block.text, start: block.start, end: block.end, sentences: mapped });
   }
   if (titleMode === "none" && !paragraphBlocks.length) return { ok: false, errorCodes: ["OWN_TEXT_SOURCE_INVALID"], userMessage: "Не найден текст выступления." };
 
   const meanings = confirmation.meanings && typeof confirmation.meanings === "object" ? confirmation.meanings : {};
+  const expectedMeaningKeys = sentences.map((sentence) => sentence.id).sort();
+  if (JSON.stringify(Object.keys(meanings).sort()) !== JSON.stringify(expectedMeaningKeys)
+    || Object.values(meanings).some((meaning) => typeof meaning !== "string")) {
+    return failure("OWN_TEXT_MEANING_KEYS_INVALID", "Проверьте, что русские смыслы заполнены ровно для всех предложений.");
+  }
   for (const sentence of sentences) {
     if (typeof meanings[sentence.id] !== "string" || !meanings[sentence.id].trim()) {
       return { ok: false, errorCodes: ["OWN_TEXT_MEANING_REQUIRED"], userMessage: "Заполните смысл каждого японского предложения." };
     }
   }
   const hints = confirmation.hints && typeof confirmation.hints === "object" ? confirmation.hints : {};
+  const expectedHintKeys = paragraphs.map((paragraph) => paragraph.id).sort();
+  if (JSON.stringify(Object.keys(hints).sort()) !== JSON.stringify(expectedHintKeys)
+    || Object.values(hints).some((hint) => typeof hint !== "string")) {
+    return failure("OWN_TEXT_HINT_KEYS_INVALID", "Проверьте, что для каждого абзаца задана одна точная подсказка.");
+  }
   for (const paragraph of paragraphs) {
     const hint = typeof hints[paragraph.id] === "string" ? hints[paragraph.id] : "";
     const first = paragraph.sentences[0] && paragraph.sentences[0].text;
@@ -165,7 +252,9 @@ function compileOwnTextMemorization(normalizedRequest) {
 
   const performance = [];
   if (title) {
-    performance.push(step("own-performance-" + stepIndex++, "speaker_female_ja", title, 1, 90000, "answer", true));
+    const titleStep = step("own-performance-" + stepIndex++, "speaker_female_ja", title, 1, 90000, "answer", true);
+    titleStep.pausePromptLabel = "full_performance";
+    performance.push(titleStep);
   } else {
     performance.push({
       id: "own-performance-" + stepIndex++,
@@ -205,6 +294,8 @@ function compileOwnTextMemorization(normalizedRequest) {
     ownTextMemorization: {
       source,
       titleMode,
+      title,
+      sourceRevision: confirmation.sourceRevision,
       titleRange,
       paragraphs: paragraphs.map((paragraph) => ({
         id: paragraph.id,
@@ -213,6 +304,7 @@ function compileOwnTextMemorization(normalizedRequest) {
         end: paragraph.end,
         hint: hints[paragraph.id]
       })),
+      confirmedMeanings: Object.assign({}, meanings),
       sentences: sentences.map((sentence) => ({
         id: sentence.id,
         text: sentence.text,
@@ -229,12 +321,20 @@ function compileOwnTextMemorization(normalizedRequest) {
       }
     }
   };
+  const plannedSteps = sections.flatMap((section) => section.steps);
+  const estimatedDurationMs = estimatePlaybackStepsDurationMs(plannedSteps);
+  const maxDurationMs = (AUDIO_ASSEMBLY_LIMITS.MAX_ASSEMBLED_SAMPLES * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
+  if (plannedSteps.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES || estimatedDurationMs > maxDurationMs) {
+    return failure("OWN_TEXT_EPISODE_TOO_LONG", "Этот план превышает допустимую длину аудио. Сократите текст или число предложений перед созданием.");
+  }
+
   return { ok: true, episode, plannedGenerationInput: normalizedRequest };
 }
 
 module.exports = {
   OWN_TEXT_FORMAT,
   compileOwnTextMemorization,
+  buildOwnTextPlanRevision,
   splitParagraphBlocks,
   splitSentences
 };
