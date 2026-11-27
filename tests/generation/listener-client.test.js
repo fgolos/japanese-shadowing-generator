@@ -143,7 +143,7 @@ async function openPage(mock, config) {
   window.HTMLMediaElement.prototype.load = function load() {};
   if (config !== null) window.LISTENER_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
   window.eval(read("js/supabase-lite.js"));
-  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
+  for (const shared of ["episode-cover.js", "sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
   window.eval(read("js/player.js"));
   window.eval(read("js/app.js"));
   return window;
@@ -261,7 +261,7 @@ test("the page explains a missing config", async () => {
 
 // ---- static rules for everything in listener/ ------------------------------------------------
 
-const BROWSER_FILES = ["index.html", "js/app.js", "js/player.js", "js/transcript.js", "css/app.css", "js/supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "js/reset-password.js"];
+const BROWSER_FILES = ["index.html", "js/app.js", "js/episode-cover.js", "js/player.js", "js/transcript.js", "css/app.css", "js/supabase-lite.js", "config.example.js", "vercel.json", "reset-password.html", "js/reset-password.js"];
 // Only these may keep two harmless display choices (furigana on or off, listening view or text view) in localStorage.
 const MAY_STORE_DISPLAY_CHOICES = ["js/app.js", "js/transcript.js"];
 
@@ -287,10 +287,11 @@ test("the page loads only its own scripts, has no inline code, and carries a str
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, "no inline script");
   assert.doesNotMatch(html, /\son\w+\s*=|style\s*=|javascript:/i, "no inline handlers or styles");
   const sources = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(sources, ["config.js", "js/supabase-lite.js", "js/sync.js", "js/transcript-core.js", "js/transcript.js", "js/player.js", "js/app.js"]);
+  assert.deepEqual(sources, ["config.js", "js/supabase-lite.js", "js/episode-cover.js", "js/sync.js", "js/transcript-core.js", "js/transcript.js", "js/player.js", "js/app.js"]);
   const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self'(;|$)/);
+  assert.match(csp, /img-src data:/, "only locally generated data images may load");
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*(;|$| )|127\.0\.0\.1|localhost/, "no blanket wildcard or loopback sources");
   const headers = JSON.parse(read("vercel.json")).headers[0].headers.map((h) => [h.key, h.value]);
   const header = Object.fromEntries(headers);

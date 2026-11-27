@@ -34,6 +34,7 @@ async function openPlayer(open, ids, options = {}) {
     storage: { [STORE]: savedState(ids, options.state), ...(options.storage || {}) }
   });
   await waitFor(() => page.$(".page-player .now") && page.$("#audio").duration > 0, "the player with its audio");
+  assert.ok(page.$(".page-player .now .art").src.startsWith("data:image/svg+xml;charset=utf-8,"), "the player uses the episode's local cover");
   await new Promise((resolve) => setTimeout(resolve, 60));
   return page;
 }

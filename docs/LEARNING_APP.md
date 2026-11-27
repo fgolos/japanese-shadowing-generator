@@ -20,6 +20,7 @@ recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 | Minna topics (`GET /api/minna-catalog`) and your current lesson (`GET /api/study-context`) | The queue and its order |
 | The MP3 bytes (`GET /api/library/lessons/:id/audio`, with Range) | "Listened" marks and the playback speed |
 | Exact/partial matches, computed and validated by the server | Practice selection while the page is open |
+| | Episode cover art, rendered locally and deterministically from the episode id, title and practice format |
 | | Whether you have hidden the mini player |
 
 Browser storage key: `learningApp.v1` (localStorage). Clearing site data forgets it; nothing is
@@ -59,7 +60,9 @@ scaffold has no listening action; its card opens the text with «Читать т
   stays honest: matches are by the topics chosen **when the episode was created**, not proof that every
   construction was heard; a Mixed Review may not contain all selected earlier topics.
 - **Мои занятия**: search (title, topic labels, lesson), goal, status and favourite filters. The compact card
-  list is the default; «Расширенная таблица» shows the same saved episodes with sortable columns, explicit row
+  list is the default; its square covers and the player artwork are deterministic local illustrations (situation
+  clues from the title, otherwise the practice format). They use no image provider, save no new data and do not delay
+  audio generation. «Расширенная таблица» shows the same saved episodes with sortable columns, explicit row
   selection, bulk MP3 download and confirmed deletion. Both views keep the cloud status and per-episode actions.
   Selection is cleared when filters change; bulk requests use only the selected episode IDs. A playing episode
   cannot be selected, while a paused loaded episode is safely unloaded after deletion is confirmed. Before deleting

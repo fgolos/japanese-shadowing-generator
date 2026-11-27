@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const SHARED = Object.freeze(["sync.js", "transcript-core.js"]);
+const SHARED = Object.freeze(["episode-cover.js", "sync.js", "transcript-core.js"]);
 const FROM = path.join(ROOT, "learning-app", "scripts");
 const TO = path.join(ROOT, "listener", "js");
 

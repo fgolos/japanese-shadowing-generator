@@ -16,8 +16,14 @@
   const Api = globalScope.LearningApi;
   const Pl = globalScope.LearningPlayer;
   const Tp = globalScope.TranscriptPlayer;
+  const Cover = globalScope.EpisodeCover;
   const doc = globalScope.document;
   const esc = F.esc;
+
+  doc.addEventListener("error", function (event) {
+    const image = event.target;
+    if (image && image.matches && image.matches(".episode-cover, .art")) Cover.markUnavailable(image);
+  }, true);
 
   const DESKTOP_MIN_WIDTH = 900;
   const MAX_CHIPS = 3;
@@ -436,7 +442,7 @@
       + (record.intent === "mixed_review" ? "<span class=\"badge badge-mixed\">Повторение</span>" : "")
       + (record.playable && !record.studyReady ? "<span class=\"badge badge-test\" title=\"Синтетический звук, не настоящая озвучка\">Тест: не озвучка</span>" : "")
       + "</div>"
-      + "<h3 class=\"ep-title\">" + rich(record.title) + "</h3>"
+      + "<div class=\"ep-feature\"><img class=\"episode-cover\" src=\"" + esc(Cover.dataUrl(record)) + "\" alt=\"\" aria-hidden=\"true\"><h3 class=\"ep-title\">" + rich(record.title) + "</h3></div>"
       + topicChips(record)
       + (record.playable && !record.studyReady
         ? "<p class=\"fine\">Тестовая запись: звук синтетический, а текст мог быть заготовкой. Для учёбы не подходит.</p>"
@@ -1462,7 +1468,7 @@
     return "<div class=\"page page-player\" data-mode=\"" + (textMode ? "text" : "audio") + "\"><h1 class=\"sr-only\">Плеер</h1>" + alert
       + modeSwitchHtml(textMode)
       + "<section class=\"now card\" aria-labelledby=\"now-h\">"
-      + "<div class=\"art\" aria-hidden=\"true\" lang=\"ja\">聞</div>"
+      + "<img class=\"art\" src=\"" + esc(Cover.dataUrl(record)) + "\" alt=\"\" aria-hidden=\"true\">"
       + "<div class=\"ep-head\">" + goalBadge(record)
       + (record.studyReady ? "" : "<span class=\"badge badge-test\">Тест: не озвучка</span>") + "</div>"
       + "<h2 id=\"now-h\" class=\"now-title\">" + rich(record.title) + "</h2>"
