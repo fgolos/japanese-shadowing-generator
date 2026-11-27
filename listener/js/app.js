@@ -11,11 +11,17 @@
 (function () {
   const lite = window.SupabaseLite;
   const Player = window.ListenerPlayer;
+  const Cover = window.EpisodeCover;
   const Transcript = window.ListenerTranscript;
   const $ = (id) => document.getElementById(id);
   const statusLine = $("status");
   const audio = $("player");
   const SVG_NS = "http://www.w3.org/2000/svg";
+
+  document.addEventListener("error", (event) => {
+    const image = event.target;
+    if (image && image.matches && image.matches(".episode-cover, .art")) Cover.markUnavailable(image);
+  }, true);
 
   function sessionBox(key) {
     return {
@@ -254,11 +260,19 @@
       button.dataset.id = row.id;
 
       const mark = document.createElement("span");
-      mark.className = "episode-icon";
+      mark.className = "episode-cover-wrap";
+      const cover = document.createElement("img");
+      cover.className = "episode-cover";
+      cover.src = Cover.dataUrl(row);
+      cover.alt = "";
+      cover.setAttribute("aria-hidden", "true");
+      const playMark = document.createElement("span");
+      playMark.className = "episode-icon";
       const playIcon = icon("play");
       const pauseIcon = icon("pause");
       pauseIcon.setAttribute("hidden", "");
-      mark.append(playIcon, pauseIcon);
+      playMark.append(playIcon, pauseIcon);
+      mark.append(cover, playMark);
 
       const body = document.createElement("span");
       body.className = "episode-text";
@@ -389,6 +403,7 @@
     if (key !== shownEpisodeKey) {
       shownEpisodeKey = key;
       $("np-title").textContent = episode.title;
+      $("np-art").src = Cover.dataUrl(episode);
       const chips = $("np-meta");
       chips.replaceChildren();
       for (const part of metaParts(episode)) {

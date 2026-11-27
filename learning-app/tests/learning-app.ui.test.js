@@ -296,6 +296,12 @@ test("Home shows the current lesson from the Study Context and only real, study-
     const titles = page.titles("article h3");
     assert.ok(titles.includes("Говорю сам: ～たら и ～ても"));
     assert.ok(!titles.includes("Тестовый тон") && !titles.includes("Только текст"), "mock tone and text-only never appear");
+    const cover = page.document.querySelector("#main .episode-cover");
+    assert.ok(cover && cover.src.startsWith("data:image/svg+xml;charset=utf-8,"), "saved episodes have a locally rendered square cover");
+    assert.equal(cover.alt, "", "the illustration is decorative; the episode title remains the accessible name");
+    cover.dispatchEvent(new page.dom.window.Event("error"));
+    assert.equal(cover.getAttribute("src"), null, "a failed cover uses the placeholder instead of affecting the episode");
+    assert.ok(cover.classList.contains("is-unavailable"));
     assert.equal(page.media.plays, 0, "opening the page never starts playback");
     assert.deepEqual(page.generateCalls(), [], "and never starts a generation");
   });

@@ -7,6 +7,8 @@ every step that changes anything is its own button.
 It is a front end for the code that already exists (approval, package export and verification, and the plan/apply/verify
 logic of `npm run cloud-publish`). It adds no cloud backend and no account. Since issue #62 it also publishes the **text** of the
 episode (see below), which needs one database migration (`supabase/migrations/20261121000100_episode_transcripts.sql`).
+Issue #74 adds deterministic square covers rendered independently on the PC and iPhone from the already-published episode id,
+title and practice format. No cover image, private script or additional metadata is uploaded, and no image provider is called.
 
 ## The text of the episode (issue #62)
 
@@ -34,6 +36,15 @@ the iPhone can show the text and follow it. What you see in the dialog:
 
 Data model and access: [../supabase/README.md](../supabase/README.md#episode-text-issue-62). The phone side:
 [IPHONE_LISTENER.md](IPHONE_LISTENER.md#the-text-view-c2-issue-62).
+
+## Episode covers (issue #74)
+
+The Windows app and private iPhone listener use the same local-only SVG renderer. A limited set of situation words in the approved
+episode title selects a fixed illustration; without a recognized clue, dialogue and speaking goals use conversation art and other
+formats use their consistent fallback scene. The episode id picks a stable palette. Reopening or publishing the same episode
+therefore does not generate a different random cover. The renderer does not infer unrecognized scenarios by reading the episode
+script, contact a provider, add a database migration, or upload image bytes. Covers are decorative: if a browser cannot display one,
+its styled placeholder and all playback controls remain available. No live Supabase setting or release step is needed.
 
 ## One-time setup (only you can do this; nothing in the repository touches your `.env`)
 
@@ -241,7 +252,8 @@ Leftover files of an episode that no longer exists in the local library are not 
   «Проверить остатки в облаке» is that same plan opened as a read-only check, not a second way to delete.
 - **What is published:** the MP3, the allow-listed listener details, and (since #62) the **text of the episode**: its Japanese lines
   with furigana markup and the verified timings, taken from the same stored version as the audio and shown in the plan before they
-  leave. Source inputs, images, prompts, diagnostics, request ids and local paths never leave this PC.
+  leave. The issue #74 cover is rendered locally from those listener details and is not a cloud object. Source inputs, textbook
+  images, prompts, diagnostics, request ids and local paths never leave this PC.
 - **The honest limit.** Windows and the iPhone share one Auth identity and so the same RLS permissions. This dialog and the
   phone's read-only look are UI behavior, **not** API-level authorization isolation. Anything holding the owner's session
   could call the Supabase API directly. The accepted trade-off (issue #44 was declined) is keeping that session private.

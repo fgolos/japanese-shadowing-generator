@@ -131,13 +131,16 @@ input[type="email"], input[type="password"], input[type="text"] {
 
 .episodes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .episode {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 14px; width: 100%; min-height: 76px;
+  display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 14px; width: 100%; min-height: 76px;
   padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer;
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
 }
 .episode:active { background: var(--paper-dim); }
 .episode[aria-current="true"] { background: var(--indigo-soft); border-color: var(--indigo); box-shadow: inset 4px 0 0 var(--indigo); }
-.episode-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--indigo-soft); color: var(--indigo); }
+.episode-cover-wrap { position: relative; display: block; width: 58px; height: 58px; }
+.episode-cover { display: block; width: 58px; height: 58px; border-radius: 12px; object-fit: cover; background: linear-gradient(135deg, var(--indigo), #4b6cb7); }
+.episode-cover.is-unavailable, .art.is-unavailable { background: linear-gradient(135deg, var(--indigo), #4b6cb7); }
+.episode-icon { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid var(--card); border-radius: 50%; background: var(--indigo-soft); color: var(--indigo); }
 .episode[aria-current="true"] .episode-icon { background: var(--indigo); color: #fff; }
 .episode.is-playing .episode-icon { background: var(--vermilion); color: #fff; }
 .episode-icon .icon { width: 24px; height: 24px; }
@@ -184,8 +187,8 @@ input[type="email"], input[type="password"], input[type="text"] {
 .now-head { display: grid; justify-items: center; gap: 14px; text-align: center; }
 .art {
   --art: min(clamp(104px, 30vh, 260px), 70vw);
-  display: grid; place-items: center; width: var(--art); height: var(--art); border-radius: 28px;
-  background: linear-gradient(135deg, var(--indigo), #4b6cb7); color: #fff; font: 400 calc(var(--art) * 0.5)/1 var(--jp);
+  display: block; width: var(--art); height: var(--art); border-radius: 28px;
+  object-fit: cover; background: linear-gradient(135deg, var(--indigo), #4b6cb7);
   box-shadow: 0 10px 24px rgba(43, 74, 139, 0.25);
 }
 .now-titles { display: grid; gap: 8px; justify-items: center; min-width: 0; }

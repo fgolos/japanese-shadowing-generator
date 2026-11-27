@@ -13,7 +13,7 @@ const path = require("node:path");
 const { SHARED, outOfSync } = require("../../scripts/sync-listener-shared");
 
 test("the scripts shared with the Learning App are byte-identical copies in listener/js/", () => {
-  assert.deepEqual([...SHARED].sort(), ["sync.js", "transcript-core.js"]);
+  assert.deepEqual([...SHARED].sort(), ["episode-cover.js", "sync.js", "transcript-core.js"]);
   assert.deepEqual(outOfSync(), [], "run: node scripts/sync-listener-shared.js");
 });
 

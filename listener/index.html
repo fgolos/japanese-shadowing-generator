@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- No inline script or style, no third-party origin: only this folder and the project's own
        Supabase host. (vercel.json sends the same policy as an HTTP header, plus frame-ancestors.) -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://*.supabase.co; media-src https://*.supabase.co; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://*.supabase.co; media-src https://*.supabase.co; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="color-scheme" content="light">
@@ -113,7 +113,7 @@
         </div>
 
         <div class="now-head">
-          <div class="art" aria-hidden="true">聞</div>
+          <img id="np-art" class="art" alt="" aria-hidden="true">
           <div class="now-titles">
             <h2 id="np-title" class="now-title"></h2>
             <p id="np-meta" class="chips"></p>
@@ -163,6 +163,7 @@
   </main>
   <script src="config.js"></script>
   <script src="js/supabase-lite.js"></script>
+  <script src="js/episode-cover.js"></script>
   <script src="js/sync.js"></script>
   <script src="js/transcript-core.js"></script>
   <script src="js/transcript.js"></script>

@@ -551,7 +551,7 @@ function makePage(mock, options, opened) {
   for (const [key, value] of Object.entries(options.storage || {})) window.sessionStorage.setItem(key, value);
   window.LISTENER_CONFIG = options.config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
   window.eval(read("js/supabase-lite.js"));
-  for (const shared of ["sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
+  for (const shared of ["episode-cover.js", "sync.js", "transcript-core.js", "transcript.js"]) window.eval(read(`js/${shared}`));
   window.eval(read("js/player.js"));
   window.eval(read("js/app.js"));
   const $ = (id) => window.document.getElementById(id);
@@ -645,6 +645,12 @@ test("login, library, logout: the list shows what the catalog really holds, no r
     await page.library();
     assert.equal(page.$("password").value, "", "the password field is cleared");
     assert.equal(page.cards().length, 2);
+    const cover = page.cards()[0].querySelector(".episode-cover");
+    assert.match(cover.src, /^data:image\/svg\+xml;charset=utf-8,/);
+    const stableCover = cover.src;
+    cover.dispatchEvent(new page.window.Event("error"));
+    assert.equal(cover.getAttribute("src"), null, "an unavailable cover switches to the styled placeholder");
+    assert.ok(cover.classList.contains("is-unavailable"));
     const first = text(page.cards()[0]);
     assert.match(first, /Слушаю и повторяю/);
     assert.match(first, /Урок 25 · Слушаю и повторяю · 5 мин/, "lesson, kind of practice, length");
@@ -655,6 +661,13 @@ test("login, library, logout: the list shows what the catalog really holds, no r
     assert.equal(page.audio().getAttribute("src"), null, "nothing was loaded by opening the list");
     assert.equal(page.media.plays, 0);
     assert.equal(page.signCalls(), 0, "no signing request until a tap");
+
+    page.cards()[0].click();
+    await until(() => page.$("np-art").getAttribute("src"), "the matching player cover");
+    assert.equal(page.$("np-art").src, stableCover, "the list and player use the same deterministic cover");
+    await until(() => page.audio().getAttribute("src"), "the audio link");
+    assert.equal(page.signCalls(), 1, "covers need no cloud requests or signed URLs");
+    assert.ok(!page.net.requests.some((line) => /\/object\/sign\/.*cover/.test(line)), "no signed cover link is requested");
 
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "the login form after logout");

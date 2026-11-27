@@ -16,7 +16,7 @@ listener/
   vercel.json, .vercelignore         security headers and the deploy filter
   css/app.css                        the one stylesheet
   js/                                app.js, player.js, transcript.js, supabase-lite.js, reset-password.js,
-                                     and the two shared copies sync.js and transcript-core.js
+                                     and the shared copies episode-cover.js, sync.js and transcript-core.js
 ```
 
 Browser storage keys are `listener-session` and `listener-progress` (`sessionStorage`) and `listener-view` and `listener-furigana`
@@ -53,13 +53,13 @@ The page still needs only `config.js` (the project URL and the **publishable** k
 ## The design
 
 Warm paper background, navy accents and restrained red for the playback controls, the same tokens as the Windows Learning App
-(copied into `app.css`, because this folder is deployed on its own). No web font, image, third-party script or analytics.
+(copied into `app.css`, because this folder is deployed on its own). No web font, fetched image, third-party script or analytics.
 
 - **Sign-in:** compact and top-aligned (issue #79): the brand, one short line, the form (phone keyboard and password-manager
   friendly, 16 px+ fields so iOS does not zoom), «Забыли пароль?» (closed by default, announced with `aria-expanded`). The screen
   never claims the viewport height or centers itself vertically, so with the iPhone keyboard open «Войти» stays reachable and a
   short screen simply scrolls.
-- **Library:** a card per episode: title, and what the catalog really holds (lesson, kind of practice, length). Raw topic ids are
+- **Library:** a square, locally rendered cover and a card per episode: title, and what the catalog really holds (lesson, kind of practice, length). Raw topic ids are
   not shown. The chosen episode is marked (`aria-current`, navy edge, «Играет» / «Пауза · 2:05» / «Продолжить с 2:05» and a thin
   progress line). Loading skeleton, empty state, error state with «Повторить», «Обновить» and «Выйти» in the header.
 - **Mini player:** a bar at the bottom while the library is shown: title, place, a red play/pause, tap to open.
@@ -88,6 +88,14 @@ Not included (and why): playback speed. It was left out because it could not be 
 small once an iPhone check says it behaves.
 
 ## Privacy and scope
+
+The square cover and player artwork are generated locally from the episode id, title and practice format by the shared
+`episode-cover.js`; a limited set of title clues selects fixed scenes such as a kitchen, station or park. When no clue applies,
+speaking and dialogue episodes use conversation art, with a format-based illustration for other goals. This is not script analysis:
+an unrecognized situation cannot be inferred without reading the private episode text. It is deterministic, so the same published
+episode keeps the same art across the list, player and reloads. The SVG is fixed local artwork: the title is never inserted into it,
+sent to an image provider or uploaded to Supabase. No cover request or extra catalog field is needed. If an image cannot be drawn,
+the styled tile remains as a placeholder and playback is unaffected.
 
 The listening view asks for nothing new: the catalog request names only the columns it already did, the page makes no request to any
 other origin and writes nothing to the cloud. The text view makes **one more kind of read**, only while it is open (below).
