@@ -1317,7 +1317,7 @@ test("the lines show furigana that can be hidden and shown; the choice is rememb
   });
 });
 
-test("the text view is compact (issue #80): flat lines, readable kanji with room for furigana, no secondary header, 44px targets", () => {
+test("the text view is compact (issue #80): readable text with a small visible cover, 44px targets", () => {
   const css = read("css/app.css");
   // The lines are plain text, not a card each: no border and little padding per line, almost no gap between lines.
   const line = css.match(/\.line\s*\{[^}]*\}/);
@@ -1330,8 +1330,14 @@ test("the text view is compact (issue #80): flat lines, readable kanji with room
   const font = lineText && lineText[0].match(/font:\s*400\s+([\d.]+)rem\/([\d.]+)/);
   assert.ok(font && Number(font[1]) >= 1.3, "the kanji keep their readable size");
   assert.ok(font && Number(font[2]) >= 2, "the line height keeps the furigana above the text, never over the previous line");
-  // The artwork, title and chips leave the text view (the list and the mini player still name the episode).
-  assert.match(css, /\.now\[data-view="text"\] \.now-head \{ display: none; \}/);
+  // The text player keeps a compact cover and title visible, with chips hidden.
+  assert.match(css, /\.now\[data-view="text"\] \.now-head\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.now\[data-view="text"\] \.now-head \.art\s*\{[^}]*--art:\s*48px/);
+  assert.match(css, /\.now\[data-view="text"\] \.now-head \.chips \{ display: none; \}/);
+  const landscapeLayout = (css.match(/\.now\[data-view="text"\] \.now-inner\s*\{[^}]*\}/g) || [])
+    .find((rule) => rule.includes("grid-template-areas"));
+  assert.match(landscapeLayout || "", /"head body"\s*"text body"/, "the landscape cover and transcript occupy separate grid areas");
+  assert.match(css, /\.now\[data-view="text"\] \.np-text \{ grid-area: text; \}/);
   // The playback buttons shrink in the text view but stay comfortable to press.
   for (const rule of css.match(/\.now\[data-view="text"\] \.btn-(?:play|round)\s*\{[^}]*\}/g) || []) {
     const size = rule.match(/width:\s*(\d+)px/);
@@ -1343,10 +1349,17 @@ test("the current line is highlighted as the recording plays, and a tap on a lin
   await withTextPage((mock, row) => addTranscript(mock, row), async (page) => {
     await until(() => page.$("np-lines").children.length === 3, "the lines");
     const active = () => [...page.$("np-lines").querySelectorAll(".line.active")].map((button) => button.dataset.step);
+    const scrolls = [];
+    page.$("np-text").scrollTo = (options) => scrolls.push(options);
+    page.$("np-text").getBoundingClientRect = () => ({ top: 100 });
+    Object.defineProperty(page.$("np-text"), "clientHeight", { configurable: true, value: 200 });
+    lineOf(page, "a").getBoundingClientRect = () => ({ top: 250, height: 40 });
     assert.deepEqual(active(), [], "nothing is current before the first line starts");
 
     page.tick(10);
     assert.deepEqual(active(), ["a"]);
+    assert.equal(scrolls[0].top, 70, "following scrolls the text panel, not the player sheet");
+    assert.equal(scrolls[0].behavior, "smooth");
     assert.equal(lineOf(page, "a").getAttribute("aria-current"), "true");
     page.tick(150);
     assert.deepEqual(active(), ["b"]);

@@ -176,9 +176,13 @@
     function keepVisible() {
       if (now() < pausedUntil) return;
       const current = els.lines.querySelector(".line.active");
-      if (current && typeof current.scrollIntoView === "function") {
-        current.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
-      }
+      if (!current) return;
+      const panel = els.panel;
+      const lineRect = current.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const top = panel.scrollTop + lineRect.top - panelRect.top - (panel.clientHeight - lineRect.height) / 2;
+      if (typeof panel.scrollTo === "function") panel.scrollTo({ top, behavior: reducedMotion() ? "auto" : "smooth" });
+      else panel.scrollTop = top;
     }
 
     function select(stepId) {

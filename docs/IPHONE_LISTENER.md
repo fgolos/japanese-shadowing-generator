@@ -108,8 +108,8 @@ and a tap on a line jumps to it (and plays, if the recording was paused). Play, 
 the same player as before: the text never owns the audio or the position.
 
 The reading is compact (issue #80), so the screen fits as many Japanese lines as it honestly can: the lines are flat text
-(no card, border or white box per line), the artwork, title and chips leave the text view (the list and the mini player
-still name the episode), and the playback buttons shrink but stay ≥ 44 px. The kanji size (1.3 rem) and the line height
+(no card, border or white box per line), a small cover and title stay visible while the chips are hidden, and the
+playback buttons shrink but stay ≥ 44 px. In landscape the cover and transcript occupy separate areas. The kanji size (1.3 rem) and the line height
 that keeps furigana above the text are untouched, and so are the active-line highlight and the tap-to-jump behaviour.
 
 | Part | How |

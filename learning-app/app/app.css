@@ -391,10 +391,12 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
   gap: 4px 16px; padding: 12px 16px;
   box-shadow: 0 0 0 8px var(--paper), 0 8px 24px rgba(27, 35, 48, 0.14);
 }
-.page-player[data-mode="text"] .now .art,
 .page-player[data-mode="text"] .now .ep-head,
 .page-player[data-mode="text"] .now .chips { display: none; }
-.page-player[data-mode="text"] .now-title { flex: 1 1 100%; font-size: 1.125rem; }
+.page-player[data-mode="text"] .now .art {
+  display: block; flex: 0 0 48px; width: 48px; height: 48px; border-radius: 12px;
+}
+.page-player[data-mode="text"] .now-title { flex: 1 1 0; min-width: 0; font-size: 1.125rem; }
 .page-player[data-mode="text"] .seek { flex: 1 1 100%; }
 .page-player[data-mode="text"] .seek input[type="range"] { height: 32px; }
 .page-player[data-mode="text"] .controls { flex: 0 0 auto; width: auto; justify-content: flex-start; }

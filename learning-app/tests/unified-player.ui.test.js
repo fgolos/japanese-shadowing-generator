@@ -146,6 +146,32 @@ test("«Слушать» and «Слушать с текстом» are one player
   });
 });
 
+test("the selected episode cover stays visible in both modes and follows the queue", async () => {
+  await withServer(async ({ open, ids }) => {
+    const page = await openPlayer(open, ids);
+    const list = await open("/app/#/lessons");
+    const listCover = (id) => list.$(`[data-episode="${id}"] .episode-cover`);
+    await waitFor(() => listCover(ids.drill) && listCover(ids.second), "both episode covers in the list");
+    const art = () => page.$(".page-player .now .art");
+    const display = () => page.dom.window.getComputedStyle(art()).display;
+    assert.equal(display(), "block", "the standard player shows its cover");
+    assert.equal(art().getAttribute("src"), listCover(ids.drill).getAttribute("src"), "the cover matches the list");
+
+    page.$("#modeText").click();
+    await waitFor(() => lineIds(page).length > 0, "the text");
+    assert.equal(display(), "block", "the compact text-mode player also shows its cover");
+    assert.equal(page.dom.window.getComputedStyle(art()).width, "48px", "the cover is compact beside the title");
+
+    page.$('.controls [data-action="next"]').click();
+    await waitFor(() => lineIds(page).includes("b-1"), "the next episode");
+    assert.equal(art().getAttribute("src"), listCover(ids.second).getAttribute("src"), "the next cover matches the list");
+    assert.equal(display(), "block", "the next episode's cover remains visible");
+    art().dispatchEvent(new page.dom.window.Event("error"));
+    assert.equal(art().getAttribute("src"), null, "an unavailable cover uses the placeholder");
+    assert.ok(art().classList.contains("is-unavailable"));
+  });
+});
+
 test("the text is drawn as in the local page: sections, furigana, who speaks, a dot per repetition", async () => {
   await withServer(async ({ open, ids }) => {
     const page = await openPlayer(open, ids, { storage: { [MODE]: "text" } });

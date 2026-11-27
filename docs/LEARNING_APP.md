@@ -73,7 +73,8 @@ scaffold has no listening action; its card opens the text with «Читать т
   leftovers check to resolve it. Cloud copies are never removed automatically. The standalone `/library` table
   remains available for saved links.
 - **Плеер**: two modes on a desktop-width window, **«Слушать»** (audio only) and **«Слушать с текстом»** (the
-  synchronized Japanese text; see "Listening with the text" below), over one audio element. Play/pause, ±15 s
+  synchronized Japanese text; see "Listening with the text" below), over one audio element. Both show the same episode
+  cover as My lessons; in text mode it is compact beside the title. Play/pause, ±15 s
   (±5 s while reading along), seek, speed, previous/next, favourite and the queue (add, reorder,
   remove, clear). A mini player shows on the other screens and can be hidden with its «Скрыть плеер» button
   (see "Hiding the mini player" below). Media Session metadata and controls are
