@@ -218,6 +218,7 @@ test("default hints are included in the immutable confirmation and the exact sou
     meanings[1].dispatchEvent(new page.window.Event("input", { bubbles: true }));
 
     assert.match(page.byId("memorizationStages").textContent, /Я поеду в Киото/);
+    assert.doesNotMatch(page.byId("memorizationStages").textContent, /смысл не заполнен/);
     assert.equal(page.byId("memorizationConfirmBtn").disabled, false);
     assert.deepEqual(
       [...page.document.querySelectorAll(".memorization-hint-input")].map((input) => input.value),
@@ -232,6 +233,32 @@ test("default hints are included in the immutable confirmation and the exact sou
     assert.deepEqual(request.ownTextConfirmation.hints, { P1: "京都へ行", P2: "週末は本を" });
     assert.equal(request.ownTextConfirmation.title, "私の週末");
     assert.match(request.ownTextConfirmation.sourceRevision, /^[a-f0-9]{64}$/u);
+  });
+});
+
+test("current lesson topics stay out of an own-text request and survive switching back", async () => {
+  await withPage(async (page) => {
+    page.click("studyContextPracticeBtn");
+    assert.equal(page.byId("studySelectionNotice").hidden, false);
+    prepareOwnTextPreview(page, "京都へ行きます。", "none");
+    assert.equal(page.byId("studySelectionNotice").hidden, true);
+    page.choose("practiceFormatSelect", "active_production_drill");
+    assert.equal(page.byId("studySelectionNotice").hidden, false);
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.click("generateBtn");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я поеду в Киото.";
+    meaning.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.click("memorizationConfirmBtn");
+    const call = await waitFor(() => page.generateCalls()[0], "the confirmed own-text request");
+    const body = JSON.parse(call.body);
+    assert.equal("studySelection" in body, false);
+    assert.deepEqual(body.input.images, []);
+    const saved = await waitFor(async () => {
+      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+      return lessons[0];
+    }, "the generated episode", 20000);
+    assert.ok(saved.lessonId);
   });
 });
 

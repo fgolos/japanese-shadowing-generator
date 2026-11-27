@@ -18,6 +18,10 @@ const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/gen
 const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
 const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
 const { buildOwnTextPlanRevision } = require("../../server/generation/ownTextMemorizationCompiler");
+const { createApprovalStore } = require("../../server/publication/approvalStore");
+const { approveEpisode, exportPackage } = require("../../server/publication/publicationPackage");
+const publisher = require("../../scripts/cloud-publish");
+const { startMockSupabase } = require("./support/mockSupabase");
 
 const SYNTHESIS_OPTIONS = {
   defaults: {
@@ -95,9 +99,14 @@ function makeRequest(source, titleMode, meanings, hints) {
   };
 }
 
-function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls) {
+function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls, failures) {
   const artifactStore = createArtifactStore({ artifactRoot });
   const libraryStore = createLibraryStore({ libraryRoot });
+  const replaceLessonPackage = libraryStore.replaceLessonPackage;
+  libraryStore.replaceLessonPackage = async (...args) => {
+    if (failures.save) throw new Error("Injected library save failure");
+    return replaceLessonPackage(...args);
+  };
   const planner = {
     async planEpisode() {
       plannerCalls.count += 1;
@@ -121,6 +130,7 @@ function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCa
         ffprobePath: "ffprobe",
         synthesize: async (request) => {
           synthRequests.push({ ...request });
+          if (failures.synthesis) throw new Error("Injected synthesis failure");
           return synthesizeMockSpeechWav(request);
         }
       })
@@ -153,10 +163,11 @@ async function withGenerationServer(run) {
   const synthRequests = [];
   const plannerCalls = { count: 0 };
   const rubyCalls = { count: 0 };
-  const server = createAppServer(createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls));
+  const failures = { synthesis: false, save: false };
+  const server = createAppServer(createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls, failures));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    await run({ server, artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls });
+    await run({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
@@ -169,14 +180,14 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
     return;
   }
 
-  await withGenerationServer(async ({ server, artifactRoot, synthRequests, plannerCalls, rubyCalls }) => {
+  await withGenerationServer(async ({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures }) => {
     const port = server.address().port;
     const cases = [
       {
         source: ORIGINAL_ISSUE_129_TEXT,
         titleMode: "first_block",
         meanings: ORIGINAL_MEANINGS,
-        hints: { P1: "私が今", P2: "このドア", P3: "日本人" },
+        hints: { P1: "私が今一番欲しい物は", P2: "このドアがあったら、", P3: "日本人とたくさん" },
         expectedSentences: [
           "私が今一番欲しい物はドラえもんの「どこでもドア」です。",
           "日本が大好きですが、リトアニアからとても遠いです。",
@@ -216,17 +227,20 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       assert.ok(fs.existsSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")));
       assert.ok(fs.statSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")).size > 0);
 
-      for (const sentence of item.expectedSentences) {
-        assert.ok(
-          synthRequests.some((requestItem) => requestItem.text === sentence),
-          `the exact source sentence reached mock synthesis: ${sentence}`
-        );
-      }
-      assert.ok(synthRequests.every((requestItem) => requestItem.text.trim().length > 0));
-      assert.ok(synthRequests.filter((requestItem) => /[\u3040-\u30ff\u4e00-\u9fff]/u.test(requestItem.text))
-        .every((requestItem) => requestItem.voice === "ja-JP-NanamiNeural"));
-      assert.ok(synthRequests.filter((requestItem) => /[\u0400-\u04ff]/u.test(requestItem.text))
-        .every((requestItem) => requestItem.voice === "ru-RU-SvetlanaNeural"));
+      const ja = (text, synthesisSpeed = 1) => ({ text, synthesisSpeed, voice: "ja-JP-NanamiNeural", locale: "ja-JP" });
+      const ru = (text) => ({ text, synthesisSpeed: 1, voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" });
+      const blocks = item.source.trim().split(/\r?\n\r?\n/u);
+      const title = item.titleMode === "first_block" ? blocks.shift() : "";
+      const expectedRequests = [
+        ...(title ? [ja(title)] : []),
+        ...blocks.map((paragraph) => ja(paragraph)),
+        ...item.expectedSentences.flatMap((sentence, index) => [
+          ru(item.meanings[`S${index + 1}`]), ja(sentence, 0.8), ja(sentence)
+        ]),
+        ...Object.values(item.hints).map((hint) => ja(hint))
+      ];
+      const uniqueRequests = [...new Map(expectedRequests.map((entry) => [JSON.stringify(entry), entry])).values()];
+      assert.deepEqual(synthRequests.map(({ text, synthesisSpeed, voice, locale }) => ({ text, synthesisSpeed, voice, locale })), uniqueRequests);
 
       const listResponse = await httpRequest(port, "GET", "/api/library/lessons");
       const lessons = JSON.parse(listResponse.body).lessons;
@@ -280,9 +294,84 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         assert.ok(performanceTiming.startSample < performanceTiming.speechEndSample);
         assert.equal(performanceTiming.endSample - performanceTiming.speechEndSample, 90 * 24000);
       }
+      const transcriptResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}/transcript?rev=initial`);
+      assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
+      const transcript = JSON.parse(transcriptResponse.body);
+      assert.equal(transcript.revision, "initial");
+      assert.equal(transcript.hasSync, true);
+      const transcriptTiming = transcript.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
+      assert.ok(Math.abs(transcriptTiming.endMs - transcriptTiming.speechEndMs - 90000) < 0.001);
+      if (item.titleMode === "first_block") {
+        assert.equal(reopened.sync.instances.reduce((total, instance) => total + instance.endSample - instance.speechEndSample, 0), 452 * 24000);
+      }
     }
 
     assert.equal(savedLessonIds.length, 2);
+
+    // Mock audio is intentionally ineligible for publication. Copy its actual generated
+    // packages into a separate synthetic "real" fixture to exercise the publisher gate.
+    const sourceStore = createLibraryStore({ libraryRoot });
+    const publicationLibrary = path.join(base, "publication-library");
+    const publicationStore = createLibraryStore({ libraryRoot: publicationLibrary });
+    const approvals = createApprovalStore({ libraryRoot: publicationLibrary });
+    for (const id of savedLessonIds) {
+      const record = await sourceStore.readLesson(id);
+      const sourceInputs = await sourceStore.readLessonSourceInputs(id);
+      const copy = await publicationStore.saveLessonPackage({
+        ...record, sourceInputs, requestId: "synthetic-publication",
+        diagnostics: { ...record.diagnostics, generationMode: "real", speechMode: "azure" }
+      });
+      await approveEpisode({ libraryStore: publicationStore, approvalStore: approvals, lessonId: copy.lessonId });
+    }
+    const packageDir = path.join(base, "export");
+    await exportPackage({ libraryStore: publicationStore, approvalStore: approvals, outDir: packageDir });
+    const mock = await startMockSupabase();
+    try {
+      const lines = [];
+      const run = (args) => publisher.main(args, {
+        env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" },
+        libraryStore: publicationStore, approvalStore: approvals,
+        promptPassword: async () => "owner-password-1",
+        confirm: async (id) => id,
+        log: (line) => lines.push(line)
+      });
+      assert.equal(await run(["--package", packageDir]), 0, lines.join("\n"));
+      const planFile = (/Plan saved to (.+)$/m.exec(lines.join("\n")) || [])[1];
+      assert.ok(planFile);
+      assert.equal(await run(["apply", "--plan", planFile, "--package", packageDir]), 0, lines.join("\n"));
+      const manifest = JSON.parse(await fsp.readFile(path.join(packageDir, "manifest.json"), "utf8"));
+      assert.equal(manifest.episodes.length, 2);
+      for (const entry of manifest.episodes) {
+        const row = mock.transcripts.get(`${entry.id}|${entry.revision}`);
+        assert.ok(row);
+        const body = JSON.parse(row.body);
+        assert.equal(body.revision, entry.revision);
+        assert.equal(body.hasSync, true);
+        assert.equal(row.has_sync, true);
+        const performance = body.episode.sections.find((section) => section.type === "own_full_performance");
+        const timing = body.sync.instances.find((instance) => instance.sourceStepId === performance.steps[0].id);
+        assert.ok(Math.abs(timing.endMs - timing.speechEndMs - 90000) < 0.001);
+        if (performance.steps[0].text === "") assert.equal(timing.startMs, timing.speechEndMs);
+        assert.doesNotMatch(row.body, /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+        assert.equal(mock.episodes.get(entry.id).audio_path, `episodes/${entry.id}/${entry.revision}.mp3`);
+        assert.doesNotMatch(JSON.stringify(mock.episodes.get(entry.id)), /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+      }
+      assert.doesNotMatch(JSON.stringify(manifest), /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+    } finally {
+      await mock.close();
+    }
+
+    const target = savedLessonIds[1];
+    const originalRecord = await sourceStore.readLesson(target);
+    const replacementRequest = makeRequest(cases[1].source, cases[1].titleMode, cases[1].meanings, cases[1].hints);
+    for (const failure of ["synthesis", "save"]) {
+      failures[failure] = true;
+      const failed = await httpRequest(port, "POST", `/api/library/lessons/${target}/regenerate`, JSON.stringify(replacementRequest));
+      failures[failure] = false;
+      assert.equal(JSON.parse(failed.body).status, "error", failure);
+      assert.deepEqual(await sourceStore.readLesson(target), originalRecord, `${failure} leaves the existing version intact`);
+      assert.equal((await sourceStore.listLessons()).length, 2, `${failure} creates no duplicate`);
+    }
 
     synthRequests.length = 0;
     const invalidBoundary = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(

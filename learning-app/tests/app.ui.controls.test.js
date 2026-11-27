@@ -74,7 +74,6 @@ test("memorization mode requires explicit confirmation before generation", () =>
   const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
   const source = fs.readFileSync(sourcePath, "utf8");
 
-  assert.match(source, /if \(getSelectedPracticeFormatFromDom\(\) === PRACTICE_FORMATS\.OWN_TEXT_MEMORIZATION\) \{\s+hideRegenerateConfirmModal\(\);\s+showOwnTextMemorizationPreview\(\);\s+return;/);
   assert.ok(source.includes("memorization-original"));
   assert.ok(source.includes("Неподтверждено / не заполнено"));
   assert.equal(source.includes("Неподтверждено / не заполнено</span><input"), false);
@@ -90,6 +89,7 @@ test("own-text request payload preserves the literal source and excludes hidden 
   const payload = buildUniversalEpisodeRequestPayload({
     text: source,
     images: [{ mimeType: "image/png", dataUrl: "data:image/png;base64,abc" }],
+    studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara"] },
     practiceFormat: "own_text_memorization",
     ownTextConfirmation: {
       titleMode: "none",
@@ -102,6 +102,7 @@ test("own-text request payload preserves the literal source and excludes hidden 
 
   assert.equal(payload.input.text, source);
   assert.deepEqual(payload.input.images, []);
+  assert.equal("studySelection" in payload, false);
   assert.equal(payload.ownTextConfirmation.title, "");
 });
 

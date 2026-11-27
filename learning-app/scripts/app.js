@@ -112,7 +112,8 @@
     // The explicit library tags of an ordinary current-lesson request (catalog ids). A
     // Mixed Review carries its own ids, so the two are never sent together.
     const study = cfg.studySelection && typeof cfg.studySelection === "object" ? cfg.studySelection : null;
-    if (study && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
+    if (study && practiceFormat !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
       payload.studySelection = {
         lessonNumber: study.lessonNumber,
         topicIds: study.topicIds.slice()
@@ -1026,6 +1027,7 @@
     ownTextHints: {},
     ownTextMeanings: {},
     ownTextConfirmationInFlight: false,
+    ownTextReplaceLessonId: "",
     progressStartedAtMs: null,
     progressTimerId: null,
     progressStageLog: [],
@@ -1484,7 +1486,8 @@
   function renderStudySelectionNotice() {
     const selection = state.studySelection;
     if (dom.studySelectionNotice) {
-      dom.studySelectionNotice.hidden = !selection;
+      dom.studySelectionNotice.hidden = !selection
+        || getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     }
     if (dom.studySelectionSummary) {
       dom.studySelectionSummary.textContent = selection ? selection.summary : "";
@@ -1509,6 +1512,7 @@
       return;
     }
     state.reuseSource = null;
+    state.ownTextReplaceLessonId = "";
     setMixedReviewIntent(null);
     setStudySelection(null);
     state.enteredTopic = "";
@@ -1536,6 +1540,7 @@
     });
 
     clearErrors();
+    state.ownTextReplaceLessonId = "";
 
     state.enteredTopic = model.text;
     if (dom.universalTextInput) {
@@ -1958,6 +1963,11 @@
               preview.textContent = "Русский смысл: " + (input.value.trim() || "не заполнен");
             }
           });
+          dom.memorizationStages.querySelectorAll("[data-meaning-step-for]").forEach(function (step) {
+            if (step.getAttribute("data-meaning-step-for") === sentenceId) {
+              step.textContent = "RU 1.0: " + (input.value.trim() || "смысл не заполнен");
+            }
+          });
         }
         updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
           String(dom.universalTextInput && dom.universalTextInput.value || ""),
@@ -1976,6 +1986,7 @@
           meanings: state.ownTextMeanings
         });
         const snapshot = buildOwnTextConfirmationSnapshot(preview);
+        const replaceLessonId = state.ownTextReplaceLessonId;
         if (!snapshot || preview.approximateDurationMs > 900000) {
           updateOwnTextConfirmationState(preview);
           return;
@@ -1986,7 +1997,8 @@
         updateOwnTextConfirmationState(preview);
         try {
           const sourceRevision = await buildOwnTextSourceRevision(snapshot);
-          if (!currentOwnTextSnapshotMatches(snapshot)) {
+          if (!currentOwnTextSnapshotMatches(snapshot) || replaceLessonId !== state.ownTextReplaceLessonId
+            || (replaceLessonId && (!state.reuseSource || state.reuseSource.lessonId !== replaceLessonId))) {
             showErrors(["План изменился во время подтверждения. Проверьте его и подтвердите заново."]);
             return;
           }
@@ -1994,7 +2006,8 @@
           await startGeneration({
             ownTextConfirmed: true,
             ownTextSnapshot: snapshot,
-            sourceRevision
+            sourceRevision,
+            regenerateLessonId: replaceLessonId
           });
         } catch (error) {
           showErrors([error && error.message
@@ -2011,6 +2024,8 @@
 
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.addEventListener("change", function () {
+        state.ownTextReplaceLessonId = "";
+        hideRegenerateConfirmModal();
         // A Mixed Review only exists as an Active Production Drill.
         if (state.mixedReview && getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL) {
           setMixedReviewIntent(null);
@@ -2185,6 +2200,12 @@
 
     if (dom.regenerateBtn) {
       dom.regenerateBtn.addEventListener("click", function () {
+        if (state.ownTextReplaceLessonId) {
+          state.ownTextReplaceLessonId = "";
+          updateGenerationFormState();
+          showOwnTextMemorizationPreview();
+          return;
+        }
         showRegenerateConfirmModal();
       });
     }
@@ -2197,10 +2218,17 @@
 
     if (dom.regenerateConfirmOk) {
       dom.regenerateConfirmOk.addEventListener("click", async function () {
+        if (!dom.regenerateConfirmModal || dom.regenerateConfirmModal.hidden || state.isGenerating) return;
         const lessonId = state.reuseSource ? state.reuseSource.lessonId : null;
         hideRegenerateConfirmModal();
         if (lessonId) {
-          await startGeneration({ regenerateLessonId: lessonId });
+          if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+            state.ownTextReplaceLessonId = lessonId;
+            updateGenerationFormState();
+            showOwnTextMemorizationPreview();
+          } else {
+            await startGeneration({ regenerateLessonId: lessonId });
+          }
         }
       });
     }
@@ -3258,8 +3286,11 @@
       : (state.reuseSource ? "Создать как новое" : "Создать занятие");
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
-      dom.regenerateBtn.hidden = ownTextMode || !state.reuseSource;
-      dom.regenerateBtn.disabled = ownTextMode || !ready || !state.reuseSource;
+      dom.regenerateBtn.hidden = !state.reuseSource;
+      dom.regenerateBtn.disabled = !ready || !state.reuseSource;
+      dom.regenerateBtn.textContent = ownTextMode && state.ownTextReplaceLessonId
+        ? "Создать как новое"
+        : "Создать это занятие заново";
     }
   }
 
@@ -3327,6 +3358,7 @@
     if (studyCard) {
       studyCard.hidden = ownTextMode;
     }
+    renderStudySelectionNotice();
     if (dom.memorizationTitleFields) {
       dom.memorizationTitleFields.hidden = !ownTextMode;
     }
@@ -3338,9 +3370,6 @@
     }
     if (dom.universalImageRemoveBtn) {
       dom.universalImageRemoveBtn.disabled = ownTextMode || state.referenceImages.length === 0;
-    }
-    if (ownTextMode) {
-      hideRegenerateConfirmModal();
     }
     if (dom.memorizationPreview && !ownTextMode) {
       dom.memorizationPreview.hidden = true;
@@ -3412,10 +3441,17 @@
     const ready = Boolean(buildOwnTextConfirmationSnapshot(preview))
       && preview.approximateDurationMs <= 900000;
     const locked = state.isGenerating || state.ownTextConfirmationInFlight;
-    if (dom.memorizationConfirmBtn) dom.memorizationConfirmBtn.disabled = !ready || locked;
+    if (dom.memorizationConfirmBtn) {
+      dom.memorizationConfirmBtn.disabled = !ready || locked;
+      dom.memorizationConfirmBtn.textContent = state.ownTextReplaceLessonId
+        ? "Подтвердить план и заменить занятие"
+        : "Подтвердить план и создать занятие";
+    }
     if (dom.memorizationConfirmationStatus) {
       dom.memorizationConfirmationStatus.textContent = ready
-        ? (locked ? "План подтверждается или создаётся. Изменения временно заблокированы." : "План готов. Подтверждение создаст аудио и сохранит занятие локально.")
+        ? (locked ? "План подтверждается или создаётся. Изменения временно заблокированы." : (state.ownTextReplaceLessonId
+          ? "План готов. Подтверждение заменит исходное занятие."
+          : "План готов. Подтверждение создаст аудио и сохранит занятие локально."))
         : (preview.boundaryErrors.length
           ? preview.boundaryErrors.join(" ")
           : (preview.approximateDurationMs > 900000
@@ -3512,7 +3548,8 @@
           if (item.kind === "sentence") {
             return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> " + escapeOwnTextPreview(item.text)
               + "<span class=\"memorization-reference\" data-meaning-preview-for=\"" + escapeOwnTextPreview(item.id) + "\">Русский смысл: " + escapeOwnTextPreview(item.meaning || "не заполнен") + "</span>"
-              + "<span class=\"memorization-reference\">" + item.steps.map(escapeOwnTextPreview).join(" → ") + "</span></li>";
+              + "<span class=\"memorization-reference\"><span data-meaning-step-for=\"" + escapeOwnTextPreview(item.id) + "\">"
+              + escapeOwnTextPreview(item.steps[0]) + "</span> → " + item.steps.slice(1).map(escapeOwnTextPreview).join(" → ") + "</span></li>";
           }
           if (item.kind === "pause") {
             return "<li class=\"memorization-pause\">" + escapeOwnTextPreview(item.text) + "</li>";
@@ -3944,6 +3981,12 @@
     const previousPayload = previousRequest.requestPayload;
     const previousOwnTextConfirmation = previousPayload && previousPayload.ownTextConfirmation;
     if (previousOwnTextConfirmation) {
+      if ((previousRequest.regenerateLessonId || "") !== state.ownTextReplaceLessonId
+        || (previousRequest.regenerateLessonId
+          && (!state.reuseSource || state.reuseSource.lessonId !== previousRequest.regenerateLessonId))) {
+        showErrors(["Способ сохранения или исходное занятие изменились. Проверьте план и подтвердите действие заново."]);
+        return;
+      }
       if (getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
         showErrors(["Повторная попытка относится к подтверждённому японскому тексту. Выберите этот формат и проверьте, что план не менялся."]);
         return;
@@ -3964,7 +4007,8 @@
         ownTextConfirmed: true,
         ownTextSnapshot: snapshot,
         sourceRevision: previousOwnTextConfirmation.sourceRevision,
-        requestPayload: previousPayload
+        requestPayload: previousPayload,
+        regenerateLessonId: previousRequest.regenerateLessonId
       });
       return;
     }
@@ -3981,11 +4025,6 @@
   function showRegenerateConfirmModal() {
     const reuse = state.reuseSource;
     if (!reuse || state.isGenerating) {
-      return;
-    }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      hideRegenerateConfirmModal();
-      showOwnTextMemorizationPreview();
       return;
     }
     if (dom.regenerateConfirmMessage) {
