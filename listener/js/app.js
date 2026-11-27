@@ -503,7 +503,12 @@
       const key = `${state.episode.id}:${state.episode.revision}`;
       if (key !== sessionMetaKey && typeof window.MediaMetadata === "function") {
         sessionMetaKey = key;
-        session.metadata = new window.MediaMetadata({ title: state.episode.title, artist: "Мой японский", album: "Занятия" });
+        session.metadata = new window.MediaMetadata({
+          title: state.episode.title,
+          artist: "Мой японский",
+          album: "Занятия",
+          artwork: [{ src: Cover.dataUrl(state.episode), sizes: "480x480", type: "image/svg+xml" }]
+        });
       }
       session.playbackState = state.playing ? "playing" : "paused";
       const now = Date.now();

@@ -68,7 +68,9 @@ Warm paper background, navy accents and restrained red for the playback controls
 - **States:** offline banner, session ended, link could not be renewed, recording gone, recording does not play, browser would not
   start without a tap. Each has its own Russian text; none of them loses the place.
 - Standard media behaviour: one `<audio>` element, `playsinline`, real buttons with names, ≥ 44 px targets, visible focus ring,
-  Media Session metadata and actions (lock screen / headset play, pause, ±15 s, seek) where the browser supports them.
+  Media Session metadata (including the locally generated episode cover) and actions (lock screen / headset play, pause, ±15 s,
+  seek) where the browser supports them. Artwork visibility on the iPhone Lock Screen and CarPlay remains device-dependent
+  and requires real-device verification; sending metadata does not guarantee that either surface displays it.
 
 ## Playback rules (`player.js`)
 
@@ -81,7 +83,7 @@ Warm paper background, navy accents and restrained red for the playback controls
 | **A bounded retry** | One automatic renewal in a row; real playback re-arms it. If the new link fails too, the page says so and waits for «Повторить» (a deliberate tap). No loop, no silent skip to another episode. A renewal that fails while the old recording is still sounding **pauses it**, so the sound always matches the buttons; the place is kept. |
 | **Failures are told apart** | no connection · the link could not be signed · the recording is gone (removed or replaced) · the file will not decode / play. The session ending sends the owner to sign-in with the place saved. |
 | **Changed or removed episodes** | A refreshed list never swaps the recording under the learner. A new revision is offered («Открыть новую версию»; it starts from the beginning: another revision is another recording); a removed one is said so, and its link cannot be renewed. |
-| **Sign-out and ended sessions** | Signing out switches to the sign-in screen **immediately**: the private list, the mini player and the sheet are gone before the server's logout call answers (it is best effort and may hang). A catalog request started before sign-out or before the session ended is dropped when it answers (a session epoch), so private titles never reach the page afterwards. The lock-screen / system media card (title, state, position) is cleared whenever the library is not shown. |
+| **Sign-out and ended sessions** | Signing out switches to the sign-in screen **immediately**: the private list, the mini player and the sheet are gone before the server's logout call answers (it is best effort and may hang). A catalog request started before sign-out or before the session ended is dropped when it answers (a session epoch), so private titles never reach the page afterwards. The lock-screen / system media card (title, artwork, state, position) is cleared whenever the library is not shown. |
 | **What is kept** | In `sessionStorage` (`listener-progress`): an episode id, its revision and a number of seconds. Never a link, token, title or text. Signing out forgets it; losing the session keeps it for the next sign-in. |
 
 Not included (and why): playback speed. It was left out because it could not be verified in iOS Safari here; adding it later is
