@@ -189,6 +189,68 @@ test("own-text memorization shows a read-only 8-sentence preview and sends no ge
   });
 });
 
+test("own-text title and hint edits remain generic, strict, and current after the preview is rebuilt", async () => {
+  await withPage(async (page) => {
+    const original = "日本へ行こう！\n\n京都へ行きます。週末は本を読みます。\n\n友達に会います。";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", original);
+
+    const titleMode = page.byId("memorizationTitleMode");
+    assert.equal(titleMode.value, "pending");
+    assert.match(page.byId("memorizationTitleCandidate").textContent, /日本へ行こう/);
+    page.choose("memorizationTitleMode", "none");
+    page.choose("memorizationTitleMode", "pending");
+    page.click("generateBtn");
+    assert.match(page.byId("memorizationPreviewWarning").textContent, /Название не выбрано/);
+    page.choose("memorizationTitleMode", "none");
+
+    const staleHint = "京都へ行きます。週";
+    let hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P2"]');
+    hint.value = staleHint;
+    hint.dispatchEvent(new page.document.defaultView.Event("input", { bubbles: true }));
+    assert.match(page.document.querySelector('[data-hint-status-for="P2"]').textContent, /Не проверено/);
+    assert.match(page.byId("memorizationPreviewWarning").textContent, /P2: подсказка/);
+
+    page.choose("memorizationTitleMode", "first_block");
+    assert.equal(page.byId("memorizationSourceContent").querySelector(".memorization-title").textContent.includes("日本へ行こう！"), true);
+    hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P1"]');
+    assert.notEqual(hint.value, staleHint, "title changes clear paragraph-keyed hints before IDs shift");
+    assert.match(page.document.querySelector('[data-hint-status-for="P1"]').textContent, /Проверено/);
+
+    hint.value = "京都へ";
+    hint.dispatchEvent(new page.document.defaultView.Event("input", { bubbles: true }));
+    page.type("universalTextInput", "東京へ行きます。\n\n友達に会います。");
+    assert.equal(titleMode.value, "pending", "source edits require a fresh title decision");
+    assert.match(page.byId("memorizationTitleCandidate").textContent, /東京へ行きます/);
+    page.click("generateBtn");
+    hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P1"]');
+    assert.notEqual(hint.value, "京都へ", "source edits clear hints from the previous source");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("memorization source is rendered literally in the DOM, including leading newlines and markup-like text", async () => {
+  await withPage(async (page) => {
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", "\n  京都へ行きます。 <img src=x onerror=alert(1)>\n\n  友達に会います。  ");
+    const original = page.byId("universalTextInput").value;
+    page.choose("memorizationTitleMode", "none");
+    page.click("generateBtn");
+
+    const source = page.byId("memorizationSourceContent");
+    const originalBlock = source.querySelector(".memorization-original");
+    assert.equal(originalBlock.textContent, original);
+    assert.equal(originalBlock.getAttribute("data-source-start"), "0");
+    assert.equal(originalBlock.getAttribute("data-source-end"), String(original.length));
+    assert.equal(source.querySelector("img"), null, "source markup remains text instead of becoming DOM elements");
+    const sentence = source.querySelector("li[data-source-start]");
+    const start = Number(sentence.getAttribute("data-source-start"));
+    const end = Number(sentence.getAttribute("data-source-end"));
+    assert.equal(original.slice(start, end), "京都へ行きます。");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
 test("Practice current lesson prepares a visible, editable request with Active Production Drill and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");

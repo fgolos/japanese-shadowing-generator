@@ -192,7 +192,8 @@
           <div class="form-group compact-group">
             <label for="memorizationTitleMode" class="label">Назначение названия</label>
             <select id="memorizationTitleMode" class="select">
-              <option value="none" selected>Без названия</option>
+              <option value="pending" selected>Выберите, есть ли название</option>
+              <option value="none">Без названия</option>
               <option value="first_block">Первый блок является названием</option>
             </select>
           </div>
@@ -283,6 +284,18 @@
           <ul id="errorDetailsList"></ul>
         </details>
       </section>
+
+      <div id="regenerateConfirmModal" class="modal-overlay" role="dialog" aria-modal="true"
+        aria-labelledby="regenerateConfirmTitle" aria-describedby="regenerateConfirmMessage" hidden>
+        <div class="modal-card">
+          <h2 id="regenerateConfirmTitle" class="modal-title">Заменить содержимое занятия?</h2>
+          <p id="regenerateConfirmMessage" class="modal-message"></p>
+          <div class="modal-actions">
+            <button id="regenerateConfirmCancel" class="button" type="button">Отмена</button>
+            <button id="regenerateConfirmOk" class="button primary" type="button">Создать заново</button>
+          </div>
+        </div>
+      </div>
 
     </section>
 

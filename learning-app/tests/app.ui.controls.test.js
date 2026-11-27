@@ -59,7 +59,8 @@ test("memorization title assignment is explicit and no title text is hardcoded i
   const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
 
   assert.ok(html.includes("id=\"memorizationTitleMode\""));
-  assert.match(html, /value="none"[^>]*>Без названия/);
+  assert.match(html, /value="pending" selected>Выберите, есть ли название/);
+  assert.match(html, /value="none">Без названия/);
   assert.match(html, /value="first_block"[^>]*>Первый блок является названием/);
   assert.equal(source.includes('first.text === "私が一番欲しい物"'), false);
   assert.equal(source.includes("canonicalHints"), false);
@@ -156,7 +157,7 @@ test("memorization quote boundaries warn and sentence ranges exclude separator w
 });
 
 test("a short unmarked first block is not falsely promoted to a title", () => {
-  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。", { titleMode: "none" });
+  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。", { titleMode: "pending" });
   assert.equal(preview.title, "");
   assert.equal(preview.paragraphs[0].text, "私は学生です");
   assert.ok(preview.warnings.some((warning) => /название/i.test(warning)));
@@ -175,7 +176,50 @@ test("another independent title and hint use the same generic mechanism", () => 
   assert.deepEqual(preview.stages.find((stage) => stage.id === "paragraph-recall").items.map((item) => item.hint), ["毎日", "週末"]);
 });
 
-test("memorization preview uses canonical paragraph hints and never adds a fake title", () => {
+test("explicit title assignment overrides the recommendation heuristic", () => {
+  const original = "日本へ行こう！\n\n京都へ行きます。\n\n友達に会います。";
+  const explicitTitle = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
+  assert.equal(explicitTitle.title, "日本へ行こう！");
+  assert.equal(explicitTitle.paragraphs.length, 2);
+  assert.equal(original.slice(explicitTitle.titleRange.start, explicitTitle.titleRange.end), explicitTitle.title);
+
+  const longTitleText = "これは長くて三十文字を大きく超えるので明示的に選べる必要があります\n\n京都へ行きます。\n\n友達に会います。";
+  const longTitle = buildOwnTextMemorizationPreview(longTitleText, { titleMode: "first_block" });
+  assert.equal(longTitle.title, "これは長くて三十文字を大きく超えるので明示的に選べる必要があります");
+
+  const pending = buildOwnTextMemorizationPreview(original, { titleMode: "pending" });
+  assert.equal(pending.title, "");
+  assert.ok(pending.warnings.some((warning) => /подтвердите|выберите/i.test(warning)));
+
+  const noTitle = buildOwnTextMemorizationPreview(original, { titleMode: "none" });
+  assert.equal(noTitle.title, "");
+  assert.equal(noTitle.warnings.some((warning) => /Название не назначено/.test(warning)), false);
+
+  const singleBlock = buildOwnTextMemorizationPreview("京都へ行きます。", { titleMode: "first_block" });
+  assert.equal(singleBlock.title, "");
+  assert.equal(singleBlock.paragraphs[0].text, "京都へ行きます。");
+  assert.ok(singleBlock.warnings.some((warning) => /назван/i.test(warning)));
+});
+
+test("paragraph hints must be strict prefixes within the first sentence", () => {
+  const original = "毎日音楽を聞きます。週末は本を読みます。";
+  const tooLong = buildOwnTextMemorizationPreview(original, {
+    hints: { P1: "毎日音楽を聞きます。週末" }
+  });
+  assert.equal(tooLong.paragraphs[0].hintVerified, false);
+
+  const unrelated = buildOwnTextMemorizationPreview(original, { hints: { P1: "週末" } });
+  assert.equal(unrelated.paragraphs[0].hintVerified, false);
+
+  const valid = buildOwnTextMemorizationPreview(original, { hints: { P1: "毎日音楽" } });
+  assert.equal(valid.paragraphs[0].hintVerified, true);
+
+  const shortSentence = buildOwnTextMemorizationPreview("京都へ行きます。");
+  assert.ok(shortSentence.paragraphs[0].hint);
+  assert.equal(shortSentence.paragraphs[0].hintVerified, true);
+});
+
+test("memorization preview validates paragraph hints and never adds a fake title", () => {
   const original = "私が一番欲しい物\n\n私が今一番欲しい物はドラえもんです。\n\nこのドアがあったら、毎日行きます。\n\n日本人とたくさん話したいです。";
   const preview = buildOwnTextMemorizationPreview(original, {
     titleMode: "first_block",

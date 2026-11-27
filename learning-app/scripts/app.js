@@ -259,7 +259,7 @@
     });
 
     const firstNonSeparatorBlock = trimmedBlocks.length ? trimmedBlocks[0] : null;
-    const titleCandidate = firstNonSeparatorBlock
+    const titleCandidate = firstNonSeparatorBlock && trimmedBlocks.length > 1
       && !/[。！？]/u.test(firstNonSeparatorBlock.text)
       && firstNonSeparatorBlock.text.length <= 30
       ? firstNonSeparatorBlock
@@ -267,14 +267,10 @@
     let title = "";
     let titleRange = null;
     let paragraphBlocks = trimmedBlocks.slice();
-    if (cfg.titleMode === "first_block" && titleCandidate && paragraphBlocks.length > 1) {
-      title = titleCandidate.text;
-      titleRange = { start: titleCandidate.start, end: titleCandidate.end };
+    if (cfg.titleMode === "first_block" && firstNonSeparatorBlock && paragraphBlocks.length > 1) {
+      title = firstNonSeparatorBlock.text;
+      titleRange = { start: firstNonSeparatorBlock.start, end: firstNonSeparatorBlock.end };
       paragraphBlocks = paragraphBlocks.slice(1);
-    }
-    if (titleCandidate && cfg.titleMode !== "first_block" && cfg.titleMode) {
-      title = "";
-      titleRange = null;
     }
 
     let sentencesSeen = 0;
@@ -294,10 +290,14 @@
       return all.concat(paragraph.sentences);
     }, []);
 
-    if (!title && original.trim()) {
-      warnings.push(titleCandidate
-        ? "Первый блок похож на название, но не назначен. Подтвердите его или выберите «Без названия»."
-        : "Название не назначено. Проверьте границы текста или выберите «Без названия».");
+    if (!title && original.trim() && cfg.titleMode !== "none") {
+      if (cfg.titleMode === "first_block") {
+        warnings.push("Для названия нужен отдельный первый блок и текст выступления после него. Проверьте границы или выберите «Без названия».");
+      } else {
+        warnings.push(titleCandidate
+          ? "Первый блок похож на название, но выбор не подтверждён. Назначьте его или выберите «Без названия»."
+          : "Название не выбрано. При необходимости назначьте первый блок вручную или выберите «Без названия».");
+      }
     }
     if (paragraphBlocks.length < 2 && original.trim()) {
       warnings.push("Границы абзацев не обозначены пустыми строками. Проверьте, нужно ли разделить текст на абзацы.");
@@ -311,17 +311,16 @@
     const hintOverrides = cfg.hints && typeof cfg.hints === "object" ? cfg.hints : {};
     paragraphs.forEach(function (paragraph, index) {
       const firstSentence = paragraph.sentences.length ? paragraph.sentences[0].text : paragraph.text;
-      const neutralLength = Math.min(10, firstSentence.length);
-      const suggested = neutralLength > 0 && neutralLength < firstSentence.length
-        ? firstSentence.slice(0, neutralLength)
+      const suggestedLength = firstSentence.length > 1
+        ? Math.min(10, Math.max(1, Math.ceil(firstSentence.length / 2)))
+        : 0;
+      const suggested = suggestedLength > 0
+        ? firstSentence.slice(0, suggestedLength)
         : "";
       const hint = typeof hintOverrides[paragraph.id] === "string"
         ? hintOverrides[paragraph.id]
         : suggested;
-      const verified = Boolean(hint)
-        && paragraph.text.startsWith(hint)
-        && hint !== paragraph.text
-        && (!firstSentence || hint !== firstSentence);
+      const verified = isValidOwnTextHint(paragraph, hint);
       paragraph.hint = hint;
       paragraph.hintVerified = verified;
       if (!verified) {
@@ -397,7 +396,28 @@
       }
     ];
 
-    return { original: original, titleCandidate: titleCandidate ? titleCandidate.text : "", title: title, titleRange: titleRange, paragraphs: paragraphs, sentences: sentences, warnings: warnings, stages: stages };
+    return {
+      original: original,
+      firstBlock: firstNonSeparatorBlock ? firstNonSeparatorBlock.text : "",
+      titleCandidate: titleCandidate ? titleCandidate.text : "",
+      title: title,
+      titleRange: titleRange,
+      paragraphs: paragraphs,
+      sentences: sentences,
+      warnings: warnings,
+      stages: stages
+    };
+  }
+
+  function isValidOwnTextHint(paragraph, hint) {
+    if (!paragraph || typeof hint !== "string" || !hint) {
+      return false;
+    }
+    const firstSentence = paragraph.sentences.length ? paragraph.sentences[0].text : "";
+    return Boolean(firstSentence)
+      && paragraph.text.startsWith(hint)
+      && firstSentence.startsWith(hint)
+      && hint.length < firstSentence.length;
   }
 
   // Map an episode's saved source inputs onto what the create form can hold.
@@ -1761,11 +1781,15 @@
         if (state.ownTextSource !== text) {
           state.ownTextSource = text;
           state.ownTextHints = {};
-          state.ownTextTitleMode = "none";
+          state.ownTextTitleMode = "pending";
           if (dom.memorizationTitleMode) {
-            dom.memorizationTitleMode.value = "none";
+            dom.memorizationTitleMode.value = "pending";
           }
         }
+        updateOwnTextTitleCandidate(buildOwnTextMemorizationPreview(text, {
+          titleMode: state.ownTextTitleMode,
+          hints: state.ownTextHints
+        }));
         if (dom.memorizationPreview) {
           dom.memorizationPreview.hidden = true;
         }
@@ -1775,7 +1799,13 @@
 
     if (dom.memorizationTitleMode) {
       dom.memorizationTitleMode.addEventListener("change", function () {
-        state.ownTextTitleMode = dom.memorizationTitleMode.value === "first_block" ? "first_block" : "none";
+        const selectedTitleMode = String(dom.memorizationTitleMode.value || "");
+        state.ownTextTitleMode = selectedTitleMode === "first_block"
+          ? "first_block"
+          : selectedTitleMode === "none"
+            ? "none"
+            : "pending";
+        state.ownTextHints = {};
         if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
           showOwnTextMemorizationPreview();
         }
@@ -1795,19 +1825,15 @@
           { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
         );
         const paragraph = preview.paragraphs.find(function (item) { return item.id === paragraphId; });
-        let verified = false;
-        if (paragraph) {
-          const firstSentence = paragraph.sentences.length ? paragraph.sentences[0].text : paragraph.text;
-          verified = Boolean(input.value)
-            && paragraph.text.startsWith(input.value)
-            && input.value !== paragraph.text
-            && input.value !== firstSentence;
-        }
+        const verified = isValidOwnTextHint(paragraph, String(input.value || ""));
         const status = dom.memorizationStages.querySelector('[data-hint-status-for="' + paragraphId + '"]');
         if (status) {
           status.textContent = verified
             ? "Проверено: точный префикс исходника"
             : "Не проверено: нужен точный непустой префикс, короче первого предложения";
+        }
+        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+          renderOwnTextMemorizationWarning(preview);
         }
       });
     }
@@ -3013,10 +3039,11 @@
       dom.universalImageHelp.textContent = describeReferenceImageLimits();
     }
     if (dom.universalImageRemoveBtn) {
-      dom.universalImageRemoveBtn.disabled = total === 0;
+      dom.universalImageRemoveBtn.disabled = total === 0
+        || getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     }
     if (dom.universalImageSelectBtn) {
-      dom.universalImageSelectBtn.disabled = false;
+      dom.universalImageSelectBtn.disabled = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     }
   }
 
@@ -3072,6 +3099,37 @@
       .replace(/"/g, "&quot;");
   }
 
+  function updateOwnTextTitleCandidate(preview) {
+    if (!dom.memorizationTitleCandidate) {
+      return;
+    }
+    if (preview.title) {
+      dom.memorizationTitleCandidate.textContent = "Назначено название: «" + preview.title + "». Проверьте, что это первый блок.";
+    } else if (preview.titleCandidate) {
+      dom.memorizationTitleCandidate.textContent = "Предполагаемый первый блок названия: «" + preview.titleCandidate + "». Назначьте его только после проверки.";
+    } else if (preview.firstBlock) {
+      dom.memorizationTitleCandidate.textContent = "Название не распознано автоматически. Первый блок: «"
+        + preview.firstBlock + "». При необходимости назначьте его вручную.";
+    } else {
+      dom.memorizationTitleCandidate.textContent = "Сначала вставьте текст, чтобы проверить название.";
+    }
+  }
+
+  function renderOwnTextMemorizationWarning(preview) {
+    if (!dom.memorizationPreviewWarning) {
+      return;
+    }
+    if (preview.warnings.length) {
+      dom.memorizationPreviewWarning.hidden = false;
+      dom.memorizationPreviewWarning.innerHTML = "<strong>Проверьте разбиение.</strong><ul><li>"
+        + preview.warnings.map(escapeOwnTextPreview).join("</li><li>")
+        + "</li></ul>";
+    } else {
+      dom.memorizationPreviewWarning.hidden = true;
+      dom.memorizationPreviewWarning.textContent = "";
+    }
+  }
+
   function applyOwnTextMemorizationMode() {
     const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     const label = document.querySelector('label[for="universalTextInput"]');
@@ -3100,6 +3158,15 @@
     if (dom.memorizationTitleFields) {
       dom.memorizationTitleFields.hidden = !ownTextMode;
     }
+    if (dom.universalImageInput) {
+      dom.universalImageInput.disabled = ownTextMode;
+    }
+    if (dom.universalImageSelectBtn) {
+      dom.universalImageSelectBtn.disabled = ownTextMode;
+    }
+    if (dom.universalImageRemoveBtn) {
+      dom.universalImageRemoveBtn.disabled = ownTextMode || state.referenceImages.length === 0;
+    }
     if (ownTextMode) {
       hideRegenerateConfirmModal();
     }
@@ -3119,21 +3186,17 @@
     }
     if (state.ownTextSource !== text) {
       state.ownTextSource = text;
-      state.ownTextTitleMode = "none";
+      state.ownTextTitleMode = "pending";
       state.ownTextHints = {};
       if (dom.memorizationTitleMode) {
-        dom.memorizationTitleMode.value = "none";
+        dom.memorizationTitleMode.value = "pending";
       }
     }
     const preview = buildOwnTextMemorizationPreview(text, {
       titleMode: state.ownTextTitleMode,
       hints: state.ownTextHints
     });
-    if (dom.memorizationTitleCandidate) {
-      dom.memorizationTitleCandidate.textContent = preview.titleCandidate
-        ? "Предполагаемый первый блок названия: «" + preview.titleCandidate + "». Назначьте его названием только после проверки."
-        : "Явный кандидат названия не найден. Можно оставить «Без названия».";
-    }
+    updateOwnTextTitleCandidate(preview);
     if (dom.errorPanel) {
       dom.errorPanel.hidden = true;
     }
@@ -3147,17 +3210,7 @@
         + ruPlural(preview.paragraphs.length, "абзац", "абзаца", "абзацев")
         + ". Голоса и паузы — настройки плана, не выполненное аудио.";
     }
-    if (dom.memorizationPreviewWarning) {
-      if (preview.warnings.length) {
-        dom.memorizationPreviewWarning.hidden = false;
-        dom.memorizationPreviewWarning.innerHTML = "<strong>Проверьте разбиение.</strong><ul><li>"
-          + preview.warnings.map(escapeOwnTextPreview).join("</li><li>")
-          + "</li></ul>";
-      } else {
-        dom.memorizationPreviewWarning.hidden = true;
-        dom.memorizationPreviewWarning.textContent = "";
-      }
-    }
+    renderOwnTextMemorizationWarning(preview);
     if (dom.memorizationSourceContent) {
       dom.memorizationSourceContent.innerHTML = "";
       const originalBlock = document.createElement("pre");
