@@ -564,6 +564,27 @@ function createGenerateLessonService(env, options) {
           { contractFailureCode: ERROR_CODES.ACTIVE_PRODUCTION_DRILL_GENERATION_INVALID, extraMeta: {} }
         );      }
 
+      if (generationInput.canonicalEpisodeType === "own_text_memorization") {
+        await trackStage("generating_script");
+        const episode = generationInput.generatorInput
+          && generationInput.generatorInput.episode
+          ? generationInput.generatorInput.episode
+          : null;
+        if (!episode) {
+          return buildEpisodePodcastDrillRealFailurePayload(
+            baseMeta,
+            ERROR_CODES.PROVIDER_ERROR,
+            "own_text_memorization_generation",
+            ["The confirmed own-text episode is missing."]
+          );
+        }
+        return finishCanonicalEpisode(
+          { episode },
+          { generationInput, baseMeta, trackStage, resolvedTargetDurationSec },
+          { contractFailureCode: ERROR_CODES.PROVIDER_ERROR, extraMeta: {} }
+        );
+      }
+
       if (generationInput.canonicalEpisodeType === "vocabulary_drill") {
         await trackStage("generating_script");
         const vocabularyResult = await vocabularyDrillGenerator.generate({
@@ -1351,6 +1372,13 @@ function computeGroundingSignals(generationInput) {
   const source = generationInput && typeof generationInput === "object" ? generationInput : {};
   const hasSourceImage = Boolean(source.image)
     || (Array.isArray(source.images) && source.images.length >= 1);
+  const hasOwnTextSource = Boolean(
+    generationInput
+    && generationInput.generatorInput
+    && generationInput.generatorInput.episode
+    && generationInput.generatorInput.episode.ownTextMemorization
+    && String(generationInput.generatorInput.episode.ownTextMemorization.source || "").trim()
+  );
   // Vocabulary provenance is authoritative and explicit. Only supplied_source
   // items are authoritative supplied source items; generated_supporting and
   // free_topic contribute ZERO supplied source items. The count is never taken
@@ -1367,6 +1395,7 @@ function computeGroundingSignals(generationInput) {
     : 0;
   return {
     hasSourceImage,
+    hasOwnTextSource,
     vocabularyItemOrigin,
     // The aligned count of vocabulary items the generator actually consumes
     // (manual-list count for supplied_source, generated-supporting vocabulary
@@ -1541,6 +1570,9 @@ function resolveCanonicalEpisodeType(input) {
     }
     if (normalized === "active_production_drill") {
       return "active_production_drill";
+    }
+    if (normalized === "own_text_memorization") {
+      return "own_text_memorization";
     }
     if (normalized === "textbook_exercise_drill_real") {
       return "transformation_drill";

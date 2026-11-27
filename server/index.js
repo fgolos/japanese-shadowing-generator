@@ -1189,7 +1189,8 @@ function buildSourceInputsForLibrary(requestBody) {
     practiceFormat: request.practiceFormat,
     practiceLength: request.practiceLength,
     ...(request.mixedReview ? { mixedReview: request.mixedReview } : {}),
-    ...(request.studySelection ? { studySelection: request.studySelection } : {})
+    ...(request.studySelection ? { studySelection: request.studySelection } : {}),
+    ...(request.ownTextConfirmation ? { ownTextConfirmation: request.ownTextConfirmation } : {})
   };
 }
 

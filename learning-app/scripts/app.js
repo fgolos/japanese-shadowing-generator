@@ -80,6 +80,17 @@
       },
       practiceFormat
     };
+    if (cfg.ownTextConfirmation && typeof cfg.ownTextConfirmation === "object") {
+      payload.ownTextConfirmation = {
+        confirmed: true,
+        titleMode: String(cfg.ownTextConfirmation.titleMode || ""),
+        meanings: Object.assign({}, cfg.ownTextConfirmation.meanings || {}),
+        hints: Object.assign({}, cfg.ownTextConfirmation.hints || {}),
+        ...(typeof cfg.ownTextConfirmation.sourceRevision === "string"
+          ? { sourceRevision: cfg.ownTextConfirmation.sourceRevision }
+          : {})
+      };
+    }
 
     // The explicit Mixed Review intent (catalog topic ids only). It only applies to an
     // Active Production Drill, so it is never sent with any other format.
@@ -947,6 +958,7 @@
     ownTextSource: null,
     ownTextTitleMode: "none",
     ownTextHints: {},
+    ownTextMeanings: {},
     progressStartedAtMs: null,
     progressTimerId: null,
     progressStageLog: [],
@@ -1019,6 +1031,8 @@
     memorizationSourceContent: document.getElementById("memorizationSourceContent"),
     memorizationMeaningFields: document.getElementById("memorizationMeaningFields"),
     memorizationStages: document.getElementById("memorizationStages"),
+    memorizationConfirmBtn: document.getElementById("memorizationConfirmBtn"),
+    memorizationConfirmationStatus: document.getElementById("memorizationConfirmationStatus"),
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
     mixedReviewSummary: document.getElementById("mixedReviewSummary"),
@@ -1781,6 +1795,7 @@
         if (state.ownTextSource !== text) {
           state.ownTextSource = text;
           state.ownTextHints = {};
+          state.ownTextMeanings = {};
           state.ownTextTitleMode = "pending";
           if (dom.memorizationTitleMode) {
             dom.memorizationTitleMode.value = "pending";
@@ -1806,6 +1821,7 @@
             ? "none"
             : "pending";
         state.ownTextHints = {};
+        state.ownTextMeanings = {};
         if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
           showOwnTextMemorizationPreview();
         }
@@ -1815,26 +1831,56 @@
     if (dom.memorizationStages) {
       dom.memorizationStages.addEventListener("input", function (event) {
         const input = event.target;
-        if (!input || !input.matches || !input.matches(".memorization-hint-input")) {
-          return;
-        }
-        const paragraphId = String(input.getAttribute("data-hint-for") || "");
-        state.ownTextHints[paragraphId] = String(input.value || "");
-        const preview = buildOwnTextMemorizationPreview(
-          String(dom.universalTextInput && dom.universalTextInput.value || ""),
-          { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
-        );
-        const paragraph = preview.paragraphs.find(function (item) { return item.id === paragraphId; });
-        const verified = isValidOwnTextHint(paragraph, String(input.value || ""));
-        const status = dom.memorizationStages.querySelector('[data-hint-status-for="' + paragraphId + '"]');
-        if (status) {
-          status.textContent = verified
-            ? "Проверено: точный префикс исходника"
-            : "Не проверено: нужен точный непустой префикс, короче первого предложения";
-        }
-        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+        if (!input || !input.matches) return;
+        if (input.matches(".memorization-hint-input")) {
+          const paragraphId = String(input.getAttribute("data-hint-for") || "");
+          state.ownTextHints[paragraphId] = String(input.value || "");
+          const preview = buildOwnTextMemorizationPreview(
+            String(dom.universalTextInput && dom.universalTextInput.value || ""),
+            { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
+          );
+          const paragraph = preview.paragraphs.find(function (item) { return item.id === paragraphId; });
+          const verified = isValidOwnTextHint(paragraph, String(input.value || ""));
+          const status = dom.memorizationStages.querySelector('[data-hint-status-for="' + paragraphId + '"]');
+          if (status) {
+            status.textContent = verified
+              ? "Проверено: точный префикс исходника"
+              : "Не проверено: нужен точный непустой префикс, короче первого предложения";
+          }
           renderOwnTextMemorizationWarning(preview);
         }
+        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+          updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
+            String(dom.universalTextInput && dom.universalTextInput.value || ""),
+            { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
+          ));
+        }
+      });
+    }
+
+    if (dom.memorizationMeaningFields) {
+      dom.memorizationMeaningFields.addEventListener("input", function (event) {
+        const input = event.target;
+        if (!input || !input.matches || !input.matches(".memorization-meaning-input")) return;
+        const sentenceId = String(input.getAttribute("data-meaning-for") || "");
+        state.ownTextMeanings[sentenceId] = String(input.value || "");
+        const status = dom.memorizationMeaningFields.querySelector('[data-meaning-status-for="' + sentenceId + '"]');
+        if (status) status.textContent = input.value.trim() ? "Заполнено" : "Неподтверждено / не заполнено";
+        updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
+          String(dom.universalTextInput && dom.universalTextInput.value || ""),
+          { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
+        ));
+      });
+    }
+
+    if (dom.memorizationConfirmBtn) {
+      dom.memorizationConfirmBtn.addEventListener("click", async function () {
+        if (dom.memorizationConfirmBtn.disabled) return;
+        dom.memorizationConfirmBtn.disabled = true;
+        const sourceRevision = await buildOwnTextSourceRevision(
+          String(dom.universalTextInput && dom.universalTextInput.value || "").trim()
+        );
+        startGeneration({ ownTextConfirmed: true, sourceRevision });
       });
     }
 
@@ -3175,6 +3221,35 @@
     }
   }
 
+  async function buildOwnTextSourceRevision(source) {
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      const bytes = new TextEncoder().encode(String(source || ""));
+      const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest)).map(function (byte) {
+        return byte.toString(16).padStart(2, "0");
+      }).join("");
+    }
+    return "";
+  }
+
+  function updateOwnTextConfirmationState(preview) {
+    const titleReady = state.ownTextTitleMode === "none"
+      || (state.ownTextTitleMode === "first_block" && Boolean(preview.title));
+    const meaningsReady = preview.sentences.every(function (sentence) {
+      return String(state.ownTextMeanings[sentence.id] || "").trim().length > 0;
+    });
+    const hintsReady = preview.paragraphs.every(function (paragraph) {
+      return isValidOwnTextHint(paragraph, String(state.ownTextHints[paragraph.id] || paragraph.hint || ""));
+    });
+    const ready = titleReady && meaningsReady && hintsReady;
+    if (dom.memorizationConfirmBtn) dom.memorizationConfirmBtn.disabled = !ready;
+    if (dom.memorizationConfirmationStatus) {
+      dom.memorizationConfirmationStatus.textContent = ready
+        ? "План заполнен. Подтверждение запустит реальную генерацию только этим явным действием."
+        : "Заполните все русские смыслы, проверьте название и точные подсказки абзацев.";
+    }
+  }
+
   function showOwnTextMemorizationPreview() {
     if (!dom.universalTextInput) {
       return;
@@ -3242,7 +3317,12 @@
       dom.memorizationMeaningFields.innerHTML = preview.sentences.map(function (sentence) {
         return "<div class=\"memorization-meaning-row\"><span><strong>"
           + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text)
-          + "</span><span class=\"memorization-meaning-status\">Неподтверждено / не заполнено</span></div>";
+          + "</span><label class=\"memorization-meaning-label\">Русский смысл"
+          + "<textarea class=\"textarea memorization-meaning-input\" rows=\"2\" data-meaning-for=\"" + escapeOwnTextPreview(sentence.id) + "\">"
+          + escapeOwnTextPreview(state.ownTextMeanings[sentence.id] || "")
+          + "</textarea><span class=\"memorization-meaning-status\" data-meaning-status-for=\"" + escapeOwnTextPreview(sentence.id) + "\">"
+          + (String(state.ownTextMeanings[sentence.id] || "").trim() ? "Заполнено" : "Неподтверждено / не заполнено")
+          + "</span></label></div>";
       }).join("");
     }
     if (dom.memorizationStages) {
@@ -3277,6 +3357,7 @@
           + "<ol>" + itemsHtml + "</ol></article>";
       }).join("");
     }
+    updateOwnTextConfirmationState(preview);
   }
 
   function updateGenerationFormState() {
@@ -3714,7 +3795,8 @@
     if (state.isGenerating) {
       return;
     }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      && !(options && options.ownTextConfirmed)) {
       hideRegenerateConfirmModal();
       showOwnTextMemorizationPreview();
       return;
@@ -3737,7 +3819,19 @@
       images: getReferenceImagesPayloadFromState(),
       practiceFormat: getSelectedPracticeFormatFromDom(),
       mixedReview: state.mixedReview,
-      studySelection: state.studySelection
+      studySelection: state.studySelection,
+      ...(getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+        ? {
+            ownTextConfirmation: {
+              titleMode: state.ownTextTitleMode,
+              meanings: state.ownTextMeanings,
+              hints: state.ownTextHints,
+              sourceRevision: options && options.sourceRevision
+                ? String(options.sourceRevision)
+                : ""
+            }
+          }
+        : {})
     });
 
     state.enteredTopic = text;

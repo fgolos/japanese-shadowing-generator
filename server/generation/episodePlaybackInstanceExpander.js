@@ -68,18 +68,20 @@ function expandEpisodePlaybackInstances(playbackSteps) {
     assertPauseAfterMs(source.pauseAfterMs, i);
     assertSynthesisSpeed(source.synthesisSpeed, i);
 
-    let speakableText;
-    try {
-      speakableText = resolveSpeakableTextForPlaybackStep(source);
-    } catch (error) {
-      if (error && error.code === SPEAKABLE_TEXT_ERROR_CODE) {
-        throw createError(`playbackSteps[${i}] has invalid speakable text: ${error.message}`);
+    const pauseOnly = source.pausePromptLabel === "full_performance";
+    let speakableText = "";
+    if (!pauseOnly) {
+      try {
+        speakableText = resolveSpeakableTextForPlaybackStep(source);
+      } catch (error) {
+        if (error && error.code === SPEAKABLE_TEXT_ERROR_CODE) {
+          throw createError(`playbackSteps[${i}] has invalid speakable text: ${error.message}`);
+        }
+        throw error;
       }
-      throw error;
-    }
-
-    if (!speakableText || !String(speakableText).trim()) {
-      throw createError(`playbackSteps[${i}] has empty speakable text.`);
+      if (!speakableText || !String(speakableText).trim()) {
+        throw createError(`playbackSteps[${i}] has empty speakable text.`);
+      }
     }
 
     // Preserve the playback-step (and therefore canonical episode) text exactly.
@@ -102,7 +104,8 @@ function expandEpisodePlaybackInstances(playbackSteps) {
         pauseAfterMs: source.pauseAfterMs,
         synthesisSpeed: source.synthesisSpeed,
         interaction: source.interaction,
-        expectsLearnerResponse: source.expectsLearnerResponse
+        expectsLearnerResponse: source.expectsLearnerResponse,
+        pauseOnly
       });
 
       playbackIndex += 1;

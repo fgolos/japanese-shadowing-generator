@@ -19,7 +19,8 @@ const PRACTICE_FORMAT_IDS = {
   DIALOGUE_PRACTICE: "dialogue_practice",
   VOCABULARY_DRILL: "vocabulary_drill",
   GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson",
-  ACTIVE_PRODUCTION_DRILL: "active_production_drill"
+  ACTIVE_PRODUCTION_DRILL: "active_production_drill",
+  OWN_TEXT_MEMORIZATION: "own_text_memorization"
 };
 
 // Stable, ordered registry entries.
@@ -32,6 +33,15 @@ const PRACTICE_FORMAT_IDS = {
 // - generationBriefSchemaId:  identifier of the format-specific brief contract
 // - enabled:                  whether the format may currently be selected
 const PRACTICE_FORMAT_REGISTRY = Object.freeze([
+  Object.freeze({
+    id: PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION,
+    name: "Own Text Memorization",
+    purpose: "Memorize and perform the owner's exact Japanese composition through five fixed recall stages.",
+    suitableActivity: "Learner follows the confirmed source, Russian meanings, Japanese models and fixed silence windows.",
+    generationBriefSchemaId: "own_text_memorization_v1",
+    enabled: true,
+    autoSelectable: false
+  }),
   Object.freeze({
     id: PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL,
     name: "Transformation Drill",
@@ -123,7 +133,11 @@ function listEnabledPracticeFormats() {
 
 // The formats a learner may use and Auto may choose: enabled and not retired.
 function listLearnerPracticeFormats() {
-  return PRACTICE_FORMAT_REGISTRY.filter((entry) => entry.enabled === true && entry.retired !== true);
+  return PRACTICE_FORMAT_REGISTRY.filter((entry) =>
+    entry.enabled === true
+    && entry.retired !== true
+    && entry.autoSelectable !== false
+  );
 }
 
 function getPracticeFormat(formatId) {
@@ -149,7 +163,10 @@ function isRetiredPracticeFormat(formatId) {
 
 function isLearnerPracticeFormat(formatId) {
   const entry = getPracticeFormat(formatId);
-  return Boolean(entry && entry.enabled === true && entry.retired !== true);
+  return Boolean(entry
+    && entry.enabled === true
+    && entry.retired !== true
+    && entry.autoSelectable !== false);
 }
 
 module.exports = {

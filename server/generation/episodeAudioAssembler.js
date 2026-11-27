@@ -217,6 +217,33 @@ function assembleLosslessEpisodeWav(input, options) {
     }
 
     const synthesisKey = synthesisKeyByInstance.get(instanceId);
+    if (instance.pauseOnly === true) {
+      const pauseAfterMs = Number.isInteger(instance.pauseAfterMs) ? instance.pauseAfterMs : 0;
+      const startSample = currentSample;
+      if (pauseAfterMs > 0) {
+        const totalPauseSampleCount = durationMsToSampleCount(pauseAfterMs, config.format.sampleRate);
+        const silence = generateSilencePcmFromSampleCount(totalPauseSampleCount, config.format);
+        pcmParts.push(silence);
+        totalPcmBytes += silence.length;
+        currentSample += totalPauseSampleCount;
+      }
+      const endSample = currentSample;
+      const startMs = Math.round((startSample * 1000) / config.format.sampleRate);
+      const endMs = Math.round((endSample * 1000) / config.format.sampleRate);
+      timingRecords.push({
+        instanceId,
+        sourceStepId: instance.sourceStepId,
+        playbackIndex: instance.playbackIndex,
+        playbackOrder: instance.sourcePlaybackOrder,
+        startMs,
+        speechStartMs: startMs,
+        speechEndMs: startMs,
+        endMs,
+        pauseAfterMs,
+        actualPauseAfterMs: pauseAfterMs
+      });
+      continue;
+    }
     if (!synthesisKey) {
       throw createError(
         ERROR_CODES.SYNTHESIS_KEY_NOT_FOUND,

@@ -143,6 +143,14 @@ function buildGenerationServiceInput(plannedGenerationInput) {
   const generatorInput = plannedGenerationInput.generatorInput;
 
   switch (generatorInput.kind) {
+    case PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION:
+      return Object.assign(common, {
+        topic: generatorInput.topic,
+        generatorInput: {
+          kind: PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION,
+          episode: generatorInput.episode
+        }
+      });
     case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE:
       return Object.assign(common, {
         topic: generatorInput.topic,

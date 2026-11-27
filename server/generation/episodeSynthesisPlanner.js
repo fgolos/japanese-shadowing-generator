@@ -117,6 +117,14 @@ function buildEpisodeSynthesisPlan(playbackInstances, options) {
     }
 
     const roleConfig = resolveRoleSynthesisConfig(role, options);
+    if (instance.pauseOnly === true) {
+      instanceToSynthesis.push({
+        instanceId,
+        role,
+        synthesisKey: null
+      });
+      continue;
+    }
     const identity = buildIdentity(instance || {}, roleConfig);
 
     if (!identity.text) {

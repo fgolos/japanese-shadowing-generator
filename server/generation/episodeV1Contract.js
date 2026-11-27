@@ -25,7 +25,8 @@ const EPISODE_CANONICAL_TYPES = [
   "textbook_exercise_drill",
   "vocabulary_drill",
   "guided_grammar_lesson",
-  "active_production_drill"
+  "active_production_drill",
+  "own_text_memorization"
 ];
 const EPISODE_TYPES = [EPISODE_CANONICAL_FORMAT];
 const DIALOGUE_PRACTICE_SECTION_ORDER = [
@@ -176,6 +177,9 @@ function buildEpisodeV1(input) {
   if (Object.prototype.hasOwnProperty.call(source, "episode_type")) {
     episode.episode_type = source.episode_type;
   }
+  if (Object.prototype.hasOwnProperty.call(source, "ownTextMemorization")) {
+    episode.ownTextMemorization = source.ownTextMemorization;
+  }
 
   return episode;
 }
@@ -195,6 +199,49 @@ function containsCyrillicLetters(text) {
 
 function containsLatinLetters(text) {
   return /[A-Za-z]/.test(String(text || ""));
+}
+
+function validateOwnTextMemorizationSections(episode) {
+  const sections = episode && Array.isArray(episode.sections) ? episode.sections : [];
+  const expected = [
+    "own_full_read",
+    "own_sentence_drill",
+    "own_self_recall",
+    "own_paragraph_recall",
+    "own_full_performance"
+  ];
+  if (sections.length !== expected.length) {
+    return { valid: false, diagnostics: ["/sections must contain exactly 5 sections for own_text_memorization"] };
+  }
+  const diagnostics = [];
+  sections.forEach((section, index) => {
+    if (!section || section.type !== expected[index]) {
+      diagnostics.push(`/sections/${index}/type must be ${expected[index]} for own_text_memorization`);
+    }
+  });
+  const performance = sections[4];
+  if (performance) {
+    const pauseSteps = performance.steps.filter((step) => step.pausePromptLabel === "full_performance");
+    const titleWindow = performance.steps.find((step) =>
+      step.pauseAfterMs === 90000
+      && step.interaction === "answer"
+      && step.expectsLearnerResponse === true
+    );
+    if (pauseSteps.length > 1 || (!titleWindow && pauseSteps.length !== 1)) {
+      diagnostics.push("/sections/4 must contain exactly one 90-second full-performance window");
+    }
+    pauseSteps.forEach((step) => {
+      if (step.text !== "" || step.speechText !== "" || step.pauseAfterMs !== 90000
+        || step.interaction !== "answer" || step.expectsLearnerResponse !== true) {
+        diagnostics.push("/sections/4/full_performance pause must be silent, 90000 ms, and expect a learner response");
+      }
+    });
+  }
+  const metadata = episode.ownTextMemorization;
+  if (!metadata || typeof metadata.source !== "string" || !metadata.source.trim()) {
+    diagnostics.push("/ownTextMemorization/source must be the non-empty confirmed Japanese source");
+  }
+  return { valid: diagnostics.length === 0, diagnostics };
 }
 
 function validateShadowingMarathonSections(episode) {
@@ -1513,6 +1560,8 @@ function validateEpisodeV1(episode) {
     sectionValidation = validateGuidedGrammarLessonSections(episode);
   } else if (canonicalType === "active_production_drill") {
     sectionValidation = validateActiveProductionDrillSections(episode);
+  } else if (canonicalType === "own_text_memorization") {
+    sectionValidation = validateOwnTextMemorizationSections(episode);
   } else {
     sectionValidation = validateShadowingMarathonSections(episode);
   }
