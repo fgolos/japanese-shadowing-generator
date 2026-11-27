@@ -1,6 +1,6 @@
 ---
 name: issue-to-pr
-description: Implement a GitHub issue end to end in this repository: read it, branch from the latest master, implement with tests and docs, run all suites, review, commit, push and open an unmerged PR. Use for "implement issue #N" requests.
+description: 'Implement a GitHub issue end to end in this repository: read it, branch from the latest master, implement with tests and docs, run all suites, review, commit, push and open an unmerged PR. Use for "implement issue #N" requests.'
 ---
 
 # issue-to-pr
