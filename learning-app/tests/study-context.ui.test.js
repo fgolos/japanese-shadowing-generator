@@ -174,6 +174,7 @@ test("own-text memorization shows a read-only 8-sentence preview and sends no ge
       + "そうしたら、日本語も上手になると思います。";
     page.choose("practiceFormatSelect", "own_text_memorization");
     page.type("universalTextInput", original);
+    page.choose("memorizationTitleMode", "first_block");
     assert.equal(page.byId("generateBtn").textContent, "Показать план");
     assert.equal(page.byId("universalImageField").hidden, true);
     page.click("generateBtn");

@@ -54,6 +54,17 @@ test("memorization preview option and read-only preview surface are present", ()
   assert.ok(html.includes("не создают перевод автоматически"));
 });
 
+test("memorization title assignment is explicit and no title text is hardcoded in app logic", () => {
+  const html = readIndexHtml();
+  const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
+
+  assert.ok(html.includes("id=\"memorizationTitleMode\""));
+  assert.match(html, /value="none"[^>]*>Без названия/);
+  assert.match(html, /value="first_block"[^>]*>Первый блок является названием/);
+  assert.equal(source.includes('first.text === "私が一番欲しい物"'), false);
+  assert.equal(source.includes("canonicalHints"), false);
+});
+
 test("memorization mode is fail-closed and read-only in source and UI", () => {
   const html = readIndexHtml();
   const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
@@ -65,6 +76,9 @@ test("memorization mode is fail-closed and read-only in source and UI", () => {
   assert.equal(source.includes("Неподтверждено / не заполнено</span><input"), false);
   assert.ok(html.includes("Перетащите или вставьте картинки"));
   assert.equal(source.includes("три абзаца"), false);
+  assert.ok(source.includes("originalBlock.textContent = preview.original"));
+  assert.ok(source.includes("hideRegenerateConfirmModal();"));
+  assert.doesNotMatch(source, /function applyOwnTextMemorizationMode[\s\S]*?clearReferenceImageState\(\);/);
 });
 
 test("memorization preview preserves title, 8 sentences and 3 paragraph boundaries", () => {
@@ -77,7 +91,7 @@ test("memorization preview preserves title, 8 sentences and 3 paragraph boundari
     + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
     + "日本人とたくさん話したいです。\n"
     + "そうしたら、日本語も上手になると思います。";
-  const preview = buildOwnTextMemorizationPreview(original);
+  const preview = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
 
   assert.equal(preview.original, original);
   assert.equal(preview.title, "私が一番欲しい物");
@@ -108,7 +122,8 @@ test("memorization sentence splitting keeps Japanese punctuation and warns on un
 
 test("memorization preview recognizes CRLF title and paragraph separators", () => {
   const preview = buildOwnTextMemorizationPreview(
-    "私が一番欲しい物\r\n\r\n私が今一番欲しい物は欲しいです。\r\n日本語を勉強します。\r\n\r\nこのドアがあったら、毎日行きます。"
+    "私が一番欲しい物\r\n\r\n私が今一番欲しい物は欲しいです。\r\n日本語を勉強します。\r\n\r\nこのドアがあったら、毎日行きます。",
+    { titleMode: "first_block" }
   );
 
   assert.equal(preview.title, "私が一番欲しい物");
@@ -119,7 +134,7 @@ test("memorization preview recognizes CRLF title and paragraph separators", () =
 
 test("memorization preview does not split punctuation inside Japanese quotes and exposes ranges", () => {
   const original = "私が一番欲しい物\n\n彼は「行こう！」と言いました。本当！？";
-  const preview = buildOwnTextMemorizationPreview(original);
+  const preview = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
 
   assert.equal(preview.sentences.length, 2);
   assert.equal(preview.sentences[0].text, "彼は「行こう！」と言いました。");
@@ -141,15 +156,35 @@ test("memorization quote boundaries warn and sentence ranges exclude separator w
 });
 
 test("a short unmarked first block is not falsely promoted to a title", () => {
-  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。");
+  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。", { titleMode: "none" });
   assert.equal(preview.title, "");
   assert.equal(preview.paragraphs[0].text, "私は学生です");
-  assert.ok(preview.warnings.some((warning) => /Название/.test(warning)));
+  assert.ok(preview.warnings.some((warning) => /название/i.test(warning)));
+});
+
+test("another independent title and hint use the same generic mechanism", () => {
+  const original = "私の趣味\n\n毎日音楽を聞きます。\n\n週末は本を読みます。";
+  const preview = buildOwnTextMemorizationPreview(original, {
+    titleMode: "first_block",
+    hints: { P1: "毎日", P2: "週末" }
+  });
+
+  assert.equal(preview.title, "私の趣味");
+  assert.equal(preview.titleRange.start, 0);
+  assert.equal(preview.paragraphs.length, 2);
+  assert.deepEqual(preview.stages.find((stage) => stage.id === "paragraph-recall").items.map((item) => item.hint), ["毎日", "週末"]);
 });
 
 test("memorization preview uses canonical paragraph hints and never adds a fake title", () => {
   const original = "私が一番欲しい物\n\n私が今一番欲しい物はドラえもんです。\n\nこのドアがあったら、毎日行きます。\n\n日本人とたくさん話したいです。";
-  const preview = buildOwnTextMemorizationPreview(original);
+  const preview = buildOwnTextMemorizationPreview(original, {
+    titleMode: "first_block",
+    hints: {
+      P1: "私が今一番欲しい物は",
+      P2: "このドアがあったら、",
+      P3: "日本人とたくさん"
+    }
+  });
   const paragraphRecall = preview.stages.find((stage) => stage.id === "paragraph-recall");
 
   assert.deepEqual(paragraphRecall.items.map((item) => item.hint), [
@@ -248,7 +283,7 @@ test("only Auto, the four accepted practice formats and the experimental preview
   assert.match(html, /value="progressive_sentence_drill">Слушаю и повторяю</);
   assert.match(html, /value="dialogue_practice">Диалоги</);
   assert.match(html, /value="own_text_memorization">Экспериментально: выучить свой текст</);
-  assert.equal((html.match(/<option value="[a-z_]+"/g) || []).filter((option) => !/short|normal|long|auto/.test(option)).length, 5);
+  assert.equal((html.match(/<select id="practiceFormatSelect"[\s\S]*?<\/select>/)[0].match(/<option value="[a-z_]+"/g) || []).length, 6);
   // The two retired formats keep their generators but are not offered.
   assert.equal(html.includes("value=\"transformation_drill\""), false);
   assert.equal(html.includes("value=\"vocabulary_drill\""), false);

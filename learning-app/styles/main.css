@@ -136,6 +136,21 @@ html.route-library #libraryView {
   color: var(--ink);
 }
 
+.memorization-title-fields {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper-soft);
+}
+
+.memorization-hint-status {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
 @media (max-width: 899px) {
   .memorization-meaning-row {
     grid-template-columns: 1fr;
