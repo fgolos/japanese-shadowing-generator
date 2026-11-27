@@ -81,6 +81,7 @@
   let dragging = false;
   let shownEpisodeKey = "";
   let sessionMetaKey = "";
+  let mediaArtworkRequest = 0;
   let lastPositionStateAt = 0;
   const cards = new Map();
 
@@ -480,9 +481,33 @@
     }
   }
 
+  function createMediaArtwork(record) {
+    return new Promise((resolve, reject) => {
+      const image = new window.Image();
+      image.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 480;
+          canvas.height = 480;
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("Canvas 2D is unavailable");
+          context.drawImage(image, 0, 0, 480, 480);
+          const artwork = canvas.toDataURL("image/png");
+          if (!artwork.startsWith("data:image/png;base64,")) throw new Error("PNG artwork is unavailable");
+          resolve(artwork);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      image.onerror = () => reject(new Error("Episode cover could not be decoded"));
+      image.src = Cover.dataUrl(record);
+    });
+  }
+
   // The lock-screen / system card must not outlive the signed-in screen: the title of a private episode would stay there.
   function clearMediaSession() {
     sessionMetaKey = "";
+    mediaArtworkRequest += 1;
     const session = typeof navigator !== "undefined" ? navigator.mediaSession : null;
     if (!session) return;
     try {
@@ -503,11 +528,30 @@
       const key = `${state.episode.id}:${state.episode.revision}`;
       if (key !== sessionMetaKey && typeof window.MediaMetadata === "function") {
         sessionMetaKey = key;
+        const request = ++mediaArtworkRequest;
         session.metadata = new window.MediaMetadata({
           title: state.episode.title,
           artist: "Мой японский",
-          album: "Занятия",
-          artwork: [{ src: Cover.dataUrl(state.episode), sizes: "480x480", type: "image/svg+xml" }]
+          album: "Занятия"
+        });
+        createMediaArtwork(state.episode).then((artwork) => {
+          const current = player.getState().episode;
+          if (request !== mediaArtworkRequest || key !== sessionMetaKey || $("catalog-panel").hidden ||
+            !current || `${current.id}:${current.revision}` !== key) return;
+          session.metadata = new window.MediaMetadata({
+            title: state.episode.title,
+            artist: "Мой японский",
+            album: "Занятия",
+            artwork: [{ src: artwork, sizes: "480x480", type: "image/png" }]
+          });
+        }).catch(() => {
+          const current = player.getState().episode;
+          if (request === mediaArtworkRequest && key === sessionMetaKey && !$("catalog-panel").hidden &&
+            current && `${current.id}:${current.revision}` === key) {
+            if (!$("status").textContent) {
+              setStatus("Обложку для экрана блокировки подготовить не удалось; воспроизведение продолжается.", false);
+            }
+          }
         });
       }
       session.playbackState = state.playing ? "playing" : "paused";

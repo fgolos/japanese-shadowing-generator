@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const { JSDOM } = require("jsdom");
 
 const Player = require("../../listener/js/player.js");
@@ -488,6 +489,91 @@ function addEpisode(mock, id, extra = {}) {
   mock.episodes.set(id, row);
   mock.objects.set(row.audio_path, bytes);
   return row;
+}
+
+function pngCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const name = Buffer.from(type);
+  const chunk = Buffer.alloc(data.length + 12);
+  chunk.writeUInt32BE(data.length, 0);
+  name.copy(chunk, 4);
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(pngCrc32(Buffer.concat([name, data])), data.length + 8);
+  return chunk;
+}
+
+function pngDataUrl(width, height, color) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const row = Buffer.alloc(width * 4 + 1);
+  for (let x = 0; x < width; x += 1) row.set([color, color ^ 0xff, 160, 255], x * 4 + 1);
+  const pixels = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y += 1) row.copy(pixels, y * row.length);
+  const bytes = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", zlib.deflateSync(pixels)),
+    pngChunk("IEND", Buffer.alloc(0))
+  ]);
+  return `data:image/png;base64,${bytes.toString("base64")}`;
+}
+
+function installMediaArtwork(page) {
+  const card = { metadata: null, playbackState: "none", position: "unset" };
+  const pendingImages = [];
+  const canvasSources = new WeakMap();
+  const session = {
+    get metadata() { return card.metadata; }, set metadata(value) { card.metadata = value; },
+    get playbackState() { return card.playbackState; }, set playbackState(value) { card.playbackState = value; },
+    setActionHandler() {}, setPositionState(value) { card.position = value === undefined ? null : value; }
+  };
+  Object.defineProperty(page.window.navigator, "mediaSession", { configurable: true, value: session });
+  page.window.MediaMetadata = function MediaMetadata(init) { Object.assign(this, init); };
+  page.window.Image = function Image() {
+    Object.defineProperty(this, "src", {
+      configurable: true,
+      get() { return this.source; },
+      set(value) { this.source = value; pendingImages.push(this); }
+    });
+  };
+  page.window.HTMLCanvasElement.prototype.getContext = function getContext() {
+    return { drawImage: (image) => canvasSources.set(this, image.src) };
+  };
+  page.window.HTMLCanvasElement.prototype.toDataURL = function toDataURL(type) {
+    assert.equal(type, "image/png");
+    const color = crypto.createHash("sha256").update(canvasSources.get(this)).digest()[0];
+    return pngDataUrl(this.width, this.height, color);
+  };
+  return {
+    card,
+    pendingImages,
+    async completeImage(index) {
+      pendingImages[index].onload();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    failImage(index) { pendingImages[index].onerror(); }
+  };
+}
+
+function pngDimensions(dataUrl) {
+  assert.match(dataUrl, /^data:image\/png;base64,/);
+  const bytes = Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+  assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(bytes.readUInt32BE(8), 13, "the PNG starts with a 13-byte IHDR chunk");
+  assert.equal(bytes.toString("ascii", 12, 16), "IHDR");
+  assert.equal(bytes.readUInt32BE(29), pngCrc32(bytes.subarray(12, 29)), "the IHDR chunk checksum is valid");
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
 // A browser media element, as far as the page needs one.
@@ -1101,16 +1187,10 @@ test("signing out leaves at once: with the server's logout call hung, the privat
   });
 });
 
-test("signing out, and a session that ends, clear the lock-screen card; no private title is left in the system's media controls", async () => {
+test("the system card gets a square PNG for the current episode and stale artwork never returns after sign-out or session expiry", async () => {
   await withPage({}, async (page) => {
-    const card = { metadata: null, playbackState: "none", position: "unset" };
-    const session = {
-      get metadata() { return card.metadata; }, set metadata(value) { card.metadata = value; },
-      get playbackState() { return card.playbackState; }, set playbackState(value) { card.playbackState = value; },
-      setActionHandler() {}, setPositionState(value) { card.position = value === undefined ? null : value; }
-    };
-    Object.defineProperty(page.window.navigator, "mediaSession", { configurable: true, value: session });
-    page.window.MediaMetadata = function MediaMetadata(init) { Object.assign(this, init); };
+    const media = installMediaArtwork(page);
+    const { card } = media;
     // The page reads navigator.mediaSession at call time, so it can be installed after the scripts ran.
     await page.library();
     page.cards()[0].click();
@@ -1118,16 +1198,21 @@ test("signing out, and a session that ends, clear the lock-screen card; no priva
     page.tick(30);
     await until(() => card.metadata && card.metadata.title === "Слушаю и повторяю: ～たら", "the lock-screen title");
     assert.equal(card.playbackState, "playing");
-    const firstArtwork = card.metadata.artwork[0].src;
-    assert.equal(firstArtwork, page.cards()[0].querySelector(".episode-cover").src, "system artwork matches the local episode cover");
-    assert.equal(card.metadata.artwork[0].sizes, "480x480");
-    assert.equal(card.metadata.artwork[0].type, "image/svg+xml");
+    await until(() => media.pendingImages.length === 1, "the local cover conversion");
+    assert.equal(media.pendingImages[0].src, page.cards()[0].querySelector(".episode-cover").src, "the system cover uses the same SVG as the library");
 
     page.cards()[1].click();
     await until(() => card.metadata && card.metadata.title === "Повторение: уроки 23–25", "the next lock-screen title");
+    await until(() => media.pendingImages.length === 2, "the next cover conversion");
+    assert.equal(media.pendingImages[1].src, page.cards()[1].querySelector(".episode-cover").src);
+    assert.equal(card.metadata.artwork, undefined, "the old cover is removed while the new episode is converted");
+    await media.completeImage(1);
     const nextArtwork = card.metadata.artwork[0].src;
-    assert.equal(nextArtwork, page.cards()[1].querySelector(".episode-cover").src, "the system card gets the newly selected episode cover");
-    assert.notEqual(nextArtwork, firstArtwork, "the previous episode cover is not retained");
+    assert.deepEqual(pngDimensions(nextArtwork), { width: 480, height: 480 }, "the media card receives a real 480x480 PNG");
+    assert.equal(card.metadata.artwork[0].sizes, "480x480");
+    assert.equal(card.metadata.artwork[0].type, "image/png");
+    await media.completeImage(0);
+    assert.equal(card.metadata.artwork[0].src, nextArtwork, "a late conversion cannot restore the previous episode's cover");
 
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "sign-out");
@@ -1139,6 +1224,7 @@ test("signing out, and a session that ends, clear the lock-screen card; no priva
     await page.library();
     page.cards()[1].click();
     await until(() => !page.audio().paused, "playback");
+    await until(() => media.pendingImages.length === 3, "the cover conversion before session expiry");
     await until(() => card.metadata && /Повторение/.test(card.metadata.title), "the title again");
     page.mock.faults.push({ match: (method, p) => method === "POST" && p.startsWith("/storage/v1/object/sign/"), status: 401, times: 1, body: { msg: "invalid JWT" } });
     page.pass(12 * 60 * 1000);
@@ -1147,8 +1233,62 @@ test("signing out, and a session that ends, clear the lock-screen card; no priva
     await until(() => !page.$("login-panel").hidden, "the sign-in screen after the session ended");
     assert.equal(card.metadata, null, "cleared when the session ended too");
     assert.equal(card.playbackState, "none");
+    await media.completeImage(2);
+    assert.equal(card.metadata, null, "an in-flight conversion cannot restore artwork after the session ends");
   });
 });
+
+test("a failed local artwork conversion leaves playback running", async () => {
+  await withPage({}, async (page) => {
+    const media = installMediaArtwork(page);
+    await page.library();
+    page.cards()[0].click();
+    await until(() => !page.audio().paused, "playback");
+    await until(() => media.pendingImages.length === 1, "the local cover conversion");
+    media.failImage(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(page.audio().paused, false);
+    assert.equal(media.card.playbackState, "playing");
+    assert.equal(media.card.metadata.title, "Слушаю и повторяю: ～たら");
+    assert.equal(media.card.metadata.artwork, undefined, "a failed optional cover conversion leaves metadata text-only");
+    assert.match(page.$("status").textContent, /подготовить не удалось.*воспроизведение продолжается/i);
+
+    page.$("status").textContent = "Не удалось обновить ссылку";
+    page.$("status").classList.add("error");
+    page.cards()[1].click();
+    await until(() => media.pendingImages.length === 2, "the next local cover conversion");
+    media.failImage(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(page.$("status").textContent, "Не удалось обновить ссылку");
+    assert.equal(page.$("status").classList.contains("error"), true, "an artwork failure must not clear the active error styling");
+  });
+});
+
+test("late artwork failures after an episode switch or sign-out do not replace the current status", async () => {
+  await withPage({}, async (page) => {
+    const media = installMediaArtwork(page);
+    await page.library();
+    page.cards()[0].click();
+    await until(() => media.pendingImages.length === 1, "the first local cover conversion");
+
+    page.cards()[1].click();
+    await until(() => media.card.metadata && media.card.metadata.title === "Повторение: уроки 23–25", "the second lock-screen title");
+    await until(() => media.pendingImages.length === 2, "the second local cover conversion");
+    const statusAfterSwitch = page.$("status").textContent;
+    media.failImage(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(page.$("status").textContent, statusAfterSwitch, "a stale failure is ignored after an episode switch");
+
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "sign-out");
+    const statusAfterSignOut = page.$("status").textContent;
+    media.failImage(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(page.$("status").textContent, statusAfterSignOut, "a pending failure cannot overwrite the sign-out status");
+    assert.equal(media.card.metadata, null);
+  });
+});
+
 test("when the browser refuses to start without a tap, the page asks for the tap instead of showing an error", async () => {
   await withPage({}, async (page) => {
     await page.library();
