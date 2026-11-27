@@ -24,7 +24,8 @@
     DIALOGUE_PRACTICE: "dialogue_practice",
     VOCABULARY_DRILL: "vocabulary_drill",
     GUIDED_GRAMMAR_LESSON: "guided_grammar_lesson",
-    ACTIVE_PRODUCTION_DRILL: "active_production_drill"
+    ACTIVE_PRODUCTION_DRILL: "active_production_drill",
+    OWN_TEXT_MEMORIZATION: "own_text_memorization"
   });
 
   const REFERENCE_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -114,6 +115,139 @@
     const hasText = Boolean(String(source.text || "").trim());
     const hasImage = Boolean(source.hasImage);
     return hasText || hasImage;
+  }
+
+  function splitJapaneseSentences(block) {
+    const text = String(block || "");
+    const sentences = [];
+    let current = "";
+    for (const char of text) {
+      current += char;
+      if (char === "。" || char === "！" || char === "？") {
+        if (current.trim()) {
+          sentences.push(current);
+        }
+        current = "";
+      }
+    }
+    if (current.trim()) {
+      sentences.push(current);
+    }
+    return sentences;
+  }
+
+  function buildOwnTextMemorizationPreview(sourceText) {
+    const original = String(sourceText || "");
+    const blocks = original.split(/\r?\n[ \t]*(?:\r?\n)+/).map(function (block) {
+      return block.replace(/^\s+|\s+$/g, "");
+    }).filter(Boolean);
+    let title = "";
+    let paragraphBlocks = blocks.slice();
+    if (paragraphBlocks.length > 1) {
+      const first = paragraphBlocks[0];
+      if (!/[。！？]/u.test(first) && first.length <= 30) {
+        title = first;
+        paragraphBlocks = paragraphBlocks.slice(1);
+      }
+    }
+
+    let sentencesSeen = 0;
+    const paragraphs = paragraphBlocks.map(function (block, paragraphIndex) {
+      const sentences = splitJapaneseSentences(block).filter(function (sentence) {
+        return Boolean(sentence.trim());
+      }).map(function (sentence) {
+        sentencesSeen += 1;
+        return { id: "S" + String(sentencesSeen), text: sentence };
+      });
+      return { id: "P" + String(paragraphIndex + 1), text: block, sentences: sentences };
+    });
+    const sentences = paragraphs.reduce(function (all, paragraph) {
+      return all.concat(paragraph.sentences);
+    }, []);
+
+    const warnings = [];
+    if (!title && original.trim()) {
+      warnings.push("Название не отделено отдельной строкой от абзацев. Проверьте границы текста.");
+    }
+    if (paragraphBlocks.length < 2) {
+      warnings.push("Границы абзацев не обозначены пустыми строками. Проверьте, нужно ли разделить текст на абзацы.");
+    }
+    for (const paragraph of paragraphs) {
+      if (paragraph.sentences.length === 0) {
+        warnings.push("В " + paragraph.id + " не найдено предложение с границей 。、！？ или 。。 Проверьте разбиение.");
+      } else if (paragraph.sentences.length === 1 && !/[。！？]$/u.test(paragraph.text)) {
+        warnings.push(paragraph.id + " может содержать несколько предложений без ясного знака конца.");
+      }
+    }
+
+    const stages = [
+      {
+        id: "full-read",
+        title: "1. Полное чтение",
+        voice: "JA 1.0 · Nanami",
+        items: [title ? { kind: "title", id: "T", text: title } : null]
+          .concat(paragraphs.map(function (paragraph) {
+            return { kind: "paragraph", id: paragraph.id, text: paragraph.text };
+          }))
+          .filter(Boolean)
+      },
+      {
+        id: "sentence-drill",
+        title: "2. Повторение каждого предложения",
+        voice: "RU 1.0 · Svetlana / JA 0.8 · Nanami / JA 1.0 · Nanami",
+        items: sentences.map(function (sentence) {
+          return {
+            kind: "sentence",
+            id: sentence.id,
+            text: sentence.text,
+            meaning: "",
+            steps: ["RU 1.0: смысл не заполнен", "JA 0.8: " + sentence.id + ", пауза 12 с", "JA 1.0: " + sentence.id + ", пауза 10 с"]
+          };
+        })
+      },
+      {
+        id: "self-recall",
+        title: "3. Вспомнить предложение самостоятельно",
+        voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
+        items: sentences.map(function (sentence) {
+          return {
+            kind: "sentence",
+            id: sentence.id,
+            text: sentence.text,
+            meaning: "",
+            steps: ["RU 1.0: смысл не заполнен", "Пауза 12 с", "JA 1.0: точный оригинал " + sentence.id]
+          };
+        })
+      },
+      {
+        id: "paragraph-recall",
+        title: "4. Вспомнить по абзацам",
+        voice: "JA 1.0 · Nanami",
+        items: paragraphs.map(function (paragraph) {
+          const hint = paragraph.sentences.length ? paragraph.sentences[0].text : paragraph.text;
+          return {
+            kind: "paragraph",
+            id: paragraph.id,
+            text: paragraph.text,
+            steps: ["JA 1.0: начало — " + hint, "Пауза 30 с", "JA 1.0: весь " + paragraph.id]
+          };
+        })
+      },
+      {
+        id: "full-performance",
+        title: "5. Выступление целиком",
+        voice: "JA 1.0 · Nanami",
+        items: [
+          { kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] },
+          { kind: "pause", id: "pause", text: "Пауза 90 с для выступления" },
+          ...paragraphs.map(function (paragraph) {
+            return { kind: "paragraph", id: paragraph.id, text: paragraph.text, steps: ["JA 1.0: " + paragraph.id] };
+          })
+        ]
+      }
+    ];
+
+    return { original: original, title: title, paragraphs: paragraphs, sentences: sentences, warnings: warnings, stages: stages };
   }
 
   // Map an episode's saved source inputs onto what the create form can hold.
@@ -580,6 +714,8 @@
     REFERENCE_IMAGE_MAX_TOTAL_BYTES,
     buildUniversalEpisodeRequestPayload,
     isUniversalEpisodeRequestReady,
+    splitJapaneseSentences,
+    buildOwnTextMemorizationPreview,
     buildReusedInputsFormModel,
     planReferenceImageAdditions,
     describeReferenceImageLimits,
@@ -701,6 +837,12 @@
     practiceFormatHelp: document.getElementById("practiceFormatHelp"),
     practiceFormatStatus: document.getElementById("practiceFormatStatus"),
     generateBtn: document.getElementById("generateBtn"),
+    memorizationPreview: document.getElementById("memorizationPreview"),
+    memorizationPreviewNotice: document.getElementById("memorizationPreviewNotice"),
+    memorizationPreviewWarning: document.getElementById("memorizationPreviewWarning"),
+    memorizationSourceContent: document.getElementById("memorizationSourceContent"),
+    memorizationMeaningFields: document.getElementById("memorizationMeaningFields"),
+    memorizationStages: document.getElementById("memorizationStages"),
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
     mixedReviewSummary: document.getElementById("mixedReviewSummary"),
@@ -1342,6 +1484,7 @@
           state.pendingReuseRequest = null;
           if (dom.practiceFormatSelect) {
             dom.practiceFormatSelect.value = format;
+            applyOwnTextMemorizationMode();
           }
           updateGenerationFormState();
         },
@@ -1458,6 +1601,9 @@
 
     if (dom.universalTextInput) {
       dom.universalTextInput.addEventListener("input", function () {
+        if (dom.memorizationPreview) {
+          dom.memorizationPreview.hidden = true;
+        }
         updateGenerateButtonState();
       });
     }
@@ -1468,6 +1614,7 @@
         if (state.mixedReview && getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL) {
           setMixedReviewIntent(null);
         }
+        applyOwnTextMemorizationMode();
         updateGenerateButtonState();
       });
     }
@@ -2690,18 +2837,140 @@
       return;
     }
 
+    applyOwnTextMemorizationMode();
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
+    const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     const ready = isUniversalEpisodeRequestReady({
       text,
       hasImage: state.referenceImages.length > 0,
       isGenerating: state.isGenerating
     });
     dom.generateBtn.disabled = !ready;
-    dom.generateBtn.textContent = state.reuseSource ? "Создать как новое" : "Создать занятие";
+    dom.generateBtn.textContent = ownTextMode
+      ? "Показать план"
+      : (state.reuseSource ? "Создать как новое" : "Создать занятие");
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
       dom.regenerateBtn.hidden = !state.reuseSource;
       dom.regenerateBtn.disabled = !ready || !state.reuseSource;
+    }
+  }
+
+  function escapeOwnTextPreview(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function applyOwnTextMemorizationMode() {
+    const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
+    const label = document.querySelector('label[for="universalTextInput"]');
+    const help = dom.universalTextHelp;
+    const imageField = document.getElementById("universalImageField");
+    const studyCard = document.getElementById("studyContextCard");
+    if (label) {
+      label.textContent = ownTextMode ? "Японское сочинение" : "Что вы хотите потренировать?";
+    }
+    if (dom.universalTextInput) {
+      dom.universalTextInput.placeholder = ownTextMode
+        ? "Вставьте название отдельной строкой, затем пустую строку и три абзаца. Например: 私が一番欲しい物"
+        : "Например:\nПотренировать ～といい для выражения надежды.\nВежливо заказать кофе.";
+    }
+    if (help) {
+      help.textContent = ownTextMode
+        ? "Источник хранится неизменным: отделите название и абзацы пустыми строками. Предложение определяется знаками 。！？"
+        : "Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать.";
+    }
+    if (imageField) {
+      imageField.hidden = ownTextMode;
+    }
+    if (studyCard) {
+      studyCard.hidden = ownTextMode;
+    }
+    if (dom.memorizationPreview && !ownTextMode) {
+      dom.memorizationPreview.hidden = true;
+    }
+  }
+
+  function showOwnTextMemorizationPreview() {
+    if (!dom.universalTextInput) {
+      return;
+    }
+    const text = String(dom.universalTextInput.value || "");
+    if (!text.trim()) {
+      showErrors(["Вставьте японское сочинение, прежде чем показывать план."]);
+      return;
+    }
+    const preview = buildOwnTextMemorizationPreview(text);
+    if (dom.errorPanel) {
+      dom.errorPanel.hidden = true;
+    }
+    if (dom.memorizationPreview) {
+      dom.memorizationPreview.hidden = false;
+    }
+    if (dom.memorizationPreviewNotice) {
+      dom.memorizationPreviewNotice.textContent = preview.sentences.length + " "
+        + ruPlural(preview.sentences.length, "предложение", "предложения", "предложений")
+        + ", " + preview.paragraphs.length + " "
+        + ruPlural(preview.paragraphs.length, "абзац", "абзаца", "абзацев")
+        + ". Голоса и паузы — настройки плана, не выполненное аудио.";
+    }
+    if (dom.memorizationPreviewWarning) {
+      if (preview.warnings.length) {
+        dom.memorizationPreviewWarning.hidden = false;
+        dom.memorizationPreviewWarning.innerHTML = "<strong>Проверьте разбиение.</strong><ul><li>"
+          + preview.warnings.map(escapeOwnTextPreview).join("</li><li>")
+          + "</li></ul>";
+      } else {
+        dom.memorizationPreviewWarning.hidden = true;
+        dom.memorizationPreviewWarning.textContent = "";
+      }
+    }
+    if (dom.memorizationSourceContent) {
+      let sourceHtml = "";
+      if (preview.title) {
+        sourceHtml += "<p class=\"memorization-title\"><strong>T.</strong> " + escapeOwnTextPreview(preview.title) + "</p>";
+      }
+      sourceHtml += preview.paragraphs.map(function (paragraph) {
+        const sentenceHtml = paragraph.sentences.map(function (sentence) {
+          return "<li><strong>" + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text) + "</li>";
+        }).join("");
+        return "<article class=\"memorization-paragraph\"><h4>" + escapeOwnTextPreview(paragraph.id) + "</h4><ol>" + sentenceHtml + "</ol></article>";
+      }).join("");
+      dom.memorizationSourceContent.innerHTML = sourceHtml;
+    }
+    if (dom.memorizationMeaningFields) {
+      dom.memorizationMeaningFields.innerHTML = preview.sentences.map(function (sentence) {
+        return "<div class=\"memorization-meaning-row\"><label for=\"meaning-" + escapeOwnTextPreview(sentence.id) + "\"><strong>"
+          + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text)
+          + "</label><input id=\"meaning-" + escapeOwnTextPreview(sentence.id) + "\" class=\"input\" type=\"text\" placeholder=\"Русский смысл не заполнен\">"
+          + "<span class=\"memorization-meaning-status\">Неподтверждено / не заполнено</span></div>";
+      }).join("");
+    }
+    if (dom.memorizationStages) {
+      dom.memorizationStages.innerHTML = preview.stages.map(function (stage) {
+        const itemsHtml = stage.items.map(function (item) {
+          if (!item) {
+            return "";
+          }
+          if (item.kind === "sentence") {
+            return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> " + escapeOwnTextPreview(item.text)
+              + "<span class=\"memorization-reference\">" + item.steps.map(escapeOwnTextPreview).join(" → ") + "</span></li>";
+          }
+          if (item.kind === "pause") {
+            return "<li class=\"memorization-pause\">" + escapeOwnTextPreview(item.text) + "</li>";
+          }
+          return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> "
+            + escapeOwnTextPreview(item.text)
+            + (item.steps ? "<span class=\"memorization-reference\">" + item.steps.map(escapeOwnTextPreview).join(" → ") + "</span>" : "")
+            + "</li>";
+        }).join("");
+        return "<article class=\"memorization-stage\"><h3>" + escapeOwnTextPreview(stage.title) + "</h3>"
+          + "<p class=\"memorization-voice\"><strong>Голоса:</strong> " + escapeOwnTextPreview(stage.voice) + "</p>"
+          + "<ol>" + itemsHtml + "</ol></article>";
+      }).join("");
     }
   }
 
@@ -3082,6 +3351,10 @@
   }
 
   async function onGenerateClicked() {
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      showOwnTextMemorizationPreview();
+      return;
+    }
     await startGeneration({});
   }
 

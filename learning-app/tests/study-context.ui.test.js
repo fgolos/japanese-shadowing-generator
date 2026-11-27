@@ -161,6 +161,33 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
   });
 });
 
+test("own-text memorization shows a read-only 8-sentence preview and sends no generation request", async () => {
+  await withPage(async (page) => {
+    const original = "私が一番欲しい物\n\n"
+      + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+      + "日本が大好きですが、リトアニアからとても遠いです。\n"
+      + "それに、飛行機のチケットは高いです。\n\n"
+      + "このドアがあったら、毎日日本へ行くことができます。\n"
+      + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+      + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+      + "日本人とたくさん話したいです。\n"
+      + "そうしたら、日本語も上手になると思います。";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", original);
+    assert.equal(page.byId("generateBtn").textContent, "Показать план");
+    assert.equal(page.byId("universalImageField").hidden, true);
+    page.click("generateBtn");
+
+    assert.equal(page.byId("memorizationPreview").hidden, false);
+    assert.match(page.byId("memorizationPreviewNotice").textContent, /8 предложений, 3 абзаца/);
+    assert.match(page.byId("memorizationSourceContent").textContent, /私が一番欲しい物/);
+    assert.equal(page.byId("memorizationSourceContent").querySelectorAll(".memorization-paragraph").length, 3);
+    assert.equal(page.byId("memorizationStages").querySelectorAll(".memorization-stage").length, 5);
+    assert.match(page.document.querySelector(".memorization-unavailable").textContent, /пока недоступно/);
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
 test("Practice current lesson prepares a visible, editable request with Active Production Drill and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
@@ -999,14 +1026,15 @@ test("the creation page is Russian: labels, accessibility names, formats and the
     assert.deepEqual([...leftovers], [], "no English UI text");
     assert.equal(page.document.documentElement.getAttribute("lang"), "ru");
 
-    // Exactly Auto plus the four accepted formats, by their Russian names; the retired two are not offered.
+    // Exactly Auto, the four accepted formats and the experimental preview; the retired two are not offered.
     const formats = [...page.byId("practiceFormatSelect").options].map((option) => [option.value, option.textContent]);
     assert.deepEqual(formats, [
       ["auto", "Авто"],
       ["active_production_drill", "Говорю сам"],
       ["guided_grammar_lesson", "Разбираю грамматику"],
       ["progressive_sentence_drill", "Слушаю и повторяю"],
-      ["dialogue_practice", "Диалоги"]
+      ["dialogue_practice", "Диалоги"],
+      ["own_text_memorization", "Экспериментально: выучить свой текст"]
     ]);
   });
 });

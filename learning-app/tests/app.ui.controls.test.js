@@ -3,7 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { describeReferenceImageLimits } = require("../scripts/app.js");
+const {
+  describeReferenceImageLimits,
+  splitJapaneseSentences,
+  buildOwnTextMemorizationPreview
+} = require("../scripts/app.js");
 
 function readIndexHtml() {
   const filePath = path.join(__dirname, "..", "index.html");
@@ -38,6 +42,66 @@ test("mode selector and removed static regression option are not exposed", () =>
   assert.equal(html.includes("id=\"modeSelect\""), false);
   assert.equal(html.includes("Milestone 1 static regression"), false);
   assert.equal(html.includes("id=\"modeHelp\""), false);
+});
+
+test("memorization preview option and read-only preview surface are present", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("value=\"own_text_memorization\""));
+  assert.ok(html.includes("Экспериментально: выучить свой текст"));
+  assert.ok(html.includes("id=\"memorizationPreview\""));
+  assert.ok(html.includes("Создание аудио по этому плану пока недоступно"));
+  assert.ok(html.includes("не создают перевод автоматически"));
+});
+
+test("memorization preview preserves title, 8 sentences and 3 paragraph boundaries", () => {
+  const original = "私が一番欲しい物\n\n"
+    + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+    + "日本が大好きですが、リトアニアからとても遠いです。\n"
+    + "それに、飛行機のチケットは高いです。\n\n"
+    + "このドアがあったら、毎日日本へ行くことができます。\n"
+    + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+    + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+    + "日本人とたくさん話したいです。\n"
+    + "そうしたら、日本語も上手になると思います。";
+  const preview = buildOwnTextMemorizationPreview(original);
+
+  assert.equal(preview.original, original);
+  assert.equal(preview.title, "私が一番欲しい物");
+  assert.equal(preview.sentences.length, 8);
+  assert.equal(preview.paragraphs.length, 3);
+  assert.deepEqual(preview.sentences.map((sentence) => sentence.id), ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]);
+  assert.deepEqual(preview.stages.map((stage) => stage.id), [
+    "full-read",
+    "sentence-drill",
+    "self-recall",
+    "paragraph-recall",
+    "full-performance"
+  ]);
+  assert.deepEqual(preview.paragraphs.map((paragraph) => paragraph.sentences.length), [3, 3, 2]);
+  assert.equal(preview.warnings.length, 0);
+});
+
+test("memorization sentence splitting keeps Japanese punctuation and warns on unclear blocks", () => {
+  assert.deepEqual(splitJapaneseSentences("私は学生です。日本語を勉強しています！"), [
+    "私は学生です。",
+    "日本語を勉強しています！"
+  ]);
+  const preview = buildOwnTextMemorizationPreview("私の文章です");
+  assert.equal(preview.sentences.length, 1);
+  assert.equal(preview.original, "私の文章です");
+  assert.ok(preview.warnings.length > 0);
+});
+
+test("memorization preview recognizes CRLF title and paragraph separators", () => {
+  const preview = buildOwnTextMemorizationPreview(
+    "私が一番欲しい物\r\n\r\n私は学生です。\r\n日本語を勉強します。\r\n\r\n明日も勉強します。"
+  );
+
+  assert.equal(preview.title, "私が一番欲しい物");
+  assert.equal(preview.paragraphs.length, 2);
+  assert.equal(preview.sentences.length, 3);
+  assert.equal(preview.warnings.length, 0);
 });
 
 test("obsolete generated-lesson option is not exposed in generation format control", () => {
@@ -114,7 +178,7 @@ test("legacy manual grammar, vocabulary, and free topic controls are removed", (
   assert.equal(html.includes("id=\"topicInput\""), false);
 });
 
-test("only Auto and the four accepted practice formats are listed, by their Russian names", () => {
+test("only Auto, the four accepted practice formats and the experimental preview are listed", () => {
   const html = readIndexHtml();
 
   assert.match(html, /value="auto" selected>Авто</);
@@ -122,7 +186,8 @@ test("only Auto and the four accepted practice formats are listed, by their Russ
   assert.match(html, /value="guided_grammar_lesson">Разбираю грамматику</);
   assert.match(html, /value="progressive_sentence_drill">Слушаю и повторяю</);
   assert.match(html, /value="dialogue_practice">Диалоги</);
-  assert.equal((html.match(/<option value="[a-z_]+"/g) || []).filter((option) => !/short|normal|long|auto/.test(option)).length, 4);
+  assert.match(html, /value="own_text_memorization">Экспериментально: выучить свой текст</);
+  assert.equal((html.match(/<option value="[a-z_]+"/g) || []).filter((option) => !/short|normal|long|auto/.test(option)).length, 5);
   // The two retired formats keep their generators but are not offered.
   assert.equal(html.includes("value=\"transformation_drill\""), false);
   assert.equal(html.includes("value=\"vocabulary_drill\""), false);

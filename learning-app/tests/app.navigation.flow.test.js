@@ -83,7 +83,7 @@ test("universal text input updates the generate button state on input", () => {
 
   assert.match(
     source,
-    /dom\.universalTextInput\.addEventListener\("input", function \(\) \{\s+updateGenerateButtonState\(\);\s+\}\);/m
+    /dom\.universalTextInput\.addEventListener\("input", function \(\) \{\s+(?:if \(dom\.memorizationPreview\) \{\s+dom\.memorizationPreview\.hidden = true;\s+\}\s+)?updateGenerateButtonState\(\);\s+\}\);/m
   );
   // The universal multi-line textarea must NOT submit on Enter.
   assert.equal(source.includes("dom.topicInput.addEventListener(\"keydown\""), false);

@@ -214,6 +214,7 @@
               <option value="guided_grammar_lesson">Разбираю грамматику</option>
               <option value="progressive_sentence_drill">Слушаю и повторяю</option>
               <option value="dialogue_practice">Диалоги</option>
+              <option value="own_text_memorization">Экспериментально: выучить свой текст</option>
             </select>
             <p id="practiceFormatHelp" class="help-text">В режиме «Авто» ИИ сам выберет самый подходящий формат для вашего материала.</p>
             <p id="practiceFormatStatus" class="help-text" hidden></p>
@@ -225,6 +226,25 @@
           <button id="regenerateBtn" class="button" type="button" hidden disabled>Создать это занятие заново</button>
         </div>
         </fieldset>
+
+        <section id="memorizationPreview" class="memorization-preview" hidden aria-live="polite">
+          <div class="memorization-preview-header">
+            <h2>Предпросмотр плана выучивания</h2>
+            <p id="memorizationPreviewNotice" class="help-text" role="status"></p>
+          </div>
+          <div id="memorizationPreviewWarning" class="memorization-warning" role="alert" hidden></div>
+          <section class="memorization-source" aria-labelledby="memorizationSourceTitle">
+            <h3 id="memorizationSourceTitle">Неизменяемый исходник</h3>
+            <div id="memorizationSourceContent"></div>
+          </section>
+          <section class="memorization-meanings" aria-labelledby="memorizationMeaningsTitle">
+            <h3 id="memorizationMeaningsTitle">Русский смысл предложений</h3>
+            <p class="help-text">Поля не подтверждены и не создают перевод автоматически.</p>
+            <div id="memorizationMeaningFields"></div>
+          </section>
+          <div id="memorizationStages" class="memorization-stages"></div>
+          <p class="memorization-unavailable" role="status">Создание аудио по этому плану пока недоступно. Никакой платный вызов, публикация или сохранение недоделанного эпизода не выполняются.</p>
+        </section>
 
         <section id="progressPanel" class="progress-panel-inline" hidden>
           <div class="progress-inline-header">
