@@ -68,9 +68,11 @@ Warm paper background, navy accents and restrained red for the playback controls
 - **States:** offline banner, session ended, link could not be renewed, recording gone, recording does not play, browser would not
   start without a tap. Each has its own Russian text; none of them loses the place.
 - Standard media behaviour: one `<audio>` element, `playsinline`, real buttons with names, ≥ 44 px targets, visible focus ring,
-  Media Session metadata (including the locally generated episode cover) and actions (lock screen / headset play, pause, ±15 s,
-  seek) where the browser supports them. Artwork visibility on the iPhone Lock Screen and CarPlay remains device-dependent
-  and requires real-device verification; sending metadata does not guarantee that either surface displays it.
+  Media Session metadata (including the episode's SVG cover rasterized locally as a 480×480 PNG) and actions (lock screen /
+  headset play, pause, ±15 s, seek) where the browser supports them. Rasterization is asynchronous and never gates audio; if it
+  fails, playback continues without system artwork and the page reports the failure without replacing an active status message.
+  Artwork visibility on the iPhone Lock Screen and CarPlay remains device-dependent and requires real-device verification;
+  sending metadata does not guarantee that either surface displays it.
 
 ## Playback rules (`player.js`)
 
@@ -153,7 +155,8 @@ The order matters and each step is the owner's (or a separate release run's) aft
   revision / no timings / damaged timings / timings that do not fit / no connection with a retry, text removed from the page on
   sign-out and a late answer dropped, what is stored in the browser): sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
   renewal paths with the place kept, a long pause, a failed renewal and «Повторить», connection loss, a session ended mid-listening,
-  reload, a removed and a replaced recording, quick taps (never two signing requests at once), a catalog answer that arrives after sign-out, the lock-screen card cleared on sign-out and session end, no autoplay, the modal sheet and keyboard, button names, no secret
+  reload, a removed and a replaced recording, quick taps (never two signing requests at once), a catalog answer that arrives after sign-out, the lock-screen card's actual 480×480 PNG,
+  episode changes, late artwork success and failure, conversion failure without audio interruption, status preservation, and clearing on sign-out and session end, no autoplay, the modal sheet and keyboard, button names, no secret
   or link in the page, nothing leaving the page but the expected requests, no third-party origin.
 - `tests/generation/listener-client.test.js` and `listener-recovery.test.js`: the client, static security
   rules for every file (no keys, no `innerHTML`, no `console`, no inline code, strict CSP), password recovery end to end.
@@ -174,11 +177,11 @@ Only after reviewing this change, and only against a listener build that you dep
 3. Play, pause, drag the slider, −15 s and +15 s work; the clock follows. The red button changes between ▶ and ⏸.
 4. Back to the list: a bar with the title and the place; the episode is marked. Tap it to return.
 5. Lock the screen and unlock; switch to another app and come back: the place is where you left it, nothing starts by itself.
-6. Lock-screen and headset/Bluetooth buttons: play, pause (and ±15 s where the phone offers them). Note exactly what works.
+6. Lock the screen during «Покажи мне Вильнюс»: confirm the **whole square cover** is recognizable, not a small fragment or white tile. Switch to another episode and confirm its cover replaces the first. Check lock-screen and headset/Bluetooth buttons: play, pause (and ±15 s where the phone offers them); note exactly what works.
 7. Leave it paused for more than 10 minutes, then press play: it continues from the same place (a short «Обновляем ссылку»).
 8. Airplane mode in the middle: a clear message, the place kept; turn it off, press «Повторить»: it continues.
 9. Rotate the phone: both the library and the player look right in landscape.
-10. «Выйти», then sign in again; «Забыли пароль?» (optional): the e-mail and the reset page work as before.
+10. «Выйти»: confirm the private title and cover are cleared from the system card, then sign in again; «Забыли пароль?» (optional): the e-mail and the reset page work as before. Repeat the card check after a session expires.
 
 For C2 (the text view), on an episode published **with** its text:
 
