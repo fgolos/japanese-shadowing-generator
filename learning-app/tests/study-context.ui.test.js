@@ -161,6 +161,96 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
   });
 });
 
+test("own-text memorization shows a read-only 8-sentence preview and sends no generation request", async () => {
+  await withPage(async (page) => {
+    const original = "私が一番欲しい物\n\n"
+      + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+      + "日本が大好きですが、リトアニアからとても遠いです。\n"
+      + "それに、飛行機のチケットは高いです。\n\n"
+      + "このドアがあったら、毎日日本へ行くことができます。\n"
+      + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+      + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+      + "日本人とたくさん話したいです。\n"
+      + "そうしたら、日本語も上手になると思います。";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", original);
+    page.choose("memorizationTitleMode", "first_block");
+    assert.equal(page.byId("generateBtn").textContent, "Показать план");
+    assert.equal(page.byId("universalImageField").hidden, true);
+    page.click("generateBtn");
+
+    assert.equal(page.byId("memorizationPreview").hidden, false);
+    assert.match(page.byId("memorizationPreviewNotice").textContent, /8 предложений, 3 абзаца/);
+    assert.match(page.byId("memorizationSourceContent").textContent, /私が一番欲しい物/);
+    assert.equal(page.byId("memorizationSourceContent").querySelectorAll(".memorization-paragraph").length, 3);
+    assert.equal(page.byId("memorizationStages").querySelectorAll(".memorization-stage").length, 5);
+    assert.match(page.document.querySelector(".memorization-unavailable").textContent, /пока недоступно/);
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("own-text title and hint edits remain generic, strict, and current after the preview is rebuilt", async () => {
+  await withPage(async (page) => {
+    const original = "日本へ行こう！\n\n京都へ行きます。週末は本を読みます。\n\n友達に会います。";
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", original);
+
+    const titleMode = page.byId("memorizationTitleMode");
+    assert.equal(titleMode.value, "pending");
+    assert.match(page.byId("memorizationTitleCandidate").textContent, /日本へ行こう/);
+    page.choose("memorizationTitleMode", "none");
+    page.choose("memorizationTitleMode", "pending");
+    page.click("generateBtn");
+    assert.match(page.byId("memorizationPreviewWarning").textContent, /Название не выбрано/);
+    page.choose("memorizationTitleMode", "none");
+
+    const staleHint = "京都へ行きます。週";
+    let hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P2"]');
+    hint.value = staleHint;
+    hint.dispatchEvent(new page.document.defaultView.Event("input", { bubbles: true }));
+    assert.match(page.document.querySelector('[data-hint-status-for="P2"]').textContent, /Не проверено/);
+    assert.match(page.byId("memorizationPreviewWarning").textContent, /P2: подсказка/);
+
+    page.choose("memorizationTitleMode", "first_block");
+    assert.equal(page.byId("memorizationSourceContent").querySelector(".memorization-title").textContent.includes("日本へ行こう！"), true);
+    hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P1"]');
+    assert.notEqual(hint.value, staleHint, "title changes clear paragraph-keyed hints before IDs shift");
+    assert.match(page.document.querySelector('[data-hint-status-for="P1"]').textContent, /Проверено/);
+
+    hint.value = "京都へ";
+    hint.dispatchEvent(new page.document.defaultView.Event("input", { bubbles: true }));
+    page.type("universalTextInput", "東京へ行きます。\n\n友達に会います。");
+    assert.equal(titleMode.value, "pending", "source edits require a fresh title decision");
+    assert.match(page.byId("memorizationTitleCandidate").textContent, /東京へ行きます/);
+    page.click("generateBtn");
+    hint = page.document.querySelector('.memorization-hint-input[data-hint-for="P1"]');
+    assert.notEqual(hint.value, "京都へ", "source edits clear hints from the previous source");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
+test("memorization source is rendered literally in the DOM, including leading newlines and markup-like text", async () => {
+  await withPage(async (page) => {
+    page.choose("practiceFormatSelect", "own_text_memorization");
+    page.type("universalTextInput", "\n  京都へ行きます。 <img src=x onerror=alert(1)>\n\n  友達に会います。  ");
+    const original = page.byId("universalTextInput").value;
+    page.choose("memorizationTitleMode", "none");
+    page.click("generateBtn");
+
+    const source = page.byId("memorizationSourceContent");
+    const originalBlock = source.querySelector(".memorization-original");
+    assert.equal(originalBlock.textContent, original);
+    assert.equal(originalBlock.getAttribute("data-source-start"), "0");
+    assert.equal(originalBlock.getAttribute("data-source-end"), String(original.length));
+    assert.equal(source.querySelector("img"), null, "source markup remains text instead of becoming DOM elements");
+    const sentence = source.querySelector("li[data-source-start]");
+    const start = Number(sentence.getAttribute("data-source-start"));
+    const end = Number(sentence.getAttribute("data-source-end"));
+    assert.equal(original.slice(start, end), "京都へ行きます。");
+    assert.deepEqual(page.generateCalls(), []);
+  });
+});
+
 test("Practice current lesson prepares a visible, editable request with Active Production Drill and starts nothing", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
@@ -999,14 +1089,15 @@ test("the creation page is Russian: labels, accessibility names, formats and the
     assert.deepEqual([...leftovers], [], "no English UI text");
     assert.equal(page.document.documentElement.getAttribute("lang"), "ru");
 
-    // Exactly Auto plus the four accepted formats, by their Russian names; the retired two are not offered.
+    // Exactly Auto, the four accepted formats and the experimental preview; the retired two are not offered.
     const formats = [...page.byId("practiceFormatSelect").options].map((option) => [option.value, option.textContent]);
     assert.deepEqual(formats, [
       ["auto", "Авто"],
       ["active_production_drill", "Говорю сам"],
       ["guided_grammar_lesson", "Разбираю грамматику"],
       ["progressive_sentence_drill", "Слушаю и повторяю"],
-      ["dialogue_practice", "Диалоги"]
+      ["dialogue_practice", "Диалоги"],
+      ["own_text_memorization", "Экспериментально: выучить свой текст"]
     ]);
   });
 });

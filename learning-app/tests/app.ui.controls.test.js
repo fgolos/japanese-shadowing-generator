@@ -3,7 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { describeReferenceImageLimits } = require("../scripts/app.js");
+const {
+  describeReferenceImageLimits,
+  splitJapaneseSentences,
+  buildOwnTextMemorizationPreview
+} = require("../scripts/app.js");
 
 function readIndexHtml() {
   const filePath = path.join(__dirname, "..", "index.html");
@@ -38,6 +42,206 @@ test("mode selector and removed static regression option are not exposed", () =>
   assert.equal(html.includes("id=\"modeSelect\""), false);
   assert.equal(html.includes("Milestone 1 static regression"), false);
   assert.equal(html.includes("id=\"modeHelp\""), false);
+});
+
+test("memorization preview option and read-only preview surface are present", () => {
+  const html = readIndexHtml();
+
+  assert.ok(html.includes("value=\"own_text_memorization\""));
+  assert.ok(html.includes("Экспериментально: выучить свой текст"));
+  assert.ok(html.includes("id=\"memorizationPreview\""));
+  assert.ok(html.includes("Создание аудио по этому плану пока недоступно"));
+  assert.ok(html.includes("не создают перевод автоматически"));
+});
+
+test("memorization title assignment is explicit and no title text is hardcoded in app logic", () => {
+  const html = readIndexHtml();
+  const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "app.js"), "utf8");
+
+  assert.ok(html.includes("id=\"memorizationTitleMode\""));
+  assert.match(html, /value="pending" selected>Выберите, есть ли название/);
+  assert.match(html, /value="none">Без названия/);
+  assert.match(html, /value="first_block"[^>]*>Первый блок является названием/);
+  assert.equal(source.includes('first.text === "私が一番欲しい物"'), false);
+  assert.equal(source.includes("canonicalHints"), false);
+});
+
+test("memorization mode is fail-closed and read-only in source and UI", () => {
+  const html = readIndexHtml();
+  const sourcePath = path.join(__dirname, "..", "scripts", "app.js");
+  const source = fs.readFileSync(sourcePath, "utf8");
+
+  assert.match(source, /if \(getSelectedPracticeFormatFromDom\(\) === PRACTICE_FORMATS\.OWN_TEXT_MEMORIZATION\) \{\s+hideRegenerateConfirmModal\(\);\s+showOwnTextMemorizationPreview\(\);\s+return;/);
+  assert.ok(source.includes("memorization-original"));
+  assert.ok(source.includes("Неподтверждено / не заполнено"));
+  assert.equal(source.includes("Неподтверждено / не заполнено</span><input"), false);
+  assert.ok(html.includes("Перетащите или вставьте картинки"));
+  assert.equal(source.includes("три абзаца"), false);
+  assert.ok(source.includes("originalBlock.textContent = preview.original"));
+  assert.ok(source.includes("hideRegenerateConfirmModal();"));
+  assert.doesNotMatch(source, /function applyOwnTextMemorizationMode[\s\S]*?clearReferenceImageState\(\);/);
+});
+
+test("memorization preview preserves title, 8 sentences and 3 paragraph boundaries", () => {
+  const original = "私が一番欲しい物\n\n"
+    + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+    + "日本が大好きですが、リトアニアからとても遠いです。\n"
+    + "それに、飛行機のチケットは高いです。\n\n"
+    + "このドアがあったら、毎日日本へ行くことができます。\n"
+    + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+    + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+    + "日本人とたくさん話したいです。\n"
+    + "そうしたら、日本語も上手になると思います。";
+  const preview = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
+
+  assert.equal(preview.original, original);
+  assert.equal(preview.title, "私が一番欲しい物");
+  assert.equal(preview.sentences.length, 8);
+  assert.equal(preview.paragraphs.length, 3);
+  assert.deepEqual(preview.sentences.map((sentence) => sentence.id), ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]);
+  assert.deepEqual(preview.stages.map((stage) => stage.id), [
+    "full-read",
+    "sentence-drill",
+    "self-recall",
+    "paragraph-recall",
+    "full-performance"
+  ]);
+  assert.deepEqual(preview.paragraphs.map((paragraph) => paragraph.sentences.length), [3, 3, 2]);
+  assert.equal(preview.warnings.length, 0);
+});
+
+test("memorization sentence splitting keeps Japanese punctuation and warns on unclear blocks", () => {
+  assert.deepEqual(splitJapaneseSentences("私は学生です。日本語を勉強しています！"), [
+    "私は学生です。",
+    "日本語を勉強しています！"
+  ]);
+  const preview = buildOwnTextMemorizationPreview("私の文章です");
+  assert.equal(preview.sentences.length, 1);
+  assert.equal(preview.original, "私の文章です");
+  assert.ok(preview.warnings.length > 0);
+});
+
+test("memorization preview recognizes CRLF title and paragraph separators", () => {
+  const preview = buildOwnTextMemorizationPreview(
+    "私が一番欲しい物\r\n\r\n私が今一番欲しい物は欲しいです。\r\n日本語を勉強します。\r\n\r\nこのドアがあったら、毎日行きます。",
+    { titleMode: "first_block" }
+  );
+
+  assert.equal(preview.title, "私が一番欲しい物");
+  assert.equal(preview.paragraphs.length, 2);
+  assert.equal(preview.sentences.length, 3);
+  assert.equal(preview.warnings.length, 0);
+});
+
+test("memorization preview does not split punctuation inside Japanese quotes and exposes ranges", () => {
+  const original = "私が一番欲しい物\n\n彼は「行こう！」と言いました。本当！？";
+  const preview = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
+
+  assert.equal(preview.sentences.length, 2);
+  assert.equal(preview.sentences[0].text, "彼は「行こう！」と言いました。");
+  assert.equal(preview.sentences[1].text, "本当！？");
+  assert.equal(preview.original.slice(preview.sentences[0].start, preview.sentences[0].end), preview.sentences[0].text);
+  assert.ok(preview.paragraphs[0].start >= 0);
+  assert.ok(preview.warnings.some((warning) => /Повторные знаки|границ/i.test(warning)));
+});
+
+test("memorization quote boundaries warn and sentence ranges exclude separator whitespace", () => {
+  const original = "彼は言った。「本当です。」次の文です。";
+  const preview = buildOwnTextMemorizationPreview(original);
+  assert.ok(preview.warnings.some((warning) => /кавыч/i.test(warning)));
+
+  const spaced = buildOwnTextMemorizationPreview("私は学生です。 二つ目です。");
+  assert.equal(spaced.sentences.length, 2);
+  assert.equal(spaced.original.slice(spaced.sentences[1].start, spaced.sentences[1].end), spaced.sentences[1].text);
+  assert.equal(spaced.sentences[1].text, "二つ目です。");
+});
+
+test("a short unmarked first block is not falsely promoted to a title", () => {
+  const preview = buildOwnTextMemorizationPreview("私は学生です\n\n明日も来ます。", { titleMode: "pending" });
+  assert.equal(preview.title, "");
+  assert.equal(preview.paragraphs[0].text, "私は学生です");
+  assert.ok(preview.warnings.some((warning) => /название/i.test(warning)));
+});
+
+test("another independent title and hint use the same generic mechanism", () => {
+  const original = "私の趣味\n\n毎日音楽を聞きます。\n\n週末は本を読みます。";
+  const preview = buildOwnTextMemorizationPreview(original, {
+    titleMode: "first_block",
+    hints: { P1: "毎日", P2: "週末" }
+  });
+
+  assert.equal(preview.title, "私の趣味");
+  assert.equal(preview.titleRange.start, 0);
+  assert.equal(preview.paragraphs.length, 2);
+  assert.deepEqual(preview.stages.find((stage) => stage.id === "paragraph-recall").items.map((item) => item.hint), ["毎日", "週末"]);
+});
+
+test("explicit title assignment overrides the recommendation heuristic", () => {
+  const original = "日本へ行こう！\n\n京都へ行きます。\n\n友達に会います。";
+  const explicitTitle = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" });
+  assert.equal(explicitTitle.title, "日本へ行こう！");
+  assert.equal(explicitTitle.paragraphs.length, 2);
+  assert.equal(original.slice(explicitTitle.titleRange.start, explicitTitle.titleRange.end), explicitTitle.title);
+
+  const longTitleText = "これは長くて三十文字を大きく超えるので明示的に選べる必要があります\n\n京都へ行きます。\n\n友達に会います。";
+  const longTitle = buildOwnTextMemorizationPreview(longTitleText, { titleMode: "first_block" });
+  assert.equal(longTitle.title, "これは長くて三十文字を大きく超えるので明示的に選べる必要があります");
+
+  const pending = buildOwnTextMemorizationPreview(original, { titleMode: "pending" });
+  assert.equal(pending.title, "");
+  assert.ok(pending.warnings.some((warning) => /подтвердите|выберите/i.test(warning)));
+
+  const noTitle = buildOwnTextMemorizationPreview(original, { titleMode: "none" });
+  assert.equal(noTitle.title, "");
+  assert.equal(noTitle.warnings.some((warning) => /Название не назначено/.test(warning)), false);
+
+  const singleBlock = buildOwnTextMemorizationPreview("京都へ行きます。", { titleMode: "first_block" });
+  assert.equal(singleBlock.title, "");
+  assert.equal(singleBlock.paragraphs[0].text, "京都へ行きます。");
+  assert.ok(singleBlock.warnings.some((warning) => /назван/i.test(warning)));
+});
+
+test("paragraph hints must be strict prefixes within the first sentence", () => {
+  const original = "毎日音楽を聞きます。週末は本を読みます。";
+  const tooLong = buildOwnTextMemorizationPreview(original, {
+    hints: { P1: "毎日音楽を聞きます。週末" }
+  });
+  assert.equal(tooLong.paragraphs[0].hintVerified, false);
+
+  const unrelated = buildOwnTextMemorizationPreview(original, { hints: { P1: "週末" } });
+  assert.equal(unrelated.paragraphs[0].hintVerified, false);
+
+  const valid = buildOwnTextMemorizationPreview(original, { hints: { P1: "毎日音楽" } });
+  assert.equal(valid.paragraphs[0].hintVerified, true);
+
+  const shortSentence = buildOwnTextMemorizationPreview("京都へ行きます。");
+  assert.ok(shortSentence.paragraphs[0].hint);
+  assert.equal(shortSentence.paragraphs[0].hintVerified, true);
+});
+
+test("memorization preview validates paragraph hints and never adds a fake title", () => {
+  const original = "私が一番欲しい物\n\n私が今一番欲しい物はドラえもんです。\n\nこのドアがあったら、毎日行きます。\n\n日本人とたくさん話したいです。";
+  const preview = buildOwnTextMemorizationPreview(original, {
+    titleMode: "first_block",
+    hints: {
+      P1: "私が今一番欲しい物は",
+      P2: "このドアがあったら、",
+      P3: "日本人とたくさん"
+    }
+  });
+  const paragraphRecall = preview.stages.find((stage) => stage.id === "paragraph-recall");
+
+  assert.deepEqual(paragraphRecall.items.map((item) => item.hint), [
+    "私が今一番欲しい物は",
+    "このドアがあったら、",
+    "日本人とたくさん"
+  ]);
+  assert.deepEqual(paragraphRecall.items.map((item) => item.hintVerified), [true, true, true]);
+
+  const withoutTitle = buildOwnTextMemorizationPreview("私が学生です。\n\n明日も来ます。");
+  const fullPerformance = withoutTitle.stages.find((stage) => stage.id === "full-performance");
+  assert.equal(fullPerformance.items.some((item) => item.id === "T"), false);
+  assert.ok(withoutTitle.warnings.some((warning) => /Название/.test(warning)));
 });
 
 test("obsolete generated-lesson option is not exposed in generation format control", () => {
@@ -114,7 +318,7 @@ test("legacy manual grammar, vocabulary, and free topic controls are removed", (
   assert.equal(html.includes("id=\"topicInput\""), false);
 });
 
-test("only Auto and the four accepted practice formats are listed, by their Russian names", () => {
+test("only Auto, the four accepted practice formats and the experimental preview are listed", () => {
   const html = readIndexHtml();
 
   assert.match(html, /value="auto" selected>Авто</);
@@ -122,7 +326,8 @@ test("only Auto and the four accepted practice formats are listed, by their Russ
   assert.match(html, /value="guided_grammar_lesson">Разбираю грамматику</);
   assert.match(html, /value="progressive_sentence_drill">Слушаю и повторяю</);
   assert.match(html, /value="dialogue_practice">Диалоги</);
-  assert.equal((html.match(/<option value="[a-z_]+"/g) || []).filter((option) => !/short|normal|long|auto/.test(option)).length, 4);
+  assert.match(html, /value="own_text_memorization">Экспериментально: выучить свой текст</);
+  assert.equal((html.match(/<select id="practiceFormatSelect"[\s\S]*?<\/select>/)[0].match(/<option value="[a-z_]+"/g) || []).length, 6);
   // The two retired formats keep their generators but are not offered.
   assert.equal(html.includes("value=\"transformation_drill\""), false);
   assert.equal(html.includes("value=\"vocabulary_drill\""), false);

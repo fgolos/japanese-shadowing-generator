@@ -492,6 +492,117 @@ test("the saved-input menu link opens the creation form with the stored request"
   });
 });
 
+test("reused saved inputs cannot enter generation in own-text preview mode", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedManagedLesson,
+    url: (ids) => `/create?reuseFrom=${ids.managed}`
+  }, async (page) => {
+    await waitFor(() => {
+      const input = page.document.getElementById("universalTextInput");
+      return input && !page.document.getElementById("generateView").hidden && input.value.includes("Synthetic source input");
+    }, "the prefilled reused create form");
+
+    const format = page.document.getElementById("practiceFormatSelect");
+    const regenerateModal = page.document.getElementById("regenerateConfirmModal");
+    page.click("#regenerateBtn");
+    assert.equal(regenerateModal.hidden, false, "the real replace confirmation opens while the source format is active");
+    assert.match(page.document.getElementById("regenerateConfirmMessage").textContent, /Занятие с историей/);
+
+    format.value = "own_text_memorization";
+    page.fire(format, "change");
+
+    const input = page.document.getElementById("universalTextInput");
+    input.value = "私が一番欲しい物\n\n私は学生です。\n\n明日も来ます。";
+    page.fire(input, "input");
+
+    assert.equal(page.document.getElementById("regenerateBtn").hidden, true);
+    assert.equal(page.document.getElementById("regenerateBtn").disabled, true);
+    assert.equal(regenerateModal.hidden, true, "switching to preview closes the stale confirmation");
+    assert.equal(page.document.getElementById("universalImageField").hidden, true);
+
+    page.click("#generateBtn");
+    assert.equal(page.document.getElementById("memorizationPreview").hidden, false);
+
+    page.click("#retryGenerateBtn");
+    page.click("#regenerateConfirmOk");
+    assert.deepEqual(page.generateCalls(), []);
+    assert.equal(page.calls.some((call) => call.method === "POST"), false, "preview dispatch cannot replace or save an episode");
+
+    format.value = "active_production_drill";
+    page.fire(format, "change");
+    assert.equal(page.document.getElementById("universalImageField").hidden, false);
+    assert.match(page.document.getElementById("universalTextHelp").textContent, /Можно приложить только картинку/);
+    assert.equal(page.document.getElementById("regenerateBtn").hidden, false);
+    page.click("#regenerateBtn");
+    assert.equal(regenerateModal.hidden, false, "regenerate confirmation works again in a normal format");
+    page.click("#regenerateConfirmCancel");
+    assert.equal(regenerateModal.hidden, true);
+  });
+});
+
+test("an image-only input is ignored by preview, then its image payload survives the format roundtrip", async () => {
+  const generationBodies = [];
+  await withApp({
+    legacy: true,
+    url: "/create",
+    beforeParse(window) {
+      const originalFetch = window.fetch;
+      window.fetch = async (url, init) => {
+        if (String(url).split("?")[0] === GENERATE_ROUTE) {
+          generationBodies.push(JSON.parse(init.body));
+          return {
+            ok: false,
+            status: 500,
+            headers: { get: () => "application/json" },
+            json: async () => ({ status: "error", retryable: false, errorCodes: ["TEST_FAILURE"] })
+          };
+        }
+        return originalFetch(url, init);
+      };
+    }
+  }, async (page) => {
+    await waitFor(() => !page.document.getElementById("generateView").hidden, "the create form");
+    const format = page.document.getElementById("practiceFormatSelect");
+    const input = page.document.getElementById("universalTextInput");
+    const imageList = page.document.getElementById("universalImageList");
+    const imageSelect = page.document.getElementById("universalImageSelectBtn");
+    const imageInput = page.document.getElementById("universalImageInput");
+    const file = new page.dom.window.File(
+      [Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")],
+      "sample.png",
+      { type: "image/png" }
+    );
+    Object.defineProperty(imageInput, "files", { configurable: true, value: [file] });
+    page.fire(imageInput, "change");
+    await waitFor(() => imageList.querySelector("img"), "the attached image");
+    const imageDataUrl = imageList.querySelector("img").src;
+
+    assert.equal(input.value, "");
+    assert.equal(page.document.getElementById("generateBtn").disabled, false, "the ordinary format accepts image-only input");
+
+    format.value = "own_text_memorization";
+    page.fire(format, "change");
+    assert.equal(page.document.getElementById("generateBtn").disabled, true, "preview readiness ignores images");
+    assert.equal(imageSelect.disabled, true);
+    assert.equal(imageInput.disabled, true);
+    assert.deepEqual(generationBodies, []);
+
+    format.value = "active_production_drill";
+    page.fire(format, "change");
+    assert.equal(imageSelect.disabled, false);
+    assert.equal(imageList.querySelector("img").src, imageDataUrl);
+    input.value = "京都へ行きます。";
+    page.fire(input, "input");
+    page.click("#generateBtn");
+
+    await waitFor(() => generationBodies.length === 1, "the ordinary generation request");
+    await waitFor(() => !page.document.getElementById("errorPanel").hidden, "the mocked request failure to settle");
+    assert.equal(generationBodies[0].input.text, "京都へ行きます。");
+    assert.deepEqual(generationBodies[0].input.images, [{ mimeType: "image/png", dataUrl: imageDataUrl }]);
+  });
+});
+
 for (const action of ["leave", "leave-return", "leave-error", "edit", "format"]) {
   test(`a delayed saved-input response does not override the user's decision to ${action}`, async () => {
     let releaseResponse;

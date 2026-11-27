@@ -348,6 +348,13 @@ test("a retryable generation failure retries the same request and respects a ter
   assert.match(technicalText, /technical validation detail/);
   assert.match(technicalText, /upstream speech provider detail/);
 
+  registry.get("practiceFormatSelect").value = "own_text_memorization";
+  await dispatch("practiceFormatSelect", "change");
+  await dispatch("retryGenerateBtn", "click");
+  assert.equal(requestBodies.length, 1, "a stale retry in preview mode makes no additional generation request");
+
+  registry.get("practiceFormatSelect").value = "progressive_sentence_drill";
+  await dispatch("practiceFormatSelect", "change");
   await dispatch("retryGenerateBtn", "click");
   assert.equal(requestBodies.length, 2);
   assert.deepEqual(requestBodies[1], requestBodies[0]);

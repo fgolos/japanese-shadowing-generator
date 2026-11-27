@@ -188,6 +188,18 @@
           <p id="universalTextHelp" class="help-text">Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать. Можно приложить только картинку.</p>
         </div>
 
+        <section id="memorizationTitleFields" class="memorization-title-fields" hidden>
+          <div class="form-group compact-group">
+            <label for="memorizationTitleMode" class="label">Назначение названия</label>
+            <select id="memorizationTitleMode" class="select">
+              <option value="pending" selected>Выберите, есть ли название</option>
+              <option value="none">Без названия</option>
+              <option value="first_block">Первый блок является названием</option>
+            </select>
+          </div>
+          <p id="memorizationTitleCandidate" class="help-text">Сначала вставьте текст, чтобы увидеть первый блок.</p>
+        </section>
+
         <div id="universalImageField" class="form-group">
           <div class="reference-image-panel">
             <label for="universalImageInput" class="label">Картинки-образцы</label>
@@ -214,6 +226,7 @@
               <option value="guided_grammar_lesson">Разбираю грамматику</option>
               <option value="progressive_sentence_drill">Слушаю и повторяю</option>
               <option value="dialogue_practice">Диалоги</option>
+              <option value="own_text_memorization">Экспериментально: выучить свой текст</option>
             </select>
             <p id="practiceFormatHelp" class="help-text">В режиме «Авто» ИИ сам выберет самый подходящий формат для вашего материала.</p>
             <p id="practiceFormatStatus" class="help-text" hidden></p>
@@ -225,6 +238,25 @@
           <button id="regenerateBtn" class="button" type="button" hidden disabled>Создать это занятие заново</button>
         </div>
         </fieldset>
+
+        <section id="memorizationPreview" class="memorization-preview" hidden aria-live="polite">
+          <div class="memorization-preview-header">
+            <h2>Предпросмотр плана выучивания</h2>
+            <p id="memorizationPreviewNotice" class="help-text" role="status"></p>
+          </div>
+          <div id="memorizationPreviewWarning" class="memorization-warning" role="alert" hidden></div>
+          <section class="memorization-source" aria-labelledby="memorizationSourceTitle">
+            <h3 id="memorizationSourceTitle">Неизменяемый исходник</h3>
+            <div id="memorizationSourceContent"></div>
+          </section>
+          <section class="memorization-meanings" aria-labelledby="memorizationMeaningsTitle">
+            <h3 id="memorizationMeaningsTitle">Русский смысл предложений</h3>
+            <p class="help-text">Поля не подтверждены и не создают перевод автоматически.</p>
+            <div id="memorizationMeaningFields"></div>
+          </section>
+          <div id="memorizationStages" class="memorization-stages"></div>
+          <p class="memorization-unavailable" role="status">Создание аудио по этому плану пока недоступно. Никакой платный вызов, публикация или сохранение недоделанного эпизода не выполняются.</p>
+        </section>
 
         <section id="progressPanel" class="progress-panel-inline" hidden>
           <div class="progress-inline-header">
@@ -252,6 +284,18 @@
           <ul id="errorDetailsList"></ul>
         </details>
       </section>
+
+      <div id="regenerateConfirmModal" class="modal-overlay" role="dialog" aria-modal="true"
+        aria-labelledby="regenerateConfirmTitle" aria-describedby="regenerateConfirmMessage" hidden>
+        <div class="modal-card">
+          <h2 id="regenerateConfirmTitle" class="modal-title">Заменить содержимое занятия?</h2>
+          <p id="regenerateConfirmMessage" class="modal-message"></p>
+          <div class="modal-actions">
+            <button id="regenerateConfirmCancel" class="button" type="button">Отмена</button>
+            <button id="regenerateConfirmOk" class="button primary" type="button">Создать заново</button>
+          </div>
+        </div>
+      </div>
 
     </section>
 
