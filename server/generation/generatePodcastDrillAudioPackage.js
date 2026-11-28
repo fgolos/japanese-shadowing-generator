@@ -15,6 +15,7 @@ const { MP3_OUTPUT } = require("./mp3Config");
 const { calibrateEpisodeDurationFromSynthesis, CALIBRATION_ERROR_CODE } = require("./measuredDurationCalibration");
 const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
 const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
+const { calibrateOwnTextAdaptivePauses, CALIBRATION_ERROR_CODE: OWN_TEXT_PAUSE_CALIBRATION_ERROR_CODE } = require("./ownTextAdaptivePauseCalibration");
 
 function createError(code, message) {
   const error = new Error(message);
@@ -212,6 +213,8 @@ async function generatePodcastDrillAudioPackage(input, options) {
     ? input.playbackSteps
     : null;
   let finalSynthesisPlan = synthesisPlan;
+  let effectiveEpisode = episode;
+  let learnerResponseWindowsByInstance = new Map();
   let measuredDurationBudget = {
     schemaVersion: "duration_budget_v1",
     basis: "measured_synthesis",
@@ -220,6 +223,8 @@ async function generatePodcastDrillAudioPackage(input, options) {
   };
 
   if (
+    episode.episode_type !== "own_text_memorization"
+    &&
     Array.isArray(input.durationBudgetSourcePlaybackSteps)
     && input.durationBudgetSourcePlaybackSteps.length > 0
   ) {
@@ -250,11 +255,39 @@ async function generatePodcastDrillAudioPackage(input, options) {
     }
   }
 
+  if (episode.episode_type === "own_text_memorization"
+    && episode.ownTextMemorization
+    && episode.ownTextMemorization.pausePolicy) {
+    try {
+      const calibrated = calibrateOwnTextAdaptivePauses({
+        episode,
+        playbackSteps: input.playbackSteps || [],
+        playbackInstances: effectivePlaybackInstances,
+        instanceToSynthesis: effectiveInstanceToSynthesis,
+        synthesisRequests: synthesisPlan.synthesisRequests,
+        synthesizedByKey
+      });
+      if (!calibrated) {
+        throw new Error("Adaptive policy unexpectedly unavailable.");
+      }
+      effectiveEpisode = calibrated.episode;
+      finalPlaybackSteps = calibrated.playbackSteps;
+      effectivePlaybackInstances = calibrated.playbackInstances;
+      learnerResponseWindowsByInstance = calibrated.responseWindowsByInstanceId;
+    } catch (_calibrationError) {
+      throw createError(
+        OWN_TEXT_PAUSE_CALIBRATION_ERROR_CODE,
+        "Measured own-text pause calibration failed a required identity, duration or policy invariant."
+      );
+    }
+  }
+
   // 3. Assemble lossless WAV.
   const assembled = assembleLosslessEpisodeWav({
     playbackInstances: effectivePlaybackInstances,
     instanceToSynthesis: effectiveInstanceToSynthesis,
-    synthesizedByKey
+    synthesizedByKey,
+    learnerResponseWindowsByInstance
   });
 
   // 4. Encode and probe MP3.
@@ -268,26 +301,26 @@ async function generatePodcastDrillAudioPackage(input, options) {
 
   // 5. Build timing map (compatible with episodes).
   const sync = buildEpisodeTimingMap(
-    episode,
+    effectiveEpisode,
     effectivePlaybackInstances,
     assembled.timingRecords,
     assembled.totalDurationMs
   );
 
   // 6. Export script text.
-  const script = exportEpisodeScript(episode);
+  const script = exportEpisodeScript(effectiveEpisode);
 
   // 7. Create "synthetic lesson" wrapper for validation.
   // The packageValidator expects a lesson-like structure, so we create one from the episode.
   const syntheticLesson = {
-    title: episode.title,
-    topic: episode.topic,
+    title: effectiveEpisode.title,
+    topic: effectiveEpisode.topic,
     sections: []
   };
 
   // 8. Assemble the package.
   const pkg = {
-    episode,
+    episode: effectiveEpisode,
     playbackInstances: effectivePlaybackInstances,
     finalPlaybackSteps,
     finalSynthesisPlan,

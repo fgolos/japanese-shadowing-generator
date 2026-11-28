@@ -274,6 +274,23 @@ test("memorization preview validates paragraph hints and never adds a fake title
       P3: "日本人とたくさん"
     }
   });
+
+  test("own-text preview shows approximate adaptive windows instead of fixed sentence pauses", () => {
+    const { buildOwnTextMemorizationPreview } = require("../scripts/app");
+    const preview = buildOwnTextMemorizationPreview("京都へ行きます。週末は本を読みます。", {
+      titleMode: "none",
+      hints: { P1: "京都へ" },
+      meanings: { S1: "Я еду в Киото.", S2: "По выходным читаю книги." }
+    });
+    const drill = preview.stages.find((stage) => stage.id === "sentence-drill");
+    const recall = preview.stages.find((stage) => stage.id === "self-recall");
+
+    assert.match(drill.items[0].steps[1], /пауза ≈\d+,\d с \+ сигнал 0,06 с/);
+    assert.match(drill.items[0].steps[2], /пауза ≈\d+,\d с \+ сигнал 0,06 с/);
+    assert.match(recall.items[0].steps[1], /Пауза ≈\d+,\d с \+ сигнал 0,06 с/);
+    assert.equal(drill.items.some((item) => item.steps.some((step) => /пауза (12|10) с/u.test(step))), false);
+    assert.ok(preview.approximatePauseMs > 90000);
+  });
   const paragraphRecall = preview.stages.find((stage) => stage.id === "paragraph-recall");
 
   assert.deepEqual(paragraphRecall.items.map((item) => item.hint), [

@@ -18,6 +18,8 @@ const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/gen
 const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
 const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
 const { buildOwnTextPlanRevision } = require("../../server/generation/ownTextMemorizationCompiler");
+const { createPcmWavBuffer } = require("../../server/generation/wavUtils");
+const { FIXED_WAV_PCM_FORMAT } = require("../../server/generation/audioFormat");
 const { createApprovalStore } = require("../../server/publication/approvalStore");
 const { approveEpisode, exportPackage } = require("../../server/publication/publicationPackage");
 const publisher = require("../../scripts/cloud-publish");
@@ -57,6 +59,15 @@ const ORIGINAL_MEANINGS = {
   S7: "Я хочу много разговаривать с японцами.",
   S8: "Тогда, думаю, мой японский тоже станет лучше."
 };
+
+function synthesizeTimedSpeechWav(durationMs) {
+  const sampleCount = durationMs * FIXED_WAV_PCM_FORMAT.sampleRate / 1000;
+  const pcm = Buffer.alloc(sampleCount * FIXED_WAV_PCM_FORMAT.blockAlign);
+  for (let index = 0; index < sampleCount; index += 1) {
+    pcm.writeInt16LE(1200, index * FIXED_WAV_PCM_FORMAT.blockAlign);
+  }
+  return createPcmWavBuffer(pcm);
+}
 
 function isExecutableAvailable(command, args) {
   const result = spawnSync(command, args, { encoding: "utf8" });
@@ -131,6 +142,12 @@ function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCa
         synthesize: async (request) => {
           synthRequests.push({ ...request });
           if (failures.synthesis) throw new Error("Injected synthesis failure");
+          if (request.voice === "ja-JP-NanamiNeural" && request.text === "京都へ行きます。") {
+            return {
+              synthesisKey: request.synthesisKey,
+              wavBuffer: synthesizeTimedSpeechWav(request.synthesisSpeed === 0.8 ? 5000 : 4000)
+            };
+          }
           return synthesizeMockSpeechWav(request);
         }
       })
@@ -237,6 +254,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       assert.equal(episode.ownTextMemorization.titleMode, item.titleMode);
       assert.deepEqual(episode.ownTextMemorization.sentences.map((sentence) => sentence.text), item.expectedSentences);
       assert.deepEqual(episode.ownTextMemorization.confirmedMeanings, item.meanings);
+      assert.equal(episode.ownTextMemorization.pausePolicy.basis, "measured");
       assert.ok(fs.existsSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")));
       assert.ok(fs.statSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")).size > 0);
 
@@ -322,8 +340,56 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       assert.equal(transcript.hasSync, true);
       const transcriptTiming = transcript.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
       assert.ok(Math.abs(transcriptTiming.endMs - transcriptTiming.speechEndMs - 90000) < 0.001);
+      for (const entry of episode.ownTextMemorization.pausePolicy.entries) {
+        const syncEntry = reopened.sync.instances.find((instance) => instance.sourceStepId === entry.pauseStepId);
+        const transcriptStep = transcript.episode.sections.flatMap((section) => section.steps)
+          .find((step) => step.id === entry.pauseStepId);
+        const transcriptSync = transcript.sync.instances.find((instance) => instance.sourceStepId === entry.pauseStepId);
+        assert.ok(syncEntry, `adaptive pause sync exists for ${entry.pauseStepId}`);
+        assert.ok(transcriptStep, `transcript step exists for ${entry.pauseStepId}`);
+        assert.ok(transcriptSync, `transcript sync exists for ${entry.pauseStepId}`);
+        assert.equal(transcriptStep.pauseAfterMs, entry.pauseAfterMs);
+        assert.ok(Math.abs(transcriptSync.endMs - transcriptSync.speechEndMs - entry.pauseAfterMs) < 0.001);
+        assert.equal(syncEntry.requestedResponseWindowMs, entry.responseWindowMs);
+        assert.equal(syncEntry.actualResponseWindowMs, entry.responseWindowMs);
+        assert.equal(syncEntry.turnCueDurationMs, 56);
+        assert.equal(syncEntry.requestedPauseAfterMs, entry.pauseAfterMs);
+        assert.equal(syncEntry.actualPauseAfterMs, entry.pauseAfterMs);
+        assert.equal(syncEntry.responseStartSample, syncEntry.speechEndSample + 56 * 24);
+        assert.equal(syncEntry.responseEndSample, syncEntry.endSample);
+        assert.equal(syncEntry.responseEndSample - syncEntry.responseStartSample, entry.responseWindowMs * 24);
+      }
+      if (item.titleMode === "none") {
+        const policyEntries = episode.ownTextMemorization.pausePolicy.entries;
+        const slow = policyEntries.find((entry) => entry.formula === "slow_repeat"
+          && episode.sections[1].steps.find((step) => step.id === entry.pauseStepId).text === "京都へ行きます。");
+        const normal = policyEntries.find((entry) => entry.formula === "normal_repeat"
+          && episode.sections[1].steps.find((step) => step.id === entry.pauseStepId).text === "京都へ行きます。");
+        const recall = policyEntries.find((entry) => entry.formula === "meaning_recall"
+          && episode.sections[2].steps.find((step) => step.id === entry.pauseStepId).text === item.meanings.S1);
+        const recallIndex = episode.sections[2].steps.findIndex((step) => step.id === recall.pauseStepId);
+        assert.equal(slow.referenceSpeechSamples, 5000 * 24);
+        assert.equal(slow.responseWindowMs, 6000);
+        assert.equal(slow.pauseAfterMs, 6056);
+        assert.equal(normal.referenceSpeechSamples, 4000 * 24);
+        assert.equal(normal.responseWindowMs, 5300);
+        assert.equal(normal.pauseAfterMs, 5356);
+        assert.equal(recall.referenceStepId, episode.sections[2].steps[recallIndex + 1].id);
+        assert.equal(recall.referenceSpeechSamples, 4000 * 24);
+        assert.equal(recall.responseWindowMs, 6500);
+        assert.equal(recall.pauseAfterMs, 6556);
+      }
+      assert.equal(reopened.sync.instances[0].startSample, 0);
+      for (let index = 1; index < reopened.sync.instances.length; index += 1) {
+        assert.equal(reopened.sync.instances[index].startSample, reopened.sync.instances[index - 1].endSample);
+      }
       if (item.titleMode === "first_block") {
-        assert.equal(reopened.sync.instances.reduce((total, instance) => total + instance.endSample - instance.speechEndSample, 0), 452 * 24000);
+        const adaptivePauseTotal = episode.ownTextMemorization.pausePolicy.entries
+          .reduce((total, entry) => total + entry.pauseAfterMs, 0);
+        assert.equal(
+          reopened.sync.instances.reduce((total, instance) => total + instance.endSample - instance.speechEndSample, 0),
+          (adaptivePauseTotal + 180000) * 24
+        );
       }
     }
 
@@ -403,9 +469,9 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
     assert.ok(invalidPayload.errorCodes.includes("OWN_TEXT_BOUNDARY_AMBIGUOUS"));
     assert.equal(synthRequests.length, 0, "invalid boundaries are rejected before mock TTS");
 
-    const longSource = Array.from({ length: 25 }, () => "京都へ行きます。").join("");
+    const longSource = Array.from({ length: 60 }, () => "京都へ行きます。").join("");
     const longMeanings = {};
-    for (let index = 1; index <= 25; index += 1) {
+    for (let index = 1; index <= 60; index += 1) {
       longMeanings["S" + index] = "Я поеду в Киото.";
     }
     const oversized = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(
@@ -413,7 +479,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
     ));
     const oversizedPayload = JSON.parse(oversized.body);
     assert.equal(oversizedPayload.status, "error");
-    assert.ok(oversizedPayload.errorCodes.includes("OWN_TEXT_EPISODE_TOO_LONG"));
+    assert.ok(oversizedPayload.errorCodes.includes("OWN_TEXT_EPISODE_TOO_LONG"), JSON.stringify(oversizedPayload));
     assert.equal(synthRequests.length, 0, "over-budget content is rejected before mock TTS");
   });
 });

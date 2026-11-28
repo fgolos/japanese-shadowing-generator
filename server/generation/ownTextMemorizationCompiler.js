@@ -12,7 +12,12 @@ const OWN_TEXT_VOICE_INSTRUCTIONS = {
 };
 const MAX_OWN_TEXT_SOURCE_LENGTH = 20000;
 const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
-const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
+const { estimatePlaybackStepsDurationMs, estimateStepSpeechMs } = require("./episodeDurationBudgeter");
+const {
+  OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+  SAMPLE_RATE,
+  buildAdaptivePauseEntry
+} = require("./ownTextAdaptivePausePolicy");
 
 function splitLines(source) {
   const lines = [];
@@ -128,7 +133,24 @@ function failure(errorCode, userMessage) {
 }
 
 function compileOwnTextMemorization(normalizedRequest, options) {
-  const includeVoiceInstructions = !options || options.legacyPlan !== true;
+  const cfg = options && typeof options === "object" ? options : {};
+  const includeVoiceInstructions = cfg.legacyPlan !== true;
+  const includeAdaptivePauses = includeVoiceInstructions && cfg.fixedPausePolicy !== true;
+  const suppliedPausePolicy = cfg.pausePolicyData;
+  if (includeAdaptivePauses && suppliedPausePolicy
+    && (suppliedPausePolicy.version !== OWN_TEXT_ADAPTIVE_PAUSE_REVISION
+      || !["estimated", "measured"].includes(suppliedPausePolicy.basis)
+      || !Array.isArray(suppliedPausePolicy.entries))) {
+    return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "План адаптивных пауз повреждён. Создайте новый эпизод.");
+  }
+  const pausePolicyBasis = suppliedPausePolicy ? suppliedPausePolicy.basis : "estimated";
+  const suppliedPauseEntries = new Map();
+  for (const entry of (suppliedPausePolicy && suppliedPausePolicy.entries) || []) {
+    if (!entry || typeof entry.pauseStepId !== "string" || suppliedPauseEntries.has(entry.pauseStepId)) {
+      return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "План адаптивных пауз содержит повторные или неверные шаги.");
+    }
+    suppliedPauseEntries.set(entry.pauseStepId, entry);
+  }
   const confirmation = normalizedRequest && normalizedRequest.ownTextConfirmation;
   if (!confirmation || confirmation.confirmed !== true) {
     return { ok: false, errorCodes: ["OWN_TEXT_CONFIRMATION_REQUIRED"], userMessage: "Подтвердите план перед созданием аудио." };
@@ -234,6 +256,30 @@ function compileOwnTextMemorization(normalizedRequest, options) {
     chunkType: "sentence", repeatCount: 1, interaction, expectsLearnerResponse
   });
   const sections = [];
+  const adaptivePauseEntries = [];
+  const resolveAdaptivePause = (pauseStepId, referenceStepId, formula, referenceStep) => {
+    const supplied = suppliedPauseEntries.get(pauseStepId);
+    let entryInput = {
+      pauseStepId,
+      referenceStepId,
+      formula,
+      basis: pausePolicyBasis
+    };
+    if (pausePolicyBasis === "measured") {
+      if (!supplied || supplied.referenceStepId !== referenceStepId
+        || !Number.isInteger(supplied.referenceSpeechSamples) || supplied.referenceSpeechSamples <= 0
+        || supplied.sampleRate !== SAMPLE_RATE) {
+        return null;
+      }
+      entryInput.referenceSpeechSamples = supplied.referenceSpeechSamples;
+      entryInput.sampleRate = supplied.sampleRate;
+    } else {
+      entryInput.referenceSpeechDurationMs = estimateStepSpeechMs(referenceStep);
+    }
+    const entry = buildAdaptivePauseEntry(entryInput);
+    adaptivePauseEntries.push(entry);
+    return entry.pauseAfterMs;
+  };
   let stepIndex = 1;
   const fullRead = [];
   if (includeVoiceInstructions) {
@@ -249,8 +295,22 @@ function compileOwnTextMemorization(normalizedRequest, options) {
   }
   for (const sentence of sentences) {
     drill.push(step("own-drill-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 0, "listen", false));
-    drill.push(step("own-drill-" + stepIndex++, "speaker_female_ja", sentence.text, 0.8, 12000, "repeat", true));
-    drill.push(step("own-drill-" + stepIndex++, "speaker_female_ja", sentence.text, 1, 10000, "repeat", true));
+    const slowStepId = "own-drill-" + stepIndex++;
+    const slowStep = step(slowStepId, "speaker_female_ja", sentence.text, 0.8, 12000, "repeat", true);
+    if (includeAdaptivePauses) {
+      const pauseAfterMs = resolveAdaptivePause(slowStepId, slowStepId, "slow_repeat", slowStep);
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать адаптивную паузу для медленного повтора.");
+      slowStep.pauseAfterMs = pauseAfterMs;
+    }
+    drill.push(slowStep);
+    const normalStepId = "own-drill-" + stepIndex++;
+    const normalStep = step(normalStepId, "speaker_female_ja", sentence.text, 1, 10000, "repeat", true);
+    if (includeAdaptivePauses) {
+      const pauseAfterMs = resolveAdaptivePause(normalStepId, normalStepId, "normal_repeat", normalStep);
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать адаптивную паузу для обычного повтора.");
+      normalStep.pauseAfterMs = pauseAfterMs;
+    }
+    drill.push(normalStep);
   }
   sections.push({ id: "own-sentence-drill", type: "own_sentence_drill", steps: drill });
 
@@ -259,8 +319,16 @@ function compileOwnTextMemorization(normalizedRequest, options) {
     recall.push(step("own-instruction-self-recall-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_self_recall, 1, 0, "listen", false));
   }
   for (const sentence of sentences) {
-    recall.push(step("own-recall-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 12000, "answer", true));
-    recall.push(step("own-recall-" + stepIndex++, "speaker_female_ja", sentence.text, 1, 0, "listen", false));
+    const meaningStepId = "own-recall-" + stepIndex++;
+    const answerStepId = "own-recall-" + stepIndex++;
+    const answerStep = step(answerStepId, "speaker_female_ja", sentence.text, 1, 0, "listen", false);
+    const meaningStep = step(meaningStepId, "narrator_ru", meanings[sentence.id].trim(), 1, 12000, "answer", true);
+    if (includeAdaptivePauses) {
+      const pauseAfterMs = resolveAdaptivePause(meaningStepId, answerStepId, "meaning_recall", answerStep);
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать паузу для вспоминания по русскому смыслу.");
+      meaningStep.pauseAfterMs = pauseAfterMs;
+    }
+    recall.push(meaningStep, answerStep);
   }
   sections.push({ id: "own-self-recall", type: "own_self_recall", steps: recall });
 
@@ -325,6 +393,13 @@ function compileOwnTextMemorization(normalizedRequest, options) {
       title,
       sourceRevision: confirmation.sourceRevision,
       ...(includeVoiceInstructions ? { voiceInstructionRevision: OWN_TEXT_VOICE_INSTRUCTION_REVISION } : {}),
+      ...(includeAdaptivePauses ? {
+        pausePolicy: {
+          version: OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+          basis: pausePolicyBasis,
+          entries: adaptivePauseEntries
+        }
+      } : {}),
       titleRange,
       paragraphs: paragraphs.map((paragraph) => ({
         id: paragraph.id,
@@ -341,13 +416,15 @@ function compileOwnTextMemorization(normalizedRequest, options) {
         start: sentence.start,
         end: sentence.end
       })),
-      silencePauseMs: {
-        sentenceRepeatAfterSlow: 12000,
-        sentenceRepeatAfterNormal: 10000,
-        sentenceRecall: 12000,
-        paragraphRecall: 30000,
-        fullPerformance: 90000
-      }
+      silencePauseMs: includeAdaptivePauses
+        ? { paragraphRecall: 30000, fullPerformance: 90000 }
+        : {
+          sentenceRepeatAfterSlow: 12000,
+          sentenceRepeatAfterNormal: 10000,
+          sentenceRecall: 12000,
+          paragraphRecall: 30000,
+          fullPerformance: 90000
+        }
     }
   };
   const plannedSteps = sections.flatMap((section) => section.steps);

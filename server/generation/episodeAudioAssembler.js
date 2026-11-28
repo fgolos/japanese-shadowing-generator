@@ -191,11 +191,21 @@ function assembleLosslessEpisodeWav(input, options) {
   const playbackInstances = (input && input.playbackInstances) || [];
   const instanceToSynthesis = (input && input.instanceToSynthesis) || [];
   const synthesizedByKey = (input && input.synthesizedByKey) || {};
+  const learnerResponseWindowsByInstance = (input && input.learnerResponseWindowsByInstance) || new Map();
+  const adaptiveWindowEntries = learnerResponseWindowsByInstance instanceof Map
+    ? [...learnerResponseWindowsByInstance.entries()]
+    : Object.entries(learnerResponseWindowsByInstance);
 
   assertAssemblyInputs(playbackInstances, config.limits);
+  if (adaptiveWindowEntries.some(([instanceId, durationMs]) => !instanceId
+    || !Number.isInteger(durationMs) || durationMs <= 0)) {
+    throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "Adaptive learner-response windows must have positive integer durations and instance ids.");
+  }
 
   const synthesisKeyByInstance = toMapByInstance(instanceToSynthesis);
   const parsedSpeechByKey = new Map();
+  const adaptiveWindowByInstance = new Map(adaptiveWindowEntries);
+  const seenAdaptiveWindows = new Set();
 
   let currentSample = 0;
   let totalPcmBytes = 0;
@@ -223,6 +233,15 @@ function assembleLosslessEpisodeWav(input, options) {
     }
 
     const synthesisKey = synthesisKeyByInstance.get(instanceId);
+    const requestedResponseWindowMs = adaptiveWindowByInstance.get(instanceId);
+    if (typeof requestedResponseWindowMs === "number") {
+      if (instance.expectsLearnerResponse !== true
+        || instance.pausePromptLabel === "full_performance"
+        || instance.pauseAfterMs !== requestedResponseWindowMs + TURN_CUE_MAX_MS) {
+        throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "Adaptive learner-response timing must include exactly one turn cue outside its usable silence.");
+      }
+      seenAdaptiveWindows.add(instanceId);
+    }
     if (instance.pausePromptLabel === "full_performance"
       && (instance.sectionType !== "own_full_performance"
         || instance.pauseAfterMs !== 90000
@@ -359,8 +378,19 @@ function assembleLosslessEpisodeWav(input, options) {
       requestedPauseAfterMs: pauseAfterMs,
       actualPauseAfterMs
     };
+    if (typeof requestedResponseWindowMs === "number") {
+      timingRecord.requestedResponseWindowMs = requestedResponseWindowMs;
+      timingRecord.actualResponseWindowMs = actualPauseAfterMs - (cueSampleCount * 1000) / config.format.sampleRate;
+      timingRecord.turnCueDurationMs = (cueSampleCount * 1000) / config.format.sampleRate;
+      timingRecord.responseStartSample = speechEndSample + cueSampleCount;
+      timingRecord.responseEndSample = pauseEndSample;
+    }
 
     timingRecords.push(timingRecord);
+  }
+
+  if (seenAdaptiveWindows.size !== adaptiveWindowByInstance.size) {
+    throw createError(ERROR_CODES.INVALID_PLAYBACK_INSTANCES, "An adaptive learner-response window did not match an assembled playback instance.");
   }
 
   const assembledPcmData = Buffer.concat(pcmParts, totalPcmBytes);
@@ -381,5 +411,6 @@ function assembleLosslessEpisodeWav(input, options) {
 }
 
 module.exports = {
-  assembleLosslessEpisodeWav
+  assembleLosslessEpisodeWav,
+  trimTrailingSilencePcm
 };

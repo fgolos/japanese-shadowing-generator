@@ -2,6 +2,7 @@
 
 const { ERROR_CODES } = require("./constants");
 const { FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
+const { OWN_TEXT_TURN_CUE_MS } = require("./ownTextAdaptivePausePolicy");
 
 // Sub-millisecond tolerance for comparing the final endSample-derived duration to totalDurationMs.
 const SAMPLE_DURATION_TOLERANCE_MS = 0.5;
@@ -122,6 +123,37 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
         `Timing record for instance ${id}: speechEndSample (${record.speechEndSample}) must be <= endSample (${record.endSample}).`
       );
     }
+    if (Number.isFinite(record.requestedResponseWindowMs)
+      || Number.isFinite(record.actualResponseWindowMs)
+      || Number.isFinite(record.turnCueDurationMs)
+      || Number.isFinite(record.responseStartSample)
+      || Number.isFinite(record.responseEndSample)) {
+      const responseFields = [
+        "requestedResponseWindowMs",
+        "actualResponseWindowMs",
+        "turnCueDurationMs",
+        "responseStartSample",
+        "responseEndSample"
+      ];
+      if (responseFields.some((field) => !Number.isFinite(record[field]))
+        || record.requestedResponseWindowMs <= 0
+        || record.requestedResponseWindowMs + OWN_TEXT_TURN_CUE_MS !== instance.pauseAfterMs
+        || record.turnCueDurationMs !== OWN_TEXT_TURN_CUE_MS
+        || record.turnCueDurationMs <= 0
+        || record.responseStartSample !== record.speechEndSample + (record.turnCueDurationMs * FIXED_WAV_PCM_FORMAT.sampleRate) / 1000
+        || record.responseEndSample !== record.endSample
+        || Math.abs(
+          record.actualResponseWindowMs
+          - ((record.responseEndSample - record.responseStartSample) * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate
+        ) > SAMPLE_DURATION_TOLERANCE_MS
+        || Math.abs(
+          record.actualPauseAfterMs
+          - record.turnCueDurationMs
+          - record.actualResponseWindowMs
+        ) > SAMPLE_DURATION_TOLERANCE_MS) {
+        throw createError(ERROR_CODES.TIMING_MAP_INVALID, `Adaptive response-window timing for instance ${id} is inconsistent.`);
+      }
+    }
 
     recordByInstanceId.set(id, record);
   }
@@ -179,7 +211,7 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
       ?? resolveNonNegativePauseMs(derivedActualPauseAfterMs, "actualPauseAfterMs", instanceId)
       ?? 0;
 
-    instances.push({
+    const timingInstance = {
       instanceId,
       sourceStepId: inst.sourceStepId || null,
       sectionId: inst.sectionId || null,
@@ -194,7 +226,21 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
       endSample: record.endSample,
       requestedPauseAfterMs,
       actualPauseAfterMs
-    });
+    };
+    if (Number.isFinite(record.requestedResponseWindowMs)
+      && Number.isFinite(record.actualResponseWindowMs)
+      && Number.isFinite(record.turnCueDurationMs)
+      && Number.isFinite(record.responseStartSample)
+      && Number.isFinite(record.responseEndSample)) {
+      timingInstance.requestedResponseWindowMs = record.requestedResponseWindowMs;
+      timingInstance.actualResponseWindowMs = record.actualResponseWindowMs;
+      timingInstance.turnCueDurationMs = record.turnCueDurationMs;
+      timingInstance.responseStartSample = record.responseStartSample;
+      timingInstance.responseEndSample = record.responseEndSample;
+      timingInstance.responseStartMs = (record.responseStartSample * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
+      timingInstance.responseEndMs = (record.responseEndSample * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
+    }
+    instances.push(timingInstance);
   }
 
   // Validate that the final endSample matches totalDurationMs within a sub-millisecond tolerance.

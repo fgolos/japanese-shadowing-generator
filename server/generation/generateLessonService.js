@@ -1166,6 +1166,7 @@ function createGenerateLessonService(env, options) {
 
   function buildEpisodePodcastDrillRealSuccessPayloadWithAudio(scaffoldingResult, audioPackage, artifactRecord, baseMeta, details) {
     const payloadDetails = details || {};
+    const episode = audioPackage.episode || scaffoldingResult.episode;
     // Prefer the measured (post-synthesis) final plan produced by the audio
     // package. Fall back to the estimated scaffolding plan if calibration did not
     // run. No second synthesis call is ever made for the measured plan.
@@ -1181,8 +1182,8 @@ function createGenerateLessonService(env, options) {
     const synthesisRequests = Array.isArray(finalSynthesisPlan && finalSynthesisPlan.synthesisRequests)
       ? finalSynthesisPlan.synthesisRequests
       : [];
-    const episodeWarnings = Array.isArray(scaffoldingResult.episode && scaffoldingResult.episode.generationWarnings)
-      ? scaffoldingResult.episode.generationWarnings
+    const episodeWarnings = Array.isArray(episode && episode.generationWarnings)
+      ? episode.generationWarnings
       : [];
 
     const durationBudget = scaffoldingResult.durationBudget || null;
@@ -1193,7 +1194,7 @@ function createGenerateLessonService(env, options) {
       : "unavailable";
     const durationReview = buildDurationReview({
       settings: baseMeta.normalizedSettings,
-      episode: scaffoldingResult.episode,
+      episode,
       estimatedDurationSec: durationBudget && Number.isFinite(durationBudget.estimatedAfterSec)
         ? durationBudget.estimatedAfterSec
         : null,
@@ -1226,7 +1227,7 @@ function createGenerateLessonService(env, options) {
       generationResult: {
         kind: EPISODE_PODCAST_DRILL_REAL_KIND,
         formatVersion: EPISODE_FORMAT_VERSION,
-        episode: scaffoldingResult.episode,
+        episode,
         playbackSteps,
         playbackInstances,
         synthesisPlan: finalSynthesisPlan,
