@@ -58,11 +58,16 @@
   // resolution are involved.
   function buildUniversalEpisodeRequestPayload(options) {
     const cfg = options && typeof options === "object" ? options : {};
-    const trimmedText = String(cfg.text || "").trim();
     const practiceFormat = String(cfg.practiceFormat || PRACTICE_FORMATS.AUTO).trim() || PRACTICE_FORMATS.AUTO;
+    const rawText = String(cfg.text || "");
+    const trimmedText = practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      ? rawText
+      : rawText.trim();
 
     const images = [];
-    for (const image of Array.isArray(cfg.images) ? cfg.images : []) {
+    for (const image of practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      ? []
+      : (Array.isArray(cfg.images) ? cfg.images : [])) {
       if (!image || typeof image !== "object") {
         continue;
       }
@@ -80,6 +85,18 @@
       },
       practiceFormat
     };
+    if (cfg.ownTextConfirmation && typeof cfg.ownTextConfirmation === "object") {
+      payload.ownTextConfirmation = {
+        confirmed: true,
+        titleMode: String(cfg.ownTextConfirmation.titleMode || ""),
+        title: String(cfg.ownTextConfirmation.title || ""),
+        meanings: Object.assign({}, cfg.ownTextConfirmation.meanings || {}),
+        hints: Object.assign({}, cfg.ownTextConfirmation.hints || {}),
+        ...(typeof cfg.ownTextConfirmation.sourceRevision === "string"
+          ? { sourceRevision: cfg.ownTextConfirmation.sourceRevision }
+          : {})
+      };
+    }
 
     // The explicit Mixed Review intent (catalog topic ids only). It only applies to an
     // Active Production Drill, so it is never sent with any other format.
@@ -95,7 +112,8 @@
     // The explicit library tags of an ordinary current-lesson request (catalog ids). A
     // Mixed Review carries its own ids, so the two are never sent together.
     const study = cfg.studySelection && typeof cfg.studySelection === "object" ? cfg.studySelection : null;
-    if (study && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
+    if (study && practiceFormat !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      && !payload.mixedReview && Number.isInteger(study.lessonNumber) && Array.isArray(study.topicIds)) {
       payload.studySelection = {
         lessonNumber: study.lessonNumber,
         topicIds: study.topicIds.slice()
@@ -128,20 +146,28 @@
     const source = String(text || "");
     const sentences = [];
     const warnings = [];
-    let quoteDepth = 0;
+    const quoteClosers = [];
+    const openingQuotes = { "「": "」", "『": "』", "“": "”" };
+    const closingQuotes = new Set(["」", "』", "”"]);
+    let straightQuoteOpen = false;
+    const boundaryErrors = [];
     let segmentStart = 0;
     let quotedPunctuationWarned = false;
     for (let index = 0; index < source.length; index += 1) {
       const char = source[index];
-      if (char === "「" || char === "『" || char === "“") {
-        quoteDepth += 1;
-      } else if (char === "」" || char === "』" || char === "”") {
-        quoteDepth = Math.max(0, quoteDepth - 1);
+      if (Object.prototype.hasOwnProperty.call(openingQuotes, char)) {
+        quoteClosers.push(openingQuotes[char]);
+      } else if (closingQuotes.has(char)) {
+        if (quoteClosers[quoteClosers.length - 1] !== char) {
+          boundaryErrors.push("В исходнике не совпадают кавычки.");
+        } else {
+          quoteClosers.pop();
+        }
       } else if (char === "\"") {
-        quoteDepth = quoteDepth > 0 ? 0 : 1;
+        straightQuoteOpen = !straightQuoteOpen;
       }
 
-      if (quoteDepth > 0) {
+      if (quoteClosers.length > 0 || straightQuoteOpen) {
         if (!quotedPunctuationWarned && (char === "。" || char === "！" || char === "？")) {
           warnings.push("Знаки конца предложения внутри кавычек требуют ручной проверки границы.");
           quotedPunctuationWarned = true;
@@ -186,22 +212,28 @@
     }
 
     if (segmentStart < source.length) {
-      const tail = source.slice(segmentStart).trim();
-      if (tail) {
-        const tailStartInSource = source.indexOf(tail, segmentStart);
-        let tailEndInSource = source.length;
-        while (tailEndInSource > tailStartInSource && /\s/u.test(source[tailEndInSource - 1])) {
-          tailEndInSource -= 1;
-        }
+      let tailStartInSource = segmentStart;
+      let tailEndInSource = source.length;
+      while (tailStartInSource < tailEndInSource && /\s/u.test(source[tailStartInSource])) {
+        tailStartInSource += 1;
+      }
+      while (tailEndInSource > tailStartInSource && /\s/u.test(source[tailEndInSource - 1])) {
+        tailEndInSource -= 1;
+      }
+      if (tailStartInSource < tailEndInSource) {
         sentences.push({
-          text: tail,
-          start: baseStart + (tailStartInSource >= 0 ? tailStartInSource : segmentStart),
+          text: source.slice(tailStartInSource, tailEndInSource),
+          start: baseStart + tailStartInSource,
           end: baseStart + tailEndInSource
         });
         warnings.push("В конце абзаца есть незавершённый хвост без знака 。,！ или ？. Проверьте границу.");
+        boundaryErrors.push("В конце абзаца есть незавершённое предложение без знака 。, ！ или ？.");
       }
     }
-    return { sentences: sentences, warnings: warnings };
+    if (quoteClosers.length > 0 || straightQuoteOpen) {
+      boundaryErrors.push("В исходнике осталась незакрытая кавычка.");
+    }
+    return { sentences: sentences, warnings: warnings, boundaryErrors: boundaryErrors };
   }
 
   function buildOwnTextMemorizationPreview(sourceText, options) {
@@ -275,8 +307,12 @@
 
     let sentencesSeen = 0;
     const warnings = [];
+    const boundaryErrors = [];
     const paragraphs = paragraphBlocks.map(function (block, paragraphIndex) {
       const split = splitJapaneseSentencesWithRanges(block.text, block.start);
+      boundaryErrors.push(...split.boundaryErrors.map(function (error) {
+        return "P" + String(paragraphIndex + 1) + ": " + error;
+      }));
       warnings.push(...split.warnings.map(function (warning) {
         return paragraphIndex < 0 ? warning : "P" + String(paragraphIndex + 1) + ": " + warning;
       }));
@@ -309,6 +345,7 @@
     }
 
     const hintOverrides = cfg.hints && typeof cfg.hints === "object" ? cfg.hints : {};
+    const meaningOverrides = cfg.meanings && typeof cfg.meanings === "object" ? cfg.meanings : {};
     paragraphs.forEach(function (paragraph, index) {
       const firstSentence = paragraph.sentences.length ? paragraph.sentences[0].text : paragraph.text;
       const suggestedLength = firstSentence.length > 1
@@ -348,8 +385,8 @@
             kind: "sentence",
             id: sentence.id,
             text: sentence.text,
-            meaning: "",
-            steps: ["RU 1.0: смысл не заполнен", "JA 0.8: " + sentence.id + ", пауза 12 с", "JA 1.0: " + sentence.id + ", пауза 10 с"]
+            meaning: String(meaningOverrides[sentence.id] || ""),
+            steps: ["RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"), "JA 0.8: " + sentence.id + ", пауза 12 с", "JA 1.0: " + sentence.id + ", пауза 10 с"]
           };
         })
       },
@@ -362,8 +399,8 @@
             kind: "sentence",
             id: sentence.id,
             text: sentence.text,
-            meaning: "",
-            steps: ["RU 1.0: смысл не заполнен", "Пауза 12 с", "JA 1.0: точный оригинал " + sentence.id]
+            meaning: String(meaningOverrides[sentence.id] || ""),
+            steps: ["RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"), "Пауза 12 с", "JA 1.0: точный оригинал " + sentence.id]
           };
         })
       },
@@ -396,6 +433,30 @@
       }
     ];
 
+    const countJapaneseCharacters = function (text) {
+      const matches = String(text || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g);
+      return matches ? matches.length : 0;
+    };
+    const estimateSpeechMs = function (text, speed) {
+      const value = String(text || "").trim();
+      if (!value) return 0;
+      const japaneseCount = countJapaneseCharacters(value);
+      const base = japaneseCount > 0 ? 350 + japaneseCount * 140 : 350 + value.length * 55;
+      return base / speed;
+    };
+    let approximateSpeechMs = 0;
+    if (title) approximateSpeechMs += estimateSpeechMs(title, 1) * 2;
+    for (const paragraph of paragraphs) {
+      approximateSpeechMs += estimateSpeechMs(paragraph.text, 1) * 3;
+      approximateSpeechMs += estimateSpeechMs(paragraph.hint, 1);
+    }
+    for (const sentence of sentences) {
+      approximateSpeechMs += estimateSpeechMs(sentence.text, 0.8) + estimateSpeechMs(sentence.text, 1) * 2;
+      approximateSpeechMs += estimateSpeechMs(meaningOverrides[sentence.id], 1) * 2;
+    }
+    const pauseMs = (sentences.length * 34000) + (paragraphs.length * 30000) + 90000;
+    const approximateDurationMs = approximateSpeechMs + pauseMs;
+
     return {
       original: original,
       firstBlock: firstNonSeparatorBlock ? firstNonSeparatorBlock.text : "",
@@ -405,6 +466,9 @@
       paragraphs: paragraphs,
       sentences: sentences,
       warnings: warnings,
+      boundaryErrors: boundaryErrors,
+      approximateDurationMs: approximateDurationMs,
+      approximateDurationSeconds: Math.round(approximateDurationMs / 1000),
       stages: stages
     };
   }
@@ -515,6 +579,19 @@
         && Number.isInteger(source.studySelection.lessonNumber) && Array.isArray(source.studySelection.topicIds)
         && !source.mixedReview
         ? { studySelection: { lessonNumber: source.studySelection.lessonNumber, topicIds: source.studySelection.topicIds.slice() } }
+        : {}),
+      ...(source.ownTextConfirmation && typeof source.ownTextConfirmation === "object"
+        ? {
+            ownTextConfirmation: {
+              titleMode: String(source.ownTextConfirmation.titleMode || ""),
+              title: String(source.ownTextConfirmation.title || ""),
+              meanings: Object.assign({}, source.ownTextConfirmation.meanings || {}),
+              hints: Object.assign({}, source.ownTextConfirmation.hints || {}),
+              ...(typeof source.ownTextConfirmation.sourceRevision === "string"
+                ? { sourceRevision: source.ownTextConfirmation.sourceRevision }
+                : {})
+            }
+          }
         : {}),
       limitations
     };
@@ -885,6 +962,7 @@
     buildUniversalEpisodeRequestPayload,
     isUniversalEpisodeRequestReady,
     splitJapaneseSentences,
+    splitJapaneseSentencesWithRanges,
     buildOwnTextMemorizationPreview,
     buildReusedInputsFormModel,
     planReferenceImageAdditions,
@@ -947,6 +1025,9 @@
     ownTextSource: null,
     ownTextTitleMode: "none",
     ownTextHints: {},
+    ownTextMeanings: {},
+    ownTextConfirmationInFlight: false,
+    ownTextReplaceLessonId: "",
     progressStartedAtMs: null,
     progressTimerId: null,
     progressStageLog: [],
@@ -1019,6 +1100,8 @@
     memorizationSourceContent: document.getElementById("memorizationSourceContent"),
     memorizationMeaningFields: document.getElementById("memorizationMeaningFields"),
     memorizationStages: document.getElementById("memorizationStages"),
+    memorizationConfirmBtn: document.getElementById("memorizationConfirmBtn"),
+    memorizationConfirmationStatus: document.getElementById("memorizationConfirmationStatus"),
     reuseInputsNotice: document.getElementById("reuseInputsNotice"),
     mixedReviewNotice: document.getElementById("mixedReviewNotice"),
     mixedReviewSummary: document.getElementById("mixedReviewSummary"),
@@ -1403,7 +1486,8 @@
   function renderStudySelectionNotice() {
     const selection = state.studySelection;
     if (dom.studySelectionNotice) {
-      dom.studySelectionNotice.hidden = !selection;
+      dom.studySelectionNotice.hidden = !selection
+        || getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
     }
     if (dom.studySelectionSummary) {
       dom.studySelectionSummary.textContent = selection ? selection.summary : "";
@@ -1428,9 +1512,14 @@
       return;
     }
     state.reuseSource = null;
+    state.ownTextReplaceLessonId = "";
     setMixedReviewIntent(null);
     setStudySelection(null);
     state.enteredTopic = "";
+    state.ownTextSource = null;
+    state.ownTextTitleMode = "pending";
+    state.ownTextMeanings = {};
+    state.ownTextHints = {};
     if (dom.universalTextInput) {
       dom.universalTextInput.value = "";
     }
@@ -1451,6 +1540,7 @@
     });
 
     clearErrors();
+    state.ownTextReplaceLessonId = "";
 
     state.enteredTopic = model.text;
     if (dom.universalTextInput) {
@@ -1464,6 +1554,20 @@
     }
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.value = model.practiceFormat;
+    }
+    const savedOwnTextConfirmation = model.ownTextConfirmation || null;
+    state.ownTextSource = model.practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION ? model.text : null;
+    state.ownTextTitleMode = savedOwnTextConfirmation && ["none", "first_block"].includes(savedOwnTextConfirmation.titleMode)
+      ? savedOwnTextConfirmation.titleMode
+      : "pending";
+    state.ownTextMeanings = savedOwnTextConfirmation
+      ? Object.assign({}, savedOwnTextConfirmation.meanings || {})
+      : {};
+    state.ownTextHints = savedOwnTextConfirmation
+      ? Object.assign({}, savedOwnTextConfirmation.hints || {})
+      : {};
+    if (dom.memorizationTitleMode) {
+      dom.memorizationTitleMode.value = state.ownTextTitleMode;
     }
     state.reuseSource = {
       lessonId: source.lessonId,
@@ -1781,6 +1885,7 @@
         if (state.ownTextSource !== text) {
           state.ownTextSource = text;
           state.ownTextHints = {};
+          state.ownTextMeanings = {};
           state.ownTextTitleMode = "pending";
           if (dom.memorizationTitleMode) {
             dom.memorizationTitleMode.value = "pending";
@@ -1788,7 +1893,8 @@
         }
         updateOwnTextTitleCandidate(buildOwnTextMemorizationPreview(text, {
           titleMode: state.ownTextTitleMode,
-          hints: state.ownTextHints
+          hints: state.ownTextHints,
+          meanings: state.ownTextMeanings
         }));
         if (dom.memorizationPreview) {
           dom.memorizationPreview.hidden = true;
@@ -1806,6 +1912,7 @@
             ? "none"
             : "pending";
         state.ownTextHints = {};
+        state.ownTextMeanings = {};
         if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
           showOwnTextMemorizationPreview();
         }
@@ -1815,31 +1922,125 @@
     if (dom.memorizationStages) {
       dom.memorizationStages.addEventListener("input", function (event) {
         const input = event.target;
-        if (!input || !input.matches || !input.matches(".memorization-hint-input")) {
-          return;
-        }
-        const paragraphId = String(input.getAttribute("data-hint-for") || "");
-        state.ownTextHints[paragraphId] = String(input.value || "");
-        const preview = buildOwnTextMemorizationPreview(
-          String(dom.universalTextInput && dom.universalTextInput.value || ""),
-          { titleMode: state.ownTextTitleMode, hints: state.ownTextHints }
-        );
-        const paragraph = preview.paragraphs.find(function (item) { return item.id === paragraphId; });
-        const verified = isValidOwnTextHint(paragraph, String(input.value || ""));
-        const status = dom.memorizationStages.querySelector('[data-hint-status-for="' + paragraphId + '"]');
-        if (status) {
-          status.textContent = verified
-            ? "Проверено: точный префикс исходника"
-            : "Не проверено: нужен точный непустой префикс, короче первого предложения";
-        }
-        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+        if (!input || !input.matches) return;
+        if (input.matches(".memorization-hint-input")) {
+          const paragraphId = String(input.getAttribute("data-hint-for") || "");
+          state.ownTextHints[paragraphId] = String(input.value || "");
+          const preview = buildOwnTextMemorizationPreview(
+            String(dom.universalTextInput && dom.universalTextInput.value || ""),
+            { titleMode: state.ownTextTitleMode, hints: state.ownTextHints, meanings: state.ownTextMeanings }
+          );
+          const paragraph = preview.paragraphs.find(function (item) { return item.id === paragraphId; });
+          const verified = isValidOwnTextHint(paragraph, String(input.value || ""));
+          const status = dom.memorizationStages.querySelector('[data-hint-status-for="' + paragraphId + '"]');
+          if (status) {
+            status.textContent = verified
+              ? "Проверено: точный префикс исходника"
+              : "Не проверено: нужен точный непустой префикс, короче первого предложения";
+          }
           renderOwnTextMemorizationWarning(preview);
         }
+        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+          updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
+            String(dom.universalTextInput && dom.universalTextInput.value || ""),
+            { titleMode: state.ownTextTitleMode, hints: state.ownTextHints, meanings: state.ownTextMeanings }
+          ));
+        }
+      });
+    }
+
+    if (dom.memorizationMeaningFields) {
+      dom.memorizationMeaningFields.addEventListener("input", function (event) {
+        const input = event.target;
+        if (!input || !input.matches || !input.matches(".memorization-meaning-input")) return;
+        const sentenceId = String(input.getAttribute("data-meaning-for") || "");
+        state.ownTextMeanings[sentenceId] = String(input.value || "");
+        const status = dom.memorizationMeaningFields.querySelector('[data-meaning-status-for="' + sentenceId + '"]');
+        if (status) status.textContent = input.value.trim() ? "Заполнено" : "Неподтверждено / не заполнено";
+        if (dom.memorizationStages) {
+          dom.memorizationStages.querySelectorAll("[data-meaning-preview-for]").forEach(function (preview) {
+            if (preview.getAttribute("data-meaning-preview-for") === sentenceId) {
+              preview.textContent = "Русский смысл: " + (input.value.trim() || "не заполнен");
+            }
+          });
+          dom.memorizationStages.querySelectorAll("[data-meaning-step-for]").forEach(function (step) {
+            if (step.getAttribute("data-meaning-step-for") === sentenceId) {
+              step.textContent = "RU 1.0: " + (input.value.trim() || "смысл не заполнен");
+            }
+          });
+        }
+        updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
+          String(dom.universalTextInput && dom.universalTextInput.value || ""),
+          { titleMode: state.ownTextTitleMode, hints: state.ownTextHints, meanings: state.ownTextMeanings }
+        ));
+      });
+    }
+
+    if (dom.memorizationConfirmBtn) {
+      dom.memorizationConfirmBtn.addEventListener("click", async function () {
+        if (dom.memorizationConfirmBtn.disabled || state.isGenerating || state.ownTextConfirmationInFlight) return;
+        const source = String(dom.universalTextInput && dom.universalTextInput.value || "");
+        const preview = buildOwnTextMemorizationPreview(source, {
+          titleMode: state.ownTextTitleMode,
+          hints: state.ownTextHints,
+          meanings: state.ownTextMeanings
+        });
+        const snapshot = buildOwnTextConfirmationSnapshot(preview);
+        const replaceLessonId = state.ownTextReplaceLessonId;
+        if (!snapshot || preview.approximateDurationMs > 900000) {
+          updateOwnTextConfirmationState(preview);
+          return;
+        }
+
+        state.ownTextConfirmationInFlight = true;
+        updateGenerationFormState();
+        updateOwnTextConfirmationState(preview);
+        try {
+          const sourceRevision = await buildOwnTextSourceRevision(snapshot);
+          if (!currentOwnTextSnapshotMatches(snapshot) || replaceLessonId !== state.ownTextReplaceLessonId
+            || (replaceLessonId && (!state.reuseSource || state.reuseSource.lessonId !== replaceLessonId))) {
+            showErrors(["План изменился во время подтверждения. Проверьте его и подтвердите заново."]);
+            return;
+          }
+          state.ownTextConfirmationInFlight = false;
+          await startGeneration({
+            ownTextConfirmed: true,
+            ownTextSnapshot: snapshot,
+            sourceRevision,
+            regenerateLessonId: replaceLessonId
+          });
+        } catch (error) {
+          showErrors([error && error.message
+            ? error.message
+            : "Не удалось безопасно подтвердить план. Проверьте поддержку SHA-256 и повторите попытку."]);
+        } finally {
+          if (state.ownTextConfirmationInFlight) {
+            state.ownTextConfirmationInFlight = false;
+            updateGenerationFormState();
+          }
+        }
+      });
+    }
+
+    const memorizationManualBtn = document.getElementById("memorizationManualBtn");
+    if (memorizationManualBtn) {
+      memorizationManualBtn.addEventListener("click", function () {
+        if (state.isGenerating || state.ownTextConfirmationInFlight) return;
+        state.ownTextReplaceLessonId = "";
+        if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+          dom.memorizationPreview.hidden = true;
+          updateGenerationFormState();
+          return;
+        }
+        showOwnTextMemorizationPreview();
+        updateGenerationFormState();
       });
     }
 
     if (dom.practiceFormatSelect) {
       dom.practiceFormatSelect.addEventListener("change", function () {
+        state.ownTextReplaceLessonId = "";
+        hideRegenerateConfirmModal();
         // A Mixed Review only exists as an Active Production Drill.
         if (state.mixedReview && getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.ACTIVE_PRODUCTION_DRILL) {
           setMixedReviewIntent(null);
@@ -2026,9 +2227,18 @@
 
     if (dom.regenerateConfirmOk) {
       dom.regenerateConfirmOk.addEventListener("click", async function () {
+        if (!dom.regenerateConfirmModal || dom.regenerateConfirmModal.hidden || state.isGenerating) return;
         const lessonId = state.reuseSource ? state.reuseSource.lessonId : null;
         hideRegenerateConfirmModal();
         if (lessonId) {
+          if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+            state.ownTextReplaceLessonId = lessonId;
+            if (dom.memorizationPreview && !dom.memorizationPreview.hidden) {
+              showOwnTextMemorizationPreview();
+              updateGenerationFormState();
+              return;
+            }
+          }
           await startGeneration({ regenerateLessonId: lessonId });
         }
       });
@@ -3073,21 +3283,23 @@
     applyOwnTextMemorizationMode();
     const text = String(dom.universalTextInput && dom.universalTextInput.value || "");
     const ownTextMode = getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
+    const manualPreviewOpen = ownTextMode && dom.memorizationPreview && !dom.memorizationPreview.hidden;
+    const requestLocked = state.isGenerating || state.ownTextConfirmationInFlight;
     const ready = ownTextMode
-      ? !state.isGenerating && Boolean(text.trim())
+      ? !requestLocked && Boolean(text.trim())
       : isUniversalEpisodeRequestReady({
         text,
         hasImage: state.referenceImages.length > 0,
-        isGenerating: state.isGenerating
+        isGenerating: requestLocked
       });
     dom.generateBtn.disabled = !ready;
-    dom.generateBtn.textContent = ownTextMode
-      ? "Показать план"
-      : (state.reuseSource ? "Создать как новое" : "Создать занятие");
+    dom.generateBtn.hidden = Boolean(manualPreviewOpen);
+    dom.generateBtn.textContent = state.reuseSource ? "Создать как новое" : "Создать занятие";
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
-      dom.regenerateBtn.hidden = ownTextMode || !state.reuseSource;
-      dom.regenerateBtn.disabled = ownTextMode || !ready || !state.reuseSource;
+      dom.regenerateBtn.hidden = !state.reuseSource;
+      dom.regenerateBtn.disabled = !ready || !state.reuseSource;
+      dom.regenerateBtn.textContent = "Создать это занятие заново";
     }
   }
 
@@ -3146,7 +3358,7 @@
     }
     if (help) {
       help.textContent = ownTextMode
-        ? "Источник хранится неизменным: отделите название и абзацы пустыми строками. Предложение определяется знаками 。！？"
+        ? "Вставьте японский текст и нажмите «Создать занятие». Русские смыслы подготовит ИИ. Отделяйте абзацы пустыми строками и заканчивайте предложения знаками 。！？"
         : "Вставьте объяснение грамматики, список слов, текст упражнения или цель разговора либо просто опишите, что хотите потренировать. Можно приложить только картинку.";
     }
     if (imageField) {
@@ -3155,8 +3367,16 @@
     if (studyCard) {
       studyCard.hidden = ownTextMode;
     }
+    renderStudySelectionNotice();
     if (dom.memorizationTitleFields) {
-      dom.memorizationTitleFields.hidden = !ownTextMode;
+      dom.memorizationTitleFields.hidden = !ownTextMode || !dom.memorizationPreview || dom.memorizationPreview.hidden;
+    }
+    const manualButton = document.getElementById("memorizationManualBtn");
+    if (manualButton) {
+      manualButton.hidden = !ownTextMode;
+      manualButton.textContent = dom.memorizationPreview && !dom.memorizationPreview.hidden
+        ? "Закрыть ручной план"
+        : "Заполнить смыслы вручную";
     }
     if (dom.universalImageInput) {
       dom.universalImageInput.disabled = ownTextMode;
@@ -3167,11 +3387,92 @@
     if (dom.universalImageRemoveBtn) {
       dom.universalImageRemoveBtn.disabled = ownTextMode || state.referenceImages.length === 0;
     }
-    if (ownTextMode) {
-      hideRegenerateConfirmModal();
-    }
     if (dom.memorizationPreview && !ownTextMode) {
       dom.memorizationPreview.hidden = true;
+    }
+  }
+
+  async function buildOwnTextSourceRevision(source) {
+    if (!window.crypto || !window.crypto.subtle || typeof window.crypto.subtle.digest !== "function"
+      || typeof window.TextEncoder !== "function") {
+      throw new Error("Для безопасного подтверждения нужен контекст с поддержкой SHA-256. Откройте приложение через защищённый локальный адрес.");
+    }
+    const canonicalSnapshot = [
+      String(source.source || ""),
+      String(source.titleMode || ""),
+      String(source.title || ""),
+      Object.keys(source.meanings || {}).sort().map(function (key) { return [key, source.meanings[key]]; }),
+      Object.keys(source.hints || {}).sort().map(function (key) { return [key, source.hints[key]]; })
+    ];
+    const bytes = new window.TextEncoder().encode(JSON.stringify(canonicalSnapshot));
+    const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest)).map(function (byte) {
+      return byte.toString(16).padStart(2, "0");
+    }).join("");
+  }
+
+  function buildOwnTextConfirmationSnapshot(preview) {
+    const titleReady = state.ownTextTitleMode === "none"
+      ? preview.title === ""
+      : state.ownTextTitleMode === "first_block" && Boolean(preview.title);
+    if (!titleReady || preview.boundaryErrors.length > 0) {
+      return null;
+    }
+
+    const meanings = {};
+    for (const sentence of preview.sentences) {
+      const meaning = state.ownTextMeanings[sentence.id];
+      if (typeof meaning !== "string" || !meaning.trim()) return null;
+      meanings[sentence.id] = meaning;
+    }
+
+    const hints = {};
+    for (const paragraph of preview.paragraphs) {
+      if (!isValidOwnTextHint(paragraph, paragraph.hint)) return null;
+      hints[paragraph.id] = paragraph.hint;
+    }
+
+    return {
+      source: String(dom.universalTextInput && dom.universalTextInput.value || ""),
+      titleMode: state.ownTextTitleMode,
+      title: preview.title,
+      meanings,
+      hints
+    };
+  }
+
+  function currentOwnTextSnapshotMatches(snapshot) {
+    if (getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) return false;
+    const source = String(dom.universalTextInput && dom.universalTextInput.value || "");
+    const preview = buildOwnTextMemorizationPreview(source, {
+      titleMode: state.ownTextTitleMode,
+      hints: state.ownTextHints,
+      meanings: state.ownTextMeanings
+    });
+    const current = buildOwnTextConfirmationSnapshot(preview);
+    return Boolean(current) && JSON.stringify(current) === JSON.stringify(snapshot);
+  }
+
+  function updateOwnTextConfirmationState(preview) {
+    const ready = Boolean(buildOwnTextConfirmationSnapshot(preview))
+      && preview.approximateDurationMs <= 900000;
+    const locked = state.isGenerating || state.ownTextConfirmationInFlight;
+    if (dom.memorizationConfirmBtn) {
+      dom.memorizationConfirmBtn.disabled = !ready || locked;
+      dom.memorizationConfirmBtn.textContent = state.ownTextReplaceLessonId
+        ? "Подтвердить план и заменить занятие"
+        : "Подтвердить план и создать занятие";
+    }
+    if (dom.memorizationConfirmationStatus) {
+      dom.memorizationConfirmationStatus.textContent = ready
+        ? (locked ? "План подтверждается или создаётся. Изменения временно заблокированы." : (state.ownTextReplaceLessonId
+          ? "План готов. Подтверждение заменит исходное занятие."
+          : "План готов. Подтверждение создаст аудио и сохранит занятие локально."))
+        : (preview.boundaryErrors.length
+          ? preview.boundaryErrors.join(" ")
+          : (preview.approximateDurationMs > 900000
+            ? "План превышает лимит длительности. Сократите текст до подтверждения."
+            : "Выберите название или «Без названия», заполните все русские смыслы и проверьте подсказки."));
     }
   }
 
@@ -3188,13 +3489,15 @@
       state.ownTextSource = text;
       state.ownTextTitleMode = "pending";
       state.ownTextHints = {};
+      state.ownTextMeanings = {};
       if (dom.memorizationTitleMode) {
         dom.memorizationTitleMode.value = "pending";
       }
     }
     const preview = buildOwnTextMemorizationPreview(text, {
       titleMode: state.ownTextTitleMode,
-      hints: state.ownTextHints
+      hints: state.ownTextHints,
+      meanings: state.ownTextMeanings
     });
     updateOwnTextTitleCandidate(preview);
     if (dom.errorPanel) {
@@ -3208,7 +3511,9 @@
         + ruPlural(preview.sentences.length, "предложение", "предложения", "предложений")
         + ", " + preview.paragraphs.length + " "
         + ruPlural(preview.paragraphs.length, "абзац", "абзаца", "абзацев")
-        + ". Голоса и паузы — настройки плана, не выполненное аудио.";
+        + ". Паузы: около " + Math.round((preview.sentences.length * 34 + preview.paragraphs.length * 30 + 90) / 60)
+        + " мин.; всё занятие — примерно " + Math.round(preview.approximateDurationSeconds / 60)
+        + " мин. Оценка до TTS, фактическое время зависит от произношения.";
     }
     renderOwnTextMemorizationWarning(preview);
     if (dom.memorizationSourceContent) {
@@ -3242,7 +3547,12 @@
       dom.memorizationMeaningFields.innerHTML = preview.sentences.map(function (sentence) {
         return "<div class=\"memorization-meaning-row\"><span><strong>"
           + escapeOwnTextPreview(sentence.id) + "</strong> " + escapeOwnTextPreview(sentence.text)
-          + "</span><span class=\"memorization-meaning-status\">Неподтверждено / не заполнено</span></div>";
+          + "</span><label class=\"memorization-meaning-label\">Русский смысл"
+          + "<textarea class=\"textarea memorization-meaning-input\" rows=\"2\" data-meaning-for=\"" + escapeOwnTextPreview(sentence.id) + "\">"
+          + escapeOwnTextPreview(state.ownTextMeanings[sentence.id] || "")
+          + "</textarea><span class=\"memorization-meaning-status\" data-meaning-status-for=\"" + escapeOwnTextPreview(sentence.id) + "\">"
+          + (String(state.ownTextMeanings[sentence.id] || "").trim() ? "Заполнено" : "Неподтверждено / не заполнено")
+          + "</span></label></div>";
       }).join("");
     }
     if (dom.memorizationStages) {
@@ -3253,7 +3563,9 @@
           }
           if (item.kind === "sentence") {
             return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> " + escapeOwnTextPreview(item.text)
-              + "<span class=\"memorization-reference\">" + item.steps.map(escapeOwnTextPreview).join(" → ") + "</span></li>";
+              + "<span class=\"memorization-reference\" data-meaning-preview-for=\"" + escapeOwnTextPreview(item.id) + "\">Русский смысл: " + escapeOwnTextPreview(item.meaning || "не заполнен") + "</span>"
+              + "<span class=\"memorization-reference\"><span data-meaning-step-for=\"" + escapeOwnTextPreview(item.id) + "\">"
+              + escapeOwnTextPreview(item.steps[0]) + "</span> → " + item.steps.slice(1).map(escapeOwnTextPreview).join(" → ") + "</span></li>";
           }
           if (item.kind === "pause") {
             return "<li class=\"memorization-pause\">" + escapeOwnTextPreview(item.text) + "</li>";
@@ -3277,16 +3589,31 @@
           + "<ol>" + itemsHtml + "</ol></article>";
       }).join("");
     }
+    updateOwnTextConfirmationState(preview);
+    updateGenerateButtonState();
   }
 
   function updateGenerationFormState() {
+    const requestLocked = state.isGenerating || state.ownTextConfirmationInFlight;
     if (dom.generationRequestFields) {
-      dom.generationRequestFields.disabled = state.isGenerating;
-      dom.generationRequestFields.setAttribute("aria-busy", state.isGenerating ? "true" : "false");
+      dom.generationRequestFields.disabled = requestLocked;
+      dom.generationRequestFields.setAttribute("aria-busy", requestLocked ? "true" : "false");
+    }
+    if (dom.memorizationPreview) {
+      dom.memorizationPreview.querySelectorAll("input, textarea, select, button").forEach(function (control) {
+        control.disabled = requestLocked;
+      });
     }
     renderReferenceImageState();
     renderReuseInputsNotice();
     updateGenerateButtonState();
+    if (dom.memorizationPreview && !dom.memorizationPreview.hidden
+      && getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      updateOwnTextConfirmationState(buildOwnTextMemorizationPreview(
+        String(dom.universalTextInput && dom.universalTextInput.value || ""),
+        { titleMode: state.ownTextTitleMode, hints: state.ownTextHints, meanings: state.ownTextMeanings }
+      ));
+    }
   }
 
   function validateReferenceImageFile(file) {
@@ -3656,10 +3983,8 @@
   }
 
   async function onGenerateClicked() {
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      showOwnTextMemorizationPreview();
-      return;
-    }
+    if (state.isGenerating || state.ownTextConfirmationInFlight || dom.generateBtn.hidden) return;
+    state.ownTextReplaceLessonId = "";
     await startGeneration({});
   }
 
@@ -3668,9 +3993,55 @@
     if (!previousRequest || state.isGenerating) {
       return;
     }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      showOwnTextMemorizationPreview();
+    const previousPayload = previousRequest.requestPayload;
+    const previousOwnTextConfirmation = previousPayload && previousPayload.ownTextConfirmation;
+    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+      && previousPayload && previousPayload.practiceFormat !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      showErrors(["Формат изменился после неудачной попытки. Создайте занятие заново из текущей формы."]);
       return;
+    }
+    if (previousOwnTextConfirmation) {
+      if ((previousRequest.regenerateLessonId || "") !== state.ownTextReplaceLessonId
+        || (previousRequest.regenerateLessonId
+          && (!state.reuseSource || state.reuseSource.lessonId !== previousRequest.regenerateLessonId))) {
+        showErrors(["Способ сохранения или исходное занятие изменились. Проверьте план и подтвердите действие заново."]);
+        return;
+      }
+      if (getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+        showErrors(["Повторная попытка относится к подтверждённому японскому тексту. Выберите этот формат и проверьте, что план не менялся."]);
+        return;
+      }
+      const snapshot = {
+        source: previousPayload.input && previousPayload.input.text,
+        titleMode: previousOwnTextConfirmation.titleMode,
+        title: previousOwnTextConfirmation.title,
+        meanings: Object.assign({}, previousOwnTextConfirmation.meanings || {}),
+        hints: Object.assign({}, previousOwnTextConfirmation.hints || {})
+      };
+      if (!currentOwnTextSnapshotMatches(snapshot)) {
+        showOwnTextMemorizationPreview();
+        showErrors(["План изменился после неудачной попытки. Проверьте его и подтвердите заново, чтобы создать новую версию."]);
+        return;
+      }
+      await startGeneration({
+        ownTextConfirmed: true,
+        ownTextSnapshot: snapshot,
+        sourceRevision: previousOwnTextConfirmation.sourceRevision,
+        requestPayload: previousPayload,
+        regenerateLessonId: previousRequest.regenerateLessonId
+      });
+      return;
+    }
+    if (previousPayload && previousPayload.practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+      const currentText = String(dom.universalTextInput && dom.universalTextInput.value || "");
+      if (getSelectedPracticeFormatFromDom() !== PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION
+        || currentText !== previousPayload.input.text
+        || (previousRequest.regenerateLessonId || "") !== state.ownTextReplaceLessonId
+        || (previousRequest.regenerateLessonId
+          && (!state.reuseSource || state.reuseSource.lessonId !== previousRequest.regenerateLessonId))) {
+        showErrors(["Исходный текст или занятие изменились. Создайте занятие заново из текущей формы."]);
+        return;
+      }
     }
     await startGeneration({
       regenerateLessonId: previousRequest.regenerateLessonId,
@@ -3681,11 +4052,6 @@
   function showRegenerateConfirmModal() {
     const reuse = state.reuseSource;
     if (!reuse || state.isGenerating) {
-      return;
-    }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
-      hideRegenerateConfirmModal();
-      showOwnTextMemorizationPreview();
       return;
     }
     if (dom.regenerateConfirmMessage) {
@@ -3714,16 +4080,28 @@
     if (state.isGenerating) {
       return;
     }
-    if (getSelectedPracticeFormatFromDom() === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION) {
+    const selectedPracticeFormat = getSelectedPracticeFormatFromDom();
+    const ownTextMode = selectedPracticeFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION;
+    const ownTextSnapshot = options && options.ownTextSnapshot;
+    const retryPayload = options && options.requestPayload;
+    if (retryPayload && retryPayload.practiceFormat === PRACTICE_FORMATS.OWN_TEXT_MEMORIZATION && !ownTextMode) {
+      showErrors(["Формат изменился после подтверждения. Выберите режим заучивания и проверьте исходный план перед повторной попыткой."]);
+      return;
+    }
+    if (ownTextMode && options && options.ownTextConfirmed && (!ownTextSnapshot
+      || !currentOwnTextSnapshotMatches(ownTextSnapshot)
+      || !/^[a-f0-9]{64}$/u.test(String(options.sourceRevision || "")))) {
       hideRegenerateConfirmModal();
       showOwnTextMemorizationPreview();
+      showErrors(["Подтверждённый план устарел. Проверьте исходник, смыслы и подсказки, затем подтвердите его заново."]);
       return;
     }
     state.pendingReuseRequest = null;
 
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
-    const text = String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
-    const retryPayload = options && options.requestPayload;
+    const text = ownTextSnapshot
+      ? ownTextSnapshot.source
+      : String(dom.universalTextInput && dom.universalTextInput.value || "").trim();
     if (!retryPayload && !text && state.referenceImages.length === 0) {
       showErrors(["Введите текст или добавьте картинку, прежде чем создавать занятие."]);
       return;
@@ -3733,11 +4111,24 @@
     // navigating. This guarantees image-only input keeps input.text === "" and
     // that no synthetic topic is ever written into the textarea and read back.
     const requestPayload = retryPayload || buildUniversalEpisodeRequestPayload({
-      text: String(dom.universalTextInput && dom.universalTextInput.value || ""),
+      text: ownTextSnapshot
+        ? ownTextSnapshot.source
+        : String(dom.universalTextInput && dom.universalTextInput.value || ""),
       images: getReferenceImagesPayloadFromState(),
-      practiceFormat: getSelectedPracticeFormatFromDom(),
+      practiceFormat: selectedPracticeFormat,
       mixedReview: state.mixedReview,
-      studySelection: state.studySelection
+      studySelection: state.studySelection,
+      ...(ownTextSnapshot
+        ? {
+            ownTextConfirmation: {
+              titleMode: ownTextSnapshot.titleMode,
+              title: ownTextSnapshot.title,
+              meanings: ownTextSnapshot.meanings,
+              hints: ownTextSnapshot.hints,
+              sourceRevision: String(options.sourceRevision)
+            }
+          }
+        : {})
     });
 
     state.enteredTopic = text;
@@ -3845,6 +4236,7 @@
         return;
       }
 
+      state.isGenerating = false;
       if (!openGeneratedEpisode(normalizedResponse)) {
         showErrors(
           ["Занятие создано, но в ответе сервера нет его идентификатора. Проверьте таблицу занятий перед повторным запуском."],
@@ -3877,7 +4269,7 @@
     dom.errorList.innerHTML = "";
 
     for (const message of errors) {
-      const li = document.createElement("li");
+      const li = dom.errorList.ownerDocument.createElement("li");
       li.textContent = message;
       dom.errorList.appendChild(li);
     }
@@ -3894,7 +4286,7 @@
       const technicalDetails = Array.isArray(settings.technicalDetails) ? settings.technicalDetails : [];
       dom.errorDetailsList.innerHTML = "";
       for (const detail of technicalDetails) {
-        const li = document.createElement("li");
+        const li = dom.errorDetailsList.ownerDocument.createElement("li");
         li.textContent = String(detail);
         dom.errorDetailsList.appendChild(li);
       }

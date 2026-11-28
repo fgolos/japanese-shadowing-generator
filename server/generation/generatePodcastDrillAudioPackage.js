@@ -13,6 +13,8 @@ const { exportEpisodeScript } = require("./episodeScriptExporter");
 const { validateLessonAudioPackage } = require("./packageValidator");
 const { MP3_OUTPUT } = require("./mp3Config");
 const { calibrateEpisodeDurationFromSynthesis, CALIBRATION_ERROR_CODE } = require("./measuredDurationCalibration");
+const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
+const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
 
 function createError(code, message) {
   const error = new Error(message);
@@ -93,6 +95,21 @@ async function generatePodcastDrillAudioPackage(input, options) {
       const err = createError(ERROR_CODES.PACKAGE_GENERATION_FAILED, `synthesisPlan.synthesisRequests must be an array, got ${!synthesisPlan.synthesisRequests ? 'undefined' : typeof synthesisPlan.synthesisRequests}`);
       err.diagnostics = [`synthesisPlan keys: ${Object.keys(synthesisPlan).join(', ')}`];
       throw err;
+    }
+
+    if (episode.episode_type === "own_text_memorization") {
+      const preflightSteps = Array.isArray(input.durationBudgetSourcePlaybackSteps)
+        ? input.durationBudgetSourcePlaybackSteps
+        : input.playbackSteps;
+      const maxDurationMs = (AUDIO_ASSEMBLY_LIMITS.MAX_ASSEMBLED_SAMPLES * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
+      if (!Array.isArray(preflightSteps)
+        || playbackInstances.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES
+        || estimatePlaybackStepsDurationMs(preflightSteps) > maxDurationMs) {
+        throw createError(
+          ERROR_CODES.AUDIO_ASSEMBLY_TOO_LARGE,
+          "Own-text audio exceeds the configured duration or instance limit; reduce the plan before synthesis."
+        );
+      }
     }
 
     // 1. Resolve speech mode/config.

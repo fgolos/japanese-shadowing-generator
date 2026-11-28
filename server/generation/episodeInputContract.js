@@ -62,7 +62,7 @@ const DEFAULT_TARGET_DURATION_SEC = DEFAULT_GENERATION_SETTINGS.targetDurationSe
 // is retained ONLY as temporary legacy compatibility input (mapped to a
 // practiceLength); it is never interpreted as a duration target downstream.
 const ALLOWED_PRACTICE_LENGTHS = PRACTICE_LENGTHS;
-const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview", "studySelection"]);
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["input", "practiceFormat", "practiceLength", "targetDurationSec", "mixedReview", "studySelection", "ownTextConfirmation"]);
 const ALLOWED_INPUT_KEYS = new Set(["text", "images"]);
 const ALLOWED_IMAGE_KEYS = new Set(["mimeType", "dataUrl"]);
 
@@ -81,7 +81,8 @@ const EPISODE_INPUT_ERROR_CODES = Object.freeze({
   EPISODE_INPUT_TARGET_DURATION_INVALID: "EPISODE_INPUT_TARGET_DURATION_INVALID",
   EPISODE_INPUT_PRACTICE_LENGTH_INVALID: "EPISODE_INPUT_PRACTICE_LENGTH_INVALID",
   EPISODE_INPUT_MIXED_REVIEW_INVALID: "EPISODE_INPUT_MIXED_REVIEW_INVALID",
-  EPISODE_INPUT_STUDY_SELECTION_INVALID: "EPISODE_INPUT_STUDY_SELECTION_INVALID"
+  EPISODE_INPUT_STUDY_SELECTION_INVALID: "EPISODE_INPUT_STUDY_SELECTION_INVALID",
+  EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID: "EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID"
 });
 
 function reject(errorCode, userMessage) {
@@ -320,7 +321,14 @@ function normalizeEpisodeInputRequest(request) {
     );
   }
 
-  const text = typeof input.text === "string" ? input.text.trim() : "";
+  const practiceFormatResult = normalizePracticeFormat(request.practiceFormat);
+  if (!practiceFormatResult.ok) {
+    return reject(practiceFormatResult.errorCode, practiceFormatResult.userMessage);
+  }
+  const isOwnTextRequest = practiceFormatResult.practiceFormat === PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION;
+  const text = typeof input.text === "string"
+    ? (isOwnTextRequest ? input.text : input.text.trim())
+    : "";
 
   let rawImages = input.images;
   if (typeof rawImages === "undefined" || rawImages === null) {
@@ -331,6 +339,18 @@ function normalizeEpisodeInputRequest(request) {
     return reject(
       EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_IMAGES_NOT_ARRAY,
       "input.images must be an array."
+    );
+  }
+  if (isOwnTextRequest && rawImages.length > 0) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+      "Own-text memorization accepts Japanese text only; remove attached images."
+    );
+  }
+  if (isOwnTextRequest && (typeof request.mixedReview !== "undefined" || typeof request.studySelection !== "undefined")) {
+    return reject(
+      EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+      "Own-text memorization cannot include study selections or mixed-review settings."
     );
   }
 
@@ -358,11 +378,6 @@ function normalizeEpisodeInputRequest(request) {
       EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_EMPTY,
       "Provide some text or at least one usable image."
     );
-  }
-
-  const practiceFormatResult = normalizePracticeFormat(request.practiceFormat);
-  if (!practiceFormatResult.ok) {
-    return reject(practiceFormatResult.errorCode, practiceFormatResult.userMessage);
   }
 
   const targetDurationResult = normalizeTargetDurationSec(request.targetDurationSec);
@@ -425,6 +440,47 @@ function normalizeEpisodeInputRequest(request) {
     }
   }
 
+  let ownTextConfirmation = null;
+  if (typeof request.ownTextConfirmation !== "undefined") {
+    if (practiceFormatResult.practiceFormat !== PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+        "Own-text confirmation requires the Own Text Memorization format."
+      );
+    }
+    if (!isPlainObject(request.ownTextConfirmation)
+      || request.ownTextConfirmation.confirmed !== true
+      || typeof request.ownTextConfirmation.titleMode !== "string"
+      || typeof request.ownTextConfirmation.title !== "string"
+      || !isPlainObject(request.ownTextConfirmation.meanings)
+      || !isPlainObject(request.ownTextConfirmation.hints)
+      || typeof request.ownTextConfirmation.sourceRevision !== "string"
+      || !/^[a-f0-9]{64}$/u.test(request.ownTextConfirmation.sourceRevision)) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+        "The own-text plan confirmation is incomplete."
+      );
+    }
+    const confirmationKeys = new Set(["confirmed", "titleMode", "title", "meanings", "hints", "sourceRevision"]);
+    if (Object.keys(request.ownTextConfirmation).some((key) => !confirmationKeys.has(key))
+      || Object.values(request.ownTextConfirmation.meanings).some((value) => typeof value !== "string")
+      || Object.values(request.ownTextConfirmation.hints).some((value) => typeof value !== "string")) {
+      return reject(
+        EPISODE_INPUT_ERROR_CODES.EPISODE_INPUT_OWN_TEXT_CONFIRMATION_INVALID,
+        "The own-text confirmation contains unsupported or invalid fields."
+      );
+    }
+    ownTextConfirmation = {
+      confirmed: true,
+      titleMode: request.ownTextConfirmation.titleMode,
+      title: request.ownTextConfirmation.title,
+      meanings: request.ownTextConfirmation.meanings,
+      hints: request.ownTextConfirmation.hints,
+      ...(typeof request.ownTextConfirmation.sourceRevision === "string"
+        ? { sourceRevision: request.ownTextConfirmation.sourceRevision }
+        : {})
+    };
+  }
   return {
     ok: true,
     normalizedRequest: {
@@ -439,7 +495,8 @@ function normalizeEpisodeInputRequest(request) {
       // practiceLength, never this value as a duration target.
       targetDurationSec: targetDurationResult.targetDurationSec,
       ...(mixedReview ? { mixedReview } : {}),
-      ...(studySelection ? { studySelection } : {})
+      ...(studySelection ? { studySelection } : {}),
+      ...(ownTextConfirmation ? { ownTextConfirmation } : {})
     }
   };
 }

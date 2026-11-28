@@ -26,6 +26,11 @@ const { validatePlannedGenerationInput } = require("./plannedGenerationInputCont
 const { sanitizeErrorCodes } = require("./plannedOrchestrationErrorSanitizer");
 const { sanitizePlannedFailureDiagnostics } = require("./plannedFailureDiagnostics");
 const { resolveEpisodeDisplayTitle } = require("./episodeDisplayTitle");
+const { compileOwnTextMemorization, OWN_TEXT_FORMAT } = require("./ownTextMemorizationCompiler");
+const { generateOwnTextPlan } = require("./ownTextMeanings");
+const { PRACTICE_FORMAT_IDS } = require("./episodePracticeFormatRegistry");
+const { DEFAULT_GENERATION_SETTINGS } = require("./generationSettings");
+const { MATERIAL_KEYS } = require("./episodePlanContract");
 
 const PLANNED_ORCHESTRATION_SCHEMA_VERSION = "planned_episode_orchestration_v1";
 
@@ -141,6 +146,115 @@ function createPlannedEpisodeGenerationOrchestrator(options) {
     }
     completedStages.push(ORCHESTRATION_STAGES.INPUT_VALIDATION);
     const normalizedRequest = normalization.normalizedRequest;
+
+    // The model supplies meanings only; the source-bound compiler owns the plan.
+    if (normalizedRequest.practiceFormat === PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION
+      || normalizedRequest.practiceFormat === OWN_TEXT_FORMAT) {
+      let confirmation = normalizedRequest.ownTextConfirmation;
+      let compiled;
+      if (confirmation) {
+        compiled = compileOwnTextMemorization(normalizedRequest);
+      } else {
+        emitOrchestration(ORCHESTRATION_STAGES.PLANNING);
+        compiled = await generateOwnTextPlan(normalizedRequest, cfg.ownTextMeaningAdapter);
+        if (compiled.ok) confirmation = compiled.confirmation;
+        completedStages.push(ORCHESTRATION_STAGES.PLANNING);
+      }
+      emitOrchestration(ORCHESTRATION_STAGES.PLAN_VALIDATION);
+      if (!compiled.ok) {
+        const meaningFailure = compiled.errorCodes && compiled.errorCodes.some((code) => code.startsWith("OWN_TEXT_MEANINGS_"));
+        return failure(
+          meaningFailure ? ORCHESTRATION_STAGES.PLANNING : ORCHESTRATION_STAGES.PLAN_VALIDATION,
+          meaningFailure
+            ? PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLANNER_FAILED
+            : PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_PLAN_INVALID,
+          compiled.errorCodes,
+          compiled.userMessage
+        );
+      }
+      completedStages.push(ORCHESTRATION_STAGES.PLAN_VALIDATION);
+      if (!executor || typeof executor.execute !== "function") {
+        return failure(
+          ORCHESTRATION_STAGES.EXECUTION,
+          PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTION_FAILED,
+          [],
+          "The executor is unavailable."
+        );
+      }
+      emitOrchestration(ORCHESTRATION_STAGES.EXECUTION);
+      let executionResult;
+      try {
+        const emptyMaterial = MATERIAL_KEYS.reduce((result, key) => {
+          result[key] = [];
+          return result;
+        }, {});
+        executionResult = await executor.execute({
+          schemaVersion: "planned_generation_input_v1",
+          selectedPracticeFormat: OWN_TEXT_FORMAT,
+          canonicalEpisodeType: OWN_TEXT_FORMAT,
+          targetDurationSec: normalizedRequest.targetDurationSec,
+          practiceLength: normalizedRequest.practiceLength,
+          settings: Object.assign({}, DEFAULT_GENERATION_SETTINGS, {
+            targetDurationSec: normalizedRequest.targetDurationSec,
+            practiceLength: normalizedRequest.practiceLength
+          }),
+          grounding: {
+            mode: "source_bound",
+            observedMaterial: Object.assign({}, emptyMaterial),
+            generatedSupportingMaterial: Object.assign({}, emptyMaterial)
+          },
+          generatorInput: {
+            kind: OWN_TEXT_FORMAT,
+            topic: normalizedRequest.input.text,
+            ownTextConfirmation: confirmation,
+            episode: compiled.episode
+          },
+          planningMetadata: {
+            requestedPracticeFormat: OWN_TEXT_FORMAT,
+            selectionReason: normalizedRequest.ownTextConfirmation
+              ? "explicit_source_bound_confirmation"
+              : "automatic_source_bound_plan",
+            confidence: 1,
+            interpretedGoal: "own_text_memorization"
+          },
+          adaptationDiagnostics: {
+            appliedPlanFields: [],
+            unappliedPlanFields: [],
+            warnings: []
+          }
+        }, runtimeOptions && runtimeOptions.onProgress ? runtimeOptions : undefined);
+      } catch (_error) {
+        return failure(
+          ORCHESTRATION_STAGES.EXECUTION,
+          PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTOR_THROWN,
+          [],
+          "Own-text episode generation failed."
+        );
+      }
+      if (!executionResult || !executionResult.ok) {
+        return failure(
+          ORCHESTRATION_STAGES.EXECUTION,
+          PLANNED_ORCHESTRATION_ERROR_CODES.PLANNED_ORCHESTRATION_EXECUTION_FAILED,
+          executionResult && executionResult.errorCodes,
+          "Own-text episode generation failed."
+        );
+      }
+      completedStages.push(ORCHESTRATION_STAGES.EXECUTION);
+      return {
+        ok: true,
+        generationResult: applyDisplayTitle(executionResult.generationResult, compiled.episode.title),
+        ownTextConfirmation: confirmation,
+        orchestrationMeta: {
+          schemaVersion: PLANNED_ORCHESTRATION_SCHEMA_VERSION,
+          requestedPracticeFormat: OWN_TEXT_FORMAT,
+          selectedPracticeFormat: OWN_TEXT_FORMAT,
+          canonicalEpisodeType: OWN_TEXT_FORMAT,
+          groundingMode: "source_bound",
+          plannerConfidence: 1,
+          stages: completedStages.slice()
+        }
+      };
+    }
 
     if (!planner || typeof planner.planEpisode !== "function") {
       return failure(

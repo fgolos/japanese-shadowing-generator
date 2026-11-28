@@ -46,7 +46,8 @@ const FORMAT_TO_CANONICAL_EPISODE_TYPE = Object.freeze({
   [PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE]: "dialogue_practice",
   [PRACTICE_FORMAT_IDS.VOCABULARY_DRILL]: "vocabulary_drill",
   [PRACTICE_FORMAT_IDS.GUIDED_GRAMMAR_LESSON]: "guided_grammar_lesson",
-  [PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL]: "active_production_drill"
+  [PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL]: "active_production_drill",
+  [PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION]: "own_text_memorization"
 });
 
 // Internal-only vocabulary content-source compatibility values. These are NOT
@@ -151,6 +152,12 @@ const ALLOWED_GENERATOR_INPUT_KEYS = Object.freeze({
     "transformationPatterns",
     "examplesPerPattern",
     "requiredItemCount"
+  ]),
+  [PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION]: new Set([
+    "kind",
+    "topic",
+    "ownTextConfirmation",
+    "episode"
   ])
 });
 
@@ -253,6 +260,14 @@ function validateGeneratorInput(generatorInput, selectedPracticeFormat) {
   };
 
   switch (selectedPracticeFormat) {
+    case PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION: {
+      if (!isNonEmptyString(generatorInput.topic)
+        || !isPlainObject(generatorInput.ownTextConfirmation)
+        || !isPlainObject(generatorInput.episode)) {
+        return fieldInvalid;
+      }
+      return { ok: true };
+    }
     case PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE: {
       if (!isNonEmptyString(generatorInput.topic)) {
         return fieldInvalid;

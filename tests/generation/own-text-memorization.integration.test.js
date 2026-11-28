@@ -1,0 +1,414 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const { createAppServer } = require("../../server/index");
+const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
+const { createArtifactStore } = require("../../server/generation/artifactStore");
+const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createConfiguredPlannedEpisodeRuntime } = require("../../server/generation/plannedEpisodeRuntime");
+const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
+const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/generation/plannedEpisodeGenerationOrchestrator");
+const { generatePodcastDrillAudioPackage } = require("../../server/generation/generatePodcastDrillAudioPackage");
+const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechSynthesizer");
+const { buildOwnTextPlanRevision } = require("../../server/generation/ownTextMemorizationCompiler");
+const { createApprovalStore } = require("../../server/publication/approvalStore");
+const { approveEpisode, exportPackage } = require("../../server/publication/publicationPackage");
+const publisher = require("../../scripts/cloud-publish");
+const { startMockSupabase } = require("./support/mockSupabase");
+
+const SYNTHESIS_OPTIONS = {
+  defaults: {
+    locale: "ja-JP",
+    outputFormat: "riff-24khz-16bit-mono-pcm",
+    synthesisSettingsVersion: 1
+  },
+  roleVoiceMap: {
+    narrator_en: { voice: "en-US-JennyNeural", locale: "en-US" },
+    narrator_ru: { voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" },
+    speaker_male_ja: { voice: "ja-JP-KeitaNeural" },
+    speaker_female_ja: { voice: "ja-JP-NanamiNeural" }
+  }
+};
+
+const ORIGINAL_ISSUE_129_TEXT = "私が一番欲しい物\n\n"
+  + "私が今一番欲しい物はドラえもんの「どこでもドア」です。\n"
+  + "日本が大好きですが、リトアニアからとても遠いです。\n"
+  + "それに、飛行機のチケットは高いです。\n\n"
+  + "このドアがあったら、毎日日本へ行くことができます。\n"
+  + "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。\n"
+  + "暇な時間が一時間だけでも、日本人の友だちと会うことができます。\n\n"
+  + "日本人とたくさん話したいです。\n"
+  + "そうしたら、日本語も上手になると思います。";
+
+const ORIGINAL_MEANINGS = {
+  S1: "Сейчас больше всего я хочу дверь куда угодно из Дораэмона.",
+  S2: "Я очень люблю Японию, но Литва находится очень далеко.",
+  S3: "Кроме того, билеты на самолёт дорогие.",
+  S4: "Если бы у меня была эта дверь, я мог бы ездить в Японию каждый день.",
+  S5: "После работы я хочу поехать в Киото и поужинать там.",
+  S6: "Даже если у меня будет только час свободного времени, я смогу встретиться с японскими друзьями.",
+  S7: "Я хочу много разговаривать с японцами.",
+  S8: "Тогда, думаю, мой японский тоже станет лучше."
+};
+
+function isExecutableAvailable(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  return !result.error && result.status === 0;
+}
+
+function httpRequest(port, method, route, body) {
+  return new Promise((resolve, reject) => {
+    const request = require("node:http").request({
+      host: "127.0.0.1",
+      port,
+      path: route,
+      method,
+      headers: typeof body === "string" ? { "Content-Type": "application/json" } : {}
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({
+        statusCode: response.statusCode,
+        body: Buffer.concat(chunks).toString("utf8")
+      }));
+    });
+    request.on("error", reject);
+    if (typeof body !== "undefined") request.write(body);
+    request.end();
+  });
+}
+
+function makeRequest(source, titleMode, meanings, hints) {
+  const title = titleMode === "first_block" ? source.split(/\r?\n\r?\n/u)[0].trim() : "";
+  const confirmation = { titleMode, title, meanings, hints };
+  return {
+    input: { text: source, images: [] },
+    practiceFormat: "own_text_memorization",
+    ownTextConfirmation: {
+      confirmed: true,
+      ...confirmation,
+      sourceRevision: buildOwnTextPlanRevision({ source, ...confirmation })
+    }
+  };
+}
+
+function createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls, failures) {
+  const artifactStore = createArtifactStore({ artifactRoot });
+  const libraryStore = createLibraryStore({ libraryRoot });
+  const replaceLessonPackage = libraryStore.replaceLessonPackage;
+  libraryStore.replaceLessonPackage = async (...args) => {
+    if (failures.save) throw new Error("Injected library save failure");
+    return replaceLessonPackage(...args);
+  };
+  const planner = {
+    async planEpisode() {
+      plannerCalls.count += 1;
+      throw new Error("Own-text generation must not invoke the planner.");
+    }
+  };
+  const generationService = createGenerateLessonService(
+    { GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    {
+      adapter: { mode: "mock" },
+      episodeMode: "podcast_drill_real",
+      episodeSynthesisOptions: SYNTHESIS_OPTIONS,
+      rubyAnnotator: async (scaffolding) => {
+        rubyCalls.count += 1;
+        return scaffolding;
+      },
+      artifactStore,
+      podcastDrillAudioGenerator: (scaffolding, options) => generatePodcastDrillAudioPackage(scaffolding, {
+        ...options,
+        ffmpegPath: "ffmpeg",
+        ffprobePath: "ffprobe",
+        synthesize: async (request) => {
+          synthRequests.push({ ...request });
+          if (failures.synthesis) throw new Error("Injected synthesis failure");
+          return synthesizeMockSpeechWav(request);
+        }
+      })
+    }
+  );
+  const executor = createPlannedGenerationExecutor({ generationService });
+  const orchestrator = createPlannedEpisodeGenerationOrchestrator({
+    planner,
+    executor,
+    ownTextMeaningAdapter: {
+      async generateOwnTextMeanings({ sentences }) {
+        const meanings = sentences[0].text === "京都へ行きます。"
+          ? { S1: "Я поеду в Киото.", S2: "По выходным я читаю книги." }
+          : ORIGINAL_MEANINGS;
+        return { rawOutput: JSON.stringify(sentences.map(({ id }) => ({ id, meaning: meanings[id] }))) };
+      }
+    }
+  });
+  const plannedEpisodeRuntime = createConfiguredPlannedEpisodeRuntime({
+    env: { EPISODE_PLANNER_MODE: "ai" },
+    generationService,
+    planner,
+    executor,
+    orchestrator
+  });
+
+  return {
+    episodeGenerationService: generationService,
+    artifactStore,
+    libraryStore,
+    plannedEpisodeRuntime
+  };
+}
+
+async function withGenerationServer(run) {
+  const base = await fsp.mkdtemp(path.join(os.tmpdir(), "own-text-e2e-"));
+  const artifactRoot = path.join(base, "artifacts");
+  const libraryRoot = path.join(base, "library");
+  await fsp.mkdir(artifactRoot, { recursive: true });
+  await fsp.mkdir(libraryRoot, { recursive: true });
+  const synthRequests = [];
+  const plannerCalls = { count: 0 };
+  const rubyCalls = { count: 0 };
+  const failures = { synthesis: false, save: false };
+  const server = createAppServer(createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls, failures));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await run({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+}
+
+test("own-text original and no-title episodes synthesize, assemble, persist, reload, and play offline", async (t) => {
+  if (!isExecutableAvailable("ffmpeg", ["-version"]) || !isExecutableAvailable("ffprobe", ["-version"])) {
+    t.skip("ffmpeg/ffprobe not available in PATH");
+    return;
+  }
+
+  await withGenerationServer(async ({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures }) => {
+    const port = server.address().port;
+    const cases = [
+      {
+        source: ORIGINAL_ISSUE_129_TEXT,
+        titleMode: "first_block",
+        meanings: ORIGINAL_MEANINGS,
+        hints: { P1: "私が今一番欲しい物は", P2: "このドアがあったら、", P3: "日本人とたくさん" },
+        expectedSentences: [
+          "私が今一番欲しい物はドラえもんの「どこでもドア」です。",
+          "日本が大好きですが、リトアニアからとても遠いです。",
+          "それに、飛行機のチケットは高いです。",
+          "このドアがあったら、毎日日本へ行くことができます。",
+          "仕事が終わったら、京都に行って、そこで晩ご飯を食べたいです。",
+          "暇な時間が一時間だけでも、日本人の友だちと会うことができます。",
+          "日本人とたくさん話したいです。",
+          "そうしたら、日本語も上手になると思います。"
+        ]
+      },
+      {
+        source: "\n京都へ行きます。週末は本を読みます。\n",
+        titleMode: "none",
+        meanings: { S1: "Я поеду в Киото.", S2: "По выходным я читаю книги." },
+        hints: { P1: "京都へ" },
+        expectedSentences: ["京都へ行きます。", "週末は本を読みます。"]
+      }
+    ];
+
+    const savedLessonIds = [];
+    for (const item of cases) {
+      synthRequests.length = 0;
+      const request = { input: { text: item.source, images: [] }, practiceFormat: "own_text_memorization" };
+      const response = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(request));
+      assert.equal(response.statusCode, 200, response.body);
+      const payload = JSON.parse(response.body);
+      assert.equal(payload.status, "ok", JSON.stringify(payload));
+      assert.equal(payload.audio && payload.audio.src, `/artifacts/${payload.requestId}/lesson.mp3`);
+      assert.equal(plannerCalls.count, 0, "source-bound own text bypasses the universal planner");
+      assert.equal(rubyCalls.count, 0, "source-bound Japanese is not rewritten or annotated by a model");
+
+      const episode = payload.generationResult.episode;
+      assert.equal(episode.episode_type, "own_text_memorization");
+      assert.equal(episode.ownTextMemorization.source, item.source);
+      assert.equal(episode.ownTextMemorization.titleMode, item.titleMode);
+      assert.deepEqual(episode.ownTextMemorization.sentences.map((sentence) => sentence.text), item.expectedSentences);
+      assert.deepEqual(episode.ownTextMemorization.confirmedMeanings, item.meanings);
+      assert.ok(fs.existsSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")));
+      assert.ok(fs.statSync(path.join(artifactRoot, payload.requestId, "lesson.mp3")).size > 0);
+
+      const ja = (text, synthesisSpeed = 1) => ({ text, synthesisSpeed, voice: "ja-JP-NanamiNeural", locale: "ja-JP" });
+      const ru = (text) => ({ text, synthesisSpeed: 1, voice: "ru-RU-SvetlanaNeural", locale: "ru-RU" });
+      const blocks = item.source.trim().split(/\r?\n\r?\n/u);
+      const title = item.titleMode === "first_block" ? blocks.shift() : "";
+      const expectedRequests = [
+        ...(title ? [ja(title)] : []),
+        ...blocks.map((paragraph) => ja(paragraph)),
+        ...item.expectedSentences.flatMap((sentence, index) => [
+          ru(item.meanings[`S${index + 1}`]), ja(sentence, 0.8), ja(sentence)
+        ]),
+        ...episode.ownTextMemorization.paragraphs.map((paragraph) => ja(paragraph.hint))
+      ];
+      const uniqueRequests = [...new Map(expectedRequests.map((entry) => [JSON.stringify(entry), entry])).values()];
+      assert.deepEqual(synthRequests.map(({ text, synthesisSpeed, voice, locale }) => ({ text, synthesisSpeed, voice, locale })), uniqueRequests);
+
+      const listResponse = await httpRequest(port, "GET", "/api/library/lessons");
+      const lessons = JSON.parse(listResponse.body).lessons;
+      const saved = lessons[0];
+      assert.ok(saved && saved.lessonId);
+      assert.equal(saved.displayName, item.titleMode === "none" ? "Собственный текст" : "私が一番欲しい物");
+      savedLessonIds.push(saved.lessonId);
+
+      const lessonResponse = await httpRequest(
+        port,
+        "GET",
+        `/api/library/lessons/${encodeURIComponent(saved.lessonId)}`
+      );
+      assert.equal(lessonResponse.statusCode, 200, lessonResponse.body);
+      const reopened = JSON.parse(lessonResponse.body);
+      assert.equal(reopened.status, "ok");
+      assert.equal(reopened.generationResult.episode.episode_type, "own_text_memorization");
+      assert.equal(reopened.generationResult.episode.ownTextMemorization.source, item.source);
+      assert.ok(reopened.audio.base64.length > 0);
+      assert.equal(reopened.sync.instances.length, episode.sections.flatMap((section) => section.steps).length);
+
+      const sourceInputsResponse = await httpRequest(
+        port,
+        "GET",
+        `/api/library/lessons/${encodeURIComponent(saved.lessonId)}/source-inputs`
+      );
+      const sourceInputs = JSON.parse(sourceInputsResponse.body).sourceInputs;
+      assert.equal(sourceInputs.input.text, item.source);
+      assert.deepEqual(sourceInputs.ownTextConfirmation.hints, Object.fromEntries(
+        episode.ownTextMemorization.paragraphs.map((paragraph) => [paragraph.id, paragraph.hint])
+      ));
+      assert.equal(sourceInputs.ownTextConfirmation.title, item.titleMode === "none" ? "" : "私が一番欲しい物");
+
+      const playResponse = await httpRequest(
+        port,
+        "POST",
+        `/api/library/lessons/${encodeURIComponent(saved.lessonId)}/play`,
+        ""
+      );
+      assert.equal(JSON.parse(playResponse.body).status, "ok");
+
+      const performanceStep = episode.sections[4].steps[0];
+      const performanceTiming = reopened.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
+      assert.ok(performanceTiming, "full-performance timing survives the library reload");
+      if (item.titleMode === "none") {
+        assert.equal(performanceTiming.startSample, performanceTiming.speechEndSample);
+        assert.equal(
+          performanceTiming.endSample - performanceTiming.startSample,
+          90 * 24000,
+          JSON.stringify(performanceTiming)
+        );
+        assert.equal(synthRequests.some((requestItem) => requestItem.text === ""), false);
+      } else {
+        assert.ok(performanceTiming.startSample < performanceTiming.speechEndSample);
+        assert.equal(performanceTiming.endSample - performanceTiming.speechEndSample, 90 * 24000);
+      }
+      const transcriptResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}/transcript?rev=initial`);
+      assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
+      const transcript = JSON.parse(transcriptResponse.body);
+      assert.equal(transcript.revision, "initial");
+      assert.equal(transcript.hasSync, true);
+      const transcriptTiming = transcript.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
+      assert.ok(Math.abs(transcriptTiming.endMs - transcriptTiming.speechEndMs - 90000) < 0.001);
+      if (item.titleMode === "first_block") {
+        assert.equal(reopened.sync.instances.reduce((total, instance) => total + instance.endSample - instance.speechEndSample, 0), 452 * 24000);
+      }
+    }
+
+    assert.equal(savedLessonIds.length, 2);
+
+    // Mock audio is intentionally ineligible for publication. Copy its actual generated
+    // packages into a separate synthetic "real" fixture to exercise the publisher gate.
+    const sourceStore = createLibraryStore({ libraryRoot });
+    const publicationLibrary = path.join(base, "publication-library");
+    const publicationStore = createLibraryStore({ libraryRoot: publicationLibrary });
+    const approvals = createApprovalStore({ libraryRoot: publicationLibrary });
+    for (const id of savedLessonIds) {
+      const record = await sourceStore.readLesson(id);
+      const sourceInputs = await sourceStore.readLessonSourceInputs(id);
+      const copy = await publicationStore.saveLessonPackage({
+        ...record, sourceInputs, requestId: "synthetic-publication",
+        diagnostics: { ...record.diagnostics, generationMode: "real", speechMode: "azure" }
+      });
+      await approveEpisode({ libraryStore: publicationStore, approvalStore: approvals, lessonId: copy.lessonId });
+    }
+    const packageDir = path.join(base, "export");
+    await exportPackage({ libraryStore: publicationStore, approvalStore: approvals, outDir: packageDir });
+    const mock = await startMockSupabase();
+    try {
+      const lines = [];
+      const run = (args) => publisher.main(args, {
+        env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" },
+        libraryStore: publicationStore, approvalStore: approvals,
+        promptPassword: async () => "owner-password-1",
+        confirm: async (id) => id,
+        log: (line) => lines.push(line)
+      });
+      assert.equal(await run(["--package", packageDir]), 0, lines.join("\n"));
+      const planFile = (/Plan saved to (.+)$/m.exec(lines.join("\n")) || [])[1];
+      assert.ok(planFile);
+      assert.equal(await run(["apply", "--plan", planFile, "--package", packageDir]), 0, lines.join("\n"));
+      const manifest = JSON.parse(await fsp.readFile(path.join(packageDir, "manifest.json"), "utf8"));
+      assert.equal(manifest.episodes.length, 2);
+      for (const entry of manifest.episodes) {
+        const row = mock.transcripts.get(`${entry.id}|${entry.revision}`);
+        assert.ok(row);
+        const body = JSON.parse(row.body);
+        assert.equal(body.revision, entry.revision);
+        assert.equal(body.hasSync, true);
+        assert.equal(row.has_sync, true);
+        const performance = body.episode.sections.find((section) => section.type === "own_full_performance");
+        const timing = body.sync.instances.find((instance) => instance.sourceStepId === performance.steps[0].id);
+        assert.ok(Math.abs(timing.endMs - timing.speechEndMs - 90000) < 0.001);
+        if (performance.steps[0].text === "") assert.equal(timing.startMs, timing.speechEndMs);
+        assert.doesNotMatch(row.body, /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+        assert.equal(mock.episodes.get(entry.id).audio_path, `episodes/${entry.id}/${entry.revision}.mp3`);
+        assert.doesNotMatch(JSON.stringify(mock.episodes.get(entry.id)), /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+      }
+      assert.doesNotMatch(JSON.stringify(manifest), /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
+    } finally {
+      await mock.close();
+    }
+
+    const target = savedLessonIds[1];
+    const originalRecord = await sourceStore.readLesson(target);
+    const replacementRequest = makeRequest(cases[1].source, cases[1].titleMode, cases[1].meanings, cases[1].hints);
+    for (const failure of ["synthesis", "save"]) {
+      failures[failure] = true;
+      const failed = await httpRequest(port, "POST", `/api/library/lessons/${target}/regenerate`, JSON.stringify(replacementRequest));
+      failures[failure] = false;
+      assert.equal(JSON.parse(failed.body).status, "error", failure);
+      assert.deepEqual(await sourceStore.readLesson(target), originalRecord, `${failure} leaves the existing version intact`);
+      assert.equal((await sourceStore.listLessons()).length, 2, `${failure} creates no duplicate`);
+    }
+
+    synthRequests.length = 0;
+    const invalidBoundary = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(
+      makeRequest("京都へ行きます", "none", { S1: "Я поеду в Киото." }, { P1: "京都へ" })
+    ));
+    const invalidPayload = JSON.parse(invalidBoundary.body);
+    assert.equal(invalidPayload.status, "error");
+    assert.ok(invalidPayload.errorCodes.includes("OWN_TEXT_BOUNDARY_AMBIGUOUS"));
+    assert.equal(synthRequests.length, 0, "invalid boundaries are rejected before mock TTS");
+
+    const longSource = Array.from({ length: 25 }, () => "京都へ行きます。").join("");
+    const longMeanings = {};
+    for (let index = 1; index <= 25; index += 1) {
+      longMeanings["S" + index] = "Я поеду в Киото.";
+    }
+    const oversized = await httpRequest(port, "POST", "/api/generate-episode", JSON.stringify(
+      makeRequest(longSource, "none", longMeanings, { P1: "京都へ" })
+    ));
+    const oversizedPayload = JSON.parse(oversized.body);
+    assert.equal(oversizedPayload.status, "error");
+    assert.ok(oversizedPayload.errorCodes.includes("OWN_TEXT_EPISODE_TOO_LONG"));
+    assert.equal(synthRequests.length, 0, "over-budget content is rejected before mock TTS");
+  });
+});

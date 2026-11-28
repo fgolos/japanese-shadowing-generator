@@ -266,7 +266,8 @@ test("supports canonical episode metadata", () => {
     "textbook_exercise_drill",
     "vocabulary_drill",
     "guided_grammar_lesson",
-    "active_production_drill"
+    "active_production_drill",
+    "own_text_memorization"
   ]);
 });
 

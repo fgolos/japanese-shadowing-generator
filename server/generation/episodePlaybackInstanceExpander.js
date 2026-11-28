@@ -68,18 +68,29 @@ function expandEpisodePlaybackInstances(playbackSteps) {
     assertPauseAfterMs(source.pauseAfterMs, i);
     assertSynthesisSpeed(source.synthesisSpeed, i);
 
-    let speakableText;
-    try {
-      speakableText = resolveSpeakableTextForPlaybackStep(source);
-    } catch (error) {
-      if (error && error.code === SPEAKABLE_TEXT_ERROR_CODE) {
-        throw createError(`playbackSteps[${i}] has invalid speakable text: ${error.message}`);
-      }
-      throw error;
+    const fullPerformanceWindow = source.pausePromptLabel === "full_performance";
+    const emptyDisplayText = String(source.text || "") === "";
+    const hasSpeakableText = typeof source.speechText === "string" && Boolean(source.speechText.trim());
+    const pauseOnly = fullPerformanceWindow && emptyDisplayText && !hasSpeakableText;
+    if (fullPerformanceWindow && source.sectionType !== "own_full_performance") {
+      throw createError(`playbackSteps[${i}].pausePromptLabel is reserved for own-text full performance.`);
     }
-
-    if (!speakableText || !String(speakableText).trim()) {
-      throw createError(`playbackSteps[${i}] has empty speakable text.`);
+    if (fullPerformanceWindow && emptyDisplayText && hasSpeakableText) {
+      throw createError(`playbackSteps[${i}] cannot combine an empty display text with speakable text.`);
+    }
+    let speakableText = "";
+    if (!pauseOnly) {
+      try {
+        speakableText = resolveSpeakableTextForPlaybackStep(source);
+      } catch (error) {
+        if (error && error.code === SPEAKABLE_TEXT_ERROR_CODE) {
+          throw createError(`playbackSteps[${i}] has invalid speakable text: ${error.message}`);
+        }
+        throw error;
+      }
+      if (!speakableText || !String(speakableText).trim()) {
+        throw createError(`playbackSteps[${i}] has empty speakable text.`);
+      }
     }
 
     // Preserve the playback-step (and therefore canonical episode) text exactly.
@@ -102,7 +113,9 @@ function expandEpisodePlaybackInstances(playbackSteps) {
         pauseAfterMs: source.pauseAfterMs,
         synthesisSpeed: source.synthesisSpeed,
         interaction: source.interaction,
-        expectsLearnerResponse: source.expectsLearnerResponse
+        expectsLearnerResponse: source.expectsLearnerResponse,
+        pausePromptLabel: fullPerformanceWindow ? "full_performance" : null,
+        pauseOnly
       });
 
       playbackIndex += 1;

@@ -99,8 +99,18 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
       assertFiniteField(record, field, id);
     }
 
-    // Validate within-record sample ordering.
-    if (record.startSample >= record.speechEndSample) {
+    // A marked own-text performance pause has no speech samples by design.
+    const instance = instById.get(id);
+    if (instance && instance.pauseOnly === true) {
+      if (instance.pausePromptLabel !== "full_performance"
+        || instance.sectionType !== "own_full_performance"
+        || record.startSample !== record.speechEndSample) {
+        throw createError(
+          ERROR_CODES.TIMING_MAP_INVALID,
+          `Pause-only timing record for instance ${id} must be a zero-speech own-text full-performance window.`
+        );
+      }
+    } else if (record.startSample >= record.speechEndSample) {
       throw createError(
         ERROR_CODES.TIMING_MAP_INVALID,
         `Timing record for instance ${id}: startSample (${record.startSample}) must be less than speechEndSample (${record.speechEndSample}).`

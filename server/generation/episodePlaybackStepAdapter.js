@@ -21,7 +21,14 @@ function assertValidStep(step, sectionIndex, stepIndex) {
   const prefix = `sections[${sectionIndex}].steps[${stepIndex}]`;
 
   assertNonEmptyString(step && step.id, `${prefix}.id`);
-  assertNonEmptyString(step && step.text, `${prefix}.text`);
+  const pauseOnly = step && step.pausePromptLabel === "full_performance" && step.text === "";
+  if (pauseOnly) {
+    if (typeof step.text !== "string" || step.text !== "") {
+      throw createError(`${prefix}.text must be empty for a full_performance pause.`);
+    }
+  } else {
+    assertNonEmptyString(step && step.text, `${prefix}.text`);
+  }
 
   if (!EPISODE_ROLES.includes(step.role)) {
     throw createError(`${prefix}.role must be one of: ${EPISODE_ROLES.join(", ")}.`);
@@ -92,6 +99,10 @@ function buildPlaybackStepsFromEpisode(episode) {
     for (let stepIndex = 0; stepIndex < section.steps.length; stepIndex += 1) {
       const step = section.steps[stepIndex];
       assertValidStep(step, sectionIndex, stepIndex);
+      if (step.pausePromptLabel === "full_performance"
+        && (episode.episode_type !== "own_text_memorization" || section.type !== "own_full_performance")) {
+        throw createError(`${sectionPrefix}.steps[${stepIndex}].pausePromptLabel is reserved for own-text full performance.`);
+      }
 
       playbackSteps.push({
         stepId: String(step.id).trim(),
@@ -110,7 +121,8 @@ function buildPlaybackStepsFromEpisode(episode) {
         pauseAfterMs: step.pauseAfterMs,
         synthesisSpeed: step.synthesisSpeed,
         interaction: String(step.interaction).trim(),
-        expectsLearnerResponse: step.expectsLearnerResponse
+        expectsLearnerResponse: step.expectsLearnerResponse,
+        pausePromptLabel: typeof step.pausePromptLabel === "string" ? step.pausePromptLabel : null
       });
 
       playbackOrder += 1;

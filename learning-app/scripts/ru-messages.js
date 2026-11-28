@@ -37,6 +37,16 @@
 
   // First matching rule wins, so specific codes come before their families.
   const FAILURE_RULES = Object.freeze([
+    [/^OWN_TEXT_SOURCE_INVALID$/,
+      "Вставьте японский текст длиной не более 20 000 символов; каждое предложение должно содержать японский текст."],
+    [/^OWN_TEXT_BOUNDARY_AMBIGUOUS$/,
+      "Проверьте кавычки и закончите каждое предложение знаком 。, ！ или ？."],
+    [/^OWN_TEXT_HINT_INVALID$/,
+      "Первое предложение абзаца слишком короткое для подсказки. Дополните текст или используйте ручной план."],
+    [/^OWN_TEXT_EPISODE_TOO_LONG$/,
+      "Занятие превышает допустимую длину аудио. Сократите текст или число предложений."],
+    [/^OWN_TEXT_MEANINGS_(INVALID|UNAVAILABLE|PROVIDER_FAILED)$/,
+      "Не удалось получить корректные русские смыслы. Проверьте подключение и настройки модели, затем повторите попытку."],
     [/^EPISODE_PLANNER_PROVIDER_INPUT_TOO_LARGE$/,
       "Текст и картинки вместе больше, чем принимает планировщик. Уберите картинку или сократите текст и попробуйте ещё раз."],
     [/^EPISODE_INPUT_PRACTICE_FORMAT_DISABLED$/,

@@ -260,3 +260,80 @@ test("learner-response cue starts promptly after trimming synthesized trailing s
   assert.ok(rec.speechEndMs < paddedDurationMs - 100);
   assert.ok(Math.abs(rec.speechEndMs - sourceDurationMs) < 30);
 });
+
+test("own-text pause-only performance is exact continuous silence in the timing map", () => {
+  const episode = {
+    ...buildEpisode(),
+    episode_type: "own_text_memorization",
+    sections: [{
+      id: "own-full-performance",
+      type: "own_full_performance",
+      steps: [{
+        id: "performance-window",
+        role: "speaker_female_ja",
+        text: "",
+        speechText: "",
+        chunkType: "sentence",
+        repeatCount: 1,
+        pauseAfterMs: 90000,
+        synthesisSpeed: 1,
+        interaction: "answer",
+        expectsLearnerResponse: true,
+        pausePromptLabel: "full_performance"
+      }]
+    }]
+  };
+  const playbackInstances = [{
+    instanceId: "performance-window__1",
+    sourceStepId: "performance-window",
+    sectionId: "own-full-performance",
+    sectionType: "own_full_performance",
+    playbackIndex: 0,
+    occurrence: 1,
+    text: "",
+    role: "speaker_female_ja",
+    synthesisSpeed: 1,
+    pauseAfterMs: 90000,
+    expectsLearnerResponse: true,
+    pausePromptLabel: "full_performance",
+    pauseOnly: true
+  }];
+  const assembled = assembleLosslessEpisodeWav({
+    playbackInstances,
+    instanceToSynthesis: [],
+    synthesizedByKey: {}
+  });
+  const record = assembled.timingRecords[0];
+  const timingMap = buildEpisodeTimingMap(episode, playbackInstances, assembled.timingRecords, assembled.totalDurationMs);
+
+  assert.equal(assembled.assembledPcmData.length, 90 * 24000 * 2);
+  assert.equal(assembled.assembledPcmData.some((sample) => sample !== 0), false);
+  assert.equal(record.startSample, 0);
+  assert.equal(record.speechEndSample, 0);
+  assert.equal(record.endSample, 90 * 24000);
+  assert.equal(timingMap.instances[0].startSample, timingMap.instances[0].speechEndSample);
+  assert.equal(timingMap.instances[0].endSample, 90 * 24000);
+});
+
+test("own-text pause-only performance rejects audio beyond the assembly budget before allocation", () => {
+  assert.throws(
+    () => assembleLosslessEpisodeWav({
+      playbackInstances: [{
+        instanceId: "performance-window__1",
+        sourceStepId: "performance-window",
+        sectionType: "own_full_performance",
+        playbackIndex: 0,
+        text: "",
+        pauseAfterMs: 90000,
+        pausePromptLabel: "full_performance",
+        expectsLearnerResponse: true,
+        pauseOnly: true
+      }],
+      instanceToSynthesis: [],
+      synthesizedByKey: {}
+    }, {
+      limits: { MAX_PLAYBACK_INSTANCES: 10, MAX_ASSEMBLED_SAMPLES: 100, MAX_PCM_BYTES: 200 }
+    }),
+    (error) => error && error.code === "AUDIO_ASSEMBLY_TOO_LARGE"
+  );
+});

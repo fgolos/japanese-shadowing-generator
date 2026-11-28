@@ -312,7 +312,9 @@ function createAppServer(options) {
         episodeResult: orchestratorResult.generationResult,
         settings,
         episodeGenerationMode: EPISODE_GENERATION_MODE_REAL,
-        sourceInputs: buildSourceInputsForLibrary(requestBody),
+        sourceInputs: buildSourceInputsForLibrary(orchestratorResult.ownTextConfirmation
+          ? { ...requestBody, ownTextConfirmation: orchestratorResult.ownTextConfirmation }
+          : requestBody),
         study: buildStudyForLibrary(requestBody, minnaCatalog),
         replaceLessonId
       });
@@ -718,7 +720,8 @@ function createAppServer(options) {
               practiceFormat: sourceInputs.practiceFormat,
               practiceLength: sourceInputs.practiceLength,
               ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {}),
-              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {})
+              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {}),
+              ...(sourceInputs.ownTextConfirmation ? { ownTextConfirmation: sourceInputs.ownTextConfirmation } : {})
             }
           });
         } catch (error) {
@@ -1189,7 +1192,8 @@ function buildSourceInputsForLibrary(requestBody) {
     practiceFormat: request.practiceFormat,
     practiceLength: request.practiceLength,
     ...(request.mixedReview ? { mixedReview: request.mixedReview } : {}),
-    ...(request.studySelection ? { studySelection: request.studySelection } : {})
+    ...(request.studySelection ? { studySelection: request.studySelection } : {}),
+    ...(request.ownTextConfirmation ? { ownTextConfirmation: request.ownTextConfirmation } : {})
   };
 }
 

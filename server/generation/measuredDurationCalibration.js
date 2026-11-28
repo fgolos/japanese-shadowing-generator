@@ -204,6 +204,14 @@ function calibrateEpisodeDurationFromSynthesis(input) {
   const measuredRequestByKey = new Map();
   const instanceToSynthesis = [];
   for (const instance of playbackInstances) {
+    if (instance.pauseOnly === true) {
+      instanceToSynthesis.push({
+        instanceId: instance.instanceId,
+        role: instance.role,
+        synthesisKey: null
+      });
+      continue;
+    }
     const baseId = resolveBudgetSourceStepId(instance.sourceStepId);
     const key = stepIdToKey.get(baseId);
     if (!key) {

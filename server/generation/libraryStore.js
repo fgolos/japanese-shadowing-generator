@@ -89,7 +89,8 @@ const EPISODE_CANONICAL_TYPES = new Set([
   "textbook_exercise_drill",
   "vocabulary_drill",
   "guided_grammar_lesson",
-  "active_production_drill"
+  "active_production_drill",
+  "own_text_memorization"
 ]);
 
 function createError(code, message) {
@@ -399,6 +400,19 @@ function isStoredStudySelection(value) {
     && value.topicIds.every(isNonEmptyString);
 }
 
+function isStoredOwnTextConfirmation(value) {
+  return isPlainObject(value)
+    && value.confirmed === true
+    && (value.titleMode === "none" || value.titleMode === "first_block")
+    && typeof value.title === "string"
+    && isPlainObject(value.meanings)
+    && Object.values(value.meanings).every((meaning) => typeof meaning === "string")
+    && isPlainObject(value.hints)
+    && Object.values(value.hints).every((hint) => typeof hint === "string")
+    && typeof value.sourceRevision === "string"
+    && /^[a-f0-9]{64}$/u.test(value.sourceRevision);
+}
+
 // The structured study metadata of an episode (see studySelection.js), checked before
 // anything is written. Absent means an unclassified episode.
 function prepareStudyForStorage(study) {
@@ -451,6 +465,10 @@ function prepareSourceInputsForStorage(sourceInputs) {
   if (typeof sourceInputs.studySelection !== "undefined" && !isStoredStudySelection(sourceInputs.studySelection)) {
     throw invalid("sourceInputs.studySelection must name a lesson and topic ids.");
   }
+  if (typeof sourceInputs.ownTextConfirmation !== "undefined"
+    && !isStoredOwnTextConfirmation(sourceInputs.ownTextConfirmation)) {
+    throw invalid("sourceInputs.ownTextConfirmation is invalid.");
+  }
 
   const imageFiles = images.map((image, index) => {
     if (!isStructurallyValidNormalizedImage(image)) {
@@ -492,6 +510,20 @@ function prepareSourceInputsForStorage(sourceInputs) {
           studySelection: {
             lessonNumber: sourceInputs.studySelection.lessonNumber,
             topicIds: sourceInputs.studySelection.topicIds.slice()
+          }
+        }
+        : {}),
+      ...(sourceInputs.ownTextConfirmation
+        ? {
+          ownTextConfirmation: {
+            confirmed: true,
+            titleMode: sourceInputs.ownTextConfirmation.titleMode,
+            title: sourceInputs.ownTextConfirmation.title,
+            meanings: Object.assign({}, sourceInputs.ownTextConfirmation.meanings),
+            hints: Object.assign({}, sourceInputs.ownTextConfirmation.hints),
+            ...(typeof sourceInputs.ownTextConfirmation.sourceRevision === "string"
+              ? { sourceRevision: sourceInputs.ownTextConfirmation.sourceRevision }
+              : {})
           }
         }
         : {})
@@ -1885,6 +1917,20 @@ function createLibraryStore(options) {
         : {}),
       ...(isStoredStudySelection(manifest.studySelection)
         ? { studySelection: { lessonNumber: manifest.studySelection.lessonNumber, topicIds: manifest.studySelection.topicIds } }
+        : {}),
+      ...(isStoredOwnTextConfirmation(manifest.ownTextConfirmation)
+        ? {
+          ownTextConfirmation: {
+            confirmed: true,
+            titleMode: manifest.ownTextConfirmation.titleMode,
+            title: manifest.ownTextConfirmation.title,
+            meanings: Object.assign({}, manifest.ownTextConfirmation.meanings),
+            hints: Object.assign({}, manifest.ownTextConfirmation.hints),
+            ...(typeof manifest.ownTextConfirmation.sourceRevision === "string"
+              ? { sourceRevision: manifest.ownTextConfirmation.sourceRevision }
+              : {})
+          }
+        }
         : {})
     };
   }

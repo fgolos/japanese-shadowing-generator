@@ -545,6 +545,26 @@ function createProviderAdapter(env) {
     });
   }
 
+  async function generateOwnTextMeanings(request) {
+    const source = request && typeof request === "object" ? request : {};
+    if (mode === "mock") {
+      return {
+        rawOutput: JSON.stringify((source.sentences || []).map((sentence, index) => ({
+          id: sentence.id,
+          meaning: `Смысл предложения ${index + 1}.`
+        }))),
+        diagnostics: ["MOCK_OWN_TEXT_MEANINGS"]
+      };
+    }
+    return callRealProvider({
+      env,
+      prompt: String(source.prompt || ""),
+      diagnostics: ["OWN_TEXT_MEANINGS_REQUEST"],
+      promptKind: "own_text_meanings",
+      timeoutMs: 120000
+    });
+  }
+
   async function reviewGuidedGrammarLesson(request) {
     const source = request && typeof request === "object" ? request : {};
     const prompt = String(source.prompt || "").trim();
@@ -579,6 +599,7 @@ function createProviderAdapter(env) {
     reviewDialogueConversation,
     analyzeGuidedGrammar,
     generateGuidedGrammarLessonContent,
+    generateOwnTextMeanings,
     reviewGuidedGrammarLesson,
     stripMarkdownFence,
     mode

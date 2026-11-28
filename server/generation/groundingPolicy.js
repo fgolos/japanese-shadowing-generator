@@ -142,6 +142,15 @@ const GROUNDING_CAPABILITIES = Object.freeze({
     generatedContentPermitted: Object.freeze({
       [GROUNDING_MODES.TOPIC_INSPIRED]: true
     })
+  }),
+  own_text_memorization: Object.freeze({
+    supportedModes: Object.freeze([GROUNDING_MODES.SOURCE_BOUND]),
+    sourceBoundRequiresSourceItems: true,
+    exactSourcePreservationRequired: true,
+    generatedContentPermitted: Object.freeze({
+      [GROUNDING_MODES.SOURCE_BOUND]: false
+    }),
+    sourceItemSignal: "hasOwnTextSource"
   })
 });
 
@@ -153,7 +162,8 @@ const CANONICAL_TYPE_TO_CAPABILITY_KEY = Object.freeze({
   dialogue_practice: "dialogue_practice",
   vocabulary_drill: "vocabulary_drill",
   guided_grammar_lesson: "guided_grammar_lesson",
-  active_production_drill: "active_production_drill"
+  active_production_drill: "active_production_drill",
+  own_text_memorization: "own_text_memorization"
 });
 
 function resolveCapabilityKey(canonicalEpisodeType) {
@@ -209,6 +219,8 @@ function hasAuthoritativeSourceItems(capabilityKey, signals) {
       return safeSignals.hasSourceImage === true;
     case "vocabulary_drill":
       return Number(safeSignals.suppliedVocabularyItemCount) > 0;
+    case "own_text_memorization":
+      return safeSignals.hasOwnTextSource === true;
     default:
       return false;
   }

@@ -530,6 +530,13 @@ function adaptEpisodePlanToGenerationInput(normalizedRequest, episodePlan) {
     case PRACTICE_FORMAT_IDS.TRANSFORMATION_DRILL:
       generatorInput = buildTransformationGeneratorInput(plan, validatedRequest, diagnostics);
       break;
+    case PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION:
+      generatorInput = {
+        kind: PRACTICE_FORMAT_IDS.OWN_TEXT_MEMORIZATION,
+        topic: validatedRequest.input.text,
+        ownTextConfirmation: deepClone(validatedRequest.ownTextConfirmation)
+      };
+      break;
     default:
       return fail(
         ADAPTER_ERROR_CODES.ADAPTER_UNSUPPORTED_MAPPING,

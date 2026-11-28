@@ -13,6 +13,8 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { webcrypto } = require("node:crypto");
+const { TextEncoder } = require("node:util");
 
 const { createAppServer } = require("../../server/index");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
@@ -112,6 +114,23 @@ async function seedMixedReviewReusableLesson(store) {
     }
   }));
   return { mixedReusable: saved.lessonId };
+}
+
+async function seedOwnTextReusableLesson(store) {
+  const saved = await store.saveLessonPackage(pkg({
+    title: "Свой текст",
+    type: "own_text_memorization",
+    sourceInputs: {
+      input: { text: "京都へ行きます。", images: [] },
+      practiceFormat: "own_text_memorization",
+      practiceLength: "long",
+      ownTextConfirmation: {
+        confirmed: true, titleMode: "none", title: "", meanings: { S1: "Я поеду в Киото." },
+        hints: { P1: "京都へ" }, sourceRevision: "a".repeat(64)
+      }
+    }
+  }));
+  return { own: saved.lessonId };
 }
 
 // A stand-in for the browser's media element, installed before the app's scripts run.
@@ -492,7 +511,7 @@ test("the saved-input menu link opens the creation form with the stored request"
   });
 });
 
-test("reused saved inputs cannot enter generation in own-text preview mode", async () => {
+test("reused saved inputs can open the optional own-text preview without generating", async () => {
   await withApp({
     legacy: true,
     seed: seedManagedLesson,
@@ -516,12 +535,12 @@ test("reused saved inputs cannot enter generation in own-text preview mode", asy
     input.value = "私が一番欲しい物\n\n私は学生です。\n\n明日も来ます。";
     page.fire(input, "input");
 
-    assert.equal(page.document.getElementById("regenerateBtn").hidden, true);
-    assert.equal(page.document.getElementById("regenerateBtn").disabled, true);
+    assert.equal(page.document.getElementById("regenerateBtn").hidden, false);
+    assert.equal(page.document.getElementById("regenerateBtn").disabled, false);
     assert.equal(regenerateModal.hidden, true, "switching to preview closes the stale confirmation");
     assert.equal(page.document.getElementById("universalImageField").hidden, true);
 
-    page.click("#generateBtn");
+    page.click("#memorizationManualBtn");
     assert.equal(page.document.getElementById("memorizationPreview").hidden, false);
 
     page.click("#retryGenerateBtn");
@@ -538,6 +557,137 @@ test("reused saved inputs cannot enter generation in own-text preview mode", asy
     assert.equal(regenerateModal.hidden, false, "regenerate confirmation works again in a normal format");
     page.click("#regenerateConfirmCancel");
     assert.equal(regenerateModal.hidden, true);
+  });
+});
+
+test("reused own text explicitly confirms replacement and retries the same episode after failure", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedOwnTextReusableLesson,
+    url: (ids) => `/create?reuseFrom=${ids.own}`,
+    beforeParse(window) {
+      Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
+      window.TextEncoder = TextEncoder;
+    }
+  }, async (page) => {
+    await waitFor(() => page.document.getElementById("universalTextInput").value === "京都へ行きます。", "saved own-text inputs");
+    const original = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
+    const originalFetch = page.dom.window.fetch;
+    let attempts = 0;
+    page.dom.window.fetch = (url, init) => {
+      if (String(url).includes(`/lessons/${page.ids.own}/regenerate?`) && attempts++ === 0) {
+        page.calls.push({ method: "POST", url: String(url), body: String(init.body) });
+        return Promise.resolve({
+          body: null, headers: { get: () => "application/json" },
+          json: async () => ({ status: "error", retryable: true, errorCodes: ["PROVIDER_ERROR"] })
+        });
+      }
+      return originalFetch(url, init);
+    };
+
+    page.click("#regenerateBtn");
+    assert.equal(page.document.getElementById("regenerateConfirmModal").hidden, false);
+    const source = page.document.getElementById("universalTextInput");
+    source.value = "京都へ行きます！";
+    page.fire(source, "input");
+    page.click("#regenerateConfirmOk");
+    page.click("#regenerateConfirmOk");
+    await waitFor(() => !page.document.getElementById("retryGenerateBtn").hidden, "the failed replacement");
+    const unchanged = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
+    assert.deepEqual(unchanged.generationResult, original.generationResult);
+    page.click("#retryGenerateBtn");
+    await waitFor(() => page.calls.filter((call) => call.url.includes(`/lessons/${page.ids.own}/regenerate?`)).length === 2, "the replacement retry");
+    const retry = page.calls.filter((call) => call.url.includes(`/lessons/${page.ids.own}/regenerate?`))[1];
+    assert.equal(JSON.parse(retry.body).input.text, "京都へ行きます！");
+    await waitFor(async () => {
+      const lesson = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
+      return lesson.generationResult.episode.sections.length === 5;
+    }, "the replacement to be saved", 20000);
+    const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+    assert.equal(lessons.length, 1);
+    assert.equal(lessons[0].lessonId, page.ids.own);
+    const restored = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}/restore-previous`, { method: "POST" })).json();
+    assert.equal(restored.status, "ok");
+    const previous = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
+    assert.deepEqual(previous.generationResult, original.generationResult);
+  });
+});
+
+test("manual own-text edits are confirmed and used for replacement", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedOwnTextReusableLesson,
+    url: (ids) => `/create?reuseFrom=${ids.own}`,
+    beforeParse(window) {
+      Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
+      window.TextEncoder = TextEncoder;
+    }
+  }, async (page) => {
+    await waitFor(() => page.document.getElementById("universalTextInput").value === "京都へ行きます。", "saved own-text inputs");
+    const originalFetch = page.dom.window.fetch;
+    const replacements = [];
+    page.dom.window.fetch = (url, init) => {
+      if (String(url).includes(`/lessons/${page.ids.own}/regenerate?`)) {
+        replacements.push(JSON.parse(init.body));
+        return Promise.resolve({
+          body: null, headers: { get: () => "application/json" },
+          json: async () => ({ status: "error", retryable: true, errorCodes: ["PROVIDER_ERROR"] })
+        });
+      }
+      return originalFetch(url, init);
+    };
+    page.click("#memorizationManualBtn");
+    const meaning = page.document.querySelector(".memorization-meaning-input");
+    meaning.value = "Я отправлюсь в Киото.";
+    page.fire(meaning, "input");
+    page.click("#regenerateBtn");
+    page.click("#regenerateConfirmOk");
+    assert.equal(replacements.length, 0, "replacement still requires manual plan confirmation");
+    assert.match(page.document.getElementById("memorizationConfirmBtn").textContent, /заменить/);
+    page.click("#memorizationConfirmBtn");
+    await waitFor(() => replacements.length === 1, "the manually confirmed replacement");
+    assert.equal(replacements[0].ownTextConfirmation.meanings.S1, "Я отправлюсь в Киото.");
+    assert.equal(replacements[0].ownTextConfirmation.hints.P1, "京都へ");
+  });
+});
+
+test("a failed own-text replacement cannot be retried after leaving its reused inputs", async () => {
+  await withApp({
+    legacy: true,
+    seed: seedOwnTextReusableLesson,
+    url: (ids) => `/create?reuseFrom=${ids.own}`,
+    beforeParse(window) {
+      Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
+      window.TextEncoder = TextEncoder;
+    }
+  }, async (page) => {
+    await waitFor(() => page.document.getElementById("universalTextInput").value === "京都へ行きます。", "saved own-text inputs");
+    const originalFetch = page.dom.window.fetch;
+    let attempts = 0;
+    page.dom.window.fetch = (url, init) => {
+      if (String(url).includes(`/lessons/${page.ids.own}/regenerate?`)) {
+        attempts += 1;
+        return Promise.resolve({
+          body: null, headers: { get: () => "application/json" },
+          json: async () => ({ status: "error", retryable: true, errorCodes: ["PROVIDER_ERROR"] })
+        });
+      }
+      return originalFetch(url, init);
+    };
+    page.click("#regenerateBtn");
+    page.click("#regenerateConfirmOk");
+    await waitFor(() => !page.document.getElementById("retryGenerateBtn").hidden, "the failed replacement");
+    const source = page.document.getElementById("universalTextInput");
+    source.value = "京都へ行きます！";
+    page.fire(source, "input");
+    page.click("#retryGenerateBtn");
+    assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
+    assert.equal(attempts, 1);
+    page.click('[data-nav="table"]');
+    page.click('[data-nav="create"]');
+    page.click("#retryGenerateBtn");
+    assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
+    assert.equal(attempts, 1);
   });
 });
 
