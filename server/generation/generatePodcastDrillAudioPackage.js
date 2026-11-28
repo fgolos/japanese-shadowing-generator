@@ -221,10 +221,10 @@ async function generatePodcastDrillAudioPackage(input, options) {
     status: "unavailable",
     warnings: []
   };
+  const hasAdaptiveOwnTextPausePolicy = episode.episode_type === "own_text_memorization"
+    && Boolean(episode.ownTextMemorization && episode.ownTextMemorization.pausePolicy);
 
   if (
-    episode.episode_type !== "own_text_memorization"
-    &&
     Array.isArray(input.durationBudgetSourcePlaybackSteps)
     && input.durationBudgetSourcePlaybackSteps.length > 0
   ) {
@@ -236,11 +236,13 @@ async function generatePodcastDrillAudioPackage(input, options) {
         initialSynthesisPlan: synthesisPlan,
         synthesizedByKey
       });
-      effectivePlaybackInstances = calibration.playbackInstances;
-      effectiveInstanceToSynthesis = calibration.synthesisPlan.instanceToSynthesis;
-      finalPlaybackSteps = calibration.playbackSteps;
-      finalSynthesisPlan = calibration.synthesisPlan;
       measuredDurationBudget = calibration.measuredDurationBudget;
+      if (!hasAdaptiveOwnTextPausePolicy) {
+        effectivePlaybackInstances = calibration.playbackInstances;
+        effectiveInstanceToSynthesis = calibration.synthesisPlan.instanceToSynthesis;
+        finalPlaybackSteps = calibration.playbackSteps;
+        finalSynthesisPlan = calibration.synthesisPlan;
+      }
     } catch (_calibrationError) {
       // Fail CLOSED. A calibration invariant failure (or any unexpected error)
       // must never be silently downgraded to "unavailable" — doing so would let

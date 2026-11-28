@@ -430,7 +430,8 @@ function compileOwnTextMemorization(normalizedRequest, options) {
   const plannedSteps = sections.flatMap((section) => section.steps);
   const estimatedDurationMs = estimatePlaybackStepsDurationMs(plannedSteps);
   const maxDurationMs = (AUDIO_ASSEMBLY_LIMITS.MAX_ASSEMBLED_SAMPLES * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
-  if (plannedSteps.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES || estimatedDurationMs > maxDurationMs) {
+  if (plannedSteps.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES
+    || (pausePolicyBasis !== "measured" && estimatedDurationMs > maxDurationMs)) {
     return failure("OWN_TEXT_EPISODE_TOO_LONG", "Этот план превышает допустимую длину аудио. Сократите текст или число предложений перед созданием.");
   }
 

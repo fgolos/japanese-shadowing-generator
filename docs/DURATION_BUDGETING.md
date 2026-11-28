@@ -90,6 +90,10 @@ Transcript-only generation never emits `audio_generated`, so it never emits
 After synthesis, the audio package re-estimates the playback plan using the
 **measured** duration of each already-synthesized request:
 
+- This observational pass also runs for own-text episodes, including legacy
+  fixed-pause plans. Adaptive own-text pause windows are calibrated separately
+  from the trimmed PCM speech samples; for those episodes, this pass supplies
+  diagnostics without replacing the adaptive calibrated playback plan.
 - `measuredSpeechMs(result)` reads the measured duration from a synthesis result
   in priority order: top-level `durationMs` (mock) -> `diagnostics.durationMs`
   (azure) -> a PCM WAV-buffer parse -> `NaN`. A missing measurement triggers the

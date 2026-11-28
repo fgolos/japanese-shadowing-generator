@@ -9,6 +9,9 @@ const {
 } = require("../../server/generation/ownTextMemorizationCompiler");
 const { validateEpisodeV1 } = require("../../server/generation/episodeV1Contract");
 const { normalizeEpisodeInputRequest } = require("../../server/generation/episodeInputContract");
+const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("../../server/generation/audioFormat");
+const { estimatePlaybackStepsDurationMs } = require("../../server/generation/episodeDurationBudgeter");
+const { OWN_TEXT_ADAPTIVE_PAUSE_REVISION, SAMPLE_RATE } = require("../../server/generation/ownTextAdaptivePausePolicy");
 
 function fixtureConfirmation(source, options) {
   const cfg = options || {};
@@ -107,6 +110,7 @@ test("own-text compiler rejects changed source and missing meaning", () => {
     practiceFormat: "own_text_memorization",
     ownTextConfirmation: confirmation
   });
+
   assert.equal(result.ok, false);
   assert.ok(result.errorCodes.includes("OWN_TEXT_SOURCE_CHANGED"));
 
@@ -130,6 +134,44 @@ test("own-text compiler rejects changed source and missing meaning", () => {
   });
   assert.equal(missing.ok, false);
   assert.ok(missing.errorCodes.includes("OWN_TEXT_MEANING_REQUIRED"));
+});
+
+test("measured own-text compilation defers duration enforcement to assembled audio", () => {
+  const sentenceCount = 120;
+  const source = Array.from({ length: sentenceCount }, () => "京都へ行きます。").join("");
+  const meanings = Object.fromEntries(
+    Array.from({ length: sentenceCount }, (_, index) => ["S" + (index + 1), "Я поеду в Киото."])
+  );
+  const hints = { P1: "京都へ" };
+  const confirmation = fixtureConfirmation(source, { titleMode: "none", meanings, hints });
+  const pauseEntries = [];
+  for (let index = 0; index < sentenceCount; index += 1) {
+    const drillSlowId = "own-drill-" + (5 + index * 3);
+    const drillNormalId = "own-drill-" + (6 + index * 3);
+    const recallMeaningId = "own-recall-" + (5 + sentenceCount * 3 + index * 2);
+    const recallAnswerId = "own-recall-" + (6 + sentenceCount * 3 + index * 2);
+    pauseEntries.push(
+      { pauseStepId: drillSlowId, referenceStepId: drillSlowId, referenceSpeechSamples: 1, sampleRate: SAMPLE_RATE },
+      { pauseStepId: drillNormalId, referenceStepId: drillNormalId, referenceSpeechSamples: 1, sampleRate: SAMPLE_RATE },
+      { pauseStepId: recallMeaningId, referenceStepId: recallAnswerId, referenceSpeechSamples: 1, sampleRate: SAMPLE_RATE }
+    );
+  }
+  const result = compileOwnTextMemorization({
+    input: { text: source, images: [] },
+    practiceFormat: "own_text_memorization",
+    ownTextConfirmation: confirmation
+  }, {
+    pausePolicyData: {
+      version: OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+      basis: "measured",
+      entries: pauseEntries
+    }
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const estimatedDurationMs = estimatePlaybackStepsDurationMs(result.episode.sections.flatMap((section) => section.steps));
+  const maxDurationMs = AUDIO_ASSEMBLY_LIMITS.MAX_ASSEMBLED_SAMPLES * 1000 / FIXED_WAV_PCM_FORMAT.sampleRate;
+  assert.ok(estimatedDurationMs > maxDurationMs, "the estimated speech duration exceeds the assembly cap");
 });
 
 test("outer whitespace uses one canonical source revision", () => {

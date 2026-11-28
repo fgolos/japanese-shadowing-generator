@@ -2,7 +2,10 @@
 
 const { ERROR_CODES } = require("./constants");
 const { FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
-const { OWN_TEXT_TURN_CUE_MS } = require("./ownTextAdaptivePausePolicy");
+const {
+  OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+  OWN_TEXT_TURN_CUE_MS
+} = require("./ownTextAdaptivePausePolicy");
 
 // Sub-millisecond tolerance for comparing the final endSample-derived duration to totalDurationMs.
 const SAMPLE_DURATION_TOLERANCE_MS = 0.5;
@@ -156,6 +159,72 @@ function buildEpisodeTimingMap(episode, playbackInstances, timingRecords, totalD
     }
 
     recordByInstanceId.set(id, record);
+  }
+
+  const ownTextMetadata = episode && episode.episode_type === "own_text_memorization"
+    ? episode.ownTextMemorization
+    : null;
+  const pausePolicy = ownTextMetadata && ownTextMetadata.pausePolicy;
+  if (pausePolicy && pausePolicy.basis === "measured") {
+    if (pausePolicy.version !== OWN_TEXT_ADAPTIVE_PAUSE_REVISION
+      || !Array.isArray(pausePolicy.entries)
+      || pausePolicy.entries.length === 0) {
+      throw createError(ERROR_CODES.TIMING_MAP_INVALID, "Measured own-text pause policy is missing or unsupported.");
+    }
+
+    const instanceBySourceStepId = new Map();
+    for (const instance of playbackInstances) {
+      if (!instance || typeof instance.sourceStepId !== "string") {
+        continue;
+      }
+      if (instanceBySourceStepId.has(instance.sourceStepId)) {
+        throw createError(ERROR_CODES.TIMING_MAP_INVALID, "Measured own-text timing has ambiguous source-step instances.");
+      }
+      instanceBySourceStepId.set(instance.sourceStepId, instance);
+    }
+
+    const pauseStepIds = new Set();
+    for (const entry of pausePolicy.entries) {
+      if (!entry || typeof entry.pauseStepId !== "string" || typeof entry.referenceStepId !== "string"
+        || pauseStepIds.has(entry.pauseStepId)
+        || !Number.isInteger(entry.referenceSpeechSamples) || entry.referenceSpeechSamples <= 0
+        || entry.sampleRate !== FIXED_WAV_PCM_FORMAT.sampleRate
+        || !Number.isInteger(entry.responseWindowMs) || entry.responseWindowMs <= 0
+        || entry.cueDurationMs !== OWN_TEXT_TURN_CUE_MS
+        || entry.pauseAfterMs !== entry.responseWindowMs + entry.cueDurationMs) {
+        throw createError(ERROR_CODES.TIMING_MAP_INVALID, "Measured own-text pause policy contains invalid timing metadata.");
+      }
+      pauseStepIds.add(entry.pauseStepId);
+
+      const pauseInstance = instanceBySourceStepId.get(entry.pauseStepId);
+      const referenceInstance = instanceBySourceStepId.get(entry.referenceStepId);
+      const pauseRecord = pauseInstance && recordByInstanceId.get(String(pauseInstance.instanceId || "").trim());
+      const referenceRecord = referenceInstance
+        && recordByInstanceId.get(String(referenceInstance.instanceId || "").trim());
+      const expectedCueSamples = (entry.cueDurationMs * FIXED_WAV_PCM_FORMAT.sampleRate) / 1000;
+      const expectedResponseSamples = (entry.responseWindowMs * FIXED_WAV_PCM_FORMAT.sampleRate) / 1000;
+      const expectedPauseSamples = (entry.pauseAfterMs * FIXED_WAV_PCM_FORMAT.sampleRate) / 1000;
+      if (!pauseInstance || !referenceInstance || !pauseRecord || !referenceRecord
+        || pauseInstance.expectsLearnerResponse !== true
+        || pauseInstance.pauseAfterMs !== entry.pauseAfterMs
+        || pauseRecord.requestedPauseAfterMs !== entry.pauseAfterMs
+        || !Number.isFinite(pauseRecord.requestedResponseWindowMs)
+        || !Number.isFinite(pauseRecord.actualResponseWindowMs)
+        || !Number.isFinite(pauseRecord.turnCueDurationMs)
+        || !Number.isFinite(pauseRecord.actualPauseAfterMs)
+        || !Number.isFinite(pauseRecord.responseStartSample)
+        || !Number.isFinite(pauseRecord.responseEndSample)
+        || pauseRecord.requestedResponseWindowMs !== entry.responseWindowMs
+        || Math.abs(pauseRecord.actualResponseWindowMs - entry.responseWindowMs) > SAMPLE_DURATION_TOLERANCE_MS
+        || pauseRecord.turnCueDurationMs !== entry.cueDurationMs
+        || Math.abs(pauseRecord.actualPauseAfterMs - entry.pauseAfterMs) > SAMPLE_DURATION_TOLERANCE_MS
+        || pauseRecord.responseStartSample - pauseRecord.speechEndSample !== expectedCueSamples
+        || pauseRecord.responseEndSample - pauseRecord.responseStartSample !== expectedResponseSamples
+        || pauseRecord.endSample - pauseRecord.speechEndSample !== expectedPauseSamples
+        || referenceRecord.speechEndSample - referenceRecord.startSample !== entry.referenceSpeechSamples) {
+        throw createError(ERROR_CODES.TIMING_MAP_INVALID, "Measured own-text pause timing does not match its policy or synthesized reference.");
+      }
+    }
   }
 
   // Walk the ordered playback instances and assemble the map with strict continuity checks.

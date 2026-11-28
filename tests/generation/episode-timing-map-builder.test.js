@@ -5,6 +5,61 @@ const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechS
 const { assembleLosslessEpisodeWav } = require("../../server/generation/episodeAudioAssembler");
 const { buildEpisodeTimingMap } = require("../../server/generation/episodeTimingMapBuilder");
 const { createPcmWavBuffer, parsePcmWavBuffer } = require("../../server/generation/wavUtils");
+const { OWN_TEXT_ADAPTIVE_PAUSE_REVISION } = require("../../server/generation/ownTextAdaptivePausePolicy");
+
+function measuredOwnTextTimingFixture() {
+  const entry = {
+    pauseStepId: "pause-step",
+    referenceStepId: "pause-step",
+    formula: "slow_repeat",
+    basis: "measured",
+    referenceSpeechSamples: 24000,
+    sampleRate: 24000,
+    responseWindowMs: 1500,
+    cueDurationMs: 56,
+    pauseAfterMs: 1556
+  };
+  return {
+    episode: {
+      episode_type: "own_text_memorization",
+      ownTextMemorization: {
+        pausePolicy: {
+          version: OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+          basis: "measured",
+          entries: [entry]
+        }
+      }
+    },
+    playbackInstances: [{
+      instanceId: "pause-instance",
+      sourceStepId: entry.pauseStepId,
+      sectionId: "own-sentence-drill",
+      sectionType: "own_sentence_drill",
+      playbackIndex: 0,
+      occurrence: 1,
+      pauseAfterMs: entry.pauseAfterMs,
+      expectsLearnerResponse: true
+    }],
+    timingRecords: [{
+      instanceId: "pause-instance",
+      playbackIndex: 0,
+      startSample: 0,
+      speechEndSample: 24000,
+      endSample: 61344,
+      startMs: 0,
+      speechEndMs: 1000,
+      endMs: 2556,
+      requestedPauseAfterMs: 1556,
+      actualPauseAfterMs: 1556,
+      requestedResponseWindowMs: 1500,
+      actualResponseWindowMs: 1500,
+      turnCueDurationMs: 56,
+      responseStartSample: 25344,
+      responseEndSample: 61344
+    }],
+    totalDurationMs: 2556
+  };
+}
 
 function buildEpisode() {
   return {
@@ -148,6 +203,63 @@ test("episode timing map rejects negative pause metadata when present", () => {
     () => buildEpisodeTimingMap(episode, playbackInstances, negativeActual, assembled.totalDurationMs),
     (error) => error && error.code === "TIMING_MAP_INVALID" && error.message.includes("actualPauseAfterMs")
   );
+});
+
+test("measured own-text timing requires complete response windows matching the synthesized reference", () => {
+  const missingWindow = measuredOwnTextTimingFixture();
+  for (const field of [
+    "requestedResponseWindowMs",
+    "actualResponseWindowMs",
+    "turnCueDurationMs",
+    "responseStartSample",
+    "responseEndSample"
+  ]) {
+    delete missingWindow.timingRecords[0][field];
+  }
+  assert.throws(
+    () => buildEpisodeTimingMap(
+      missingWindow.episode,
+      missingWindow.playbackInstances,
+      missingWindow.timingRecords,
+      missingWindow.totalDurationMs
+    ),
+    { code: "TIMING_MAP_INVALID" }
+  );
+
+  const mismatchedReference = measuredOwnTextTimingFixture();
+  mismatchedReference.episode.ownTextMemorization.pausePolicy.entries[0].referenceSpeechSamples += 1;
+  assert.throws(
+    () => buildEpisodeTimingMap(
+      mismatchedReference.episode,
+      mismatchedReference.playbackInstances,
+      mismatchedReference.timingRecords,
+      mismatchedReference.totalDurationMs
+    ),
+    { code: "TIMING_MAP_INVALID" }
+  );
+});
+
+test("measured own-text timing rejects a consistent but shortened response window", () => {
+  for (const shortenedSamples of [1, 2400]) {
+    const fixture = measuredOwnTextTimingFixture();
+    const record = fixture.timingRecords[0];
+    record.endSample -= shortenedSamples;
+    record.endMs = (record.endSample * 1000) / 24000;
+    record.actualPauseAfterMs = record.endMs - record.speechEndMs;
+    record.actualResponseWindowMs -= (shortenedSamples * 1000) / 24000;
+    record.responseEndSample = record.endSample;
+    fixture.totalDurationMs = record.endMs;
+
+    assert.throws(
+      () => buildEpisodeTimingMap(
+        fixture.episode,
+        fixture.playbackInstances,
+        fixture.timingRecords,
+        fixture.totalDurationMs
+      ),
+      { code: "TIMING_MAP_INVALID" }
+    );
+  }
 });
 
 test("learner-response pause begins with subtle audio cue while preserving total pause duration", () => {
