@@ -48,6 +48,20 @@ test("own-text compiler creates five exact-source stages and 452 seconds of sile
   const result = compileOwnTextMemorization(normalizedRequest);
   assert.equal(result.ok, true);
   assert.equal(result.episode.sections.length, 5);
+  assert.deepEqual(result.episode.sections.map((section) => section.steps[0].text), [
+    "Сначала послушай весь текст.",
+    "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
+    "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
+    "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
+    "А теперь произнеси весь текст по памяти. После паузы послушай оригинал."
+  ]);
+  assert.equal(result.episode.sections.flatMap((section) => section.steps)
+    .filter((step) => step.role === "narrator_ru" && step.text.startsWith("Сначала послушай")
+      || step.role === "narrator_ru" && step.text.startsWith("Теперь повторяй")
+      || step.role === "narrator_ru" && step.text.startsWith("Услышав русский смысл")
+      || step.role === "narrator_ru" && step.text.startsWith("По началу абзаца")
+      || step.role === "narrator_ru" && step.text.startsWith("А теперь произнеси")).length, 5);
+  assert.equal(result.episode.ownTextMemorization.voiceInstructionRevision, "own-text-voice-instructions-v1");
 
   const japaneseText = result.episode.sections.flatMap((section) => section.steps)
     .map((step) => step.text)
@@ -156,11 +170,44 @@ test("no-title performance starts with a silent 90-second window", () => {
   });
   assert.equal(result.ok, true, JSON.stringify(result));
   const performance = result.episode.sections[4];
-  assert.equal(performance.steps[0].text, "");
-  assert.equal(performance.steps[0].speechText, "");
-  assert.equal(performance.steps[0].pauseAfterMs, 90000);
-  assert.equal(performance.steps[0].pausePromptLabel, "full_performance");
+  assert.equal(performance.steps[0].text, "А теперь произнеси весь текст по памяти. После паузы послушай оригинал.");
+  assert.equal(performance.steps[1].text, "");
+  assert.equal(performance.steps[1].speechText, "");
+  assert.equal(performance.steps[1].pauseAfterMs, 90000);
+  assert.equal(performance.steps[1].pausePromptLabel, "full_performance");
   assert.equal(validateEpisodeV1(result.episode).valid, true, JSON.stringify(validateEpisodeV1(result.episode)));
+});
+
+test("legacy own-text plans remain valid without voice instructions", () => {
+  const source = "私が学生です。毎日勉強します。";
+  const confirmation = fixtureConfirmation(source, {
+    titleMode: "none",
+    meanings: { S1: "Я студент.", S2: "Я учусь каждый день." },
+    hints: { P1: "私が" }
+  });
+  const request = {
+    input: { text: source, images: [] },
+    practiceFormat: "own_text_memorization",
+    ownTextConfirmation: confirmation
+  };
+  const legacy = compileOwnTextMemorization(request, { legacyPlan: true });
+  assert.equal(legacy.ok, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(legacy.episode.ownTextMemorization, "voiceInstructionRevision"), false);
+  assert.equal(validateEpisodeV1(legacy.episode).valid, true, JSON.stringify(validateEpisodeV1(legacy.episode)));
+
+  legacy.episode.sections[0].steps.unshift({
+    id: "unexpected-instruction",
+    role: "narrator_ru",
+    text: "Сначала послушай весь текст.",
+    speechText: "Сначала послушай весь текст.",
+    synthesisSpeed: 1,
+    pauseAfterMs: 0,
+    chunkType: "sentence",
+    repeatCount: 1,
+    interaction: "listen",
+    expectsLearnerResponse: false
+  });
+  assert.equal(validateEpisodeV1(legacy.episode).valid, false);
 });
 
 test("own-text sentence parser matches the preview for curly quotes and trims separators", () => {
