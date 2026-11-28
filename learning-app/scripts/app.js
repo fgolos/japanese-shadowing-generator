@@ -369,7 +369,8 @@
       {
         id: "full-read",
         title: "1. Полное чтение",
-        voice: "JA 1.0 · Nanami",
+        instruction: "Сначала послушай весь текст.",
+        voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: [title ? { kind: "title", id: "T", text: title } : null]
           .concat(paragraphs.map(function (paragraph) {
             return { kind: "paragraph", id: paragraph.id, text: paragraph.text };
@@ -379,6 +380,7 @@
       {
         id: "sentence-drill",
         title: "2. Повторение каждого предложения",
+        instruction: "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
         voice: "RU 1.0 · Svetlana / JA 0.8 · Nanami / JA 1.0 · Nanami",
         items: sentences.map(function (sentence) {
           return {
@@ -393,6 +395,7 @@
       {
         id: "self-recall",
         title: "3. Вспомнить предложение самостоятельно",
+        instruction: "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: sentences.map(function (sentence) {
           return {
@@ -407,7 +410,8 @@
       {
         id: "paragraph-recall",
         title: "4. Вспомнить по абзацам",
-        voice: "JA 1.0 · Nanami",
+        instruction: "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
+        voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: paragraphs.map(function (paragraph) {
           return {
             kind: "paragraph",
@@ -422,7 +426,8 @@
       {
         id: "full-performance",
         title: "5. Выступление целиком",
-        voice: "JA 1.0 · Nanami",
+        instruction: "А теперь произнеси весь текст по памяти. После паузы послушай оригинал.",
+        voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: [
           ...(title ? [{ kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] }] : []),
           { kind: "pause", id: "pause", text: "Пауза 90 с для выступления" },
@@ -453,6 +458,15 @@
     for (const sentence of sentences) {
       approximateSpeechMs += estimateSpeechMs(sentence.text, 0.8) + estimateSpeechMs(sentence.text, 1) * 2;
       approximateSpeechMs += estimateSpeechMs(meaningOverrides[sentence.id], 1) * 2;
+    }
+    for (const instruction of [
+      "Сначала послушай весь текст.",
+      "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
+      "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
+      "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
+      "А теперь произнеси весь текст по памяти. После паузы послушай оригинал."
+    ]) {
+      approximateSpeechMs += estimateSpeechMs(instruction, 1);
     }
     const pauseMs = (sentences.length * 34000) + (paragraphs.length * 30000) + 90000;
     const approximateDurationMs = approximateSpeechMs + pauseMs;
@@ -3586,6 +3600,7 @@
         }).join("");
         return "<article class=\"memorization-stage\"><h3>" + escapeOwnTextPreview(stage.title) + "</h3>"
           + "<p class=\"memorization-voice\"><strong>Голоса:</strong> " + escapeOwnTextPreview(stage.voice) + "</p>"
+          + (stage.instruction ? "<p class=\"memorization-reference\"><strong>RU 1.0:</strong> " + escapeOwnTextPreview(stage.instruction) + "</p>" : "")
           + "<ol>" + itemsHtml + "</ol></article>";
       }).join("");
     }

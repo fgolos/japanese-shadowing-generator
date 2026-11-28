@@ -7,7 +7,10 @@ const { detectJapaneseMetaLanguage, detectRussianMeaningProblem } = require("./p
 const { detectRussianStudyInstruction, detectEnglishInRussian } = require("./dialoguePracticeStructuredValidator");
 const { isValidReadingKana } = require("./japaneseTextPolicy");
 const { isDeepStrictEqual } = require("node:util");
-const { compileOwnTextMemorization } = require("./ownTextMemorizationCompiler");
+const {
+  compileOwnTextMemorization,
+  OWN_TEXT_VOICE_INSTRUCTION_REVISION
+} = require("./ownTextMemorizationCompiler");
 const {
   SECTION_ORDER: ACTIVE_PRODUCTION_DRILL_SECTION_ORDER,
   PRODUCTION_WINDOW,
@@ -229,6 +232,14 @@ function validateOwnTextMemorizationSections(episode) {
     }
     hints[paragraph.id] = paragraph.hint;
   }
+  const voiceInstructionRevision = metadata.voiceInstructionRevision;
+  const legacyPlan = typeof voiceInstructionRevision === "undefined";
+  if (!legacyPlan && voiceInstructionRevision !== OWN_TEXT_VOICE_INSTRUCTION_REVISION) {
+    return {
+      valid: false,
+      diagnostics: ["/ownTextMemorization/voiceInstructionRevision is unknown"]
+    };
+  }
 
   const compiled = compileOwnTextMemorization({
     input: { text: metadata.source, images: [] },
@@ -241,7 +252,7 @@ function validateOwnTextMemorizationSections(episode) {
       hints,
       sourceRevision: metadata.sourceRevision
     }
-  });
+  }, legacyPlan ? { legacyPlan: true } : undefined);
   if (!compiled.ok) {
     return {
       valid: false,

@@ -2,6 +2,14 @@
 
 const CRYPTO = require("node:crypto");
 const OWN_TEXT_FORMAT = "own_text_memorization";
+const OWN_TEXT_VOICE_INSTRUCTION_REVISION = "own-text-voice-instructions-v1";
+const OWN_TEXT_VOICE_INSTRUCTIONS = {
+  own_full_read: "Сначала послушай весь текст.",
+  own_sentence_drill: "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
+  own_self_recall: "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
+  own_paragraph_recall: "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
+  own_full_performance: "А теперь произнеси весь текст по памяти. После паузы послушай оригинал."
+};
 const MAX_OWN_TEXT_SOURCE_LENGTH = 20000;
 const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
 const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
@@ -119,7 +127,8 @@ function failure(errorCode, userMessage) {
   return { ok: false, errorCodes: [errorCode], userMessage };
 }
 
-function compileOwnTextMemorization(normalizedRequest) {
+function compileOwnTextMemorization(normalizedRequest, options) {
+  const includeVoiceInstructions = !options || options.legacyPlan !== true;
   const confirmation = normalizedRequest && normalizedRequest.ownTextConfirmation;
   if (!confirmation || confirmation.confirmed !== true) {
     return { ok: false, errorCodes: ["OWN_TEXT_CONFIRMATION_REQUIRED"], userMessage: "Подтвердите план перед созданием аудио." };
@@ -227,11 +236,17 @@ function compileOwnTextMemorization(normalizedRequest) {
   const sections = [];
   let stepIndex = 1;
   const fullRead = [];
+  if (includeVoiceInstructions) {
+    fullRead.push(step("own-instruction-full-read-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_full_read, 1, 0, "listen", false));
+  }
   if (title) fullRead.push(step("own-full-" + stepIndex++, "speaker_female_ja", title, 1, 0, "listen", false));
   paragraphs.forEach((paragraph) => fullRead.push(step("own-full-" + stepIndex++, "speaker_female_ja", paragraph.text, 1, 0, "listen", false)));
   sections.push({ id: "own-full-read", type: "own_full_read", steps: fullRead });
 
   const drill = [];
+  if (includeVoiceInstructions) {
+    drill.push(step("own-instruction-sentence-drill-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_sentence_drill, 1, 0, "listen", false));
+  }
   for (const sentence of sentences) {
     drill.push(step("own-drill-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 0, "listen", false));
     drill.push(step("own-drill-" + stepIndex++, "speaker_female_ja", sentence.text, 0.8, 12000, "repeat", true));
@@ -240,6 +255,9 @@ function compileOwnTextMemorization(normalizedRequest) {
   sections.push({ id: "own-sentence-drill", type: "own_sentence_drill", steps: drill });
 
   const recall = [];
+  if (includeVoiceInstructions) {
+    recall.push(step("own-instruction-self-recall-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_self_recall, 1, 0, "listen", false));
+  }
   for (const sentence of sentences) {
     recall.push(step("own-recall-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 12000, "answer", true));
     recall.push(step("own-recall-" + stepIndex++, "speaker_female_ja", sentence.text, 1, 0, "listen", false));
@@ -247,6 +265,9 @@ function compileOwnTextMemorization(normalizedRequest) {
   sections.push({ id: "own-self-recall", type: "own_self_recall", steps: recall });
 
   const paragraphRecall = [];
+  if (includeVoiceInstructions) {
+    paragraphRecall.push(step("own-instruction-paragraph-recall-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_paragraph_recall, 1, 0, "listen", false));
+  }
   for (const paragraph of paragraphs) {
     const hint = hints[paragraph.id];
     paragraphRecall.push(step("own-paragraph-" + stepIndex++, "speaker_female_ja", hint, 1, 30000, "answer", true));
@@ -255,6 +276,9 @@ function compileOwnTextMemorization(normalizedRequest) {
   sections.push({ id: "own-paragraph-recall", type: "own_paragraph_recall", steps: paragraphRecall });
 
   const performance = [];
+  if (includeVoiceInstructions) {
+    performance.push(step("own-instruction-full-performance-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_full_performance, 1, 0, "listen", false));
+  }
   if (title) {
     const titleStep = step("own-performance-" + stepIndex++, "speaker_female_ja", title, 1, 90000, "answer", true);
     titleStep.pausePromptLabel = "full_performance";
@@ -300,6 +324,7 @@ function compileOwnTextMemorization(normalizedRequest) {
       titleMode,
       title,
       sourceRevision: confirmation.sourceRevision,
+      ...(includeVoiceInstructions ? { voiceInstructionRevision: OWN_TEXT_VOICE_INSTRUCTION_REVISION } : {}),
       titleRange,
       paragraphs: paragraphs.map((paragraph) => ({
         id: paragraph.id,
@@ -337,6 +362,8 @@ function compileOwnTextMemorization(normalizedRequest) {
 
 module.exports = {
   OWN_TEXT_FORMAT,
+  OWN_TEXT_VOICE_INSTRUCTION_REVISION,
+  OWN_TEXT_VOICE_INSTRUCTIONS,
   MAX_OWN_TEXT_SOURCE_LENGTH,
   compileOwnTextMemorization,
   buildOwnTextPlanRevision,

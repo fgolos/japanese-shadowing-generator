@@ -50,7 +50,7 @@ test("memorization preview and explicit audio-confirmation surface are present",
   const html = readIndexHtml();
 
   assert.ok(html.includes("value=\"own_text_memorization\""));
-  assert.ok(html.includes("Экспериментально: выучить свой текст"));
+  assert.ok(html.includes("Выучить свой текст"));
   assert.ok(html.includes("id=\"memorizationPreview\""));
   assert.ok(html.includes("id=\"memorizationConfirmBtn\""));
   assert.equal(html.includes("Создание аудио по этому плану пока недоступно"), false);
@@ -371,7 +371,7 @@ test("only Auto, the four accepted practice formats and the experimental preview
   assert.match(html, /value="guided_grammar_lesson">Разбираю грамматику</);
   assert.match(html, /value="progressive_sentence_drill">Слушаю и повторяю</);
   assert.match(html, /value="dialogue_practice">Диалоги</);
-  assert.match(html, /value="own_text_memorization">Экспериментально: выучить свой текст</);
+  assert.match(html, /value="own_text_memorization">Выучить свой текст</);
   assert.equal((html.match(/<select id="practiceFormatSelect"[\s\S]*?<\/select>/)[0].match(/<option value="[a-z_]+"/g) || []).length, 6);
   // The two retired formats keep their generators but are not offered.
   assert.equal(html.includes("value=\"transformation_drill\""), false);

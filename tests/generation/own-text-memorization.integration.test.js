@@ -245,12 +245,17 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       const blocks = item.source.trim().split(/\r?\n\r?\n/u);
       const title = item.titleMode === "first_block" ? blocks.shift() : "";
       const expectedRequests = [
+        ru("Сначала послушай весь текст."),
         ...(title ? [ja(title)] : []),
         ...blocks.map((paragraph) => ja(paragraph)),
+        ru("Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе."),
         ...item.expectedSentences.flatMap((sentence, index) => [
           ru(item.meanings[`S${index + 1}`]), ja(sentence, 0.8), ja(sentence)
         ]),
-        ...episode.ownTextMemorization.paragraphs.map((paragraph) => ja(paragraph.hint))
+        ru("Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя."),
+        ru("По началу абзаца попробуй произнести его целиком. Затем послушай оригинал."),
+        ...episode.ownTextMemorization.paragraphs.map((paragraph) => ja(paragraph.hint)),
+        ru("А теперь произнеси весь текст по памяти. После паузы послушай оригинал.")
       ];
       const uniqueRequests = [...new Map(expectedRequests.map((entry) => [JSON.stringify(entry), entry])).values()];
       assert.deepEqual(synthRequests.map(({ text, synthesisSpeed, voice, locale }) => ({ text, synthesisSpeed, voice, locale })), uniqueRequests);
@@ -295,7 +300,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       );
       assert.equal(JSON.parse(playResponse.body).status, "ok");
 
-      const performanceStep = episode.sections[4].steps[0];
+      const performanceStep = episode.sections[4].steps[1];
       const performanceTiming = reopened.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
       assert.ok(performanceTiming, "full-performance timing survives the library reload");
       if (item.titleMode === "none") {
@@ -365,9 +370,9 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         assert.equal(body.hasSync, true);
         assert.equal(row.has_sync, true);
         const performance = body.episode.sections.find((section) => section.type === "own_full_performance");
-        const timing = body.sync.instances.find((instance) => instance.sourceStepId === performance.steps[0].id);
+        const timing = body.sync.instances.find((instance) => instance.sourceStepId === performance.steps[1].id);
         assert.ok(Math.abs(timing.endMs - timing.speechEndMs - 90000) < 0.001);
-        if (performance.steps[0].text === "") assert.equal(timing.startMs, timing.speechEndMs);
+        if (performance.steps[1].text === "") assert.equal(timing.startMs, timing.speechEndMs);
         assert.doesNotMatch(row.body, /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);
         assert.equal(mock.episodes.get(entry.id).audio_path, `episodes/${entry.id}/${entry.revision}.mp3`);
         assert.doesNotMatch(JSON.stringify(mock.episodes.get(entry.id)), /sourceInputs|ownTextConfirmation|sourceRevision|diagnostics/);

@@ -28,7 +28,7 @@
     guided_grammar_lesson: "Разбираю грамматику",
     progressive_sentence_drill: "Слушаю и повторяю",
     dialogue_practice: "Диалоги",
-    own_text_memorization: "Экспериментально: выучить свой текст"
+    own_text_memorization: "Выучить свой текст"
   });
 
   function describePracticeFormat(formatId) {
