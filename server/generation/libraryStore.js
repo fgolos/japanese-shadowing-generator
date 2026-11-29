@@ -6,6 +6,10 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 const { normalizeStudyMetadata, readStudyMetadata } = require("./studySelection");
+const { buildEpisodeV1 } = require("./episodeV1Contract");
+const { buildPlaybackStepsFromEpisode } = require("./episodePlaybackStepAdapter");
+const { expandEpisodePlaybackInstances } = require("./episodePlaybackInstanceExpander");
+const { sanitizeSyncInstances } = require("../../learning-app/scripts/transcript-core");
 
 // Library-specific error codes
 const LIBRARY_ERROR_CODES = {
@@ -1599,6 +1603,258 @@ function createLibraryStore(options) {
     }
   }
 
+  async function inspectLessonPackagesForBackup(lessonId) {
+    const validatedId = validateLessonId(lessonId);
+    const lessonDir = getLessonDir(validatedId);
+    await assertLessonDirExists(lessonDir, validatedId);
+    const versions = await readPackageVersions(lessonDir);
+    const packageVersions = [versions.activeVersionId];
+    if (versions.previousVersionId !== null) packageVersions.push(versions.previousVersionId);
+
+    const inspected = [];
+    const referencedVersionIds = new Set(packageVersions.filter((versionId) => versionId !== INITIAL_VERSION_ID));
+    const unreferencedVersions = [];
+    const versionsDir = path.join(lessonDir, PACKAGE_VERSIONS_DIR);
+    const versionsDirStat = await fsp.lstat(versionsDir).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (versionsDirStat) {
+      if (versionsDirStat.isSymbolicLink() || !versionsDirStat.isDirectory()) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} versions directory is unsafe.`);
+      }
+      for (const entry of await fsp.readdir(versionsDir)) {
+        if (!referencedVersionIds.has(entry)) unreferencedVersions.push(`${validatedId}/${entry}`);
+      }
+    }
+    let activeIndexFacts = null;
+    for (const versionId of packageVersions) {
+      const packageDir = resolveVersionDir(lessonDir, versionId);
+      const record = await readPackageRecord(validatedId, packageDir);
+      if (!record.metadata || record.metadata.lessonId !== validatedId) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} metadata does not match its directory.`);
+      }
+      if (!record.generationResult || typeof record.generationResult !== "object" || Array.isArray(record.generationResult)
+        || !record.generationResult.episode || typeof record.generationResult.episode !== "object"
+        || !record.settings || typeof record.settings !== "object" || Array.isArray(record.settings)
+        || !record.diagnostics || typeof record.diagnostics !== "object" || Array.isArray(record.diagnostics)
+        || !record.validationMeta || typeof record.validationMeta !== "object" || Array.isArray(record.validationMeta)) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} package has invalid required metadata.`);
+      }
+      let playbackInstances;
+      try {
+        const canonicalEpisode = buildEpisodeV1(record.generationResult.episode);
+        const playback = buildPlaybackStepsFromEpisode(canonicalEpisode);
+        playbackInstances = expandEpisodePlaybackInstances(playback.playbackSteps);
+      } catch (error) {
+        throw createError(
+          LIBRARY_ERROR_CODES.LESSON_READ_FAILED,
+          `Lesson ${validatedId} episode is not readable by the playback adapter: ${error.message}`
+        );
+      }
+      if (record.storageKind === STORAGE_KINDS.EPISODE_REAL) {
+        if (!Buffer.isBuffer(record.audioBuffer) || record.audioBuffer.length === 0
+          || typeof record.scriptText !== "string" || !record.scriptText.trim()
+          || !record.sync || typeof record.sync !== "object" || Array.isArray(record.sync)
+          || !Array.isArray(record.sync.instances)
+          || !Number.isFinite(record.sync.durationMs) || record.sync.durationMs <= 0) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} real package is missing usable audio, script, or sync data.`);
+        }
+        const checkedSync = sanitizeSyncInstances(record.sync.instances);
+        const expectedInstances = playbackInstances;
+        if (!checkedSync.valid || checkedSync.instances.length !== expectedInstances.length) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} sync instances do not match its playback steps.`);
+        }
+        let previousEndMs = 0;
+        for (let index = 0; index < checkedSync.instances.length; index += 1) {
+          const actual = checkedSync.instances[index];
+          const expected = expectedInstances[index];
+          const stored = record.sync.instances[index];
+          if (actual.sourceStepId !== expected.sourceStepId
+            || (stored.instanceId && stored.instanceId !== expected.instanceId)
+            || actual.startMs < previousEndMs
+            || actual.endMs > record.sync.durationMs) {
+            throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} has invalid playback timing at instance ${index + 1}.`);
+          }
+          previousEndMs = actual.endMs;
+        }
+      }
+      if (versionId === versions.activeVersionId) {
+        const episode = record.generationResult.episode;
+        activeIndexFacts = {
+          generationRequestId: record.metadata.generationRequestId || record.metadata.requestId || null,
+          formatVersion: record.formatVersion,
+          episodeType: record.episodeType,
+          title: typeof episode.title === "string" ? episode.title : "",
+          topic: typeof episode.topic === "string" ? episode.topic : "",
+          canonicalEpisodeType: typeof episode.episode_type === "string" ? episode.episode_type : "",
+          requestedTopic: String(record.validationMeta.requestedTopic || episode.topic || "").trim(),
+          storageKind: record.storageKind
+        };
+      }
+      const sourceInputsDir = path.join(packageDir, SOURCE_INPUTS_DIR);
+      const sourceInputsDirStat = await fsp.lstat(sourceInputsDir).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      let hasSourceInputs = false;
+      if (sourceInputsDirStat) {
+        if (sourceInputsDirStat.isSymbolicLink() || !sourceInputsDirStat.isDirectory()) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} source-input directory is unsafe.`);
+        }
+        const sourceInputsPath = path.join(sourceInputsDir, SOURCE_INPUTS_MANIFEST_FILE);
+        const sourceInputsStat = await fsp.lstat(sourceInputsPath).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        const sourceEntries = await fsp.readdir(sourceInputsDir);
+        if (!sourceInputsStat && sourceEntries.length > 0) {
+          throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} has source-input files but no manifest.`);
+        }
+        if (sourceInputsStat) {
+          if (sourceInputsStat.isSymbolicLink() || !sourceInputsStat.isFile()) {
+            throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} source-input manifest is unsafe.`);
+          }
+          await readSourceInputsFromPackage(validatedId, packageDir);
+          hasSourceInputs = true;
+        }
+      }
+      const studyPath = path.join(packageDir, STUDY_FILE);
+      const studyStat = await fsp.lstat(studyPath).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (studyStat && (studyStat.isSymbolicLink() || !studyStat.isFile() || !record.study)) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Lesson ${validatedId} study metadata is corrupt or unsafe.`);
+      }
+      inspected.push({
+        versionId,
+        storageKind: record.storageKind,
+        hasSourceInputs,
+        audioBytes: record.audioBuffer ? record.audioBuffer.length : 0
+      });
+    }
+
+    return {
+      lessonId: validatedId,
+      activeVersionId: versions.activeVersionId,
+      previousVersionId: versions.previousVersionId,
+      activeIndexFacts,
+      unreferencedVersions: unreferencedVersions.sort(),
+      versions: inspected
+    };
+  }
+
+  async function inspectLibraryForBackup() {
+    let rootStat;
+    try {
+      rootStat = await fsp.lstat(libraryRoot);
+    } catch (error) {
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Library root cannot be read: ${error.message}`);
+    }
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, "Library root is not a safe directory.");
+    }
+
+    let index;
+    let indexPresent = true;
+    try {
+      const indexPath = getIndexPath();
+      const indexStat = await fsp.lstat(indexPath);
+      if (indexStat.isSymbolicLink() || !indexStat.isFile()) throw new Error("Index is not a regular file.");
+      index = JSON.parse(await fsp.readFile(indexPath, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        indexPresent = false;
+        index = { lessons: [] };
+      } else {
+        throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, `Library index is corrupt or unsafe: ${error.message}`);
+      }
+    }
+    if (!index || !Array.isArray(index.lessons)) {
+      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, "Library index does not contain a lessons array.");
+    }
+
+    const indexedIds = new Set();
+    for (const entry of index.lessons) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, "Library index contains an invalid lesson entry.");
+      }
+      const lessonId = String(entry && entry.lessonId || "").trim();
+      if (!lessonId || indexedIds.has(lessonId)) {
+        throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, "Library index contains a missing or duplicate lesson id.");
+      }
+      validateLessonId(lessonId);
+      if (entry.deletedAt !== undefined && entry.deletedAt !== null
+        && (typeof entry.deletedAt !== "string" || Number.isNaN(Date.parse(entry.deletedAt)))) {
+        throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, `Library index has an invalid deletion marker for ${lessonId}.`);
+      }
+      indexedIds.add(lessonId);
+    }
+
+    const rootEntries = await fsp.readdir(libraryRoot, { withFileTypes: true });
+    const packageIds = new Set();
+    const unknownEntries = [];
+    for (const entry of rootEntries) {
+      if (entry.name === "index.json") continue;
+      const full = path.join(libraryRoot, entry.name);
+      const stat = await fsp.lstat(full);
+      if (stat.isSymbolicLink()) throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Unsafe library root entry: ${entry.name}`);
+      if (stat.isDirectory() && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.name)) {
+        packageIds.add(entry.name);
+      } else {
+        unknownEntries.push(entry.name);
+      }
+    }
+    if (!indexPresent && packageIds.size > 0) {
+      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, "Library index is missing while episode package directories exist.");
+    }
+
+    const orphanPackages = [...packageIds].filter((lessonId) => !indexedIds.has(lessonId)).sort();
+    const lessons = [];
+    const unreferencedVersions = [];
+    const legacyIndexRows = [];
+    for (const entry of index.lessons) {
+      const lessonId = entry.lessonId;
+      if (entry.deletedAt) {
+        if (packageIds.has(lessonId)) orphanPackages.push(lessonId);
+        continue;
+      }
+      if (!packageIds.has(lessonId)) {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Library index points to missing episode package: ${lessonId}`);
+      }
+      const lesson = await inspectLessonPackagesForBackup(lessonId);
+      const missingFields = [];
+      for (const [field, expected] of Object.entries(lesson.activeIndexFacts)) {
+        const actual = entry[field];
+        if (expected === undefined || expected === null || actual === undefined || actual === null || actual === "") {
+          missingFields.push(field);
+        } else if (actual !== expected) {
+          throw createError(
+            LIBRARY_ERROR_CODES.INDEX_READ_FAILED,
+            `Library index ${field} does not match the active package for ${lessonId}.`
+          );
+        }
+      }
+      if (missingFields.length) legacyIndexRows.push({ lessonId, missingFields });
+      unreferencedVersions.push(...lesson.unreferencedVersions);
+      lessons.push(lesson);
+    }
+    if (!indexPresent && index.lessons.length > 0) {
+      throw createError(LIBRARY_ERROR_CODES.INDEX_READ_FAILED, "Library index cannot be absent when lesson entries are present.");
+    }
+    return {
+      indexPresent,
+      lessonCount: lessons.length,
+      lessons,
+      indexEntries: index.lessons,
+      orphanPackages: [...new Set(orphanPackages)].sort(),
+      unreferencedVersions: unreferencedVersions.sort(),
+      legacyIndexRows,
+      unknownEntries: unknownEntries.sort()
+    };
+  }
+
   // The text of an episode and its timings, and nothing else: no audio, no settings, no diagnostics, no saved
   // inputs. Read from the active version, or from the exact `revision` when one is asked for (the revision of the
   // audio the player has loaded). `sync` is null when the version has none or it cannot be read.
@@ -2139,6 +2395,8 @@ function createLibraryStore(options) {
     listLessons,
     listLessonVersionStates,
     readLesson,
+    inspectLessonPackagesForBackup,
+    inspectLibraryForBackup,
     readLessonTranscript,
     readLessonSourceInputs,
     getLessonAudioFile,
@@ -2155,5 +2413,6 @@ module.exports = {
   resolveLibraryRoot,
   sanitizeDiagnostics,
   LIBRARY_ERROR_CODES,
-  SOURCE_INPUTS_SCHEMA_VERSION
+  SOURCE_INPUTS_SCHEMA_VERSION,
+  PACKAGE_VERSIONS_SCHEMA_VERSION
 };
