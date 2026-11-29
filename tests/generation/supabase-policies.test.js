@@ -339,7 +339,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
     assert.equal(must("rollback_all", "select count(*) from information_schema.tables where table_schema = 'public'"), "0");
     assert.equal(must("rollback_all", "select count(*) from pg_policies"), "0");
     for (const name of MIGRATIONS) must("rollback_all", readSql("migrations", name));
-    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "12", "all policies are back");
+    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "19", "all policies are back");
   });
 
   await t.test("rolling back only the transcripts keeps the catalog and the audio", () => {
