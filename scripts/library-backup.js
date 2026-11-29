@@ -79,7 +79,8 @@ async function main(argv, io) {
         studyContextCorruptPath: parsed.flags["study-context-corrupt"]
           ? assertAbsolute("study-context-corrupt", parsed.flags["study-context-corrupt"])
           : path.join(path.dirname(assertAbsolute("study-context", parsed.flags["study-context"])), "study-context.corrupt.json"),
-        artifactRoot: parsed.flags["artifact-root"] ? assertAbsolute("artifact-root", parsed.flags["artifact-root"]) : null
+        artifactRoot: parsed.flags["artifact-root"] ? assertAbsolute("artifact-root", parsed.flags["artifact-root"]) : null,
+        repoRoot: path.resolve(__dirname, "..")
       });
       for (const root of result.roots) {
         const totals = root.totals || { files: root.entries.length, bytes: root.entries.reduce((sum, entry) => sum + entry.size, 0) };

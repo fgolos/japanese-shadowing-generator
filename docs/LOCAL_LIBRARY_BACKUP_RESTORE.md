@@ -38,22 +38,57 @@ Missing packages, invalid pointers, unsafe paths and malformed required data sto
 The backup is not a cloud export. Cloud-only published objects and cloud state are outside
 the snapshot and must be inventoried separately before any future migration.
 
+Inventory and backup use the same source-root guard. A source root may live under another
+worktree's normal `runtime` directory, but it must be disjoint from the checkout running the
+backup tool. This keeps the tool from scanning its own code,
+`.env`, or unrelated repository files while still allowing an explicit backup of a separate
+checkout's data roots. The tool does not discover worktrees or infer roots from `.env`.
+
 ## PowerShell runbook
 
-Before inventory, enumerate the owner's worktrees with `git worktree list --porcelain` and make
-one worksheet row per worktree. Record its path, branch/commit, and the effective library,
-publication, study-context, v1-backup, corrupt-context and artifact roots from the owner's
-configuration. Do not open `.env` to fill in the worksheet. Canonicalize existing paths with
-`Resolve-Path` (and normalize absent optional paths with `[IO.Path]::GetFullPath()`); compare
-Windows paths case-insensitively. Deduplicate only rows whose complete root sets are identical.
-If two rows share one root but differ in another, record that shared root and keep both root sets:
-the snapshots represent different configurations. Keep each distinct snapshot on separate,
-independently protected storage.
+Before inventory, enumerate the owner's worktrees from a known repository checkout and keep a
+local worksheet row per worktree:
+
+```powershell
+git -C C:\path\to\known-checkout worktree list --porcelain
+```
+
+For each row, record the worktree path, branch/commit and effective library, publication,
+study-context, v1-backup, corrupt-context and artifact roots. If a setting is unset, use the
+documented default for that worktree; otherwise enter the explicitly configured path. Do not open
+`.env` or scan the home directory to discover roots. Keep this worksheet local; do not paste
+owner paths into GitHub.
+
+Canonicalize existing paths with `Resolve-Path` (and normalize absent optional paths with
+`[IO.Path]::GetFullPath()`); compare Windows paths case-insensitively. Deduplicate only rows whose
+complete root sets are identical. If two rows share one root but differ in another, record that
+shared root and keep both root sets: the snapshots represent different configurations.
+
+Run the CLI from a clean tool checkout in a separate location. The tool checkout and each source
+root must be disjoint (neither contains the other). Inventory and backup reject roots inside the
+tool checkout or containing the tool checkout, but allow explicit data roots inside a different
+checkout. Do not move or rename the owner's original data to satisfy this guard.
+
+When all roots are using defaults in the selected source worktree, resolve them explicitly:
+
+```powershell
+$sourceCheckout = 'C:\worktrees\owner-source'
+$toolCheckout = 'C:\worktrees\backup-tool'
+$library = Join-Path $sourceCheckout 'runtime\library'
+$publication = Join-Path $sourceCheckout 'runtime\publication'
+$studyContext = Join-Path $sourceCheckout 'runtime\study-context.json'
+$artifacts = Join-Path $sourceCheckout 'runtime\artifacts'
+Push-Location $toolCheckout
+```
+
+If any roots are custom, replace only those variables with their owner-confirmed absolute paths.
+Do not assume that a custom `LIBRARY_ROOT` changes the other roots; resolve each setting
+independently. Keep the tool checkout and destination outside all source roots.
 
 Stop every server, generation, publication process and writer using those roots before inventory
 or backup. Do not assume multiple worktrees share the same library, publication, study-context
-or artifact roots. The CLI rejects roots inside the code repository; use the actual configured
-data roots, not a path guessed from the worktree.
+or artifact roots. Inventory is read-only and applies the same tool-checkout exclusion as backup;
+run both from the separate tool checkout using the same explicitly resolved roots.
 
 The writer flag is an operator attestation, not an OS-level lock. The tool takes repeated
 inventories and checks for changes, but cannot prevent a writer from starting during the
@@ -63,32 +98,39 @@ Run read-only inventory:
 
 ```powershell
 npm run library:backup -- inventory `
-  --library C:\absolute\library `
-  --publication C:\absolute\publication `
-  --study-context C:\absolute\study-context.json `
-  --artifact-root C:\absolute\artifacts
+  --library $library `
+  --publication $publication `
+  --study-context $studyContext `
+  --artifact-root $artifacts
 ```
 
 Review the per-root counts, orphan/unknown-entry counts and stale/orphan-approval counts. Resolve
 anything unexpected before backup; the tool deliberately preserves reported orphan/unknown
-files instead of silently deleting them.
+files instead of silently deleting them. Run one inventory per distinct root set, never combine
+indexes from separate worktrees.
 
 Create the first snapshot on a separately connected, independently protected storage device.
-The destination must not exist and must not overlap any source root:
+The destination must not exist and must not overlap any source root. Record the duration locally
+and check the exit code:
 
 ```powershell
-npm run library:backup -- backup `
-  --library C:\absolute\library `
-  --publication C:\absolute\publication `
-  --study-context C:\absolute\study-context.json `
-  --artifact-root C:\absolute\artifacts `
-  --destination D:\JapaneseShadowing\snapshot-20261129 `
-  --confirmed-writers-stopped
+$elapsed = Measure-Command {
+  npm run library:backup -- backup `
+    --library $library `
+    --publication $publication `
+    --study-context $studyContext `
+    --artifact-root $artifacts `
+    --destination D:\JapaneseShadowing\snapshot-20261129 `
+    --confirmed-writers-stopped
+  if ($LASTEXITCODE -ne 0) { throw "Backup failed with exit code $LASTEXITCODE." }
+}
+"Backup duration: $($elapsed.TotalSeconds) seconds"
 ```
 
 Encrypt the external destination with the owner's established Windows encryption mechanism.
 The CLI does not create encryption keys, store secrets or manage retention. A second folder on
-the same disk is not an independent backup.
+the same disk is not an independent backup. The destination must be outside the tool checkout
+and every source root, on the separately protected storage device.
 
 Independently verify the completed snapshot:
 
@@ -102,10 +144,10 @@ Restore only to a new disposable target:
 npm run library:backup -- restore `
   --snapshot D:\JapaneseShadowing\snapshot-20261129 `
   --target C:\isolated\restore-20261129 `
-  --library C:\absolute\library `
-  --publication C:\absolute\publication `
-  --study-context C:\absolute\study-context.json `
-  --artifact-root C:\absolute\artifacts
+  --library $library `
+  --publication $publication `
+  --study-context $studyContext `
+  --artifact-root $artifacts
 ```
 
 The restored layout separates roots under `target/library`, `target/publication`,

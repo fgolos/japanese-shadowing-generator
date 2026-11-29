@@ -144,8 +144,8 @@ async function assertSourcesOutsideRepository(sources, repoRoot) {
     assertSafePathComponents("source", source);
     const resolvedSource = path.resolve(source);
     const realSource = await realLocation(resolvedSource);
-    if (overlaps(resolvedSource, resolvedRepo) || isNested(resolvedSource, resolvedRepo)
-      || overlaps(realSource, realRepo) || isNested(realSource, realRepo)) {
+    if (overlaps(resolvedSource, resolvedRepo) || overlaps(resolvedRepo, resolvedSource)
+      || overlaps(realSource, realRepo) || overlaps(realRepo, realSource)) {
       throw new Error(`Repository and source roots must be disjoint: ${source}`);
     }
   }
@@ -356,22 +356,42 @@ async function inventory({
   studyContextBackupPath,
   studyContextCorruptPath,
   artifactRoot,
-  includeArtifacts = false
+  includeArtifacts = false,
+  repoRoot
 }) {
-  const roots = [];
-  const resolvedStudyContextCorruptPath = studyContextCorruptPath
-    || (studyContextPath ? path.join(path.dirname(studyContextPath), "study-context.corrupt.json") : null);
-  roots.push(await inventoryRoot(libraryRoot, "library", "directory"));
-  roots.push(await inventoryRoot(publicationRoot, "publication", "directory", true));
-  roots.push(await inventoryRoot(studyContextPath, "study-context", "file", true));
-  if (studyContextBackupPath) roots.push(await inventoryRoot(studyContextBackupPath, "study-context-v1-backup", "file", true));
-  if (resolvedStudyContextCorruptPath) {
-    roots.push(await inventoryRoot(resolvedStudyContextCorruptPath, "study-context-corrupt", "file", true));
+  if (!libraryRoot || !publicationRoot || !studyContextPath) {
+    throw new Error("Inventory requires explicit library, publication and study-context roots.");
   }
-  if (artifactRoot) {
+  const resolvedLibraryRoot = assertAbsolute("libraryRoot", libraryRoot);
+  const resolvedPublicationRoot = assertAbsolute("publicationRoot", publicationRoot);
+  const resolvedStudyContextPath = assertAbsolute("studyContextPath", studyContextPath);
+  const resolvedStudyContextBackupPath = studyContextBackupPath
+    ? assertAbsolute("studyContextBackupPath", studyContextBackupPath)
+    : path.join(path.dirname(resolvedStudyContextPath), "study-context.v1.backup.json");
+  const resolvedStudyContextCorruptPath = studyContextCorruptPath
+    ? assertAbsolute("studyContextCorruptPath", studyContextCorruptPath)
+    : path.join(path.dirname(resolvedStudyContextPath), "study-context.corrupt.json");
+  const resolvedArtifactRoot = artifactRoot ? assertAbsolute("artifactRoot", artifactRoot) : null;
+  const resolvedRepoRoot = assertAbsolute("repoRoot", repoRoot || path.resolve(__dirname, ".."));
+  await assertSourcesOutsideRepository([
+    resolvedLibraryRoot,
+    resolvedPublicationRoot,
+    resolvedStudyContextPath,
+    resolvedStudyContextBackupPath,
+    resolvedStudyContextCorruptPath,
+    resolvedArtifactRoot
+  ], resolvedRepoRoot);
+
+  const roots = [];
+  roots.push(await inventoryRoot(resolvedLibraryRoot, "library", "directory"));
+  roots.push(await inventoryRoot(resolvedPublicationRoot, "publication", "directory", true));
+  roots.push(await inventoryRoot(resolvedStudyContextPath, "study-context", "file", true));
+  roots.push(await inventoryRoot(resolvedStudyContextBackupPath, "study-context-v1-backup", "file", true));
+  roots.push(await inventoryRoot(resolvedStudyContextCorruptPath, "study-context-corrupt", "file", true));
+  if (resolvedArtifactRoot) {
     roots.push(includeArtifacts
-      ? await inventoryRoot(artifactRoot, "artifacts", "directory")
-      : await inventoryArtifactsOnly(artifactRoot));
+      ? await inventoryRoot(resolvedArtifactRoot, "artifacts", "directory")
+      : await inventoryArtifactsOnly(resolvedArtifactRoot));
   }
 
   const entries = roots.flatMap((root) => root.entries);
@@ -549,7 +569,8 @@ async function createBackup(options) {
     studyContextBackupPath,
     studyContextCorruptPath,
     artifactRoot,
-    includeArtifacts: cfg.includeArtifacts === true
+    includeArtifacts: cfg.includeArtifacts === true,
+    repoRoot
   };
   const before = await inventory(inventoryOptions);
   const sourceSemanticOptions = {

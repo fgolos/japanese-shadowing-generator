@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const crypto = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -13,7 +14,7 @@ const { createGenerateLessonService } = require("../../server/generation/generat
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
-const { createBackup, restoreSnapshot } = require("../../server/libraryBackup");
+const { createBackup, verifySnapshot, restoreSnapshot } = require("../../server/libraryBackup");
 const { createConfiguredPlannedEpisodeRuntime } = require("../../server/generation/plannedEpisodeRuntime");
 const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
 const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/generation/plannedEpisodeGenerationOrchestrator");
@@ -28,6 +29,7 @@ const {
 } = require("../../server/generation/ownTextMemorizationCompiler");
 const { createPcmWavBuffer } = require("../../server/generation/wavUtils");
 const { FIXED_WAV_PCM_FORMAT } = require("../../server/generation/audioFormat");
+const { DEFAULT_MP3_DURATION_TOLERANCE_MS } = require("../../server/generation/mp3Config");
 const { createApprovalStore } = require("../../server/publication/approvalStore");
 const { approveEpisode, exportPackage } = require("../../server/publication/publicationPackage");
 const publisher = require("../../scripts/cloud-publish");
@@ -82,6 +84,19 @@ function isExecutableAvailable(command, args) {
   return !result.error && result.status === 0;
 }
 
+function probeMp3DurationMs(filePath) {
+  const result = spawnSync("ffprobe", [
+    "-v", "error",
+    "-show_entries", "format=duration",
+    "-of", "json",
+    filePath
+  ], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const durationSec = Number(JSON.parse(result.stdout).format.duration);
+  assert.ok(Number.isFinite(durationSec) && durationSec > 0, "ffprobe returns a positive MP3 duration");
+  return durationSec * 1000;
+}
+
 function httpRequest(port, method, route, body) {
   return new Promise((resolve, reject) => {
     const request = require("node:http").request({
@@ -100,6 +115,27 @@ function httpRequest(port, method, route, body) {
     });
     request.on("error", reject);
     if (typeof body !== "undefined") request.write(body);
+    request.end();
+  });
+}
+
+function httpBufferRequest(port, route) {
+  return new Promise((resolve, reject) => {
+    const request = require("node:http").request({
+      host: "127.0.0.1",
+      port,
+      path: route,
+      method: "GET"
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({
+        statusCode: response.statusCode,
+        headers: response.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    request.on("error", reject);
     request.end();
   });
 }
@@ -225,143 +261,27 @@ async function withGenerationServer(run) {
   };
   const server = createAppServer(createServerOptions(artifactRoot, libraryRoot, synthRequests, plannerCalls, rubyCalls, failures));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let serverStopped = false;
+  const stopServer = async () => {
+    if (serverStopped) return;
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    serverStopped = true;
+  };
   try {
-    await run({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures });
+    await run({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures, stopServer });
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    if (!serverStopped && server.listening) await stopServer();
     await fsp.rm(base, { recursive: true, force: true });
   }
 }
 
-test("restored synthetic own-text v2 episode remains available through library HTTP routes", async (t) => {
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), "own-text-backup-"));
-  t.after(() => fsp.rm(base, { recursive: true, force: true }));
-  const libraryRoot = path.join(base, "library");
-  const publicationRoot = path.join(base, "publication");
-  const studyContextPath = path.join(base, "study-context.json");
-  await fsp.mkdir(publicationRoot, { recursive: true });
-
-  const source = "京都へ行きます。";
-  const request = makeRequest(source, "none", { S1: "Я поеду в Киото." }, { P1: "京都へ" });
-  const compilation = compileOwnTextMemorization(request);
-  assert.equal(compilation.ok, true, JSON.stringify(compilation));
-  const playbackSteps = buildPlaybackStepsFromEpisode(compilation.episode).playbackSteps;
-  const playbackInstances = expandEpisodePlaybackInstances(playbackSteps);
-  const lessonStore = createLibraryStore({ libraryRoot });
-  const saved = await lessonStore.saveLessonPackage({
-    storageKind: "episode_real_package",
-    formatVersion: "episode_v1",
-    episodeType: "podcast_drill",
-    generationResult: {
-      kind: "episode_v1_podcast_drill_real",
-      formatVersion: "episode_v1",
-      episode: compilation.episode
-    },
-    sync: {
-      sampleRate: 24000,
-      durationMs: playbackInstances.length * 100,
-      instances: playbackInstances.map((instance, index) => ({
-        sourceStepId: instance.sourceStepId,
-        instanceId: instance.instanceId,
-        startMs: index * 100,
-        speechEndMs: index * 100 + 80,
-        endMs: (index + 1) * 100
-      }))
-    },
-    scriptText: playbackSteps.map((step) => `${step.role}: ${step.text}`).join("\n"),
-    audioBuffer: Buffer.from("synthetic own-text v2 audio"),
-    settings: { targetDurationSec: 180 },
-    diagnostics: { generationMode: "mock", speechMode: "mock" },
-    validationMeta: { requestedTopic: compilation.episode.topic, errorCodes: [] },
-    requestId: "restored-own-text-v2",
-    sourceInputs: {
-      input: request.input,
-      practiceFormat: request.practiceFormat,
-      practiceLength: "normal",
-      ownTextConfirmation: request.ownTextConfirmation
-    }
-  });
-
-  const destination = path.join(base, "snapshot");
-  await createBackup({
-    libraryRoot,
-    publicationRoot,
-    studyContextPath,
-    destination,
-    confirmedWritersStopped: true,
-    repoRoot: path.resolve(__dirname, "../..")
-  });
-  const target = path.join(base, "restored");
-  await restoreSnapshot({
-    snapshotRoot: destination,
-    targetRoot: target,
-    libraryRoot,
-    publicationRoot,
-    studyContextPath
-  });
-
-  const restoredLibraryRoot = path.join(target, "library");
-  const restoredArtifactRoot = path.join(base, "restored-artifacts");
-  const restoredOptions = createServerOptions(
-    restoredArtifactRoot,
-    restoredLibraryRoot,
-    [],
-    { count: 0 },
-    { count: 0 },
-    { synthesis: false, save: false, invalidWav: false, missingWav: false, wrongSynthesisMapping: false }
-  );
-  const restoredServer = createAppServer({
-    ...restoredOptions,
-    env: { APP_MODE: "mock" },
-    studyContextStore: createStudyContextStore({ filePath: path.join(target, "study-context", "study-context.json") })
-  });
-  await new Promise((resolve) => restoredServer.listen(0, "127.0.0.1", resolve));
-  try {
-    const port = restoredServer.address().port;
-    const listResponse = await httpRequest(port, "GET", "/api/library/lessons");
-    assert.equal(listResponse.statusCode, 200, listResponse.body);
-    assert.equal(JSON.parse(listResponse.body).lessons[0].lessonId, saved.lessonId);
-
-    const lessonResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}`);
-    assert.equal(lessonResponse.statusCode, 200, lessonResponse.body);
-    const lesson = JSON.parse(lessonResponse.body);
-    assert.equal(lesson.generationResult.episode.ownTextMemorization.pausePolicy.version, "own-text-adaptive-pauses-v2");
-    assert.equal(lesson.audio.base64, Buffer.from("synthetic own-text v2 audio").toString("base64"));
-
-    const transcriptResponse = await httpRequest(
-      port,
-      "GET",
-      `/api/library/lessons/${saved.lessonId}/transcript?rev=initial`
-    );
-    assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
-    const transcript = JSON.parse(transcriptResponse.body);
-    assert.equal(transcript.hasSync, true);
-    assert.equal(transcript.sync.instances.length, playbackInstances.length);
-    assert.equal(
-      transcript.episode.sections.flatMap((section) => section.steps).length,
-      playbackInstances.length
-    );
-    assert.doesNotMatch(transcriptResponse.body, /pausePolicy|sourceRevision/);
-
-    const sourceInputsResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}/source-inputs`);
-    assert.equal(sourceInputsResponse.statusCode, 200, sourceInputsResponse.body);
-    assert.equal(JSON.parse(sourceInputsResponse.body).sourceInputs.input.text, source);
-
-    const playResponse = await httpRequest(port, "POST", `/api/library/lessons/${saved.lessonId}/play`, "");
-    assert.equal(playResponse.statusCode, 200, playResponse.body);
-    assert.equal(JSON.parse(playResponse.body).status, "ok");
-  } finally {
-    await new Promise((resolve) => restoredServer.close(resolve));
-  }
-});
-
-test("own-text original and no-title episodes synthesize, assemble, persist, reload, and play offline", async (t) => {
+test("own-text episodes generate and survive a verified offline backup, restore, and rollback", async (t) => {
   if (!isExecutableAvailable("ffmpeg", ["-version"]) || !isExecutableAvailable("ffprobe", ["-version"])) {
     t.skip("ffmpeg/ffprobe not available in PATH");
     return;
   }
 
-  await withGenerationServer(async ({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures }) => {
+  await withGenerationServer(async ({ server, artifactRoot, libraryRoot, base, synthRequests, plannerCalls, rubyCalls, failures, stopServer }) => {
     const port = server.address().port;
     const cases = [
       {
@@ -683,6 +603,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
 
     const target = savedLessonIds[1];
     const originalRecord = await sourceStore.readLesson(target);
+    const originalSourceInputs = await sourceStore.readLessonSourceInputs(target);
     const replacementRequest = makeRequest(cases[1].source, cases[1].titleMode, cases[1].meanings, cases[1].hints);
     for (const [failure, expectedErrorCode] of [
       ["synthesis", null],
@@ -774,5 +695,168 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
     assert.equal(oversizedPayload.status, "error");
     assert.ok(oversizedPayload.errorCodes.includes("OWN_TEXT_EPISODE_TOO_LONG"), JSON.stringify(oversizedPayload));
     assert.equal(synthRequests.length, 0, "over-budget content is rejected before mock TTS");
+
+    const successfulRegeneration = await httpRequest(
+      port,
+      "POST",
+      `/api/library/lessons/${target}/regenerate`,
+      JSON.stringify(replacementRequest)
+    );
+    assert.equal(successfulRegeneration.statusCode, 200, successfulRegeneration.body);
+    assert.equal(JSON.parse(successfulRegeneration.body).status, "ok");
+    const currentRecord = await sourceStore.readLesson(target);
+    const currentSourceInputs = await sourceStore.readLessonSourceInputs(target);
+    assert.equal(currentRecord.hasPreviousVersion, true);
+    assert.equal(currentRecord.generationResult.episode.ownTextMemorization.pausePolicy.version, "own-text-adaptive-pauses-v2");
+
+    await stopServer();
+    const publicationRoot = path.join(base, "backup-publication");
+    const studyContextPath = path.join(base, "backup-study-context.json");
+    await fsp.mkdir(publicationRoot, { recursive: true });
+    const snapshotRoot = path.join(base, "verified-snapshot");
+    const backup = await createBackup({
+      libraryRoot,
+      publicationRoot,
+      studyContextPath,
+      artifactRoot,
+      destination: snapshotRoot,
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    });
+    assert.equal(backup.verified.ok, true);
+    assert.equal(backup.manifest.semanticSummary.library.previousPackages, 1);
+    assert.equal((await verifySnapshot(snapshotRoot)).ok, true);
+
+    const restoredRoot = path.join(base, "restored-library-set");
+    await restoreSnapshot({
+      snapshotRoot,
+      targetRoot: restoredRoot,
+      libraryRoot,
+      publicationRoot,
+      studyContextPath,
+      artifactRoot
+    });
+    const originalLibraryOffline = path.join(base, "source-library-offline");
+    await fsp.rename(libraryRoot, originalLibraryOffline);
+    await assert.rejects(() => fsp.lstat(libraryRoot), { code: "ENOENT" });
+
+    const restoredLibraryRoot = path.join(restoredRoot, "library");
+    const restoredArtifactRoot = path.join(base, "restored-artifacts");
+    const restoredOptions = createServerOptions(
+      restoredArtifactRoot,
+      restoredLibraryRoot,
+      [],
+      { count: 0 },
+      { count: 0 },
+      {
+        synthesis: false,
+        save: false,
+        invalidWav: false,
+        missingWav: false,
+        wrongSynthesisMapping: false,
+        measuredOverLimit: false,
+        shortMeasuredSpeech: false
+      }
+    );
+    const restoredStore = restoredOptions.libraryStore;
+    const restoredServer = createAppServer({
+      ...restoredOptions,
+      env: { APP_MODE: "mock" },
+      studyContextStore: createStudyContextStore({
+        filePath: path.join(restoredRoot, "study-context", path.basename(studyContextPath))
+      })
+    });
+    await new Promise((resolve) => restoredServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const restoredPort = restoredServer.address().port;
+      const listResponse = await httpRequest(restoredPort, "GET", "/api/library/lessons");
+      assert.equal(listResponse.statusCode, 200, listResponse.body);
+      assert.ok(JSON.parse(listResponse.body).lessons.some((lesson) => lesson.lessonId === target));
+
+      const restoredRecord = await restoredStore.readLesson(target);
+      assert.equal(restoredRecord.hasPreviousVersion, true);
+      const restoredEpisode = restoredRecord.generationResult.episode;
+      const pausePolicy = restoredEpisode.ownTextMemorization.pausePolicy;
+      assert.equal(pausePolicy.version, "own-text-adaptive-pauses-v2");
+      assert.equal(restoredEpisode.ownTextMemorization.titleMode, "none");
+
+      const audioResponse = await httpBufferRequest(
+        restoredPort,
+        `/api/library/lessons/${target}/audio`
+      );
+      assert.equal(audioResponse.statusCode, 200);
+      assert.equal(audioResponse.headers["content-type"], "audio/mpeg");
+      const expectedAudioSha = crypto.createHash("sha256").update(currentRecord.audioBuffer).digest("hex");
+      assert.equal(crypto.createHash("sha256").update(audioResponse.body).digest("hex"), expectedAudioSha);
+      const restoredAudio = await restoredStore.getLessonAudioFile(target);
+      const probedDurationMs = probeMp3DurationMs(restoredAudio.filePath);
+      assert.ok(Math.abs(probedDurationMs - restoredRecord.sync.durationMs) <= DEFAULT_MP3_DURATION_TOLERANCE_MS);
+
+      const playbackSteps = restoredEpisode.sections.flatMap((section) => section.steps);
+      assert.equal(restoredRecord.sync.instances.length, playbackSteps.length);
+      assert.ok(restoredRecord.sync.instances.every((instance) =>
+        instance.startMs <= instance.speechEndMs && instance.speechEndMs <= instance.endMs
+      ));
+      const performanceStep = restoredEpisode.sections[4].steps[1];
+      const performanceEntry = pausePolicy.entries.find((entry) => entry.formula === "full_performance");
+      const performanceTiming = restoredRecord.sync.instances
+        .find((instance) => instance.sourceStepId === performanceStep.id);
+      assert.ok(performanceEntry && performanceTiming);
+      assert.equal(performanceEntry.cueDurationMs, 0);
+      assert.equal(performanceTiming.startSample, performanceTiming.speechEndSample);
+      assert.equal(
+        performanceTiming.endSample - performanceTiming.speechEndSample,
+        performanceEntry.responseWindowMs * 24
+      );
+      assert.equal(performanceTiming.actualResponseWindowMs, performanceEntry.responseWindowMs);
+
+      const transcriptResponse = await httpRequest(
+        restoredPort,
+        "GET",
+        `/api/library/lessons/${target}/transcript`
+      );
+      assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
+      const transcript = JSON.parse(transcriptResponse.body);
+      assert.equal(transcript.hasSync, true);
+      assert.equal(transcript.sync.instances.length, restoredRecord.sync.instances.length);
+      assert.equal(transcript.episode.sections.flatMap((section) => section.steps).length, playbackSteps.length);
+
+      const sourceInputsResponse = await httpRequest(
+        restoredPort,
+        "GET",
+        `/api/library/lessons/${target}/source-inputs`
+      );
+      assert.equal(sourceInputsResponse.statusCode, 200, sourceInputsResponse.body);
+      const restoredSourceInputs = JSON.parse(sourceInputsResponse.body).sourceInputs;
+      assert.deepEqual(restoredSourceInputs.input, currentSourceInputs.input);
+      assert.equal(restoredSourceInputs.practiceFormat, currentSourceInputs.practiceFormat);
+      assert.equal(restoredSourceInputs.practiceLength, currentSourceInputs.practiceLength);
+      assert.deepEqual(restoredSourceInputs.ownTextConfirmation, currentSourceInputs.ownTextConfirmation);
+
+      const rollbackResponse = await httpRequest(
+        restoredPort,
+        "POST",
+        `/api/library/lessons/${target}/restore-previous`,
+        ""
+      );
+      assert.equal(rollbackResponse.statusCode, 200, rollbackResponse.body);
+      assert.equal(JSON.parse(rollbackResponse.body).status, "ok");
+      const rolledBackRecord = await restoredStore.readLesson(target);
+      assert.deepEqual(rolledBackRecord.audioBuffer, originalRecord.audioBuffer);
+      assert.deepEqual(rolledBackRecord.sync, originalRecord.sync);
+      assert.deepEqual(rolledBackRecord.generationResult, originalRecord.generationResult);
+      assert.deepEqual(await restoredStore.readLessonSourceInputs(target), originalSourceInputs);
+      const rolledBackAudio = await httpBufferRequest(
+        restoredPort,
+        `/api/library/lessons/${target}/audio`
+      );
+      assert.equal(crypto.createHash("sha256").update(rolledBackAudio.body).digest("hex"),
+        crypto.createHash("sha256").update(originalRecord.audioBuffer).digest("hex"));
+    } finally {
+      await new Promise((resolve) => restoredServer.close(resolve));
+    }
+
+    const sourceOfflineStore = createLibraryStore({ libraryRoot: originalLibraryOffline });
+    assert.deepEqual((await sourceOfflineStore.readLesson(target)).audioBuffer, currentRecord.audioBuffer);
   });
 });

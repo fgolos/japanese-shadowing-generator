@@ -6,12 +6,13 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 
-const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createLibraryStore, resolveLibraryRoot } = require("../../server/generation/libraryStore");
 const { createStudyContextStore, SEED_STUDY_CONTEXT } = require("../../server/studyContextStore");
-const { createApprovalStore } = require("../../server/publication/approvalStore");
+const { createApprovalStore, resolvePublicationRoot } = require("../../server/publication/approvalStore");
 const { approveEpisode } = require("../../server/publication/publicationPackage");
 const {
   createBackup,
+  inventory,
   verifySnapshot,
   restoreSnapshot,
   assertAbsolute
@@ -472,6 +473,55 @@ test("path validation rejects relative and repository-contained backup roots", a
     }),
     /repository and source roots must be disjoint/i
   );
+});
+
+test("inventory and backup accept default runtime roots from a separate synthetic checkout", async (t) => {
+  const root = await tempDir(t);
+  const sourceCheckout = path.join(root, "owner-checkout");
+  const toolCheckout = path.resolve(__dirname, "../..");
+  const libraryRoot = resolveLibraryRoot({ repoRoot: sourceCheckout });
+  const publicationRoot = resolvePublicationRoot({ libraryRoot, env: {} });
+  const studyContextPath = path.join(sourceCheckout, "runtime", "study-context.json");
+  await fsp.mkdir(path.dirname(publicationRoot), { recursive: true });
+  await fsp.mkdir(publicationRoot, { recursive: true });
+  const libraryStore = createLibraryStore({ libraryRoot });
+  await libraryStore.saveLessonPackage(packageFor("separate-checkout"));
+  await createStudyContextStore({ filePath: studyContextPath }).save(SEED_STUDY_CONTEXT);
+
+  const inventoryOptions = {
+    libraryRoot,
+    publicationRoot,
+    studyContextPath,
+    repoRoot: toolCheckout
+  };
+  const inventoryResult = await inventory(inventoryOptions);
+  assert.equal(inventoryResult.roots.find((item) => item.alias === "library").exists, true);
+  assert.equal(inventoryResult.roots.find((item) => item.alias === "study-context").entries.length, 1);
+
+  const destination = path.join(root, "external-snapshot");
+  const backup = await createBackup({
+    ...inventoryOptions,
+    destination,
+    confirmedWritersStopped: true
+  });
+  assert.equal(backup.verified.ok, true);
+  assert.equal(backup.manifest.semanticSummary.library.episodes, 1);
+
+  for (const invalidLibraryRoot of [
+    toolCheckout,
+    path.join(toolCheckout, "server"),
+    path.dirname(toolCheckout)
+  ]) {
+    await assert.rejects(
+      () => inventory({
+        libraryRoot: invalidLibraryRoot,
+        publicationRoot: path.join(root, "outside-publication"),
+        studyContextPath: path.join(root, "outside-study-context.json"),
+        repoRoot: toolCheckout
+      }),
+      /repository and source roots must be disjoint/i
+    );
+  }
 });
 
 test("backup rejects a Windows junction in a source tree", async (t) => {
