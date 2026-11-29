@@ -284,7 +284,13 @@
 
     async function acceptC1Consent() {
       await loadC1();
-      await c1Request("POST", "/api/c1/consent", { accepted: true });
+      await c1Request("POST", "/api/c1/consent", { accepted: true, categories: [
+        "private_episode_audio",
+        "source_text_and_images",
+        "generation_script_sync_and_metadata",
+        "study_context_and_source_settings",
+        "diagnostics"
+      ] });
       await loadC1();
     }
 

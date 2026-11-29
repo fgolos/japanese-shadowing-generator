@@ -184,7 +184,10 @@ function createAppServer(options) {
         remote: publishService && publishService.c1Commit
           ? {
               commitC1Operation: (operation, readFile) => publishService.c1Commit(operation, readFile),
-              reconcileC1Operation: (operation) => publishService.c1Reconcile(operation)
+              reconcileC1Operation: (operation) => publishService.c1Reconcile(operation),
+              readC1CatalogActive: (episodeId) => publishService.c1ReadActive(episodeId),
+              acceptC1Consent: (categories) => publishService.c1AcceptConsent(categories),
+              revokeC1Consent: () => publishService.c1RevokeConsent()
             }
           : null,
         spoolRoot: effectiveEnv.C1_CLOUD_SPOOL_ROOT

@@ -722,8 +722,22 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     return useOwner((o) => o.remote.reconcileC1Operation(operation));
   }
 
+  function c1ReadActive(episodeId) {
+    return useOwner((o) => o.remote.readC1CatalogActive(episodeId));
+  }
+
+  function c1AcceptConsent(categories) {
+    return useOwner((o) => o.remote.acceptC1Consent(categories));
+  }
+
+  function c1RevokeConsent() {
+    return useOwner((o) => o.remote.revokeC1Consent());
+  }
+
   return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll,
-    c1Commit, c1Reconcile, STATUS, UUID_PATTERN };
+    c1Commit, c1Reconcile, c1ReadActive, c1AcceptConsent, c1RevokeConsent,
+    STATUS, UUID_PATTERN
+  };
 }
 
 module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS, REMOVE_CONFIRMATION };

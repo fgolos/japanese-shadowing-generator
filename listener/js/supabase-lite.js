@@ -258,7 +258,31 @@
     async function listEpisodes() {
       const token = await requireToken();
       const rows = await request("GET", `/rest/v1/episodes?select=${CATALOG_COLUMNS.join(",")}&order=created_at.desc`, { token });
-      return Array.isArray(rows) ? rows : [];
+      let c1Rows = [];
+      try {
+        c1Rows = await request("GET", "/rest/v1/c1_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes,audio_sha256&order=created_at.desc", { token });
+      } catch { c1Rows = []; }
+      const publicRows = Array.isArray(rows) ? rows : [];
+      const mappedC1 = Array.isArray(c1Rows) ? c1Rows.map((row) => ({
+        id: row.episode_id,
+        revision: row.active_revision,
+        title: row.title,
+        goal: row.goal,
+        intent: row.intent || "private_c1",
+        lesson_number: row.lesson_number,
+        current_topic_ids: row.current_topic_ids || [],
+        review_topic_ids: row.review_topic_ids || [],
+        requested_topic_ids: row.requested_topic_ids || [],
+        coverage_basis: row.coverage_basis || "c1_immutable_package",
+        coverage_verified: row.coverage_verified || false,
+        duration_sec: row.duration_sec,
+        created_at: row.created_at,
+        published_at: row.published_at,
+        audio_path: row.audio_path,
+        audio_bytes: row.audio_bytes,
+        audio_sha256: row.audio_sha256
+      })) : [];
+      return [...mappedC1, ...publicRows].filter((row, index, all) => all.findIndex((candidate) => candidate.id === row.id) === index);
     }
 
     // The text of ONE recording: the row for this episode and exactly this audio revision, or null when none is published.
@@ -266,7 +290,13 @@
     async function getTranscript(episodeId, revision) {
       const token = await requireToken();
       const query = `episode_id=eq.${encodeURIComponent(episodeId)}&revision=eq.${encodeURIComponent(revision)}`;
-      const rows = await request("GET", `/rest/v1/episode_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
+      let rows = [];
+      try {
+        rows = await request("GET", `/rest/v1/c1_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
+      } catch { rows = []; }
+      if (!Array.isArray(rows) || rows.length === 0) {
+        rows = await request("GET", `/rest/v1/episode_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
+      }
       return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
     }
 
@@ -274,7 +304,8 @@
     async function signAudio(audioPath, expiresIn) {
       const seconds = Math.min(Math.max(Math.floor(Number(expiresIn) || DEFAULT_SIGN_SECONDS), 1), MAX_SIGN_SECONDS);
       const token = await requireToken();
-      const payload = await request("POST", `/storage/v1/object/sign/${BUCKET}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
+      const bucket = String(audioPath).startsWith("episodes/") ? BUCKET : "c1-private-library";
+      const payload = await request("POST", `/storage/v1/object/sign/${bucket}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
       const signed = payload && (payload.signedURL || payload.signedUrl);
       if (typeof signed !== "string" || !signed.includes("token=")) throw new SupabaseError("Не удалось получить ссылку на аудио.", 0, "bad_sign");
       const relative = signed.startsWith("/storage/v1") ? signed : `/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;

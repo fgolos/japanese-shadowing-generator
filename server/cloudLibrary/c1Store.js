@@ -44,7 +44,11 @@ function createC1ConsentStore({ consentPath, now = () => Date.now() }) {
     }
   }
 
-  async function accept() {
+  async function accept(categories) {
+    const exact = Array.isArray(categories) && categories.length === CONSENT_CATEGORIES.length
+      && CONSENT_CATEGORIES.every((category) => categories.includes(category))
+      && categories.every((category) => CONSENT_CATEGORIES.includes(category));
+    if (!exact) throw new Error("C1 consent must explicitly accept every named category.");
     const value = {
       schemaVersion: CONSENT_VERSION,
       acceptedAt: new Date(now()).toISOString(),

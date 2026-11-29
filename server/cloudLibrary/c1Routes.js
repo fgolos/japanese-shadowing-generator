@@ -50,8 +50,8 @@ function createC1Routes({ service, token = newToken() }) {
         return true;
       }
       if (req.method === "POST" && url.pathname === "/api/c1/consent") {
-        await readJson(req);
-        send(res, 200, await service.acceptConsent());
+        const body = await readJson(req);
+        send(res, 200, await service.acceptConsent(body.categories));
         return true;
       }
       if (req.method === "POST" && url.pathname === "/api/c1/consent/revoke") {

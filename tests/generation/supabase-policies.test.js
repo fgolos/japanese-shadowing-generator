@@ -61,6 +61,7 @@ test("every public table enables RLS, drops default API grants, and the bucket i
     "c1_consents",
     "c1_operations",
     "c1_revisions",
+    "c1_transcripts",
     "episode_transcripts",
     "episodes"
   ]);
@@ -71,7 +72,12 @@ test("every public table enables RLS, drops default API grants, and the bucket i
   }
   assert.match(all, /values \('listening-audio', 'listening-audio', false, 52428800, array\['audio\/mpeg'\]\)/);
   assert.match(all, /values \('c1-private-library', 'c1-private-library', false, 52428800/i);
-  assert.doesNotMatch(all, /security definer/i);
+  const securityDefiners = [...all.matchAll(/create or replace function ([^(]+)[^;]*security definer/gi)].map((m) => m[1].trim());
+  assert.deepEqual(securityDefiners.sort(), [
+    "public.accept_c1_consent",
+    "public.commit_c1_operation",
+    "public.revoke_c1_consent"
+  ]);
   assert.doesNotMatch(all, /service_role/i, "the migrations never mention the service role");
 });
 
@@ -339,7 +345,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
     assert.equal(must("rollback_all", "select count(*) from information_schema.tables where table_schema = 'public'"), "0");
     assert.equal(must("rollback_all", "select count(*) from pg_policies"), "0");
     for (const name of MIGRATIONS) must("rollback_all", readSql("migrations", name));
-    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "19", "all policies are back");
+    assert.equal(must("rollback_all", "select count(*) from pg_policies"), "20", "all policies are back");
   });
 
   await t.test("rolling back only the transcripts keeps the catalog and the audio", () => {

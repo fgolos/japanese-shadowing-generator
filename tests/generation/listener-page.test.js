@@ -1355,6 +1355,7 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
     await until(() => !page.$("login-panel").hidden, "logout");
     const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
     assert.deepEqual(kinds, [
+      "GET /rest/v1/c1_catalog",
       "GET /rest/v1/episodes",
       "POST /auth/v1/logout",
       "POST /auth/v1/token",

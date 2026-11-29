@@ -18,7 +18,7 @@ C1 — opt-in режим единого частного облачного ка
 
 Supabase хранит отдельные owner-bound таблицы `c1_catalog`, `c1_revisions`, `c1_operations` и `c1_consents`, а immutable blobs — в private bucket `c1-private-library`. Пути начинаются с owner UUID; Storage и RLS проверяют owner. Public `episodes` остаётся совместимым listener/catalog adapter текущего режима A.
 
-Каждая операция имеет stable operation id, episode id, expected revision и manifest/hash. Upload никогда не перезаписывает immutable object. Cloud commit переключает catalog только по CAS conditions; потерянный ACK восстанавливается по operation id. При сбое предыдущая playable revision остаётся active.
+Каждая операция имеет stable operation id, episode id, expected revision и manifest/hash. Upload никогда не перезаписывает immutable object. Cloud commit выполняется одним auth-checked PostgreSQL RPC с operation receipt и active/previous pointer switch; потерянный ACK восстанавливается по operation id. При сбое предыдущая playable revision остаётся active.
 
 ## Pending spool и cache
 

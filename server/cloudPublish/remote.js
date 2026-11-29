@@ -388,60 +388,65 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       const bytes = await readFile(file.relativePath);
       await uploadC1Object(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
     }
-    await insertC1Row("c1_operations", {
-      operation_id: operation.operationId,
-      episode_id: operation.episodeId,
-      owner_id: ownerId,
-      expected_revision: operation.revisionId,
-      state: "committing",
-      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})))
-    });
-    await insertC1Row("c1_revisions", {
-      episode_id: operation.episodeId,
-      revision: operation.revisionId,
-      owner_id: ownerId,
-      package_sha256: sha256Hex(Buffer.concat(operation.files.map((file) => Buffer.from(file.relativePath)).concat(operation.files.map((file) => Buffer.from(file.sha256))))),
-      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
-      package_bytes: operation.files.reduce((sum, file) => sum + file.size, 0),
-      audio_sha256: operation.manifest && operation.manifest.audioSha256,
-      audio_bytes: operation.manifest && operation.manifest.audioSize
-    });
-    const catalogBeforeRead = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
-    if (!catalogBeforeRead.ok) throw fail("read C1 catalog for CAS", catalogBeforeRead);
-    const catalogBefore = catalogBeforeRead.json();
-    const existingCatalogRevision = Array.isArray(catalogBefore) && catalogBefore[0]
-      ? catalogBefore[0].active_revision
-      : null;
-    await insertC1Row("c1_catalog", {
-      episode_id: operation.episodeId,
-      owner_id: ownerId,
-      active_revision: operation.revisionId,
-      title: String(operation.manifest && operation.manifest.title || operation.episodeId).slice(0, 200),
-      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
-      listener_visible: false
-    });
-    const catalogFilter = existingCatalogRevision
-      ? `episode_id=eq.${operation.episodeId}&active_revision=eq.${encodeURIComponent(existingCatalogRevision)}`
-      : `episode_id=eq.${operation.episodeId}`;
-    const catalogSwitch = await call("PATCH", `/rest/v1/c1_catalog?${catalogFilter}`, {
+    const manifestSha256 = sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
+    const packageSha256 = sha256Hex(Buffer.concat(operation.files.map((file) =>
+      Buffer.concat([Buffer.from(file.relativePath), Buffer.from(file.sha256, "hex")])
+    )));
+    const syncFile = operation.files.find((file) => file.relativePath === "sync.json");
+    let syncBody = null;
+    let syncSha256 = null;
+    if (syncFile) {
+      const syncBytes = await readFile(syncFile.relativePath);
+      syncBody = syncBytes.toString("utf8");
+      syncSha256 = sha256Hex(syncBytes);
+    }
+    const rpc = await call("POST", "/rest/v1/rpc/commit_c1_operation", {
       headers: jsonHeaders,
       body: JSON.stringify({
-        active_revision: operation.revisionId,
-        manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
-        updated_at: new Date().toISOString()
+        p_operation_id: operation.operationId,
+        p_episode_id: operation.episodeId,
+        p_expected_revision: operation.revisionId,
+        p_expected_catalog_revision: operation.manifest.expectedCatalogRevision || null,
+        p_manifest_sha256: manifestSha256,
+        p_package_sha256: packageSha256,
+        p_package_bytes: operation.files.reduce((sum, file) => sum + file.size, 0),
+        p_audio_sha256: operation.manifest.audioSha256,
+        p_audio_bytes: operation.manifest.audioSize,
+        p_title: operation.manifest.title || operation.episodeId,
+        p_sync_body: syncBody,
+        p_sync_sha256: syncSha256
       })
     });
-    if (!catalogSwitch.ok || !Array.isArray(catalogSwitch.json()) || catalogSwitch.json().length !== 1) {
-      throw new PublishError(CODES.PRECONDITION, "C1 catalog CAS did not switch the expected revision.");
+    if (!rpc.ok) throw fail("commit C1 operation", rpc);
+    const receipt = rpc.json();
+    if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
+      || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
+      throw new PublishError(CODES.PRECONDITION, "C1 commit receipt is missing or inconsistent.");
     }
-    const operationAck = await call("PATCH", `/rest/v1/c1_operations?operation_id=eq.${operation.operationId}`, {
+    return { committed: true, receipt };
+  }
+
+  async function readC1CatalogActive(episodeId) {
+    const r = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${encodeURIComponent(episodeId)}&select=active_revision`);
+    if (!r.ok) throw fail("read C1 catalog revision", r);
+    const rows = r.json();
+    return Array.isArray(rows) && rows[0] ? rows[0].active_revision : null;
+  }
+
+  async function acceptC1Consent(categories) {
+    const r = await call("POST", "/rest/v1/rpc/accept_c1_consent", {
       headers: jsonHeaders,
-      body: JSON.stringify({ state: "committed", updated_at: new Date().toISOString() })
+      body: JSON.stringify({ p_categories: categories })
     });
-    if (!operationAck.ok || !Array.isArray(operationAck.json()) || operationAck.json().length !== 1) {
-      throw new PublishError(CODES.PRECONDITION, "C1 operation commit acknowledgement failed.");
-    }
-    return { committed: true };
+    if (!r.ok) throw fail("save C1 consent", r);
+  }
+
+  async function revokeC1Consent() {
+    const r = await call("POST", "/rest/v1/rpc/revoke_c1_consent", {
+      headers: jsonHeaders,
+      body: JSON.stringify({})
+    });
+    if (!r.ok) throw fail("revoke C1 consent", r);
   }
 
   async function reconcileC1Operation(operation) {
@@ -463,7 +468,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
-    commitC1Operation, reconcileC1Operation
+    commitC1Operation, reconcileC1Operation, readC1CatalogActive, acceptC1Consent, revokeC1Consent
   };
 }
 

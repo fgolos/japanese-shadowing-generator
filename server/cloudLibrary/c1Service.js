@@ -48,13 +48,17 @@ function createC1Service({
     };
   }
 
-  async function acceptConsent() {
+  async function acceptConsent(categories) {
     if (!enabled) throw new Error("C1 cloud library is disabled.");
-    return consentStore.accept();
+    const local = await consentStore.accept(categories);
+    if (remote && typeof remote.acceptC1Consent === "function") await remote.acceptC1Consent(categories);
+    return local;
   }
 
   async function revokeConsent() {
-    return consentStore.revoke();
+    const local = await consentStore.revoke();
+    if (remote && typeof remote.revokeC1Consent === "function") await remote.revokeC1Consent();
+    return local;
   }
 
   async function collectFiles(lessonId) {
@@ -152,6 +156,10 @@ function createC1Service({
     const operationKey = crypto.createHash("sha256").update(`${lessonId}:${packageRevisionId}`).digest("hex").slice(0, 32);
     const operationVariant = "89ab"[parseInt(operationKey[16], 16) % 4];
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
+    let expectedCatalogRevision = null;
+    if (remote && typeof remote.readC1CatalogActive === "function") {
+      expectedCatalogRevision = await remote.readC1CatalogActive(lessonId);
+    }
     return spoolStore.stageOperation({
       operationId,
       episodeId: lessonId,
@@ -163,7 +171,7 @@ function createC1Service({
         audioRevision: audioRevisionId,
         packageRevision: packageRevisionId,
         title: String(record && (record.title || record.customDisplayName) || lessonId).slice(0, 200),
-        expectedCatalogRevision: record.activeVersionId || null,
+        expectedCatalogRevision,
         audioSize: audioBytes.length,
         audioSha256: sha256Hex(audioBytes)
       },
@@ -194,7 +202,13 @@ function createC1Service({
         if (!await consentStore.isAccepted()) throw new Error("C1 consent was revoked during commit.");
         return spoolStore.readFile(operationId, relativePath);
       });
-      if (!committed) throw new Error("C1 lost commit acknowledgement.");
+      if (!committed || committed.committed !== true) {
+        await spoolStore.updateOperation(operationId, { state: "failed", lastError: "C1 commit receipt missing." });
+        throw new Error("C1 lost commit acknowledgement.");
+      }
+    } else {
+      await spoolStore.updateOperation(operationId, { state: "failed", lastError: "C1 cloud session unavailable." });
+      throw new Error("C1 cloud is not configured.");
     }
     return spoolStore.updateOperation(operationId, { state: "committed", committedAt: new Date(now()).toISOString() });
   }
