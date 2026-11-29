@@ -94,7 +94,7 @@ create policy c1_private_owner_read on storage.objects
   using (
     bucket_id = 'c1-private-library'
     and exists (select 1 from public.app_owner o where o.user_id = (select auth.uid()))
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    and name like ((select auth.uid())::text || '/%')
   );
 
 create policy c1_private_owner_insert on storage.objects
@@ -102,7 +102,7 @@ create policy c1_private_owner_insert on storage.objects
   with check (
     bucket_id = 'c1-private-library'
     and exists (select 1 from public.app_owner o where o.user_id = (select auth.uid()))
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    and name like ((select auth.uid())::text || '/%')
   );
 
 create policy c1_private_owner_delete on storage.objects
@@ -110,5 +110,5 @@ create policy c1_private_owner_delete on storage.objects
   using (
     bucket_id = 'c1-private-library'
     and exists (select 1 from public.app_owner o where o.user_id = (select auth.uid()))
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    and name like ((select auth.uid())::text || '/%')
   );
