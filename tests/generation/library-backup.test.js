@@ -13,7 +13,8 @@ const { approveEpisode } = require("../../server/publication/publicationPackage"
 const {
   createBackup,
   verifySnapshot,
-  restoreSnapshot
+  restoreSnapshot,
+  assertAbsolute
 } = require("../../server/libraryBackup");
 
 async function tempDir(t) {
@@ -101,6 +102,14 @@ async function writeFixture(t) {
   await fsp.writeFile(path.join(artifactRoot, "request123", "lesson.mp3"), Buffer.from("artifact"));
   const studyContextBytes = await fsp.readFile(studyContextPath);
   return { root, libraryRoot, publicationRoot, studyContextPath, artifactRoot, studyContextBytes, lessonId: saved.lessonId };
+}
+
+async function activePackageDirectory(fixture) {
+  const versionsPath = path.join(fixture.libraryRoot, fixture.lessonId, "package-versions.json");
+  const versions = JSON.parse(await fsp.readFile(versionsPath, "utf8"));
+  return versions.activeVersionId === "initial"
+    ? path.join(fixture.libraryRoot, fixture.lessonId)
+    : path.join(fixture.libraryRoot, fixture.lessonId, "versions", versions.activeVersionId);
 }
 
 test("backup and restore preserve a complete synthetic preview package", async (t) => {
@@ -228,6 +237,21 @@ test("backup, verify and restore preserve a complete synthetic library byte-for-
   });
   assert.equal(artifactBackup.manifest.roots.find((root) => root.alias === "artifacts").excluded, false);
   assert.ok(artifactBackup.manifest.entries.some((entry) => entry.alias === "artifacts" && entry.relativePath === "request123/lesson.mp3"));
+
+  const existingTarget = path.join(fixture.root, "existing-target");
+  await fsp.mkdir(existingTarget);
+  await fsp.writeFile(path.join(existingTarget, "keep.txt"), "owner data");
+  await assert.rejects(
+    () => restoreSnapshot({
+      snapshotRoot: destination,
+      targetRoot: existingTarget,
+      libraryRoot: fixture.libraryRoot,
+      publicationRoot: fixture.publicationRoot,
+      studyContextPath: fixture.studyContextPath
+    }),
+    /destination already exists/i
+  );
+  assert.equal(await fsp.readFile(path.join(existingTarget, "keep.txt"), "utf8"), "owner data");
 });
 
 test("verify detects corruption and restore refuses an existing or overlapping target", async (t) => {
@@ -329,6 +353,147 @@ test("backup refuses incomplete packages and malformed saved-source references w
   await assert.rejects(() => fsp.lstat(malformedDestination), { code: "ENOENT" });
 });
 
+test("backup rejects invalid sync, stale index facts, and source files without their manifest", async (t) => {
+  const invalidSync = await writeFixture(t);
+  const syncPath = path.join(await activePackageDirectory(invalidSync), "sync.json");
+  const sync = JSON.parse(await fsp.readFile(syncPath, "utf8"));
+  sync.instances[0].endMs = sync.durationMs + 1;
+  await fsp.writeFile(syncPath, JSON.stringify(sync));
+  await assert.rejects(
+    () => createBackup({
+      libraryRoot: invalidSync.libraryRoot,
+      publicationRoot: invalidSync.publicationRoot,
+      studyContextPath: invalidSync.studyContextPath,
+      destination: path.join(invalidSync.root, "invalid-sync"),
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    }),
+    /invalid playback timing/i
+  );
+
+  const staleIndex = await writeFixture(t);
+  const indexPath = path.join(staleIndex.libraryRoot, "index.json");
+  const index = JSON.parse(await fsp.readFile(indexPath, "utf8"));
+  index.lessons[0].title = "Stale title";
+  await fsp.writeFile(indexPath, JSON.stringify(index));
+  await assert.rejects(
+    () => createBackup({
+      libraryRoot: staleIndex.libraryRoot,
+      publicationRoot: staleIndex.publicationRoot,
+      studyContextPath: staleIndex.studyContextPath,
+      destination: path.join(staleIndex.root, "stale-index"),
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    }),
+    /index title does not match/i
+  );
+
+  const missingSourceManifest = await writeFixture(t);
+  const sourceManifestPath = path.join(
+    await activePackageDirectory(missingSourceManifest),
+    "source-inputs",
+    "manifest.json"
+  );
+  await fsp.rm(sourceManifestPath);
+  await assert.rejects(
+    () => createBackup({
+      libraryRoot: missingSourceManifest.libraryRoot,
+      publicationRoot: missingSourceManifest.publicationRoot,
+      studyContextPath: missingSourceManifest.studyContextPath,
+      destination: path.join(missingSourceManifest.root, "missing-source-manifest"),
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    }),
+    /source-input files but no manifest/i
+  );
+});
+
+test("restore cleans its private staging directory when copied data changes after verification", async (t) => {
+  const fixture = await writeFixture(t);
+  const destination = path.join(fixture.root, "snapshot");
+  await createBackup({
+    libraryRoot: fixture.libraryRoot,
+    publicationRoot: fixture.publicationRoot,
+    studyContextPath: fixture.studyContextPath,
+    destination,
+    confirmedWritersStopped: true,
+    repoRoot: path.resolve(__dirname, "../..")
+  });
+  const manifest = JSON.parse(await fsp.readFile(path.join(destination, "manifest.json"), "utf8"));
+  const firstEntry = manifest.entries[0];
+  const payloadPath = path.join(destination, "payload", firstEntry.alias, ...firstEntry.relativePath.split("/"));
+  const target = path.join(fixture.root, "restore");
+  const originalReadFile = fsp.readFile;
+  let payloadReads = 0;
+  let restoreError = null;
+  fsp.readFile = async function (filePath, ...args) {
+    if (path.resolve(filePath) === path.resolve(payloadPath)) {
+      payloadReads += 1;
+      if (payloadReads === 3) return Buffer.from("changed after snapshot verification");
+    }
+    return originalReadFile.call(this, filePath, ...args);
+  };
+  try {
+    await restoreSnapshot({
+        snapshotRoot: destination,
+        targetRoot: target,
+        libraryRoot: fixture.libraryRoot,
+        publicationRoot: fixture.publicationRoot,
+        studyContextPath: fixture.studyContextPath
+      });
+  } catch (error) {
+    restoreError = error;
+  } finally {
+    fsp.readFile = originalReadFile;
+  }
+  assert.equal(payloadReads, 3, `intercepted ${payloadReads} reads of ${payloadPath}`);
+  assert.match(restoreError && restoreError.message || "", /failed hash verification/i);
+  await assert.rejects(() => fsp.lstat(target), { code: "ENOENT" });
+  assert.equal((await fsp.readdir(fixture.root)).some((name) => name.startsWith(".restore.restore-")), false);
+});
+
+test("path validation rejects relative and repository-contained backup roots", async (t) => {
+  assert.throws(() => assertAbsolute("root", "relative\\path"), /absolute path/i);
+  if (process.platform === "win32") {
+    assert.throws(() => assertAbsolute("root", "\\root-relative"), /drive-rooted or UNC/i);
+    assert.throws(() => assertAbsolute("root", "\\\\?\\C:\\device-path"), /device path/i);
+    assert.doesNotThrow(() => assertAbsolute("root", "C:\\absolute\\path"));
+  }
+
+  const root = await tempDir(t);
+  await assert.rejects(
+    () => createBackup({
+      libraryRoot: path.resolve(__dirname, "../.."),
+      publicationRoot: path.join(root, "publication"),
+      studyContextPath: path.join(root, "study-context.json"),
+      destination: path.join(root, "snapshot"),
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    }),
+    /repository and source roots must be disjoint/i
+  );
+});
+
+test("backup rejects a Windows junction in a source tree", async (t) => {
+  if (process.platform !== "win32") {
+    t.skip("Windows junction behavior is platform-specific");
+    return;
+  }
+  const fixture = await writeFixture(t);
+  await fsp.symlink(fixture.libraryRoot, path.join(fixture.publicationRoot, "library-junction"), "junction");
+  await assert.rejects(
+    () => createBackup({
+      libraryRoot: fixture.libraryRoot,
+      publicationRoot: fixture.publicationRoot,
+      studyContextPath: fixture.studyContextPath,
+      destination: path.join(fixture.root, "junction-snapshot"),
+      confirmedWritersStopped: true,
+      repoRoot: path.resolve(__dirname, "../..")
+    }),
+    /reparse point|symlink/i
+  );
+});
+
 test("snapshot verification rejects unsafe manifest paths and inconsistent totals", async (t) => {
   const fixture = await writeFixture(t);
   const destination = path.join(fixture.root, "snapshot");
@@ -354,4 +519,54 @@ test("snapshot verification rejects unsafe manifest paths and inconsistent total
   const totalsResult = await verifySnapshot(destination);
   assert.equal(totalsResult.ok, false);
   assert.ok(totalsResult.problems.some((problem) => /totals do not match/i.test(problem)));
+});
+
+test("snapshot preserves the corrupt study-context sibling and validates provenance exceptions", async (t) => {
+  const fixture = await writeFixture(t);
+  const corruptPath = path.join(path.dirname(fixture.studyContextPath), "study-context.corrupt.json");
+  const corruptBytes = Buffer.from("{ definitely not valid study context\n");
+  await fsp.writeFile(corruptPath, corruptBytes);
+  const destination = path.join(fixture.root, "snapshot");
+  const backup = await createBackup({
+    libraryRoot: fixture.libraryRoot,
+    publicationRoot: fixture.publicationRoot,
+    studyContextPath: fixture.studyContextPath,
+    destination,
+    confirmedWritersStopped: true,
+    repoRoot: path.resolve(__dirname, "../..")
+  });
+  assert.equal(backup.verified.ok, true);
+  assert.ok(backup.manifest.exceptions.includes("study-context-corrupt: preserved for manual recovery"));
+  const corruptRoot = backup.manifest.roots.find((root) => root.alias === "study-context-corrupt");
+  assert.equal(corruptRoot.exists, true);
+  assert.equal(corruptRoot.totals.files, 1);
+
+  const target = path.join(fixture.root, "restore");
+  await restoreSnapshot({
+    snapshotRoot: destination,
+    targetRoot: target,
+    libraryRoot: fixture.libraryRoot,
+    publicationRoot: fixture.publicationRoot,
+    studyContextPath: fixture.studyContextPath,
+    studyContextCorruptPath: corruptPath
+  });
+  assert.deepEqual(
+    await fsp.readFile(path.join(target, "study-context-corrupt", "study-context.corrupt.json")),
+    corruptBytes
+  );
+
+  const manifestPath = path.join(destination, "manifest.json");
+  const manifest = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
+  manifest.exceptions[0] = "forged exception";
+  await fsp.writeFile(manifestPath, JSON.stringify(manifest));
+  const exceptionsResult = await verifySnapshot(destination);
+  assert.equal(exceptionsResult.ok, false);
+  assert.ok(exceptionsResult.problems.some((problem) => /exception inventory does not match/i.test(problem)));
+
+  manifest.exceptions = backup.manifest.exceptions;
+  manifest.formatVersions.studyContext = 1;
+  await fsp.writeFile(manifestPath, JSON.stringify(manifest));
+  const provenanceResult = await verifySnapshot(destination);
+  assert.equal(provenanceResult.ok, false);
+  assert.ok(provenanceResult.problems.some((problem) => /schema provenance does not match/i.test(problem)));
 });

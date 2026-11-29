@@ -12,10 +12,10 @@ const {
 
 const USAGE = [
   "Usage:",
-  "  npm run library:backup -- inventory --library <absolute> --publication <absolute> --study-context <absolute-file> [--study-context-v1-backup <absolute-file>] [--artifact-root <absolute>] ",
-  "  npm run library:backup -- backup --library <absolute> --publication <absolute> --study-context <absolute-file> --destination <new-path> [--study-context-v1-backup <absolute-file>] [--artifact-root <absolute> --include-artifacts] --confirmed-writers-stopped",
+  "  npm run library:backup -- inventory --library <absolute> --publication <absolute> --study-context <absolute-file> [--study-context-v1-backup <absolute-file>] [--study-context-corrupt <absolute-file>] [--artifact-root <absolute>] ",
+  "  npm run library:backup -- backup --library <absolute> --publication <absolute> --study-context <absolute-file> --destination <new-path> [--study-context-v1-backup <absolute-file>] [--study-context-corrupt <absolute-file>] [--artifact-root <absolute> --include-artifacts] --confirmed-writers-stopped",
   "  npm run library:backup -- verify --snapshot <absolute>",
-  "  npm run library:backup -- restore --snapshot <absolute> --target <new-empty-directory> --library <absolute> --publication <absolute> --study-context <absolute-file> [--study-context-v1-backup <absolute-file>] [--artifact-root <absolute>] ",
+  "  npm run library:backup -- restore --snapshot <absolute> --target <new-empty-directory> --library <absolute> --publication <absolute> --study-context <absolute-file> [--study-context-v1-backup <absolute-file>] [--study-context-corrupt <absolute-file>] [--artifact-root <absolute>] ",
   "All source, destination and restore paths must be absolute. The tool performs no cloud calls.",
 ];
 
@@ -23,7 +23,7 @@ function parseArgs(argv) {
   const positional = [];
   const flags = {};
   const valueFlags = new Set([
-    "library", "publication", "study-context", "study-context-v1-backup",
+    "library", "publication", "study-context", "study-context-v1-backup", "study-context-corrupt",
     "artifact-root", "destination", "snapshot", "target"
   ]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -76,6 +76,9 @@ async function main(argv, io) {
         studyContextBackupPath: parsed.flags["study-context-v1-backup"]
           ? assertAbsolute("study-context-v1-backup", parsed.flags["study-context-v1-backup"])
           : path.join(path.dirname(assertAbsolute("study-context", parsed.flags["study-context"])), "study-context.v1.backup.json"),
+        studyContextCorruptPath: parsed.flags["study-context-corrupt"]
+          ? assertAbsolute("study-context-corrupt", parsed.flags["study-context-corrupt"])
+          : path.join(path.dirname(assertAbsolute("study-context", parsed.flags["study-context"])), "study-context.corrupt.json"),
         artifactRoot: parsed.flags["artifact-root"] ? assertAbsolute("artifact-root", parsed.flags["artifact-root"]) : null
       });
       for (const root of result.roots) {
@@ -95,7 +98,7 @@ async function main(argv, io) {
           : null
       });
       log(`Episodes: ${audit.library.episodes}; active packages: ${audit.library.activePackages}; retained previous: ${audit.library.previousPackages}.`);
-      log(`Exceptions: ${audit.library.orphanPackages.length} orphan package(s), ${audit.library.unknownEntries.length} unknown root entry/entries, ${audit.approvals.stale.length} stale approval(s), ${audit.approvals.orphaned.length} orphan approval(s).`);
+      log(`Exceptions: ${audit.library.orphanPackages.length} orphan package(s), ${audit.library.unreferencedVersions.length} unreferenced version(s), ${audit.library.legacyIndexRows.length} legacy index row(s), ${audit.library.unknownEntries.length} unknown root entry/entries, ${audit.approvals.stale.length} stale approval(s), ${audit.approvals.orphaned.length} orphan approval(s).`);
       return 0;
     }
     if (command === "backup") {
@@ -111,6 +114,8 @@ async function main(argv, io) {
         studyContextPath: parsed.flags["study-context"],
         studyContextBackupPath: parsed.flags["study-context-v1-backup"]
           || path.join(path.dirname(parsed.flags["study-context"]), "study-context.v1.backup.json"),
+        studyContextCorruptPath: parsed.flags["study-context-corrupt"]
+          || path.join(path.dirname(parsed.flags["study-context"]), "study-context.corrupt.json"),
         artifactRoot: parsed.flags["artifact-root"] || null,
         includeArtifacts: parsed.flags.includeArtifacts === true,
         destination: parsed.flags.destination,
@@ -152,6 +157,8 @@ async function main(argv, io) {
       studyContextPath: parsed.flags["study-context"],
       studyContextBackupPath: parsed.flags["study-context-v1-backup"]
         || path.join(path.dirname(parsed.flags["study-context"]), "study-context.v1.backup.json"),
+      studyContextCorruptPath: parsed.flags["study-context-corrupt"]
+        || path.join(path.dirname(parsed.flags["study-context"]), "study-context.corrupt.json"),
       artifactRoot: parsed.flags["artifact-root"] || null
     });
     log(`Restore OK in isolated target: ${result.targetRoot}`);

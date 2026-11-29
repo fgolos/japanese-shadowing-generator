@@ -12,6 +12,8 @@ const { createAppServer } = require("../../server/index");
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createStudyContextStore } = require("../../server/studyContextStore");
+const { createBackup, restoreSnapshot } = require("../../server/libraryBackup");
 const { createConfiguredPlannedEpisodeRuntime } = require("../../server/generation/plannedEpisodeRuntime");
 const { createPlannedGenerationExecutor } = require("../../server/generation/plannedGenerationExecutor");
 const { createPlannedEpisodeGenerationOrchestrator } = require("../../server/generation/plannedEpisodeGenerationOrchestrator");
@@ -230,6 +232,128 @@ async function withGenerationServer(run) {
     await fsp.rm(base, { recursive: true, force: true });
   }
 }
+
+test("restored synthetic own-text v2 episode remains available through library HTTP routes", async (t) => {
+  const base = await fsp.mkdtemp(path.join(os.tmpdir(), "own-text-backup-"));
+  t.after(() => fsp.rm(base, { recursive: true, force: true }));
+  const libraryRoot = path.join(base, "library");
+  const publicationRoot = path.join(base, "publication");
+  const studyContextPath = path.join(base, "study-context.json");
+  await fsp.mkdir(publicationRoot, { recursive: true });
+
+  const source = "京都へ行きます。";
+  const request = makeRequest(source, "none", { S1: "Я поеду в Киото." }, { P1: "京都へ" });
+  const compilation = compileOwnTextMemorization(request);
+  assert.equal(compilation.ok, true, JSON.stringify(compilation));
+  const playbackSteps = buildPlaybackStepsFromEpisode(compilation.episode).playbackSteps;
+  const playbackInstances = expandEpisodePlaybackInstances(playbackSteps);
+  const lessonStore = createLibraryStore({ libraryRoot });
+  const saved = await lessonStore.saveLessonPackage({
+    storageKind: "episode_real_package",
+    formatVersion: "episode_v1",
+    episodeType: "podcast_drill",
+    generationResult: {
+      kind: "episode_v1_podcast_drill_real",
+      formatVersion: "episode_v1",
+      episode: compilation.episode
+    },
+    sync: {
+      sampleRate: 24000,
+      durationMs: playbackInstances.length * 100,
+      instances: playbackInstances.map((instance, index) => ({
+        sourceStepId: instance.sourceStepId,
+        instanceId: instance.instanceId,
+        startMs: index * 100,
+        speechEndMs: index * 100 + 80,
+        endMs: (index + 1) * 100
+      }))
+    },
+    scriptText: playbackSteps.map((step) => `${step.role}: ${step.text}`).join("\n"),
+    audioBuffer: Buffer.from("synthetic own-text v2 audio"),
+    settings: { targetDurationSec: 180 },
+    diagnostics: { generationMode: "mock", speechMode: "mock" },
+    validationMeta: { requestedTopic: compilation.episode.topic, errorCodes: [] },
+    requestId: "restored-own-text-v2",
+    sourceInputs: {
+      input: request.input,
+      practiceFormat: request.practiceFormat,
+      practiceLength: "normal",
+      ownTextConfirmation: request.ownTextConfirmation
+    }
+  });
+
+  const destination = path.join(base, "snapshot");
+  await createBackup({
+    libraryRoot,
+    publicationRoot,
+    studyContextPath,
+    destination,
+    confirmedWritersStopped: true,
+    repoRoot: path.resolve(__dirname, "../..")
+  });
+  const target = path.join(base, "restored");
+  await restoreSnapshot({
+    snapshotRoot: destination,
+    targetRoot: target,
+    libraryRoot,
+    publicationRoot,
+    studyContextPath
+  });
+
+  const restoredLibraryRoot = path.join(target, "library");
+  const restoredArtifactRoot = path.join(base, "restored-artifacts");
+  const restoredOptions = createServerOptions(
+    restoredArtifactRoot,
+    restoredLibraryRoot,
+    [],
+    { count: 0 },
+    { count: 0 },
+    { synthesis: false, save: false, invalidWav: false, missingWav: false, wrongSynthesisMapping: false }
+  );
+  const restoredServer = createAppServer({
+    ...restoredOptions,
+    env: { APP_MODE: "mock" },
+    studyContextStore: createStudyContextStore({ filePath: path.join(target, "study-context", "study-context.json") })
+  });
+  await new Promise((resolve) => restoredServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = restoredServer.address().port;
+    const listResponse = await httpRequest(port, "GET", "/api/library/lessons");
+    assert.equal(listResponse.statusCode, 200, listResponse.body);
+    assert.equal(JSON.parse(listResponse.body).lessons[0].lessonId, saved.lessonId);
+
+    const lessonResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}`);
+    assert.equal(lessonResponse.statusCode, 200, lessonResponse.body);
+    const lesson = JSON.parse(lessonResponse.body);
+    assert.equal(lesson.generationResult.episode.ownTextMemorization.pausePolicy.version, "own-text-adaptive-pauses-v2");
+    assert.equal(lesson.audio.base64, Buffer.from("synthetic own-text v2 audio").toString("base64"));
+
+    const transcriptResponse = await httpRequest(
+      port,
+      "GET",
+      `/api/library/lessons/${saved.lessonId}/transcript?rev=initial`
+    );
+    assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
+    const transcript = JSON.parse(transcriptResponse.body);
+    assert.equal(transcript.hasSync, true);
+    assert.equal(transcript.sync.instances.length, playbackInstances.length);
+    assert.equal(
+      transcript.episode.sections.flatMap((section) => section.steps).length,
+      playbackInstances.length
+    );
+    assert.doesNotMatch(transcriptResponse.body, /pausePolicy|sourceRevision/);
+
+    const sourceInputsResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}/source-inputs`);
+    assert.equal(sourceInputsResponse.statusCode, 200, sourceInputsResponse.body);
+    assert.equal(JSON.parse(sourceInputsResponse.body).sourceInputs.input.text, source);
+
+    const playResponse = await httpRequest(port, "POST", `/api/library/lessons/${saved.lessonId}/play`, "");
+    assert.equal(playResponse.statusCode, 200, playResponse.body);
+    assert.equal(JSON.parse(playResponse.body).status, "ok");
+  } finally {
+    await new Promise((resolve) => restoredServer.close(resolve));
+  }
+});
 
 test("own-text original and no-title episodes synthesize, assemble, persist, reload, and play offline", async (t) => {
   if (!isExecutableAvailable("ffmpeg", ["-version"]) || !isExecutableAvailable("ffprobe", ["-version"])) {

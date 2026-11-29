@@ -16,7 +16,7 @@ const { createApprovalStore, APPROVALS_SCHEMA_VERSION } = require("./publication
 const { inspectEpisodes, STATUS } = require("./publication/publicationPackage");
 
 const execFileAsync = promisify(execFile);
-const SNAPSHOT_FORMAT_VERSION = 1;
+const SNAPSHOT_FORMAT_VERSION = 2;
 const MANIFEST_FILE = "manifest.json";
 
 function sha256(buffer) {
@@ -27,10 +27,48 @@ async function hashPath(filePath) {
   return sha256(await fsp.readFile(filePath));
 }
 
+async function lstatIfPresent(target) {
+  try {
+    return await fsp.lstat(target);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function readCatalogVersion(repoRoot) {
+  const catalog = JSON.parse(await fsp.readFile(path.join(repoRoot, "server", "data", "minna-catalog.json"), "utf8"));
+  if (typeof catalog.catalogVersion !== "string" || !catalog.catalogVersion.trim()) {
+    throw new Error("Minna catalog is missing its version.");
+  }
+  return catalog.catalogVersion;
+}
+
 function assertAbsolute(label, value) {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label} must be an absolute path.`);
-  if (!path.isAbsolute(value)) throw new Error(`${label} must be an absolute path.`);
+  if (typeof value !== "string" || !value.trim() || value !== value.trim()) {
+    throw new Error(`${label} must be an absolute path.`);
+  }
+  if (process.platform === "win32") {
+    const windowsUncRoot = /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/.test(value);
+    const windowsDriveRoot = /^[a-z]:[\\/]/i.test(value);
+    if (/^(?:\\\\[?.]\\|\/\/[?.]\/)/i.test(value)
+      || !path.win32.isAbsolute(value)
+      || (!windowsDriveRoot && !windowsUncRoot)) {
+      throw new Error(`${label} must be a drive-rooted or UNC absolute path, not a root-relative or device path.`);
+    }
+  } else if (!path.isAbsolute(value)) {
+    throw new Error(`${label} must be an absolute path.`);
+  }
   return path.normalize(value);
+}
+
+function assertSafePathComponents(label, value) {
+  const resolved = path.resolve(value);
+  const parsed = path.parse(resolved);
+  const relative = path.relative(parsed.root, resolved);
+  for (const component of relative.split(path.sep).filter(Boolean)) {
+    assertSafeComponent(component, `${label}: ${value}`);
+  }
 }
 
 function normalizeRelative(relativePath) {
@@ -77,10 +115,12 @@ async function realLocation(target) {
 
 async function assertSafeDestination(destination, sources) {
   const dest = path.resolve(destination);
+  assertSafePathComponents("destination", dest);
   await assertNoReparseAncestors(path.dirname(dest));
   const realDest = await realLocation(dest);
   for (const source of sources) {
     if (!source) continue;
+    assertSafePathComponents("source", source);
     const realSource = await realLocation(source);
     if (overlaps(dest, source) || isNested(source, dest) || isNested(dest, source)
       || overlaps(realDest, realSource) || isNested(realSource, realDest) || isNested(realDest, realSource)) {
@@ -94,6 +134,21 @@ async function assertSafeDestination(destination, sources) {
     if (error.code !== "ENOENT") throw error;
   }
   return dest;
+}
+
+async function assertSourcesOutsideRepository(sources, repoRoot) {
+  const resolvedRepo = path.resolve(repoRoot);
+  const realRepo = await realLocation(resolvedRepo);
+  for (const source of sources) {
+    if (!source) continue;
+    assertSafePathComponents("source", source);
+    const resolvedSource = path.resolve(source);
+    const realSource = await realLocation(resolvedSource);
+    if (overlaps(resolvedSource, resolvedRepo) || isNested(resolvedSource, resolvedRepo)
+      || overlaps(realSource, realRepo) || isNested(realSource, realRepo)) {
+      throw new Error(`Repository and source roots must be disjoint: ${source}`);
+    }
+  }
 }
 
 async function assertNoReparseOrSpecial(entryPath, stat) {
@@ -122,7 +177,7 @@ async function assertNoReparseAncestors(target) {
 }
 
 async function inventoryRoot(root, alias, kind, optional = false) {
-  assertSafeComponent(path.basename(root), root);
+  assertSafePathComponents(alias, root);
   await assertNoReparseAncestors(root);
   let stat;
   try {
@@ -152,6 +207,7 @@ async function inventoryArtifactsOnly(root) {
 
 async function inventoryRootMetadata(root) {
   const files = [];
+  assertSafePathComponents("artifacts", root);
   await assertNoReparseAncestors(root);
   let rootStat;
   try {
@@ -224,12 +280,34 @@ function assertCaseCollisions(entries) {
 }
 
 async function getRepoSha(repoRoot) {
-  try {
-    const result = await execFileAsync("git", ["-C", repoRoot, "rev-parse", "HEAD"], { windowsHide: true });
-    return result.stdout.trim();
-  } catch (_error) {
-    return null;
+  const result = await execFileAsync("git", ["-C", repoRoot, "rev-parse", "HEAD"], { windowsHide: true });
+  const sha = result.stdout.trim();
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(sha)) {
+    throw new Error("Cannot record a valid repository commit for backup provenance.");
   }
+  return sha;
+}
+
+async function removeOwnedDirectory(directory, expectedStat) {
+  let currentStat;
+  try {
+    currentStat = await fsp.lstat(directory);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!expectedStat || currentStat.isSymbolicLink() || !currentStat.isDirectory()
+    || currentStat.dev !== expectedStat.dev || currentStat.ino !== expectedStat.ino) {
+    throw new Error(`Not removing a staging path that is no longer owned by this operation: ${directory}`);
+  }
+  await fsp.rm(directory, { recursive: true, force: true });
+}
+
+function appendCleanupFailures(error, cleanupFailures) {
+  if (cleanupFailures.length > 0) {
+    error.message = `${error.message}; cleanup also failed: ${cleanupFailures.map((failure) => failure.message).join("; ")}`;
+  }
+  throw error;
 }
 
 async function renameWithRetry(source, destination) {
@@ -237,7 +315,7 @@ async function renameWithRetry(source, destination) {
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     try {
       await fsp.lstat(destination);
-      throw new Error(`Snapshot destination appeared during publication: ${destination}`);
+      throw new Error(`Destination appeared during publication: ${destination}`);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -251,19 +329,45 @@ async function renameWithRetry(source, destination) {
   }
 }
 
+function buildExceptions(roots, semanticSummary) {
+  const exceptions = [
+    ...roots.filter((root) => !root.exists).map((root) => `${root.alias}: absent optional`),
+    ...semanticSummary.library.orphanPackages.map((id) => `library: orphan package ${id}`),
+    ...semanticSummary.library.unreferencedVersions.map((id) => `library: unreferenced version ${id} preserved`),
+    ...semanticSummary.library.legacyIndexRows.map((row) =>
+      `library: legacy index row ${row.lessonId} missing ${row.missingFields.join(", ")}`),
+    ...semanticSummary.library.unknownEntries.map((name) => `library: unknown root entry ${name} preserved`),
+    ...semanticSummary.approvals.stale.map((entry) => `publication: stale approval ${entry.id}`),
+    ...semanticSummary.approvals.orphaned.map((id) => `publication: orphan approval ${id}`)
+  ];
+  if (roots.some((root) => root.alias === "artifacts" && root.exists && root.excluded)) {
+    exceptions.push("artifacts: TTL staging inventoried but excluded");
+  }
+  if (roots.some((root) => root.alias === "study-context-corrupt" && root.exists)) {
+    exceptions.push("study-context-corrupt: preserved for manual recovery");
+  }
+  return exceptions;
+}
+
 async function inventory({
   libraryRoot,
   publicationRoot,
   studyContextPath,
   studyContextBackupPath,
+  studyContextCorruptPath,
   artifactRoot,
   includeArtifacts = false
 }) {
   const roots = [];
+  const resolvedStudyContextCorruptPath = studyContextCorruptPath
+    || (studyContextPath ? path.join(path.dirname(studyContextPath), "study-context.corrupt.json") : null);
   roots.push(await inventoryRoot(libraryRoot, "library", "directory"));
   roots.push(await inventoryRoot(publicationRoot, "publication", "directory", true));
   roots.push(await inventoryRoot(studyContextPath, "study-context", "file", true));
   if (studyContextBackupPath) roots.push(await inventoryRoot(studyContextBackupPath, "study-context-v1-backup", "file", true));
+  if (resolvedStudyContextCorruptPath) {
+    roots.push(await inventoryRoot(resolvedStudyContextCorruptPath, "study-context-corrupt", "file", true));
+  }
   if (artifactRoot) {
     roots.push(includeArtifacts
       ? await inventoryRoot(artifactRoot, "artifacts", "directory")
@@ -286,6 +390,7 @@ async function copyInventoryToSnapshot(inventoryResult, payloadRoot) {
     ["publication", { root: inventoryResult.publicationRoot, kind: "directory" }],
     ["study-context", { root: inventoryResult.studyContextPath, kind: "file" }],
     ["study-context-v1-backup", { root: inventoryResult.studyContextBackupPath, kind: "file" }],
+    ["study-context-corrupt", { root: inventoryResult.studyContextCorruptPath, kind: "file" }],
     ["artifacts", { root: inventoryResult.artifactRoot, kind: "directory" }]
   ]);
   for (const entry of inventoryResult.entries) {
@@ -369,6 +474,8 @@ async function inspectRootSetSemantics({ libraryRoot, publicationRoot, studyCont
       activePackages: integrity.lessons.length,
       previousPackages: integrity.lessons.reduce((sum, lesson) => sum + (lesson.previousVersionId === null ? 0 : 1), 0),
       orphanPackages: integrity.orphanPackages,
+      unreferencedVersions: integrity.unreferencedVersions,
+      legacyIndexRows: integrity.legacyIndexRows,
       unknownEntries: integrity.unknownEntries,
       versions: integrity.lessons.map((lesson) => ({
         lessonId: lesson.lessonId,
@@ -412,16 +519,17 @@ async function createBackup(options) {
   const studyContextBackupPath = cfg.studyContextBackupPath
     ? assertAbsolute("studyContextBackupPath", cfg.studyContextBackupPath)
     : (studyContextPath ? path.join(path.dirname(studyContextPath), "study-context.v1.backup.json") : null);
+  const studyContextCorruptPath = cfg.studyContextCorruptPath
+    ? assertAbsolute("studyContextCorruptPath", cfg.studyContextCorruptPath)
+    : (studyContextPath ? path.join(path.dirname(studyContextPath), "study-context.corrupt.json") : null);
   const artifactRoot = cfg.artifactRoot ? assertAbsolute("artifactRoot", cfg.artifactRoot) : null;
   const destination = assertAbsolute("destination", cfg.destination);
   if (!publicationRoot || !studyContextPath) {
     throw new Error("publicationRoot and studyContextPath must be explicitly supplied; use their intended paths even when the optional data is absent.");
   }
   const repoRoot = assertAbsolute("repoRoot", cfg.repoRoot || path.resolve(__dirname, ".."));
-  if (path.resolve(repoRoot).toLowerCase() === path.resolve(libraryRoot).toLowerCase()) {
-    throw new Error("The repository root itself cannot be used as a library source root.");
-  }
-  const sources = [libraryRoot, publicationRoot, studyContextPath, studyContextBackupPath, artifactRoot].filter(Boolean);
+  const sources = [libraryRoot, publicationRoot, studyContextPath, studyContextBackupPath, studyContextCorruptPath, artifactRoot].filter(Boolean);
+  await assertSourcesOutsideRepository(sources, repoRoot);
   await assertSafeDestination(destination, [...sources, repoRoot]);
   for (let i = 0; i < sources.length; i += 1) {
     for (let j = i + 1; j < sources.length; j += 1) {
@@ -439,6 +547,7 @@ async function createBackup(options) {
     publicationRoot,
     studyContextPath,
     studyContextBackupPath,
+    studyContextCorruptPath,
     artifactRoot,
     includeArtifacts: cfg.includeArtifacts === true
   };
@@ -463,11 +572,12 @@ async function createBackup(options) {
   const parent = path.dirname(destination);
   await fsp.mkdir(parent, { recursive: true });
   const stage = path.join(parent, `.${path.basename(destination)}.tmp-${randomUUID()}`);
-  await fsp.mkdir(stage, { recursive: true });
+  await fsp.mkdir(stage, { recursive: false });
+  const stageStat = await fsp.lstat(stage);
   const payloadRoot = path.join(stage, "payload");
-  await fsp.mkdir(payloadRoot, { recursive: true });
 
   try {
+    await fsp.mkdir(payloadRoot, { recursive: false });
     await copyInventoryToSnapshot({
       ...inventoryOptions,
       roots: before.roots,
@@ -498,25 +608,19 @@ async function createBackup(options) {
       totals: root.totals || { files: root.entries.length, bytes: root.entries.reduce((sum, entry) => sum + entry.size, 0) }
     }));
     const semanticSummary = await inspectPayloadSemantics(payloadRoot, rootSummaries);
-    const exceptions = [
-      ...before.roots.filter((root) => !root.exists).map((root) => `${root.alias}: absent optional`),
-      ...semanticSummary.library.orphanPackages.map(() => "library: orphan package directory"),
-      ...semanticSummary.library.unknownEntries.map(() => "library: unknown root entry preserved"),
-      ...semanticSummary.approvals.stale.map(() => "publication: stale approval"),
-      ...semanticSummary.approvals.orphaned.map(() => "publication: orphan approval"),
-      ...(artifactRoot && !cfg.includeArtifacts ? ["artifacts: TTL staging inventoried but excluded"] : [])
-    ];
+    const exceptions = buildExceptions(rootSummaries, semanticSummary);
     const manifest = {
       manifestVersion: SNAPSHOT_FORMAT_VERSION,
       snapshotId: randomUUID(),
       createdAtUtc: new Date().toISOString(),
       repoSha: await getRepoSha(repoRoot),
       catalogSha256: await hashPath(path.join(repoRoot, "server", "data", "minna-catalog.json")),
+      catalogVersion: await readCatalogVersion(repoRoot),
       formatVersions: {
         snapshot: SNAPSHOT_FORMAT_VERSION,
         packageVersions: PACKAGE_VERSIONS_SCHEMA_VERSION,
-        publicationApprovals: APPROVALS_SCHEMA_VERSION,
-        studyContext: STUDY_CONTEXT_SCHEMA_VERSION,
+        publicationApprovals: semanticSummary.approvals.schemaVersion,
+        studyContext: semanticSummary.studyContext.schemaVersion || STUDY_CONTEXT_SCHEMA_VERSION,
         sourceInputs: SOURCE_INPUTS_SCHEMA_VERSION
       },
       roots: rootSummaries,
@@ -537,14 +641,19 @@ async function createBackup(options) {
     await renameWithRetry(stage, destination);
     return { destination, manifest, verified };
   } catch (error) {
-    await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
-    throw error;
+    const cleanupFailures = [];
+    try {
+      await removeOwnedDirectory(stage, stageStat);
+    } catch (cleanupError) {
+      cleanupFailures.push(cleanupError);
+    }
+    appendCleanupFailures(error, cleanupFailures);
   }
 }
 
 async function readManifest(snapshotRoot) {
   const manifestPath = path.join(snapshotRoot, MANIFEST_FILE);
-  const stat = await fsp.lstat(manifestPath).catch(() => null);
+  const stat = await lstatIfPresent(manifestPath);
   if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) throw new Error("Snapshot manifest is missing or unsafe.");
   let manifest;
   let raw;
@@ -599,9 +708,12 @@ async function verifySnapshot(snapshotRoot) {
     return { ok: false, problems: [error.message], manifest: null, totals: { files: 0, bytes: 0 } };
   }
 
-  const allowedAliases = new Set(["library", "publication", "study-context", "study-context-v1-backup", "artifacts"]);
+  const allowedAliases = new Set([
+    "library", "publication", "study-context", "study-context-v1-backup",
+    "study-context-corrupt", "artifacts"
+  ]);
   const manifestKeys = [
-    "manifestVersion", "snapshotId", "createdAtUtc", "repoSha", "catalogSha256", "formatVersions",
+    "manifestVersion", "snapshotId", "createdAtUtc", "repoSha", "catalogSha256", "catalogVersion", "formatVersions",
     "roots", "totals", "inventoryTotals", "exceptions", "semanticSummary", "entries"
   ];
   const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value)
@@ -612,8 +724,9 @@ async function verifySnapshot(snapshotRoot) {
     || typeof manifest.snapshotId !== "string" || !manifest.snapshotId
     || typeof manifest.createdAtUtc !== "string" || Number.isNaN(Date.parse(manifest.createdAtUtc))
     || !manifest.createdAtUtc.endsWith("Z")
-    || (manifest.repoSha !== null && typeof manifest.repoSha !== "string")
+    || typeof manifest.repoSha !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(manifest.repoSha)
     || typeof manifest.catalogSha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.catalogSha256)
+    || typeof manifest.catalogVersion !== "string" || !manifest.catalogVersion.trim() || manifest.catalogVersion.length > 40
     || !Array.isArray(manifest.roots) || !Array.isArray(manifest.entries) || !Array.isArray(manifest.exceptions)
     || manifest.exceptions.some((exception) => typeof exception !== "string")
     || !exactKeys(manifest.formatVersions, ["snapshot", "packageVersions", "publicationApprovals", "studyContext", "sourceInputs"])
@@ -645,13 +758,15 @@ async function verifySnapshot(snapshotRoot) {
       : "file";
     if (rootInfo.kind !== expectedKind
       || (rootInfo.alias === "library" && (!rootInfo.exists || rootInfo.excluded))
-      || (rootInfo.alias !== "artifacts" && rootInfo.excluded)) {
+      || (rootInfo.alias !== "artifacts" && rootInfo.excluded)
+      || (!rootInfo.exists && (rootInfo.totals.files !== 0 || rootInfo.totals.bytes !== 0))) {
       problems.push(`Snapshot manifest root declaration is inconsistent: ${rootInfo.alias}`);
     }
     rootByAlias.set(rootInfo.alias, rootInfo);
   }
   if (!rootByAlias.has("library") || !rootByAlias.get("library").exists || rootByAlias.get("library").excluded
-    || !rootByAlias.has("publication") || !rootByAlias.has("study-context")) {
+    || !rootByAlias.has("publication") || !rootByAlias.has("study-context")
+    || !rootByAlias.has("study-context-v1-backup") || !rootByAlias.has("study-context-corrupt")) {
     problems.push("Snapshot manifest is missing a required root declaration.");
   }
   const expectedAliases = new Set([...rootByAlias.values()]
@@ -685,7 +800,8 @@ async function verifySnapshot(snapshotRoot) {
       if (rootByAlias.get(entry.alias).kind === "file" && components.length !== 1) {
         problems.push(`File root has nested path: ${key}`);
       }
-      if ((entry.alias === "study-context" || entry.alias === "study-context-v1-backup") && components.length !== 1) {
+      if (["study-context", "study-context-v1-backup", "study-context-corrupt"].includes(entry.alias)
+        && components.length !== 1) {
         problems.push(`Study-context file root has nested path: ${key}`);
       }
       if (!expectedAliases.has(entry.alias)) problems.push(`Payload is not allowed for root: ${entry.alias}`);
@@ -699,7 +815,7 @@ async function verifySnapshot(snapshotRoot) {
   }
 
   const payloadRoot = path.join(root, "payload");
-  const payloadStat = await fsp.lstat(payloadRoot).catch(() => null);
+  const payloadStat = await lstatIfPresent(payloadRoot);
   if (!payloadStat || payloadStat.isSymbolicLink() || !payloadStat.isDirectory()) {
     problems.push("Snapshot payload root is missing or unsafe.");
   } else {
@@ -709,7 +825,7 @@ async function verifySnapshot(snapshotRoot) {
     }
     for (const alias of expectedAliases) {
       const aliasDir = path.join(payloadRoot, alias);
-      const aliasStat = await fsp.lstat(aliasDir).catch(() => null);
+      const aliasStat = await lstatIfPresent(aliasDir);
       if (!aliasStat || aliasStat.isSymbolicLink() || !aliasStat.isDirectory()) {
         problems.push(`Unsafe payload alias directory: ${alias}`);
       }
@@ -720,7 +836,7 @@ async function verifySnapshot(snapshotRoot) {
   const safeAliasDirs = new Set();
   if (payloadStat && !payloadStat.isSymbolicLink() && payloadStat.isDirectory()) {
     for (const alias of expectedAliases) {
-      const aliasStat = await fsp.lstat(path.join(payloadRoot, alias)).catch(() => null);
+      const aliasStat = await lstatIfPresent(path.join(payloadRoot, alias));
       if (aliasStat && !aliasStat.isSymbolicLink() && aliasStat.isDirectory()) safeAliasDirs.add(alias);
     }
   }
@@ -745,7 +861,7 @@ async function verifySnapshot(snapshotRoot) {
       const full = path.join(current, dirent.name);
       if (dirent.isSymbolicLink()) problems.push(`Unsafe reparse point in payload: ${full}`);
       else if (dirent.isDirectory()) {
-        const stat = await fsp.lstat(full).catch(() => null);
+        const stat = await lstatIfPresent(full);
         if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
           problems.push(`Unsafe payload directory: ${full}`);
         } else {
@@ -754,7 +870,7 @@ async function verifySnapshot(snapshotRoot) {
           await findActualFiles(full, alias, rel);
         }
       } else if (dirent.isFile()) {
-        const stat = await fsp.lstat(full).catch(() => null);
+        const stat = await lstatIfPresent(full);
         if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
           problems.push(`Unsafe payload file: ${full}`);
         } else {
@@ -783,7 +899,8 @@ async function verifySnapshot(snapshotRoot) {
     problems.push("Snapshot manifest totals do not match its file entries.");
   }
   if (manifest.entries.filter((entry) => entry.alias === "study-context").length > 1
-    || manifest.entries.filter((entry) => entry.alias === "study-context-v1-backup").length > 1) {
+    || manifest.entries.filter((entry) => entry.alias === "study-context-v1-backup").length > 1
+    || manifest.entries.filter((entry) => entry.alias === "study-context-corrupt").length > 1) {
     problems.push("Snapshot contains more than one file for a study-context root.");
   }
   for (const [alias, rootInfo] of rootByAlias) {
@@ -831,6 +948,14 @@ async function verifySnapshot(snapshotRoot) {
       if (JSON.stringify(semanticSummary) !== JSON.stringify(manifest.semanticSummary)) {
         problems.push("Semantic integrity summary does not match the snapshot manifest.");
       }
+      const expectedStudyContextVersion = semanticSummary.studyContext.schemaVersion || STUDY_CONTEXT_SCHEMA_VERSION;
+      if (manifest.formatVersions.publicationApprovals !== semanticSummary.approvals.schemaVersion
+        || manifest.formatVersions.studyContext !== expectedStudyContextVersion) {
+        problems.push("Snapshot schema provenance does not match its stored approval and study-context data.");
+      }
+      if (JSON.stringify(buildExceptions(manifest.roots, semanticSummary)) !== JSON.stringify(manifest.exceptions)) {
+        problems.push("Snapshot exception inventory does not match its verified contents.");
+      }
     } catch (error) {
       problems.push(error.message);
     }
@@ -868,6 +993,33 @@ async function ensureSafeDirectory(root, directory) {
   }
 }
 
+async function assertPathAbsent(target, label) {
+  try {
+    await fsp.lstat(target);
+    throw new Error(`${label} already exists: ${target}`);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+async function verifyRestoredLayout(targetRoot, roots, expectedEntries, expectedSemanticSummary) {
+  const actualEntries = [];
+  for (const rootInfo of roots) {
+    if (!rootInfo.exists || rootInfo.excluded) continue;
+    const aliasDir = path.join(targetRoot, rootInfo.alias);
+    const scanned = await inventoryRoot(aliasDir, rootInfo.alias, "directory");
+    actualEntries.push(...scanned.entries);
+  }
+  const stableSort = (entries) => entries.slice().sort((a, b) => `${a.alias}/${a.relativePath}`.localeCompare(`${b.alias}/${b.relativePath}`));
+  if (JSON.stringify(stableSort(actualEntries)) !== JSON.stringify(stableSort(expectedEntries))) {
+    throw new Error("Restored file set does not match the verified snapshot.");
+  }
+  const restoredSemantics = await inspectPayloadSemantics(targetRoot, roots);
+  if (JSON.stringify(restoredSemantics) !== JSON.stringify(expectedSemanticSummary)) {
+    throw new Error("Restored semantic integrity does not match the verified snapshot.");
+  }
+}
+
 async function restoreSnapshot(options) {
   const cfg = options || {};
   const snapshotRoot = assertAbsolute("snapshotRoot", cfg.snapshotRoot);
@@ -876,42 +1028,37 @@ async function restoreSnapshot(options) {
     throw new Error("Restore requires the original library, publication and study-context roots for overlap protection.");
   }
   const originalRoots = [];
-  for (const field of ["libraryRoot", "publicationRoot", "studyContextPath", "studyContextBackupPath", "artifactRoot"]) {
+  for (const field of ["libraryRoot", "publicationRoot", "studyContextPath", "studyContextBackupPath", "studyContextCorruptPath", "artifactRoot"]) {
     if (cfg[field]) originalRoots.push(assertAbsolute(field, cfg[field]));
   }
   const repoRoot = assertAbsolute("repoRoot", cfg.repoRoot || path.resolve(__dirname, ".."));
+  await assertSourcesOutsideRepository([snapshotRoot, ...originalRoots], repoRoot);
   await assertSafeDestination(targetRoot, [snapshotRoot, ...originalRoots, repoRoot]);
   const verification = await verifySnapshot(snapshotRoot);
   if (!verification.ok) throw new Error(`Restore refused: snapshot verification failed: ${verification.problems.join("; ")}`);
   await fsp.mkdir(path.dirname(targetRoot), { recursive: true });
   await assertNoReparseAncestors(path.dirname(targetRoot));
-  await fsp.mkdir(targetRoot, { recursive: false });
-  const targetStat = await fsp.lstat(targetRoot);
-  if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
-    await fsp.rm(targetRoot, { recursive: true, force: true }).catch(() => {});
-    throw new Error("Restore target is not a safe directory.");
-  }
-
+  await assertPathAbsent(targetRoot, "Restore target");
+  const stageRoot = path.join(path.dirname(targetRoot), `.${path.basename(targetRoot)}.restore-${randomUUID()}`);
+  await fsp.mkdir(stageRoot, { recursive: false });
+  let stageStat;
   const mapping = [];
+  let published = false;
   try {
+    stageStat = await fsp.lstat(stageRoot);
     for (const rootInfo of verification.manifest.roots) {
       if (rootInfo.exists && !rootInfo.excluded) {
-        await ensureSafeDirectory(targetRoot, path.join(targetRoot, rootInfo.alias));
+        await ensureSafeDirectory(stageRoot, path.join(stageRoot, rootInfo.alias));
       }
     }
     for (const entry of verification.manifest.entries) {
       const source = path.join(snapshotRoot, "payload", entry.alias, ...entry.relativePath.split("/"));
-      const targetAliasDir = path.join(targetRoot, entry.alias);
+      const targetAliasDir = path.join(stageRoot, entry.alias);
       const destination = path.join(targetAliasDir, ...entry.relativePath.split("/"));
-      await ensureSafeDirectory(targetRoot, path.dirname(destination));
+      await ensureSafeDirectory(stageRoot, path.dirname(destination));
       await assertNoReparseAncestors(path.dirname(destination));
       const data = await fsp.readFile(source);
-      try {
-        await fsp.lstat(destination);
-        throw new Error(`Restore destination already exists: ${entry.alias}/${entry.relativePath}`);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
+      await assertPathAbsent(destination, `Restore file ${entry.alias}/${entry.relativePath}`);
       await fsp.writeFile(destination, data, { flag: "wx" });
       const restoredStat = await fsp.lstat(destination);
       if (restoredStat.isSymbolicLink() || !restoredStat.isFile() || restoredStat.nlink > 1) {
@@ -921,30 +1068,53 @@ async function restoreSnapshot(options) {
       if (restoredData.length !== entry.size || sha256(restoredData) !== entry.sha256) {
         throw new Error(`Restored file failed hash verification: ${entry.alias}/${entry.relativePath}`);
       }
-      mapping.push({ alias: entry.alias, relativePath: entry.relativePath, restoredPath: destination });
+      mapping.push({
+        alias: entry.alias,
+        relativePath: entry.relativePath,
+        restoredPath: path.join(targetRoot, entry.alias, ...entry.relativePath.split("/"))
+      });
     }
-    const actualEntries = [];
-    for (const rootInfo of verification.manifest.roots) {
-      if (!rootInfo.exists || rootInfo.excluded) continue;
-      const aliasDir = path.join(targetRoot, rootInfo.alias);
-      const scanned = await inventoryRoot(aliasDir, rootInfo.alias, "directory");
-      actualEntries.push(...scanned.entries);
+    await verifyRestoredLayout(
+      stageRoot,
+      verification.manifest.roots,
+      verification.manifest.entries,
+      verification.manifest.semanticSummary
+    );
+    await assertNoReparseAncestors(path.dirname(targetRoot));
+    const currentStageStat = await fsp.lstat(stageRoot);
+    if (currentStageStat.isSymbolicLink() || !currentStageStat.isDirectory()
+      || currentStageStat.dev !== stageStat.dev || currentStageStat.ino !== stageStat.ino) {
+      throw new Error("Restore staging directory changed before publication.");
     }
-    const stableSort = (entries) => entries.slice().sort((a, b) => `${a.alias}/${a.relativePath}`.localeCompare(`${b.alias}/${b.relativePath}`));
-    if (JSON.stringify(stableSort(actualEntries)) !== JSON.stringify(stableSort(verification.manifest.entries))) {
-      throw new Error("Restored file set does not match the verified snapshot.");
+    await assertPathAbsent(targetRoot, "Restore target");
+    await renameWithRetry(stageRoot, targetRoot);
+    published = true;
+    const publishedStat = await fsp.lstat(targetRoot);
+    if (publishedStat.isSymbolicLink() || !publishedStat.isDirectory()
+      || publishedStat.dev !== stageStat.dev || publishedStat.ino !== stageStat.ino) {
+      throw new Error("Published restore target changed before final verification.");
     }
-    const restoredSemantics = await inspectPayloadSemantics(targetRoot, verification.manifest.roots);
-    if (JSON.stringify(restoredSemantics) !== JSON.stringify(verification.manifest.semanticSummary)) {
-      throw new Error("Restored semantic integrity does not match the verified snapshot.");
-    }
+    await verifyRestoredLayout(
+      targetRoot,
+      verification.manifest.roots,
+      verification.manifest.entries,
+      verification.manifest.semanticSummary
+    );
   } catch (error) {
-    const currentTarget = await fsp.lstat(targetRoot).catch(() => null);
-    if (currentTarget && !currentTarget.isSymbolicLink()
-      && currentTarget.dev === targetStat.dev && currentTarget.ino === targetStat.ino) {
-      await fsp.rm(targetRoot, { recursive: true, force: true }).catch(() => {});
+    const cleanupFailures = [];
+    try {
+      await removeOwnedDirectory(stageRoot, stageStat);
+    } catch (cleanupError) {
+      cleanupFailures.push(cleanupError);
     }
-    throw error;
+    if (published) {
+      try {
+        await removeOwnedDirectory(targetRoot, stageStat);
+      } catch (cleanupError) {
+        cleanupFailures.push(cleanupError);
+      }
+    }
+    appendCleanupFailures(error, cleanupFailures);
   }
   return { targetRoot, verification, mapping };
 }

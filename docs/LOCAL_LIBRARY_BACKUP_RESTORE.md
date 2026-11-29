@@ -11,6 +11,10 @@ The CLI requires explicit absolute roots:
 - `--library`: `LIBRARY_ROOT` or the existing library directory.
 - `--publication`: `PUBLICATION_ROOT` or the publication directory.
 - `--study-context`: the exact `STUDY_CONTEXT_PATH` file.
+- `--study-context-v1-backup`: optional v1 migration sibling; defaults to
+  `study-context.v1.backup.json` beside the study-context file.
+- `--study-context-corrupt`: optional corrupt-context sibling; defaults to
+  `study-context.corrupt.json` beside the study-context file.
 - `--artifact-root`: optional request-scoped `ARTIFACT_ROOT`; artifact TTL data is staging,
   not an episode source of truth.
 
@@ -36,11 +40,20 @@ the snapshot and must be inventoried separately before any future migration.
 
 ## PowerShell runbook
 
-Treat each worktree and each distinct configured root set as a separate backup source. Stop
-every server, generation, publication process and writer using those roots before inventory or
-backup. Run the commands once for each root set, record which worktree/root set they describe,
-and keep each snapshot separate. Do not assume multiple worktrees share the same library,
-publication, study-context or artifact roots.
+Before inventory, enumerate the owner's worktrees with `git worktree list --porcelain` and make
+one worksheet row per worktree. Record its path, branch/commit, and the effective library,
+publication, study-context, v1-backup, corrupt-context and artifact roots from the owner's
+configuration. Do not open `.env` to fill in the worksheet. Canonicalize existing paths with
+`Resolve-Path` (and normalize absent optional paths with `[IO.Path]::GetFullPath()`); compare
+Windows paths case-insensitively. Deduplicate only rows whose complete root sets are identical.
+If two rows share one root but differ in another, record that shared root and keep both root sets:
+the snapshots represent different configurations. Keep each distinct snapshot on separate,
+independently protected storage.
+
+Stop every server, generation, publication process and writer using those roots before inventory
+or backup. Do not assume multiple worktrees share the same library, publication, study-context
+or artifact roots. The CLI rejects roots inside the code repository; use the actual configured
+data roots, not a path guessed from the worktree.
 
 The writer flag is an operator attestation, not an OS-level lock. The tool takes repeated
 inventories and checks for changes, but cannot prevent a writer from starting during the
@@ -96,27 +109,41 @@ npm run library:backup -- restore `
 ```
 
 The restored layout separates roots under `target/library`, `target/publication`,
-`target/study-context`, and (only when included) `target/artifacts`. Restore requires the
-original root paths as overlap guards; it does not write to them.
+`target/study-context`, `target/study-context-v1-backup`, `target/study-context-corrupt`, and
+(only when included) `target/artifacts`. Each study-context alias contains its original filename.
+The v1 and corrupt siblings are preserved evidence, not automatically selected as the active
+context. Restore requires the original root paths as overlap guards; it does not write to them.
 
-For an offline launch check, use a clean code worktree with no `.env` file, set every storage
-root to the restored paths, and use mock mode. Do not open, copy, or edit the owner's `.env`;
-the application refuses startup if `.env` contradicts `APP_MODE`.
+For an offline launch check, use a clean code worktree with no `.env`, disconnect it from the
+network, and use a local Windows account/session without provider or cloud credentials in its
+environment. `APP_MODE=mock` prevents provider generation, but the disconnected, credential-clean
+session is an additional guard. Do not open, copy, print, or edit the owner's `.env`; the
+application refuses startup if `.env` contradicts `APP_MODE`.
 
 ```powershell
 Push-Location C:\isolated\clean-code-worktree
 if (Test-Path .env) { throw "Use a clean code worktree without .env for isolated restore UAT." }
 $env:LIBRARY_ROOT = 'C:\isolated\restore-20261129\library'
 $env:PUBLICATION_ROOT = 'C:\isolated\restore-20261129\publication'
-$env:STUDY_CONTEXT_PATH = 'C:\isolated\restore-20261129\study-context\study-context.json'
+$studyContextDirectory = 'C:\isolated\restore-20261129\study-context'
+$restoredContext = Get-ChildItem -LiteralPath $studyContextDirectory -File -ErrorAction SilentlyContinue
+if ($restoredContext) {
+  if (@($restoredContext).Count -ne 1) { throw "Expected one restored active study-context file." }
+  $env:STUDY_CONTEXT_PATH = $restoredContext[0].FullName
+} else {
+  $env:STUDY_CONTEXT_PATH = Join-Path $studyContextDirectory 'study-context.json'
+}
 $env:ARTIFACT_ROOT = 'C:\isolated\restore-20261129\artifacts'
 $env:APP_MODE = 'mock'
 npm run dev
 ```
 
 Confirm the restored episode can be listed, played, and its transcript and saved source inputs
-read. Stop the process before removing the disposable restore. Never point the app at an
-original root for this check.
+read. If testing a v1 context migration, first copy its preserved file into a separate disposable
+context directory and point `STUDY_CONTEXT_PATH` there; never promote the v1 backup or corrupt
+file over the active context by default. A corrupt sibling is for deliberate manual recovery only.
+Stop the process before removing the disposable restore. Never point the app at an original root
+for this check.
 
 ## Failure and UAT rules
 
@@ -125,9 +152,13 @@ original root for this check.
   destination already exists or overlaps a source.
 - Backup uses a staged destination, and verification must pass before the staged snapshot is
   published to the requested destination.
-- Restore rejects an existing target, rechecks the exact restored file set and hashes, and
-  validates library, approval, study-context and source-input semantics before reporting success.
-  If post-copy validation fails, it removes only the target directory it created.
+- Restore rejects an existing target, copies into a unique sibling staging directory, rereads
+  staged files, checks exact file-set hashes and semantic integrity, then publishes the completed
+  directory. It verifies the published target before reporting success and removes only its own
+  stage (or just-published target) on a detected failure. If the process is forcibly terminated,
+  a hidden `.restore-<id>` staging directory may remain beside the target; confirm no restore
+  process is running and inspect that exact directory before removing it. Never use an incomplete
+  stage as a restore.
 - Owner UAT must use real local files only in a disposable restore location. It must not use
   paid generation, real Supabase queries, real publication or original-root destructive actions.
 - The owner records snapshot size, file counts, duration and destination type without publishing
