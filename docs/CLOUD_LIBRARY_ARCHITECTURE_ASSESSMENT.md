@@ -20,14 +20,16 @@ architecture if cross-device automatic availability is desired. It is not the sa
 A: local originals are canonical; cloud has an owner-approved listening subset.
 B: Supabase is canonical; no durable private local library or editable cache.
 C: Supabase is canonical for the private catalog and full private packages; Windows keeps
-   an encrypted/temporary pending-upload spool and bounded read cache, not a second editable
-   library.
+   a durable pending-upload spool until verified commit or explicit discard and a bounded,
+   evictable read cache, not a second editable library.
 ```
 
 Private source inputs, prompts and original recordings must not leave Windows merely because
-an episode was saved. Under C they leave only after an explicit owner action to save/upload
-the private package. iPhone visibility remains separate: a private package is not automatically
-visible on iPhone. Visibility becomes explicit publication of the listener allow-list and text.
+an episode was saved. Under C1, explicit standing consent to named private data categories makes
+save intent suffice for private sync, and a committed package becomes available on both owner
+devices. Under C2, private commit and iPhone listener visibility remain separate; C2 may require
+an explicit listener-publication action. Neither C1 nor C2 authorizes private upload before
+standing policy consent. C1 and C2 are proposed alternatives, not an approved migration policy.
 
 ## What exists in the repository
 
@@ -363,9 +365,10 @@ Restore procedure:
 2. Verify the outer manifest and every nested package entry, byte count and SHA-256.
 3. Reject links, junctions or paths outside the restored snapshot.
 4. Verify referential integrity for all active/previous pointers and approvals.
-5. With mock or synthetic fixtures only, play at least one MP3, reuse source inputs, regenerate
-   or stage a disposable replacement, and run a rollback to the previous revision. Do not make
-   paid or external-provider calls during offline restore UAT.
+5. Verify the actual restored MP3 bytes and hashes, play at least one restored recording,
+   reuse restored source inputs and run a rollback to the retained previous revision on an
+   isolated copy. Any replacement, regenerate or stage test added for UAT must use mock or
+   synthetic fixtures only, with no paid or external-provider call.
 6. Start the app with an isolated absolute `LIBRARY_ROOT`, `ARTIFACT_ROOT`,
    `STUDY_CONTEXT_PATH` and `PUBLICATION_ROOT`.
 7. Compare the restored inventory with the manifest and record missing or extra files.
@@ -475,32 +478,47 @@ CDN behavior.
 | Monthly use | Active MP3 storage | Gross MP3 transfer | Free quota implication |
 | --- | ---: | ---: | --- |
 | 100 episodes, 20 listens | 300 MB | 6 GB | 5 GB cached plus 5 GB uncached are independent; split decides |
-| 500 episodes, 10 listens | 1.5 GB | 15 GB | Storage stays in Free; cached or uncached counters may exceed 5 GB |
-| 1,000 episodes, 10 listens | 3 GB | 30 GB | Paid storage/egress likely required |
+| 500 episodes, 10 listens | 1.5 GB | 15 GB | Active MP3 storage exceeds 1 GB Free file storage; every 15 GB split necessarily exceeds at least one 5 GB egress counter |
+| 1,000 episodes, 10 listens | 3 GB MP3 | 30 GB | 3 GB MP3 storage exceeds 1 GB Free file storage; 30 GB transfer likely needs paid egress |
 
-Illustrative private-package storage for C, MP3 excluded after deduplicating the same blob:
+Illustrative private-package totals for C without deduplication across retained revisions:
 
-| Package overhead | 100 episodes | 500 episodes | 1,000 episodes |
+```text
+total storage = N × (R + 1) × (3 MB MP3 + H MB package overhead)
+```
+
+Here `N` is episode count, `R` is retained previous-revision count and `H` is package overhead.
+The active MP3 and package copy are not double-counted if they point at the same immutable
+object.
+
+| Package case | 100 episodes | 500 episodes | 1,000 episodes |
 | --- | ---: | ---: | ---: |
-| 5 MB, 1 previous revision | 1 GB | 5 GB | 10 GB |
-| 10 MB, 1 previous revision | 2 GB | 10 GB | 20 GB |
-| 30 MB, 2 previous revisions | 9 GB | 45 GB | 90 GB |
-| 100 MB exceptional stress | 10 GB | 50 GB | 100 GB |
-| 500 MB exceptional stress | 50 GB | 250 GB | 500 GB |
+| 5 MB overhead, 1 previous: no dedup | 1.6 GB | 8 GB | 16 GB |
+| 10 MB overhead, 1 previous: no dedup | 2.6 GB | 13 GB | 26 GB |
+| 30 MB overhead, 2 previous: no dedup | 9.9 GB | 49.5 GB | 99 GB |
+| 100 MB exceptional, 1 previous: no dedup | 20.6 GB | 103 GB | 206 GB |
+| 500 MB exceptional, 1 previous: no dedup | 100.6 GB | 503 GB | 1.006 TB |
 
-These storage examples exclude separate source-package blob copies if the same object is
-deduplicated, then add database/text and retained revisions. Uploading new revisions also
-creates outgoing read-back transfer; repeat listening adds cached or uncached egress.
+These totals include distinct MP3 revision bytes and package overhead. If the same immutable
+blob is stored once and package metadata points at it, deduct its repeated copy instead.
+Database/text, retries and read-back remain additional usage.
 
 Illustrative Free/Pro break-even, no real bill or cloud query:
 
-- 100 episodes and 300 MB active MP3 storage: Free is plausible at 6 GB gross, provided cache
-  split stays inside 5 GB cached and 5 GB uncached.
-- 500 episodes and 1.5 GB MP3 storage: 15 GB gross may exceed each or both independent Free
-  counters; Pro begins at 100 GB file storage, 250 GB cached egress and 250 GB uncached
-  egress.
-- 1,000 episodes and 30 GB MP3 storage: paid storage/egress is likely needed when full
-  package overhead and retained revisions are included.
+- **A, 100 published episodes:** 300 MB active MP3 storage and 6 GB gross transfer can fit a
+  $0/month Free plan only if the 5 GB cached and 5 GB uncached counters stay within quota.
+  At 6 GB all uncached, Free is exceeded.
+- **A, 500 published episodes:** 1.5 GB MP3 storage already exceeds 1 GB Free file storage.
+  At 15 GB gross transfer, at least one 5 GB cached/uncached counter is exceeded. The first
+  illustrative paid setup is a Pro project from $25/month before overage, with 100 GB file
+  storage and 250 GB for each egress counter.
+- **A, 1,000 published episodes:** 3 GB MP3 storage exceeds Free file storage and 30 GB
+  transfer exceeds the 5 GB counters. Pro is the illustrative paid setup.
+- **C modest private packages:** the 100-episode 5 MB/one-previous case is 1.6 GB total
+  storage and is already above Free 1 GB file storage, so the illustrative cost moves to
+  $25/month even before database/text or usage is added.
+
+These are assumptions, not a forecast or measured account usage.
 
 A safe result should add dashboard alerts for:
 
@@ -556,8 +574,11 @@ listener catalog.
 
 ### Phase 3: migration shadow and reconciliation
 
-- Export a batch of approved local packages.
-- Upload/copy only with explicit per-episode approval.
+- Export the selected migration batch only after the owner approves the migration policy.
+- For C1, standing consent for the named private data categories may authorize the batch;
+  C2 may keep private-package commit and listener publication as separate policy decisions.
+- Upload/copy without using a second owner identity or a separate per-episode confirmation
+  outside the selected policy.
 - Compare cloud metadata, hashes and source-input manifests.
 - Produce an unresolved/incomplete report.
 - Do not delete, rename or clear a local episode.
