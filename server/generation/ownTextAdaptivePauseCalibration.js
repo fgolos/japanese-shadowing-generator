@@ -5,7 +5,11 @@ const { compileOwnTextMemorization } = require("./ownTextMemorizationCompiler");
 const { parsePcmWavBuffer } = require("./wavUtils");
 const { trimTrailingSilencePcm } = require("./episodeAudioAssembler");
 const { FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
-const { OWN_TEXT_ADAPTIVE_PAUSE_REVISION, SAMPLE_RATE } = require("./ownTextAdaptivePausePolicy");
+const {
+  OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+  OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION,
+  SAMPLE_RATE
+} = require("./ownTextAdaptivePausePolicy");
 
 const CALIBRATION_ERROR_CODE = "OWN_TEXT_ADAPTIVE_PAUSE_CALIBRATION_FAILED";
 
@@ -21,16 +25,73 @@ function findSynthesizedResult(synthesizedByKey, key) {
   return undefined;
 }
 
+function validateV2ReferenceSemantics(entry, pauseStep, referenceSteps, playbackSteps) {
+  const referenceStepIds = entry.references.map((reference) => reference.referenceStepId);
+  const sameIds = (expected) => JSON.stringify(referenceStepIds) === JSON.stringify(expected);
+  const pauseIndex = playbackSteps.findIndex((step) => step.stepId === pauseStep.stepId);
+  const isJapanese = (step) => step && step.role === "speaker_female_ja" && step.synthesisSpeed === 1;
+
+  if (entry.formula === "slow_repeat") {
+    const referenceStep = referenceSteps[0];
+    return referenceSteps.length === 1
+      && pauseStep.sectionType === "own_sentence_drill"
+      && pauseStep.role === "speaker_female_ja"
+      && pauseStep.synthesisSpeed === 0.8
+      && referenceStep.sectionType === "own_sentence_drill"
+      && isJapanese(referenceStep)
+      && referenceStep.text === pauseStep.text
+      && playbackSteps[pauseIndex + 1] === referenceStep;
+  }
+  if (entry.formula === "normal_repeat") {
+    return referenceSteps.length === 1
+      && referenceSteps[0] === pauseStep
+      && pauseStep.sectionType === "own_sentence_drill"
+      && isJapanese(pauseStep);
+  }
+  if (entry.formula === "meaning_recall") {
+    return referenceSteps.length === 1
+      && pauseStep.sectionType === "own_self_recall"
+      && pauseStep.role === "narrator_ru"
+      && referenceSteps[0].sectionType === "own_self_recall"
+      && isJapanese(referenceSteps[0])
+      && playbackSteps[pauseIndex + 1] === referenceSteps[0];
+  }
+  if (entry.formula === "paragraph_recall") {
+    return referenceSteps.length === 1
+      && pauseStep.sectionType === "own_paragraph_recall"
+      && isJapanese(pauseStep)
+      && referenceSteps[0].sectionType === "own_paragraph_recall"
+      && isJapanese(referenceSteps[0])
+      && playbackSteps[pauseIndex + 1] === referenceSteps[0];
+  }
+  if (entry.formula === "full_performance") {
+    const expectedReferences = playbackSteps
+      .filter((step) => step.sectionType === "own_full_performance"
+        && step.role === "speaker_female_ja"
+        && typeof step.text === "string"
+        && step.text.trim())
+      .map((step) => step.stepId);
+    return pauseStep.sectionType === "own_full_performance"
+      && pauseStep.pausePromptLabel === "full_performance"
+      && pauseStep.expectsLearnerResponse === true
+      && sameIds(expectedReferences)
+      && referenceSteps.every((step) => step.sectionType === "own_full_performance" && isJapanese(step));
+  }
+  return false;
+}
+
 function calibrateOwnTextAdaptivePauses(input) {
   const cfg = input && typeof input === "object" ? input : {};
   const episode = cfg.episode;
   const metadata = episode && episode.ownTextMemorization;
   const policy = metadata && metadata.pausePolicy;
   if (episode && episode.episode_type === "own_text_memorization" && !policy) return null;
-  if (!policy || policy.version !== OWN_TEXT_ADAPTIVE_PAUSE_REVISION || policy.basis !== "estimated"
+  if (!policy || ![OWN_TEXT_ADAPTIVE_PAUSE_REVISION, OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION].includes(policy.version)
+    || policy.basis !== "estimated"
     || !Array.isArray(policy.entries) || policy.entries.length === 0) {
     throw createError("New own-text episodes require a valid estimated adaptive-pause policy.");
   }
+  const isV2Policy = policy.version === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION;
   const validation = validateEpisodeV1(episode);
   if (!validation.valid) {
     throw createError("Own-text episode does not match its estimated adaptive-pause plan.");
@@ -59,73 +120,95 @@ function calibrateOwnTextAdaptivePauses(input) {
   const usedPauseIds = new Set();
   const measuredEntries = [];
   for (const entry of policy.entries) {
-    if (!entry || typeof entry.pauseStepId !== "string" || typeof entry.referenceStepId !== "string"
-      || usedPauseIds.has(entry.pauseStepId)) {
+    if (!entry || typeof entry.pauseStepId !== "string" || usedPauseIds.has(entry.pauseStepId)) {
       throw createError("Own-text adaptive pause contains an invalid or duplicate source-step reference.");
     }
     usedPauseIds.add(entry.pauseStepId);
     const pauseStep = stepById.get(entry.pauseStepId);
-    const referenceStep = stepById.get(entry.referenceStepId);
     const pauseInstance = instanceByStepId.get(entry.pauseStepId);
-    const referenceInstance = instanceByStepId.get(entry.referenceStepId);
-    if (!pauseStep || !referenceStep || !pauseInstance || !referenceInstance
+    const referenceStepIds = isV2Policy
+      ? (Array.isArray(entry.references) ? entry.references.map((reference) => reference && reference.referenceStepId) : [])
+      : [entry.referenceStepId];
+    const referenceSteps = referenceStepIds.map((id) => stepById.get(id));
+    const referenceInstances = referenceStepIds.map((id) => instanceByStepId.get(id));
+    if (!pauseStep || !pauseInstance || !referenceStepIds.length
+      || referenceSteps.some((step) => !step)
+      || referenceInstances.some((instance) => !instance)
       || pauseStep.pauseAfterMs !== entry.pauseAfterMs
       || pauseStep.expectsLearnerResponse !== true || pauseInstance.expectsLearnerResponse !== true) {
       throw createError("Own-text adaptive pause references must match the generated learner-response steps.");
     }
 
-    if (entry.formula === "slow_repeat" || entry.formula === "normal_repeat") {
-      const expectedSpeed = entry.formula === "slow_repeat" ? 0.8 : 1;
-      if (pauseStep.stepId !== referenceStep.stepId
-        || pauseStep.sectionType !== "own_sentence_drill"
-        || pauseStep.role !== "speaker_female_ja"
-        || pauseStep.synthesisSpeed !== expectedSpeed) {
-        throw createError("Sentence-repeat pauses must reference their exact Japanese utterance.");
-      }
-    } else if (entry.formula === "meaning_recall") {
-      const pauseIndex = playbackSteps.findIndex((step) => step.stepId === pauseStep.stepId);
-      if (pauseStep.sectionType !== "own_self_recall"
-        || pauseStep.role !== "narrator_ru"
-        || referenceStep.sectionType !== "own_self_recall"
-        || referenceStep.role !== "speaker_female_ja"
-        || referenceStep.synthesisSpeed !== 1
-        || playbackSteps[pauseIndex + 1] !== referenceStep) {
-        throw createError("Meaning-recall pauses must reference the immediately following JA 1.0 answer.");
+    if (isV2Policy) {
+      if (entry.pauseAfterMs !== entry.responseWindowMs + entry.cueDurationMs
+        || entry.cueDurationMs !== (entry.formula === "full_performance" ? 0 : 56)
+        || !validateV2ReferenceSemantics(entry, pauseStep, referenceSteps, playbackSteps)) {
+        throw createError("Version 2 adaptive pauses have invalid reference order or cue timing.");
       }
     } else {
-      throw createError("Own-text adaptive pause uses an unsupported formula.");
+      const referenceStep = referenceSteps[0];
+      if (entry.formula === "slow_repeat" || entry.formula === "normal_repeat") {
+        const expectedSpeed = entry.formula === "slow_repeat" ? 0.8 : 1;
+        if (pauseStep.stepId !== referenceStep.stepId
+          || pauseStep.sectionType !== "own_sentence_drill"
+          || pauseStep.role !== "speaker_female_ja"
+          || pauseStep.synthesisSpeed !== expectedSpeed) {
+          throw createError("Sentence-repeat pauses must reference their exact Japanese utterance.");
+        }
+      } else if (entry.formula === "meaning_recall") {
+        const pauseIndex = playbackSteps.findIndex((step) => step.stepId === pauseStep.stepId);
+        if (pauseStep.sectionType !== "own_self_recall"
+          || pauseStep.role !== "narrator_ru"
+          || referenceStep.sectionType !== "own_self_recall"
+          || referenceStep.role !== "speaker_female_ja"
+          || referenceStep.synthesisSpeed !== 1
+          || playbackSteps[pauseIndex + 1] !== referenceStep) {
+          throw createError("Meaning-recall pauses must reference the immediately following JA 1.0 answer.");
+        }
+      } else {
+        throw createError("Own-text adaptive pause uses an unsupported formula.");
+      }
     }
 
-    const synthesisKey = synthesisKeyByInstance.get(referenceInstance.instanceId);
-    const request = requestByKey.get(synthesisKey);
-    const result = findSynthesizedResult(cfg.synthesizedByKey, synthesisKey);
-    if (!request || !result || result.synthesisKey !== synthesisKey
-      || request.text !== referenceInstance.speakableText
-      || request.role !== referenceInstance.role
-      || request.synthesisSpeed !== referenceInstance.synthesisSpeed
-      || !request.playbackInstanceIds.includes(referenceInstance.instanceId)) {
-      throw createError("Own-text adaptive pause could not resolve the exact synthesized Japanese reference.");
-    }
-    const wavBuffer = result.wavBuffer || result.pcmBuffer;
-    if (!Buffer.isBuffer(wavBuffer)) {
-      throw createError("Own-text adaptive pause reference is missing its synthesized PCM WAV.");
-    }
-    const parsed = parsePcmWavBuffer(wavBuffer);
-    if (parsed.sampleRate !== SAMPLE_RATE
-      || parsed.channels !== FIXED_WAV_PCM_FORMAT.channels
-      || parsed.bitsPerSample !== FIXED_WAV_PCM_FORMAT.bitsPerSample) {
-      throw createError("Own-text adaptive pause reference has an unsupported PCM format.");
-    }
-    const trimmed = trimTrailingSilencePcm(parsed.pcmBuffer, FIXED_WAV_PCM_FORMAT);
-    if (!Number.isInteger(trimmed.sampleCount) || trimmed.sampleCount <= 0) {
-      throw createError("Own-text adaptive pause reference has no measurable speech samples.");
-    }
-    measuredEntries.push({
-      pauseStepId: entry.pauseStepId,
-      referenceStepId: entry.referenceStepId,
-      referenceSpeechSamples: trimmed.sampleCount,
-      sampleRate: SAMPLE_RATE
+    const measuredReferences = referenceInstances.map((referenceInstance, index) => {
+      const synthesisKey = synthesisKeyByInstance.get(referenceInstance.instanceId);
+      const request = requestByKey.get(synthesisKey);
+      const result = findSynthesizedResult(cfg.synthesizedByKey, synthesisKey);
+      if (!request || !result || result.synthesisKey !== synthesisKey
+        || request.text !== referenceInstance.speakableText
+        || request.role !== referenceInstance.role
+        || request.synthesisSpeed !== referenceInstance.synthesisSpeed
+        || !request.playbackInstanceIds.includes(referenceInstance.instanceId)) {
+        throw createError("Own-text adaptive pause could not resolve the exact synthesized Japanese reference.");
+      }
+      const wavBuffer = result.wavBuffer || result.pcmBuffer;
+      if (!Buffer.isBuffer(wavBuffer)) {
+        throw createError("Own-text adaptive pause reference is missing its synthesized PCM WAV.");
+      }
+      const parsed = parsePcmWavBuffer(wavBuffer);
+      if (parsed.sampleRate !== SAMPLE_RATE
+        || parsed.channels !== FIXED_WAV_PCM_FORMAT.channels
+        || parsed.bitsPerSample !== FIXED_WAV_PCM_FORMAT.bitsPerSample) {
+        throw createError("Own-text adaptive pause reference has an unsupported PCM format.");
+      }
+      const trimmed = trimTrailingSilencePcm(parsed.pcmBuffer, FIXED_WAV_PCM_FORMAT);
+      if (!Number.isInteger(trimmed.sampleCount) || trimmed.sampleCount <= 0) {
+        throw createError("Own-text adaptive pause reference has no measurable speech samples.");
+      }
+      return {
+        referenceStepId: referenceStepIds[index],
+        referenceSpeechSamples: trimmed.sampleCount,
+        sampleRate: SAMPLE_RATE
+      };
     });
+    measuredEntries.push(isV2Policy
+      ? { pauseStepId: entry.pauseStepId, formula: entry.formula, references: measuredReferences }
+      : {
+        pauseStepId: entry.pauseStepId,
+        referenceStepId: referenceStepIds[0],
+        referenceSpeechSamples: measuredReferences[0].referenceSpeechSamples,
+        sampleRate: SAMPLE_RATE
+      });
   }
 
   if (usedPauseIds.size !== policy.entries.length) {
@@ -147,7 +230,7 @@ function calibrateOwnTextAdaptivePauses(input) {
     ownTextConfirmation: confirmation
   }, {
     pausePolicyData: {
-      version: OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+      version: policy.version,
       basis: "measured",
       entries: measuredEntries
     }

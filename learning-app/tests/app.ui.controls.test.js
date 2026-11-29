@@ -284,12 +284,17 @@ test("memorization preview validates paragraph hints and never adds a fake title
     });
     const drill = preview.stages.find((stage) => stage.id === "sentence-drill");
     const recall = preview.stages.find((stage) => stage.id === "self-recall");
+    const paragraph = preview.stages.find((stage) => stage.id === "paragraph-recall");
+    const performance = preview.stages.find((stage) => stage.id === "full-performance");
 
     assert.match(drill.items[0].steps[1], /пауза ≈\d+,\d с \+ сигнал 0,06 с/);
     assert.match(drill.items[0].steps[2], /пауза ≈\d+,\d с \+ сигнал 0,06 с/);
     assert.match(recall.items[0].steps[1], /Пауза ≈\d+,\d с \+ сигнал 0,06 с/);
+    assert.match(paragraph.items[0].steps[1], /Пауза ≈\d+,\d с \+ сигнал 0,06 с/);
+    assert.match(performance.items.find((item) => item.id === "pause").text, /Пауза ≈\d+,\d с для выступления, без сигнала/);
+    assert.equal(performance.items.at(-1).text, "На этом занятие закончено. До следующей встречи!");
     assert.equal(drill.items.some((item) => item.steps.some((step) => /пауза (12|10) с/u.test(step))), false);
-    assert.ok(preview.approximatePauseMs > 90000);
+    assert.ok(preview.approximatePauseMs < 90000, "short v2 plans no longer carry fixed 30/90-second pauses");
   });
   const paragraphRecall = preview.stages.find((stage) => stage.id === "paragraph-recall");
 
@@ -303,6 +308,8 @@ test("memorization preview validates paragraph hints and never adds a fake title
   const withoutTitle = buildOwnTextMemorizationPreview("私が学生です。\n\n明日も来ます。");
   const fullPerformance = withoutTitle.stages.find((stage) => stage.id === "full-performance");
   assert.equal(fullPerformance.items.some((item) => item.id === "T"), false);
+  assert.match(fullPerformance.items.find((item) => item.id === "pause").text, /без сигнала/);
+  assert.equal(fullPerformance.items.at(-1).text, "На этом занятие закончено. До следующей встречи!");
   assert.ok(withoutTitle.warnings.some((warning) => /Название/.test(warning)));
 });
 

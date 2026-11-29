@@ -20,6 +20,7 @@ const { createStudyContextStore } = require("../../server/studyContextStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const StudyContext = require("../scripts/study-context.js");
+const { buildOwnTextMemorizationPreview } = require("../scripts/app.js");
 const catalogData = require("../../server/data/minna-catalog.json");
 
 const TARA = "\uFF5E\u305F\u3089";
@@ -197,6 +198,11 @@ test("own-text memorization shows the editable plan before confirmation and send
     assert.match(page.byId("memorizationSourceContent").textContent, /私が一番欲しい物/);
     assert.equal(page.byId("memorizationSourceContent").querySelectorAll(".memorization-paragraph").length, 3);
     assert.equal(page.byId("memorizationStages").querySelectorAll(".memorization-stage").length, 5);
+    const expectedParagraphSteps = buildOwnTextMemorizationPreview(original, { titleMode: "first_block" })
+      .stages.find((stage) => stage.id === "paragraph-recall").items[0].steps.slice(1).join(" → ");
+    const paragraphStage = page.byId("memorizationStages").querySelectorAll(".memorization-stage")[3];
+    assert.ok(paragraphStage.textContent.includes(expectedParagraphSteps));
+    assert.doesNotMatch(paragraphStage.textContent, /Пауза 30 с → JA 1\.0: весь/u);
     assert.doesNotMatch(page.document.body.textContent, /Создание аудио по этому плану пока недоступно/);
     assert.deepEqual(page.generateCalls(), []);
     page.click("memorizationManualBtn");

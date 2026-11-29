@@ -293,7 +293,25 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       assert.equal(episode.ownTextMemorization.titleMode, item.titleMode);
       assert.deepEqual(episode.ownTextMemorization.sentences.map((sentence) => sentence.text), item.expectedSentences);
       assert.deepEqual(episode.ownTextMemorization.confirmedMeanings, item.meanings);
+      assert.equal(episode.ownTextMemorization.pausePolicy.version, "own-text-adaptive-pauses-v2");
       assert.equal(episode.ownTextMemorization.pausePolicy.basis, "measured");
+      const v2Formulas = {
+        slow_repeat: { multiplier: 1.05, allowanceMs: 400, minimumMs: 1000, cueMs: 56 },
+        normal_repeat: { multiplier: 1.05, allowanceMs: 300, minimumMs: 1000, cueMs: 56 },
+        meaning_recall: { multiplier: 1.1, allowanceMs: 750, minimumMs: 1500, cueMs: 56 },
+        paragraph_recall: { multiplier: 1.15, allowanceMs: 1500, minimumMs: 3000, cueMs: 56 },
+        full_performance: { multiplier: 1.2, allowanceMs: 3000, minimumMs: 5000, cueMs: 0 }
+      };
+      for (const entry of episode.ownTextMemorization.pausePolicy.entries) {
+        const formula = v2Formulas[entry.formula];
+        const referenceDurationMs = entry.references.reduce((total, reference) =>
+          total + reference.referenceSpeechSamples * 1000 / reference.sampleRate, 0);
+        assert.ok(formula, `supported v2 formula ${entry.formula}`);
+        assert.equal(entry.responseWindowMs, Math.ceil(
+          Math.max(formula.minimumMs, formula.multiplier * referenceDurationMs + formula.allowanceMs) / 100
+        ) * 100);
+        assert.equal(entry.cueDurationMs, formula.cueMs);
+      }
       assert.equal(payload.generationResult.diagnostics.measuredDurationBudget.status, "observational");
       assert.ok(payload.generationResult.diagnostics.measuredDurationBudget.measuredSpeechItemCount > 0);
       assert.equal(payload.generationResult.diagnostics.durationReview.calibrationStatus, "observational");
@@ -315,7 +333,8 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         ru("Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя."),
         ru("По началу абзаца попробуй произнести его целиком. Затем послушай оригинал."),
         ...episode.ownTextMemorization.paragraphs.map((paragraph) => ja(paragraph.hint)),
-        ru("А теперь произнеси весь текст по памяти. После паузы послушай оригинал.")
+        ru("А теперь произнеси весь текст по памяти. После паузы послушай оригинал."),
+        ru("На этом занятие закончено. До следующей встречи!")
       ];
       const uniqueRequests = [...new Map(expectedRequests.map((entry) => [JSON.stringify(entry), entry])).values()];
       assert.deepEqual(synthRequests.map(({ text, synthesisSpeed, voice, locale }) => ({ text, synthesisSpeed, voice, locale })), uniqueRequests);
@@ -362,18 +381,20 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
 
       const performanceStep = episode.sections[4].steps[1];
       const performanceTiming = reopened.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
+      const performanceEntry = episode.ownTextMemorization.pausePolicy.entries
+        .find((entry) => entry.formula === "full_performance");
       assert.ok(performanceTiming, "full-performance timing survives the library reload");
+      assert.ok(performanceEntry, "full-performance has a measured aggregate reference");
+      assert.equal(performanceEntry.cueDurationMs, 0);
+      assert.equal(performanceTiming.requestedResponseWindowMs, performanceEntry.responseWindowMs);
+      assert.equal(performanceTiming.endSample - performanceTiming.speechEndSample, performanceEntry.responseWindowMs * 24);
       if (item.titleMode === "none") {
         assert.equal(performanceTiming.startSample, performanceTiming.speechEndSample);
-        assert.equal(
-          performanceTiming.endSample - performanceTiming.startSample,
-          90 * 24000,
-          JSON.stringify(performanceTiming)
-        );
+        assert.equal(performanceTiming.endSample - performanceTiming.startSample, performanceEntry.responseWindowMs * 24);
         assert.equal(synthRequests.some((requestItem) => requestItem.text === ""), false);
       } else {
         assert.ok(performanceTiming.startSample < performanceTiming.speechEndSample);
-        assert.equal(performanceTiming.endSample - performanceTiming.speechEndSample, 90 * 24000);
+        assert.equal(performanceTiming.endSample - performanceTiming.speechEndSample, performanceEntry.responseWindowMs * 24);
       }
       const transcriptResponse = await httpRequest(port, "GET", `/api/library/lessons/${saved.lessonId}/transcript?rev=initial`);
       assert.equal(transcriptResponse.statusCode, 200, transcriptResponse.body);
@@ -382,7 +403,9 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
       assert.equal(transcript.hasSync, true);
       assert.doesNotMatch(transcriptResponse.body, /pausePolicy|referenceSpeechSamples|sourceRevision/);
       const transcriptTiming = transcript.sync.instances.find((instance) => instance.sourceStepId === performanceStep.id);
-      assert.ok(Math.abs(transcriptTiming.endMs - transcriptTiming.speechEndMs - 90000) < 0.001);
+      assert.ok(Math.abs(
+        transcriptTiming.endMs - transcriptTiming.speechEndMs - performanceEntry.pauseAfterMs
+      ) < 0.001);
       for (const entry of episode.ownTextMemorization.pausePolicy.entries) {
         const syncEntry = reopened.sync.instances.find((instance) => instance.sourceStepId === entry.pauseStepId);
         const transcriptStep = transcript.episode.sections.flatMap((section) => section.steps)
@@ -395,12 +418,17 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         assert.ok(Math.abs(transcriptSync.endMs - transcriptSync.speechEndMs - entry.pauseAfterMs) < 0.001);
         assert.equal(syncEntry.requestedResponseWindowMs, entry.responseWindowMs);
         assert.equal(syncEntry.actualResponseWindowMs, entry.responseWindowMs);
-        assert.equal(syncEntry.turnCueDurationMs, 56);
+        assert.equal(syncEntry.turnCueDurationMs, entry.cueDurationMs);
         assert.equal(syncEntry.requestedPauseAfterMs, entry.pauseAfterMs);
         assert.equal(syncEntry.actualPauseAfterMs, entry.pauseAfterMs);
-        assert.equal(syncEntry.responseStartSample, syncEntry.speechEndSample + 56 * 24);
+        assert.equal(syncEntry.responseStartSample, syncEntry.speechEndSample + entry.cueDurationMs * 24);
         assert.equal(syncEntry.responseEndSample, syncEntry.endSample);
         assert.equal(syncEntry.responseEndSample - syncEntry.responseStartSample, entry.responseWindowMs * 24);
+        for (const reference of entry.references) {
+          const referenceTiming = reopened.sync.instances.find((instance) => instance.sourceStepId === reference.referenceStepId);
+          assert.ok(referenceTiming, `measured reference sync exists for ${reference.referenceStepId}`);
+          assert.equal(referenceTiming.speechEndSample - referenceTiming.startSample, reference.referenceSpeechSamples);
+        }
       }
       if (item.titleMode === "none") {
         const policyEntries = episode.ownTextMemorization.pausePolicy.entries;
@@ -411,27 +439,26 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         const recall = policyEntries.find((entry) => entry.formula === "meaning_recall"
           && episode.sections[2].steps.find((step) => step.id === entry.pauseStepId).text === item.meanings.S1);
         const recallIndex = episode.sections[2].steps.findIndex((step) => step.id === recall.pauseStepId);
-        assert.equal(recall.referenceStepId, episode.sections[2].steps[recallIndex + 1].id);
+        assert.equal(recall.references[0].referenceStepId, episode.sections[2].steps[recallIndex + 1].id);
         if (item.shortSpeech) {
-          assert.equal(slow.referenceSpeechSamples, 100 * 24);
-          assert.equal(slow.responseWindowMs, 1500);
-          assert.equal(slow.pauseAfterMs, 1556);
-          assert.equal(normal.referenceSpeechSamples, 100 * 24);
-          assert.equal(normal.responseWindowMs, 1500);
-          assert.equal(normal.pauseAfterMs, 1556);
-          assert.equal(recall.referenceSpeechSamples, 100 * 24);
-          assert.equal(recall.responseWindowMs, 2500);
-          assert.equal(recall.pauseAfterMs, 2556);
-        } else {
-          assert.equal(slow.referenceSpeechSamples, 5000 * 24);
-          assert.equal(slow.responseWindowMs, 6000);
-          assert.equal(slow.pauseAfterMs, 6056);
-          assert.equal(normal.referenceSpeechSamples, 4000 * 24);
-          assert.equal(normal.responseWindowMs, 5300);
-          assert.equal(normal.pauseAfterMs, 5356);
-          assert.equal(recall.referenceSpeechSamples, 4000 * 24);
-          assert.equal(recall.responseWindowMs, 6500);
-          assert.equal(recall.pauseAfterMs, 6556);
+          assert.equal(slow.references[0].referenceSpeechSamples, 100 * 24);
+          assert.equal(slow.references[0].referenceStepId, normal.pauseStepId);
+          assert.equal(slow.responseWindowMs, 1000);
+          assert.equal(slow.pauseAfterMs, 1056);
+          assert.equal(normal.references[0].referenceSpeechSamples, 100 * 24);
+          assert.equal(normal.responseWindowMs, 1000);
+          assert.equal(normal.pauseAfterMs, 1056);
+          assert.equal(recall.references[0].referenceSpeechSamples, 100 * 24);
+          assert.equal(recall.responseWindowMs, 1500);
+          assert.equal(recall.pauseAfterMs, 1556);
+          const paragraph = episode.ownTextMemorization.pausePolicy.entries
+            .find((entry) => entry.formula === "paragraph_recall");
+          assert.equal(paragraph.references[0].referenceSpeechSamples, 100 * 24);
+          assert.equal(paragraph.responseWindowMs, 3000);
+          assert.equal(paragraph.pauseAfterMs, 3056);
+          assert.equal(performanceEntry.references[0].referenceSpeechSamples, 100 * 24);
+          assert.equal(performanceEntry.responseWindowMs, 5000);
+          assert.equal(performanceEntry.pauseAfterMs, 5000);
         }
       }
       assert.equal(reopened.sync.instances[0].startSample, 0);
@@ -443,7 +470,7 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
           .reduce((total, entry) => total + entry.pauseAfterMs, 0);
         assert.equal(
           reopened.sync.instances.reduce((total, instance) => total + instance.endSample - instance.speechEndSample, 0),
-          (adaptivePauseTotal + 180000) * 24
+          adaptivePauseTotal * 24
         );
       }
     }
@@ -494,7 +521,12 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
         assert.equal(row.has_sync, true);
         const performance = body.episode.sections.find((section) => section.type === "own_full_performance");
         const timing = body.sync.instances.find((instance) => instance.sourceStepId === performance.steps[1].id);
-        assert.ok(Math.abs(timing.endMs - timing.speechEndMs - 90000) < 0.001);
+        const performanceEntry = pausePolicy.entries.find((pauseEntry) => pauseEntry.formula === "full_performance");
+        const localPerformanceTiming = publishedRecord.sync.instances
+          .find((instance) => instance.sourceStepId === performance.steps[1].id);
+        assert.ok(Math.abs(timing.endMs - timing.speechEndMs - performanceEntry.pauseAfterMs) < 0.001);
+        assert.equal(localPerformanceTiming.actualResponseWindowMs, performanceEntry.responseWindowMs);
+        assert.equal(localPerformanceTiming.turnCueDurationMs, 0);
         if (performance.steps[1].text === "") assert.equal(timing.startMs, timing.speechEndMs);
         for (const pauseEntry of pausePolicy.entries) {
           const transcriptStep = body.episode.sections.flatMap((section) => section.steps)
@@ -510,6 +542,11 @@ test("own-text original and no-title episodes synthesize, assemble, persist, rel
           assert.ok(Math.abs(
             transcriptSync.endMs - transcriptSync.speechEndMs - localSync.actualPauseAfterMs
           ) < 0.001);
+          for (const reference of pauseEntry.references) {
+            const referenceTiming = publishedRecord.sync.instances.find((instance) =>
+              instance.sourceStepId === reference.referenceStepId);
+            assert.equal(referenceTiming.speechEndSample - referenceTiming.startSample, reference.referenceSpeechSamples);
+          }
         }
         assert.doesNotMatch(row.body, /sourceInputs|ownTextConfirmation|sourceRevision|pausePolicy|referenceSpeechSamples|diagnostics/);
         assert.equal(mock.episodes.get(entry.id).audio_path, `episodes/${entry.id}/${entry.revision}.mp3`);

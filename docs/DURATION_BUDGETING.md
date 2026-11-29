@@ -94,6 +94,12 @@ After synthesis, the audio package re-estimates the playback plan using the
   fixed-pause plans. Adaptive own-text pause windows are calibrated separately
   from the trimmed PCM speech samples; for those episodes, this pass supplies
   diagnostics without replacing the adaptive calibrated playback plan.
+- Own-text policy v2 measures each immutable Japanese reference after trailing
+  PCM silence is trimmed. Paragraph recall uses the following full paragraph;
+  full performance aggregates the title (if any) and each paragraph once. Its
+  response window has no cue, while the other four window types retain the
+  56 ms cue outside useful silence. The final assembler and timing-map validator
+  enforce the measured windows and the existing PCM assembly limit.
 - `measuredSpeechMs(result)` reads the measured duration from a synthesis result
   in priority order: top-level `durationMs` (mock) -> `diagnostics.durationMs`
   (azure) -> a PCM WAV-buffer parse -> `NaN`. A missing measurement triggers the

@@ -380,6 +380,10 @@
       const rawMs = Math.max(minimumMs, multiplier * estimateSpeechMs(text, speed) + allowanceMs);
       return Math.ceil(rawMs / 100) * 100;
     };
+    const estimateResponseWindowFromDurationMs = function (durationMs, multiplier, allowanceMs, minimumMs) {
+      const rawMs = Math.max(minimumMs, multiplier * durationMs + allowanceMs);
+      return Math.ceil(rawMs / 100) * 100;
+    };
     const formatApproximateSeconds = function (milliseconds) {
       const seconds = milliseconds / 1000;
       return (Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1)).replace(".", ",");
@@ -401,10 +405,10 @@
         id: "sentence-drill",
         title: "2. Повторение каждого предложения",
         instruction: "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
-        voice: "RU 1.0 · Svetlana / JA 0.8 · Nanami / JA 1.0 · Nanami",
+        voice: "RU 1.0 · Svetlana / JA 1.0 и JA 0.8 · Nanami",
         items: sentences.map(function (sentence) {
-          const slowWindowMs = estimateResponseWindowMs(sentence.text, 0.8, 1.1, 500, 1500);
-          const normalWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.2, 500, 1500);
+          const slowWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.05, 400, 1000);
+          const normalWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.05, 300, 1000);
           return {
             kind: "sentence",
             id: sentence.id,
@@ -424,7 +428,7 @@
         instruction: "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: sentences.map(function (sentence) {
-          const responseWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.25, 1500, 2500);
+          const responseWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.1, 750, 1500);
           return {
             kind: "sentence",
             id: sentence.id,
@@ -444,13 +448,18 @@
         instruction: "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: paragraphs.map(function (paragraph) {
+          const responseWindowMs = estimateResponseWindowMs(paragraph.text, 1, 1.15, 1500, 3000);
           return {
             kind: "paragraph",
             id: paragraph.id,
             text: paragraph.text,
             hint: paragraph.hint,
             hintVerified: paragraph.hintVerified,
-            steps: ["JA 1.0: начало — " + paragraph.hint, "Пауза 30 с", "JA 1.0: весь " + paragraph.id]
+            steps: [
+              "JA 1.0: начало — " + paragraph.hint,
+              "Пауза ≈" + formatApproximateSeconds(responseWindowMs) + " с + сигнал 0,06 с",
+              "JA 1.0: весь " + paragraph.id
+            ]
           };
         })
       },
@@ -461,10 +470,23 @@
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: [
           ...(title ? [{ kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] }] : []),
-          { kind: "pause", id: "pause", text: "Пауза 90 с для выступления" },
+          {
+            kind: "pause",
+            id: "pause",
+            text: "Пауза ≈" + formatApproximateSeconds(estimateResponseWindowFromDurationMs(
+              (title ? estimateSpeechMs(title, 1) : 0)
+                + paragraphs.reduce(function (total, paragraph) {
+                  return total + estimateSpeechMs(paragraph.text, 1);
+                }, 0),
+              1.2,
+              3000,
+              5000
+            )) + " с для выступления, без сигнала"
+          },
           ...paragraphs.map(function (paragraph) {
             return { kind: "paragraph", id: paragraph.id, text: paragraph.text, steps: ["JA 1.0: " + paragraph.id] };
-          })
+          }),
+          { kind: "outro", id: "outro", text: "На этом занятие закончено. До следующей встречи!", steps: ["RU 1.0: завершение"] }
         ]
       }
     ];
@@ -488,14 +510,27 @@
     ]) {
       approximateSpeechMs += estimateSpeechMs(instruction, 1);
     }
+    approximateSpeechMs += estimateSpeechMs("На этом занятие закончено. До следующей встречи!", 1);
     const adaptivePauseMs = sentences.reduce(function (total, sentence) {
       return total
-        + estimateResponseWindowMs(sentence.text, 0.8, 1.1, 500, 1500)
-        + estimateResponseWindowMs(sentence.text, 1, 1.2, 500, 1500)
-        + estimateResponseWindowMs(sentence.text, 1, 1.25, 1500, 2500)
+        + estimateResponseWindowMs(sentence.text, 1, 1.05, 400, 1000)
+        + estimateResponseWindowMs(sentence.text, 1, 1.05, 300, 1000)
+        + estimateResponseWindowMs(sentence.text, 1, 1.1, 750, 1500)
         + (turnCueMs * 3);
     }, 0);
-    const pauseMs = adaptivePauseMs + (paragraphs.length * 30000) + 90000;
+    const paragraphPauseMs = paragraphs.reduce(function (total, paragraph) {
+      return total + estimateResponseWindowMs(paragraph.text, 1, 1.15, 1500, 3000) + turnCueMs;
+    }, 0);
+    const performancePauseMs = estimateResponseWindowFromDurationMs(
+      (title ? estimateSpeechMs(title, 1) : 0)
+        + paragraphs.reduce(function (total, paragraph) {
+          return total + estimateSpeechMs(paragraph.text, 1);
+        }, 0),
+      1.2,
+      3000,
+      5000
+    );
+    const pauseMs = adaptivePauseMs + paragraphPauseMs + performancePauseMs;
     const approximateDurationMs = approximateSpeechMs + pauseMs;
 
     return {
@@ -3619,7 +3654,7 @@
               + escapeOwnTextPreview(item.hint) + "\"><span class=\"memorization-hint-status\" data-hint-status-for=\"" + escapeOwnTextPreview(item.id) + "\">"
               + (item.hintVerified ? "Проверено: точный префикс исходника" : "Не проверено: нужен точный непустой префикс, короче первого предложения")
               + "</span></label>"
-              + "<span class=\"memorization-reference\">Пауза 30 с → JA 1.0: весь " + escapeOwnTextPreview(item.id) + "</span></li>";
+              + "<span class=\"memorization-reference\">" + item.steps.slice(1).map(escapeOwnTextPreview).join(" → ") + "</span></li>";
           }
           return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> "
             + escapeOwnTextPreview(item.text)

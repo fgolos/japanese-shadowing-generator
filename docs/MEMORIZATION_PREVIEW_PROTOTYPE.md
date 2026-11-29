@@ -116,7 +116,7 @@
 | Генератор и форматы | Для `own_text_memorization` отдельный компилятор строит фиксированные этапы из исходника, смыслов и подсказок. Модель возвращает только смыслы по ID предложений; универсальный планировщик не используется. |
 | Проверка до синтеза | Сервер проверяет границы и предварительный бюджет до обращения к модели, затем проверяет её результат, ревизию и полный бюджет до синтеза. Переводы не проходят автоматическую проверку точности: владелец проверяет их на слух. |
 | Голоса и TTS | Текст для синтеза привязан к оригиналу, включая повторы и подсказки. Японский source не отправляется модели для ruby-аннотации. Совпадение входного текста не доказывает правильное произношение, поэтому готовое аудио нужно прослушать. |
-| Тайминги | Окна ответа добавляются сборщиком; 90 секунд полного выступления включены и для варианта без названия. Предварительная оценка ограничивает план до TTS, а сборщик проверяет точный размер измеренного PCM перед выделением буфера. |
+| Тайминги | Новые эпизоды используют версионированную политику v2 с окнами по измеренному JA 1.0 PCM; окно полного выступления динамическое и без сигнала. Предварительная оценка ограничивает план до TTS, а сборщик проверяет точный размер PCM перед выделением буфера. |
 | Плеер | [Плеер приложения](LEARNING_APP.md#listening-with-the-text-issue-57) воспроизводит созданное аудио и показывает синхронизированный японский текст; на компьютере есть изменение скорости. Он не проверяет дословность устного ответа пользователя. |
 
 ## Проверки, которые блокируют TTS
@@ -206,16 +206,20 @@ TTS и сборщику без вызова универсального LLM-п�
 Подтверждение привязано к SHA-256 ревизии исходника, названия, смыслов и
 подсказок. Перед TTS проверяются неоднозначные границы, полное покрытие смыслов
 и бюджет эпизода; лимиты сборки повторно защищают от чрезмерной длительности.
-Для выступления без названия 90-секундное окно представлено тишиной без
-синтезируемого пустого шага, а его тайминг сохраняется в карте воспроизведения.
+В старых планах без названия 90-секундное окно представлено тишиной без
+синтезируемого пустого шага. Это поведение сохранено для legacy, #135 и
+адаптивной политики v1; в v2 длительность окна вычисляется по полной японской
+части выступления.
 
-## Адаптивные паузы (#137)
+## Адаптивные паузы (#137, ревизия v1)
 
-Для новых эпизодов три паузы второго и третьего этапов рассчитываются по
-длительности соответствующей японской речи. Предпросмотр показывает
-приблизительные значения до TTS; сохранённый план после синтеза содержит
-измеренные PCM sample counts, точную длительность ответа и ссылку на исходный
-шаг японской реплики.
+Этот раздел описывает сохранённую политику `own-text-adaptive-pauses-v1`.
+Она остаётся канонической для уже созданных эпизодов и не пересобирается.
+
+В этой версии три паузы второго и третьего этапов рассчитываются по
+длительности соответствующей японской речи. Сохранённый план после синтеза
+содержит измеренные PCM sample counts, точную длительность ответа и ссылку на
+исходный шаг японской реплики.
 
 | Интервал | Расчёт полезной тишины |
 | --- | --- |
@@ -226,7 +230,93 @@ TTS и сборщику без вызова универсального LLM-п�
 `ceil100` округляет вверх до следующих 100 мс. Русский запрос не используется
 для оценки окна вспоминания. Существующий звуковой сигнал 56 мс добавляется
 перед полезной тишиной и отдельно отражается в sync; он не отнимается у ответа.
-Паузы этапов 4 и 5 остаются 30 и 90 секунд. Новая политика версионируется и
-проверяется вместе с точными ссылками на шаги и итоговыми таймингами. Эпизоды
-до #137 без такой политики сохраняют прежние фиксированные паузы и не
-пересобираются автоматически.
+Паузы этапов 4 и 5 остаются 30 и 90 секунд.
+
+## Адаптивные паузы (#137, ревизия v2)
+
+Новые собственные тексты компилируются с `own-text-adaptive-pauses-v2`.
+Предпросмотр показывает приблизительные окна; после синтеза политика строится
+по фактическим длительностям speech-trimmed PCM и сохраняет ссылку и sample
+count каждого исходного шага. Формула применяется к сумме длительностей ссылок,
+а результат округляется вверх до 100 мс (`ceil100`).
+
+| Интервал | Опорный японский фрагмент | Полезная тишина |
+| --- | --- | --- |
+| После медленного повтора JA 0.8 | Следующее обычное JA 1.0 того же `S` | `ceil100(max(1000, 1.05 × d + 400))` мс |
+| После обычного повтора JA 1.0 | Текущий обычный JA 1.0 того же `S` | `ceil100(max(1000, 1.05 × d + 300))` мс |
+| После русского смысла | Следующий ответ JA 1.0 | `ceil100(max(1500, 1.10 × d + 750))` мс |
+| После подсказки абзаца | Следующий полный японский абзац JA 1.0 | `ceil100(max(3000, 1.15 × d + 1500))` мс |
+| Полное выступление | Название (если есть) и каждый японский абзац целиком один раз в порядке воспроизведения | `ceil100(max(5000, 1.20 × d + 3000))` мс |
+
+Первые четыре окна сохраняют сигнал 56 мс до полезной тишины. В окне полного
+выступления сигнала и речи нет: при наличии названия оно следует сразу после
+его произнесения; без названия используется динамический шаг только с тишиной.
+После последнего японского абзаца этапа 5 звучит одна русская строка
+«На этом занятие закончено. До следующей встречи!» без дополнительной паузы;
+новый шестой этап не создаётся.
+
+## Read-only проверка сохранённого эпизода
+
+Чтобы установить, какая ревизия действительно воспроизводится, откройте
+DevTools на странице локального приложения и выполните следующий код, заменив
+ID занятия. Он делает только локальные GET-запросы, ничего не пересинтезирует и
+печатает только SHA, ревизии и тайминги, не текст или аудио. Не запускайте
+регенерацию параллельно с проверкой.
+
+```js
+const id = prompt("Lesson ID");
+const base = `/api/library/lessons/${encodeURIComponent(id)}`;
+const lessonResponse = await fetch(base);
+if (!lessonResponse.ok) throw new Error(`Lesson read failed: ${lessonResponse.status}`);
+const lesson = await lessonResponse.json();
+const audioHead = await fetch(`${base}/audio`, { method: "HEAD" });
+if (!audioHead.ok) throw new Error(`Audio read failed: ${audioHead.status}`);
+const audioRevision = audioHead.headers.get("X-Episode-Revision");
+const bytes = Uint8Array.from(atob(lesson.audio.base64), c => c.charCodeAt(0));
+const digest = await crypto.subtle.digest("SHA-256", bytes);
+const audioSha256 = [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
+const transcriptResponse = await fetch(`${base}/transcript?rev=${encodeURIComponent(audioRevision)}`);
+if (!transcriptResponse.ok) throw new Error(`Transcript read failed: ${transcriptResponse.status}`);
+const transcript = await transcriptResponse.json();
+const timeline = rows => (rows || []).map(x => [x.sourceStepId, x.startMs, x.speechEndMs, x.endMs]);
+const policy = lesson.generationResult?.episode?.ownTextMemorization?.pausePolicy;
+const rows = (policy?.entries || []).map(entry => {
+  const references = entry.references || (entry.referenceStepId ? [{
+    referenceStepId: entry.referenceStepId,
+    referenceSpeechSamples: entry.referenceSpeechSamples
+  }] : []);
+  const pause = lesson.sync?.instances?.find(x => x.sourceStepId === entry.pauseStepId);
+  return {
+    formula: entry.formula,
+    pauseStepId: entry.pauseStepId,
+    references: references.map(reference => {
+      const timing = lesson.sync?.instances?.find(x => x.sourceStepId === reference.referenceStepId);
+      return {
+        stepId: reference.referenceStepId,
+        policySamples: reference.referenceSpeechSamples ?? null,
+        syncSamples: timing ? timing.speechEndSample - timing.startSample : null
+      };
+    }),
+    requestedWindowMs: entry.responseWindowMs,
+    actualWindowMs: pause?.actualResponseWindowMs ?? null,
+    cueMs: pause?.turnCueDurationMs ?? null,
+    actualPauseMs: pause?.actualPauseAfterMs ?? null
+  };
+});
+console.log({
+  audioSha256,
+  audioRevision,
+  transcriptRevision: transcript.revision,
+  syncMatchesTranscript: JSON.stringify(timeline(lesson.sync?.instances))
+    === JSON.stringify(timeline(transcript.sync?.instances)),
+  policyVersion: policy?.version ?? null,
+  policyBasis: policy?.basis ?? null,
+  rows
+});
+```
+
+`audioRevision` is the library’s opaque version ID, not a content hash.
+`audioSha256` is computed from the exact stored MP3 bytes. The transcript endpoint
+is pinned to the audio revision; the sync comparison detects an episode/audio
+mismatch during inspection. A missing policy identifies a legacy/fixed-pause
+episode rather than v2.

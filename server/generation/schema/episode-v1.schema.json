@@ -721,7 +721,7 @@
                         "then": {
                           "properties": {
                             "pausePromptLabel": { "const": "full_performance" },
-                            "pauseAfterMs": { "const": 90000 },
+                            "pauseAfterMs": { "minimum": 5000, "maximum": 900000 },
                             "interaction": { "const": "answer" },
                             "expectsLearnerResponse": { "const": true }
                           },
@@ -734,7 +734,7 @@
                           "required": ["pausePromptLabel"]
                         },
                         "then": {
-                          "properties": { "pauseAfterMs": { "const": 90000 } }
+                          "properties": { "pauseAfterMs": { "minimum": 5000, "maximum": 900000 } }
                         }
                       }
                     ]
@@ -832,7 +832,7 @@
         "pauseAfterMs": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 90000
+          "maximum": 900000
         },
         "synthesisSpeed": {
           "type": "number",
