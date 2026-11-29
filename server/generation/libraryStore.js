@@ -1591,6 +1591,8 @@ function createLibraryStore(options) {
 
         const versions = await readPackageVersions(lessonDir);
         const record = await readPackageRecord(validatedId, resolveVersionDir(lessonDir, versions.activeVersionId));
+        record.activeVersionId = versions.activeVersionId;
+        record.previousVersionId = versions.previousVersionId;
         record.hasPreviousVersion = versions.previousVersionId !== null;
         record.customDisplayName = await readCustomDisplayName(validatedId);
         return record;

@@ -1,0 +1,43 @@
+# Контракт облачной библиотеки C1
+
+C1 — opt-in режим единого частного облачного каталога для новых занятий. По умолчанию используется существующий режим A: приложение не требует Supabase и не отправляет данные в облако.
+
+## Активирование
+
+Флаг `C1_CLOUD_LIBRARY_ENABLED=1` включается только после явного согласия владельца. Кроме флага обязательны защищённые абсолютные значения `C1_CLOUD_SPOOL_ROOT` и `C1_CLOUD_CACHE_ROOT`. Согласие хранится отдельно как версионный manifest с named categories:
+
+- private audio;
+- source text and images;
+- generation script, sync, metadata and settings;
+- study context and source settings;
+- non-secret diagnostics.
+
+Секреты `.env`, auth/session/provider credentials и raw logs не входят в package. Отзыв consent останавливает новые передачи и не удаляет существующие облачные записи.
+
+## Каталог и редакции
+
+Supabase хранит отдельные owner-bound таблицы `c1_catalog`, `c1_revisions`, `c1_operations` и `c1_consents`, а immutable blobs — в private bucket `c1-private-library`. Пути начинаются с owner UUID; Storage и RLS проверяют owner. Public `episodes` остаётся совместимым listener/catalog adapter текущего режима A.
+
+Каждая операция имеет stable operation id, episode id, expected revision и manifest/hash. Upload никогда не перезаписывает immutable object. Cloud commit переключает catalog только по CAS conditions; потерянный ACK восстанавливается по operation id. При сбое предыдущая playable revision остаётся active.
+
+## Pending spool и cache
+
+Полный immutable package сначала атомарно сохраняется в durable spool. Pending spool никогда не удаляется TTL и не считается cache. Повторная операция использует тот же operation id и не запускает AI/TTS. Readback проверяет size и SHA-256 до commit.
+
+Read cache ограничен configured byte limit, не является библиотекой и очищается при sign-out или expiry. Cache hit не подтверждает cloud commit. Потеря диска перед первым verified commit документально считается реальным риском; независимый backup остаётся необходимым.
+
+## Сбой и откат
+
+Cloud outage, quota, missing auth/consent, stale expected revision или conflict fail closed. UI показывает pending/retry, а не false saved state. Restore previous revision switches existing active/previous pointers and does not synthesize new audio. Automatic physical GC и automatic migration запрещены.
+
+## Изоляционная проверка
+
+Миграция `supabase/migrations/20261129000100_c1_cloud_library.sql` предназначена только для локального изолированного Supabase. Rollback: `supabase/rollback/20261129000100_c1_cloud_library_down.sql`.
+
+Тестовый run:
+
+```powershell
+npm run test:m2 -- --test-name-pattern=C1
+```
+
+В production SQL не применяется из этого PR. Настоящий upload, развёртывание iPhone, миграция существующих episodes и paid provider calls остаются отдельными owner-approved actions.

@@ -52,6 +52,7 @@
 
     let token = null;
     let config = null;
+    let c1Token = null;
     const state = {
       loaded: false,          // the server has answered at least once
       configured: false,      // SUPABASE_URL, key and e-mail are set in .env
@@ -62,7 +63,8 @@
       check: { fresh: false, at: null, error: null },
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
-      message: ""             // the last problem, in Russian, for the account bar
+      message: "",            // the last problem, in Russian, for the account bar
+      c1: { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] }
     };
 
     async function request(method, path, body) {
@@ -170,6 +172,7 @@
         await loadConfig();
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
+        await loadC1();
         if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
         else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
@@ -182,6 +185,7 @@
       state.session = payload.session;
       state.message = "";
       watchExpiry();
+      await loadC1();
       onChange();
       return payload.session;
     }
@@ -246,7 +250,65 @@
       return "Статусы не проверены.";
     }
 
-    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers, state, config: function () { return config; } };
+    async function loadC1() {
+      try {
+        const status = await callFetch("/api/c1/status", { method: "GET", headers: {} }).then(function (response) { return response.json(); });
+        if (status && status.status !== "error") {
+          state.c1 = {
+            enabled: Boolean(status.enabled),
+            consentAccepted: Boolean(status.consentAccepted),
+            consent: status.consent || null,
+            pendingOperations: Array.isArray(status.pendingOperations) ? status.pendingOperations : []
+          };
+          onChange();
+        }
+      } catch (_error) {
+        // C1 is opt-in; an unavailable or disabled C1 endpoint never changes A.
+      }
+    }
+
+    async function c1Request(method, path, body) {
+      await loadConfig();
+      c1Token = token;
+      const response = await callFetch(path, {
+        method: method,
+        headers: { "Content-Type": "application/json", "X-Publish-Token": c1Token || "" },
+        body: JSON.stringify(body || {})
+      });
+      let payload = await response.json().catch(function () { return null; });
+      if (!response.ok || !payload || payload.status === "error") {
+        throw { code: (payload && payload.code) || "C1_ERROR", userMessage: (payload && payload.userMessage) || "Облачная операция не выполнена." };
+      }
+      return payload;
+    }
+
+    async function acceptC1Consent() {
+      await loadC1();
+      await c1Request("POST", "/api/c1/consent", { accepted: true });
+      await loadC1();
+    }
+
+    async function revokeC1Consent() {
+      await c1Request("POST", "/api/c1/consent/revoke", { revoked: true });
+      await loadC1();
+    }
+
+    async function stageC1Episode(lessonId) {
+      await loadC1();
+      return c1Request("POST", "/api/c1/episodes/stage", { lessonId: lessonId });
+    }
+
+    async function retryC1Operation(operationId) {
+      return c1Request("POST", "/api/c1/operations/retry", { operationId: operationId });
+    }
+
+    async function reconcileC1Operation(operationId) {
+      return c1Request("POST", "/api/c1/operations/reconcile", { operationId: operationId });
+    }
+
+    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers,
+      loadC1, acceptC1Consent, revokeC1Consent, stageC1Episode, retryC1Operation, reconcileC1Operation,
+      state, config: function () { return config; } };
   }
 
   return { create, STATE_TEXT, DIFF_LABELS, timeLabel };

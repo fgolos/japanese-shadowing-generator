@@ -10,7 +10,7 @@
 
 const lite = require("../../listener/js/supabase-lite.js");
 const {
-  BUCKET, CODES, PublishError, isManagedId
+  BUCKET, CODES, PublishError, isManagedId, sha256Hex
 } = require("./common");
 
 const CATALOG_COLUMNS = Object.freeze([
@@ -353,10 +353,117 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     throw fail("delete an object", r);
   }
 
+  async function c1OwnerId() {
+    const r = await call("GET", "/rest/v1/app_owner?select=user_id");
+    if (!r.ok) throw fail("check the C1 owner", r);
+    const rows = r.json();
+    if (!Array.isArray(rows) || rows.length !== 1) throw new PublishError(CODES.NOT_OWNER, "C1 has no unique owner.");
+    return rows[0].user_id;
+  }
+
+  async function uploadC1Object(ownerId, episodeId, revisionId, relativePath, bytes) {
+    const objectPath = `${ownerId}/${episodeId}/${revisionId}/${encodePath(relativePath)}`;
+    const mime = relativePath === "audio.mp3" ? "audio/mpeg"
+      : /\.(png|jpe?g|webp)$/i.test(relativePath) ? "application/octet-stream"
+      : relativePath.endsWith(".json") ? "application/json"
+      : "text/plain";
+    const r = await call("POST", `/storage/v1/object/c1-private-library/${objectPath}`, {
+      headers: { "Content-Type": mime, "x-upsert": "false" }, body: bytes, long: true
+    });
+    if (!r.ok && !looksDuplicate(r)) throw fail("upload a C1 object", r);
+    const readback = await call("GET", `/storage/v1/object/authenticated/c1-private-library/${encodePath(`${ownerId}/${episodeId}/${revisionId}/${relativePath}`)}`, { maxBytes: bytes.length + 1, long: true });
+    if (!readback.ok || readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
+      throw new PublishError(CODES.VERIFY_FAILED, "C1 object readback did not match size and SHA-256.");
+    }
+  }
+
+  async function insertC1Row(resource, row) {
+    const r = await call("POST", `/rest/v1/${resource}`, { headers: jsonHeaders, body: JSON.stringify(row) });
+    if (!r.ok && !looksDuplicate(r)) throw fail(`write C1 ${resource}`, r);
+  }
+
+  async function commitC1Operation(operation, readFile) {
+    const ownerId = await c1OwnerId();
+    for (const file of operation.files) {
+      const bytes = await readFile(file.relativePath);
+      await uploadC1Object(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
+    }
+    await insertC1Row("c1_operations", {
+      operation_id: operation.operationId,
+      episode_id: operation.episodeId,
+      owner_id: ownerId,
+      expected_revision: operation.revisionId,
+      state: "committing",
+      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})))
+    });
+    await insertC1Row("c1_revisions", {
+      episode_id: operation.episodeId,
+      revision: operation.revisionId,
+      owner_id: ownerId,
+      package_sha256: sha256Hex(Buffer.concat(operation.files.map((file) => Buffer.from(file.relativePath)).concat(operation.files.map((file) => Buffer.from(file.sha256))))),
+      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
+      package_bytes: operation.files.reduce((sum, file) => sum + file.size, 0),
+      audio_sha256: operation.manifest && operation.manifest.audioSha256,
+      audio_bytes: operation.manifest && operation.manifest.audioSize
+    });
+    const catalogBeforeRead = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
+    if (!catalogBeforeRead.ok) throw fail("read C1 catalog for CAS", catalogBeforeRead);
+    const catalogBefore = catalogBeforeRead.json();
+    const existingCatalogRevision = Array.isArray(catalogBefore) && catalogBefore[0]
+      ? catalogBefore[0].active_revision
+      : null;
+    await insertC1Row("c1_catalog", {
+      episode_id: operation.episodeId,
+      owner_id: ownerId,
+      active_revision: operation.revisionId,
+      title: String(operation.manifest && operation.manifest.title || operation.episodeId).slice(0, 200),
+      manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
+      listener_visible: false
+    });
+    const catalogFilter = existingCatalogRevision
+      ? `episode_id=eq.${operation.episodeId}&active_revision=eq.${encodeURIComponent(existingCatalogRevision)}`
+      : `episode_id=eq.${operation.episodeId}`;
+    const catalogSwitch = await call("PATCH", `/rest/v1/c1_catalog?${catalogFilter}`, {
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        active_revision: operation.revisionId,
+        manifest_sha256: sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {}))),
+        updated_at: new Date().toISOString()
+      })
+    });
+    if (!catalogSwitch.ok || !Array.isArray(catalogSwitch.json()) || catalogSwitch.json().length !== 1) {
+      throw new PublishError(CODES.PRECONDITION, "C1 catalog CAS did not switch the expected revision.");
+    }
+    const operationAck = await call("PATCH", `/rest/v1/c1_operations?operation_id=eq.${operation.operationId}`, {
+      headers: jsonHeaders,
+      body: JSON.stringify({ state: "committed", updated_at: new Date().toISOString() })
+    });
+    if (!operationAck.ok || !Array.isArray(operationAck.json()) || operationAck.json().length !== 1) {
+      throw new PublishError(CODES.PRECONDITION, "C1 operation commit acknowledgement failed.");
+    }
+    return { committed: true };
+  }
+
+  async function reconcileC1Operation(operation) {
+    const r = await call("GET", `/rest/v1/c1_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,updated_at`);
+    if (!r.ok) throw fail("reconcile C1 operation", r);
+    const rows = r.json();
+    if (!Array.isArray(rows) || !rows[0]) return { committed: false };
+    const catalogR = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
+    if (!catalogR.ok) throw fail("reconcile C1 catalog", catalogR);
+    const catalogRows = catalogR.json();
+    const activeMatches = Array.isArray(catalogRows) && catalogRows[0]
+      && catalogRows[0].active_revision === operation.revisionId;
+    return rows[0].state === "committed" && activeMatches
+      ? { committed: true, committedAt: rows[0].updated_at }
+      : { committed: false };
+  }
+
   return {
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
-    listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts
+    listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
+    commitC1Operation, reconcileC1Operation
   };
 }
 

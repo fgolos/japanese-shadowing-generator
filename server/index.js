@@ -24,6 +24,8 @@ const { checkLocalRequest } = require("./cloudPublish/uiGuard");
 const { createApprovalStore } = require("./publication/approvalStore");
 const { createPublishService } = require("./cloudPublish/uiService");
 const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
+const { createC1Service } = require("./cloudLibrary/c1Service");
+const { createC1Routes } = require("./cloudLibrary/c1Routes");
 const { ERROR_CODES } = require("./generation/constants");
 const {
   resolveEpisodePlannerMode,
@@ -169,6 +171,41 @@ function createAppServer(options) {
     return publishRoutes;
   }
 
+  // C1 private cloud library. Off by default. It uses an explicitly configured
+  // spool/cache outside the checkout and never changes the existing A publish path.
+  let c1Routes = null;
+  let c1Service = null;
+  function getC1Routes() {
+    if (!c1Routes) {
+      const publishRoutesForToken = getPublishRoutes();
+      c1Service = (options && options.c1Service) || createC1Service({
+        env: effectiveEnv,
+        libraryStore,
+        remote: publishService && publishService.c1Commit
+          ? {
+              commitC1Operation: (operation, readFile) => publishService.c1Commit(operation, readFile),
+              reconcileC1Operation: (operation) => publishService.c1Reconcile(operation)
+            }
+          : null,
+        spoolRoot: effectiveEnv.C1_CLOUD_SPOOL_ROOT
+          ? path.resolve(effectiveEnv.C1_CLOUD_SPOOL_ROOT)
+          : null,
+        cacheRoot: effectiveEnv.C1_CLOUD_CACHE_ROOT
+          ? path.resolve(effectiveEnv.C1_CLOUD_CACHE_ROOT)
+          : null,
+        consentPath: effectiveEnv.C1_CLOUD_CONSENT_PATH
+          ? path.resolve(effectiveEnv.C1_CLOUD_CONSENT_PATH)
+          : null
+      });
+      c1Routes = createC1Routes({ service: c1Service, token: publishRoutesForToken.token });
+    }
+    return c1Routes;
+  }
+  function getC1ServiceInstance() {
+    getC1Routes();
+    return c1Service;
+  }
+
   // --- Phase 4: planned (universal) episode runtime composition ---
   //
   // The universal route reuses the SAME real episode service, artifact store,
@@ -259,14 +296,23 @@ function createAppServer(options) {
           fsp.readFile(artifactPaths.mp3Path),
           fsp.readFile(artifactPaths.scriptPath, "utf8")
         ]);
-
-        return await persistPackage({
+        const saveResult = await persistPackage({
           ...baseLibraryInput,
           storageKind: "episode_real_package",
           sync: payload.sync,
           scriptText,
           audioBuffer
         });
+        const lessonId = saveResult && saveResult.lessonId;
+        if (lessonId) {
+          try {
+            const c1 = getC1ServiceInstance();
+            if (await c1.consentStore.isAccepted()) await c1.stageEpisode({ lessonId });
+          } catch (_error) {
+            // A cloud outage or revoked consent must not change successful local save.
+          }
+        }
+        return saveResult;
       }
 
       return await persistPackage({
@@ -365,6 +411,9 @@ function createAppServer(options) {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
       if (url.pathname.startsWith("/api/publish/") && await getPublishRoutes().handle(req, res, url)) {
+        return;
+      }
+      if (url.pathname.startsWith("/api/c1/") && await getC1Routes().handle(req, res, url)) {
         return;
       }
 

@@ -714,7 +714,16 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     await removeOperation(String(operationId || ""));
   }
 
-  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
+  function c1Commit(operation, readFile) {
+    return useOwner((o) => o.remote.commitC1Operation(operation, readFile));
+  }
+
+  function c1Reconcile(operation) {
+    return useOwner((o) => o.remote.reconcileC1Operation(operation));
+  }
+
+  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll,
+    c1Commit, c1Reconcile, STATUS, UUID_PATTERN };
 }
 
 module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS, REMOVE_CONFIRMATION };

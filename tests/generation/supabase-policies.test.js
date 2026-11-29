@@ -25,7 +25,12 @@ const stripComments = (sql) => sql.replace(/--[^\n]*/g, "");
 // ---------------------------------------------------------------------------------------------
 
 test("migrations are ordered, have a matching rollback, and are non-empty", () => {
-  assert.deepEqual(MIGRATIONS, ["20261120000100_private_catalog.sql", "20261120000200_owner_write.sql", "20261121000100_episode_transcripts.sql"]);
+  assert.deepEqual(MIGRATIONS, [
+    "20261120000100_private_catalog.sql",
+    "20261120000200_owner_write.sql",
+    "20261121000100_episode_transcripts.sql",
+    "20261129000100_c1_cloud_library.sql"
+  ]);
   for (const name of MIGRATIONS) {
     assert.ok(stripComments(readSql("migrations", name)).trim().length > 0);
     assert.ok(fs.existsSync(path.join(SUPABASE, "rollback", name.replace(/\.sql$/, "_down.sql"))), `${name} has a rollback`);
@@ -49,14 +54,23 @@ test("every policy targets authenticated only and none is unconditional", () => 
 
 test("every public table enables RLS, drops default API grants, and the bucket is private", () => {
   const all = MIGRATIONS.map((n) => stripComments(readSql("migrations", n))).join("\n");
-  const tables = [...all.matchAll(/create table public\.(\w+)/gi)].map((m) => m[1]);
-  assert.deepEqual(tables.sort(), ["app_owner", "episode_transcripts", "episodes"]);
+  const tables = [...all.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]);
+  assert.deepEqual(tables.sort(), [
+    "app_owner",
+    "c1_catalog",
+    "c1_consents",
+    "c1_operations",
+    "c1_revisions",
+    "episode_transcripts",
+    "episodes"
+  ]);
   for (const table of tables) {
     assert.match(all, new RegExp(`alter table public\\.${table} enable row level security`, "i"), `${table} enables RLS`);
     assert.match(all, new RegExp(`revoke all on public\\.${table} from anon, authenticated`, "i"), `${table} revokes default grants`);
     assert.doesNotMatch(all, new RegExp(`grant[^;]*on public\\.${table}[^;]*to[^;]*\\banon\\b`, "i"));
   }
   assert.match(all, /values \('listening-audio', 'listening-audio', false, 52428800, array\['audio\/mpeg'\]\)/);
+  assert.match(all, /values \('c1-private-library', 'c1-private-library', false, 52428800/i);
   assert.doesNotMatch(all, /security definer/i);
   assert.doesNotMatch(all, /service_role/i, "the migrations never mention the service role");
 });
@@ -81,7 +95,7 @@ test("rollbacks drop exactly what the migrations create", () => {
     for (const [, policy, table] of up.matchAll(/create policy (\w+) on ([\w.]+)/gi)) {
       assert.match(down, new RegExp(`drop policy if exists ${policy} on ${table.replace(".", "\\.")}`, "i"), `rollback drops ${policy}`);
     }
-    for (const [, table] of up.matchAll(/create table (public\.\w+)/gi)) {
+    for (const [, table] of up.matchAll(/create table(?: if not exists)? (public\.\w+)/gi)) {
       assert.match(down, new RegExp(`drop table if exists ${table.replace(".", "\\.")}`, "i"));
     }
   }

@@ -224,6 +224,24 @@
     const s = cloud.state;
     const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>" : "вход не выполнен";
     const status = s.working === "refresh" ? "Проверяем облако…" : cloud.summary();
+    let c1Html = "";
+    if (s.c1 && s.c1.enabled) {
+      c1Html = s.c1.consentAccepted
+        ? "<span class=\"cloud-line\"><strong>C1-согласие:</strong> принято. <button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"c1-revoke\">Отозвать согласие</button></span>"
+        : "<span class=\"cloud-line\"><strong>C1-согласие:</strong> не принято. Перед передачей уйдут звук, исходный текст и картинки, script/sync/metadata/settings и diagnostics. "
+          + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"c1-consent\">Принять согласие</button></span>";
+      const pending = (s.c1.pendingOperations || []).filter(function (operation) {
+        return operation && operation.state !== "committed";
+      });
+      if (pending.length) {
+        c1Html += "<span class=\"cloud-line\"><strong>Pending C1:</strong> "
+          + pending.map(function (operation) {
+            return esc(operation.operationId) + " (" + esc(operation.state) + ") "
+              + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"c1-retry\" data-operation=\"" + esc(operation.operationId) + "\">Повторить</button>";
+          }).join(" ")
+          + "</span>";
+      }
+    }
     return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
@@ -231,7 +249,7 @@
         ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Обновить статусы</button>"
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"
         : "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-login\"" + (s.working ? " disabled" : "") + ">Войти в облако</button>")
-      + "</span>";
+      + "</span>" + c1Html;
   }
 
   // The cloud state changed: only the account bar and the list are redrawn, so a half-typed search is not disturbed.
@@ -1807,6 +1825,21 @@
         break;
       case "cloud-logout":
         cloud.logout().then(function (done) { if (done) { toast("Вы вышли из облака."); } });
+        break;
+      case "c1-consent":
+        cloud.acceptC1Consent().then(function () { toast("Согласие C1 принято."); }).catch(function (error) {
+          toast(error.userMessage || "Согласие не принято.");
+        });
+        break;
+      case "c1-revoke":
+        cloud.revokeC1Consent().then(function () { toast("Передача C1 остановлена."); }).catch(function (error) {
+          toast(error.userMessage || "Не удалось отозвать согласие.");
+        });
+        break;
+      case "c1-retry":
+        cloud.retryC1Operation(target.getAttribute("data-operation")).then(function () { toast("C1 операция повторена."); }).catch(function (error) {
+          toast(error.userMessage || "Повтор C1 не выполнен.");
+        });
         break;
       case "lib-goal":
         clearTableSelection();
