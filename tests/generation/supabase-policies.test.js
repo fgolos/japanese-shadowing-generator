@@ -331,6 +331,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
 
   await t.test("the full rollback leaves nothing behind, and the migrations can be applied again", () => {
     must("postgres", "create database rollback_all template base");
+    must("rollback_all", readSql("rollback", "20261129000100_c1_cloud_library_down.sql"));
     must("rollback_all", readSql("rollback", "20261121000100_episode_transcripts_down.sql"));
     must("rollback_all", readSql("rollback", "20261120000200_owner_write_down.sql"));
     must("rollback_all", "delete from storage.objects; delete from storage.buckets where id = 'listening-audio';");
