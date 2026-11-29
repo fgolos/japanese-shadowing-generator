@@ -3,6 +3,7 @@
 const CRYPTO = require("node:crypto");
 const OWN_TEXT_FORMAT = "own_text_memorization";
 const OWN_TEXT_VOICE_INSTRUCTION_REVISION = "own-text-voice-instructions-v1";
+const OWN_TEXT_V2_OUTRO = "На этом занятие закончено. До следующей встречи!";
 const OWN_TEXT_VOICE_INSTRUCTIONS = {
   own_full_read: "Сначала послушай весь текст.",
   own_sentence_drill: "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
@@ -12,7 +13,14 @@ const OWN_TEXT_VOICE_INSTRUCTIONS = {
 };
 const MAX_OWN_TEXT_SOURCE_LENGTH = 20000;
 const { AUDIO_ASSEMBLY_LIMITS, FIXED_WAV_PCM_FORMAT } = require("./audioFormat");
-const { estimatePlaybackStepsDurationMs } = require("./episodeDurationBudgeter");
+const { estimatePlaybackStepsDurationMs, estimateStepSpeechMs } = require("./episodeDurationBudgeter");
+const {
+  OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+  OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION,
+  SAMPLE_RATE,
+  buildAdaptivePauseEntry,
+  buildAdaptivePauseEntryV2
+} = require("./ownTextAdaptivePausePolicy");
 
 function splitLines(source) {
   const lines = [];
@@ -128,7 +136,27 @@ function failure(errorCode, userMessage) {
 }
 
 function compileOwnTextMemorization(normalizedRequest, options) {
-  const includeVoiceInstructions = !options || options.legacyPlan !== true;
+  const cfg = options && typeof options === "object" ? options : {};
+  const includeVoiceInstructions = cfg.legacyPlan !== true;
+  const includeAdaptivePauses = includeVoiceInstructions && cfg.fixedPausePolicy !== true;
+  const suppliedPausePolicy = cfg.pausePolicyData;
+  const pausePolicyRevision = suppliedPausePolicy
+    ? suppliedPausePolicy.version
+    : OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION;
+  if (includeAdaptivePauses && suppliedPausePolicy
+    && (![OWN_TEXT_ADAPTIVE_PAUSE_REVISION, OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION].includes(suppliedPausePolicy.version)
+      || !["estimated", "measured"].includes(suppliedPausePolicy.basis)
+      || !Array.isArray(suppliedPausePolicy.entries))) {
+    return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "План адаптивных пауз повреждён. Создайте новый эпизод.");
+  }
+  const pausePolicyBasis = suppliedPausePolicy ? suppliedPausePolicy.basis : "estimated";
+  const suppliedPauseEntries = new Map();
+  for (const entry of (suppliedPausePolicy && suppliedPausePolicy.entries) || []) {
+    if (!entry || typeof entry.pauseStepId !== "string" || suppliedPauseEntries.has(entry.pauseStepId)) {
+      return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "План адаптивных пауз содержит повторные или неверные шаги.");
+    }
+    suppliedPauseEntries.set(entry.pauseStepId, entry);
+  }
   const confirmation = normalizedRequest && normalizedRequest.ownTextConfirmation;
   if (!confirmation || confirmation.confirmed !== true) {
     return { ok: false, errorCodes: ["OWN_TEXT_CONFIRMATION_REQUIRED"], userMessage: "Подтвердите план перед созданием аудио." };
@@ -234,6 +262,65 @@ function compileOwnTextMemorization(normalizedRequest, options) {
     chunkType: "sentence", repeatCount: 1, interaction, expectsLearnerResponse
   });
   const sections = [];
+  const adaptivePauseEntries = [];
+  const resolveAdaptivePause = (pauseStepId, referenceSteps, formula) => {
+    const references = Array.isArray(referenceSteps) ? referenceSteps : [referenceSteps];
+    if (pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_REVISION) {
+      const supplied = suppliedPauseEntries.get(pauseStepId);
+      if (references.length !== 1 || !references[0]) return null;
+      const referenceStep = references[0];
+      const entryInput = {
+        pauseStepId,
+        referenceStepId: referenceStep.id,
+        formula,
+        basis: pausePolicyBasis
+      };
+      if (pausePolicyBasis === "measured") {
+        if (!supplied || supplied.referenceStepId !== referenceStep.id
+          || !Number.isInteger(supplied.referenceSpeechSamples) || supplied.referenceSpeechSamples <= 0
+          || supplied.sampleRate !== SAMPLE_RATE) {
+          return null;
+        }
+        entryInput.referenceSpeechSamples = supplied.referenceSpeechSamples;
+        entryInput.sampleRate = supplied.sampleRate;
+      } else {
+        entryInput.referenceSpeechDurationMs = estimateStepSpeechMs(referenceStep);
+      }
+      const entry = buildAdaptivePauseEntry(entryInput);
+      adaptivePauseEntries.push(entry);
+      return entry.pauseAfterMs;
+    }
+
+    if (!references.length) return null;
+    const supplied = suppliedPauseEntries.get(pauseStepId);
+    let measuredReferences;
+    if (pausePolicyBasis === "measured") {
+      const suppliedReferences = supplied && supplied.references;
+      if (!supplied || supplied.formula !== formula || !Array.isArray(suppliedReferences)
+        || suppliedReferences.length !== references.length
+        || suppliedReferences.some((item, index) => !item
+          || item.referenceStepId !== references[index].id
+          || !Number.isInteger(item.referenceSpeechSamples)
+          || item.referenceSpeechSamples <= 0
+          || item.sampleRate !== SAMPLE_RATE)) {
+        return null;
+      }
+      measuredReferences = suppliedReferences;
+    } else {
+      measuredReferences = references.map((referenceStep) => ({
+        referenceStepId: referenceStep.id,
+        referenceSpeechDurationMs: estimateStepSpeechMs(referenceStep)
+      }));
+    }
+    const entry = buildAdaptivePauseEntryV2({
+      pauseStepId,
+      formula,
+      basis: pausePolicyBasis,
+      references: measuredReferences
+    });
+    adaptivePauseEntries.push(entry);
+    return entry.pauseAfterMs;
+  };
   let stepIndex = 1;
   const fullRead = [];
   if (includeVoiceInstructions) {
@@ -249,8 +336,26 @@ function compileOwnTextMemorization(normalizedRequest, options) {
   }
   for (const sentence of sentences) {
     drill.push(step("own-drill-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 0, "listen", false));
-    drill.push(step("own-drill-" + stepIndex++, "speaker_female_ja", sentence.text, 0.8, 12000, "repeat", true));
-    drill.push(step("own-drill-" + stepIndex++, "speaker_female_ja", sentence.text, 1, 10000, "repeat", true));
+    const slowStepId = "own-drill-" + stepIndex++;
+    const slowStep = step(slowStepId, "speaker_female_ja", sentence.text, 0.8, 12000, "repeat", true);
+    const normalStepId = "own-drill-" + stepIndex;
+    const normalStep = step(normalStepId, "speaker_female_ja", sentence.text, 1, 10000, "repeat", true);
+    if (includeAdaptivePauses) {
+      const referenceStep = pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION
+        ? normalStep
+        : slowStep;
+      const pauseAfterMs = resolveAdaptivePause(slowStepId, [referenceStep], "slow_repeat");
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать адаптивную паузу для медленного повтора.");
+      slowStep.pauseAfterMs = pauseAfterMs;
+    }
+    drill.push(slowStep);
+    stepIndex += 1;
+    if (includeAdaptivePauses) {
+      const pauseAfterMs = resolveAdaptivePause(normalStepId, [normalStep], "normal_repeat");
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать адаптивную паузу для обычного повтора.");
+      normalStep.pauseAfterMs = pauseAfterMs;
+    }
+    drill.push(normalStep);
   }
   sections.push({ id: "own-sentence-drill", type: "own_sentence_drill", steps: drill });
 
@@ -259,8 +364,16 @@ function compileOwnTextMemorization(normalizedRequest, options) {
     recall.push(step("own-instruction-self-recall-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_self_recall, 1, 0, "listen", false));
   }
   for (const sentence of sentences) {
-    recall.push(step("own-recall-" + stepIndex++, "narrator_ru", meanings[sentence.id].trim(), 1, 12000, "answer", true));
-    recall.push(step("own-recall-" + stepIndex++, "speaker_female_ja", sentence.text, 1, 0, "listen", false));
+    const meaningStepId = "own-recall-" + stepIndex++;
+    const answerStepId = "own-recall-" + stepIndex++;
+    const answerStep = step(answerStepId, "speaker_female_ja", sentence.text, 1, 0, "listen", false);
+    const meaningStep = step(meaningStepId, "narrator_ru", meanings[sentence.id].trim(), 1, 12000, "answer", true);
+    if (includeAdaptivePauses) {
+      const pauseAfterMs = resolveAdaptivePause(meaningStepId, [answerStep], "meaning_recall");
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать паузу для вспоминания по русскому смыслу.");
+      meaningStep.pauseAfterMs = pauseAfterMs;
+    }
+    recall.push(meaningStep, answerStep);
   }
   sections.push({ id: "own-self-recall", type: "own_self_recall", steps: recall });
 
@@ -270,8 +383,14 @@ function compileOwnTextMemorization(normalizedRequest, options) {
   }
   for (const paragraph of paragraphs) {
     const hint = hints[paragraph.id];
-    paragraphRecall.push(step("own-paragraph-" + stepIndex++, "speaker_female_ja", hint, 1, 30000, "answer", true));
-    paragraphRecall.push(step("own-paragraph-" + stepIndex++, "speaker_female_ja", paragraph.text, 1, 0, "listen", false));
+    const hintStep = step("own-paragraph-" + stepIndex++, "speaker_female_ja", hint, 1, 30000, "answer", true);
+    const answerStep = step("own-paragraph-" + stepIndex++, "speaker_female_ja", paragraph.text, 1, 0, "listen", false);
+    if (includeAdaptivePauses && pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION) {
+      const pauseAfterMs = resolveAdaptivePause(hintStep.id, [answerStep], "paragraph_recall");
+      if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать паузу для вспоминания абзаца.");
+      hintStep.pauseAfterMs = pauseAfterMs;
+    }
+    paragraphRecall.push(hintStep, answerStep);
   }
   sections.push({ id: "own-paragraph-recall", type: "own_paragraph_recall", steps: paragraphRecall });
 
@@ -279,12 +398,13 @@ function compileOwnTextMemorization(normalizedRequest, options) {
   if (includeVoiceInstructions) {
     performance.push(step("own-instruction-full-performance-" + stepIndex++, "narrator_ru", OWN_TEXT_VOICE_INSTRUCTIONS.own_full_performance, 1, 0, "listen", false));
   }
+  let performanceWindowStep;
   if (title) {
-    const titleStep = step("own-performance-" + stepIndex++, "speaker_female_ja", title, 1, 90000, "answer", true);
-    titleStep.pausePromptLabel = "full_performance";
-    performance.push(titleStep);
+    performanceWindowStep = step("own-performance-" + stepIndex++, "speaker_female_ja", title, 1, 90000, "answer", true);
+    performanceWindowStep.pausePromptLabel = "full_performance";
+    performance.push(performanceWindowStep);
   } else {
-    performance.push({
+    performanceWindowStep = {
       id: "own-performance-" + stepIndex++,
       role: "speaker_female_ja",
       text: "",
@@ -296,11 +416,21 @@ function compileOwnTextMemorization(normalizedRequest, options) {
       interaction: "answer",
       expectsLearnerResponse: true,
       pausePromptLabel: "full_performance"
-    });
+    };
+    performance.push(performanceWindowStep);
   }
-  paragraphs.forEach((paragraph) => {
-    performance.push(step("own-performance-" + stepIndex++, "speaker_female_ja", paragraph.text, 1, 0, "listen", false));
-  });
+  const performanceParagraphSteps = paragraphs.map((paragraph) =>
+    step("own-performance-" + stepIndex++, "speaker_female_ja", paragraph.text, 1, 0, "listen", false));
+  if (includeAdaptivePauses && pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION) {
+    const referenceSteps = [...(title ? [performanceWindowStep] : []), ...performanceParagraphSteps];
+    const pauseAfterMs = resolveAdaptivePause(performanceWindowStep.id, referenceSteps, "full_performance");
+    if (pauseAfterMs === null) return failure("OWN_TEXT_PAUSE_POLICY_INVALID", "Не удалось рассчитать паузу для полного выступления.");
+    performanceWindowStep.pauseAfterMs = pauseAfterMs;
+  }
+  performance.push(...performanceParagraphSteps);
+  if (includeAdaptivePauses && pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION) {
+    performance.push(step("own-performance-" + stepIndex++, "narrator_ru", OWN_TEXT_V2_OUTRO, 1, 0, "listen", false));
+  }
   sections.push({ id: "own-full-performance", type: "own_full_performance", steps: performance });
 
   const episode = {
@@ -325,6 +455,13 @@ function compileOwnTextMemorization(normalizedRequest, options) {
       title,
       sourceRevision: confirmation.sourceRevision,
       ...(includeVoiceInstructions ? { voiceInstructionRevision: OWN_TEXT_VOICE_INSTRUCTION_REVISION } : {}),
+      ...(includeAdaptivePauses ? {
+        pausePolicy: {
+          version: pausePolicyRevision,
+          basis: pausePolicyBasis,
+          entries: adaptivePauseEntries
+        }
+      } : {}),
       titleRange,
       paragraphs: paragraphs.map((paragraph) => ({
         id: paragraph.id,
@@ -341,19 +478,26 @@ function compileOwnTextMemorization(normalizedRequest, options) {
         start: sentence.start,
         end: sentence.end
       })),
-      silencePauseMs: {
-        sentenceRepeatAfterSlow: 12000,
-        sentenceRepeatAfterNormal: 10000,
-        sentenceRecall: 12000,
-        paragraphRecall: 30000,
-        fullPerformance: 90000
-      }
+      ...(includeAdaptivePauses && pausePolicyRevision === OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION
+        ? {}
+        : {
+          silencePauseMs: includeAdaptivePauses
+            ? { paragraphRecall: 30000, fullPerformance: 90000 }
+            : {
+              sentenceRepeatAfterSlow: 12000,
+              sentenceRepeatAfterNormal: 10000,
+              sentenceRecall: 12000,
+              paragraphRecall: 30000,
+              fullPerformance: 90000
+            }
+        })
     }
   };
   const plannedSteps = sections.flatMap((section) => section.steps);
   const estimatedDurationMs = estimatePlaybackStepsDurationMs(plannedSteps);
   const maxDurationMs = (AUDIO_ASSEMBLY_LIMITS.MAX_ASSEMBLED_SAMPLES * 1000) / FIXED_WAV_PCM_FORMAT.sampleRate;
-  if (plannedSteps.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES || estimatedDurationMs > maxDurationMs) {
+  if (plannedSteps.length > AUDIO_ASSEMBLY_LIMITS.MAX_PLAYBACK_INSTANCES
+    || (pausePolicyBasis !== "measured" && estimatedDurationMs > maxDurationMs)) {
     return failure("OWN_TEXT_EPISODE_TOO_LONG", "Этот план превышает допустимую длину аудио. Сократите текст или число предложений перед созданием.");
   }
 
@@ -364,6 +508,7 @@ module.exports = {
   OWN_TEXT_FORMAT,
   OWN_TEXT_VOICE_INSTRUCTION_REVISION,
   OWN_TEXT_VOICE_INSTRUCTIONS,
+  OWN_TEXT_V2_OUTRO,
   MAX_OWN_TEXT_SOURCE_LENGTH,
   compileOwnTextMemorization,
   buildOwnTextPlanRevision,

@@ -39,7 +39,7 @@ test("malformed source and impossible plans are rejected before the model", asyn
     ownTextMeaningAdapter: { async generateOwnTextMeanings() { calls += 1; } },
     executor: { async execute() { throw new Error("must not synthesize"); } }
   });
-  for (const source of ["日本語", "日本語「です。", "私は学生です\n\n明日も来ます。", "日本語。".repeat(10000), "日本語です。".repeat(40)]) {
+  for (const source of ["日本語", "日本語「です。", "私は学生です\n\n明日も来ます。", "日本語。".repeat(10000), "日本語です。".repeat(1000)]) {
     const result = await orchestrator.generate({ input: { text: source }, practiceFormat: "own_text_memorization" });
     assert.equal(result.ok, false, source.slice(0, 40));
   }

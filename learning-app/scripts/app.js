@@ -365,6 +365,30 @@
       }
     });
 
+    const countJapaneseCharacters = function (text) {
+      const matches = String(text || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g);
+      return matches ? matches.length : 0;
+    };
+    const estimateSpeechMs = function (text, speed) {
+      const value = String(text || "").trim();
+      if (!value) return 0;
+      const japaneseCount = countJapaneseCharacters(value);
+      const base = japaneseCount > 0 ? 350 + japaneseCount * 140 : 350 + value.length * 55;
+      return base / speed;
+    };
+    const estimateResponseWindowMs = function (text, speed, multiplier, allowanceMs, minimumMs) {
+      const rawMs = Math.max(minimumMs, multiplier * estimateSpeechMs(text, speed) + allowanceMs);
+      return Math.ceil(rawMs / 100) * 100;
+    };
+    const estimateResponseWindowFromDurationMs = function (durationMs, multiplier, allowanceMs, minimumMs) {
+      const rawMs = Math.max(minimumMs, multiplier * durationMs + allowanceMs);
+      return Math.ceil(rawMs / 100) * 100;
+    };
+    const formatApproximateSeconds = function (milliseconds) {
+      const seconds = milliseconds / 1000;
+      return (Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1)).replace(".", ",");
+    };
+    const turnCueMs = 56;
     const stages = [
       {
         id: "full-read",
@@ -381,14 +405,20 @@
         id: "sentence-drill",
         title: "2. Повторение каждого предложения",
         instruction: "Теперь повторяй каждое предложение: сначала медленно, затем в обычном темпе.",
-        voice: "RU 1.0 · Svetlana / JA 0.8 · Nanami / JA 1.0 · Nanami",
+        voice: "RU 1.0 · Svetlana / JA 1.0 и JA 0.8 · Nanami",
         items: sentences.map(function (sentence) {
+          const slowWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.05, 400, 1000);
+          const normalWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.05, 300, 1000);
           return {
             kind: "sentence",
             id: sentence.id,
             text: sentence.text,
             meaning: String(meaningOverrides[sentence.id] || ""),
-            steps: ["RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"), "JA 0.8: " + sentence.id + ", пауза 12 с", "JA 1.0: " + sentence.id + ", пауза 10 с"]
+            steps: [
+              "RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"),
+              "JA 0.8: " + sentence.id + ", пауза ≈" + formatApproximateSeconds(slowWindowMs) + " с + сигнал 0,06 с",
+              "JA 1.0: " + sentence.id + ", пауза ≈" + formatApproximateSeconds(normalWindowMs) + " с + сигнал 0,06 с"
+            ]
           };
         })
       },
@@ -398,12 +428,17 @@
         instruction: "Услышав русский смысл, вспомни предложение по-японски. Затем проверь себя.",
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: sentences.map(function (sentence) {
+          const responseWindowMs = estimateResponseWindowMs(sentence.text, 1, 1.1, 750, 1500);
           return {
             kind: "sentence",
             id: sentence.id,
             text: sentence.text,
             meaning: String(meaningOverrides[sentence.id] || ""),
-            steps: ["RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"), "Пауза 12 с", "JA 1.0: точный оригинал " + sentence.id]
+            steps: [
+              "RU 1.0: " + (String(meaningOverrides[sentence.id] || "").trim() || "смысл не заполнен"),
+              "Пауза ≈" + formatApproximateSeconds(responseWindowMs) + " с + сигнал 0,06 с (оценка по следующему JA 1.0)",
+              "JA 1.0: точный оригинал " + sentence.id
+            ]
           };
         })
       },
@@ -413,13 +448,18 @@
         instruction: "По началу абзаца попробуй произнести его целиком. Затем послушай оригинал.",
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: paragraphs.map(function (paragraph) {
+          const responseWindowMs = estimateResponseWindowMs(paragraph.text, 1, 1.15, 1500, 3000);
           return {
             kind: "paragraph",
             id: paragraph.id,
             text: paragraph.text,
             hint: paragraph.hint,
             hintVerified: paragraph.hintVerified,
-            steps: ["JA 1.0: начало — " + paragraph.hint, "Пауза 30 с", "JA 1.0: весь " + paragraph.id]
+            steps: [
+              "JA 1.0: начало — " + paragraph.hint,
+              "Пауза ≈" + formatApproximateSeconds(responseWindowMs) + " с + сигнал 0,06 с",
+              "JA 1.0: весь " + paragraph.id
+            ]
           };
         })
       },
@@ -430,25 +470,27 @@
         voice: "RU 1.0 · Svetlana / JA 1.0 · Nanami",
         items: [
           ...(title ? [{ kind: "title", id: "T", text: title, steps: ["JA 1.0: название"] }] : []),
-          { kind: "pause", id: "pause", text: "Пауза 90 с для выступления" },
+          {
+            kind: "pause",
+            id: "pause",
+            text: "Пауза ≈" + formatApproximateSeconds(estimateResponseWindowFromDurationMs(
+              (title ? estimateSpeechMs(title, 1) : 0)
+                + paragraphs.reduce(function (total, paragraph) {
+                  return total + estimateSpeechMs(paragraph.text, 1);
+                }, 0),
+              1.2,
+              3000,
+              5000
+            )) + " с для выступления, без сигнала"
+          },
           ...paragraphs.map(function (paragraph) {
             return { kind: "paragraph", id: paragraph.id, text: paragraph.text, steps: ["JA 1.0: " + paragraph.id] };
-          })
+          }),
+          { kind: "outro", id: "outro", text: "На этом занятие закончено. До следующей встречи!", steps: ["RU 1.0: завершение"] }
         ]
       }
     ];
 
-    const countJapaneseCharacters = function (text) {
-      const matches = String(text || "").match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g);
-      return matches ? matches.length : 0;
-    };
-    const estimateSpeechMs = function (text, speed) {
-      const value = String(text || "").trim();
-      if (!value) return 0;
-      const japaneseCount = countJapaneseCharacters(value);
-      const base = japaneseCount > 0 ? 350 + japaneseCount * 140 : 350 + value.length * 55;
-      return base / speed;
-    };
     let approximateSpeechMs = 0;
     if (title) approximateSpeechMs += estimateSpeechMs(title, 1) * 2;
     for (const paragraph of paragraphs) {
@@ -468,7 +510,27 @@
     ]) {
       approximateSpeechMs += estimateSpeechMs(instruction, 1);
     }
-    const pauseMs = (sentences.length * 34000) + (paragraphs.length * 30000) + 90000;
+    approximateSpeechMs += estimateSpeechMs("На этом занятие закончено. До следующей встречи!", 1);
+    const adaptivePauseMs = sentences.reduce(function (total, sentence) {
+      return total
+        + estimateResponseWindowMs(sentence.text, 1, 1.05, 400, 1000)
+        + estimateResponseWindowMs(sentence.text, 1, 1.05, 300, 1000)
+        + estimateResponseWindowMs(sentence.text, 1, 1.1, 750, 1500)
+        + (turnCueMs * 3);
+    }, 0);
+    const paragraphPauseMs = paragraphs.reduce(function (total, paragraph) {
+      return total + estimateResponseWindowMs(paragraph.text, 1, 1.15, 1500, 3000) + turnCueMs;
+    }, 0);
+    const performancePauseMs = estimateResponseWindowFromDurationMs(
+      (title ? estimateSpeechMs(title, 1) : 0)
+        + paragraphs.reduce(function (total, paragraph) {
+          return total + estimateSpeechMs(paragraph.text, 1);
+        }, 0),
+      1.2,
+      3000,
+      5000
+    );
+    const pauseMs = adaptivePauseMs + paragraphPauseMs + performancePauseMs;
     const approximateDurationMs = approximateSpeechMs + pauseMs;
 
     return {
@@ -481,6 +543,7 @@
       sentences: sentences,
       warnings: warnings,
       boundaryErrors: boundaryErrors,
+      approximatePauseMs: pauseMs,
       approximateDurationMs: approximateDurationMs,
       approximateDurationSeconds: Math.round(approximateDurationMs / 1000),
       stages: stages
@@ -3525,7 +3588,7 @@
         + ruPlural(preview.sentences.length, "предложение", "предложения", "предложений")
         + ", " + preview.paragraphs.length + " "
         + ruPlural(preview.paragraphs.length, "абзац", "абзаца", "абзацев")
-        + ". Паузы: около " + Math.round((preview.sentences.length * 34 + preview.paragraphs.length * 30 + 90) / 60)
+        + ". Адаптивные паузы и окна: около " + Math.round(preview.approximatePauseMs / 60000)
         + " мин.; всё занятие — примерно " + Math.round(preview.approximateDurationSeconds / 60)
         + " мин. Оценка до TTS, фактическое время зависит от произношения.";
     }
@@ -3591,7 +3654,7 @@
               + escapeOwnTextPreview(item.hint) + "\"><span class=\"memorization-hint-status\" data-hint-status-for=\"" + escapeOwnTextPreview(item.id) + "\">"
               + (item.hintVerified ? "Проверено: точный префикс исходника" : "Не проверено: нужен точный непустой префикс, короче первого предложения")
               + "</span></label>"
-              + "<span class=\"memorization-reference\">Пауза 30 с → JA 1.0: весь " + escapeOwnTextPreview(item.id) + "</span></li>";
+              + "<span class=\"memorization-reference\">" + item.steps.slice(1).map(escapeOwnTextPreview).join(" → ") + "</span></li>";
           }
           return "<li><strong>" + escapeOwnTextPreview(item.id) + "</strong> "
             + escapeOwnTextPreview(item.text)

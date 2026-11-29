@@ -5,6 +5,65 @@ const { synthesizeMockSpeechWav } = require("../../server/generation/mockSpeechS
 const { assembleLosslessEpisodeWav } = require("../../server/generation/episodeAudioAssembler");
 const { buildEpisodeTimingMap } = require("../../server/generation/episodeTimingMapBuilder");
 const { createPcmWavBuffer, parsePcmWavBuffer } = require("../../server/generation/wavUtils");
+const { FIXED_WAV_PCM_FORMAT } = require("../../server/generation/audioFormat");
+const {
+  OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+  OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION
+} = require("../../server/generation/ownTextAdaptivePausePolicy");
+
+function measuredOwnTextTimingFixture() {
+  const entry = {
+    pauseStepId: "pause-step",
+    referenceStepId: "pause-step",
+    formula: "slow_repeat",
+    basis: "measured",
+    referenceSpeechSamples: 24000,
+    sampleRate: 24000,
+    responseWindowMs: 1500,
+    cueDurationMs: 56,
+    pauseAfterMs: 1556
+  };
+  return {
+    episode: {
+      episode_type: "own_text_memorization",
+      ownTextMemorization: {
+        pausePolicy: {
+          version: OWN_TEXT_ADAPTIVE_PAUSE_REVISION,
+          basis: "measured",
+          entries: [entry]
+        }
+      }
+    },
+    playbackInstances: [{
+      instanceId: "pause-instance",
+      sourceStepId: entry.pauseStepId,
+      sectionId: "own-sentence-drill",
+      sectionType: "own_sentence_drill",
+      playbackIndex: 0,
+      occurrence: 1,
+      pauseAfterMs: entry.pauseAfterMs,
+      expectsLearnerResponse: true
+    }],
+    timingRecords: [{
+      instanceId: "pause-instance",
+      playbackIndex: 0,
+      startSample: 0,
+      speechEndSample: 24000,
+      endSample: 61344,
+      startMs: 0,
+      speechEndMs: 1000,
+      endMs: 2556,
+      requestedPauseAfterMs: 1556,
+      actualPauseAfterMs: 1556,
+      requestedResponseWindowMs: 1500,
+      actualResponseWindowMs: 1500,
+      turnCueDurationMs: 56,
+      responseStartSample: 25344,
+      responseEndSample: 61344
+    }],
+    totalDurationMs: 2556
+  };
+}
 
 function buildEpisode() {
   return {
@@ -148,6 +207,145 @@ test("episode timing map rejects negative pause metadata when present", () => {
     () => buildEpisodeTimingMap(episode, playbackInstances, negativeActual, assembled.totalDurationMs),
     (error) => error && error.code === "TIMING_MAP_INVALID" && error.message.includes("actualPauseAfterMs")
   );
+});
+
+test("measured own-text timing requires complete response windows matching the synthesized reference", () => {
+  const missingWindow = measuredOwnTextTimingFixture();
+  for (const field of [
+    "requestedResponseWindowMs",
+    "actualResponseWindowMs",
+    "turnCueDurationMs",
+    "responseStartSample",
+    "responseEndSample"
+  ]) {
+    delete missingWindow.timingRecords[0][field];
+  }
+  assert.throws(
+    () => buildEpisodeTimingMap(
+      missingWindow.episode,
+      missingWindow.playbackInstances,
+      missingWindow.timingRecords,
+      missingWindow.totalDurationMs
+    ),
+    { code: "TIMING_MAP_INVALID" }
+  );
+
+  const mismatchedReference = measuredOwnTextTimingFixture();
+  mismatchedReference.episode.ownTextMemorization.pausePolicy.entries[0].referenceSpeechSamples += 1;
+  assert.throws(
+    () => buildEpisodeTimingMap(
+      mismatchedReference.episode,
+      mismatchedReference.playbackInstances,
+      mismatchedReference.timingRecords,
+      mismatchedReference.totalDurationMs
+    ),
+    { code: "TIMING_MAP_INVALID" }
+  );
+});
+
+test("measured own-text timing rejects a consistent but shortened response window", () => {
+  for (const shortenedSamples of [1, 2400]) {
+    const fixture = measuredOwnTextTimingFixture();
+    const record = fixture.timingRecords[0];
+    record.endSample -= shortenedSamples;
+    record.endMs = (record.endSample * 1000) / 24000;
+    record.actualPauseAfterMs = record.endMs - record.speechEndMs;
+    record.actualResponseWindowMs -= (shortenedSamples * 1000) / 24000;
+    record.responseEndSample = record.endSample;
+    fixture.totalDurationMs = record.endMs;
+
+    assert.throws(
+      () => buildEpisodeTimingMap(
+        fixture.episode,
+        fixture.playbackInstances,
+        fixture.timingRecords,
+        fixture.totalDurationMs
+      ),
+      { code: "TIMING_MAP_INVALID" }
+    );
+  }
+});
+
+test("v2 full-performance timing aggregates measured references without adding a cue", () => {
+  const sampleRate = 24000;
+  const speechWav = (sampleCount) => {
+    const pcm = Buffer.alloc(sampleCount * FIXED_WAV_PCM_FORMAT.blockAlign);
+    for (let index = 0; index < sampleCount; index += 1) {
+      pcm.writeInt16LE(1200, index * FIXED_WAV_PCM_FORMAT.blockAlign);
+    }
+    return createPcmWavBuffer(pcm);
+  };
+  const references = [
+    { referenceStepId: "performance-title", referenceSpeechSamples: sampleRate, sampleRate },
+    { referenceStepId: "performance-paragraph", referenceSpeechSamples: sampleRate * 2, sampleRate }
+  ];
+  const episode = {
+    episode_type: "own_text_memorization",
+    ownTextMemorization: {
+      pausePolicy: {
+        version: OWN_TEXT_ADAPTIVE_PAUSE_V2_REVISION,
+        basis: "measured",
+        entries: [{
+          pauseStepId: "performance-title",
+          formula: "full_performance",
+          references,
+          referenceSpeechDurationMs: 3000,
+          responseWindowMs: 6600,
+          cueDurationMs: 0,
+          pauseAfterMs: 6600
+        }]
+      }
+    }
+  };
+  const playbackInstances = [
+    {
+      instanceId: "performance-title__1",
+      sourceStepId: "performance-title",
+      sectionType: "own_full_performance",
+      playbackIndex: 0,
+      role: "speaker_female_ja",
+      synthesisSpeed: 1,
+      pauseAfterMs: 6600,
+      expectsLearnerResponse: true,
+      pausePromptLabel: "full_performance"
+    },
+    {
+      instanceId: "performance-paragraph__1",
+      sourceStepId: "performance-paragraph",
+      sectionType: "own_full_performance",
+      playbackIndex: 1,
+      role: "speaker_female_ja",
+      synthesisSpeed: 1,
+      pauseAfterMs: 0,
+      expectsLearnerResponse: false
+    }
+  ];
+  const assembled = assembleLosslessEpisodeWav({
+    playbackInstances,
+    instanceToSynthesis: [
+      { instanceId: "performance-title__1", synthesisKey: "title" },
+      { instanceId: "performance-paragraph__1", synthesisKey: "paragraph" }
+    ],
+    synthesizedByKey: {
+      title: { wavBuffer: speechWav(sampleRate) },
+      paragraph: { wavBuffer: speechWav(sampleRate * 2) }
+    },
+    learnerResponseWindowsByInstance: new Map([["performance-title__1", 6600]])
+  });
+  const timing = assembled.timingRecords[0];
+  assert.equal(timing.turnCueDurationMs, 0);
+  assert.equal(timing.responseStartSample, timing.speechEndSample);
+  assert.equal(timing.responseEndSample - timing.responseStartSample, 6600 * 24);
+
+  const timingMap = buildEpisodeTimingMap(episode, playbackInstances, assembled.timingRecords, assembled.totalDurationMs);
+  assert.equal(timingMap.instances[0].actualResponseWindowMs, 6600);
+  assert.equal(timingMap.instances[0].turnCueDurationMs, 0);
+
+  assert.throws(() => assembleLosslessEpisodeWav({
+    playbackInstances: [{ ...playbackInstances[0], pauseAfterMs: 6600 }],
+    instanceToSynthesis: [{ instanceId: "performance-title__1", synthesisKey: "title" }],
+    synthesizedByKey: { title: { wavBuffer: speechWav(sampleRate) } }
+  }), { code: "INVALID_PLAYBACK_INSTANCES" });
 });
 
 test("learner-response pause begins with subtle audio cue while preserving total pause duration", () => {

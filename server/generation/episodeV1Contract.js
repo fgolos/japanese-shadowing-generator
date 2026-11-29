@@ -252,7 +252,11 @@ function validateOwnTextMemorizationSections(episode) {
       hints,
       sourceRevision: metadata.sourceRevision
     }
-  }, legacyPlan ? { legacyPlan: true } : undefined);
+  }, {
+    legacyPlan,
+    fixedPausePolicy: !metadata.pausePolicy,
+    pausePolicyData: metadata.pausePolicy
+  });
   if (!compiled.ok) {
     return {
       valid: false,
