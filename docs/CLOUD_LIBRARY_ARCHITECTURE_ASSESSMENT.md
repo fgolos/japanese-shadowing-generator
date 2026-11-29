@@ -157,8 +157,8 @@ automatic private availability, backup/export/restore tooling and cloud cutover 
 | Area | A: local-first + explicit publish | B: cloud-only, no durable local cache | C: cloud canonical catalog/full package |
 | --- | --- | --- | --- |
 | Canonical source | Local complete library and index | Supabase DB, metadata and original blobs | Supabase private catalog + full private packages |
-| Create/save | Generate and stage locally, then save the complete package locally | Generate and save online; no offline saved state | Upload generation package after save intent; explicit private-package commit |
-| Automatic iPhone availability | No: owner uses the existing explicit publish action | Yes only according to visibility rule, but no separate publication should be assumed | Saved private package is not necessarily visible; owner-approved listener revision can publish automatically |
+| Create/save | Generate and stage locally, then save the complete package locally | Generate and save online; no offline saved state | Upload a private package after save intent; commit authority is cloud; standing consent determines private sync |
+| Automatic iPhone availability | No: owner uses the existing explicit publish action | No automatic rule may be assumed; define visibility separately | C1: private save/sync makes private data available to both owner devices after commit; C2: private save is separate from explicit iPhone listener publication |
 | Rename | Update local index/package metadata | Update cloud record | Update cloud record; reconcile cache and listener approval |
 | Regenerate | Complete local version staged, pointer switched, previous retained | Cloud operation creates expected revision, then verifies blobs | Local pending spool can stage; Supabase expected revision and immutable blob commit |
 | Rollback | Restore previous retained package locally | Restore prior cloud revision with cloud backup | Restore cloud previous revision and reconcile cache/spool |
@@ -210,12 +210,26 @@ The visible library state should distinguish at least:
 For option C, the private catalog and full-package commit authority is ordered as follows:
 
 1. local generation is staging only;
-2. the owner approves private-package upload, creating a stable operation ID and an expected
-   immutable revision;
+2. the private-package operation is created from the save intent and the applicable policy:
+   C1 authorizes private sync under prior standing consent; C2 may require a policy-specific
+   private-package approval but keeps listener publication as a separate action;
 3. complete immutable blobs and the package manifest are uploaded or reused;
 4. read-back verifies every hash and byte count;
 5. the private catalog switches to the new package revision only after verification;
-6. iPhone listener visibility remains a separate approval/publication operation.
+6. iPhone listener visibility follows one of two proposed models:
+   - **C1:** under standing owner consent for named private data categories, private save/sync
+     commits the package and makes the private package available to both owner devices.
+     No per-episode transfer confirmation is required after consent. Listener visibility,
+     text/timing and public-looking listening features remain an optional private-only or
+     explicit publication policy chosen in advance.
+   - **C2:** private package commit is followed by a separate explicit listener-publication
+     action. It preserves the current manual publication semantics but is an additional UX
+     step, not the only technically plausible C design.
+
+Neither model authorizes automatic upload before standing consent is set and understood.
+Shared Auth means C1/C2 visibility flags are a UI and data-access policy, not API-level
+isolation. A Windows or iPhone session holding the owner's identity can still call APIs
+allowed by RLS.
 
 The authoritative pre-commit object is neither "the most recently written file on disk" nor
 "the latest row written by a retried request". It is the package manifest for the operation
@@ -273,8 +287,12 @@ freshness. A future full-library sync needs the same primitives:
 
 For C specifically, the cache and spool must have independent rules:
 
-- the spool is retryable upload state, encrypted or otherwise protected if it contains private
-  source inputs, and not counted as an editable library;
+- the spool is durable retryable upload state until verified cloud commit or explicit owner
+  discard, encrypted or otherwise protected if it contains private source inputs, and not
+  counted as an editable library. It is not a TTL/cache entry that may disappear by eviction;
+- irrecoverable bytes before first cloud commit are a real loss risk. A design must copy those
+  private package bytes to an independent backup or require the package to remain recoverable
+  from the library before allowing spool-only eviction;
 - the read cache is invalidated on sign-out or auth expiry and by expected revision/hash;
 - cache hits must not be treated as proof of a cloud commit;
 - loss of the Windows disk while an upload is pending leaves a recoverable operation only if
@@ -332,7 +350,8 @@ A backup gate must require:
    revision hashes must match the package they claim;
 5. verify referential integrity: every active/previous pointer exists, every approval revision
    exists, every package has only allowed fields/paths, and no link or junction escapes the
-   snapshot;
+   snapshot. If an approval names a revision no longer present locally, report it as a stale
+   exception and do not restore or promote that approval as valid;
 6. write the manifest last and persist it with a snapshot id, timestamp and UTC clock;
 7. copy to an independent encrypted destination with an explicit retention policy and offline
    access control; never use only the repository worktree or runtime folder;
@@ -344,17 +363,25 @@ Restore procedure:
 2. Verify the outer manifest and every nested package entry, byte count and SHA-256.
 3. Reject links, junctions or paths outside the restored snapshot.
 4. Verify referential integrity for all active/previous pointers and approvals.
-5. Play at least one MP3, reuse source inputs, regenerate or stage a disposable replacement,
-   and run a rollback to the previous revision.
+5. With mock or synthetic fixtures only, play at least one MP3, reuse source inputs, regenerate
+   or stage a disposable replacement, and run a rollback to the previous revision. Do not make
+   paid or external-provider calls during offline restore UAT.
 6. Start the app with an isolated absolute `LIBRARY_ROOT`, `ARTIFACT_ROOT`,
    `STUDY_CONTEXT_PATH` and `PUBLICATION_ROOT`.
 7. Compare the restored inventory with the manifest and record missing or extra files.
 8. Only after restore UAT is accepted, document RPO and switch the normal root.
 
 Reasonable default assumptions, not approved settings: 24-hour RPO, 4-hour RTO, weekly
-encrypted full backup, and restore UAT at least monthly. A user who creates or imports several
-times per day may require a shorter RPO and an operation checkpoint; PITR should be priced
-only after the exact database and revision-write volume is known.
+encrypted full backup cannot satisfy 24-hour RPO. Use a daily verified full or incremental
+snapshot for that target, or explicitly change the proposal to a 7-day RPO with the weekly
+full backup alternative. A 24-hour RPO should retain a base snapshot plus daily incrementals,
+with the same manifest, hash and generation/version-fence checks at each snapshot. Restore
+uses the base plus ordered incrementals, verifies every entry again and must not write to the
+normal library until the check passes.
+
+A user who creates or imports several times per day may require a shorter RPO and an operation
+checkpoint; PITR should be priced only after the exact database and revision-write volume is
+known.
 
 For option C, the snapshot additionally includes the DB export or logical catalog manifest,
 Storage originals, every private source-input object, package/revision manifest, pending
@@ -396,8 +423,8 @@ explicit RLS and secret handling.
 
 The official Supabase pricing page, viewed on 2026-11-29, states:
 
-- Free: from $0/month, 500 MB database, 1 GB file storage, 5 GB bandwidth and 5 GB cached
-  bandwidth, 2 active projects; inactive free projects may be paused after one week;
+- Free: from $0/month, 500 MB database, 1 GB file storage, 5 GB uncached egress and 5 GB
+  cached egress, 2 active projects; inactive free projects may be paused after one week;
 - Pro: from $25/month, 100 GB file storage included, 250 GB egress and 250 GB cached
   egress, 8 GB database disk included, Micro compute $10/month with $10 in compute credit;
 - file storage beyond included quota is $0.0213 per GB/month;
@@ -414,46 +441,66 @@ model/deployment/region to calculate a real monthly bill.
 
 Scenario-based planning assumptions:
 
-- 100 active episodes, 3 MB MP3 each;
-- 10 listens per episode per month;
-- 50 new episodes or revised MP3 uploads per month;
-- 500 MB average private package/source set, with 100 MB per package set as a lower-bound
-  storage case and 20 MB per active MP3 package as a revised-MP3 case;
-- cached delivery is uncertain; the monthly formula is conservative and not a Supabase quote.
+- 3 MB MP3 per active episode;
+- 100, 500 or 1,000 active episodes;
+- 10 or 20 listens per episode per month;
+- 5 MB, 10 MB or 30 MB of non-deduplicated package overhead for text, sync, metadata,
+  and source images. The MP3 is one package blob and must not be counted twice when package
+  and active-MP3 objects refer to the same immutable bytes;
+- 100 MB or 500 MB package-overhead cases are exceptional stress, not the baseline;
+- actual library size and cache behavior are unknown.
 
-Monthly audio egress estimate:
+Monthly transfer is separate from Supabase cache accounting:
 
 ```text
-egress = listens × MP3 size × (1 - cache-hit fraction)
+gross transfer = listens × MP3 size × (1 - local cache hit fraction)
+transferred cached = gross transfer × CDN cache hit fraction
+transferred uncached = gross transfer × (1 - CDN cache hit fraction)
 ```
 
-Example: 100 episodes × 10 listens × 3 MB = 3,000 MB = 3 GB gross transfer.
-With a 50% cache hit, 1.5 GB is not an exact Supabase uncached-egress charge because CDN
-cache classification is service/accounting dependent, but this is the lower-bound scenario
-for the formula.
+A local cache hit causes no network transfer. A CDN cache hit consumes cached egress.
+Uploads are ingress, not egress, but read-back after upload is outgoing transfer.
+Restore/download and CDN misses are also outgoing transfer.
 
-| Monthly use | Storage in active MP3 only | Gross MP3 transfer | Free quota result | Planning breakpoint |
-| --- | ---: | ---: | --- | --- |
-| 100 episodes, 10 listens | 300 MB | 3 GB | Within 10 GB gross, subject to cache split | cache/CDN and repeat-listening assumptions determine the break-even |
-| 100 episodes, 20 listens | 300 MB | 6 GB | Within 10 GB gross | repeat-listening growth can still stay under gross quota |
-| 500 episodes, 10 listens | 1.5 GB | 15 GB | Exceeds 10 GB gross | between Free and Pro storage/egress limits |
-| 1,000 episodes, 10 listens | 3 GB | 30 GB | Exceeds 10 GB gross | paid egress/storage likely required |
+For 100 episodes × 20 listens × 3 MB:
 
-These figures exclude source package uploads, retained revisions, database/text size,
-retries and failed uploads. Under A the cloud initially stores the published subset, so
-private source-package size does not consume Supabase Storage unless owners later publish
-source content. Under C it is added:
+| Scenario | Gross transfer | CDN split | Free 5 GB cached / 5 GB uncached |
+| --- | ---: | --- | --- |
+| 0% local cache; 0% CDN hit | 6 GB | 0 GB cached / 6 GB uncached | Uncached quota exceeded |
+| 0% local cache; 50% CDN hit | 6 GB | 3 GB cached / 3 GB uncached | Within both Free quotas |
 
-| Private package estimate | 100 episodes | 500 episodes | 1,000 episodes |
+The 3+3 split stays within the two independent Free counters, but it does not prove real
+CDN behavior.
+
+| Monthly use | Active MP3 storage | Gross MP3 transfer | Free quota implication |
+| --- | ---: | ---: | --- |
+| 100 episodes, 20 listens | 300 MB | 6 GB | 5 GB cached plus 5 GB uncached are independent; split decides |
+| 500 episodes, 10 listens | 1.5 GB | 15 GB | Storage stays in Free; cached or uncached counters may exceed 5 GB |
+| 1,000 episodes, 10 listens | 3 GB | 30 GB | Paid storage/egress likely required |
+
+Illustrative private-package storage for C, MP3 excluded after deduplicating the same blob:
+
+| Package overhead | 100 episodes | 500 episodes | 1,000 episodes |
 | --- | ---: | ---: | ---: |
-| 100 MB/package set, no retained duplicate | 10 GB | 50 GB | 100 GB |
-| 500 MB/package set, no retained duplicate | 50 GB | 250 GB | 500 GB |
+| 5 MB, 1 previous revision | 1 GB | 5 GB | 10 GB |
+| 10 MB, 1 previous revision | 2 GB | 10 GB | 20 GB |
+| 30 MB, 2 previous revisions | 9 GB | 45 GB | 90 GB |
+| 100 MB exceptional stress | 10 GB | 50 GB | 100 GB |
+| 500 MB exceptional stress | 50 GB | 250 GB | 500 GB |
 
-Each additional retained revision adds another complete blob/package set. C is likely to
-exceed 1 GB even for a modest library once source inputs and revisions are included, and
-egress must include initial upload plus every restore/download, not only iPhone playback.
-The break-even between A and C is therefore driven by private-package storage and revision
-retention, while iPhone replay is the predictable listener egress driver.
+These storage examples exclude separate source-package blob copies if the same object is
+deduplicated, then add database/text and retained revisions. Uploading new revisions also
+creates outgoing read-back transfer; repeat listening adds cached or uncached egress.
+
+Illustrative Free/Pro break-even, no real bill or cloud query:
+
+- 100 episodes and 300 MB active MP3 storage: Free is plausible at 6 GB gross, provided cache
+  split stays inside 5 GB cached and 5 GB uncached.
+- 500 episodes and 1.5 GB MP3 storage: 15 GB gross may exceed each or both independent Free
+  counters; Pro begins at 100 GB file storage, 250 GB cached egress and 250 GB uncached
+  egress.
+- 1,000 episodes and 30 GB MP3 storage: paid storage/egress is likely needed when full
+  package overhead and retained revisions are included.
 
 A safe result should add dashboard alerts for:
 
