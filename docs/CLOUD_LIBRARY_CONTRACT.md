@@ -1,10 +1,10 @@
-# Контракт облачной библиотеки C1
+# Контракт облачной библиотеки CloudLibrary
 
-C1 — opt-in режим единого частного облачного каталога для новых занятий. По умолчанию используется существующий режим A: приложение не требует Supabase и не отправляет данные в облако.
+CloudLibrary — opt-in режим единого частного облачного каталога для новых занятий. По умолчанию используется существующий режим A: приложение не требует Supabase и не отправляет данные в облако.
 
 ## Активирование
 
-Флаг `C1_CLOUD_LIBRARY_ENABLED=1` включается только после явного согласия владельца. Кроме флага обязательны защищённые абсолютные значения `C1_CLOUD_SPOOL_ROOT` и `C1_CLOUD_CACHE_ROOT`. Согласие хранится отдельно как версионный manifest с named categories:
+Флаг `CLOUD_LIBRARY_ENABLED=1` включается только после явного согласия владельца. Кроме флага обязательны защищённые абсолютные значения `CLOUD_LIBRARY_SPOOL_ROOT`, `CLOUD_LIBRARY_CACHE_ROOT` и `CLOUD_LIBRARY_CONSENT_PATH`. Согласие хранится отдельно как версионный manifest с named categories:
 
 - private audio;
 - source text and images;
@@ -16,7 +16,7 @@ C1 — opt-in режим единого частного облачного ка
 
 ## Каталог и редакции
 
-Supabase хранит отдельные owner-bound таблицы `c1_catalog`, `c1_revisions`, `c1_operations` и `c1_consents`, а immutable blobs — в private bucket `c1-private-library`. Пути начинаются с owner UUID; Storage и RLS проверяют owner. Public `episodes` остаётся совместимым listener/catalog adapter текущего режима A.
+Supabase хранит отдельные owner-bound таблицы `library_catalog`, `library_revisions`, `library_operations` и `library_consents`, а immutable blobs — в private bucket `private-library`. Пути начинаются с owner UUID; Storage и RLS проверяют owner. Public `episodes` остаётся совместимым listener/catalog adapter текущего режима A.
 
 Каждая операция имеет stable operation id, episode id, expected revision и manifest/hash. Upload никогда не перезаписывает immutable object. Cloud commit выполняется одним auth-checked PostgreSQL RPC с operation receipt и active/previous pointer switch; потерянный ACK восстанавливается по operation id. При сбое предыдущая playable revision остаётся active.
 
@@ -30,14 +30,14 @@ Read cache ограничен configured byte limit, не является би�
 
 Cloud outage, quota, missing auth/consent, stale expected revision или conflict fail closed. UI показывает pending/retry, а не false saved state. Restore previous revision switches existing active/previous pointers and does not synthesize new audio. Automatic physical GC и automatic migration запрещены.
 
-## Изоляционная проверка
+## РР·РѕР»СЏС†РёРѕРЅРЅР°СЏ РїСЂРѕРІРµСЂРєР°
 
-Миграция `supabase/migrations/20261129000100_c1_cloud_library.sql` предназначена только для локального изолированного Supabase. Rollback: `supabase/rollback/20261129000100_c1_cloud_library_down.sql`.
+Миграция `supabase/migrations/20261129000200_cloud_library.sql` предназначена только для локального изолированного Supabase. Rollback: `supabase/rollback/20261129000200_cloud_library_down.sql`.
 
 Тестовый run:
 
 ```powershell
-npm run test:m2 -- --test-name-pattern=C1
+npm run test:m2 -- --test-name-pattern=CloudLibrary
 ```
 
 В production SQL не применяется из этого PR. Настоящий upload, развёртывание iPhone, миграция существующих episodes и paid provider calls остаются отдельными owner-approved actions.

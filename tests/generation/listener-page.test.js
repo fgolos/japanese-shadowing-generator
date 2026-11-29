@@ -1,6 +1,6 @@
 "use strict";
 
-// The iPhone listener (issue #59, phase C1): the playback controller (listener/js/player.js) with a fake audio element, and
+// The iPhone listener (issue #59, phase ): the playback controller (listener/js/player.js) with a fake audio element, and
 // the page (listener/index.html + js/app.js) in jsdom against the local Supabase mock and a fake media element.
 // No real Supabase, no real audio, no network beyond loopback. jsdom has no media engine, so the events below are the ones a
 // browser fires; real playback, widths and orientation are covered by the separate real-browser smoke run.
@@ -1355,8 +1355,8 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
     await until(() => !page.$("login-panel").hidden, "logout");
     const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
     assert.deepEqual(kinds, [
-      "GET /rest/v1/c1_catalog",
       "GET /rest/v1/episodes",
+      "GET /rest/v1/library_catalog",
       "POST /auth/v1/logout",
       "POST /auth/v1/token",
       "POST /storage/v1/object/sign/listening-audio/episodes/…"

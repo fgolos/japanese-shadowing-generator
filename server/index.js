@@ -24,8 +24,8 @@ const { checkLocalRequest } = require("./cloudPublish/uiGuard");
 const { createApprovalStore } = require("./publication/approvalStore");
 const { createPublishService } = require("./cloudPublish/uiService");
 const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
-const { createC1Service } = require("./cloudLibrary/c1Service");
-const { createC1Routes } = require("./cloudLibrary/c1Routes");
+const { createCloudLibraryService } = require("./cloudLibrary/cloudLibraryService");
+const { createCloudLibraryRoutes } = require("./cloudLibrary/cloudLibraryRoutes");
 const { ERROR_CODES } = require("./generation/constants");
 const {
   resolveEpisodePlannerMode,
@@ -171,42 +171,43 @@ function createAppServer(options) {
     return publishRoutes;
   }
 
-  // C1 private cloud library. Off by default. It uses an explicitly configured
+  // CloudLibrary private cloud library. Off by default. It uses an explicitly configured
   // spool/cache outside the checkout and never changes the existing A publish path.
-  let c1Routes = null;
-  let c1Service = null;
-  function getC1Routes() {
-    if (!c1Routes) {
+  let cloudLibraryRoutes = null;
+  let cloudLibraryService = null;
+  let stopCloudLibraryWorker = null;
+  function getCloudLibraryRoutes() {
+    if (!cloudLibraryRoutes) {
       const publishRoutesForToken = getPublishRoutes();
-      c1Service = (options && options.c1Service) || createC1Service({
+      cloudLibraryService = (options && options.cloudLibraryService) || createCloudLibraryService({
         env: effectiveEnv,
         libraryStore,
-        remote: publishService && publishService.c1Commit
+        remote: publishService && publishService.commitCloudLibraryOperation
           ? {
-              commitC1Operation: (operation, readFile) => publishService.c1Commit(operation, readFile),
-              reconcileC1Operation: (operation) => publishService.c1Reconcile(operation),
-              readC1CatalogActive: (episodeId) => publishService.c1ReadActive(episodeId),
-              acceptC1Consent: (categories) => publishService.c1AcceptConsent(categories),
-              revokeC1Consent: () => publishService.c1RevokeConsent()
+              commitCloudLibraryOperation: (operation, readFile) => publishService.commitCloudLibraryOperation(operation, readFile),
+              reconcileCloudLibraryOperation: (operation) => publishService.reconcileCloudLibraryOperation(operation),
+              readCloudLibraryCatalogActive: (episodeId) => publishService.readCloudLibraryActive(episodeId),
+              acceptCloudLibraryConsent: (categories) => publishService.acceptCloudLibraryConsent(categories),
+              revokeCloudLibraryConsent: () => publishService.revokeCloudLibraryConsent()
             }
           : null,
-        spoolRoot: effectiveEnv.C1_CLOUD_SPOOL_ROOT
-          ? path.resolve(effectiveEnv.C1_CLOUD_SPOOL_ROOT)
+        spoolRoot: effectiveEnv.CLOUD_LIBRARY_SPOOL_ROOT
+          ? path.resolve(effectiveEnv.CLOUD_LIBRARY_SPOOL_ROOT)
           : null,
-        cacheRoot: effectiveEnv.C1_CLOUD_CACHE_ROOT
-          ? path.resolve(effectiveEnv.C1_CLOUD_CACHE_ROOT)
+        cacheRoot: effectiveEnv.CLOUD_LIBRARY_CACHE_ROOT
+          ? path.resolve(effectiveEnv.CLOUD_LIBRARY_CACHE_ROOT)
           : null,
-        consentPath: effectiveEnv.C1_CLOUD_CONSENT_PATH
-          ? path.resolve(effectiveEnv.C1_CLOUD_CONSENT_PATH)
+        consentPath: effectiveEnv.CLOUD_LIBRARY_CONSENT_PATH
+          ? path.resolve(effectiveEnv.CLOUD_LIBRARY_CONSENT_PATH)
           : null
       });
-      c1Routes = createC1Routes({ service: c1Service, token: publishRoutesForToken.token });
+      cloudLibraryRoutes = createCloudLibraryRoutes({ service: cloudLibraryService, token: publishRoutesForToken.token });
     }
-    return c1Routes;
+    return cloudLibraryRoutes;
   }
-  function getC1ServiceInstance() {
-    getC1Routes();
-    return c1Service;
+  function getCloudLibraryServiceInstance() {
+    getCloudLibraryRoutes();
+    return cloudLibraryService;
   }
 
   // --- Phase 4: planned (universal) episode runtime composition ---
@@ -307,10 +308,10 @@ function createAppServer(options) {
           audioBuffer
         });
         const lessonId = saveResult && saveResult.lessonId;
-        if (lessonId) {
+        if (lessonId && !args.replaceLessonId) {
           try {
-            const c1 = getC1ServiceInstance();
-            if (await c1.consentStore.isAccepted()) await c1.stageEpisode({ lessonId });
+            const cloudLibrary = getCloudLibraryServiceInstance();
+            if (await cloudLibrary.consentStore.isAccepted()) await cloudLibrary.stageEpisode({ lessonId });
           } catch (_error) {
             // A cloud outage or revoked consent must not change successful local save.
           }
@@ -416,7 +417,7 @@ function createAppServer(options) {
       if (url.pathname.startsWith("/api/publish/") && await getPublishRoutes().handle(req, res, url)) {
         return;
       }
-      if (url.pathname.startsWith("/api/c1/") && await getC1Routes().handle(req, res, url)) {
+      if (url.pathname.startsWith("/api/cloud-library/") && await getCloudLibraryRoutes().handle(req, res, url)) {
         return;
       }
 
@@ -1011,11 +1012,20 @@ function createAppServer(options) {
 
       await serveStatic(req, res, url.pathname, root);
     } catch (_error) {
+      logInfo({
+        event: "http_request_failed",
+        method: req.method,
+        path: String(req.url || "").split("?")[0].slice(0, 200),
+        errorCode: (_error && _error.code) || "INTERNAL_ERROR"
+      });
       sendJson(res, 500, { status: "error", message: "Internal server error" });
     }
   });
   // A signed-in cloud session lives only in memory: end it when the server stops.
-  server.on("close", () => { if (publishService) publishService.closeAll().catch(() => null); });
+  server.on("close", () => {
+    if (stopCloudLibraryWorker) stopCloudLibraryWorker();
+    if (publishService) publishService.closeAll().catch(() => null);
+  });
   return server;
 }
 

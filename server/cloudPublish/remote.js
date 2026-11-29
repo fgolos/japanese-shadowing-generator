@@ -353,54 +353,55 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     throw fail("delete an object", r);
   }
 
-  async function c1OwnerId() {
+  async function cloudLibraryOwnerId() {
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
-    if (!r.ok) throw fail("check the C1 owner", r);
+    if (!r.ok) throw fail("check the CloudLibrary owner", r);
     const rows = r.json();
-    if (!Array.isArray(rows) || rows.length !== 1) throw new PublishError(CODES.NOT_OWNER, "C1 has no unique owner.");
+    if (!Array.isArray(rows) || rows.length !== 1) throw new PublishError(CODES.NOT_OWNER, "CloudLibrary has no unique owner.");
     return rows[0].user_id;
   }
 
-  async function uploadC1Object(ownerId, episodeId, revisionId, relativePath, bytes) {
+  async function uploadCloudLibraryObject(ownerId, episodeId, revisionId, relativePath, bytes) {
     const objectPath = `${ownerId}/${episodeId}/${revisionId}/${encodePath(relativePath)}`;
     const mime = relativePath === "audio.mp3" ? "audio/mpeg"
       : /\.(png|jpe?g|webp)$/i.test(relativePath) ? "application/octet-stream"
       : relativePath.endsWith(".json") ? "application/json"
       : "text/plain";
-    const r = await call("POST", `/storage/v1/object/c1-private-library/${objectPath}`, {
+    const r = await call("POST", `/storage/v1/object/private-library/${objectPath}`, {
       headers: { "Content-Type": mime, "x-upsert": "false" }, body: bytes, long: true
     });
-    if (!r.ok && !looksDuplicate(r)) throw fail("upload a C1 object", r);
-    const readback = await call("GET", `/storage/v1/object/authenticated/c1-private-library/${encodePath(`${ownerId}/${episodeId}/${revisionId}/${relativePath}`)}`, { maxBytes: bytes.length + 1, long: true });
+    if (!r.ok && !looksDuplicate(r)) throw fail("upload a CloudLibrary object", r);
+    const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${encodePath(`${ownerId}/${episodeId}/${revisionId}/${relativePath}`)}`, { maxBytes: bytes.length + 1, long: true });
     if (!readback.ok || readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
-      throw new PublishError(CODES.VERIFY_FAILED, "C1 object readback did not match size and SHA-256.");
+      throw new PublishError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
     }
   }
 
-  async function insertC1Row(resource, row) {
+  async function insertCloudLibraryRow(resource, row) {
     const r = await call("POST", `/rest/v1/${resource}`, { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (!r.ok && !looksDuplicate(r)) throw fail(`write C1 ${resource}`, r);
+    if (!r.ok && !looksDuplicate(r)) throw fail(`write CloudLibrary ${resource}`, r);
   }
 
-  async function commitC1Operation(operation, readFile) {
-    const ownerId = await c1OwnerId();
+  async function commitCloudLibraryOperation(operation, readFile) {
+    const ownerId = await cloudLibraryOwnerId();
     for (const file of operation.files) {
       const bytes = await readFile(file.relativePath);
-      await uploadC1Object(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
+      await uploadCloudLibraryObject(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
     }
-    const manifestSha256 = sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
-    const packageSha256 = sha256Hex(Buffer.concat(operation.files.map((file) =>
-      Buffer.concat([Buffer.from(file.relativePath), Buffer.from(file.sha256, "hex")])
-    )));
-    const syncFile = operation.files.find((file) => file.relativePath === "sync.json");
+    const manifestFile = operation.files.find((file) => file.relativePath === "manifest.json");
+    const manifestSha256 = manifestFile
+      ? sha256Hex(await readFile(manifestFile.relativePath))
+      : sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
+    const packageSha256 = operation.revisionId;
+    const transcriptFile = operation.files.find((file) => file.relativePath === "transcript.json");
     let syncBody = null;
     let syncSha256 = null;
-    if (syncFile) {
-      const syncBytes = await readFile(syncFile.relativePath);
-      syncBody = syncBytes.toString("utf8");
-      syncSha256 = sha256Hex(syncBytes);
+    if (transcriptFile) {
+      const transcriptBytes = await readFile(transcriptFile.relativePath);
+      syncBody = transcriptBytes.toString("utf8");
+      syncSha256 = sha256Hex(transcriptBytes);
     }
-    const rpc = await call("POST", "/rest/v1/rpc/commit_c1_operation", {
+    const rpc = await call("POST", "/rest/v1/rpc/commit_library_operation", {
       headers: jsonHeaders,
       body: JSON.stringify({
         p_operation_id: operation.operationId,
@@ -414,48 +415,55 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         p_audio_bytes: operation.manifest.audioSize,
         p_title: operation.manifest.title || operation.episodeId,
         p_sync_body: syncBody,
-        p_sync_sha256: syncSha256
+        p_sync_sha256: syncSha256,
+        p_duration_sec: operation.manifest.durationSec || null,
+        p_goal: operation.manifest.goal || null,
+        p_intent: operation.manifest.intent || null,
+        p_lesson_number: operation.manifest.lessonNumber || null,
+        p_current_topic_ids: operation.manifest.currentTopicIds || [],
+        p_review_topic_ids: operation.manifest.reviewTopicIds || [],
+        p_requested_topic_ids: operation.manifest.requestedTopicIds || []
       })
     });
-    if (!rpc.ok) throw fail("commit C1 operation", rpc);
+    if (!rpc.ok) throw fail("commit CloudLibrary operation", rpc);
     const receipt = rpc.json();
     if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
       || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
-      throw new PublishError(CODES.PRECONDITION, "C1 commit receipt is missing or inconsistent.");
+      throw new PublishError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
     }
     return { committed: true, receipt };
   }
 
-  async function readC1CatalogActive(episodeId) {
-    const r = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${encodeURIComponent(episodeId)}&select=active_revision`);
-    if (!r.ok) throw fail("read C1 catalog revision", r);
+  async function readCloudLibraryCatalogActive(episodeId) {
+    const r = await call("GET", `/rest/v1/library_catalog?episode_id=eq.${encodeURIComponent(episodeId)}&select=active_revision`);
+    if (!r.ok) throw fail("read CloudLibrary catalog revision", r);
     const rows = r.json();
     return Array.isArray(rows) && rows[0] ? rows[0].active_revision : null;
   }
 
-  async function acceptC1Consent(categories) {
-    const r = await call("POST", "/rest/v1/rpc/accept_c1_consent", {
+  async function acceptCloudLibraryConsent(categories) {
+    const r = await call("POST", "/rest/v1/rpc/accept_library_consent", {
       headers: jsonHeaders,
       body: JSON.stringify({ p_categories: categories })
     });
-    if (!r.ok) throw fail("save C1 consent", r);
+    if (!r.ok) throw fail("save CloudLibrary consent", r);
   }
 
-  async function revokeC1Consent() {
-    const r = await call("POST", "/rest/v1/rpc/revoke_c1_consent", {
+  async function revokeCloudLibraryConsent() {
+    const r = await call("POST", "/rest/v1/rpc/revoke_library_consent", {
       headers: jsonHeaders,
       body: JSON.stringify({})
     });
-    if (!r.ok) throw fail("revoke C1 consent", r);
+    if (!r.ok) throw fail("revoke CloudLibrary consent", r);
   }
 
-  async function reconcileC1Operation(operation) {
-    const r = await call("GET", `/rest/v1/c1_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,updated_at`);
-    if (!r.ok) throw fail("reconcile C1 operation", r);
+  async function reconcileCloudLibraryOperation(operation) {
+    const r = await call("GET", `/rest/v1/library_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,updated_at`);
+    if (!r.ok) throw fail("reconcile CloudLibrary operation", r);
     const rows = r.json();
     if (!Array.isArray(rows) || !rows[0]) return { committed: false };
-    const catalogR = await call("GET", `/rest/v1/c1_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
-    if (!catalogR.ok) throw fail("reconcile C1 catalog", catalogR);
+    const catalogR = await call("GET", `/rest/v1/library_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
+    if (!catalogR.ok) throw fail("reconcile CloudLibrary catalog", catalogR);
     const catalogRows = catalogR.json();
     const activeMatches = Array.isArray(catalogRows) && catalogRows[0]
       && catalogRows[0].active_revision === operation.revisionId;
@@ -468,7 +476,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
-    commitC1Operation, reconcileC1Operation, readC1CatalogActive, acceptC1Consent, revokeC1Consent
+    commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };
 }
 

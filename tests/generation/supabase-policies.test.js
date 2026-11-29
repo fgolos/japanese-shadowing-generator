@@ -29,7 +29,7 @@ test("migrations are ordered, have a matching rollback, and are non-empty", () =
     "20261120000100_private_catalog.sql",
     "20261120000200_owner_write.sql",
     "20261121000100_episode_transcripts.sql",
-    "20261129000100_c1_cloud_library.sql"
+    "20261129000200_cloud_library.sql"
   ]);
   for (const name of MIGRATIONS) {
     assert.ok(stripComments(readSql("migrations", name)).trim().length > 0);
@@ -57,13 +57,13 @@ test("every public table enables RLS, drops default API grants, and the bucket i
   const tables = [...all.matchAll(/create table(?: if not exists)? public\.(\w+)/gi)].map((m) => m[1]);
   assert.deepEqual(tables.sort(), [
     "app_owner",
-    "c1_catalog",
-    "c1_consents",
-    "c1_operations",
-    "c1_revisions",
-    "c1_transcripts",
     "episode_transcripts",
-    "episodes"
+    "episodes",
+    "library_catalog",
+    "library_consents",
+    "library_operations",
+    "library_revisions",
+    "library_transcripts"
   ]);
   for (const table of tables) {
     assert.match(all, new RegExp(`alter table public\\.${table} enable row level security`, "i"), `${table} enables RLS`);
@@ -71,12 +71,12 @@ test("every public table enables RLS, drops default API grants, and the bucket i
     assert.doesNotMatch(all, new RegExp(`grant[^;]*on public\\.${table}[^;]*to[^;]*\\banon\\b`, "i"));
   }
   assert.match(all, /values \('listening-audio', 'listening-audio', false, 52428800, array\['audio\/mpeg'\]\)/);
-  assert.match(all, /values \('c1-private-library', 'c1-private-library', false, 52428800/i);
+  assert.match(all, /values \('private-library', 'private-library', false, 52428800/i);
   const securityDefiners = [...all.matchAll(/create or replace function ([^(]+)[^;]*security definer/gi)].map((m) => m[1].trim());
   assert.deepEqual(securityDefiners.sort(), [
-    "public.accept_c1_consent",
-    "public.commit_c1_operation",
-    "public.revoke_c1_consent"
+    "public.accept_library_consent",
+    "public.commit_library_operation",
+    "public.revoke_library_consent"
   ]);
   assert.doesNotMatch(all, /service_role/i, "the migrations never mention the service role");
 });
@@ -337,7 +337,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
 
   await t.test("the full rollback leaves nothing behind, and the migrations can be applied again", () => {
     must("postgres", "create database rollback_all template base");
-    must("rollback_all", readSql("rollback", "20261129000100_c1_cloud_library_down.sql"));
+    must("rollback_all", readSql("rollback", "20261129000200_cloud_library_down.sql"));
     must("rollback_all", readSql("rollback", "20261121000100_episode_transcripts_down.sql"));
     must("rollback_all", readSql("rollback", "20261120000200_owner_write_down.sql"));
     must("rollback_all", "delete from storage.objects; delete from storage.buckets where id = 'listening-audio';");

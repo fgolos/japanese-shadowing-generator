@@ -714,28 +714,28 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     await removeOperation(String(operationId || ""));
   }
 
-  function c1Commit(operation, readFile) {
-    return useOwner((o) => o.remote.commitC1Operation(operation, readFile));
+  function commitCloudLibraryOperation(operation, readFile) {
+    return useOwner((o) => o.remote.commitCloudLibraryOperation(operation, readFile));
   }
 
-  function c1Reconcile(operation) {
-    return useOwner((o) => o.remote.reconcileC1Operation(operation));
+  function reconcileCloudLibraryOperation(operation) {
+    return useOwner((o) => o.remote.reconcileCloudLibraryOperation(operation));
   }
 
-  function c1ReadActive(episodeId) {
-    return useOwner((o) => o.remote.readC1CatalogActive(episodeId));
+  function readCloudLibraryActive(episodeId) {
+    return useOwner((o) => o.remote.readCloudLibraryCatalogActive(episodeId));
   }
 
-  function c1AcceptConsent(categories) {
-    return useOwner((o) => o.remote.acceptC1Consent(categories));
+  function acceptCloudLibraryConsent(categories) {
+    return useOwner((o) => o.remote.acceptCloudLibraryConsent(categories));
   }
 
-  function c1RevokeConsent() {
-    return useOwner((o) => o.remote.revokeC1Consent());
+  function revokeCloudLibraryConsent() {
+    return useOwner((o) => o.remote.revokeCloudLibraryConsent());
   }
 
   return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll,
-    c1Commit, c1Reconcile, c1ReadActive, c1AcceptConsent, c1RevokeConsent,
+    commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent,
     STATUS, UUID_PATTERN
   };
 }

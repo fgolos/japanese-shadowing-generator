@@ -35,52 +35,56 @@ function readJson(req) {
   });
 }
 
-function createC1Routes({ service, token = newToken() }) {
+function createCloudLibraryRoutes({ service, token = newToken() }) {
+  let workerStarted = false;
   async function handle(req, res, url) {
-    if (!url.pathname.startsWith("/api/c1/")) return false;
+    if (!url.pathname.startsWith("/api/cloud-library/")) return false;
     const isWrite = req.method !== "GET";
     const guard = checkLocalRequest(req, { needsToken: isWrite, token, isWrite });
     if (!guard.ok) {
-      send(res, 403, { status: "error", code: "C1_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
+      send(res, 403, { status: "error", code: "CloudLibrary_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
       return true;
     }
     try {
-      if (req.method === "GET" && url.pathname === "/api/c1/status") {
+      if (req.method === "GET" && url.pathname === "/api/cloud-library/status") {
+        if (!workerStarted && typeof service.startWorker === "function") {
+          workerStarted = true;
+          service.startWorker();
+        }
         send(res, 200, await service.status());
         return true;
       }
-      if (req.method === "POST" && url.pathname === "/api/c1/consent") {
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/consent") {
         const body = await readJson(req);
         send(res, 200, await service.acceptConsent(body.categories));
         return true;
       }
-      if (req.method === "POST" && url.pathname === "/api/c1/consent/revoke") {
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/consent/revoke") {
         await readJson(req);
         send(res, 200, await service.revokeConsent());
         return true;
       }
-      if (req.method === "POST" && url.pathname === "/api/c1/episodes/stage") {
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/episodes/stage") {
         const body = await readJson(req);
         send(res, 200, await service.stageEpisode({ lessonId: body.lessonId }));
         return true;
       }
-      if (req.method === "POST" && url.pathname === "/api/c1/operations/retry") {
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/operations/retry") {
         const body = await readJson(req);
         send(res, 200, await service.retryOperation(body.operationId));
         return true;
       }
-      if (req.method === "POST" && url.pathname === "/api/c1/operations/reconcile") {
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/operations/reconcile") {
         const body = await readJson(req);
         send(res, 200, await service.reconcileOperation(body.operationId));
         return true;
       }
-      send(res, 404, { status: "error", code: "C1_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
+      send(res, 404, { status: "error", code: "CloudLibrary_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
     } catch (error) {
       send(res, 422, {
         status: "error",
-        code: "C1_ERROR",
-        userMessage: "Облачная операция не выполнена. Ничего не было потеряно; проверьте ожидаемую ревизию и повторите.",
-        detail: String(error && error.message ? error.message : error).slice(0, 300)
+        code: "CloudLibrary_ERROR",
+        userMessage: "Облачная операция не выполнена. Повторите безопасно после проверки состояния."
       });
     }
     return true;
@@ -88,4 +92,4 @@ function createC1Routes({ service, token = newToken() }) {
   return { handle, token, TOKEN_HEADER };
 }
 
-module.exports = { createC1Routes, TOKEN_HEADER };
+module.exports = { createCloudLibraryRoutes, TOKEN_HEADER };

@@ -8,21 +8,21 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const {
-  createC1ConsentStore,
-  createC1SpoolStore,
-  createC1CacheStore
-} = require("../../server/cloudLibrary/c1Store");
-const { createC1Service } = require("../../server/cloudLibrary/c1Service");
+  createCloudLibraryConsentStore,
+  createCloudLibrarySpoolStore,
+  createCloudLibraryCacheStore
+} = require("../../server/cloudLibrary/cloudLibraryStore");
+const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
 
 async function tempRoot(t) {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "c1-test-"));
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "cloudLibrary-test-"));
   t.after(() => fsp.rm(root, { recursive: true, force: true }));
   return root;
 }
 
-test("C1 consent is versioned and revocation fails closed", async (t) => {
+test("CloudLibrary consent is versioned and revocation fails closed", async (t) => {
   const root = await tempRoot(t);
-  const store = createC1ConsentStore({ consentPath: path.join(root, "consent.json") });
+  const store = createCloudLibraryConsentStore({ consentPath: path.join(root, "consent.json") });
   assert.equal(await store.isAccepted(), false);
   await store.accept([
     "private_episode_audio",
@@ -36,9 +36,9 @@ test("C1 consent is versioned and revocation fails closed", async (t) => {
   assert.equal(await store.isAccepted(), false);
 });
 
-test("C1 spool stages exact files, verifies hashes and is idempotent", async (t) => {
+test("CloudLibrary spool stages exact files, verifies hashes and is idempotent", async (t) => {
   const root = await tempRoot(t);
-  const store = createC1SpoolStore({ spoolRoot: root });
+  const store = createCloudLibrarySpoolStore({ spoolRoot: root });
   const operationId = crypto.randomUUID();
   const bytes = Buffer.from("synthetic mp3");
   const first = await store.stageOperation({
@@ -59,32 +59,33 @@ test("C1 spool stages exact files, verifies hashes and is idempotent", async (t)
   assert.deepEqual(await store.readFile(operationId, "audio.mp3"), bytes);
 });
 
-test("C1 spool rejects unsafe paths", async (t) => {
+test("CloudLibrary spool rejects unsafe paths", async (t) => {
   const root = await tempRoot(t);
-  const store = createC1SpoolStore({ spoolRoot: root });
+  const store = createCloudLibrarySpoolStore({ spoolRoot: root });
   await assert.rejects(() => store.stageOperation({
     operationId: crypto.randomUUID(),
     episodeId: crypto.randomUUID(),
     revisionId: crypto.createHash("sha256").update("x").digest("hex"),
     files: [{ relativePath: "../escape.txt", bytes: Buffer.from("no") }]
-  }), /Unsafe C1 spool/);
+  }), /Unsafe CloudLibrary spool/);
 });
 
-test("C1 cache evicts oldest bytes and sign-out clears owner", async (t) => {
+test("CloudLibrary cache evicts oldest bytes and sign-out clears owner", async (t) => {
   const root = await tempRoot(t);
-  const store = createC1CacheStore({ cacheRoot: root, maxBytes: 8 });
-  await store.write({ ownerId: "owner", revisionId: "r1", relativePath: "a.bin", bytes: Buffer.alloc(6, 1) });
-  await store.write({ ownerId: "owner", revisionId: "r2", relativePath: "b.bin", bytes: Buffer.alloc(6, 2) });
-  await assert.rejects(() => store.read({ ownerId: "owner", revisionId: "r1", relativePath: "a.bin" }), /ENOENT/);
-  await store.write({ ownerId: "owner", revisionId: "r3", relativePath: "c.bin", bytes: Buffer.from("123456") });
-  await store.clearOwner("owner");
-  await assert.rejects(() => store.read({ ownerId: "owner", revisionId: "r3", relativePath: "c.bin" }), /ENOENT/);
+  const store = createCloudLibraryCacheStore({ cacheRoot: root, maxBytes: 8 });
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  await store.write({ ownerId, revisionId: "1".repeat(64), relativePath: "a.bin", bytes: Buffer.alloc(6, 1) });
+  await store.write({ ownerId, revisionId: "2".repeat(64), relativePath: "b.bin", bytes: Buffer.alloc(6, 2) });
+  await assert.rejects(() => store.read({ ownerId, revisionId: "1".repeat(64), relativePath: "a.bin" }), /ENOENT/);
+  await store.write({ ownerId, revisionId: "3".repeat(64), relativePath: "c.bin", bytes: Buffer.from("123456") });
+  await store.clearOwner(ownerId);
+  await assert.rejects(() => store.read({ ownerId, revisionId: "3".repeat(64), relativePath: "c.bin" }), /ENOENT/);
 });
 
-test("C1 service fails closed when disabled or consent is absent", async (t) => {
+test("CloudLibrary service fails closed when disabled or consent is absent", async (t) => {
   const root = await tempRoot(t);
-  const service = createC1Service({
-    env: { C1_CLOUD_LIBRARY_ENABLED: "0" },
+  const service = createCloudLibraryService({
+    env: { CLOUD_LIBRARY_ENABLED: "0" },
     libraryStore: {},
     spoolRoot: path.join(root, "spool"),
     cacheRoot: path.join(root, "cache"),
@@ -95,10 +96,10 @@ test("C1 service fails closed when disabled or consent is absent", async (t) => 
   await assert.rejects(() => service.stageEpisode({ lessonId: crypto.randomUUID() }), /disabled/);
 });
 
-test("C1 retry does not report committed when the remote receipt is missing", async (t) => {
+test("CloudLibrary retry does not report committed when the remote receipt is missing", async (t) => {
   const root = await tempRoot(t);
   const operationId = crypto.randomUUID();
-  const spool = createC1SpoolStore({ spoolRoot: root });
+  const spool = createCloudLibrarySpoolStore({ spoolRoot: root });
   await spool.stageOperation({
     operationId,
     episodeId: crypto.randomUUID(),
@@ -107,7 +108,7 @@ test("C1 retry does not report committed when the remote receipt is missing", as
     files: [{ relativePath: "audio.mp3", bytes: Buffer.from("mp3") }]
   });
   const consentPath = path.join(root, "consent.json");
-  const consent = createC1ConsentStore({ consentPath });
+  const consent = createCloudLibraryConsentStore({ consentPath });
   await consent.accept([
     "private_episode_audio",
     "source_text_and_images",
@@ -115,12 +116,12 @@ test("C1 retry does not report committed when the remote receipt is missing", as
     "study_context_and_source_settings",
     "diagnostics"
   ]);
-  const service = createC1Service({
-    env: { C1_CLOUD_LIBRARY_ENABLED: "1", C1_CLOUD_SPOOL_ROOT: root },
+  const service = createCloudLibraryService({
+    env: { CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_SPOOL_ROOT: root },
     libraryStore: {},
     spoolRoot: root,
     consentPath,
-    remote: { commitC1Operation: async () => null }
+    remote: { commitCloudLibraryOperation: async () => null }
   });
   await assert.rejects(() => service.retryOperation(operationId), /missing|acknowledgement/i);
   const failed = await service.spoolStore.readOperation(operationId);

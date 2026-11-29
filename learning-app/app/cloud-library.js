@@ -52,7 +52,7 @@
 
     let token = null;
     let config = null;
-    let c1Token = null;
+    let cloudLibraryToken = null;
     const state = {
       loaded: false,          // the server has answered at least once
       configured: false,      // SUPABASE_URL, key and e-mail are set in .env
@@ -64,7 +64,7 @@
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
       message: "",            // the last problem, in Russian, for the account bar
-      c1: { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] }
+      cloudLibrary: { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] }
     };
 
     async function request(method, path, body) {
@@ -172,7 +172,7 @@
         await loadConfig();
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
-        await loadC1();
+        await loadCloudLibrary();
         if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
         else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
@@ -185,7 +185,7 @@
       state.session = payload.session;
       state.message = "";
       watchExpiry();
-      await loadC1();
+      await loadCloudLibrary();
       onChange();
       return payload.session;
     }
@@ -250,11 +250,11 @@
       return "Статусы не проверены.";
     }
 
-    async function loadC1() {
+    async function loadCloudLibrary() {
       try {
-        const status = await callFetch("/api/c1/status", { method: "GET", headers: {} }).then(function (response) { return response.json(); });
+        const status = await callFetch("/api/cloud-library/status", { method: "GET", headers: {} }).then(function (response) { return response.json(); });
         if (status && status.status !== "error") {
-          state.c1 = {
+          state.cloudLibrary = {
             enabled: Boolean(status.enabled),
             consentAccepted: Boolean(status.consentAccepted),
             consent: status.consent || null,
@@ -263,57 +263,58 @@
           onChange();
         }
       } catch (_error) {
-        // C1 is opt-in; an unavailable or disabled C1 endpoint never changes A.
+        // Cloud library is opt-in; an unavailable or disabled endpoint never changes A.
       }
     }
 
-    async function c1Request(method, path, body) {
+    async function cloudLibraryRequest(method, path, body) {
       await loadConfig();
-      c1Token = token;
+      cloudLibraryToken = token;
       const response = await callFetch(path, {
         method: method,
-        headers: { "Content-Type": "application/json", "X-Publish-Token": c1Token || "" },
+        headers: { "Content-Type": "application/json", "X-Publish-Token": cloudLibraryToken || "" },
         body: JSON.stringify(body || {})
       });
       let payload = await response.json().catch(function () { return null; });
       if (!response.ok || !payload || payload.status === "error") {
-        throw { code: (payload && payload.code) || "C1_ERROR", userMessage: (payload && payload.userMessage) || "Облачная операция не выполнена." };
+        throw { code: (payload && payload.code) || "CLOUD_LIBRARY_ERROR", userMessage: (payload && payload.userMessage) || "Облачная операция не выполнена." };
       }
       return payload;
     }
 
-    async function acceptC1Consent() {
-      await loadC1();
-      await c1Request("POST", "/api/c1/consent", { accepted: true, categories: [
+    async function acceptCloudLibraryConsent() {
+      await loadCloudLibrary();
+      await cloudLibraryRequest("POST", "/api/cloud-library/consent", { accepted: true, categories: [
         "private_episode_audio",
         "source_text_and_images",
         "generation_script_sync_and_metadata",
         "study_context_and_source_settings",
         "diagnostics"
       ] });
-      await loadC1();
+      await loadCloudLibrary();
     }
 
-    async function revokeC1Consent() {
-      await c1Request("POST", "/api/c1/consent/revoke", { revoked: true });
-      await loadC1();
+    async function revokeCloudLibraryConsent() {
+      await cloudLibraryRequest("POST", "/api/cloud-library/consent/revoke", { revoked: true });
+      await loadCloudLibrary();
     }
 
-    async function stageC1Episode(lessonId) {
-      await loadC1();
-      return c1Request("POST", "/api/c1/episodes/stage", { lessonId: lessonId });
+    async function stageCloudLibraryEpisode(lessonId) {
+      await loadCloudLibrary();
+      return cloudLibraryRequest("POST", "/api/cloud-library/episodes/stage", { lessonId: lessonId });
     }
 
-    async function retryC1Operation(operationId) {
-      return c1Request("POST", "/api/c1/operations/retry", { operationId: operationId });
+    async function retryCloudLibraryOperation(operationId) {
+      return cloudLibraryRequest("POST", "/api/cloud-library/operations/retry", { operationId: operationId });
     }
 
-    async function reconcileC1Operation(operationId) {
-      return c1Request("POST", "/api/c1/operations/reconcile", { operationId: operationId });
+    async function reconcileCloudLibraryOperation(operationId) {
+      return cloudLibraryRequest("POST", "/api/cloud-library/operations/reconcile", { operationId: operationId });
     }
 
     return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers,
-      loadC1, acceptC1Consent, revokeC1Consent, stageC1Episode, retryC1Operation, reconcileC1Operation,
+      loadCloudLibrary, acceptCloudLibraryConsent, revokeCloudLibraryConsent, stageCloudLibraryEpisode,
+      retryCloudLibraryOperation, reconcileCloudLibraryOperation,
       state, config: function () { return config; } };
   }
 
