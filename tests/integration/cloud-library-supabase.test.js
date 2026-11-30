@@ -159,14 +159,21 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
   const undo = { operationId: randomUUID(), episodeId: lessonId, binding: op.binding,
     expectedCatalogRevision: winner.revisionId, revisionId: op.revisionId, isRollback: true, manifestSha256: descriptor.manifestSha256 };
+  async function assertRolledBack(step) {
+    assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), op.revisionId, `${step}: targeted catalog read`);
+    const matches = (await remote.listCloudLibraryCatalog()).filter(r => r.episode_id === lessonId);
+    assert.equal(matches.length, 1, `${step}: rolled-back episode must occur exactly once`);
+    const [active] = matches;
+    assert.equal(active.active_revision, op.revisionId, `${step}: active revision`);
+    assert.equal(active.previous_revision, winner.revisionId, `${step}: previous revision`);
+    assert.equal(active.manifest_sha256, descriptor.manifestSha256, `${step}: active manifest`);
+  }
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
+  await assertRolledBack("initial rollback");
   assert.equal((await remote.reconcileCloudLibraryOperation(undo)).committed, true);
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
   await assert.rejects(remote.rollbackCloudLibraryOperation({ ...undo, operationId: randomUUID() }));
-  const [active] = await remote.listCloudLibraryCatalog();
-  assert.equal(active.active_revision, op.revisionId);
-  assert.equal(active.previous_revision, winner.revisionId);
-  assert.equal(active.manifest_sha256, descriptor.manifestSha256);
+  await assertRolledBack("receipt replay and rejected stale rollback");
   await service.revokeConsent();
   await assert.rejects(rpc(rpcBody), /LIBRARY_CONSENT_REQUIRED/);
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), op.revisionId, "revocation keeps committed data");
