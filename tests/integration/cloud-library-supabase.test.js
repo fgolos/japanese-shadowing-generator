@@ -160,7 +160,21 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const undo = { operationId: randomUUID(), episodeId: lessonId, binding: op.binding,
     expectedCatalogRevision: winner.revisionId, revisionId: op.revisionId, isRollback: true, manifestSha256: descriptor.manifestSha256 };
   async function assertRolledBack(step) {
-    assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), op.revisionId, `${step}: targeted catalog read`);
+    const pointer = await remote.readCloudLibraryCatalogActive(lessonId);
+    if (pointer !== op.revisionId) {
+      // Distinguish a stale REST read from an uncommitted switch on the disposable primary.
+      // Report only booleans, never account IDs, object paths, or package contents.
+      const state = execFileSync("docker", ["exec", "-i", "supabase_db_cloud-library-ci", "psql", "-XAt",
+        "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], { encoding: "utf8", input: `
+        select json_build_object('activeIsTarget', c.active_revision = '${op.revisionId}',
+          'activeIsWinner', c.active_revision = '${winner.revisionId}',
+          'previousIsWinner', c.previous_revision = '${winner.revisionId}',
+          'receiptMatches', exists(select from public.library_operations o where o.operation_id = '${undo.operationId}'
+            and o.episode_id = c.episode_id and o.is_rollback and o.expected_revision = '${op.revisionId}'
+            and o.state = 'committed'))
+          from public.library_catalog c where c.episode_id = '${lessonId}';` }).trim();
+      assert.fail(`${step}: wrong targeted catalog revision; primary=${state}`);
+    }
     const matches = (await remote.listCloudLibraryCatalog()).filter(r => r.episode_id === lessonId);
     assert.equal(matches.length, 1, `${step}: rolled-back episode must occur exactly once`);
     const [active] = matches;
