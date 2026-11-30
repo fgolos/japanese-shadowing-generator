@@ -29,6 +29,7 @@ const LIBRARY_ERROR_CODES = {
   LESSON_REPLACE_FAILED: "LIBRARY_LESSON_REPLACE_FAILED",
   LESSON_RESTORE_FAILED: "LIBRARY_LESSON_RESTORE_FAILED",
   PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND",
+  CLOUD_OWNED: "LIBRARY_CLOUD_OWNED",
   AUDIO_NOT_FOUND: "LIBRARY_AUDIO_NOT_FOUND",
   REVISION_NOT_FOUND: "LIBRARY_REVISION_NOT_FOUND"
 };
@@ -1379,7 +1380,23 @@ function createLibraryStore(options) {
     await writePackageVersions(lessonDir, versions);
   }
 
-  async function saveLessonPackage(input) {
+  async function isCloudLibraryOwned(lessonId) {
+    try {
+      await fsp.lstat(path.join(getLessonDir(lessonId), "cloud-library-owned"));
+      return true;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  }
+
+  async function requireLocalOwnership(lessonId) {
+    if (await isCloudLibraryOwned(lessonId)) {
+      throw createError(LIBRARY_ERROR_CODES.CLOUD_OWNED, "Cloud library episodes cannot be changed through the local library.");
+    }
+  }
+
+  async function saveLessonPackage(input, { cloudLibraryOwned = false } = {}) {
     const storageKind = validatePackageInput(input);
     const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
     const study = prepareStudyForStorage(input.study);
@@ -1447,6 +1464,10 @@ function createLibraryStore(options) {
         preparedSourceInputs,
         study
       });
+
+      if (cloudLibraryOwned) {
+        await fsp.writeFile(path.join(tempDir, "cloud-library-owned"), "", { flag: "wx" });
+      }
 
       // Test hook: allow test to inject failure before rename
       if (onBeforeRename) {
@@ -1943,6 +1964,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
         const versionsBefore = await readPackageVersions(lessonDir);
 
@@ -2029,6 +2051,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
         const versionsBefore = await readPackageVersions(lessonDir);
         if (versionsBefore.previousVersionId === null) {
@@ -2267,6 +2290,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
 
         // Hard delete: remove the folder (every version and all saved source
@@ -2315,6 +2339,7 @@ function createLibraryStore(options) {
 
       return await withLessonLock(validatedId, () => withIndexLock(async () => {
         // Read index and find the lesson entry
+        await requireLocalOwnership(validatedId);
         const indexContent = await readIndex();
         const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
 
@@ -2391,6 +2416,7 @@ function createLibraryStore(options) {
   return {
     libraryRoot,
     saveLessonPackage,
+    isCloudLibraryOwned,
     replaceLessonPackage,
     restorePreviousLessonVersion,
     getLessonVersionState,

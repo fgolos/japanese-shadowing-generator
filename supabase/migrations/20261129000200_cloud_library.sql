@@ -259,8 +259,12 @@ begin
     p_operation_id, p_episode_id, v_owner, p_expected_revision,
     p_expected_catalog_revision, 'committing', p_manifest_sha256
   )
-  on conflict (operation_id) do update
-  set state = 'committing', updated_at = now();
+  on conflict on constraint library_operations_pkey do update
+  set state = 'committing', updated_at = now()
+  where public.library_operations.owner_id = v_owner;
+  if not found then
+    raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = '40001';
+  end if;
 
   insert into public.library_revisions (
     episode_id, revision, owner_id, package_sha256, manifest_sha256,
@@ -338,9 +342,9 @@ begin
     end if;
   end if;
 
-  update public.library_operations
+  update public.library_operations as o
   set state = 'committed', updated_at = now()
-  where operation_id = p_operation_id and owner_id = v_owner;
+  where o.operation_id = p_operation_id and o.owner_id = v_owner;
 
   return query
   select p_operation_id, 'committed'::text, p_manifest_sha256;

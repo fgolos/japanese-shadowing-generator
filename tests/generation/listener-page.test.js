@@ -1356,7 +1356,6 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
     const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
     assert.deepEqual(kinds, [
       "GET /rest/v1/episodes",
-      "GET /rest/v1/library_catalog",
       "POST /auth/v1/logout",
       "POST /auth/v1/token",
       "POST /storage/v1/object/sign/listening-audio/episodes/…"

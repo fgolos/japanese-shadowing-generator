@@ -89,7 +89,8 @@
     setStatus(text.configMissing, true);
   } else {
     try {
-      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore });
+      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore,
+        cloudLibraryEnabled: config.cloudLibraryEnabled === true });
     } catch (error) {
       setStatus(error.message, true);
     }

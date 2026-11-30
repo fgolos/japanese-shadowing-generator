@@ -68,6 +68,21 @@ test("CloudLibrary spool rejects unsafe paths", async (t) => {
     revisionId: crypto.createHash("sha256").update("x").digest("hex"),
     files: [{ relativePath: "../escape.txt", bytes: Buffer.from("no") }]
   }), /Unsafe CloudLibrary spool/);
+  assert.deepEqual(await store.listOperations(), []);
+});
+
+test("CloudLibrary publishes one complete spool record on concurrent staging", async (t) => {
+  const root = await tempRoot(t);
+  const store = createCloudLibrarySpoolStore({ spoolRoot: root });
+  const bytes = Buffer.from("source");
+  const operation = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(),
+    revisionId: crypto.createHash("sha256").update(bytes).digest("hex"),
+    files: [{ relativePath: "source-inputs/text.json", bytes }] };
+  await Promise.all([store.stageOperation(operation), store.stageOperation(operation)]);
+  const restarted = createCloudLibrarySpoolStore({ spoolRoot: root });
+  assert.equal((await restarted.listOperations()).length, 1);
+  assert.deepEqual(await restarted.readFile(operation.operationId, operation.files[0].relativePath), bytes);
+  await assert.rejects(() => restarted.stageOperation({ ...operation, files: [] }), /conflict/i);
 });
 
 test("CloudLibrary cache evicts oldest bytes and sign-out clears owner", async (t) => {
@@ -90,6 +105,26 @@ test("CloudLibrary service fails closed when disabled or consent is absent", asy
     spoolRoot: path.join(root, "spool"),
     cacheRoot: path.join(root, "cache"),
     consentPath: path.join(root, "consent.json")
+  });
+
+  test("CloudLibrary stops local transfers before trying to revoke remotely while offline", async (t) => {
+    const root = await tempRoot(t);
+    const config = { env: { CLOUD_LIBRARY_ENABLED: "1" }, spoolRoot: path.join(root, "spool"),
+      cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "consent.json") };
+    const categories = require("../../server/cloudLibrary/cloudLibraryStore").CONSENT_CATEGORIES;
+    const offline = createCloudLibraryService(config);
+    await assert.rejects(offline.acceptConsent(categories), /owner session/);
+    const service = createCloudLibraryService({ ...config, remote: {
+      acceptCloudLibraryConsent: async () => {},
+      revokeCloudLibraryConsent: async () => {
+        assert.equal(await offline.shouldOwnNewEpisode(), false);
+        throw new Error("offline");
+      }
+    } });
+    await service.acceptConsent(categories);
+    assert.equal(await service.shouldOwnNewEpisode(), true);
+    await assert.rejects(service.revokeConsent(), /offline/);
+    await assert.rejects(offline.retryOperation(crypto.randomUUID()), /consent/);
   });
   assert.equal((await service.status()).enabled, false);
   await assert.rejects(() => service.acceptConsent(), /disabled/);
@@ -129,7 +164,7 @@ test("CloudLibrary retry does not report committed when the remote receipt is mi
   assert.match(failed.lastError, /receipt/i);
 });
 
-test("CloudLibrary rejects staging a pre-existing A lesson unless it was created by this server run", async (t) => {
+test("CloudLibrary rejects staging an existing local-only lesson even after consent", async (t) => {
   const root = await tempRoot(t);
   const lessonId = crypto.randomUUID();
   const consentPath = path.join(root, "consent.json");
@@ -144,6 +179,7 @@ test("CloudLibrary rejects staging a pre-existing A lesson unless it was created
   const service = createCloudLibraryService({
     env: { CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_SPOOL_ROOT: root },
     libraryStore: {
+      isCloudLibraryOwned: async () => false,
       readLesson: async () => ({ lessonId }),
       getLessonAudioFile: async () => ({ filePath: path.join(root, "missing.mp3") })
     },
@@ -153,25 +189,42 @@ test("CloudLibrary rejects staging a pre-existing A lesson unless it was created
   await assert.rejects(() => service.stageEpisode({ lessonId }), /Only newly created episodes|only newly created/i);
 });
 
-test("CloudLibrary package manifest inventory covers exact payload files and not itself", async () => {
-  const files = [
-    { relativePath: "audio.mp3", bytes: Buffer.from("synthetic mp3") },
-    { relativePath: "transcript.json", bytes: Buffer.from("{\"revision\":\"r1\"}") }
-  ];
-  const payloadSha = crypto.createHash("sha256").update(Buffer.concat([
-    Buffer.from("episode:r1:"),
-    ...files.map((file) => Buffer.concat([
-      Buffer.from(file.relativePath),
-      crypto.createHash("sha256").update(file.bytes).digest(),
-      file.bytes
-    ]))
-  ])).digest("hex");
-  assert.match(payloadSha, /^[0-9a-f]{64}$/);
-  const inventory = files.map((file) => ({
-    relativePath: file.relativePath,
-    size: file.bytes.length,
-    sha256: crypto.createHash("sha256").update(file.bytes).digest("hex")
-  }));
-  assert.deepEqual(inventory.map((entry) => entry.relativePath).sort(), ["audio.mp3", "transcript.json"]);
-  assert.equal(inventory.some((entry) => entry.relativePath === "manifest.json"), false);
+test("CloudLibrary stages real audio metadata and distinguishes edits with unchanged audio", async (t) => {
+  const root = await tempRoot(t);
+  const lessonId = crypto.randomUUID();
+  const filePath = path.join(root, "fixture.mp3");
+  require("node:child_process").execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+    "sine=frequency=440:duration=1", "-codec:a", "libmp3lame", filePath]);
+  const audio = await fsp.readFile(filePath);
+  const record = { storageKind: "episode_real_package", title: "Synthetic lesson", metadata: { durationSec: 1, goal: "reading" } };
+  const service = createCloudLibraryService({
+    env: { CLOUD_LIBRARY_ENABLED: "1" },
+    spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"),
+    libraryStore: {
+      isCloudLibraryOwned: async id => id === lessonId,
+      readLesson: async () => record,
+      getLessonAudioFile: async () => ({ filePath }),
+      readLessonTranscript: async () => ({ episode: { sections: [{ steps: [{ text: "こんにちは" }] }] },
+        sync: { durationMs: 1000, instances: [] } })
+    }
+  });
+  await service.consentStore.accept(require("../../server/cloudLibrary/cloudLibraryStore").CONSENT_CATEGORIES);
+  const first = await service.stageEpisode({ lessonId });
+  const read = (name) => service.spoolStore.readFile(first.operationId, name);
+  const manifest = JSON.parse(await read("manifest.json"));
+  assert.equal(manifest.audioSize, audio.length);
+  assert.equal(manifest.audioSha256, crypto.createHash("sha256").update(audio).digest("hex"));
+  assert.equal(manifest.durationSec, 1);
+  assert.equal(manifest.goal, "reading");
+  assert.equal(JSON.parse(await read("transcript.json")).revision, first.revisionId);
+  assert.deepEqual(manifest.files.map(f => f.relativePath).sort(),
+    first.files.map(f => f.relativePath).filter(name => name !== "manifest.json").sort());
+  for (const entry of manifest.files) {
+    const bytes = await read(entry.relativePath);
+    assert.equal(entry.size, bytes.length);
+    assert.equal(entry.sha256, crypto.createHash("sha256").update(bytes).digest("hex"));
+  }
+  assert.equal((await service.stageEpisode({ lessonId })).operationId, first.operationId);
+  record.metadata.goal = "speaking";
+  assert.notEqual((await service.stageEpisode({ lessonId })).revisionId, first.revisionId);
 });

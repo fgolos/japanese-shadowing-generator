@@ -41,6 +41,16 @@ test("the project URL must be https (loopback http allowed for the local mock) w
 
 // ---- the client against the mock ------------------------------------------------------------
 
+test("an enabled cloud catalog outage is not an empty library; unlisted private audio cannot be signed", async () => {
+  const client = lite.createClient({
+    url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryEnabled: true,
+    store: { get: () => ({ access_token: "synthetic", expires_at: 4e9, user: { id: "synthetic" } }) },
+    fetchImpl: async url => new Response("[]", { status: url.includes("/library_catalog?") ? 503 : 200 })
+  });
+  await assert.rejects(client.listEpisodes(), err => err.status === 503);
+  await assert.rejects(client.signAudio("arbitrary/audio.mp3"), err => err.code === "bad_audio_path");
+});
+
 async function withSeededMock(options, fn) {
   const mock = await startMockSupabase(options);
   try {

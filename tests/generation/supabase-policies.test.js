@@ -216,6 +216,10 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
   must("postgres", "create database base");
   applyAll("base");
 
+  await t.test("the cloud library owner receives the same committed receipt on retry", () => {
+    must("base", readSql("tests", "cloud-library-commit.sql"));
+  });
+
   await t.test("the policies apply to a clean project and the shim matches the migrations' assumptions", () => {
     assert.equal(must("base", "select count(*) from public.episodes"), "1");
   });

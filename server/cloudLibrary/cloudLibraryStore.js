@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 
@@ -90,58 +91,25 @@ function validateOperationId(operationId) {
   return String(operationId);
 }
 
-function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now() }) {
-  async function ensureOperation(operationId) {
-    validateOperationId(operationId);
-    const operationDir = path.join(spoolRoot, "operations", operationId);
-    await fsp.mkdir(operationDir, { recursive: true });
-    return operationDir;
+function safePackagePath(value) {
+  if (typeof value !== "string" || value.split("/").some(part => !/^[a-z0-9][a-z0-9._-]*$/i.test(part)
+    || part.endsWith(".") || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+    throw new Error("Unsafe CloudLibrary spool relative path.");
   }
+  return value;
+}
 
+function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now() }) {
   async function stageOperation({ operationId, episodeId, revisionId, manifest, files }) {
-    const operationDir = await ensureOperation(operationId);
-    const staged = path.join(operationDir, "staged");
-    const recordPath = path.join(operationDir, "operation.json");
-    try {
-      const existingText = await fsp.readFile(recordPath, "utf8");
-      const existing = JSON.parse(existingText);
-      if (existing.operationId === operationId && existing.episodeId === episodeId && existing.revisionId === revisionId) {
-        for (const file of files || []) {
-          const relative = path.normalize(file.relativePath).replace(/^([/\\])+/, "");
-          const stagedPath = path.join(operationDir, "staged", relative);
-          const bytes = await fsp.readFile(stagedPath);
-          if (sha256Hex(bytes) !== sha256Hex(file.bytes) || bytes.length !== file.bytes.length) {
-            throw new Error("CloudLibrary repeated operation payload conflicts with staged bytes.");
-          }
-        }
-        return existing;
-      }
-      throw new Error("CloudLibrary operation id is already assigned to different episode/revision.");
-    } catch (error) {
-      if (!(error && error.code === "ENOENT")) throw error;
-    }
-
-    const manifestFiles = [];
-    const tempStaged = path.join(operationDir, `.staged-${crypto.randomUUID()}`);
-    await fsp.mkdir(tempStaged, { recursive: true });
-    for (const file of files || []) {
-      if (!file || typeof file.relativePath !== "string" || !Buffer.isBuffer(file.bytes)) {
-        throw new Error("CloudLibrary spool files require relativePath and bytes.");
-      }
-      const relative = path.normalize(file.relativePath).replace(/^([/\\])+/, "");
-      if (relative.startsWith("..") || path.isAbsolute(relative) || relative.includes("\0")) {
-        throw new Error("Unsafe CloudLibrary spool relative path.");
-      }
-      const tempTarget = path.join(tempStaged, relative);
-      await fsp.mkdir(path.dirname(tempTarget), { recursive: true });
-      await fsp.writeFile(tempTarget, file.bytes, { flag: "wx" });
-      manifestFiles.push({
-        relativePath: relative,
-        size: file.bytes.length,
-        sha256: sha256Hex(file.bytes)
-      });
-    }
-
+    const operations = path.join(spoolRoot, "operations");
+    const operationDir = path.join(operations, validateOperationId(operationId));
+    const names = new Set();
+    const manifestFiles = files.map(({ relativePath, bytes }) => {
+      safePackagePath(relativePath);
+      if (names.has(relativePath.toLowerCase()) || !Buffer.isBuffer(bytes)) throw new Error("Invalid CloudLibrary spool inventory.");
+      names.add(relativePath.toLowerCase());
+      return { relativePath, size: bytes.length, sha256: sha256Hex(bytes) };
+    });
     const record = {
       schemaVersion: 1,
       operationId: validateOperationId(operationId),
@@ -153,11 +121,31 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now() }) {
       manifest: manifest || {},
       files: manifestFiles
     };
-    const temp = `${recordPath}.${crypto.randomUUID()}.tmp`;
-    await fsp.writeFile(temp, JSON.stringify(record, null, 2), "utf8");
-    await fsp.rename(tempStaged, staged);
-    await fsp.rename(temp, recordPath);
-    return record;
+    await fsp.mkdir(operations, { recursive: true });
+    const temp = await fsp.mkdtemp(path.join(spoolRoot, ".staging-"));
+    try {
+      for (const file of files) {
+        const target = path.join(temp, "staged", file.relativePath);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        await fsp.writeFile(target, file.bytes, { flag: "wx" });
+      }
+      await fsp.writeFile(path.join(temp, "operation.json"), JSON.stringify(record, null, 2), { flag: "wx" });
+      try {
+        await fsp.rename(temp, operationDir);
+        return record;
+      } catch (error) {
+        if (!["EPERM", "EACCES", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+        const existing = await readOperation(operationId);
+        if (existing.operationId !== operationId || existing.episodeId !== episodeId || existing.revisionId !== revisionId
+          || !isDeepStrictEqual(existing.manifest, record.manifest) || !isDeepStrictEqual(existing.files, manifestFiles)) {
+          throw new Error("CloudLibrary repeated operation conflicts with staged payload.");
+        }
+        for (const file of files) await readFile(operationId, file.relativePath);
+        return existing;
+      }
+    } finally {
+      await fsp.rm(temp, { recursive: true, force: true });
+    }
   }
 
   async function readOperation(operationId) {
@@ -204,12 +192,9 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now() }) {
   async function readFile(operationId, relativePath) {
     validateOperationId(operationId);
     const operationDir = path.join(spoolRoot, "operations", operationId);
-    const normalized = path.normalize(relativePath).replace(/^([/\\])+/, "");
-    if (normalized.startsWith("..") || path.isAbsolute(normalized) || normalized.includes("\0")) {
-      throw new Error("Unsafe CloudLibrary spool relative path.");
-    }
+    const normalized = safePackagePath(relativePath);
     const record = await readOperation(operationId);
-    const entry = record.files.find((item) => item.relativePath === normalized);
+    const entry = record.files.find((item) => item.relativePath === normalized.split(path.sep).join("/"));
     if (!entry) throw new Error("CloudLibrary spool manifest does not include the requested file.");
     const bytes = await fsp.readFile(path.join(operationDir, "staged", normalized));
     if (sha256Hex(bytes) !== entry.sha256 || bytes.length !== entry.size) {

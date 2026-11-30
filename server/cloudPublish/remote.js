@@ -9,6 +9,8 @@
 // reads at most a known number of bytes. Error messages never contain a URL, a token or a body.
 
 const lite = require("../../listener/js/supabase-lite.js");
+const { createHash } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const {
   BUCKET, CODES, PublishError, isManagedId, sha256Hex
 } = require("./common");
@@ -383,16 +385,36 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   async function commitCloudLibraryOperation(operation, readFile) {
+    const invalid = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+    const manifest = operation.manifest;
+    if (!manifest || manifest.schemaVersion !== 1 || manifest.episodeId !== operation.episodeId
+      || manifest.packageRevision !== operation.revisionId || !/^[0-9a-f]{64}$/.test(operation.revisionId)
+      || typeof manifest.title !== "string" || !manifest.title.length || Array.from(manifest.title).length > 200
+      || !Array.isArray(manifest.files) || manifest.files.length + 1 !== operation.files.length) invalid();
+    const names = new Set(operation.files.map(file => file.relativePath));
+    if (names.size !== operation.files.length || !names.has("manifest.json")
+      || !names.has("audio.mp3") || !names.has("transcript.json")) invalid();
+    const manifestBytes = await readFile("manifest.json");
+    const manifestSha256 = sha256Hex(manifestBytes);
+    if (!isDeepStrictEqual(manifest, parseJson(manifestBytes))) invalid();
+    const digest = createHash("sha256").update(`${operation.episodeId}:${operation.revisionId}:`);
+    names.delete("manifest.json");
+    for (const file of manifest.files) {
+      if (!names.delete(file.relativePath)) invalid();
+      const bytes = await readFile(file.relativePath);
+      if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256) invalid();
+      if (file.relativePath === "audio.mp3" && (!bytes.length || manifest.audioSize !== bytes.length
+        || manifest.audioSha256 !== file.sha256)) invalid();
+      if (file.relativePath === "transcript.json" && parseJson(bytes)?.revision !== operation.revisionId) invalid();
+      digest.update(file.relativePath).update(Buffer.from(file.sha256, "hex")).update(bytes);
+    }
+    if (digest.digest("hex") !== manifest.packageSha256) invalid();
     const ownerId = await cloudLibraryOwnerId();
     for (const file of operation.files) {
       const bytes = await readFile(file.relativePath);
       await uploadCloudLibraryObject(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
     }
-    const manifestFile = operation.files.find((file) => file.relativePath === "manifest.json");
-    const manifestSha256 = manifestFile
-      ? sha256Hex(await readFile(manifestFile.relativePath))
-      : sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
-    const packageSha256 = operation.revisionId;
+    const packageSha256 = operation.manifest.packageSha256;
     const transcriptFile = operation.files.find((file) => file.relativePath === "transcript.json");
     let syncBody = null;
     let syncSha256 = null;
@@ -416,10 +438,10 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         p_title: operation.manifest.title || operation.episodeId,
         p_sync_body: syncBody,
         p_sync_sha256: syncSha256,
-        p_duration_sec: operation.manifest.durationSec || null,
+        p_duration_sec: operation.manifest.durationSec ?? null,
         p_goal: operation.manifest.goal || null,
         p_intent: operation.manifest.intent || null,
-        p_lesson_number: operation.manifest.lessonNumber || null,
+        p_lesson_number: operation.manifest.lessonNumber ?? null,
         p_current_topic_ids: operation.manifest.currentTopicIds || [],
         p_review_topic_ids: operation.manifest.reviewTopicIds || [],
         p_requested_topic_ids: operation.manifest.requestedTopicIds || []
@@ -428,7 +450,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     if (!rpc.ok) throw fail("commit CloudLibrary operation", rpc);
     const receipt = rpc.json();
     if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
-      || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
+      || receipt[0].operation_id !== operation.operationId || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
       throw new PublishError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
     }
     return { committed: true, receipt };

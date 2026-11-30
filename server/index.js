@@ -209,10 +209,6 @@ function createAppServer(options) {
     return cloudLibraryService;
   }
 
-  async function rejectCloudLibraryOwnedLocalMutation(lessonId, res) {
-    return false;
-  }
-
   // --- Phase 4: planned (universal) episode runtime composition ---
   //
   // The universal route reuses the SAME real episode service, artifact store,
@@ -285,9 +281,9 @@ function createAppServer(options) {
 
       // With replaceLessonId the package becomes the new active version of that
       // existing episode instead of a new library entry.
-      const persistPackage = (libraryInput) => (args.replaceLessonId
+      const persistPackage = (libraryInput, ownership) => (args.replaceLessonId
         ? libraryStore.replaceLessonPackage(args.replaceLessonId, libraryInput)
-        : libraryStore.saveLessonPackage(libraryInput));
+        : libraryStore.saveLessonPackage(libraryInput, ownership));
 
       const canPersistEpisodeRealMedia = episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
         && payload.audio
@@ -303,22 +299,21 @@ function createAppServer(options) {
           fsp.readFile(artifactPaths.mp3Path),
           fsp.readFile(artifactPaths.scriptPath, "utf8")
         ]);
+        const cloudLibrary = !args.replaceLessonId && effectiveEnv.CLOUD_LIBRARY_ENABLED === "1"
+          ? getCloudLibraryServiceInstance() : null;
+        const cloudLibraryOwned = Boolean(cloudLibrary && await cloudLibrary.shouldOwnNewEpisode());
         const saveResult = await persistPackage({
           ...baseLibraryInput,
           storageKind: "episode_real_package",
           sync: payload.sync,
           scriptText,
           audioBuffer
-        });
+        }, { cloudLibraryOwned });
         const lessonId = saveResult && saveResult.lessonId;
-        if (lessonId && !args.replaceLessonId) {
+        if (lessonId && cloudLibraryOwned) {
           try {
-            const cloudLibrary = getCloudLibraryServiceInstance();
-            cloudLibrary.markNewEpisode(lessonId);
-            if (await cloudLibrary.consentStore.isAccepted()) {
-              await cloudLibrary.stageEpisode({ lessonId });
-              saveResult.cloudLibraryStatus = "pending";
-            }
+            await cloudLibrary.stageEpisode({ lessonId });
+            saveResult.cloudLibraryStatus = "pending";
           } catch (error) {
             saveResult.cloudLibraryStatus = "failed";
             saveResult.cloudLibraryErrorCode = (error && error.code) || "CLOUD_LIBRARY_STAGE_FAILED";
@@ -685,8 +680,6 @@ function createAppServer(options) {
           });
           return;
         }
-        if (await rejectCloudLibraryOwnedLocalMutation(lessonId, res)) return;
-
         try {
           const result = await libraryStore.deleteLesson(lessonId);
           sendJson(res, 200, {
@@ -812,8 +805,6 @@ function createAppServer(options) {
           });
           return;
         }
-        if (await rejectCloudLibraryOwnedLocalMutation(lessonId, res)) return;
-
         // Switches the episode back to its retained previous version from disk.
         // Nothing is generated, so no planner, model, or speech call is made.
         try {
@@ -1091,6 +1082,11 @@ function extractErrorMessage(error) {
 
 function sendLibraryApiError(res, error) {
   const code = error && error.code;
+  if (code === "LIBRARY_CLOUD_OWNED") {
+    sendJson(res, 409, { status: "error", retryable: false, errorCodes: [code],
+      userMessage: "Занятие облачной библиотеки нельзя изменить локально." });
+    return true;
+  }
   const errorMessage = extractErrorMessage(error);
   if (!code || !String(code).startsWith("LIBRARY_")) {
     return false;

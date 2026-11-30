@@ -57,6 +57,7 @@ function createCloudLibraryRoutes({ service, token = newToken() }) {
       }
       if (req.method === "POST" && url.pathname === "/api/cloud-library/consent") {
         const body = await readJson(req);
+        if (body?.accepted !== true) throw new Error("Explicit consent required.");
         send(res, 200, await service.acceptConsent(body.categories));
         return true;
       }

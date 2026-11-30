@@ -172,13 +172,14 @@
     return "other";
   }
 
-  function createClient({ url, publishableKey, fetchImpl, store, now }) {
+  function createClient({ url, publishableKey, fetchImpl, store, now, cloudLibraryEnabled = false }) {
     const base = normalizeProjectUrl(url);
     const key = assertPublishableKey(publishableKey);
     const doFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
     if (!doFetch) throw new SupabaseError("fetch недоступен.", 0, "no_fetch");
     const clock = now || (() => Date.now());
     const memory = { value: null };
+    let cloudAudioPaths = new Set();
     const sessionStore = store || { get: () => memory.value, set: (v) => { memory.value = v; }, clear: () => { memory.value = null; } };
 
     async function request(method, path, { token, body, headers } = {}) {
@@ -213,6 +214,7 @@
     async function signIn(email, password) {
       const payload = await request("POST", "/auth/v1/token?grant_type=password", { body: { email: String(email), password: String(password) } });
       const session = toSession(payload);
+      cloudAudioPaths.clear();
       sessionStore.set(session);
       return session;
     }
@@ -240,6 +242,7 @@
     }
 
     async function signOut() {
+      cloudAudioPaths.clear();
       const session = sessionStore.get();
       sessionStore.clear();
       if (!session) return;
@@ -259,9 +262,21 @@
       const token = await requireToken();
       const rows = await request("GET", `/rest/v1/episodes?select=${CATALOG_COLUMNS.join(",")}&order=created_at.desc`, { token });
       let cloudLibraryRows = [];
-      try {
+      if (cloudLibraryEnabled === true) {
         cloudLibraryRows = await request("GET", "/rest/v1/library_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes,audio_sha256&order=created_at.desc", { token });
-      } catch { cloudLibraryRows = []; }
+        if (!Array.isArray(cloudLibraryRows)) throw new SupabaseError("Не удалось прочитать облачную библиотеку.", 0, "bad_catalog");
+      }
+      const ownerId = sessionStore.get()?.user?.id;
+      const verified = new Set();
+      for (const row of cloudLibraryRows) {
+        if (!ownerId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(row.episode_id)
+          || !/^[0-9a-f]{64}$/.test(row.active_revision)
+          || row.audio_path !== `${ownerId}/${row.episode_id}/${row.active_revision}/audio.mp3`) {
+          throw new SupabaseError("Некорректная запись облачной библиотеки.", 0, "bad_catalog");
+        }
+        verified.add(row.audio_path);
+      }
+      cloudAudioPaths = verified;
       const publicRows = Array.isArray(rows) ? rows : [];
       const mappedCloudLibrary = Array.isArray(cloudLibraryRows) ? cloudLibraryRows.map((row) => ({
         id: row.episode_id,
@@ -290,13 +305,9 @@
     async function getTranscript(episodeId, revision) {
       const token = await requireToken();
       const query = `episode_id=eq.${encodeURIComponent(episodeId)}&revision=eq.${encodeURIComponent(revision)}`;
-      let rows = [];
-      try {
-        rows = await request("GET", `/rest/v1/library_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
-      } catch { rows = []; }
-      if (!Array.isArray(rows) || rows.length === 0) {
-        rows = await request("GET", `/rest/v1/episode_transcripts?select=revision,has_sync,body&${query}&limit=1`, { token });
-      }
+      const cloudPath = `${sessionStore.get()?.user?.id}/${episodeId}/${revision}/audio.mp3`;
+      const table = cloudAudioPaths.has(cloudPath) ? "library_transcripts" : "episode_transcripts";
+      const rows = await request("GET", `/rest/v1/${table}?select=revision,has_sync,body&${query}&limit=1`, { token });
       return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
     }
 
@@ -304,7 +315,9 @@
     async function signAudio(audioPath, expiresIn) {
       const seconds = Math.min(Math.max(Math.floor(Number(expiresIn) || DEFAULT_SIGN_SECONDS), 1), MAX_SIGN_SECONDS);
       const token = await requireToken();
-      const bucket = String(audioPath).startsWith("episodes/") ? BUCKET : "private-library";
+      const cloud = cloudAudioPaths.has(audioPath) && audioPath.startsWith(`${sessionStore.get()?.user?.id}/`);
+      if (!cloud && !String(audioPath).startsWith("episodes/")) throw new SupabaseError("Некорректный путь к аудио.", 0, "bad_audio_path");
+      const bucket = cloud ? "private-library" : BUCKET;
       const payload = await request("POST", `/storage/v1/object/sign/${bucket}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
       const signed = payload && (payload.signedURL || payload.signedUrl);
       if (typeof signed !== "string" || !signed.includes("token=")) throw new SupabaseError("Не удалось получить ссылку на аудио.", 0, "bad_sign");
