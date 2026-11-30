@@ -37,6 +37,7 @@ function readJson(req) {
 
 function createCloudLibraryRoutes({ service, token = newToken() }) {
   let workerStarted = false;
+  let stopWorker = null;
   async function handle(req, res, url) {
     if (!url.pathname.startsWith("/api/cloud-library/")) return false;
     const isWrite = req.method !== "GET";
@@ -49,7 +50,7 @@ function createCloudLibraryRoutes({ service, token = newToken() }) {
       if (req.method === "GET" && url.pathname === "/api/cloud-library/status") {
         if (!workerStarted && typeof service.startWorker === "function") {
           workerStarted = true;
-          service.startWorker();
+          stopWorker = service.startWorker();
         }
         send(res, 200, await service.status());
         return true;
@@ -89,7 +90,10 @@ function createCloudLibraryRoutes({ service, token = newToken() }) {
     }
     return true;
   }
-  return { handle, token, TOKEN_HEADER };
+  function close() {
+    if (typeof stopWorker === "function") stopWorker();
+  }
+  return { handle, close, token, TOKEN_HEADER };
 }
 
 module.exports = { createCloudLibraryRoutes, TOKEN_HEADER };

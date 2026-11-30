@@ -458,16 +458,20 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   async function reconcileCloudLibraryOperation(operation) {
-    const r = await call("GET", `/rest/v1/library_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,updated_at`);
+    const r = await call("GET", `/rest/v1/library_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,episode_id,expected_revision,manifest_sha256,updated_at`);
     if (!r.ok) throw fail("reconcile CloudLibrary operation", r);
     const rows = r.json();
     if (!Array.isArray(rows) || !rows[0]) return { committed: false };
-    const catalogR = await call("GET", `/rest/v1/library_catalog?episode_id=eq.${operation.episodeId}&select=active_revision`);
-    if (!catalogR.ok) throw fail("reconcile CloudLibrary catalog", catalogR);
-    const catalogRows = catalogR.json();
-    const activeMatches = Array.isArray(catalogRows) && catalogRows[0]
-      && catalogRows[0].active_revision === operation.revisionId;
-    return rows[0].state === "committed" && activeMatches
+    const manifestFile = Array.isArray(operation.files)
+      ? operation.files.find((file) => file.relativePath === "manifest.json")
+      : null;
+    const manifestSha256 = manifestFile
+      ? manifestFile.sha256
+      : sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
+    const receiptMatches = rows[0].episode_id === operation.episodeId
+      && rows[0].expected_revision === operation.revisionId
+      && rows[0].manifest_sha256 === manifestSha256;
+    return rows[0].state === "committed" && receiptMatches
       ? { committed: true, committedAt: rows[0].updated_at }
       : { committed: false };
   }

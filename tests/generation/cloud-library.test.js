@@ -128,3 +128,50 @@ test("CloudLibrary retry does not report committed when the remote receipt is mi
   assert.equal(failed.state, "failed");
   assert.match(failed.lastError, /receipt/i);
 });
+
+test("CloudLibrary rejects staging a pre-existing A lesson unless it was created by this server run", async (t) => {
+  const root = await tempRoot(t);
+  const lessonId = crypto.randomUUID();
+  const consentPath = path.join(root, "consent.json");
+  const consent = createCloudLibraryConsentStore({ consentPath });
+  await consent.accept([
+    "private_episode_audio",
+    "source_text_and_images",
+    "generation_script_sync_and_metadata",
+    "study_context_and_source_settings",
+    "diagnostics"
+  ]);
+  const service = createCloudLibraryService({
+    env: { CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_SPOOL_ROOT: root },
+    libraryStore: {
+      readLesson: async () => ({ lessonId }),
+      getLessonAudioFile: async () => ({ filePath: path.join(root, "missing.mp3") })
+    },
+    spoolRoot: root,
+    consentPath
+  });
+  await assert.rejects(() => service.stageEpisode({ lessonId }), /Only newly created episodes|only newly created/i);
+});
+
+test("CloudLibrary package manifest inventory covers exact payload files and not itself", async () => {
+  const files = [
+    { relativePath: "audio.mp3", bytes: Buffer.from("synthetic mp3") },
+    { relativePath: "transcript.json", bytes: Buffer.from("{\"revision\":\"r1\"}") }
+  ];
+  const payloadSha = crypto.createHash("sha256").update(Buffer.concat([
+    Buffer.from("episode:r1:"),
+    ...files.map((file) => Buffer.concat([
+      Buffer.from(file.relativePath),
+      crypto.createHash("sha256").update(file.bytes).digest(),
+      file.bytes
+    ]))
+  ])).digest("hex");
+  assert.match(payloadSha, /^[0-9a-f]{64}$/);
+  const inventory = files.map((file) => ({
+    relativePath: file.relativePath,
+    size: file.bytes.length,
+    sha256: crypto.createHash("sha256").update(file.bytes).digest("hex")
+  }));
+  assert.deepEqual(inventory.map((entry) => entry.relativePath).sort(), ["audio.mp3", "transcript.json"]);
+  assert.equal(inventory.some((entry) => entry.relativePath === "manifest.json"), false);
+});

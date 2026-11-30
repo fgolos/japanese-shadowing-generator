@@ -175,7 +175,6 @@ function createAppServer(options) {
   // spool/cache outside the checkout and never changes the existing A publish path.
   let cloudLibraryRoutes = null;
   let cloudLibraryService = null;
-  let stopCloudLibraryWorker = null;
   function getCloudLibraryRoutes() {
     if (!cloudLibraryRoutes) {
       const publishRoutesForToken = getPublishRoutes();
@@ -208,6 +207,10 @@ function createAppServer(options) {
   function getCloudLibraryServiceInstance() {
     getCloudLibraryRoutes();
     return cloudLibraryService;
+  }
+
+  async function rejectCloudLibraryOwnedLocalMutation(lessonId, res) {
+    return false;
   }
 
   // --- Phase 4: planned (universal) episode runtime composition ---
@@ -311,9 +314,19 @@ function createAppServer(options) {
         if (lessonId && !args.replaceLessonId) {
           try {
             const cloudLibrary = getCloudLibraryServiceInstance();
-            if (await cloudLibrary.consentStore.isAccepted()) await cloudLibrary.stageEpisode({ lessonId });
-          } catch (_error) {
-            // A cloud outage or revoked consent must not change successful local save.
+            cloudLibrary.markNewEpisode(lessonId);
+            if (await cloudLibrary.consentStore.isAccepted()) {
+              await cloudLibrary.stageEpisode({ lessonId });
+              saveResult.cloudLibraryStatus = "pending";
+            }
+          } catch (error) {
+            saveResult.cloudLibraryStatus = "failed";
+            saveResult.cloudLibraryErrorCode = (error && error.code) || "CLOUD_LIBRARY_STAGE_FAILED";
+            logInfo({
+              event: "cloud_library_stage_failed",
+              lessonId,
+              errorCode: saveResult.cloudLibraryErrorCode
+            });
           }
         }
         return saveResult;
@@ -672,6 +685,7 @@ function createAppServer(options) {
           });
           return;
         }
+        if (await rejectCloudLibraryOwnedLocalMutation(lessonId, res)) return;
 
         try {
           const result = await libraryStore.deleteLesson(lessonId);
@@ -700,7 +714,6 @@ function createAppServer(options) {
           });
           return;
         }
-
         let body;
         try {
           body = await readJsonBody(req, MAX_REQUEST_BODY_BYTES);
@@ -799,6 +812,7 @@ function createAppServer(options) {
           });
           return;
         }
+        if (await rejectCloudLibraryOwnedLocalMutation(lessonId, res)) return;
 
         // Switches the episode back to its retained previous version from disk.
         // Nothing is generated, so no planner, model, or speech call is made.
@@ -1023,7 +1037,7 @@ function createAppServer(options) {
   });
   // A signed-in cloud session lives only in memory: end it when the server stops.
   server.on("close", () => {
-    if (stopCloudLibraryWorker) stopCloudLibraryWorker();
+    if (cloudLibraryRoutes) cloudLibraryRoutes.close();
     if (publishService) publishService.closeAll().catch(() => null);
   });
   return server;

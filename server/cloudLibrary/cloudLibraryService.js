@@ -50,6 +50,15 @@ function createCloudLibraryService({
   });
   const spoolStore = createCloudLibrarySpoolStore({ spoolRoot: spoolRoot || path.join(process.cwd(), ".cloudLibrary", "spool"), now });
   const cacheStore = createCloudLibraryCacheStore({ cacheRoot: cacheRoot || path.join(process.cwd(), ".cloudLibrary", "cache"), now });
+  const newEpisodeIds = new Set();
+
+  function markNewEpisode(lessonId) {
+    if (validateLessonId(lessonId)) newEpisodeIds.add(lessonId);
+  }
+
+  function isCloudOwnedEpisode(lessonId) {
+    return newEpisodeIds.has(String(lessonId || ""));
+  }
 
   async function status() {
     if (!enabled) {
@@ -157,14 +166,19 @@ function createCloudLibraryService({
   async function stageEpisode({ lessonId }) {
     if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
     if (!await consentStore.isAccepted()) throw new Error("CloudLibrary standing consent is required.");
+    if (!newEpisodeIds.has(String(lessonId || ""))) {
+      throw new Error("Only newly created episodes may enter the cloud library.");
+    }
     const { record, audio, files } = await collectFiles(lessonId);
     const audioBytes = await fsp.readFile(audio.filePath);
     const audioRevisionId = sha256Hex(audioBytes);
-    let packageRevisionId = audioRevisionId;
     const episodeFile = files.find((file) => file.relativePath === "episode.json");
     const syncFile = files.find((file) => file.relativePath === "sync.json");
-    for (let pass = 0; pass < 4; pass += 1) {
-      if (!(episodeFile && syncFile)) break;
+    let packageRevisionId = sha256Hex(Buffer.concat([
+      Buffer.from(`${lessonId}:audio-revision:`),
+      Buffer.from(audioRevisionId, "hex")
+    ]));
+    if (episodeFile && syncFile) {
       const episode = JSON.parse(episodeFile.bytes.toString("utf8"));
       const sync = JSON.parse(syncFile.bytes.toString("utf8"));
       const payload = buildTranscriptPayload({
@@ -184,7 +198,25 @@ function createCloudLibraryService({
           bytes: Buffer.from(JSON.stringify(payload, null, 2), "utf8")
         });
       }
-      const manifestFiles = files.map((file) => ({
+    }
+    const payloadFiles = files.filter((file) => file.relativePath !== "manifest.json");
+    const packageContentSha = sha256Hex(Buffer.concat([
+      Buffer.from(`${lessonId}:${packageRevisionId}:`),
+      ...payloadFiles.map((file) => Buffer.concat([
+        Buffer.from(file.relativePath),
+        Buffer.from(sha256Hex(file.bytes), "hex"),
+        file.bytes
+      ]))
+    ]));
+    const manifest = {
+      schemaVersion: 1,
+      episodeId: lessonId,
+      packageRevision: packageRevisionId,
+      packageSha256: packageContentSha,
+      audioRevision: audioRevisionId,
+      title: String(record && (record.title || record.customDisplayName) || lessonId).slice(0, 300),
+      expectedCatalogRevision: null,
+      files: payloadFiles.map((file) => ({
         relativePath: file.relativePath,
         role: file.relativePath === "audio.mp3" ? "audio"
           : file.relativePath === "transcript.json" ? "transcript"
@@ -194,83 +226,16 @@ function createCloudLibraryService({
           : "metadata",
         size: file.bytes.length,
         sha256: sha256Hex(file.bytes)
-      }));
-      const manifestBytes = Buffer.from(JSON.stringify({
-        schemaVersion: 1,
-        contentCategoryManifestVersion: 1,
-        episodeId: lessonId,
-        audioRevision: audioRevisionId,
-        title: String(record && (record.title || record.customDisplayName) || lessonId).slice(0, 300),
-        audioSize: audioBytes.length,
-        audioSha256: sha256Hex(audioBytes),
-        durationSec: Number(record && record.metadata && record.metadata.durationSec) || null,
-        goal: record && record.metadata && typeof record.metadata.goal === "string" ? record.metadata.goal : null,
-        intent: record && record.metadata && typeof record.metadata.intent === "string" ? record.metadata.intent : null,
-        lessonNumber: record && record.metadata && Number(record.metadata.lessonNumber) || null,
-        currentTopicIds: record && Array.isArray(record.metadata && record.metadata.currentTopicIds) ? record.metadata.currentTopicIds : [],
-        reviewTopicIds: record && Array.isArray(record.metadata && record.metadata.reviewTopicIds) ? record.metadata.reviewTopicIds : [],
-        requestedTopicIds: record && Array.isArray(record.metadata && record.metadata.requestedTopicIds) ? record.metadata.requestedTopicIds : [],
-        files: manifestFiles
-      }, null, 2), "utf8");
-      const existingManifest = files.find((file) => file.relativePath === "manifest.json");
-      if (existingManifest) {
-        existingManifest.bytes = manifestBytes;
-      } else {
-        files.push({ relativePath: "manifest.json", bytes: manifestBytes });
-      }
-      const nextRevision = sha256Hex(Buffer.concat([
-        Buffer.from(`${lessonId}:`),
-        ...files.map((file) => Buffer.concat([
-          Buffer.from(file.relativePath),
-          Buffer.from(sha256Hex(file.bytes), "hex"),
-          file.bytes
-        ]))
-      ]));
-      if (nextRevision === packageRevisionId) break;
-      packageRevisionId = nextRevision;
-    }
-    if (!(episodeFile && syncFile)) {
-      const manifestBytes = Buffer.from(JSON.stringify({
-        schemaVersion: 1,
-        episodeId: lessonId,
-        audioRevision: audioRevisionId,
-        title: String(record && (record.title || record.customDisplayName) || lessonId).slice(0, 300),
-        audioSize: audioBytes.length,
-        audioSha256: sha256Hex(audioBytes),
-        files: files.map((file) => ({
-          relativePath: file.relativePath,
-          role: file.relativePath === "audio.mp3" ? "audio" : "metadata",
-          size: file.bytes.length,
-          sha256: sha256Hex(file.bytes)
-        }))
-      }, null, 2), "utf8");
-      files.push({ relativePath: "manifest.json", bytes: manifestBytes });
-      packageRevisionId = sha256Hex(Buffer.concat([
-        Buffer.from(`${lessonId}:`),
-        ...files.map((file) => Buffer.concat([
-          Buffer.from(file.relativePath),
-          Buffer.from(sha256Hex(file.bytes), "hex"),
-          file.bytes
-        ]))
-      ]));
-    }
+      }))
+    };
+    files.push({
+      relativePath: "manifest.json",
+      bytes: Buffer.from(JSON.stringify(manifest, null, 2), "utf8")
+    });
     const revisionId = packageRevisionId;
     const operationKey = crypto.createHash("sha256").update(`${lessonId}:${packageRevisionId}`).digest("hex").slice(0, 32);
     const operationVariant = "89ab"[parseInt(operationKey[16], 16) % 4];
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
-    let expectedCatalogRevision = null;
-    if (remote && typeof remote.readCloudLibraryCatalogActive === "function") {
-      try {
-        expectedCatalogRevision = await remote.readCloudLibraryCatalogActive(lessonId);
-      } catch {
-        expectedCatalogRevision = null;
-      }
-    }
-    const manifest = JSON.parse(files.find((file) => file.relativePath === "manifest.json").bytes.toString("utf8"));
-    manifest.packageRevision = packageRevisionId;
-    manifest.expectedCatalogRevision = expectedCatalogRevision;
-    const manifestFile = files.find((file) => file.relativePath === "manifest.json");
-    manifestFile.bytes = Buffer.from(JSON.stringify(manifest, null, 2), "utf8");
     return spoolStore.stageOperation({
       operationId,
       episodeId: lessonId,
@@ -359,6 +324,8 @@ function createCloudLibraryService({
     status,
     acceptConsent,
     revokeConsent,
+    markNewEpisode,
+    isCloudOwnedEpisode,
     stageEpisode,
     retryOperation,
     reconcileOperation,

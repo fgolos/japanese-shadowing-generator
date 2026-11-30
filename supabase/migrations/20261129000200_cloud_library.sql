@@ -270,6 +270,19 @@ begin
     p_manifest_sha256, p_package_bytes, p_audio_sha256, p_audio_bytes
   )
   on conflict (episode_id, revision) do nothing;
+  if exists (
+    select 1 from public.library_revisions r
+    where r.episode_id = p_episode_id
+      and r.revision = p_expected_revision
+      and (r.owner_id <> v_owner
+        or r.package_sha256 <> p_package_sha256
+        or r.manifest_sha256 <> p_manifest_sha256
+        or r.package_bytes <> p_package_bytes
+        or r.audio_sha256 <> p_audio_sha256
+        or r.audio_bytes <> p_audio_bytes)
+  ) then
+    raise exception 'LIBRARY_REVISION_CONFLICT' using errcode = '40001';
+  end if;
 
   insert into public.library_catalog (
     episode_id, owner_id, active_revision, previous_revision,
@@ -311,11 +324,18 @@ begin
       p_episode_id, p_expected_revision, v_owner, p_sync_body,
       octet_length(p_sync_body), p_sync_sha256, true
     )
-    on conflict (episode_id, revision) do update
-    set body = excluded.body,
-        body_bytes = excluded.body_bytes,
-        body_sha256 = excluded.body_sha256,
-        has_sync = excluded.has_sync;
+    on conflict (episode_id, revision) do nothing;
+    if exists (
+      select 1 from public.library_transcripts t
+      where t.episode_id = p_episode_id
+        and t.revision = p_expected_revision
+        and (t.owner_id <> v_owner
+          or t.body <> p_sync_body
+          or t.body_sha256 <> p_sync_sha256
+          or t.body_bytes <> octet_length(p_sync_body))
+    ) then
+      raise exception 'LIBRARY_TRANSCRIPT_CONFLICT' using errcode = '40001';
+    end if;
   end if;
 
   update public.library_operations
