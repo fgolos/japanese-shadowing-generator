@@ -8,6 +8,8 @@ do $$
 declare
   episode constant text := '33333333-3333-4333-8333-333333333333';
   op uuid;
+  base_switch uuid;
+  first_switch uuid;
   rev text;
   expected text;
   prefix text;
@@ -44,7 +46,7 @@ begin
       if sqlerrm <> 'LIBRARY_TRANSCRIPT_REQUIRED' then raise; end if;
     end;
     for attempt in 1..2 loop
-      select * into strict receipt from public.commit_library_operation(op,episode,rev,expected,manifest,transcript,grant_at);
+      select * into strict receipt from public.commit_library_operation(op,episode,rev,expected,manifest,transcript,grant_at,false,base_switch);
       if receipt.operation_id is distinct from op or receipt.state is distinct from 'committed'
         or receipt.receipt_manifest_sha256 is distinct from encode(sha256(convert_to(manifest,'UTF8')),'hex') then
         raise exception 'Unexpected commit receipt';
@@ -58,19 +60,27 @@ begin
     end;
     if i = 1 then
       first_manifest := manifest;
+      first_switch := op;
       first_transcript := transcript;
     end if;
     expected := rev;
+    base_switch := op;
   end loop;
   op := gen_random_uuid();
   for attempt in 1..2 loop
-    perform public.commit_library_operation(op,episode,repeat('a',64),rev,first_manifest,first_transcript,grant_at,true);
+    perform public.commit_library_operation(op,episode,repeat('a',64),rev,first_manifest,first_transcript,grant_at,true,base_switch);
   end loop;
   if (select count(*) from public.library_operations where episode_id=episode) <> 3
     or not exists (select from public.library_catalog where episode_id=episode and owner_id=auth.uid()
       and listener_visible and active_revision=repeat('a',64) and previous_revision=rev) then
     raise exception 'Rollback pointers or receipts inconsistent';
   end if;
+  begin
+    perform public.commit_library_operation(gen_random_uuid(),episode,rev,repeat('a',64),manifest,transcript,grant_at,false,first_switch);
+    raise exception 'Stale operation accepted after rollback to its original base';
+  exception when serialization_failure then
+    if sqlerrm <> 'LIBRARY_CATALOG_STALE' then raise; end if;
+  end;
   perform public.revoke_library_consent(grant_at);
   perform public.accept_library_consent(array['private_episode_audio','source_text_and_images',
     'generation_script_sync_and_metadata','study_context_and_source_settings','diagnostics']);

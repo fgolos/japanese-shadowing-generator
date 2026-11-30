@@ -100,7 +100,7 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
     if (keyOf(descriptor) !== keyOf(id) || sha(descriptor.manifestBytes) !== descriptor.manifestSha256 ||
         descriptor.manifest?.packageRevision !== previous || descriptor.manifest.episodeId !== episodeId) throw unavailable();
     const result = await execute({ operationId, episodeId, expectedCatalogRevision: revision, revisionId: previous,
-      manifestSha256: descriptor.manifestSha256, binding });
+      expectedSwitchId: row.active_revision === revision ? row.switch_id : null, manifestSha256: descriptor.manifestSha256, binding });
     if (result?.state !== "committed") throw unavailable();
     clear();
     await same(id);

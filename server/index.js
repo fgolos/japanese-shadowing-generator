@@ -965,10 +965,10 @@ function createAppServer(options) {
           const revision = url.searchParams.get("rev");
           try {
             if (!canonical || !CLOUD_HASH.test(revision)) throw new Error("Revision required");
-            const { id } = await canonical.current(episodeId, revision);
+            const { id, row } = await canonical.current(episodeId, revision);
             const binding = await cloudLibraryService.requireLiveBinding();
             if (id.ownerId !== binding.ownerId || id.projectId !== binding.projectId) throw new Error("Identity mismatch");
-            cloudTarget = { episodeId, expectedCatalogRevision: revision, binding };
+            cloudTarget = { episodeId, expectedCatalogRevision: revision, expectedSwitchId: row.switch_id, binding };
           } catch {
             sendJson(res, 409, { status: "error", retryable: false, userMessage: "Облачная версия недоступна или изменилась. Создание не запущено." });
             return;

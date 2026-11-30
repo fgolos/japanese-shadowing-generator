@@ -91,7 +91,7 @@ function createCloudLibraryService({
       });
     } catch { return false; } // A writer may still be publishing; never skip ambiguous originals.
   }
-  async function prepareLocked(lessonId, { episodeId = lessonId, expectedCatalogRevision = null, binding: requiredGrant } = {}, reserved = false) {
+  async function prepareLocked(lessonId, { episodeId = lessonId, expectedCatalogRevision = null, expectedSwitchId = null, binding: requiredGrant } = {}, reserved = false) {
     validateOperationId(lessonId);
     validateOperationId(episodeId);
     if (expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(expectedCatalogRevision)) throw new Error("Invalid expected revision.");
@@ -109,8 +109,8 @@ function createCloudLibraryService({
       try { existing = await spoolStore.readIntent(lessonId); } catch (e) { if (e.code !== "ENOENT") throw e; }
       if (existing) {
         if (!sameGrant(existing.binding, binding) || existing.episodeId !== episodeId ||
-            existing.expectedCatalogRevision !== expectedCatalogRevision) throw new Error("Conflicting cloud library save intent.");
-      } else await spoolStore.writeIntent({ lessonId, episodeId, expectedCatalogRevision, binding,
+            existing.expectedCatalogRevision !== expectedCatalogRevision || existing.expectedSwitchId !== expectedSwitchId) throw new Error("Conflicting cloud library save intent.");
+      } else await spoolStore.writeIntent({ lessonId, episodeId, expectedCatalogRevision, expectedSwitchId, binding,
         ...(reserved ? { savePhase: "reserved" } : {}), createdAt: new Date(now()).toISOString() });
     });
     return binding;
@@ -206,7 +206,7 @@ function createCloudLibraryService({
 
   async function stageEpisode({ lessonId }) {
     if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
-    const { binding, episodeId, expectedCatalogRevision } = await requireEpisodeBinding(lessonId);
+    const { binding, episodeId, expectedCatalogRevision, expectedSwitchId } = await requireEpisodeBinding(lessonId);
     const { record, files } = await collectFiles(lessonId);
     const audioBytes = record.audioBuffer;
     const audioRevisionId = sha256Hex(audioBytes);
@@ -255,7 +255,7 @@ function createCloudLibraryService({
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
     return spoolStore.stageOperation({
       operationId,
-      episodeId, localLessonId: lessonId, expectedCatalogRevision, binding,
+      episodeId, localLessonId: lessonId, expectedCatalogRevision, expectedSwitchId, binding,
       revisionId,
       manifest,
       files
@@ -347,10 +347,15 @@ function createCloudLibraryService({
   }
   const retryOperation = id => runOperation(id, false);
   const reconcileOperation = id => runOperation(id, true);
-  async function executeRollback({ episodeId, expectedCatalogRevision, revisionId, binding, manifestSha256, operationId }) {
+  async function executeRollback({ episodeId, expectedCatalogRevision, expectedSwitchId, revisionId, binding, manifestSha256, operationId }) {
     await activeGrant(binding);
     if (!binding || !expectedCatalogRevision || expectedCatalogRevision === revisionId) throw new Error("Invalid rollback.");
-    await spoolStore.stageOperation({ episodeId, expectedCatalogRevision, revisionId, binding, manifestSha256, operationId, files: [], isRollback: true });
+    // On ACK loss the pointer has already switched. Reuse the precondition of
+    // this very operation; never rebase its request onto the current catalog.
+    let existing;
+    try { existing = await spoolStore.readOperation(operationId); } catch (e) { if (e.code !== "ENOENT") throw e; }
+    if (existing?.isRollback) expectedSwitchId = existing.expectedSwitchId;
+    await spoolStore.stageOperation({ episodeId, expectedCatalogRevision, expectedSwitchId, revisionId, binding, manifestSha256, operationId, files: [], isRollback: true });
     return retryOperation(operationId);
   }
   let stopWorker;

@@ -13,7 +13,7 @@ drop policy if exists library_catalog_owner on public.library_catalog;
 drop policy if exists library_consents_owner on public.library_consents;
 drop policy if exists library_transcripts_owner on public.library_transcripts;
 
-drop function if exists public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean);
+drop function if exists public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean,uuid);
 drop function if exists public.library_safe_relative_path(text);
 drop function if exists public.accept_library_consent(text[]);
 drop function if exists public.revoke_library_consent(timestamptz);

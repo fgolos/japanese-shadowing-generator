@@ -100,8 +100,8 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     scriptText: text, audioBuffer: mp3, requestId: "req-synthetic"
   };
   const lessonId = randomUUID();
-  async function stage(localId, expectedCatalogRevision, scriptText) {
-    const binding = await service.prepareEpisodeIntent(localId, { episodeId: lessonId, expectedCatalogRevision });
+  async function stage(localId, expectedCatalogRevision, scriptText, expectedSwitchId = null) {
+    const binding = await service.prepareEpisodeIntent(localId, { episodeId: lessonId, expectedCatalogRevision, expectedSwitchId });
     await libraryStore.saveLessonPackage({ ...input, scriptText }, { lessonId: localId, cloudLibraryOwned: true, cloudLibraryBinding: binding });
     return service.stageEpisode({ lessonId: localId });
   }
@@ -150,7 +150,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
 
   // Two independent saves approved against the same active revision. Exactly
   // one can switch the pointer; its competitor must not replace the winner.
-  const proposals = [await stage(randomUUID(), op.revisionId, "one"), await stage(randomUUID(), op.revisionId, "two")];
+  const proposals = [await stage(randomUUID(), op.revisionId, "one", op.operationId), await stage(randomUUID(), op.revisionId, "two", op.operationId)];
   const attempts = await Promise.allSettled(proposals.map(p => service.retryOperation(p.operationId)));
   assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
   const winner = proposals[attempts.findIndex(r => r.status === "fulfilled")];
@@ -158,7 +158,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal((await rpc(rpcBody))[0].operation_id, op.operationId, "lost acknowledgement replays the old receipt only");
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
   const undo = { operationId: randomUUID(), episodeId: lessonId, binding: op.binding,
-    expectedCatalogRevision: winner.revisionId, revisionId: op.revisionId, isRollback: true, manifestSha256: descriptor.manifestSha256 };
+    expectedCatalogRevision: winner.revisionId, expectedSwitchId: winner.operationId, revisionId: op.revisionId, isRollback: true, manifestSha256: descriptor.manifestSha256 };
   async function assertRolledBack(step) {
     const pointer = await remote.readCloudLibraryCatalogActive(lessonId);
     if (pointer !== op.revisionId) {
@@ -184,6 +184,12 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   }
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
   await assertRolledBack("initial rollback");
+  const delayed = proposals.find(p => p !== winner);
+  const delayedFile = path => service.spoolStore.readFile(delayed.operationId, path);
+  await assert.rejects(rpc({ ...rpcBody, p_operation_id: delayed.operationId, p_expected_revision: delayed.revisionId,
+    p_expected_catalog_revision: op.revisionId, p_expected_switch_id: op.operationId,
+    p_manifest_body: (await delayedFile("manifest.json")).toString("utf8"),
+    p_sync_body: (await delayedFile("transcript.json")).toString("utf8") }), /LIBRARY_CATALOG_STALE/);
   assert.equal((await remote.reconcileCloudLibraryOperation(undo)).committed, true);
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
   await assert.rejects(remote.rollbackCloudLibraryOperation({ ...undo, operationId: randomUUID() }));

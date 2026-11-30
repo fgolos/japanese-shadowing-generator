@@ -217,7 +217,7 @@ function recoverySource(remote, spoolStore, protectedRoots) {
       const operations = await spoolStore.listOperations();
       return operations.filter(op => op.state !== "committed").map(op => ({
         operationId: op.operationId, episodeId: op.episodeId, revisionId: op.revisionId, localLessonId: op.localLessonId,
-        binding: op.binding, expectedCatalogRevision: op.expectedCatalogRevision,
+        binding: op.binding, expectedCatalogRevision: op.expectedCatalogRevision, expectedSwitchId: op.expectedSwitchId,
         manifestSha256: op.files.find(f => f.relativePath === "manifest.json").sha256
       }));
     },

@@ -122,7 +122,7 @@ function safePackagePath(value) {
 }
 
 function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnusedReservation }) {
-  async function stageOperation({ operationId, episodeId, localLessonId, expectedCatalogRevision = null, binding, revisionId, manifest, files, isRollback = false, manifestSha256 }) {
+  async function stageOperation({ operationId, episodeId, localLessonId, expectedCatalogRevision = null, expectedSwitchId = null, binding, revisionId, manifest, files, isRollback = false, manifestSha256 }) {
     if (!sameGrant(binding, binding) || !/^[a-f0-9]{64}$/.test(revisionId) ||
         (expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(expectedCatalogRevision))) {
       throw new Error("Invalid cloud library operation binding or revision.");
@@ -145,6 +145,7 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
       episodeId,
       localLessonId: localLessonId || episodeId,
       expectedCatalogRevision,
+      expectedSwitchId,
       ...(isRollback ? { isRollback: true, manifestSha256 } : {}),
       binding,
       revisionId,
@@ -171,7 +172,7 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
         const existing = await readOperation(operationId);
         if (existing.operationId !== operationId || existing.episodeId !== episodeId || existing.revisionId !== revisionId
           || Boolean(existing.isRollback) !== isRollback || existing.manifestSha256 !== manifestSha256 ||
-          !isDeepStrictEqual(existing.binding, binding) || existing.expectedCatalogRevision !== expectedCatalogRevision
+          !isDeepStrictEqual(existing.binding, binding) || existing.expectedCatalogRevision !== expectedCatalogRevision || existing.expectedSwitchId !== expectedSwitchId
           || existing.localLessonId !== record.localLessonId || !isDeepStrictEqual(existing.manifest, record.manifest) || !isDeepStrictEqual(existing.files, manifestFiles)) {
           throw new Error("CloudLibrary repeated operation conflicts with staged payload.");
         }

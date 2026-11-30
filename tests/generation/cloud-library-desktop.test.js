@@ -58,15 +58,19 @@ test("CloudLibrary cache hit requires live identity, expires, rejects changed by
 
 test("CloudLibrary rollback replay reaches the durable receipt even after the pointer switched", async () => {
   const f = fixture(), opId = randomUUID();
+  const originalSwitch = f.row.switch_id = randomUUID();
   const desktop = createCanonicalDesktop(f.remote);
   let saved, switches = 0;
   const execute = async op => {
     if (saved) {
-      assert.deepEqual(op, saved);
+      assert.equal(op.expectedSwitchId, null, "an ACK replay must not adopt the new switch");
+      assert.deepEqual({ ...op, expectedSwitchId: originalSwitch }, saved);
       return { state: "committed" };
     }
+    assert.equal(op.expectedSwitchId, originalSwitch);
     saved = op;
     await f.remote.rollbackCloudLibraryOperation(op);
+    f.row.switch_id = opId;
     switches++;
     throw new Error("ACK unavailable");
   };

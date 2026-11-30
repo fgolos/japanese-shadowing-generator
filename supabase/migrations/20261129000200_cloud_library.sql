@@ -11,6 +11,7 @@ create table if not exists public.library_consents (
 );
 
 create table if not exists public.library_catalog (
+  switch_id uuid not null,
   episode_id text primary key check (episode_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
   owner_id uuid not null references auth.users (id) on delete cascade,
   active_revision text not null check (char_length(active_revision) = 64),
@@ -52,6 +53,7 @@ create table if not exists public.library_revisions (
 );
 
 create table if not exists public.library_operations (
+  expected_switch_id uuid,
   operation_id uuid primary key,
   episode_id text not null,
   owner_id uuid not null references auth.users (id) on delete cascade,
@@ -195,7 +197,8 @@ create or replace function public.commit_library_operation(
   p_manifest_body text,
   p_sync_body text,
   p_accepted_at timestamptz,
-  p_rollback boolean default false
+  p_rollback boolean default false,
+  p_expected_switch_id uuid default null
 ) returns table(operation_id uuid, state text, receipt_manifest_sha256 text)
 language plpgsql
 security definer
@@ -291,6 +294,7 @@ begin
     if v_existing.episode_id is distinct from p_episode_id
       or v_existing.expected_revision is distinct from p_expected_revision
       or v_existing.expected_catalog_revision is distinct from p_expected_catalog_revision
+      or v_existing.expected_switch_id is distinct from p_expected_switch_id
       or v_existing.is_rollback is distinct from p_rollback
       or v_existing.consent_accepted_at is distinct from p_accepted_at
       or v_existing.manifest_sha256 is distinct from p_manifest_sha256 then
@@ -308,7 +312,8 @@ begin
   for update;
 
   if found then
-    if p_expected_catalog_revision is null or v_catalog.active_revision <> p_expected_catalog_revision then
+    if p_expected_catalog_revision is null or v_catalog.active_revision <> p_expected_catalog_revision
+      or v_catalog.switch_id is distinct from p_expected_switch_id then
       raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
     end if;
     v_previous := v_catalog.active_revision;
@@ -316,7 +321,7 @@ begin
       or (p_rollback and v_catalog.previous_revision is distinct from p_expected_revision) then
       raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
     end if;
-  elsif p_expected_catalog_revision is not null or p_rollback then
+  elsif p_expected_catalog_revision is not null or p_expected_switch_id is not null or p_rollback then
     raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
   end if;
 
@@ -338,10 +343,10 @@ begin
 
   insert into public.library_operations (
     operation_id, episode_id, owner_id, expected_revision,
-    expected_catalog_revision, state, manifest_sha256, is_rollback, consent_accepted_at
+    expected_catalog_revision, state, manifest_sha256, is_rollback, consent_accepted_at, expected_switch_id
   ) values (
     p_operation_id, p_episode_id, v_owner, p_expected_revision,
-    p_expected_catalog_revision, 'committing', p_manifest_sha256, p_rollback, p_accepted_at
+    p_expected_catalog_revision, 'committing', p_manifest_sha256, p_rollback, p_accepted_at, p_expected_switch_id
   )
   on conflict on constraint library_operations_pkey do update
   set state = 'committing', updated_at = now()
@@ -373,13 +378,13 @@ begin
   end if;
 
   insert into public.library_catalog (
-    episode_id, owner_id, active_revision, previous_revision,
+    switch_id, episode_id, owner_id, active_revision, previous_revision,
     title, manifest_sha256, listener_visible,
     audio_path, audio_bytes, audio_sha256, published_at,
     duration_sec, goal, intent, lesson_number,
     current_topic_ids, review_topic_ids, requested_topic_ids
   ) values (
-    p_episode_id, v_owner, p_expected_revision, v_previous,
+    p_operation_id, p_episode_id, v_owner, p_expected_revision, v_previous,
     m->>'title', p_manifest_sha256, true,
     v_owner::text || '/' || p_episode_id || '/' || p_expected_revision || '/audio.mp3',
     (m->>'audioSize')::bigint, m->>'audioSha256', now(),
@@ -389,7 +394,7 @@ begin
     array(select jsonb_array_elements_text(m->'requestedTopicIds'))
   )
   on conflict (episode_id) do update
-  set active_revision = p_expected_revision,
+  set switch_id = excluded.switch_id, active_revision = excluded.active_revision,
       previous_revision = coalesce(v_previous, public.library_catalog.previous_revision),
       title = excluded.title,
       manifest_sha256 = excluded.manifest_sha256,
@@ -441,8 +446,8 @@ begin
 end;
 $$;
 
-revoke all on function public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean) from public, anon;
-grant execute on function public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean) to authenticated;
+revoke all on function public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean,uuid) from public, anon;
+grant execute on function public.commit_library_operation(uuid,text,text,text,text,text,timestamptz,boolean,uuid) to authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('private-library', 'private-library', false, 52428800, array['audio/mpeg','application/json','text/plain','image/png','image/jpeg','image/webp','application/octet-stream'])

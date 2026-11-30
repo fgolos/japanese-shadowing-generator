@@ -470,7 +470,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   async function listCloudLibraryCatalog() {
     const id = await getCloudLibraryIdentity();
-    const columns = ["episode_id","owner_id","active_revision","previous_revision","manifest_sha256","listener_visible",
+    const columns = ["episode_id","owner_id","switch_id","active_revision","previous_revision","manifest_sha256","listener_visible",
       ...CATALOG_COLUMNS.filter(c => !["id","revision"].includes(c)), "updated_at"];
     const rows = await listAllRows("library_catalog", columns, "episode_id.asc", "cloud library", row => row.episode_id);
     checkEpoch(id.sessionEpoch);
@@ -599,6 +599,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         p_episode_id: operation.episodeId,
         p_expected_revision: operation.revisionId,
         p_expected_catalog_revision: operation.expectedCatalogRevision ?? null,
+        p_expected_switch_id: operation.expectedSwitchId ?? null,
         p_manifest_body: manifestBytes.toString("utf8"),
         p_sync_body: transcriptBytes.toString("utf8"),
         p_accepted_at: operation.binding.acceptedAt,
@@ -657,7 +658,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     if (!UUID.test(operation.operationId) || !operation.binding?.acceptedAt) invalidLibrary();
     const id = await getCloudLibraryIdentity(operation.binding);
     await requireCloudGrant(id, operation.binding);
-    const row = await libraryRows("library_operations", "state,episode_id,expected_revision,expected_catalog_revision,manifest_sha256,updated_at,is_rollback,consent_accepted_at",
+    const row = await libraryRows("library_operations", "state,episode_id,expected_revision,expected_catalog_revision,expected_switch_id,manifest_sha256,updated_at,is_rollback,consent_accepted_at",
       { operation_id: operation.operationId, owner_id: id.ownerId }, id.sessionEpoch);
     if (!row) return { committed: false };
     const manifestFile = Array.isArray(operation.files)
@@ -667,7 +668,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const manifestSha256 = rollback ? operation.manifestSha256 : manifestFile?.sha256;
     if (!REV.test(manifestSha256)) invalidLibrary();
     if (row.episode_id !== operation.episodeId || row.expected_revision !== operation.revisionId ||
-      row.expected_catalog_revision !== (operation.expectedCatalogRevision ?? null) || row.is_rollback !== rollback ||
+      row.expected_catalog_revision !== (operation.expectedCatalogRevision ?? null) ||
+      row.expected_switch_id !== (operation.expectedSwitchId ?? null) || row.is_rollback !== rollback ||
       row.consent_accepted_at !== operation.binding.acceptedAt ||
       row.manifest_sha256 !== manifestSha256) invalidLibrary();
     return { committed: row.state === "committed", committedAt: row.updated_at };
