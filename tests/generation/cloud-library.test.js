@@ -107,7 +107,7 @@ test("CloudLibrary service fails closed when disabled or consent is absent", asy
     consentPath: path.join(root, "consent.json")
   });
 
-  test("CloudLibrary stops local transfers before trying to revoke remotely while offline", async (t) => {
+  await t.test("CloudLibrary stops local transfers before trying to revoke remotely while offline", async (t) => {
     const root = await tempRoot(t);
     const config = { env: { CLOUD_LIBRARY_ENABLED: "1" }, spoolRoot: path.join(root, "spool"),
       cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "consent.json") };
