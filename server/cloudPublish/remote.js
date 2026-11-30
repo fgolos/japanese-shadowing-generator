@@ -9,8 +9,9 @@
 // reads at most a known number of bytes. Error messages never contain a URL, a token or a body.
 
 const lite = require("../../listener/js/supabase-lite.js");
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
+const { ORIGINAL_FILES } = require("../cloudLibrary/cloudLibraryPackage");
 const {
   BUCKET, CODES, PublishError, isManagedId, sha256Hex
 } = require("./common");
@@ -25,6 +26,45 @@ const MAX_PAGES = 200;
 const JSON_MAX_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 60 * 1000;
 const TRANSFER_TIMEOUT_MS = 10 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const REV = /^[0-9a-f]{64}$/;
+const FILE_LIMIT = 50 * 1024 * 1024;
+const PACKAGE_LIMIT = 128 * 1024 * 1024;
+const invalidLibrary = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+function safeLibraryFile(name) {
+  if (typeof name !== "string" || name.length > 240 || name.split("/").some(part =>
+    !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(part) || part.endsWith(".") ||
+    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/.test(part))) invalidLibrary();
+  if (!ORIGINAL_FILES.includes(name) && !["study.json", "manifest.json", "transcript.json", "source-inputs/manifest.json"].includes(name) &&
+    !/^source-inputs\/image-[0-9]{3,}\.(png|jpg|webp)$/.test(name)) invalidLibrary();
+  return name;
+}
+
+function verifyManifest(manifest, episodeId, revisionId) {
+  if (!UUID.test(episodeId) || !REV.test(revisionId) || manifest?.schemaVersion !== 1 ||
+    manifest.episodeId !== episodeId || manifest.packageRevision !== revisionId ||
+    !REV.test(manifest.packageSha256) || typeof manifest.title !== "string" ||
+    !manifest.title.length || Array.from(manifest.title).length > 200 ||
+    !Array.isArray(manifest.files) || manifest.files.length > 256) invalidLibrary();
+  const entries = new Map();
+  let total = 0;
+  for (const file of manifest.files) {
+    const name = safeLibraryFile(file?.relativePath);
+    if (name === "manifest.json" || entries.has(name) || !REV.test(file.sha256) ||
+      !Number.isSafeInteger(file.size) || file.size < 0 || file.size > FILE_LIMIT) invalidLibrary();
+    total += file.size;
+    entries.set(name, file);
+  }
+  const audio = entries.get("audio.mp3");
+  if (ORIGINAL_FILES.some(name => !entries.get(name)?.size) ||
+    ([...entries.keys()].some(n => n.startsWith("source-inputs/")) && !entries.get("source-inputs/manifest.json")?.size) ||
+    total > PACKAGE_LIMIT || !audio?.size || audio.sha256 !== manifest.audioSha256 ||
+    audio.size !== manifest.audioSize || !entries.get("transcript.json")?.size) invalidLibrary();
+  const inventory = [...entries.values()].filter(f => f.relativePath !== "transcript.json")
+    .map(f => [f.relativePath, f.sha256]).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+  if (sha256Hex(Buffer.from(JSON.stringify([1, episodeId, inventory]))) !== revisionId) invalidLibrary();
+  return entries;
+}
 
 const encodePath = (p) => String(p).split("/").map(encodeURIComponent).join("/");
 
@@ -87,7 +127,12 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   // Every call to the server goes through here: no redirects, a timeout, and network failures
   // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
   const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-  const client = lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout) });
+  const newClient = () => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout) });
+  let client = newClient();
+  let sessionEpoch = randomUUID();
+  const checkEpoch = epoch => {
+    if (epoch !== sessionEpoch) throw new PublishError(CODES.AUTH, "The owner session changed.");
+  };
 
   async function token() {
     const session = await client.getSession().catch(() => null);
@@ -95,8 +140,10 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     return session.access_token;
   }
 
-  async function call(method, path, { headers, body, maxBytes = JSON_MAX_BYTES, long = false } = {}) {
+  async function call(method, path, { headers, body, maxBytes = JSON_MAX_BYTES, long = false, epoch = sessionEpoch } = {}) {
+    checkEpoch(epoch);
     const finalHeaders = { apikey: key, Authorization: `Bearer ${await token()}`, ...(headers || {}) };
+    checkEpoch(epoch);
     let response;
     try {
       response = await guarded(`${base}${path}`, { method, headers: finalHeaders, body }, long ? longTimeout : shortTimeout);
@@ -110,6 +157,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       if (error instanceof PublishError) throw error;
       throw new PublishError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
     }
+    checkEpoch(epoch);
     return { status: response.status, ok: response.ok, headers: response.headers, bytes, json: () => parseJson(bytes) };
   }
 
@@ -133,8 +181,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   };
 
   async function signIn(email, password) {
+    const epoch = sessionEpoch = randomUUID();
+    client = newClient();
     try {
       const session = await client.signIn(email, password);
+      checkEpoch(epoch);
       return { userId: session.user && session.user.id };
     } catch (error) {
       if (error && error.status === 400) throw new PublishError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
@@ -143,7 +194,12 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     }
   }
 
-  const signOut = () => client.signOut().catch(() => null);
+  const signOut = () => {
+    const old = client;
+    client = newClient();
+    sessionEpoch = randomUUID();
+    return old.signOut().catch(() => null);
+  };
 
   // The signed-in user must be THE owner: the only visible app_owner row is their own.
   async function assertOwner(userId) {
@@ -355,52 +411,155 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     throw fail("delete an object", r);
   }
 
-  async function cloudLibraryOwnerId() {
-    const r = await call("GET", "/rest/v1/app_owner?select=user_id");
+  async function getCloudLibraryIdentity(binding) {
+    const epoch = sessionEpoch;
+    const session = await client.getSession().catch(() => null);
+    if (!session?.user?.id) throw new PublishError(CODES.AUTH, "Cloud library requires an owner session.");
+    const r = await call("GET", "/rest/v1/app_owner?select=user_id", { epoch });
     if (!r.ok) throw fail("check the CloudLibrary owner", r);
     const rows = r.json();
-    if (!Array.isArray(rows) || rows.length !== 1) throw new PublishError(CODES.NOT_OWNER, "CloudLibrary has no unique owner.");
-    return rows[0].user_id;
+    const ownerId = session.user.id;
+    if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
+      (binding && (binding.ownerId !== ownerId || binding.projectId !== base))) {
+      throw new PublishError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
+    }
+    return { ownerId, projectId: base, sessionEpoch: epoch, expiresAt: session.expires_at * 1000 };
   }
 
-  async function uploadCloudLibraryObject(ownerId, episodeId, revisionId, relativePath, bytes) {
-    const objectPath = `${ownerId}/${episodeId}/${revisionId}/${encodePath(relativePath)}`;
+  function libraryObjectPath(ownerId, episodeId, revisionId, relativePath) {
+    if (!UUID.test(ownerId) || !UUID.test(episodeId) || !REV.test(revisionId)) invalidLibrary();
+    return encodePath(`${ownerId}/${episodeId}/${revisionId}/${safeLibraryFile(relativePath)}`);
+  }
+
+  async function uploadCloudLibraryObject(identity, episodeId, revisionId, relativePath, bytes) {
+    const objectPath = libraryObjectPath(identity.ownerId, episodeId, revisionId, relativePath);
     const mime = relativePath === "audio.mp3" ? "audio/mpeg"
       : /\.(png|jpe?g|webp)$/i.test(relativePath) ? "application/octet-stream"
       : relativePath.endsWith(".json") ? "application/json"
       : "text/plain";
     const r = await call("POST", `/storage/v1/object/private-library/${objectPath}`, {
-      headers: { "Content-Type": mime, "x-upsert": "false" }, body: bytes, long: true
+      headers: { "Content-Type": mime, "x-upsert": "false" }, body: bytes, long: true, epoch: identity.sessionEpoch
     });
     if (!r.ok && !looksDuplicate(r)) throw fail("upload a CloudLibrary object", r);
-    const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${encodePath(`${ownerId}/${episodeId}/${revisionId}/${relativePath}`)}`, { maxBytes: bytes.length + 1, long: true });
+    const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${objectPath}`, { maxBytes: bytes.length, long: true, epoch: identity.sessionEpoch });
     if (!readback.ok || readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
       throw new PublishError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
     }
   }
 
-  async function insertCloudLibraryRow(resource, row) {
-    const r = await call("POST", `/rest/v1/${resource}`, { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (!r.ok && !looksDuplicate(r)) throw fail(`write CloudLibrary ${resource}`, r);
+  async function libraryRows(resource, columns, filters, epoch) {
+    const r = await call("GET", `/rest/v1/${resource}?select=${columns}&${filterQuery(filters)}`, { epoch });
+    if (!r.ok) throw fail("read the cloud library", r);
+    const rows = r.json();
+    if (!Array.isArray(rows) || rows.length > 1) invalidLibrary();
+    return rows[0] ?? null;
+  }
+
+  async function readCloudLibraryConsent(binding) {
+    const id = await getCloudLibraryIdentity(binding);
+    return libraryRows("library_consents", "user_id,categories,accepted_at,revoked_at,schema_version", { user_id: id.ownerId }, id.sessionEpoch);
+  }
+
+  async function requireCloudGrant(id, binding) {
+    const consent = await libraryRows("library_consents", "accepted_at,revoked_at",
+      { user_id: id.ownerId }, id.sessionEpoch);
+    if (!consent || consent.revoked_at !== null || consent.accepted_at !== binding.acceptedAt) {
+      throw new PublishError(CODES.PRECONDITION, "The cloud library consent changed.");
+    }
+  }
+
+  async function listCloudLibraryCatalog() {
+    const id = await getCloudLibraryIdentity();
+    const columns = ["episode_id","owner_id","active_revision","previous_revision","manifest_sha256","listener_visible",
+      ...CATALOG_COLUMNS.filter(c => !["id","revision"].includes(c)), "updated_at"];
+    const rows = await listAllRows("library_catalog", columns, "episode_id.asc", "cloud library", row => row.episode_id);
+    checkEpoch(id.sessionEpoch);
+    for (const row of rows) {
+      if (row.owner_id !== id.ownerId || !UUID.test(row.episode_id) || !REV.test(row.active_revision) ||
+        !REV.test(row.manifest_sha256) || (row.previous_revision !== null && !REV.test(row.previous_revision)) ||
+        row.audio_path !== `${id.ownerId}/${row.episode_id}/${row.active_revision}/audio.mp3`) invalidLibrary();
+    }
+    return rows;
+  }
+
+  async function readLibraryBlob(identity, episodeId, revisionId, name, limit) {
+    const object = libraryObjectPath(identity.ownerId, episodeId, revisionId, name);
+    const r = await call("GET", `/storage/v1/object/authenticated/private-library/${object}`, {
+      maxBytes: limit, long: true, epoch: identity.sessionEpoch
+    });
+    if (!r.ok) throw fail("read an immutable cloud library file", r);
+    return r.bytes;
+  }
+
+  async function readCloudLibraryRevision(episodeId, revisionId) {
+    if (!UUID.test(episodeId) || !REV.test(revisionId)) invalidLibrary();
+    const id = await getCloudLibraryIdentity();
+    const row = await libraryRows("library_revisions", "manifest_sha256,package_sha256,package_bytes,audio_sha256,audio_bytes",
+      { owner_id: id.ownerId, episode_id: episodeId, revision: revisionId }, id.sessionEpoch);
+    if (!row) throw new PublishError(CODES.PRECONDITION, "Cloud library revision not found.");
+    const manifestBytes = await readLibraryBlob(id, episodeId, revisionId, "manifest.json", JSON_MAX_BYTES);
+    const manifestSha256 = sha256Hex(manifestBytes);
+    if (manifestSha256 !== row.manifest_sha256) invalidLibrary();
+    const manifest = parseJson(manifestBytes);
+    verifyManifest(manifest, episodeId, revisionId);
+    const packageBytes = manifest.files.reduce((sum, f) => sum + f.size, manifestBytes.length);
+    if (row.package_bytes !== packageBytes || row.package_sha256 !== manifest.packageSha256 ||
+      row.audio_sha256 !== manifest.audioSha256 || row.audio_bytes !== manifest.audioSize) invalidLibrary();
+    return { ...id, manifestBytes, manifestSha256, manifest, packageBytes };
+  }
+
+  async function verifiedFile(id, episodeId, revisionId, file) {
+    const bytes = await readLibraryBlob(id, episodeId, revisionId, file.relativePath, file.size);
+    if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256) invalidLibrary();
+    return bytes;
+  }
+
+  async function downloadCloudLibraryFile(ownerId, episodeId, revisionId, relativePath) {
+    safeLibraryFile(relativePath);
+    const id = await readCloudLibraryRevision(episodeId, revisionId);
+    if (id.ownerId !== ownerId) invalidLibrary();
+    if (relativePath === "manifest.json") return id.manifestBytes;
+    const file = id.manifest.files.find(f => f.relativePath === relativePath);
+    if (!file) invalidLibrary();
+    return verifiedFile(id, episodeId, revisionId, file);
+  }
+
+  async function readCloudLibraryPackage(episodeId, revisionId) {
+    const id = await readCloudLibraryRevision(episodeId, revisionId);
+    const files = new Map([["manifest.json", id.manifestBytes]]);
+    const digest = createHash("sha256").update(`${episodeId}:${revisionId}:`);
+    for (const file of id.manifest.files) {
+      const bytes = await verifiedFile(id, episodeId, revisionId, file);
+      files.set(file.relativePath, bytes);
+      digest.update(file.relativePath).update(Buffer.from(file.sha256, "hex")).update(bytes);
+    }
+    if (digest.digest("hex") !== id.manifest.packageSha256) invalidLibrary();
+    const transcript = await libraryRows("library_transcripts", "body_sha256,body_bytes,has_sync",
+      { owner_id: id.ownerId, episode_id: episodeId, revision: revisionId }, id.sessionEpoch);
+    const bytes = files.get("transcript.json");
+    if (!transcript?.has_sync || transcript.body_sha256 !== sha256Hex(bytes) ||
+      transcript.body_bytes !== bytes.length || parseJson(bytes)?.revision !== revisionId) invalidLibrary();
+    return { ...id, files };
   }
 
   async function commitCloudLibraryOperation(operation, readFile) {
-    const invalid = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+    const invalid = invalidLibrary;
     const manifest = operation.manifest;
-    if (!manifest || manifest.schemaVersion !== 1 || manifest.episodeId !== operation.episodeId
-      || manifest.packageRevision !== operation.revisionId || !/^[0-9a-f]{64}$/.test(operation.revisionId)
-      || typeof manifest.title !== "string" || !manifest.title.length || Array.from(manifest.title).length > 200
-      || !Array.isArray(manifest.files) || manifest.files.length + 1 !== operation.files.length) invalid();
-    const names = new Set(operation.files.map(file => file.relativePath));
-    if (names.size !== operation.files.length || !names.has("manifest.json")
-      || !names.has("audio.mp3") || !names.has("transcript.json")) invalid();
+    const entries = verifyManifest(manifest, operation.episodeId, operation.revisionId);
+    if (!UUID.test(operation.operationId) || !operation.binding?.acceptedAt || entries.size + 1 !== operation.files.length) invalid();
+    const identity = await getCloudLibraryIdentity(operation.binding);
     const manifestBytes = await readFile("manifest.json");
     const manifestSha256 = sha256Hex(manifestBytes);
-    if (!isDeepStrictEqual(manifest, parseJson(manifestBytes))) invalid();
+    if (manifestBytes.length > JSON_MAX_BYTES || !isDeepStrictEqual(manifest, parseJson(manifestBytes))) invalid();
+    const expected = new Map(entries);
+    expected.set("manifest.json", { size: manifestBytes.length, sha256: manifestSha256 });
+    for (const file of operation.files) {
+      const match = expected.get(file.relativePath);
+      if (!match || match.size !== file.size || match.sha256 !== file.sha256) invalid();
+      expected.delete(file.relativePath);
+    }
     const digest = createHash("sha256").update(`${operation.episodeId}:${operation.revisionId}:`);
-    names.delete("manifest.json");
     for (const file of manifest.files) {
-      if (!names.delete(file.relativePath)) invalid();
       const bytes = await readFile(file.relativePath);
       if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256) invalid();
       if (file.relativePath === "audio.mp3" && (!bytes.length || manifest.audioSize !== bytes.length
@@ -409,42 +568,41 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       digest.update(file.relativePath).update(Buffer.from(file.sha256, "hex")).update(bytes);
     }
     if (digest.digest("hex") !== manifest.packageSha256) invalid();
-    const ownerId = await cloudLibraryOwnerId();
-    for (const file of operation.files) {
-      const bytes = await readFile(file.relativePath);
-      await uploadCloudLibraryObject(ownerId, operation.episodeId, operation.revisionId, file.relativePath, bytes);
+    const prior = await reconcileCloudLibraryOperation(operation);
+    checkEpoch(identity.sessionEpoch);
+    if (prior.committed) return prior;
+    try {
+      for (const file of operation.files) {
+        const bytes = await readFile(file.relativePath);
+        if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256) invalid();
+        await requireCloudGrant(identity, operation.binding);
+        await uploadCloudLibraryObject(identity, operation.episodeId, operation.revisionId, file.relativePath, bytes);
+      }
+    } catch (error) {
+      // Another copy of this exact operation may have sealed the prefix
+      // between our initial receipt check and the last Storage request.
+      checkEpoch(identity.sessionEpoch);
+      const concurrent = await reconcileCloudLibraryOperation(operation);
+      checkEpoch(identity.sessionEpoch);
+      if (concurrent.committed) return concurrent;
+      throw error;
     }
-    const packageSha256 = operation.manifest.packageSha256;
-    const transcriptFile = operation.files.find((file) => file.relativePath === "transcript.json");
-    let syncBody = null;
-    let syncSha256 = null;
-    if (transcriptFile) {
-      const transcriptBytes = await readFile(transcriptFile.relativePath);
-      syncBody = transcriptBytes.toString("utf8");
-      syncSha256 = sha256Hex(transcriptBytes);
-    }
+    return switchRevision(identity, operation, manifestBytes, await readFile("transcript.json"), false);
+  }
+
+  async function switchRevision(identity, operation, manifestBytes, transcriptBytes, rollback) {
+    const manifestSha256 = sha256Hex(manifestBytes);
     const rpc = await call("POST", "/rest/v1/rpc/commit_library_operation", {
-      headers: jsonHeaders,
+      headers: jsonHeaders, epoch: identity.sessionEpoch,
       body: JSON.stringify({
         p_operation_id: operation.operationId,
         p_episode_id: operation.episodeId,
         p_expected_revision: operation.revisionId,
-        p_expected_catalog_revision: operation.manifest.expectedCatalogRevision || null,
-        p_manifest_sha256: manifestSha256,
-        p_package_sha256: packageSha256,
-        p_package_bytes: operation.files.reduce((sum, file) => sum + file.size, 0),
-        p_audio_sha256: operation.manifest.audioSha256,
-        p_audio_bytes: operation.manifest.audioSize,
-        p_title: operation.manifest.title || operation.episodeId,
-        p_sync_body: syncBody,
-        p_sync_sha256: syncSha256,
-        p_duration_sec: operation.manifest.durationSec ?? null,
-        p_goal: operation.manifest.goal || null,
-        p_intent: operation.manifest.intent || null,
-        p_lesson_number: operation.manifest.lessonNumber ?? null,
-        p_current_topic_ids: operation.manifest.currentTopicIds || [],
-        p_review_topic_ids: operation.manifest.reviewTopicIds || [],
-        p_requested_topic_ids: operation.manifest.requestedTopicIds || []
+        p_expected_catalog_revision: operation.expectedCatalogRevision ?? null,
+        p_manifest_body: manifestBytes.toString("utf8"),
+        p_sync_body: transcriptBytes.toString("utf8"),
+        p_accepted_at: operation.binding.acceptedAt,
+        p_rollback: rollback
       })
     });
     if (!rpc.ok) throw fail("commit CloudLibrary operation", rpc);
@@ -456,54 +614,73 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     return { committed: true, receipt };
   }
 
-  async function readCloudLibraryCatalogActive(episodeId) {
-    const r = await call("GET", `/rest/v1/library_catalog?episode_id=eq.${encodeURIComponent(episodeId)}&select=active_revision`);
-    if (!r.ok) throw fail("read CloudLibrary catalog revision", r);
-    const rows = r.json();
-    return Array.isArray(rows) && rows[0] ? rows[0].active_revision : null;
+  async function rollbackCloudLibraryOperation(operation) {
+    if (!UUID.test(operation.operationId) || !REV.test(operation.expectedCatalogRevision) || !operation.binding?.acceptedAt) invalidLibrary();
+    const revision = await readCloudLibraryPackage(operation.episodeId, operation.revisionId);
+    if (revision.ownerId !== operation.binding.ownerId || revision.projectId !== operation.binding.projectId) invalidLibrary();
+    if (operation.manifestSha256 !== undefined && operation.manifestSha256 !== revision.manifestSha256) invalidLibrary();
+    return switchRevision(revision, operation, revision.manifestBytes, revision.files.get("transcript.json"), true);
   }
 
-  async function acceptCloudLibraryConsent(categories) {
+  async function readCloudLibraryCatalogActive(episodeId, binding) {
+    if (!UUID.test(episodeId)) invalidLibrary();
+    const id = await getCloudLibraryIdentity(binding);
+    const row = await libraryRows("library_catalog", "active_revision", {owner_id:id.ownerId, episode_id:episodeId}, id.sessionEpoch);
+    return row?.active_revision ?? null;
+  }
+
+  async function acceptCloudLibraryConsent(categories, binding) {
+    const id = await getCloudLibraryIdentity(binding);
     const r = await call("POST", "/rest/v1/rpc/accept_library_consent", {
-      headers: jsonHeaders,
+      headers: jsonHeaders, epoch: id.sessionEpoch,
       body: JSON.stringify({ p_categories: categories })
     });
     if (!r.ok) throw fail("save CloudLibrary consent", r);
+    const rows = r.json();
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].schema_version !== 1 || !rows[0].accepted_at) invalidLibrary();
+    return { accepted: true, acceptedAt: rows[0].accepted_at };
   }
 
-  async function revokeCloudLibraryConsent() {
+  async function revokeCloudLibraryConsent(binding) {
+    if (!binding?.acceptedAt) invalidLibrary();
+    const id = await getCloudLibraryIdentity(binding);
     const r = await call("POST", "/rest/v1/rpc/revoke_library_consent", {
-      headers: jsonHeaders,
-      body: JSON.stringify({})
+      headers: jsonHeaders, epoch: id.sessionEpoch,
+      body: JSON.stringify({ p_accepted_at: binding.acceptedAt })
     });
     if (!r.ok) throw fail("revoke CloudLibrary consent", r);
+    if (r.json() !== true) invalidLibrary();
+    return { revoked: true };
   }
 
   async function reconcileCloudLibraryOperation(operation) {
-    const r = await call("GET", `/rest/v1/library_operations?operation_id=eq.${operation.operationId}&select=operation_id,state,episode_id,expected_revision,manifest_sha256,updated_at`);
-    if (!r.ok) throw fail("reconcile CloudLibrary operation", r);
-    const rows = r.json();
-    if (!Array.isArray(rows) || !rows[0]) return { committed: false };
+    if (!UUID.test(operation.operationId) || !operation.binding?.acceptedAt) invalidLibrary();
+    const id = await getCloudLibraryIdentity(operation.binding);
+    await requireCloudGrant(id, operation.binding);
+    const row = await libraryRows("library_operations", "state,episode_id,expected_revision,expected_catalog_revision,manifest_sha256,updated_at,is_rollback,consent_accepted_at",
+      { operation_id: operation.operationId, owner_id: id.ownerId }, id.sessionEpoch);
+    if (!row) return { committed: false };
     const manifestFile = Array.isArray(operation.files)
       ? operation.files.find((file) => file.relativePath === "manifest.json")
       : null;
-    const manifestSha256 = manifestFile
-      ? manifestFile.sha256
-      : sha256Hex(Buffer.from(JSON.stringify(operation.manifest || {})));
-    const receiptMatches = rows[0].episode_id === operation.episodeId
-      && rows[0].expected_revision === operation.revisionId
-      && rows[0].manifest_sha256 === manifestSha256;
-    return rows[0].state === "committed" && receiptMatches
-      ? { committed: true, committedAt: rows[0].updated_at }
-      : { committed: false };
+    const rollback = operation.isRollback === true;
+    const manifestSha256 = rollback ? operation.manifestSha256 : manifestFile?.sha256;
+    if (!REV.test(manifestSha256)) invalidLibrary();
+    if (row.episode_id !== operation.episodeId || row.expected_revision !== operation.revisionId ||
+      row.expected_catalog_revision !== (operation.expectedCatalogRevision ?? null) || row.is_rollback !== rollback ||
+      row.consent_accepted_at !== operation.binding.acceptedAt ||
+      row.manifest_sha256 !== manifestSha256) invalidLibrary();
+    return { committed: row.state === "committed", committedAt: row.updated_at };
   }
 
   return {
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
+    getCloudLibraryIdentity, listCloudLibraryCatalog, readCloudLibraryConsent, readCloudLibraryRevision,
+    downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };
 }
 
-module.exports = { createRemote, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };
+module.exports = { createRemote, verifyManifest, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };

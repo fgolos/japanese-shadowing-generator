@@ -140,7 +140,10 @@
     async function load() {
       try {
         await loadConfig();
-        if (state.configured) apply(await request("GET", "/api/publish/cloud-status"));
+        if (state.configured) {
+          apply(await request("GET", "/api/publish/cloud-status"));
+          await loadCloudLibrary();
+        }
         state.message = "";
       } catch (error) {
         state.message = error.userMessage || "";
@@ -183,6 +186,8 @@
       await loadConfig();
       const payload = await request("POST", "/api/publish/login", { password: password });
       state.session = payload.session;
+      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      onChange();
       state.message = "";
       watchExpiry();
       await loadCloudLibrary();
@@ -194,6 +199,13 @@
       return work("logout", async function () {
         const payload = await request("POST", "/api/publish/logout", {});
         state.session = payload.session;
+        if (typeof window !== "undefined" && window.BroadcastChannel) {
+          const signal = new window.BroadcastChannel("learning-owner-session");
+          signal.postMessage("ended");
+          signal.close();
+        }
+        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+        onChange();
         watchExpiry();
         apply(await request("GET", "/api/publish/cloud-status"));
       });
@@ -258,12 +270,15 @@
             enabled: Boolean(status.enabled),
             consentAccepted: Boolean(status.consentAccepted),
             consent: status.consent || null,
+            pendingRevoke: Boolean(status.pendingRevoke),
+            pendingIntentCount: Number(status.pendingIntentCount) || 0,
             pendingOperations: Array.isArray(status.pendingOperations) ? status.pendingOperations : []
           };
           onChange();
-        }
+        } else throw new Error("status");
       } catch (_error) {
-        // Cloud library is opt-in; an unavailable or disabled endpoint never changes A.
+        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, unavailable: true, consentAccepted: false, pendingOperations: [] };
+        onChange();
       }
     }
 
@@ -305,7 +320,8 @@
     }
 
     async function retryCloudLibraryOperation(operationId) {
-      return cloudLibraryRequest("POST", "/api/cloud-library/operations/retry", { operationId: operationId });
+      await cloudLibraryRequest("POST", "/api/cloud-library/operations/retry", { operationId: operationId });
+      await loadCloudLibrary();
     }
 
     async function reconcileCloudLibraryOperation(operationId) {
@@ -314,7 +330,7 @@
 
     return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers,
       loadCloudLibrary, acceptCloudLibraryConsent, revokeCloudLibraryConsent, stageCloudLibraryEpisode,
-      retryCloudLibraryOperation, reconcileCloudLibraryOperation,
+      retryCloudLibraryOperation, reconcileCloudLibraryOperation, cloudLibraryRequest,
       state, config: function () { return config; } };
   }
 

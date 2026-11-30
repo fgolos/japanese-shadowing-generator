@@ -76,6 +76,7 @@ test("every public table enables RLS, drops default API grants, and the bucket i
   assert.deepEqual(securityDefiners.sort(), [
     "public.accept_library_consent",
     "public.commit_library_operation",
+    "public.guard_library_object",
     "public.revoke_library_consent"
   ]);
   assert.doesNotMatch(all, /service_role/i, "the migrations never mention the service role");
@@ -208,7 +209,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
     must(db, readSql("tests", "supabase-shim.sql"));
     for (const name of MIGRATIONS) must(db, readSql("migrations", name));
     must(db, `
-      insert into auth.users (id, email) values ('${OWNER}', 'owner@example.test'), ('${STRANGER}', 'stranger@example.test');
+      insert into auth.users (id, email) values ('${OWNER}', 'owner@example.test');
       insert into public.app_owner (user_id) values ('${OWNER}');
       ${episodeInsert("ep-one")};
       insert into storage.objects (bucket_id, name) values ('listening-audio', 'episodes/ep-one/${REVISION}.mp3');`);

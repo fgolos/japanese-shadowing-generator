@@ -37,7 +37,7 @@ test("saved-input reuse handoff still fetches inputs by the requested library le
   assert.match(source, /await reuseInputsFromLibraryLesson\(reuseInputsOnOpen, reuseRequest\);/);
   assert.match(
     source,
-    /fetch\("\/api\/library\/lessons\/" \+ encodeURIComponent\(normalizedLessonId\) \+ "\/source-inputs"\)/
+    /fetch\("\/api\/library\/lessons\/" \+ encodeURIComponent\(normalizedLessonId\) \+ "\/source-inputs"\s*\+ \(revision \? "\?rev=" \+ encodeURIComponent\(revision\) : ""\)\)/
   );
 });
 

@@ -2,11 +2,12 @@
 
 const crypto = require("node:crypto");
 const path = require("node:path");
-const fsp = require("node:fs/promises");
-const { buildTranscriptPayload } = require("../generation/transcriptView");
-const transcriptCore = require("../../learning-app/scripts/transcript-core");
+const { parseCloudLibraryPackage, measureAudioDuration, validatedTranscript } = require("./cloudLibraryPackage");
+const { toLibraryRecord } = require("../generation/libraryEpisodeView");
+const { validateRoots, withDiskLock } = require("./cloudLibraryDisk");
 const {
   sha256Hex,
+  validIdentity, sameIdentity, sameGrant, exactCategories, validDate, validateOperationId,
   createCloudLibraryConsentStore,
   createCloudLibrarySpoolStore,
   createCloudLibraryCacheStore
@@ -28,31 +29,118 @@ function createCloudLibraryService({
   spoolRoot,
   cacheRoot,
   consentPath,
+  protectedRoots = [],
   remote,
   now = () => Date.now()
 }) {
   const enabled = enabledFromEnv(env);
-  if (enabled && !spoolRoot) throw new Error("CLOUD_LIBRARY_SPOOL_ROOT is required when cloud library is enabled.");
-  if (enabled && (!path.isAbsolute(spoolRoot) || (cacheRoot && !path.isAbsolute(cacheRoot)))) {
-    throw new Error("Cloud library roots must be absolute.");
-  }
-  if (enabled && cacheRoot) {
-    const spoolResolved = path.resolve(spoolRoot);
-    const cacheResolved = path.resolve(cacheRoot);
-    const relativeSpool = path.relative(cacheResolved, spoolResolved);
-    const relativeCache = path.relative(spoolResolved, cacheResolved);
-    if (!relativeSpool.startsWith("..") || !relativeCache.startsWith("..")) {
-      throw new Error("Cloud library spool and cache roots must be disjoint.");
+  if (enabled) validateRoots({ spoolRoot, cacheRoot, consentPath,
+    protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH, env.PUBLICATION_ROOT,
+      libraryStore?.libraryRoot && path.join(path.dirname(libraryStore.libraryRoot), "publication"),
+      ...["runtime/library", "runtime/artifacts", "runtime/publication", "runtime/study-context.json", ".env", ".git"].map(name => path.resolve(__dirname, "../..", name))] });
+  const consentStore = enabled ? createCloudLibraryConsentStore({ consentPath, now }) : null;
+  const spoolStore = enabled ? createCloudLibrarySpoolStore({ spoolRoot, now, isUnusedReservation }) : null;
+  const cacheStore = enabled ? createCloudLibraryCacheStore({ cacheRoot }) : null;
+  async function withConsentLock(work) {
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      let acquired = false;
+      try {
+        return await withDiskLock(spoolRoot, "consent", () => { acquired = true; return work(); });
+      } catch (e) {
+        if (acquired || e.code !== "CLOUD_LIBRARY_BUSY" || Date.now() >= deadline) throw e;
+        await new Promise(resolve => setTimeout(resolve, crypto.randomInt(15, 60)));
+      }
     }
   }
-  const consentStore = createCloudLibraryConsentStore({
-    consentPath: consentPath || path.join(spoolRoot || path.join(process.cwd(), ".cloudLibrary"), "consent.json"),
-    now
-  });
-  const spoolStore = createCloudLibrarySpoolStore({ spoolRoot: spoolRoot || path.join(process.cwd(), ".cloudLibrary", "spool"), now });
-  const cacheStore = createCloudLibraryCacheStore({ cacheRoot: cacheRoot || path.join(process.cwd(), ".cloudLibrary", "cache"), now });
+  async function identity() {
+    const value = await remote?.getCloudLibraryIdentity?.();
+    if (!validIdentity(value)) throw new Error("Validated cloud library owner session required.");
+    return { ownerId: value.ownerId, projectId: value.projectId };
+  }
+  async function remoteConsent(id) {
+    const row = await remote?.readCloudLibraryConsent?.(id);
+    if (row?.schema_version !== 1 || row.user_id !== id.ownerId || row.revoked_at !== null ||
+        !validDate(row.accepted_at) || !exactCategories(row.categories)) throw new Error("Validated remote cloud library consent required.");
+    return row;
+  }
+  async function activeGrant(expected) {
+    const local = enabled && await consentStore.read();
+    if (!local || local.revokedAt || (expected && !sameGrant(local, expected))) throw new Error("Matching cloud library standing consent required.");
+    const id = await identity();
+    if (!sameIdentity(local, id) || (await remoteConsent(id)).accepted_at !== local.acceptedAt ||
+        !await consentStore.isAccepted(local)) throw new Error("Cloud library consent does not match the live owner and project.");
+    return { ...id, consentId: local.consentId, acceptedAt: local.acceptedAt };
+  }
   async function shouldOwnNewEpisode() {
-    return enabled && await consentStore.isAccepted();
+    try { return Boolean(await activeGrant()); } catch { return false; }
+  }
+  async function getCreationBinding() {
+    if (!enabled) return null;
+    const grant = await consentStore.read();
+    return grant && !grant.revokedAt ? activeGrant(grant) : null;
+  }
+
+  async function isUnusedReservation(intent) {
+    if (!libraryStore?.isCloudLibrarySaveAbsent) return false;
+    try {
+      return await withDiskLock(spoolRoot, "consent", async () => {
+        const fresh = await spoolStore.readIntent(intent.lessonId);
+        return fresh.savePhase === "reserved" && !fresh.operationId &&
+          await libraryStore.isCloudLibrarySaveAbsent(intent.lessonId) === true;
+      });
+    } catch { return false; } // A writer may still be publishing; never skip ambiguous originals.
+  }
+  async function prepareLocked(lessonId, { episodeId = lessonId, expectedCatalogRevision = null, binding: requiredGrant } = {}, reserved = false) {
+    validateOperationId(lessonId);
+    validateOperationId(episodeId);
+    if (expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(expectedCatalogRevision)) throw new Error("Invalid expected revision.");
+    if (!enabled) return null;
+    if (requiredGrant === null && episodeId === lessonId) return null;
+    const grant = await consentStore.read();
+    if ((!grant || grant.revokedAt) && !requiredGrant && episodeId === lessonId && expectedCatalogRevision === null) return null;
+    let binding;
+    if (requiredGrant) {
+      if (grant?.revokedAt || !sameGrant(grant, requiredGrant)) throw new Error("Cloud consent changed during save.");
+      binding = { projectId: grant.projectId, ownerId: grant.ownerId, consentId: grant.consentId, acceptedAt: grant.acceptedAt };
+    } else binding = await activeGrant(grant);
+    await withDiskLock(spoolRoot, `intent-${lessonId}`, async () => {
+      let existing;
+      try { existing = await spoolStore.readIntent(lessonId); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      if (existing) {
+        if (!sameGrant(existing.binding, binding) || existing.episodeId !== episodeId ||
+            existing.expectedCatalogRevision !== expectedCatalogRevision) throw new Error("Conflicting cloud library save intent.");
+      } else await spoolStore.writeIntent({ lessonId, episodeId, expectedCatalogRevision, binding,
+        ...(reserved ? { savePhase: "reserved" } : {}), createdAt: new Date(now()).toISOString() });
+    });
+    return binding;
+  }
+  async function prepareEpisodeIntent(lessonId, options) {
+    if (!enabled) return null;
+    return withConsentLock(() => prepareLocked(lessonId, options));
+  }
+  async function saveWithEpisodeIntent(lessonId, options, save) {
+    if (!enabled) return { binding: null, result: await save(null) };
+    return withConsentLock(async () => {
+      const binding = await prepareLocked(lessonId, options, true);
+      if (!binding) return { binding, result: await save(binding) };
+      return withDiskLock(spoolRoot, `intent-${lessonId}`, async () => {
+        const intent = await spoolStore.readIntent(lessonId);
+        if (intent.operationId || intent.savePhase === "saved") throw new Error("Cloud episode already saved.");
+        const result = await save(binding);
+        await spoolStore.writeIntent({ ...intent, savePhase: "saved" });
+        return { binding, result };
+      });
+    });
+  }
+  async function requireEpisodeBinding(lessonId) {
+    let intent;
+    try { intent = await spoolStore.readIntent(lessonId); }
+    catch (e) { if (e.code === "ENOENT") throw new Error("Only newly created episodes with a save intent may enter the cloud library."); throw e; }
+    await activeGrant(intent.binding);
+    const marker = await libraryStore.getCloudLibraryBinding(lessonId);
+    if (!sameGrant(marker, intent.binding)) throw new Error("Cloud library episode ownership marker does not match its creation intent.");
+    return intent;
   }
 
   async function status() {
@@ -60,173 +148,97 @@ function createCloudLibraryService({
       return { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] };
     }
     const consent = await consentStore.read();
+    const id = await identity().catch(() => null);
     return {
       enabled,
-      consentAccepted: await consentStore.isAccepted(),
-      consent,
-      pendingOperations: enabled ? await spoolStore.listOperations() : []
+      consentAccepted: await shouldOwnNewEpisode(),
+      consent: sameIdentity(consent, id) ? consent : null,
+      pendingRevoke: Boolean(consent?.pendingRevoke),
+      pendingIntentCount: (await spoolStore.listIncompleteIntents()).filter(
+        intent => intent.corrupt || sameIdentity(intent.binding, id || consent)).length,
+      pendingOperations: (await spoolStore.listOperations()).filter(op => sameIdentity(op.binding, id)).map(
+        ({ operationId, episodeId, state, attempts, nextAttemptAt, lastError }) => ({ operationId, episodeId, state, attempts, nextAttemptAt, lastError }))
     };
   }
 
   async function acceptConsent(categories) {
     if (!enabled) throw new Error("Cloud library is disabled.");
-    if (typeof remote?.acceptCloudLibraryConsent !== "function") throw new Error("Cloud library owner session required.");
-    await remote.acceptCloudLibraryConsent(categories);
-    const local = await consentStore.accept(categories);
-    return local;
+    if (!exactCategories(categories)) throw new Error("Explicit consent to every cloud library category is required.");
+    return withConsentLock(async () => {
+      const current = await consentStore.read();
+      if (current?.pendingRevoke) throw new Error("Pending remote revocation must be confirmed first.");
+      const id = await identity();
+      if (current && !current.revokedAt && !sameIdentity(current, id)) throw new Error("Revoke the previous owner's local cloud consent first.");
+      if (current && !current.revokedAt && sameIdentity(current, id) && await shouldOwnNewEpisode()) return current;
+      const receipt = await remote.acceptCloudLibraryConsent(categories, id);
+      if (receipt?.accepted !== true) throw new Error("Cloud library consent acceptance not confirmed.");
+      const row = await remoteConsent(id);
+      if (receipt.acceptedAt && receipt.acceptedAt !== row.accepted_at) throw new Error("Remote cloud library consent changed during acceptance.");
+      return consentStore.accept(categories, id, row.accepted_at);
+    });
   }
 
   async function revokeConsent() {
     if (!enabled) throw new Error("Cloud library is disabled.");
-    const local = await consentStore.revoke();
-    if (typeof remote?.revokeCloudLibraryConsent !== "function") throw new Error("Remote revocation not confirmed.");
-    await remote.revokeCloudLibraryConsent();
-    return local;
+    return withConsentLock(async () => {
+      const local = await consentStore.revoke();
+      return finishRevocation(local);
+    });
+  }
+
+  async function finishRevocation(local) {
+    if (!local?.pendingRevoke) return local;
+    if (!sameIdentity(local, await identity())) throw new Error("Pending revocation requires the original project and owner.");
+    const receipt = await remote.revokeCloudLibraryConsent(local);
+    if (receipt?.revoked !== true) throw new Error("Remote revocation not confirmed.");
+    return consentStore.confirmRevoke(local);
   }
 
   async function collectFiles(lessonId) {
     if (!validateLessonId(lessonId)) throw new Error("Invalid episode id.");
-    const record = await libraryStore.readLesson(lessonId);
-    const audio = await libraryStore.getLessonAudioFile(lessonId);
-    const packageRecord = { ...record };
-    delete packageRecord.audioBuffer;
-    const files = [
-      { relativePath: "metadata.json", bytes: Buffer.from(JSON.stringify(packageRecord.metadata || packageRecord, null, 2), "utf8") },
-      { relativePath: "package.json", bytes: Buffer.from(JSON.stringify(packageRecord, null, 2), "utf8") },
-      { relativePath: "audio.mp3", bytes: await fsp.readFile(audio.filePath) }
-    ];
-
-    const transcript = await libraryStore.readLessonTranscript(lessonId, audio.revision);
-    if (!transcript?.episode || !transcript.sync) throw new Error("Cloud library transcript or timings are missing.");
-    files.push({ relativePath: "episode.json", bytes: Buffer.from(JSON.stringify(transcript.episode, null, 2)) },
-      { relativePath: "sync.json", bytes: Buffer.from(JSON.stringify(transcript.sync, null, 2)) });
-
-    try {
-      const source = await libraryStore.readLessonSourceInputs(lessonId);
-      if (source && source.manifest) {
-        files.push({
-          relativePath: "source-inputs/manifest.json",
-          bytes: Buffer.from(JSON.stringify(source.manifest, null, 2), "utf8")
-        });
-      } else {
-        const manifestImages = (source.input && source.input.images || []).map((image, index) => {
-          const match = /^data:([^;,]+);base64,(.+)$/s.exec(String(image.dataUrl || ""));
-          const mime = match ? match[1] : "application/octet-stream";
-          const extension = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "img";
-          return { mimeType: mime, fileName: `image-${String(index + 1).padStart(3, "0")}.${extension}` };
-        });
-        files.push({
-          relativePath: "source-inputs/manifest.json",
-          bytes: Buffer.from(JSON.stringify({
-            schemaVersion: 1,
-            input: {
-              text: source.input.text,
-              images: manifestImages
-            },
-            practiceFormat: source.practiceFormat,
-            practiceLength: source.practiceLength,
-            ...(source.mixedReview ? { mixedReview: source.mixedReview } : {}),
-            ...(source.studySelection ? { studySelection: source.studySelection } : {}),
-            ...(source.ownTextConfirmation ? { ownTextConfirmation: source.ownTextConfirmation } : {})
-          }, null, 2), "utf8")
-        });
-      }
-      for (let index = 0; index < (source.input && source.input.images || []).length; index += 1) {
-        const image = source.input.images[index];
-        const match = /^data:([^;,]+);base64,(.+)$/s.exec(String(image.dataUrl || ""));
-        if (!match) continue;
-        const mime = match[1];
-        const extension = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "img";
-        files.push({
-          relativePath: `source-inputs/image-${String(index + 1).padStart(3, "0")}.${extension}`,
-          bytes: Buffer.from(match[2], "base64")
-        });
-      }
-    } catch (error) {
-      if (record.hasSourceInputs) throw error;
-      // Without a source-input manifest, source data is genuinely optional.
-    }
-
+    const originals = await libraryStore.readCloudLibraryOriginals(lessonId);
+    const { record } = parseCloudLibraryPackage(lessonId, originals, { includeSourceDataUrls: false });
+    if (record.metadata.lessonId !== lessonId) throw new Error("Cloud library snapshot identity mismatch.");
+    const files = [...originals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([relativePath, bytes]) => ({ relativePath, bytes }));
     return { record, files };
   }
 
   async function stageEpisode({ lessonId }) {
     if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
-    if (!await consentStore.isAccepted()) throw new Error("CloudLibrary standing consent is required.");
-    if (!await libraryStore.isCloudLibraryOwned(lessonId)) {
-      throw new Error("Only newly created episodes may enter the cloud library.");
-    }
+    const { binding, episodeId, expectedCatalogRevision } = await requireEpisodeBinding(lessonId);
     const { record, files } = await collectFiles(lessonId);
-    const audioBytes = files.find(file => file.relativePath === "audio.mp3").bytes;
+    const audioBytes = record.audioBuffer;
     const audioRevisionId = sha256Hex(audioBytes);
-    const episodeFile = files.find((file) => file.relativePath === "episode.json");
-    const syncFile = files.find((file) => file.relativePath === "sync.json");
-    // Hash original inputs before creating anything that embeds the revision.
-    const inventory = files.map(file => [file.relativePath, sha256Hex(file.bytes)])
-      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    const packageRevisionId = sha256Hex(JSON.stringify([1, lessonId, inventory]));
-    if (episodeFile && syncFile) {
-      const episode = JSON.parse(episodeFile.bytes.toString("utf8"));
-      const sync = JSON.parse(syncFile.bytes.toString("utf8"));
-      const payload = buildTranscriptPayload({
-        lessonId,
-        revision: packageRevisionId,
-        storageKind: record.storageKind,
-        episode,
-        sync,
-        customDisplayName: record.customDisplayName
-      });
-      const clean = transcriptCore.sanitizeTranscriptPayload(payload);
-      const timedSteps = new Set(clean.instances?.map(instance => instance.sourceStepId));
-      if (!clean.ok || !payload.hasSync || clean.syncDamaged || !Number.isFinite(sync.durationMs) || sync.durationMs <= 0
-        || !clean.episode.sections.some(section => section.steps.some(step => timedSteps.has(step.id) && step.text.trim()))
-        || transcriptCore.sanitizeSyncInstances(sync.instances).dropped
-        || !transcriptCore.timingsFitAudio(clean.instances, sync.durationMs / 1000)) {
-        throw new Error("Cloud library transcript or timings are invalid.");
-      }
-      const existingTranscript = files.find((file) => file.relativePath === "transcript.json");
-      if (existingTranscript) {
-        existingTranscript.bytes = Buffer.from(JSON.stringify(payload, null, 2), "utf8");
-      } else {
-        files.push({
-          relativePath: "transcript.json",
-          bytes: Buffer.from(JSON.stringify(payload, null, 2), "utf8")
-        });
-      }
-    }
-    const payloadFiles = files.filter((file) => file.relativePath !== "manifest.json");
-    const packageContentSha = sha256Hex(Buffer.concat([
-      Buffer.from(`${lessonId}:${packageRevisionId}:`),
-      ...payloadFiles.map((file) => Buffer.concat([
-        Buffer.from(file.relativePath),
-        Buffer.from(sha256Hex(file.bytes), "hex"),
-        file.bytes
-      ]))
-    ]));
-    const metadata = record.metadata || {};
+    const inventory = files.map(file => [file.relativePath, sha256Hex(file.bytes)]);
+    const packageRevisionId = sha256Hex(JSON.stringify([1, episodeId, inventory]));
+    const episode = record.generationResult.episode;
+    const durationSec = await measureAudioDuration(audioBytes, env?.FFMPEG_PATH);
+    const payload = validatedTranscript(record, episodeId, packageRevisionId, durationSec);
+    files.push({ relativePath: "transcript.json", bytes: Buffer.from(JSON.stringify(payload, null, 2)) });
+    const packageHash = crypto.createHash("sha256").update(`${episodeId}:${packageRevisionId}:`);
+    for (const { relativePath, bytes } of files) packageHash.update(relativePath).update(Buffer.from(sha256Hex(bytes), "hex")).update(bytes);
+    const summary = toLibraryRecord({ lessonId: episodeId, storageKind: record.storageKind, study: record.study,
+      title: episode.title, displayName: record.validationMeta.displayTitle, canonicalEpisodeType: episode.episode_type,
+      episodeStats: record.diagnostics });
     const manifest = {
       schemaVersion: 1,
-      episodeId: lessonId,
+      episodeId,
       packageRevision: packageRevisionId,
-      packageSha256: packageContentSha,
+      packageSha256: packageHash.digest("hex"),
       audioRevision: audioRevisionId,
       audioSize: audioBytes.length,
       audioSha256: audioRevisionId,
-      title: Array.from(String(record.customDisplayName || record.title || lessonId)).slice(0, 200).join(""),
-      durationSec: metadata.durationSec ?? null,
-      goal: metadata.goal ?? null,
-      intent: metadata.intent ?? null,
-      lessonNumber: metadata.lessonNumber ?? null,
-      currentTopicIds: metadata.currentTopicIds ?? [],
-      reviewTopicIds: metadata.reviewTopicIds ?? [],
-      requestedTopicIds: metadata.requestedTopicIds ?? [],
-      expectedCatalogRevision: null,
-      files: payloadFiles.map((file) => ({
+      title: Array.from(summary.title || episodeId).slice(0, 200).join(""),
+      durationSec, format: summary.format, audioKind: summary.audioKind, studyReady: summary.studyReady,
+      goal: summary.goal, intent: summary.intent, lessonNumber: summary.lessonNumber,
+      currentTopicIds: summary.currentTopicIds, reviewTopicIds: summary.reviewTopicIds, requestedTopicIds: summary.requestedTopicIds,
+      files: files.map((file) => ({
         relativePath: file.relativePath,
         role: file.relativePath === "audio.mp3" ? "audio"
           : file.relativePath === "transcript.json" ? "transcript"
           : file.relativePath === "sync.json" ? "sync"
-          : file.relativePath === "episode.json" ? "episode"
+          : file.relativePath === "generation-result.json" ? "episode"
           : file.relativePath.includes("source-inputs") ? "source_input"
           : "metadata",
         size: file.bytes.length,
@@ -238,92 +250,142 @@ function createCloudLibraryService({
       bytes: Buffer.from(JSON.stringify(manifest, null, 2), "utf8")
     });
     const revisionId = packageRevisionId;
-    const operationKey = crypto.createHash("sha256").update(`${lessonId}:${packageRevisionId}`).digest("hex").slice(0, 32);
+    const operationKey = sha256Hex(JSON.stringify([lessonId, episodeId, packageRevisionId, expectedCatalogRevision])).slice(0, 32);
     const operationVariant = "89ab"[parseInt(operationKey[16], 16) % 4];
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
     return spoolStore.stageOperation({
       operationId,
-      episodeId: lessonId,
+      episodeId, localLessonId: lessonId, expectedCatalogRevision, binding,
       revisionId,
       manifest,
       files
     });
   }
 
-  async function cacheOwnerRevision({ ownerId, revisionId, relativePath, bytes, expectedSha256 }) {
-    await cacheStore.write({ ownerId, revisionId, relativePath, bytes });
-    return cacheStore.read({ ownerId, revisionId, relativePath, expectedSha256 });
+  function failure(previous, message) {
+    const attempts = Math.min(20, (previous.attempts || 0) + 1);
+    return { attempts, lastError: message, nextAttemptAt: new Date(now() + Math.min(3600000, 30000 * 2 ** (attempts - 1))).toISOString() };
   }
-
-  async function retryOperation(operationId) {
-    if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
-    if (!await consentStore.isAccepted()) throw new Error("CloudLibrary standing consent is required.");
-    if (!remote) throw new Error("CloudLibrary cloud is not configured.");
-    const operation = await spoolStore.readOperation(operationId);
-    if (operation.state === "committed") return operation;
-    await spoolStore.updateOperation(operationId, { state: "uploading" });
-    // The packet is immutable: every read is hash/size checked by the spool.
-    for (const file of operation.files) {
-      await spoolStore.readFile(operationId, file.relativePath);
-    }
-    await spoolStore.updateOperation(operationId, { state: "uploaded" });
-    await spoolStore.updateOperation(operationId, { state: "committing" });
-    if (typeof remote.commitCloudLibraryOperation === "function") {
-      const committed = await remote.commitCloudLibraryOperation(operation, async (relativePath) => {
-        if (!await consentStore.isAccepted()) throw new Error("CloudLibrary consent was revoked during commit.");
-        return spoolStore.readFile(operationId, relativePath);
-      });
-      if (!committed || committed.committed !== true) {
-        await spoolStore.updateOperation(operationId, { state: "failed", lastError: "CloudLibrary commit receipt missing." });
-        throw new Error("CloudLibrary lost commit acknowledgement.");
+  async function finishStage({ lessonId }) {
+    if (!enabled) throw new Error("Cloud library is disabled.");
+    validateOperationId(lessonId);
+    return withDiskLock(spoolRoot, `intent-${lessonId}`, async () => {
+      let intent;
+      try {
+        try { intent = await spoolStore.readIntent(lessonId); }
+        catch (e) { if (e.code === "ENOENT") throw new Error("Only newly created episodes with a save intent may enter the cloud library."); throw e; }
+        await requireEpisodeBinding(lessonId);
+        if (intent.operationId) {
+          const op = await spoolStore.readOperation(intent.operationId);
+          if (!sameGrant(op.binding, intent.binding) || op.localLessonId !== lessonId ||
+              op.episodeId !== intent.episodeId || op.expectedCatalogRevision !== intent.expectedCatalogRevision) throw new Error("Cloud library intent conflicts with operation.");
+          return op;
+        }
+        const existing = (await spoolStore.listOperations()).filter(op => !op.isRollback && op.localLessonId === lessonId);
+        if (existing.length > 1 || (existing.length && (!sameGrant(existing[0].binding, intent.binding) ||
+            existing[0].episodeId !== intent.episodeId || existing[0].expectedCatalogRevision !== intent.expectedCatalogRevision))) {
+          throw new Error("Cloud library save intent has conflicting operations.");
+        }
+        const operation = existing[0] || await stageEpisode({ lessonId });
+        if (existing.length) for (const file of operation.files) await spoolStore.readFile(operation.operationId, file.relativePath);
+        await spoolStore.writeIntent({ ...intent, operationId: operation.operationId, nextAttemptAt: null, lastError: null });
+        return operation;
+      } catch (e) {
+        if (intent && !intent.operationId) await spoolStore.writeIntent({ ...intent, ...failure(intent, "Cloud package staging pending.") });
+        throw e;
       }
-    } else {
-      await spoolStore.updateOperation(operationId, { state: "failed", lastError: "CloudLibrary cloud session unavailable." });
-      throw new Error("CloudLibrary cloud is not configured.");
-    }
-    return spoolStore.updateOperation(operationId, { state: "committed", committedAt: new Date(now()).toISOString() });
+    });
   }
 
-  async function reconcileOperation(operationId) {
-    if (!enabled || !await consentStore.isAccepted()) throw new Error("Cloud library standing consent is required.");
-    if (!remote || typeof remote.reconcileCloudLibraryOperation !== "function") {
-      throw new Error("Cloud library owner session required.");
-    }
-    const operation = await spoolStore.readOperation(operationId);
-    const reconciled = await remote.reconcileCloudLibraryOperation(operation);
-    if (reconciled && reconciled.committed) {
-      return spoolStore.updateOperation(operationId, { state: "committed", committedAt: reconciled.committedAt || new Date(now()).toISOString() });
-    }
-    return spoolStore.updateOperation(operationId, { state: "failed", lastError: "Cloud commit not confirmed." });
+  async function cacheOwnerRevision(key) {
+    if (!enabled || !sameIdentity(await identity(), key)) throw new Error("Invalid cloud library cache session.");
+    await cacheStore.write(key);
+    if (!sameIdentity(await identity(), key)) throw new Error("Cloud library cache session changed.");
+    return cacheStore.read(key);
   }
 
+  async function runOperation(operationId, reconcileOnly) {
+    if (!enabled) throw new Error("Cloud library is disabled.");
+    const grant = await activeGrant();
+    return withDiskLock(spoolRoot, validateOperationId(operationId), async () => {
+      const op = await spoolStore.readOperation(operationId);
+      if (!sameGrant(grant, op.binding)) throw new Error("Cloud operation is not bound to the current consent.");
+      if (op.state === "committed" && !reconcileOnly) return op;
+      if (op.state === "conflict" && !reconcileOnly) throw new Error("Cloud library revision conflict; explicit resolution required.");
+      let missingReceipt = false;
+      try {
+        let receipt;
+        if (reconcileOnly || op.isRollback || op.state !== "staged") receipt = await remote.reconcileCloudLibraryOperation(op);
+        if (receipt?.committed !== true && !reconcileOnly) {
+          if (await remote.readCloudLibraryCatalogActive(op.episodeId, op.binding) !== op.expectedCatalogRevision) {
+            throw Object.assign(new Error("Cloud library revision conflict; staged originals retained."), { code: "CLOUD_LIBRARY_CONFLICT" });
+          }
+          await spoolStore.updateOperation(operationId, { state: "uploading" });
+          for (const file of op.files) await spoolStore.readFile(operationId, file.relativePath);
+          await activeGrant(op.binding);
+          // A crash from here on must reconcile the receipt before retransmission.
+          await spoolStore.updateOperation(operationId, { state: "committing" });
+          receipt = op.isRollback ? await remote.rollbackCloudLibraryOperation(op) : await remote.commitCloudLibraryOperation(op, async name => {
+            if (!await consentStore.isAccepted(op.binding)) throw new Error("Cloud library consent was revoked during transfer.");
+            return spoolStore.readFile(operationId, name);
+          });
+        }
+        if (receipt?.committed !== true) {
+          missingReceipt = true;
+          throw new Error("Cloud library commit receipt missing.");
+        }
+        return spoolStore.updateOperation(operationId, { state: "committed", lastError: null, nextAttemptAt: null,
+          committedAt: receipt.committedAt || new Date(now()).toISOString() });
+      } catch (e) {
+        if (op.state === "conflict" || e.code === "CLOUD_LIBRARY_CONFLICT") {
+          await spoolStore.updateOperation(operationId, { state: "conflict", lastError: "Cloud catalog base changed. Explicit resolution required.", nextAttemptAt: null });
+        } else if (op.state !== "committed") await spoolStore.updateOperation(operationId, { state: "failed",
+          ...failure(op, missingReceipt ? "Cloud commit receipt missing." : "Cloud sync pending.") });
+        throw e;
+      }
+    });
+  }
+  const retryOperation = id => runOperation(id, false);
+  const reconcileOperation = id => runOperation(id, true);
+  async function executeRollback({ episodeId, expectedCatalogRevision, revisionId, binding, manifestSha256, operationId }) {
+    await activeGrant(binding);
+    if (!binding || !expectedCatalogRevision || expectedCatalogRevision === revisionId) throw new Error("Invalid rollback.");
+    await spoolStore.stageOperation({ episodeId, expectedCatalogRevision, revisionId, binding, manifestSha256, operationId, files: [], isRollback: true });
+    return retryOperation(operationId);
+  }
+  let stopWorker;
+  async function runWorkerOnce(stopped = () => false) {
+    if (!enabled || stopped()) return;
+    const local = await consentStore.read();
+    if (local?.pendingRevoke) {
+      await withDiskLock(spoolRoot, "consent", async () => finishRevocation(await consentStore.read()));
+      return;
+    }
+    if (!local || local.revokedAt) return;
+    const grant = await activeGrant(local);
+    const due = item => sameGrant(grant, item.binding) && !(Date.parse(item.nextAttemptAt) > now());
+    for (const intent of (await spoolStore.listIncompleteIntents()).filter(due)) {
+      if (stopped()) return;
+      try { await finishStage(intent); } catch { /* retain exact intent, not a local-library scan */ }
+    }
+    for (const op of (await spoolStore.listOperations()).filter(due)) {
+      if (stopped()) return;
+      if (op.state !== "committed" && op.state !== "conflict") try { await retryOperation(op.operationId); } catch { /* state is durable */ }
+    }
+  }
   function startWorker() {
     if (!enabled) return () => {};
+    if (stopWorker) return stopWorker;
     let stopped = false;
-    let timer = null;
+    let timer;
+    function schedule(delay) { timer = setTimeout(tick, delay); timer.unref?.(); }
     async function tick() {
-      if (stopped) return;
-      try {
-        const operations = await spoolStore.listOperations();
-        for (const operation of operations) {
-          if (!operation || !operation.operationId || operation.state === "committed") continue;
-          if (!await consentStore.isAccepted()) break;
-          try {
-            await retryOperation(operation.operationId);
-          } catch {
-            await spoolStore.updateOperation(operation.operationId, {
-              state: "failed",
-              lastError: "Cloud sync pending. Retry remains available."
-            }).catch(() => null);
-          }
-        }
-      } catch { /* worker state remains pending */ }
-      timer = setTimeout(tick, 30 * 1000);
-      if (timer.unref) timer.unref();
+      try { await runWorkerOnce(() => stopped); } catch { /* no validated session or unavailable storage */ }
+      if (!stopped) schedule(30000);
     }
-    timer = setTimeout(tick, 100);
-    if (timer.unref) timer.unref();
-    return () => { stopped = true; if (timer) clearTimeout(timer); };
+    schedule(100);
+    stopWorker = () => { if (!stopped) { stopped = true; clearTimeout(timer); stopWorker = null; } };
+    return stopWorker;
   }
 
   return {
@@ -331,13 +393,19 @@ function createCloudLibraryService({
     acceptConsent,
     revokeConsent,
     shouldOwnNewEpisode,
-    stageEpisode,
+    requireLiveBinding: activeGrant,
+    getCreationBinding,
+    prepareEpisodeIntent,
+    saveWithEpisodeIntent,
+    stageEpisode: finishStage,
     retryOperation,
     reconcileOperation,
+    executeRollback,
     startWorker,
+    runWorkerOnce,
     cacheOwnerRevision,
-    listOperations: () => spoolStore.listOperations(),
-    clearOwnerCache: (ownerId) => cacheStore.clearOwner(ownerId),
+    listOperations: async () => enabled ? spoolStore.listOperations() : [],
+    clearOwnerCache: async (ownerId, projectId) => { if (enabled) await cacheStore.clearOwner(ownerId, projectId); },
     spoolStore,
     cacheStore,
     consentStore

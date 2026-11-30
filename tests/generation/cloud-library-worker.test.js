@@ -1,0 +1,214 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { syntheticOwner } = require("./helpers/cloudLibraryOwner");
+const { CONSENT_CATEGORIES, sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
+const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
+
+async function fixture(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-worker-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const remote = syntheticOwner();
+  const config = { env: { CLOUD_LIBRARY_ENABLED: "1" }, spoolRoot: path.join(root, "spool"),
+    cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "grant.json"), libraryStore: {}, remote };
+  const service = createCloudLibraryService(config);
+  return { root, remote, service, config };
+}
+
+test("CloudLibrary validates live project, owner, categories and acceptance timestamp before ownership", async t => {
+  const { service, remote } = await fixture(t);
+  let accepts = 0;
+  const accept = remote.acceptCloudLibraryConsent;
+  remote.acceptCloudLibraryConsent = (...args) => { accepts++; return accept(...args); };
+  await assert.rejects(service.acceptConsent(CONSENT_CATEGORIES.slice(1)), /category/);
+  assert.equal(accepts, 0);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const id = await remote.getCloudLibraryIdentity();
+  const row = await remote.readCloudLibraryConsent();
+  for (const change of [{ ownerId: crypto.randomUUID() }, { projectId: "https://other.invalid" }]) {
+    remote.getCloudLibraryIdentity = async () => ({ ...id, ...change });
+    await assert.rejects(service.prepareEpisodeIntent(crypto.randomUUID()), /match/);
+  }
+  remote.getCloudLibraryIdentity = async () => id;
+  for (const change of [{ categories: [] }, { revoked_at: row.accepted_at }, { user_id: crypto.randomUUID() },
+    { accepted_at: "2030-01-01T00:00:00Z" }, { schema_version: 0 }]) {
+    remote.readCloudLibraryConsent = async () => ({ ...row, ...change });
+    assert.equal(await service.shouldOwnNewEpisode(), false);
+  }
+  assert.deepEqual(await service.spoolStore.listIncompleteIntents(), []);
+});
+
+test("CloudLibrary reconciles offline revoke after restart only in the original owner's project", async t => {
+  const { config, remote, service } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  let revokes = 0;
+  const id = await remote.getCloudLibraryIdentity();
+  remote.revokeCloudLibraryConsent = async () => { revokes++; return { revoked: true }; };
+  remote.getCloudLibraryIdentity = async () => { throw new Error("offline"); };
+  await assert.rejects(service.revokeConsent(), /offline/);
+  assert.equal((await service.consentStore.read()).pendingRevoke, true);
+  const restarted = createCloudLibraryService(config);
+  remote.getCloudLibraryIdentity = async () => ({ ...id, projectId: "https://other.invalid" });
+  await assert.rejects(restarted.runWorkerOnce(), /original project/);
+  await assert.rejects(restarted.acceptConsent(CONSENT_CATEGORIES), /revocation/);
+  assert.equal(revokes, 0);
+  remote.getCloudLibraryIdentity = async () => id;
+  await restarted.runWorkerOnce();
+  await restarted.runWorkerOnce();
+  assert.equal(revokes, 1);
+  assert.equal((await restarted.consentStore.read()).pendingRevoke, false);
+  assert.equal(await restarted.shouldOwnNewEpisode(), false);
+});
+
+test("CloudLibrary worker recovers stage/link crash, excludes concurrent retry and reconciles lost ACK after backoff", async t => {
+  const { remote, config } = await fixture(t);
+  let now = Date.now(), entered, release, sends = 0, confirmed = false;
+  const uploading = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  remote.commitCloudLibraryOperation = async (op, read) => {
+    sends++;
+    assert.equal((await read("audio.mp3")).toString(), "fixture");
+    entered();
+    await wait;
+    confirmed = true;
+    throw new Error("lost ACK");
+  };
+  remote.reconcileCloudLibraryOperation = async () => ({ committed: confirmed });
+  config.now = () => now;
+  const service = createCloudLibraryService(config);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const lessonId = crypto.randomUUID(), operationId = crypto.randomUUID();
+  const binding = await service.prepareEpisodeIntent(lessonId);
+  config.libraryStore.getCloudLibraryBinding = async () => binding;
+  const args = { episodeId: lessonId, localLessonId: lessonId, operationId, revisionId: sha256Hex("fixture"), binding,
+    files: [{ relativePath: "audio.mp3", bytes: Buffer.from("fixture") }] };
+  await service.spoolStore.stageOperation(args);
+  assert.equal((await service.spoolStore.listIncompleteIntents()).length, 1);
+  const restarted = createCloudLibraryService(config);
+  const run = restarted.runWorkerOnce();
+  await uploading;
+  try { await assert.rejects(service.retryOperation(operationId), /in progress/); }
+  finally { release(); }
+  await run;
+  assert.deepEqual(await service.spoolStore.listIncompleteIntents(), []);
+  let op = await service.spoolStore.readOperation(operationId);
+  assert.equal(op.state, "failed");
+  const retryAt = Date.parse(op.nextAttemptAt);
+  assert.ok(retryAt > now);
+  await service.runWorkerOnce();
+  assert.equal((await service.spoolStore.readOperation(operationId)).state, "failed");
+  now = retryAt;
+  await restarted.runWorkerOnce();
+  op = await service.spoolStore.readOperation(operationId);
+  assert.equal(op.state, "committed");
+  assert.equal(sends, 1);
+});
+
+test("CloudLibrary offline save preserves its captured intent, but a prior or concurrent revoke fences later saves", async t => {
+  const { config, remote, service } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const grant = await service.getCreationBinding();
+  const otherProcess = createCloudLibraryService(config);
+  const offline = async () => { throw new Error("offline"); };
+  remote.getCloudLibraryIdentity = offline;
+  const id = crypto.randomUUID();
+  const result = await service.saveWithEpisodeIntent(id, { binding: grant }, async binding => {
+    assert.deepEqual((await service.spoolStore.readIntent(id)).binding, binding);
+    return { lessonId: id };
+  });
+  assert.equal(result.result.lessonId, id);
+  assert.equal((await otherProcess.status()).pendingIntentCount, 1);
+  let entered, release;
+  const revoking = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  remote.getCloudLibraryIdentity = async () => { entered(); await wait; return grant; };
+  const revoke = otherProcess.revokeConsent();
+  await revoking;
+  const newId = crypto.randomUUID();
+  let saved = false;
+  const attempted = service.saveWithEpisodeIntent(newId, { binding: grant }, async () => { saved = true; });
+  release();
+  await revoke;
+  await assert.rejects(attempted, /changed during save/);
+  assert.equal(saved, false);
+  await assert.rejects(service.prepareEpisodeIntent(newId, { binding: grant }), /changed during save/);
+  assert.deepEqual((await service.spoolStore.listIncompleteIntents()).map(i => i.lessonId), [id]);
+});
+
+test("CloudLibrary protects configured roots, link aliases, foreign cache data and unsafe relative paths", async t => {
+  const { root, config, remote, service } = await fixture(t);
+  const library = path.join(root, "keep");
+  await fs.mkdir(library);
+  for (const overrides of [{ protectedRoots: [library], spoolRoot: root }, { protectedRoots: [library], consentPath: path.join(library, "grant") },
+    { cacheRoot: config.spoolRoot }, { spoolRoot: "not-absolute" }, { cacheRoot: undefined }]) {
+    assert.throws(() => createCloudLibraryService({ ...config, ...overrides }), /protected|disjoint|absolute/);
+  }
+  const alias = path.join(root, "alias");
+  await fs.symlink(library, alias, process.platform === "win32" ? "junction" : "dir");
+  assert.throws(() => createCloudLibraryService({ ...config, cacheRoot: path.join(alias, "cache") }), /linked/);
+  const id = await remote.getCloudLibraryIdentity();
+  const key = { ...id, revisionId: "1".repeat(64), bytes: Buffer.from("fixture"), expectedSha256: sha256Hex("fixture"), relativePath: "audio.mp3" };
+  await service.cacheStore.write(key);
+  const sentinel = path.join(config.cacheRoot, "keep.txt");
+  await fs.writeFile(sentinel, "not cache");
+  for (const relativePath of ["../escape", "/absolute", "C:\\system", "CON.txt", "a\\b", "part:stream"]) {
+    await assert.rejects(service.cacheStore.write({ ...key, relativePath }), /Unsafe/);
+  }
+  await assert.rejects(service.cacheStore.read({ ...key, projectId: "https://other.invalid" }), /ENOENT/);
+  await assert.rejects(service.cacheStore.write({ ...key, expectedSha256: "0".repeat(64) }), /hash mismatch/);
+  await service.cacheStore.clearOwner(id.ownerId);
+  assert.equal(await fs.readFile(sentinel, "utf8"), "not cache");
+});
+
+test("CloudLibrary separates definitely unused reservations from saved or ambiguous pending originals", async t => {
+  const { config, service } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const opts = { binding: await service.getCreationBinding() };
+  const unmaterialized = crypto.randomUUID(), ambiguous = crypto.randomUUID(), saved = crypto.randomUUID();
+  config.libraryStore.isCloudLibrarySaveAbsent = async id => id !== ambiguous;
+  for (const id of [unmaterialized, ambiguous]) {
+    await assert.rejects(service.saveWithEpisodeIntent(id, opts, async () => {
+      // Even if no files exist yet, a live writer's reservation blocks export.
+      assert.ok((await service.spoolStore.listIncompleteIntents()).some(i => i.lessonId === id));
+      throw new Error("failed to publish");
+    }), /failed to publish/);
+  }
+  await service.saveWithEpisodeIntent(saved, opts, async () => true);
+  const restarted = createCloudLibraryService(config);
+  assert.deepEqual((await restarted.spoolStore.listIncompleteIntents()).map(i => i.lessonId).sort(), [ambiguous, saved].sort());
+  assert.equal((await restarted.spoolStore.readIntent(unmaterialized)).lessonId, unmaterialized);
+});
+
+test("CloudLibrary stale base becomes retained conflict without upload, rollback reconciles the same lost receipt", async t => {
+  const { config, remote, service } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const binding = await service.getCreationBinding();
+  const base = "1".repeat(64), target = "2".repeat(64);
+  let active = base, rollbacks = 0, committedId;
+  remote.readCloudLibraryCatalogActive = async () => active;
+  remote.reconcileCloudLibraryOperation = async op => ({ committed: op.operationId === committedId });
+  remote.commitCloudLibraryOperation = async () => assert.fail("stale upload");
+  remote.rollbackCloudLibraryOperation = async op => {
+    rollbacks++; committedId = op.operationId; active = op.revisionId; throw new Error("lost ACK");
+  };
+  const args = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(), expectedCatalogRevision: "3".repeat(64),
+    revisionId: target, binding, files: [{ relativePath: "audio.mp3", bytes: Buffer.from("keep") }] };
+  await service.spoolStore.stageOperation(args);
+  await assert.rejects(service.retryOperation(args.operationId), /revision conflict/);
+  assert.equal((await service.spoolStore.readOperation(args.operationId)).state, "conflict");
+  active = args.expectedCatalogRevision;
+  await service.runWorkerOnce();
+  assert.equal((await service.spoolStore.readFile(args.operationId, "audio.mp3")).toString(), "keep");
+  const rollback = { episodeId: crypto.randomUUID(), operationId: crypto.randomUUID(), expectedCatalogRevision: active,
+    revisionId: target, manifestSha256: sha256Hex("fixture"), binding };
+  await assert.rejects(service.executeRollback(rollback), /lost ACK/);
+  const restarted = createCloudLibraryService(config);
+  const op = await restarted.executeRollback(rollback);
+  assert.equal(op.state, "committed");
+  assert.equal(op.isRollback, true);
+  assert.equal(rollbacks, 1);
+});

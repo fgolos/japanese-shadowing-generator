@@ -14,6 +14,16 @@ recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 
 ## What is real, and what is browser-local
 
+In the opt-in private cloud library, **Мои занятия** lists authenticated cloud records separately from
+legacy local recordings. A `cloud-` ID never opens a local package. Playback, synchronized text,
+downloads and saved inputs verify the selected revision. If the catalog is unavailable the page labels
+that condition; it does not offer a staging copy as a substitute. Local rename, favourite and deletion
+are disabled for cloud records. Replacement and previous-version rollback use the reviewed catalog
+revision and require current owner consent. A pending transfer is not a successful cloud save.
+The desktop read cache is in memory only, limited to a single verified package (64 MiB maximum)
+for at most one minute or the remaining session lifetime, whichever is shorter. Even a cache hit
+requires an authenticated catalog check. See [the cloud library contract](CLOUD_LIBRARY_CONTRACT.md).
+
 | Real (server / files) | Browser-local only (this browser, no sync) |
 | --- | --- |
 | Episodes, titles, tags, durations, favourites (`GET /api/library/episodes`, `PATCH /api/library/lessons/:id`) | Where you stopped in each episode |

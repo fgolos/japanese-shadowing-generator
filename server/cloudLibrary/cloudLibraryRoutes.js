@@ -1,6 +1,8 @@
 "use strict";
 
 const { checkLocalRequest, newToken, TOKEN_HEADER } = require("../cloudPublish/uiGuard");
+const { UUID, HASH } = require("./canonicalDesktop");
+const { buildTranscriptText } = require("../generation/transcriptView");
 
 function send(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -35,23 +37,78 @@ function readJson(req) {
   });
 }
 
-function createCloudLibraryRoutes({ service, token = newToken() }) {
-  let workerStarted = false;
-  let stopWorker = null;
+function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = newToken() }) {
+  const stopWorker = service.startWorker?.();
   async function handle(req, res, url) {
-    if (!url.pathname.startsWith("/api/cloud-library/")) return false;
-    const isWrite = req.method !== "GET";
+    const episode = /^\/api\/library\/lessons\/cloud-([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!episode && !url.pathname.startsWith("/api/cloud-library/")) return false;
+    const isWrite = req.method !== "GET" && req.method !== "HEAD";
     const guard = checkLocalRequest(req, { needsToken: isWrite, token, isWrite });
     if (!guard.ok) {
       send(res, 403, { status: "error", code: "CloudLibrary_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
       return true;
     }
     try {
-      if (req.method === "GET" && url.pathname === "/api/cloud-library/status") {
-        if (!workerStarted && typeof service.startWorker === "function") {
-          workerStarted = true;
-          stopWorker = service.startWorker();
+      if (episode) {
+        const [, id, action] = episode;
+        if (!UUID.test(id) || !canonical) throw new Error("Unavailable");
+        const rev = url.searchParams.get("rev");
+        if (action === "regenerate" && req.method === "POST") return false; // Preflight in generation handler.
+        if (action === "restore-previous" && req.method === "POST") {
+          const body = await readJson(req);
+          await canonical.rollback(id, body.revision, body.previousRevision, await service.requireLiveBinding(), service.executeRollback, body.operationId);
+          send(res, 200, { status: "ok", lessonId: "cloud-" + id });
+          return true;
         }
+        if (isWrite) {
+          send(res, 409, { status: "error", userMessage: "Локальные изменения облачного занятия отключены." });
+          return true;
+        }
+        if ((action === "audio" || action === "transcript") && !HASH.test(rev)) throw new Error("Revision required");
+        let canReplace = false;
+        if (action === "source-inputs") {
+          try { canReplace = Boolean(await service.requireLiveBinding()); } catch { /* reads do not imply write consent */ }
+        }
+        const { files, revision, expiresAt } = await canonical.read(id, rev);
+        const lessonId = "cloud-" + id;
+        if (action === "audio") {
+          const audio = files.get("audio.mp3");
+          const size = audio.length;
+          const headers = { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "Accept-Ranges": "bytes", "X-Episode-Revision": revision };
+          let header = req.headers.range;
+          const match = /^bytes=(\d+)-(\d+)$/.exec(header || "");
+          if (match && Number(match[1]) < size && Number(match[2]) >= size) header = `bytes=${match[1]}-${size - 1}`;
+          const range = parseByteRange(header, size);
+          if (range?.invalid) {
+            res.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` });
+            res.end();
+          } else {
+            const bytes = range ? audio.subarray(range.start, range.end + 1) : audio;
+            res.writeHead(range ? 206 : 200, { ...headers, "Content-Length": bytes.length,
+              ...(range ? { "Content-Range": `bytes ${range.start}-${range.end}/${size}` } : {}) });
+            res.end(req.method === "HEAD" ? undefined : bytes);
+          }
+        } else if (action === "transcript") {
+          const transcript = JSON.parse(files.get("transcript.json"));
+          if (transcript.lessonId !== id || transcript.revision !== revision) throw new Error("Transcript mismatch");
+          if (url.searchParams.get("download") === "txt") {
+            res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
+              "Content-Disposition": `attachment; filename="episode-${id}.txt"` });
+            res.end(buildTranscriptText({ ...transcript, storageKind: "episode_real_package", customDisplayName: transcript.title }));
+          } else send(res, 200, { ...transcript, lessonId });
+        } else if (!action || action === "source-inputs") {
+          const { parseCloudLibraryPackage } = require("./cloudLibraryPackage");
+          const { record, sourceInputs } = parseCloudLibraryPackage(id, files);
+          if (action && !sourceInputs) throw new Error("No saved inputs");
+          if (action) send(res, 200, { status: "ok", lessonId, revision, expiresAt, canReplace, sourceInputs });
+          else send(res, 200, { status: "ok", lessonId, revision, formatVersion: record.formatVersion,
+            episodeType: record.episodeType, generationResult: record.generationResult, metadata: record.metadata,
+            scriptText: record.scriptText, sync: record.sync, audio: { contentType: "audio/mpeg",
+              byteLength: record.audioBuffer.length, base64: record.audioBuffer.toString("base64") } });
+        } else send(res, 404, { status: "error", userMessage: "Действие не найдено." });
+        return true;
+      }
+      if (req.method === "GET" && url.pathname === "/api/cloud-library/status") {
         send(res, 200, await service.status());
         return true;
       }
@@ -83,7 +140,7 @@ function createCloudLibraryRoutes({ service, token = newToken() }) {
       }
       send(res, 404, { status: "error", code: "CloudLibrary_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
     } catch (error) {
-      send(res, 422, {
+      send(res, error.status === 409 ? 409 : episode ? 503 : 422, {
         status: "error",
         code: "CloudLibrary_ERROR",
         userMessage: "Облачная операция не выполнена. Повторите безопасно после проверки состояния."
@@ -93,6 +150,7 @@ function createCloudLibraryRoutes({ service, token = newToken() }) {
   }
   function close() {
     if (typeof stopWorker === "function") stopWorker();
+    canonical?.clear();
   }
   return { handle, close, token, TOKEN_HEADER };
 }

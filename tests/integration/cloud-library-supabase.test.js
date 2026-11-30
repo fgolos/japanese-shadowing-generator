@@ -13,6 +13,37 @@ const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLi
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
 
+test("owner session changes invalidate an in-flight catalog read", async () => {
+  const ownerId = randomUUID();
+  const url = "http://127.0.0.1:54321";
+  let release, started;
+  const hold = new Promise(resolve => { release = resolve; });
+  const reading = new Promise(resolve => { started = resolve; });
+  const remote = createRemote({ url, publishableKey: "sb_publishable_fixture", fetchImpl: async (target) => {
+    const path = new URL(target).pathname;
+    if (path === "/auth/v1/token") return Response.json({ user: { id: ownerId }, access_token: "fixture",
+      refresh_token: "fixture", expires_in: 3600 });
+    if (path === "/auth/v1/logout") return new Response(null, { status: 204 });
+    if (path === "/rest/v1/app_owner") return Response.json([{ user_id: ownerId }]);
+    assert.equal(path, "/rest/v1/library_catalog");
+    started();
+    await hold;
+    return Response.json([], { headers: { "content-range": "*/0" } });
+  } });
+  await remote.signIn("owner@example.test", "synthetic");
+  const first = await remote.getCloudLibraryIdentity();
+  const pending = remote.listCloudLibraryCatalog();
+  await reading;
+  await remote.signOut();
+  await remote.signIn("owner@example.test", "synthetic");
+  release();
+  await assert.rejects(pending, /session changed/i);
+  const second = await remote.getCloudLibraryIdentity();
+  assert.equal(first.ownerId, second.ownerId);
+  assert.equal(first.projectId, url);
+  assert.notEqual(first.sessionEpoch, second.sessionEpoch);
+});
+
 // Only the fresh GitHub-hosted CI project. No configurable host, production config or service key.
 test("private audio and transcript survive the real Auth, Storage and RPC round trip", async (t) => {
   assert.equal(process.env.GITHUB_ACTIONS, "true", "requires the disposable CI runner");
@@ -28,6 +59,14 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal(signup.ok, true, `local signup: ${signup.status}`);
   const ownerId = (await signup.json()).user.id;
   assert.match(ownerId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+  const beforeEnrollment = createClient({ url, publishableKey });
+  await assert.rejects(beforeEnrollment.request("GET", "/rest/v1/library_catalog?select=episode_id"),
+    error => [401, 403].includes(error.status), "anonymous catalog access must be denied");
+  const ordinary = await beforeEnrollment.signIn(email, password);
+  await assert.rejects(beforeEnrollment.request("POST", "/rest/v1/rpc/accept_library_consent", {
+    token: ordinary.access_token, body: { p_categories: CONSENT_CATEGORIES }
+  }), /LIBRARY_OWNER_REQUIRED/);
+  await beforeEnrollment.signOut();
   execFileSync("docker", ["exec", "-i", "supabase_db_cloud-library-ci", "psql", "-X", "-U", "postgres",
     "-d", "postgres", "-v", "ON_ERROR_STOP=1"], {
     input: `insert into public.app_owner(user_id) values ('${ownerId}');`
@@ -49,31 +88,51 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const episode = { format: "podcast_drill", episode_type: "active_production_drill", title: "Synthetic",
     topic: "Synthetic", language: "ja", sections: [{ id: "s", type: "setup", steps: [{
       id: "a", role: "speaker_female_ja", text, repeatCount: 1, pauseAfterMs: 0 }] }] };
-  const { lessonId } = await libraryStore.saveLessonPackage({
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=", "base64");
+  const input = {
     storageKind: "episode_real_package", formatVersion: "episode_v1", episodeType: "podcast_drill",
     generationResult: { kind: "episode_v1", formatVersion: "episode_v1", episode }, settings: {},
     diagnostics: { generationMode: "mock", speechMode: "mock" },
     validationMeta: { requestedTopic: "Synthetic", calculatedEstimatedDurationSec: 1 },
     sync: { sampleRate: 8000, durationMs: 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 900, endMs: 1000 }] },
+    sourceInputs: { input: { text, images: [{ mimeType: "image/png", dataUrl: `data:image/png;base64,${image.toString("base64")}` }] },
+      practiceFormat: "auto", practiceLength: "short" },
     scriptText: text, audioBuffer: mp3, requestId: "req-synthetic"
-  }, { cloudLibraryOwned: await service.shouldOwnNewEpisode() });
-  const op = await service.stageEpisode({ lessonId });
+  };
+  const lessonId = randomUUID();
+  async function stage(localId, expectedCatalogRevision, scriptText) {
+    const binding = await service.prepareEpisodeIntent(localId, { episodeId: lessonId, expectedCatalogRevision });
+    await libraryStore.saveLessonPackage({ ...input, scriptText }, { lessonId: localId, cloudLibraryOwned: true, cloudLibraryBinding: binding });
+    return service.stageEpisode({ lessonId: localId });
+  }
+  const op = await stage(lessonId, null, text);
   // Use the ordinary authenticated adapter, interrupt only the upload phase. The RPC
   // itself is real and must refuse to expose a revision whose bytes are not in Storage.
   const ownerClient = createClient({ url, publishableKey });
   const ownerSession = await ownerClient.signIn(email, password);
-  const emptyCommit = await ownerClient.request("POST", "/rest/v1/rpc/commit_library_operation", {
-    token: ownerSession.access_token, body: {
+  const rpcBody = {
       p_operation_id: op.operationId, p_episode_id: lessonId, p_expected_revision: op.revisionId,
-      p_expected_catalog_revision: null, p_manifest_sha256: op.files.find(f => f.relativePath === "manifest.json").sha256,
-      p_package_sha256: op.manifest.packageSha256, p_package_bytes: op.files.reduce((n, f) => n + f.size, 0),
-      p_audio_sha256: op.manifest.audioSha256, p_audio_bytes: mp3.length, p_title: op.manifest.title
-    }
-  }).then(() => null, error => error);
-  assert.match(emptyCommit?.message ?? "", /LIBRARY_STORAGE_MISMATCH/);
+      p_expected_catalog_revision: null,
+      p_accepted_at: op.binding.acceptedAt,
+      p_manifest_body: (await service.spoolStore.readFile(op.operationId, "manifest.json")).toString("utf8"),
+      p_sync_body: (await service.spoolStore.readFile(op.operationId, "transcript.json")).toString("utf8")
+  };
+  const rpc = body => ownerClient.request("POST", "/rest/v1/rpc/commit_library_operation", { token: ownerSession.access_token, body });
+  await assert.rejects(rpc(rpcBody), /LIBRARY_STORAGE_MISMATCH/);
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), null);
   assert.equal((await service.retryOperation(op.operationId)).state, "committed");
   assert.equal((await service.reconcileOperation(op.operationId)).state, "committed");
+  assert.equal((await rpc(rpcBody))[0].operation_id, op.operationId);
+  const descriptor = await remote.readCloudLibraryRevision(lessonId, op.revisionId);
+  assert.equal(descriptor.ownerId, ownerId);
+  assert.equal(descriptor.projectId, url);
+  assert.deepEqual(descriptor.manifest, op.manifest);
+  const restored = await remote.readCloudLibraryPackage(lessonId, op.revisionId);
+  for (const { relativePath } of op.files) {
+    assert.deepEqual(restored.files.get(relativePath), await service.spoolStore.readFile(op.operationId, relativePath));
+  }
+  assert.equal(JSON.parse(restored.files.get("source-inputs/manifest.json")).input.text, text);
+  assert.deepEqual(await remote.downloadCloudLibraryFile(ownerId, lessonId, op.revisionId, "source-inputs/image-001.png"), image);
 
   const listener = createClient({ url, publishableKey, cloudLibraryEnabled: true });
   await listener.signIn(email, password);
@@ -88,4 +147,45 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const audio = await fetch(signed.url, { redirect: "error" });
   assert.equal(audio.status, 200);
   assert.deepEqual(Buffer.from(await audio.arrayBuffer()), mp3);
+
+  // Two independent saves approved against the same active revision. Exactly
+  // one can switch the pointer; its competitor must not replace the winner.
+  const proposals = [await stage(randomUUID(), op.revisionId, "one"), await stage(randomUUID(), op.revisionId, "two")];
+  const attempts = await Promise.allSettled(proposals.map(p => service.retryOperation(p.operationId)));
+  assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
+  const winner = proposals[attempts.findIndex(r => r.status === "fulfilled")];
+  assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
+  assert.equal((await rpc(rpcBody))[0].operation_id, op.operationId, "lost acknowledgement replays the old receipt only");
+  assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
+  const undo = { operationId: randomUUID(), episodeId: lessonId, binding: op.binding,
+    expectedCatalogRevision: winner.revisionId, revisionId: op.revisionId, isRollback: true, manifestSha256: descriptor.manifestSha256 };
+  assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
+  assert.equal((await remote.reconcileCloudLibraryOperation(undo)).committed, true);
+  assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
+  await assert.rejects(remote.rollbackCloudLibraryOperation({ ...undo, operationId: randomUUID() }));
+  const [active] = await remote.listCloudLibraryCatalog();
+  assert.equal(active.active_revision, op.revisionId);
+  assert.equal(active.previous_revision, winner.revisionId);
+  assert.equal(active.manifest_sha256, descriptor.manifestSha256);
+  await service.revokeConsent();
+  await assert.rejects(rpc(rpcBody), /LIBRARY_CONSENT_REQUIRED/);
+  assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), op.revisionId, "revocation keeps committed data");
+  await remote.signOut();
+  await assert.rejects(remote.readCloudLibraryRevision(lessonId, op.revisionId));
+
+  // Production HTTP create route, mock providers, real FFmpeg, automatic worker.
+  // The reader has fresh paths and cannot fall back to the writer's originals.
+  await remote.signIn(email, password);
+  const { desktop, generateThroughDesktop } = require("./library-desktop-scenario");
+  const generated = await generateThroughDesktop(path.join(root, "first-desktop"), remote);
+  const reader = await desktop(path.join(root, "clean-desktop"), remote);
+  try {
+    const url = `/api/library/lessons/cloud-${generated.row.episode_id}`;
+    const audio = Buffer.from(await (await reader.request(`${url}/audio?rev=${generated.row.active_revision}`)).arrayBuffer());
+    const { createHash } = require("node:crypto");
+    assert.equal(createHash("sha256").update(audio).digest("hex"), generated.row.audio_sha256);
+    const source = await (await reader.request(`${url}/source-inputs?rev=${generated.row.active_revision}`)).json();
+    assert.equal(source.sourceInputs.input.text, generated.request.input.text);
+  } finally { await reader.close(); }
+  await remote.signOut();
 });

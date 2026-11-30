@@ -110,7 +110,7 @@ jobs:
   preview:
     needs: test
     # Not for forks (they get no secrets), and never from a pull request into production.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.body, '<!-- no-listener-preview -->')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
