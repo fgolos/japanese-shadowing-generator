@@ -1649,6 +1649,7 @@
     state.reuseSource = {
       lessonId: source.lessonId,
       revision: source.revision || null,
+      switchId: source.switchId || null,
       cloudReadOnly: source.cloudReadOnly === true,
       displayName: source.displayName,
       limitations: model.limitations,
@@ -1735,7 +1736,8 @@
     try {
       const revision = request && request.revision;
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs"
-        + (revision ? "?rev=" + encodeURIComponent(revision) : ""));
+        + (revision ? "?rev=" + encodeURIComponent(revision) : "")
+        + (request?.switchId ? "&switchId=" + encodeURIComponent(request.switchId) : ""));
       let payload = null;
       try {
         payload = await response.json();
@@ -1771,6 +1773,7 @@
       openCreateEpisodeWithReusedInputs(payload.sourceInputs, {
         lessonId: normalizedLessonId,
         revision: payload.revision,
+        switchId: payload.switchId,
         cloudReadOnly: normalizedLessonId.startsWith("cloud-") && payload.canReplace !== true,
         displayName,
         previousVersionAvailable
@@ -1898,7 +1901,7 @@
     applyRoute(initialRoute, { skipHistoryPush: true });
     // Replace the initial history entry before asynchronous startup can race with navigation.
     applyRoute(initialRoute, { historyMode: "replace" });
-    const reuseRequest = reuseInputsOnOpen ? { lessonId: reuseInputsOnOpen, revision: episodeQuery.get("rev") } : null;
+    const reuseRequest = reuseInputsOnOpen ? { lessonId: reuseInputsOnOpen, revision: episodeQuery.get("rev"), switchId: episodeQuery.get("switchId") } : null;
     state.pendingReuseRequest = reuseRequest;
 
     await applyMode({ skipViewSwitch: true });
@@ -4014,6 +4017,7 @@
       body: JSON.stringify(requestPayload)
     };
     const cloudReplace = regenerateLessonId.startsWith("cloud-");
+    const base = options?.catalogBase;
     if (cloudReplace || (!regenerateLessonId && state.cloudLibraryEnabled)) {
       if (globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
       const config = await fetch("/api/publish/config");
@@ -4022,7 +4026,7 @@
     }
     const response = cloudReplace
       ? await fetch("/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1&rev="
-        + encodeURIComponent(state.reuseSource && state.reuseSource.revision || ""), requestInit)
+        + encodeURIComponent(base?.revision || "") + "&switchId=" + encodeURIComponent(base?.switchId || ""), requestInit)
       : regenerateLessonId
       ? await fetch(
         "/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1",
@@ -4134,6 +4138,7 @@
         ownTextSnapshot: snapshot,
         sourceRevision: previousOwnTextConfirmation.sourceRevision,
         requestPayload: previousPayload,
+        catalogBase: previousRequest.catalogBase,
         regenerateLessonId: previousRequest.regenerateLessonId
       });
       return;
@@ -4151,6 +4156,7 @@
     }
     await startGeneration({
       regenerateLessonId: previousRequest.regenerateLessonId,
+      catalogBase: previousRequest.catalogBase,
       requestPayload: previousRequest.requestPayload
     });
   }
@@ -4240,8 +4246,12 @@
     });
 
     state.enteredTopic = text;
+    const catalogBase = regenerateLessonId.startsWith("cloud-")
+      ? (retryPayload ? options.catalogBase : { revision: state.reuseSource?.revision, switchId: state.reuseSource?.switchId })
+      : null;
     state.lastGenerationRequest = {
       requestPayload,
+      catalogBase,
       regenerateLessonId
     };
     state.isGenerating = true;
@@ -4251,13 +4261,13 @@
     resetProgressDisplay();
     clearErrors();
 
-    await generateMilestone2Lesson(requestPayload, { regenerateLessonId });
+    await generateMilestone2Lesson(requestPayload, { regenerateLessonId, catalogBase });
   }
 
   async function generateMilestone2Lesson(requestPayload, options) {
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     try {
-      const payload = await requestGenerationWithProgress(requestPayload, { regenerateLessonId });
+      const payload = await requestGenerationWithProgress(requestPayload, options);
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {

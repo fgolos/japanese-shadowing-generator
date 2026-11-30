@@ -220,7 +220,7 @@
   }
 
   function cloudBarHtml() {
-    if (!cloud || !isDesktop() || !cloud.state.loaded || !cloud.state.configured) {
+    if (!cloud || !isDesktop() || !cloud.state.loaded) {
       return "";
     }
     const s = cloud.state;
@@ -228,8 +228,9 @@
     const status = s.working === "refresh" ? "Проверяем облако…" : cloud.summary();
     let cloudLibraryHtml = "";
     if (s.cloudLibrary && s.cloudLibrary.enabled) {
-      cloudLibraryHtml = s.cloudLibrary.consentAccepted
-        ? "<span class=\"cloud-line\"><strong>Облачная библиотека:</strong> согласие принято. <button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-library-revoke\">Отозвать согласие</button></span>"
+      cloudLibraryHtml = s.cloudLibrary.consentAccepted || s.cloudLibrary.localGrantActive
+        ? "<span class=\"cloud-line\"><strong>Облачная библиотека:</strong> " + (s.cloudLibrary.consentAccepted ? "согласие принято." : "локальное согласие сохранено, облако его не подтвердило.") + " <button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-library-revoke\">Отозвать согласие</button></span>"
+        : s.cloudLibrary.pendingRevoke || s.cloudLibrary.unavailable ? ""
         : "<span class=\"cloud-line\"><strong>Облачная библиотека:</strong> согласие не принято. Будут переданы звук, исходный текст и картинки, сценарий, синхронизация, настройки и диагностика. "
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-library-consent\">Принять согласие</button></span>";
       const pending = (s.cloudLibrary.pendingOperations || []).filter(function (operation) {
@@ -247,7 +248,9 @@
       }
       if (s.cloudLibrary.pendingRevoke) cloudLibraryHtml += "<span role=\"status\">Передача остановлена. Облако ещё не подтвердило отзыв согласия.</span>";
       if (s.cloudLibrary.pendingIntentCount) cloudLibraryHtml += "<span role=\"status\">Ожидают подготовки: " + esc(s.cloudLibrary.pendingIntentCount) + ".</span>";
+      if (s.cloudLibrary.corruptQueueCount) cloudLibraryHtml += "<span role=\"alert\">Повреждённые записи очереди: " + esc(s.cloudLibrary.corruptQueueCount) + ". Не удаляйте их. Остановите приложение и сохраните копию очереди для восстановления.</span>";
     }
+    if (!s.configured) return s.cloudLibrary?.localGrantActive || s.cloudLibrary?.pendingRevoke ? cloudLibraryHtml : "";
     return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
@@ -360,7 +363,8 @@
       "<button type=\"button\" data-action=\"lesson-rename\" data-id=\"" + id + "\">Переименовать</button>"
     ];
     if (record.sourceInputsAvailable) {
-      items.push("<a href=\"/create?reuseFrom=" + encodedId + (record.cloudOwned ? "&amp;rev=" + encodeURIComponent(record.audioRevision) : "") + "\" data-action=\"lesson-reuse\">Исходные данные и повторное создание</a>");
+      items.push("<a href=\"/create?reuseFrom=" + encodedId + (record.cloudOwned ? "&amp;rev=" + encodeURIComponent(record.audioRevision)
+        + "&amp;switchId=" + encodeURIComponent(record.switchId) : "") + "\" data-action=\"lesson-reuse\">Исходные данные и повторное создание</a>");
     }
     if (record.playable) {
       items.push("<a href=\"" + esc(Api.audioUrl(record.id, record.audioRevision)) + "\" download=\"" + esc(downloadFileName(record.title, record.id)) + "\">Скачать аудио</a>");
@@ -1357,7 +1361,7 @@
       }
       if (record.cloudOwned && !record.rollbackOperation) record.rollbackOperation = globalScope.crypto.randomUUID();
       const result = record.cloudOwned ? await cloud.cloudLibraryRequest("POST", "/api/library/lessons/" + encodeURIComponent(id) + "/restore-previous",
-        { revision: record.audioRevision, previousRevision: record.previousRevision, operationId: record.rollbackOperation }) : await api.restorePreviousVersion(id);
+        { revision: record.audioRevision, previousRevision: record.previousRevision, switchId: record.switchId, operationId: record.rollbackOperation }) : await api.restorePreviousVersion(id);
       record.previousVersionAvailable = result.previousVersionAvailable === true;
       record.sourceInputsAvailable = result.sourceInputsAvailable === true;
       try {

@@ -755,6 +755,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent,
     getCloudLibraryIdentity: (...args) => cloudRead("getCloudLibraryIdentity", ...args),
     readCloudLibraryConsent: (...args) => cloudRead("readCloudLibraryConsent", ...args),
+    readCloudLibraryCatalogPointer: (...args) => cloudRead("readCloudLibraryCatalogPointer", ...args),
     listCloudLibraryCatalog: () => cloudRead("listCloudLibraryCatalog"),
     readCloudLibraryRevision: (...args) => cloudRead("readCloudLibraryRevision", ...args),
     readCloudLibraryPackage: (...args) => cloudRead("readCloudLibraryPackage", ...args),

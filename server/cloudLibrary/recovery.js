@@ -3,6 +3,9 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
+const { OPERATION_STATES, matchesSaveIntent, sameGrant, validIdentity, validDate } = require("./cloudLibraryStore");
+const { validPointer, UUID: uuid } = require("./catalogPointer");
 const { verifyManifest } = require("../cloudPublish/remote");
 const { parseCloudLibraryPackage, measureAudioDuration, validatedTranscript } = require("./cloudLibraryPackage");
 const { DEFAULT_MP3_DURATION_TOLERANCE_MS } = require("../generation/mp3Config");
@@ -11,8 +14,14 @@ const { assertAbsolute, assertSafeDestination, assertSourcesOutsideRepository,
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const hex = /^[a-f0-9]{64}$/;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const check = (condition, message) => { if (!condition) throw new Error(message); };
+const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
+const keys = (value, names) => value && typeof value === "object" && !Array.isArray(value) &&
+  Object.keys(value).length === names.length && names.every(k => Object.hasOwn(value, k));
+const pendingError = "Invalid pending operation; stop the worker and inspect the spool before backup or restore.";
+function json(bytes) {
+  try { return JSON.parse(bytes); } catch { throw new Error("Invalid recovery JSON; preserve the source and verify the backup."); }
+}
 const encode = value => Buffer.from(JSON.stringify(value), "utf8");
 const repo = path.resolve(__dirname, "../..");
 
@@ -40,30 +49,56 @@ async function publishNew(destination, sources, build) {
   }
 }
 
-function descriptors({ binding, catalog, pending }, revisions) {
-  check(uuid.test(binding?.ownerId) && typeof binding.projectId === "string" && binding.projectId.length > 0,
-    "Missing backup owner/project binding.");
-  const episodes = new Set(), operations = new Set(), expected = new Set();
+function validatePending(op, binding) {
+  check(keys(op, ["kind", "operationId", "episodeId", "localLessonId", "revisionId", "manifestSha256",
+    "binding", "expectedCatalogRevision", "expectedSwitchId", "state", "attempts", "nextAttemptAt", "receiptAt"])
+    && ["rollback", "upload"].includes(op.kind) && OPERATION_STATES.includes(op.state) && op.state !== "committed"
+    && [op.operationId, op.episodeId, op.localLessonId].every(v => matches(uuid, v))
+    && [op.revisionId, op.manifestSha256].every(v => matches(hex, v))
+    && keys(op.binding, ["ownerId", "projectId", "consentId", "acceptedAt"]) && matches(uuid, op.binding.consentId)
+    && sameGrant(op.binding, op.binding)
+    && op.binding.ownerId === binding.ownerId && op.binding.projectId === binding.projectId
+    && validPointer(op.expectedCatalogRevision, op.expectedSwitchId, op.kind === "upload")
+    && (op.kind !== "rollback" || (op.localLessonId === op.episodeId && op.expectedCatalogRevision !== op.revisionId))
+    && Number.isSafeInteger(op.attempts) && op.attempts >= 0 && op.attempts <= 20
+    && (op.nextAttemptAt === null || validDate(op.nextAttemptAt)) && (op.receiptAt === null || validDate(op.receiptAt)), pendingError);
+}
+
+function descriptors({ binding, catalog, pending }, revisions, extractionOnly = false) {
+  check(keys(binding, ["ownerId", "projectId"]) && validIdentity(binding), "Missing backup owner/project binding.");
+  check(Array.isArray(catalog) && Array.isArray(pending), "Invalid backup inventory.");
+  const episodes = new Set(), operations = new Set(), expected = new Set(), uploadLessons = new Set();
   for (const row of catalog) {
-    check(uuid.test(row.episode_id) && !episodes.has(row.episode_id) && row.owner_id === binding.ownerId
-      && typeof row.listener_visible === "boolean" && hex.test(row.active_revision)
-      && (row.previous_revision === null || hex.test(row.previous_revision)), "Invalid backup catalog.");
-    episodes.add(row.episode_id);
+    check(matches(uuid, row?.episode_id) && !episodes.has(row.episode_id.toLowerCase()) && row.owner_id === binding.ownerId
+      && ((extractionOnly && row.switch_id === undefined) || matches(uuid, row.switch_id)) && matches(hex, row.manifest_sha256)
+      && typeof row.listener_visible === "boolean" && matches(hex, row.active_revision)
+      && (row.previous_revision === null || matches(hex, row.previous_revision)), "Invalid backup catalog.");
+    episodes.add(row.episode_id.toLowerCase());
     for (const revision of [row.active_revision, row.previous_revision].filter(Boolean)) {
       expected.add(`${row.episode_id}/${revision}`);
     }
   }
   for (const op of pending) {
-    check(uuid.test(op.operationId) && !operations.has(op.operationId) && uuid.test(op.episodeId)
-      && hex.test(op.revisionId) && hex.test(op.manifestSha256)
-      && (op.expectedCatalogRevision === null || hex.test(op.expectedCatalogRevision))
-      && op.binding?.ownerId === binding.ownerId && op.binding.projectId === binding.projectId,
-    "Invalid pending operation in backup.");
-    operations.add(op.operationId);
+    if (extractionOnly) {
+      // V1 described uploaded payloads, not replayable operations. Only the
+      // identifiers used to locate those bytes have authority during extraction.
+      check(op && Object.keys(op).every(k => ["operationId", "episodeId", "revisionId", "localLessonId",
+        "binding", "expectedCatalogRevision", "expectedSwitchId", "manifestSha256"].includes(k))
+        && matches(uuid, op.operationId) && matches(uuid, op.episodeId) && matches(hex, op.revisionId)
+        && matches(hex, op.manifestSha256) && op.binding?.ownerId === binding.ownerId
+        && op.binding.projectId === binding.projectId, "Invalid legacy payload descriptor.");
+    } else validatePending(op, binding);
+    check(!operations.has(op.operationId.toLowerCase()), pendingError);
+    operations.add(op.operationId.toLowerCase());
+    if (!extractionOnly && op.kind === "upload") {
+      check(!uploadLessons.has(op.localLessonId.toLowerCase()), pendingError);
+      uploadLessons.add(op.localLessonId.toLowerCase());
+    }
+    if (op.kind === "rollback") expected.add(`${op.episodeId}/${op.revisionId}`);
   }
   if (!revisions) return [...expected].sort();
   const committed = revisions.map(item => {
-    check(Object.keys(item).length === 3 && uuid.test(item.episodeId) && hex.test(item.revision) && hex.test(item.sha256),
+    check(keys(item, ["episodeId", "revision", "sha256"]) && matches(uuid, item.episodeId) && matches(hex, item.revision) && matches(hex, item.sha256),
       "Invalid committed revision descriptor.");
     return { episodeId: item.episodeId, revision: item.revision, sha256: item.sha256 };
   });
@@ -71,14 +106,18 @@ function descriptors({ binding, catalog, pending }, revisions) {
   check(revisions.length === expected.size && [...expected].every(key => hex.test(byKey.get(key)))
     && catalog.every(r => byKey.get(`${r.episode_id}/${r.active_revision}`) === r.manifest_sha256),
   "Unresolved backup revision or manifest.");
-  return [...committed, ...pending.map(op => ({
+  for (const op of pending) {
+    const stored = byKey.get(`${op.episodeId}/${op.revisionId}`);
+    check(!stored || stored === op.manifestSha256, "Pending target manifest differs from immutable revision.");
+  }
+  return [...committed, ...pending.filter(op => extractionOnly || op.kind === "upload").map(op => ({
     episodeId: op.episodeId, revision: op.revisionId, sha256: op.manifestSha256, operation: op
   }))];
 }
 
 function parseManifest(bytes, descriptor) {
-  check(digest(bytes) === descriptor.sha256, "Manifest digest mismatch.");
-  const manifest = JSON.parse(bytes);
+  check(Buffer.isBuffer(bytes) && digest(bytes) === descriptor.sha256, "Manifest missing or digest mismatch.");
+  const manifest = json(bytes);
   verifyManifest(manifest, descriptor.episodeId, descriptor.revision);
   const names = new Set(["manifest.json"]);
   for (const f of manifest.files) {
@@ -93,9 +132,10 @@ function parseManifest(bytes, descriptor) {
 }
 
 async function fence(source) {
+  const binding = await source.binding();
   const pending = await source.pending();
   const catalog = await source.catalog();
-  const binding = await source.binding();
+  descriptors({ binding, catalog, pending });
   return JSON.parse(JSON.stringify({ binding, catalog: [...catalog].sort((a,b) => a.episode_id.localeCompare(b.episode_id)),
     pending: [...pending].sort((a,b) => a.operationId.localeCompare(b.operationId)) }));
 }
@@ -107,6 +147,7 @@ async function exportLibrary(source, destination) {
     for (const key of descriptors(snapshot)) {
       const [episodeId, revision] = key.split("/");
       const row = await source.revision(episodeId, revision);
+      check(matches(hex, row?.manifest_sha256), "Missing immutable revision manifest; inspect the source before retrying backup.");
       snapshot.revisions.push({ episodeId, revision, sha256: row.manifest_sha256 });
     }
     const blobs = path.join(stage, "blobs");
@@ -125,13 +166,13 @@ async function exportLibrary(source, destination) {
       await put(item.sha256, bytes);
       for (const file of manifest.files) {
         const payload = await read(file.relativePath, file);
-        check(payload.length === file.size, "Backup blob size mismatch.");
+        check(Buffer.isBuffer(payload) && payload.length === file.size, "Backup blob missing or size mismatch.");
         await put(file.sha256, payload);
       }
     }
     const { revisions, ...before } = snapshot;
     check(JSON.stringify(before) === JSON.stringify(await fence(source)), "Library changed during backup.");
-    const envelope = encode({ version: 1, timestamp: new Date().toISOString(), ...before, revisions });
+    const envelope = encode({ version: 2, timestamp: new Date().toISOString(), ...before, revisions });
     await fs.writeFile(path.join(stage, "snapshot.json"), envelope, { flag: "wx", mode: 0o600 });
     const sha256 = digest(envelope);
     await verifyLibraryExport(stage, sha256);
@@ -139,15 +180,17 @@ async function exportLibrary(source, destination) {
   });
 }
 
-async function visit(archive, sha256, target) {
+async function visit(archive, sha256, target, inspectOp) {
   assertAbsolute("archive", archive);
   await assertSourcesOutsideRepository([archive], repo);
   const index = await safeRead(path.join(archive, "snapshot.json"));
   check(hex.test(sha256) && digest(index) === sha256, "Snapshot digest mismatch.");
-  const snapshot = JSON.parse(index);
-  check(snapshot.version === 1 && Array.isArray(snapshot.revisions), "Unknown backup format.");
+  const snapshot = json(index);
+  const extractionOnly = snapshot?.version === 1;
+  check((extractionOnly || snapshot?.version === 2) && validDate(snapshot.timestamp) && Array.isArray(snapshot.revisions),
+    "Unsupported or invalid backup format; re-export from the preserved source.");
   const used = new Set();
-  for (const item of descriptors(snapshot, snapshot.revisions)) {
+  for (const item of descriptors(snapshot, snapshot.revisions, extractionOnly)) {
     const bytes = await safeRead(path.join(archive, "blobs", item.sha256));
     used.add(item.sha256);
     const manifest = parseManifest(bytes, item);
@@ -155,7 +198,8 @@ async function visit(archive, sha256, target) {
     const packageHash = createHash("sha256").update(`${item.episodeId}:${item.revision}:`);
     const files = [...manifest.files, { relativePath: "manifest.json", size: bytes.length, sha256: item.sha256 }];
     const dir = !target ? null : item.operation
-      ? path.join(target, "spool", "operations", item.operation.operationId, "staged")
+      ? extractionOnly ? path.join(target, "extracted-pending", item.operation.operationId)
+        : path.join(target, "spool", "operations", item.operation.operationId, "staged")
       : path.join(target, "packages", item.episodeId, item.revision);
     for (const file of files) {
       const payload = file.relativePath === "manifest.json" ? bytes
@@ -181,23 +225,52 @@ async function visit(archive, sha256, target) {
       manifest.audioRevision === manifest.audioSha256, "Invalid backup audio revision or duration.");
     const transcript = validatedTranscript(record, item.episodeId, item.revision, durationSec);
     check(packageFiles.get("transcript.json").equals(Buffer.from(JSON.stringify(transcript, null, 2))), "Backup transcript mismatch.");
-    if (dir && item.operation) {
-      const op = item.operation;
-      const record = { schemaVersion: 1, ...op, state: "staged", manifest, createdAt: snapshot.timestamp,
-        updatedAt: snapshot.timestamp, files: files.map(({ relativePath, size, sha256 }) => ({ relativePath, size, sha256 })) };
-      await fs.writeFile(path.join(dir, "..", "operation.json"), encode(record), { flag: "wx", mode: 0o600 });
+    if (dir && item.operation && !extractionOnly) {
+      await writeOperation(target, snapshot.timestamp, item.operation, manifest,
+        files.map(({ relativePath, size, sha256 }) => ({ relativePath, size, sha256 })));
     }
   }
   const entries = await fs.readdir(path.join(archive, "blobs"));
   check(entries.length === used.size && entries.every(name => used.has(name)), "Unexpected backup blob.");
+  if (inspectOp !== undefined) {
+    const observed = snapshot.pending.find(p => p.operationId === inspectOp?.operationId);
+    if (extractionOnly || !observed?.receiptAt) return null;
+    const rollback = inspectOp.isRollback === true;
+    const manifestSha256 = rollback ? inspectOp.manifestSha256 : inspectOp.files?.find(f => f.relativePath === "manifest.json")?.sha256;
+    check((observed.kind === "rollback") === rollback && sameGrant(inspectOp.binding, observed.binding) &&
+      observed.manifestSha256 === manifestSha256 && ["episodeId", "revisionId", "expectedCatalogRevision", "expectedSwitchId",
+        "localLessonId"].every(key => inspectOp[key] === observed[key]), "Archived receipt does not match operation.");
+    return { committedAt: observed.receiptAt };
+  }
   if (target) {
+    for (const op of snapshot.pending.filter(p => p.kind === "rollback")) {
+      await writeOperation(target, snapshot.timestamp, op, {}, []);
+    }
     await fs.writeFile(path.join(target, "catalog.json"), encode(snapshot.catalog), { flag: "wx", mode: 0o600 });
     await fs.writeFile(path.join(target, "snapshot.json"), index, { flag: "wx", mode: 0o600 });
   }
-  return { episodes: snapshot.catalog.length, pending: snapshot.pending.length, blobs: used.size };
+  return { episodes: snapshot.catalog.length, pending: snapshot.pending.length, blobs: used.size, extractionOnly };
+}
+
+async function writeOperation(target, timestamp, op, manifest, files) {
+  const { kind, receiptAt, manifestSha256, ...fields } = op;
+  const dir = path.join(target, "spool", "operations", op.operationId);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const record = { schemaVersion: 1, ...fields, ...(kind === "rollback" ? { isRollback: true, manifestSha256 } : {}),
+    manifest, files, createdAt: timestamp, updatedAt: timestamp };
+  await fs.writeFile(path.join(dir, "operation.json"), encode(record), { flag: "wx", mode: 0o600 });
+  if (kind === "upload") {
+    const intents = path.join(target, "spool", "intents");
+    const { localLessonId: lessonId, episodeId, binding, expectedCatalogRevision, expectedSwitchId, operationId } = op;
+    await fs.mkdir(intents, { recursive: true, mode: 0o700 });
+    await fs.writeFile(path.join(intents, `${lessonId}.json`), encode({
+      lessonId, episodeId, binding, expectedCatalogRevision, expectedSwitchId, operationId, createdAt: timestamp
+    }), { flag: "wx", mode: 0o600 });
+  }
 }
 
 const verifyLibraryExport = (archive, sha256) => visit(archive, sha256);
+const inspectLibraryReceipt = (archive, sha256, operation) => visit(archive, sha256, null, operation ?? null);
 const restoreLibrary = (archive, sha256, target) => publishNew(target, [archive], stage => visit(archive, sha256, stage));
 
 // Explicit caller-supplied owner session. No default project, paths, credentials,
@@ -214,20 +287,49 @@ function recoverySource(remote, spoolStore, protectedRoots) {
     catalog: () => remote.listCloudLibraryCatalog(),
     async pending() {
       if ((await spoolStore.listIncompleteIntents()).length) throw new Error("Unstaged intent; retry staging before backup.");
-      const operations = await spoolStore.listOperations();
-      return operations.filter(op => op.state !== "committed").map(op => ({
-        operationId: op.operationId, episodeId: op.episodeId, revisionId: op.revisionId, localLessonId: op.localLessonId,
-        binding: op.binding, expectedCatalogRevision: op.expectedCatalogRevision, expectedSwitchId: op.expectedSwitchId,
-        manifestSha256: op.files.find(f => f.relativePath === "manifest.json").sha256
-      }));
+      const pending = [];
+      for (const op of await spoolStore.listOperations()) {
+        if (op?.state === "committed") continue;
+        check(op?.schemaVersion === 1 && Array.isArray(op.files) && (op.isRollback === undefined || op.isRollback === true), pendingError);
+        const rollback = op.isRollback === true;
+        const file = op.files.find(f => f?.relativePath === "manifest.json");
+        check(rollback ? op.files.length === 0 && keys(op.manifest, []) : file && op.manifestSha256 === undefined, pendingError);
+        const descriptor = { kind: rollback ? "rollback" : "upload", operationId: op.operationId, episodeId: op.episodeId,
+          revisionId: op.revisionId, localLessonId: op.localLessonId, binding: op.binding, state: op.state,
+          expectedCatalogRevision: op.expectedCatalogRevision, expectedSwitchId: op.expectedSwitchId,
+          manifestSha256: rollback ? op.manifestSha256 : file.sha256, attempts: op.attempts ?? 0,
+          nextAttemptAt: op.nextAttemptAt ?? null, receiptAt: null };
+        validatePending(descriptor, identity || await this.binding());
+        if (!rollback) {
+          let intent;
+          try { intent = await spoolStore.readIntent(op.localLessonId); } catch { throw new Error(pendingError); }
+          check(intent && intent.operationId === op.operationId && matchesSaveIntent(op, intent), pendingError);
+          const bytes = await spoolStore.readFile(op.operationId, "manifest.json");
+          const manifest = parseManifest(bytes, { episodeId: op.episodeId, revision: op.revisionId, sha256: descriptor.manifestSha256 });
+          check(isDeepStrictEqual(op.manifest, manifest) && isDeepStrictEqual(op.files, [
+            ...manifest.files.map(({ relativePath, size, sha256 }) => ({ relativePath, size, sha256 })),
+            { relativePath: "manifest.json", size: bytes.length, sha256: digest(bytes) }
+          ]), pendingError);
+        }
+        // Even a staged operation may have been committed by a second copy.
+        // No matching live grant means no receipt evidence, never assumed success.
+        const grant = await remote.readCloudLibraryConsent(op.binding);
+        if (grant && grant.revoked_at === null && grant.accepted_at === op.binding.acceptedAt) {
+          const receipt = await remote.reconcileCloudLibraryOperation(op);
+          check(receipt?.committed === false || (receipt?.committed === true && validDate(receipt.committedAt)), "Invalid backup receipt.");
+          if (receipt.committed) descriptor.receiptAt = receipt.committedAt;
+        }
+        pending.push(descriptor);
+      }
+      return pending;
     },
     async revision(id, rev) {
       const descriptor = await remote.readCloudLibraryRevision(id, rev);
-      return { manifest_sha256: descriptor.manifestSha256 };
+      return { manifest_sha256: descriptor?.manifestSha256 };
     },
     committedFile: (id, rev, name) => remote.downloadCloudLibraryFile(identity.ownerId, id, rev, name),
     pendingFile: (op, name) => spoolStore.readFile(op, name)
   };
 }
 
-module.exports = { recoverySource, exportLibrary, verifyLibraryExport, restoreLibrary };
+module.exports = { recoverySource, exportLibrary, verifyLibraryExport, restoreLibrary, inspectLibraryReceipt };

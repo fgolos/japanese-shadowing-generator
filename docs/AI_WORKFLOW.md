@@ -16,8 +16,7 @@ The rules that used to be pasted into every prompt now live in the repo: `.githu
 1. **Idea → issue.** Talk to ChatGPT. Ask it to write a GitHub issue (template below) and post it with you.
 2. **Issue → PR.** In Copilot CLI, one line:
    `Implement #54 using issue-to-pr.`
-   This explicitly authorizes Copilot to commit and push that issue's changes and open an unmerged PR without a
-   separate commit approval. For a big or risky issue, Copilot posts a plan first and waits for your "OK". Required
+   For a big or risky issue, Copilot presents a plan first and waits for your "OK". Respect separate commit and push permissions. Required
    checks and independent review still apply; merging and deployment are not authorized.
 3. **PR → review.** Give ChatGPT the **PR link** and nothing else. It reads the PR, the diff and the CI status through
    its GitHub connection and posts its review as a comment on the PR. Do not paste Copilot's summary back: the PR
@@ -28,6 +27,12 @@ The rules that used to be pasted into every prompt now live in the repo: `.githu
    Then you test the Russian acceptance checklist in the PR description and say "merge" to yourself on GitHub.
 
 Start a **new Copilot session for every issue**. Use the same session only for step 4 of that issue.
+
+## Local-first integration
+
+Read [#84](https://github.com/fgolos/japanese-shadowing-generator/issues/84), the approved plan and all open review findings. Work through the entire agreed block locally. Run focused regressions, `npm run check:mojibake`, `npm test`, `npm run test:eval`, browser smoke for UI and independent code/security review as applicable. Use a disposable checkout or synthetic temp roots, mock AI/TTS and real FFmpeg; never substitute a mocked policy check for real Supabase evidence.
+
+With permission, send one meaningful push after the block is ready. If a hosted check fails, inspect the log and reproduce locally. If it never starts due to quota, record **BLOCKED** and stop. Once infrastructure is available, check the current head: push one consolidated change if needed, otherwise rerun only failed jobs once on that unchanged SHA. Do not trigger old SHAs, buy minutes or use empty commits. Before merge the reviewer checks the final SHA, applicable CI/security gates and one consolidated owner UAT. A listener preview requires explicit opt-in and separate deployment authorization; it is not a reason to run CI for each edit.
 
 ## Use a ChatGPT Project instead of plain chats
 

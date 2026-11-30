@@ -143,7 +143,7 @@ it does not send the security headers that `vercel.json` adds.
 | When | What happens |
 | --- | --- |
 | A change under `listener/` is merged to `master` (or the workflow is started by hand on `master`) | The listener tests run, then the folder is deployed to **production** (`https://japanese-shadowing-listener.vercel.app`), then the live site is checked (every file answers 200, the security headers are present, `config.js` holds no secret key) |
-| A pull request from this repository changes `listener/` | The tests run, then a **preview** is deployed and its link is posted on the pull request. Previews are behind Vercel login |
+| A pull request from this repository changes `listener/` | Tests run. Preview is off by default. For an authorized browser UAT, put `<!-- listener-preview FULL_HEAD_SHA -->` (substitute the exact 40-character commit) in the body before the qualifying PR run. A new commit needs new approval. `<!-- no-listener-preview -->` takes precedence; editing the body alone does not deploy. |
 
 **One-time setup (owner).** Settings > Secrets and variables > Actions:
 

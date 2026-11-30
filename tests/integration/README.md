@@ -1,0 +1,34 @@
+# Real Supabase cloud-library test
+
+The PR workflow uses a fresh GitHub-hosted runner. The alternative below is **only for an already provisioned, single-use, isolated Linux VM**. Never use a workstation, shared Docker daemon, linked/cloud project, production credentials or real lessons. Do not set `CI`, `GITHUB_ACTIONS` or `RUNNER_ENVIRONMENT` to make the test run.
+
+On an ordinary checkout, this offline preflight runs only the gate and mocked session test (no Docker, network or Auth signup):
+
+```sh
+node --test --test-name-pattern="local fixture gate|owner session changes" tests/integration/cloud-library-supabase.test.js
+```
+
+## On the disposable VM only
+
+Before opting in, verify that the VM is dedicated to this run, has no production access, uses its own local Docker socket and disks, and its Supabase ports are inaccessible outside the VM. The checks in the harness cannot establish these facts for you. If any prerequisite is missing, **stop**:
+
+- Clean source checkout with installed lockfile dependencies, Node 22, FFmpeg with libmp3lame, Docker CLI, `jq`, Supabase CLI 2.39.2. No `.env`, provider credentials, existing lesson library or linked Supabase project.
+- A separate **already running** fresh local CLI project with `project_id = "cloud-library-local-test"`, the current checkout's `supabase/migrations` applied, only its own containers on the daemon, and the API gateway published at `http://127.0.0.1:54321`. Auth must allow synthetic email/password signup without external confirmation; route no mail externally.
+- Zero Auth users (including owners), objects and lessons; no other clients or concurrent jobs. Do not empty, reset or relabel an existing project to satisfy these checks.
+
+From the checkout root, in Bash **on that VM**, substitute the directory containing the disposable project's `supabase/config.toml` (not the checkout). The command reads only the local CLI status, passes just the anonymous key to the test, and does not install, start or stop services:
+
+```bash
+(
+  set -euo pipefail
+  fixture=/absolute/path/to/cloud-library-local-test
+  test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}${CI:-}${GITHUB_ACTIONS:-}${RUNNER_ENVIRONMENT:-}"
+  public_key=$(cd "$fixture" && supabase status -o json | jq -er '.ANON_KEY | strings | select(length > 0)')
+  env -i HOME="$HOME" PATH="$PATH" CLOUD_LIBRARY_LOCAL_FIXTURE=isolated-disposable-vm \
+    TEST_SUPABASE_PUBLIC_KEY="$public_key" node --test tests/integration/cloud-library-supabase.test.js
+)
+```
+
+The test claims the empty fixture once. Only here, #142 permits two synthetic Auth sign-ins: an enrolled owner and a stranger who is never enrolled. Anonymous requests use the public key without a user token, not a third account. With committed data present, the test compares owner, stranger and anonymous access. It also checks the former owner's session after removing enrollment. Destroy the whole VM and disks after success **or failure**; do not retry on the used instance.
+
+**Verification gate:** a passing offline preflight is not a real integration result. Require the complete unfiltered command above (or the corresponding hosted PR job) to exit 0 on this exact revision, including Auth, PostgreSQL/RLS, Storage, RPC, cross-identity isolation and desktop readback. This is not a production acceptance run or an iPhone playback test.

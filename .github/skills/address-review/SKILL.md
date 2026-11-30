@@ -10,9 +10,8 @@ description: Fix the review findings on an existing pull request of this reposit
    the current checkout has other work). Do not open another PR.
 2. **Check each finding against the code.** Say whether it is confirmed, partly true or wrong. Do not weaken a
    validation or a security rule merely to make a finding go away.
-3. **Fix narrowly.** Only what the review names, plus bugs directly caused by the fix. Keep the design, UI and
-   unrelated behaviour unchanged.
+3. **Finish the agreed scope.** Read #84, the linked issue, approved plan and all reviews. Check every remaining acceptance criterion in this PR, not just the last comment. Do not add unrelated features.
 4. **Regression tests** for every confirmed finding. Prove at least the riskiest one fails on the old code.
-5. **Verify**: `npm run check:mojibake`, `npm test`, `npm run test:eval`.
-6. **Push** to the same branch (message in a file, files staged by name) and wait for CI (`gh pr checks`).
-7. **Report** per finding: confirmed or not, the fix, the test added; then results and CI. Do not merge.
+5. **Verify locally**: `npm run check:mojibake`, `npm test`, `npm run test:eval`, browser smoke for UI, `code-review` and `security-reviewer` for cloud/auth/storage. Synthetic temp roots, mock providers, real FFmpeg where relevant. Report unavailable checks as BLOCKED.
+6. **Integrate once**, only when authorized: group the reviewed fixes, commit by name and send one consolidated push to the same branch. In local-only mode leave remote PR, CI and deployments untouched. Read failed logs before acting; only retry failed jobs once after an infrastructure fix on the unchanged latest SHA.
+7. **Report** per finding: confirmed or not, fix and test, then evidence for the exact SHA and remaining gates. One consolidated UAT after review. Do not merge.

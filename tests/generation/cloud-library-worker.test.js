@@ -5,9 +5,10 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { syntheticOwner } = require("./helpers/cloudLibraryOwner");
+const { syntheticOwner, stageLinkedUpload } = require("./helpers/cloudLibraryOwner");
 const { CONSENT_CATEGORIES, sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
+const { createRemote, libraryResponseError } = require("../../server/cloudPublish/remote");
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-worker-"));
@@ -85,6 +86,7 @@ test("CloudLibrary worker recovers stage/link crash, excludes concurrent retry a
   const binding = await service.prepareEpisodeIntent(lessonId);
   config.libraryStore.getCloudLibraryBinding = async () => binding;
   const args = { episodeId: lessonId, localLessonId: lessonId, operationId, revisionId: sha256Hex("fixture"), binding,
+    expectedCatalogRevision: null, expectedSwitchId: null,
     files: [{ relativePath: "audio.mp3", bytes: Buffer.from("fixture") }] };
   await service.spoolStore.stageOperation(args);
   assert.equal((await service.spoolStore.listIncompleteIntents()).length, 1);
@@ -183,32 +185,125 @@ test("CloudLibrary separates definitely unused reservations from saved or ambigu
   assert.equal((await restarted.spoolStore.readIntent(unmaterialized)).lessonId, unmaterialized);
 });
 
-test("CloudLibrary stale base becomes retained conflict without upload, rollback reconciles the same lost receipt", async t => {
+test("CloudLibrary delayed A→B→A edit becomes terminal without upload; rollback replay uses its original receipt", async t => {
   const { config, remote, service } = await fixture(t);
   await service.acceptConsent(CONSENT_CATEGORIES);
   const binding = await service.getCreationBinding();
   const base = "1".repeat(64), target = "2".repeat(64);
-  let active = base, rollbacks = 0, committedId;
-  remote.readCloudLibraryCatalogActive = async () => active;
+  const firstSwitch = crypto.randomUUID();
+  let active = base, switchId = firstSwitch, rollbacks = 0, committedId, uploads = 0;
+  remote.readCloudLibraryCatalogPointer = async () => ({ active_revision: active, switch_id: switchId });
   remote.reconcileCloudLibraryOperation = async op => ({ committed: op.operationId === committedId });
-  remote.commitCloudLibraryOperation = async () => assert.fail("stale upload");
+  remote.commitCloudLibraryOperation = async () => { uploads++; return { committed: true }; };
   remote.rollbackCloudLibraryOperation = async op => {
     rollbacks++; committedId = op.operationId; active = op.revisionId; throw new Error("lost ACK");
   };
-  const args = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(), expectedCatalogRevision: "3".repeat(64),
+  const args = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(), expectedCatalogRevision: base, expectedSwitchId: firstSwitch,
     revisionId: target, binding, files: [{ relativePath: "audio.mp3", bytes: Buffer.from("keep") }] };
-  await service.spoolStore.stageOperation(args);
-  await assert.rejects(service.retryOperation(args.operationId), /revision conflict/);
-  assert.equal((await service.spoolStore.readOperation(args.operationId)).state, "conflict");
-  active = args.expectedCatalogRevision;
+  await stageLinkedUpload(service.spoolStore, args);
+  switchId = crypto.randomUUID(); // Another writer switched away and back to the same content.
   await service.runWorkerOnce();
+  assert.equal((await service.spoolStore.readOperation(args.operationId)).state, "conflict");
+  await assert.rejects(service.retryOperation(args.operationId), /revision conflict/);
+  await service.runWorkerOnce();
+  assert.equal(uploads, 0);
   assert.equal((await service.spoolStore.readFile(args.operationId, "audio.mp3")).toString(), "keep");
   const rollback = { episodeId: crypto.randomUUID(), operationId: crypto.randomUUID(), expectedCatalogRevision: active,
-    revisionId: target, manifestSha256: sha256Hex("fixture"), binding };
+    expectedSwitchId: switchId, revisionId: target, manifestSha256: sha256Hex("fixture"), binding };
   await assert.rejects(service.executeRollback(rollback), /lost ACK/);
   const restarted = createCloudLibraryService(config);
+  await assert.rejects(restarted.executeRollback({ ...rollback, expectedSwitchId: firstSwitch }), /conflicts/);
   const op = await restarted.executeRollback(rollback);
   assert.equal(op.state, "committed");
   assert.equal(op.isRollback, true);
   assert.equal(rollbacks, 1);
+});
+
+test("CloudLibrary rejects incomplete pointer pairs and never links an intent from another switch", async t => {
+  const { config, service, remote } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const lessonId = crypto.randomUUID(), episodeId = crypto.randomUUID(), base = sha256Hex("base"), first = crypto.randomUUID();
+  for (const fields of [{ expectedCatalogRevision: base }, { expectedSwitchId: first }, { expectedSwitchId: null },
+    { expectedCatalogRevision: base, expectedSwitchId: "not-an-id" }, { expectedCatalogRevision: [base], expectedSwitchId: first }]) {
+    await assert.rejects(service.prepareEpisodeIntent(lessonId, fields), /catalog pointer/);
+  }
+  const binding = await service.prepareEpisodeIntent(lessonId, { episodeId, expectedCatalogRevision: base, expectedSwitchId: first });
+  config.libraryStore.getCloudLibraryBinding = async () => binding;
+  const operationId = crypto.randomUUID(), second = crypto.randomUUID();
+  let receipts = 0, uploads = 0;
+  remote.reconcileCloudLibraryOperation = async () => { receipts++; return { committed: false }; };
+  remote.readCloudLibraryCatalogPointer = async () => ({ active_revision: base, switch_id: second });
+  remote.commitCloudLibraryOperation = async () => { uploads++; return { committed: true }; };
+  await service.spoolStore.stageOperation({ operationId, episodeId, localLessonId: lessonId, expectedCatalogRevision: base,
+    expectedSwitchId: second, revisionId: sha256Hex("new"), binding, files: [] });
+  await service.runWorkerOnce();
+  assert.equal((await service.spoolStore.readOperation(operationId)).state, "staged");
+  await assert.rejects(service.stageEpisode({ lessonId }), /conflicting operations/);
+  await service.spoolStore.writeIntent({ ...await service.spoolStore.readIntent(lessonId), operationId });
+  await assert.rejects(service.stageEpisode({ lessonId }), /conflicts with operation/);
+  assert.equal((await service.spoolStore.listIncompleteIntents())[0].corrupt, true);
+  await service.runWorkerOnce();
+  await assert.rejects(service.retryOperation(operationId), /save intent does not authorize/);
+  await assert.rejects(service.reconcileOperation(operationId), /save intent does not authorize/);
+  assert.equal(receipts, 0);
+  assert.equal(uploads, 0);
+});
+
+test("CloudLibrary classifies a late SQL CAS loss as terminal, not auth, quota or outage", async t => {
+  const { remote, service } = await fixture(t);
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  const binding = await service.getCreationBinding();
+  const message = "LIBRARY_CATALOG_STALE";
+  for (const [status, code, bodyMessage, state, lastError] of [
+    [400, "40001", message, "conflict", /base changed/],
+    [403, "42501", "LIBRARY_CONSENT_REQUIRED", "failed", /authorization/],
+    [507, "storage_limit", "full", "failed", /quota/],
+    [503, "unavailable", "offline", "failed", /unavailable/],
+    [409, "40001", "LIBRARY_OPERATION_CONFLICT", "failed", /sync pending/]
+  ]) {
+    const operationId = crypto.randomUUID();
+    await stageLinkedUpload(service.spoolStore, { operationId, episodeId: crypto.randomUUID(), binding, expectedCatalogRevision: null,
+      expectedSwitchId: null, revisionId: sha256Hex("content"), files: [] });
+    remote.commitCloudLibraryOperation = async () => {
+      throw libraryResponseError({ status, json: () => ({ code, message: bodyMessage }) }, true) ||
+        Object.assign(new Error("HTTP failure"), { code: "PUBLISH_HTTP" });
+    };
+    await assert.rejects(service.retryOperation(operationId));
+    const op = await service.spoolStore.readOperation(operationId);
+    assert.equal(op.state, state);
+    assert.match(op.lastError, lastError);
+    assert.equal(op.nextAttemptAt === null, state === "conflict");
+  }
+});
+
+test("remote rollback rejects an ABA before reading objects and returns an exact prior receipt before reading the pointer", async () => {
+  const projectId = "https://synthetic.supabase.co", ownerId = crypto.randomUUID();
+  const binding = { projectId, ownerId, acceptedAt: "2026-01-02T03:04:05Z" };
+  const op = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(), binding, isRollback: true,
+    expectedCatalogRevision: sha256Hex("A"), expectedSwitchId: crypto.randomUUID(), revisionId: sha256Hex("B"), manifestSha256: sha256Hex("manifest") };
+  let sealed = false, pointerReads = 0, objectRequests = 0;
+  const remote = createRemote({ url: projectId, publishableKey: "sb_publishable_synthetic", fetchImpl: async target => {
+    const url = new URL(target);
+    switch (url.pathname) {
+      case "/auth/v1/token": return Response.json({ user: { id: ownerId }, access_token: "mock", refresh_token: "mock" });
+      case "/rest/v1/app_owner": return Response.json([{ user_id: ownerId }]);
+      case "/rest/v1/library_consents": return Response.json([{ accepted_at: binding.acceptedAt, revoked_at: null }]);
+      case "/rest/v1/library_catalog":
+        pointerReads++;
+        assert.equal(url.searchParams.get("select"), "active_revision,switch_id");
+        return Response.json([{ active_revision: op.expectedCatalogRevision, switch_id: crypto.randomUUID() }]);
+      case "/rest/v1/library_operations": return Response.json(sealed ? [{
+        state: "committed", episode_id: op.episodeId, expected_revision: op.revisionId, expected_catalog_revision: op.expectedCatalogRevision,
+        expected_switch_id: op.expectedSwitchId, manifest_sha256: op.manifestSha256, is_rollback: true, consent_accepted_at: binding.acceptedAt
+      }] : []);
+      default: objectRequests++; throw new Error("Unexpected request");
+    }
+  } });
+  await remote.signIn("synthetic@example.invalid", "synthetic");
+  await assert.rejects(remote.rollbackCloudLibraryOperation(op), { code: "CLOUD_LIBRARY_CONFLICT" });
+  sealed = true;
+  assert.equal((await remote.rollbackCloudLibraryOperation(op)).committed, true);
+  await assert.rejects(remote.rollbackCloudLibraryOperation({ ...op, expectedSwitchId: crypto.randomUUID() }), { code: "PUBLISH_PRECONDITION" });
+  assert.equal(pointerReads, 1);
+  assert.equal(objectRequests, 0);
 });

@@ -26,7 +26,7 @@ const { createPublishService } = require("./cloudPublish/uiService");
 const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
 const { createCloudLibraryService } = require("./cloudLibrary/cloudLibraryService");
 const { createCloudLibraryRoutes } = require("./cloudLibrary/cloudLibraryRoutes");
-const { createCanonicalDesktop, HASH: CLOUD_HASH } = require("./cloudLibrary/canonicalDesktop");
+const { createCanonicalDesktop, HASH: CLOUD_HASH, UUID: CLOUD_UUID } = require("./cloudLibrary/canonicalDesktop");
 const { randomUUID } = require("node:crypto");
 const { ERROR_CODES } = require("./generation/constants");
 const {
@@ -187,7 +187,7 @@ function createAppServer(options) {
       cloudLibraryService = (options && options.cloudLibraryService) || createCloudLibraryService({
         env: effectiveEnv,
         libraryStore,
-        remote: { ...publishService, readCloudLibraryCatalogActive: publishService.readCloudLibraryCatalogActive || publishService.readCloudLibraryActive },
+        remote: publishService,
         protectedRoots: [libraryStore.libraryRoot, artifactStore.artifactRoot, effectiveEnv.PUBLICATION_ROOT].filter(Boolean),
         spoolRoot: effectiveEnv.CLOUD_LIBRARY_SPOOL_ROOT,
         cacheRoot: effectiveEnv.CLOUD_LIBRARY_CACHE_ROOT,
@@ -963,14 +963,15 @@ function createAppServer(options) {
         if (replaceLessonId?.startsWith("cloud-")) {
           const episodeId = replaceLessonId.slice(6);
           const revision = url.searchParams.get("rev");
+          const expectedSwitchId = url.searchParams.get("switchId");
           try {
-            if (!canonical || !CLOUD_HASH.test(revision)) throw new Error("Revision required");
-            const { id, row } = await canonical.current(episodeId, revision);
+            if (!canonical || !CLOUD_HASH.test(revision) || !CLOUD_UUID.test(expectedSwitchId)) throw Object.assign(new Error("Catalog pointer required"), { status: 409 });
+            const { id } = await canonical.current(episodeId, revision, expectedSwitchId);
             const binding = await cloudLibraryService.requireLiveBinding();
             if (id.ownerId !== binding.ownerId || id.projectId !== binding.projectId) throw new Error("Identity mismatch");
-            cloudTarget = { episodeId, expectedCatalogRevision: revision, expectedSwitchId: row.switch_id, binding };
-          } catch {
-            sendJson(res, 409, { status: "error", retryable: false, userMessage: "Облачная версия недоступна или изменилась. Создание не запущено." });
+            cloudTarget = { episodeId, expectedCatalogRevision: revision, expectedSwitchId, binding };
+          } catch (error) {
+            sendJson(res, error.status === 409 ? 409 : 503, { status: "error", retryable: false, userMessage: "Облачная версия недоступна или изменилась. Создание не запущено." });
             return;
           }
         } else if (replaceLessonId) {

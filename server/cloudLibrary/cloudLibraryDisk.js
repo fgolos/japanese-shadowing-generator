@@ -46,7 +46,7 @@ function validateRoots({ spoolRoot, cacheRoot, consentPath, protectedRoots }) {
           root.slice(3).split(/[\\/]/).some(part => /:|[ .]$/.test(part))))) {
       throw new Error("Explicit absolute cloud library roots are required.");
     }
-    if (protectedRoots.filter(Boolean).some(value => overlaps(canonical(root), canonical(value)))) {
+    if (protectedRoots.filter(Boolean).some(value => overlaps(canonical(root), canonical(noLinks(value))))) {
       throw new Error("Cloud library storage overlaps a protected root.");
     }
     noLinks(root);

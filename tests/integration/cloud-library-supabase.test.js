@@ -12,6 +12,17 @@ const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
+const { fixtureProject, claimFixture } = require("./disposable-supabase");
+
+test("local fixture gate refuses ambient hosts, CI and remote Docker", () => {
+  const opted = { CLOUD_LIBRARY_LOCAL_FIXTURE: "isolated-disposable-vm" };
+  assert.equal(fixtureProject(opted, "linux"), "cloud-library-local-test");
+  for (const env of [{}, { ...opted, CI: "true" }, { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" },
+    { ...opted, DOCKER_HOST: "ssh://example.invalid" }, { ...opted, DOCKER_CONTEXT: "shared" }]) {
+    assert.throws(() => fixtureProject(env, "linux"));
+  }
+  assert.throws(() => fixtureProject(opted, "win32"));
+});
 
 test("owner session changes invalidate an in-flight catalog read", async () => {
   const ownerId = randomUUID();
@@ -44,21 +55,24 @@ test("owner session changes invalidate an in-flight catalog read", async () => {
   assert.notEqual(first.sessionEpoch, second.sessionEpoch);
 });
 
-// Only the fresh GitHub-hosted CI project. No configurable host, production config or service key.
+// No configurable URL, production config or service key.
 test("private audio and transcript survive the real Auth, Storage and RPC round trip", async (t) => {
-  assert.equal(process.env.GITHUB_ACTIONS, "true", "requires the disposable CI runner");
-  assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
   const url = "http://127.0.0.1:54321";
+  fixtureProject(process.env);
   const publishableKey = assertPublishableKey(process.env.TEST_SUPABASE_PUBLIC_KEY);
-  const email = `lesson-${randomUUID()}@example.test`;
-  const password = randomUUID();
-  const signup = await fetch(`${url}/auth/v1/signup`, {
-    method: "POST", redirect: "error", headers: { apikey: publishableKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password })
-  });
-  assert.equal(signup.ok, true, `local signup: ${signup.status}`);
-  const ownerId = (await signup.json()).user.id;
-  assert.match(ownerId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+  const sql = claimFixture();
+  async function signup(role) {
+    const email = `${role}-${randomUUID()}@example.test`, password = randomUUID();
+    const response = await fetch(`${url}/auth/v1/signup`, {
+      method: "POST", redirect: "error", headers: { apikey: publishableKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password })
+    });
+    assert.equal(response.ok, true, `local ${role} signup: ${response.status}`);
+    const { user } = await response.json();
+    assert.match(user.id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+    return { email, password, id: user.id };
+  }
+  const { email, password, id: ownerId } = await signup("owner");
   const beforeEnrollment = createClient({ url, publishableKey });
   await assert.rejects(beforeEnrollment.request("GET", "/rest/v1/library_catalog?select=episode_id"),
     error => [401, 403].includes(error.status), "anonymous catalog access must be denied");
@@ -67,10 +81,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     token: ordinary.access_token, body: { p_categories: CONSENT_CATEGORIES }
   }), /LIBRARY_OWNER_REQUIRED/);
   await beforeEnrollment.signOut();
-  execFileSync("docker", ["exec", "-i", "supabase_db_cloud-library-ci", "psql", "-X", "-U", "postgres",
-    "-d", "postgres", "-v", "ON_ERROR_STOP=1"], {
-    input: `insert into public.app_owner(user_id) values ('${ownerId}');`
-  });
+  sql(`insert into public.app_owner(user_id) values ('${ownerId}');`);
 
   const remote = createRemote({ url, publishableKey });
   await remote.signIn(email, password);
@@ -164,21 +175,21 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     if (pointer !== op.revisionId) {
       // Distinguish a stale REST read from an uncommitted switch on the disposable primary.
       // Report only booleans, never account IDs, object paths, or package contents.
-      const state = execFileSync("docker", ["exec", "-i", "supabase_db_cloud-library-ci", "psql", "-XAt",
-        "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], { encoding: "utf8", input: `
+      const state = sql(`
         select json_build_object('activeIsTarget', c.active_revision = '${op.revisionId}',
           'activeIsWinner', c.active_revision = '${winner.revisionId}',
           'previousIsWinner', c.previous_revision = '${winner.revisionId}',
           'receiptMatches', exists(select from public.library_operations o where o.operation_id = '${undo.operationId}'
             and o.episode_id = c.episode_id and o.is_rollback and o.expected_revision = '${op.revisionId}'
             and o.state = 'committed'))
-          from public.library_catalog c where c.episode_id = '${lessonId}';` }).trim();
+          from public.library_catalog c where c.episode_id = '${lessonId}';`);
       assert.fail(`${step}: wrong targeted catalog revision; primary=${state}`);
     }
     const matches = (await remote.listCloudLibraryCatalog()).filter(r => r.episode_id === lessonId);
     assert.equal(matches.length, 1, `${step}: rolled-back episode must occur exactly once`);
     const [active] = matches;
     assert.equal(active.active_revision, op.revisionId, `${step}: active revision`);
+    assert.equal(active.switch_id, undo.operationId, `${step}: active switch`);
     assert.equal(active.previous_revision, winner.revisionId, `${step}: previous revision`);
     assert.equal(active.manifest_sha256, descriptor.manifestSha256, `${step}: active manifest`);
   }
@@ -215,4 +226,54 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     assert.equal(source.sourceInputs.input.text, generated.request.input.text);
   } finally { await reader.close(); }
   await remote.signOut();
+
+  // Verify isolation against populated tables and a known existing object while the owner stays enrolled.
+  const acl = createClient({ url, publishableKey });
+  const token = (await acl.signIn(email, password)).access_token;
+  const tables = ["library_catalog", "library_revisions", "library_transcripts", "library_operations"];
+  const rows = (table, token) => acl.request("GET",
+    `/rest/v1/${table}?select=episode_id&episode_id=eq.${lessonId}&limit=1`, { token });
+  for (const table of tables) {
+    assert.deepEqual(await rows(table, token), [{ episode_id: lessonId }], `owner: ${table}`);
+    await assert.rejects(rows(table), error => [401, 403].includes(error.status), `anonymous: ${table}`);
+  }
+  const prefix = `${ownerId}/${lessonId}/${op.revisionId}`;
+  const files = auth => acl.request("POST", "/storage/v1/object/list/private-library",
+    { token: auth, body: { prefix, limit: 100 } });
+  assert.ok((await files(token)).some(file => file.name === "audio.mp3"));
+  const stranger = await signup("stranger");
+  assert.notEqual(stranger.id, ownerId);
+  const otherClient = createClient({ url, publishableKey });
+  const other = await otherClient.signIn(stranger.email, stranger.password);
+  assert.equal(other.user.id, stranger.id);
+  assert.ok(other.access_token && other.access_token !== token, "independent authenticated session");
+  for (const table of tables) assert.deepEqual(await rows(table, other.access_token), [], `stranger: ${table}`);
+  assert.deepEqual(await files(other.access_token), [], "stranger cannot list owner audio");
+  const consentRows = auth => acl.request("GET", `/rest/v1/library_consents?select=user_id&user_id=eq.${ownerId}`, { token: auth });
+  assert.deepEqual(await consentRows(token), [{ user_id: ownerId }]);
+  assert.deepEqual(await consentRows(other.access_token), []);
+  await assert.rejects(consentRows(), e => [401, 403].includes(e.status));
+  for (const [command, body] of [["accept_library_consent", { p_categories: CONSENT_CATEGORIES }],
+    ["commit_library_operation", rpcBody]]) {
+    await assert.rejects(otherClient.request("POST", `/rest/v1/rpc/${command}`, { token: other.access_token, body }), /LIBRARY_OWNER_REQUIRED/);
+  }
+  const object = `private-library/${prefix}/audio.mp3`;
+  const ownerObject = await fetch(`${url}/storage/v1/object/authenticated/${object}`, {
+    redirect: "error", headers: { apikey: publishableKey, Authorization: `Bearer ${token}` }
+  });
+  assert.equal(ownerObject.status, 200);
+  assert.deepEqual(Buffer.from(await ownerObject.arrayBuffer()), mp3);
+  assert.ok((await acl.request("POST", `/storage/v1/object/sign/${object}`, { token, body: { expiresIn: 60 } })).signedURL);
+  for (const auth of [other.access_token, undefined]) {
+    for (const [method, api, body] of [["GET", `authenticated/${object}`, undefined], ["POST", `sign/${object}`, { expiresIn: 60 }]]) {
+      await assert.rejects(acl.request(method, `/storage/v1/object/${api}`, { token: auth, body }),
+        e => [400, 401, 403, 404].includes(e.status), `private object ${api.split("/")[0]} must be denied`);
+    }
+  }
+  assert.deepEqual(await rows("library_catalog", token), [{ episode_id: lessonId }], "owner remains authorized");
+  await otherClient.signOut();
+  sql(`delete from public.app_owner where user_id = '${ownerId}';`);
+  for (const table of tables) assert.deepEqual(await rows(table, token), [], `unenrolled: ${table}`);
+  assert.deepEqual(await files(token), [], "unenrolled session cannot list the committed audio");
+  await acl.signOut();
 });

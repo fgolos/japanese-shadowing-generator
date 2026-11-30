@@ -12,6 +12,7 @@ const lite = require("../../listener/js/supabase-lite.js");
 const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORIGINAL_FILES } = require("../cloudLibrary/cloudLibraryPackage");
+const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("../cloudLibrary/catalogPointer");
 const {
   BUCKET, CODES, PublishError, isManagedId, sha256Hex
 } = require("./common");
@@ -31,6 +32,18 @@ const REV = /^[0-9a-f]{64}$/;
 const FILE_LIMIT = 50 * 1024 * 1024;
 const PACKAGE_LIMIT = 128 * 1024 * 1024;
 const invalidLibrary = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+function libraryResponseError(r, commit = false) {
+  const body = r.json();
+  if (r.status === 401 || r.status === 403) return new PublishError(CODES.DENIED, "Cloud library access denied.");
+  if ([402, 413, 429, 507].includes(r.status) || (body?.code === "23514" && body.message === "LIBRARY_PACKAGE_TOO_LARGE")) {
+    return new PublishError(CODES.TOO_LARGE, "Cloud library quota or transfer limit reached.");
+  }
+  // PostgREST maps SQLSTATE to HTTP status. A generic serialization error (or
+  // a generic HTTP 409) is not evidence that the catalog changed.
+  if (commit && body?.code === "40001" && body.message === "LIBRARY_CATALOG_STALE") return catalogConflict();
+  if (r.status >= 500) return new PublishError(CODES.NETWORK, "Cloud library service unavailable.");
+  return null;
+}
 function safeLibraryFile(name) {
   if (typeof name !== "string" || name.length > 240 || name.split("/").some(part =>
     !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(part) || part.endsWith(".") ||
@@ -416,7 +429,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const session = await client.getSession().catch(() => null);
     if (!session?.user?.id) throw new PublishError(CODES.AUTH, "Cloud library requires an owner session.");
     const r = await call("GET", "/rest/v1/app_owner?select=user_id", { epoch });
-    if (!r.ok) throw fail("check the CloudLibrary owner", r);
+    if (!r.ok) throw libraryResponseError(r) || fail("check the CloudLibrary owner", r);
     const rows = r.json();
     const ownerId = session.user.id;
     if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
@@ -440,18 +453,22 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("POST", `/storage/v1/object/private-library/${objectPath}`, {
       headers: { "Content-Type": mime, "x-upsert": "false" }, body: bytes, long: true, epoch: identity.sessionEpoch
     });
-    if (!r.ok && !looksDuplicate(r)) throw fail("upload a CloudLibrary object", r);
+    if (!r.ok) {
+      const error = libraryResponseError(r);
+      if (error || !looksDuplicate(r)) throw error || fail("upload a CloudLibrary object", r);
+    }
     const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${objectPath}`, { maxBytes: bytes.length, long: true, epoch: identity.sessionEpoch });
-    if (!readback.ok || readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
+    if (!readback.ok) throw libraryResponseError(readback) || fail("verify a cloud library upload", readback);
+    if (readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
       throw new PublishError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
     }
   }
 
   async function libraryRows(resource, columns, filters, epoch) {
     const r = await call("GET", `/rest/v1/${resource}?select=${columns}&${filterQuery(filters)}`, { epoch });
-    if (!r.ok) throw fail("read the cloud library", r);
+    if (!r.ok) throw libraryResponseError(r) || fail("read the cloud library", r);
     const rows = r.json();
-    if (!Array.isArray(rows) || rows.length > 1) invalidLibrary();
+    if (!Array.isArray(rows) || rows.length > 1 || (rows.length === 1 && (!rows[0] || typeof rows[0] !== "object" || Array.isArray(rows[0])))) invalidLibrary();
     return rows[0] ?? null;
   }
 
@@ -475,7 +492,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const rows = await listAllRows("library_catalog", columns, "episode_id.asc", "cloud library", row => row.episode_id);
     checkEpoch(id.sessionEpoch);
     for (const row of rows) {
-      if (row.owner_id !== id.ownerId || !UUID.test(row.episode_id) || !REV.test(row.active_revision) ||
+      if (row.owner_id !== id.ownerId || !UUID.test(row.episode_id) || !validPointer(row.active_revision, row.switch_id, false) ||
         !REV.test(row.manifest_sha256) || (row.previous_revision !== null && !REV.test(row.previous_revision)) ||
         row.audio_path !== `${id.ownerId}/${row.episode_id}/${row.active_revision}/audio.mp3`) invalidLibrary();
     }
@@ -487,7 +504,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("GET", `/storage/v1/object/authenticated/private-library/${object}`, {
       maxBytes: limit, long: true, epoch: identity.sessionEpoch
     });
-    if (!r.ok) throw fail("read an immutable cloud library file", r);
+    if (!r.ok) throw libraryResponseError(r) || fail("read an immutable cloud library file", r);
     return r.bytes;
   }
 
@@ -568,7 +585,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       digest.update(file.relativePath).update(Buffer.from(file.sha256, "hex")).update(bytes);
     }
     if (digest.digest("hex") !== manifest.packageSha256) invalid();
-    const prior = await reconcileCloudLibraryOperation(operation);
+    const prior = await preflight(operation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer);
     checkEpoch(identity.sessionEpoch);
     if (prior.committed) return prior;
     try {
@@ -598,15 +615,15 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         p_operation_id: operation.operationId,
         p_episode_id: operation.episodeId,
         p_expected_revision: operation.revisionId,
-        p_expected_catalog_revision: operation.expectedCatalogRevision ?? null,
-        p_expected_switch_id: operation.expectedSwitchId ?? null,
+        p_expected_catalog_revision: operation.expectedCatalogRevision,
+        p_expected_switch_id: operation.expectedSwitchId,
         p_manifest_body: manifestBytes.toString("utf8"),
         p_sync_body: transcriptBytes.toString("utf8"),
         p_accepted_at: operation.binding.acceptedAt,
         p_rollback: rollback
       })
     });
-    if (!rpc.ok) throw fail("commit CloudLibrary operation", rpc);
+    if (!rpc.ok) throw libraryResponseError(rpc, true) || fail("commit CloudLibrary operation", rpc);
     const receipt = rpc.json();
     if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
       || receipt[0].operation_id !== operation.operationId || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
@@ -616,18 +633,25 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   async function rollbackCloudLibraryOperation(operation) {
-    if (!UUID.test(operation.operationId) || !REV.test(operation.expectedCatalogRevision) || !operation.binding?.acceptedAt) invalidLibrary();
+    if (!UUID.test(operation.operationId) || operation.isRollback !== true || !hasExpectedPointer(operation) || !operation.binding?.acceptedAt) invalidLibrary();
+    const prior = await preflight(operation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer);
+    if (prior.committed) return prior;
     const revision = await readCloudLibraryPackage(operation.episodeId, operation.revisionId);
     if (revision.ownerId !== operation.binding.ownerId || revision.projectId !== operation.binding.projectId) invalidLibrary();
     if (operation.manifestSha256 !== undefined && operation.manifestSha256 !== revision.manifestSha256) invalidLibrary();
     return switchRevision(revision, operation, revision.manifestBytes, revision.files.get("transcript.json"), true);
   }
 
-  async function readCloudLibraryCatalogActive(episodeId, binding) {
+  async function readCloudLibraryCatalogPointer(episodeId, binding) {
     if (!UUID.test(episodeId)) invalidLibrary();
     const id = await getCloudLibraryIdentity(binding);
-    const row = await libraryRows("library_catalog", "active_revision", {owner_id:id.ownerId, episode_id:episodeId}, id.sessionEpoch);
-    return row?.active_revision ?? null;
+    const row = await libraryRows("library_catalog", "active_revision,switch_id", {owner_id:id.ownerId, episode_id:episodeId}, id.sessionEpoch);
+    if (row !== null && !validPointer(row.active_revision, row.switch_id, false)) invalidLibrary();
+    return row;
+  }
+
+  async function readCloudLibraryCatalogActive(episodeId, binding) {
+    return (await readCloudLibraryCatalogPointer(episodeId, binding))?.active_revision ?? null;
   }
 
   async function acceptCloudLibraryConsent(categories, binding) {
@@ -649,13 +673,17 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       headers: jsonHeaders, epoch: id.sessionEpoch,
       body: JSON.stringify({ p_accepted_at: binding.acceptedAt })
     });
-    if (!r.ok) throw fail("revoke CloudLibrary consent", r);
+    if (!r.ok) {
+      const error = fail("revoke CloudLibrary consent", r);
+      if (r.json()?.code === "40001" && r.json()?.message === "LIBRARY_CONSENT_CHANGED") error.code = "LIBRARY_CONSENT_CHANGED";
+      throw error;
+    }
     if (r.json() !== true) invalidLibrary();
     return { revoked: true };
   }
 
   async function reconcileCloudLibraryOperation(operation) {
-    if (!UUID.test(operation.operationId) || !operation.binding?.acceptedAt) invalidLibrary();
+    if (!UUID.test(operation.operationId) || !operation.binding?.acceptedAt || !hasExpectedPointer(operation)) invalidLibrary();
     const id = await getCloudLibraryIdentity(operation.binding);
     await requireCloudGrant(id, operation.binding);
     const row = await libraryRows("library_operations", "state,episode_id,expected_revision,expected_catalog_revision,expected_switch_id,manifest_sha256,updated_at,is_rollback,consent_accepted_at",
@@ -668,8 +696,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const manifestSha256 = rollback ? operation.manifestSha256 : manifestFile?.sha256;
     if (!REV.test(manifestSha256)) invalidLibrary();
     if (row.episode_id !== operation.episodeId || row.expected_revision !== operation.revisionId ||
-      row.expected_catalog_revision !== (operation.expectedCatalogRevision ?? null) ||
-      row.expected_switch_id !== (operation.expectedSwitchId ?? null) || row.is_rollback !== rollback ||
+      row.expected_catalog_revision !== operation.expectedCatalogRevision ||
+      row.expected_switch_id !== operation.expectedSwitchId || row.is_rollback !== rollback ||
       row.consent_accepted_at !== operation.binding.acceptedAt ||
       row.manifest_sha256 !== manifestSha256) invalidLibrary();
     return { committed: row.state === "committed", committedAt: row.updated_at };
@@ -681,8 +709,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
     getCloudLibraryIdentity, listCloudLibraryCatalog, readCloudLibraryConsent, readCloudLibraryRevision,
     downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
-    commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
+    commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };
 }
 
-module.exports = { createRemote, verifyManifest, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };
+module.exports = { createRemote, verifyManifest, libraryResponseError, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };

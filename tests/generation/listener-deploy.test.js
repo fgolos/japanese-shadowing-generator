@@ -89,6 +89,7 @@ test("the workflow never runs untrusted pull request code with secrets, and is r
   assert.match(workflow, /\npermissions:\n  contents: read\n/, "least privilege at the top");
   assert.doesNotMatch(workflow.replace(/\n    permissions:\n      contents: read\n      pull-requests: write\n/, ""), /(contents|pull-requests|id-token|actions|packages|deployments): write/, "the preview job's comment permission is the only write");
   assert.match(jobBlock("preview"), /head\.repo\.full_name == github\.repository/, "no deploy from a fork");
+  assert.match(jobBlock("preview"), /&& contains\(github\.event\.pull_request\.body, format\('<!-- listener-preview \{0\} -->', github\.event\.pull_request\.head\.sha\)\) && !contains\(github\.event\.pull_request\.body, '<!-- no-listener-preview -->'\)/, "opt-in belongs to an exact head and opt-out wins");
   assert.match(jobBlock("production"), /github\.ref == 'refs\/heads\/master'/, "production only from master");
   assert.doesNotMatch(jobBlock("preview"), /--prod/, "a pull request never deploys to production");
   assert.match(jobBlock("production"), /needs: test/);

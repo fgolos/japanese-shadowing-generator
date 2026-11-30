@@ -5,7 +5,8 @@ function syntheticOwner() {
   let row = null;
   return {
     getCloudLibraryIdentity: async () => ({ ...identity }),
-    readCloudLibraryCatalogActive: async () => null,
+    readCloudLibraryCatalogPointer: async () => null,
+    reconcileCloudLibraryOperation: async () => ({ committed: false }),
     readCloudLibraryConsent: async () => row && { ...row },
     acceptCloudLibraryConsent: async categories => {
       row = { user_id: identity.ownerId, schema_version: 1, accepted_at: new Date().toISOString(),
@@ -18,4 +19,10 @@ function syntheticOwner() {
     }
   };
 }
-module.exports = { syntheticOwner };
+async function stageLinkedUpload(store, args) {
+  const op = await store.stageOperation(args);
+  const { operationId, episodeId, localLessonId, binding, expectedCatalogRevision, expectedSwitchId } = op;
+  await store.writeIntent({ lessonId: localLessonId, episodeId, binding, expectedCatalogRevision, expectedSwitchId, operationId });
+  return op;
+}
+module.exports = { syntheticOwner, stageLinkedUpload };

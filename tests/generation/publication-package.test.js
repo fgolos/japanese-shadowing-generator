@@ -30,6 +30,11 @@ const AUDIO_B = Buffer.from(Array.from({ length: 3500 }, (_, i) => (i * 11) % 24
 const TRANSCRIPT_MARKER = "TRANSCRIPT-MARKER-QQ";
 const SOURCE_MARKER = "PRIVATE-SOURCE-MARKER-ZZ";
 
+test("legacy publication inspection never requests cloud-owned staging copies", async () => {
+  const store = { listLessons: async opts => { assert.equal(opts.localOnly, true); return []; } };
+  assert.deepEqual(await inspectEpisodes({ libraryStore: store, approvalStore: { read: async () => ({ approvals: {} }) } }), []);
+});
+
 function pkg({ title, speech = "azure", generation = "real", kind = "real", audio = AUDIO_A, withStudy = true }) {
   return {
     storageKind: kind === "real" ? "episode_real_package" : "episode_scaffold_preview",

@@ -1,4 +1,5 @@
 "use strict";
+const { validPointer, hasExpectedPointer } = require("./catalogPointer");
 
 const crypto = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
@@ -41,6 +42,11 @@ function sameIdentity(a, b) {
 function sameGrant(a, b) {
   return sameIdentity(a, b) && ownerUuid.test(a.consentId) && a.consentId === b.consentId &&
     validDate(a.acceptedAt) && a.acceptedAt === b.acceptedAt;
+}
+function matchesSaveIntent(op, intent) {
+  return !op.isRollback && op.localLessonId === intent.lessonId && op.episodeId === intent.episodeId &&
+    op.expectedCatalogRevision === intent.expectedCatalogRevision && op.expectedSwitchId === intent.expectedSwitchId &&
+    sameGrant(op.binding, intent.binding);
 }
 function exactCategories(categories) {
   return Array.isArray(categories) && categories.length === CONSENT_CATEGORIES.length &&
@@ -122,9 +128,9 @@ function safePackagePath(value) {
 }
 
 function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnusedReservation }) {
-  async function stageOperation({ operationId, episodeId, localLessonId, expectedCatalogRevision = null, expectedSwitchId = null, binding, revisionId, manifest, files, isRollback = false, manifestSha256 }) {
+  async function stageOperation({ operationId, episodeId, localLessonId, expectedCatalogRevision, expectedSwitchId, binding, revisionId, manifest, files, isRollback = false, manifestSha256 }) {
     if (!sameGrant(binding, binding) || !/^[a-f0-9]{64}$/.test(revisionId) ||
-        (expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(expectedCatalogRevision))) {
+        !validPointer(expectedCatalogRevision, expectedSwitchId, !isRollback)) {
       throw new Error("Invalid cloud library operation binding or revision.");
     }
     validateOperationId(episodeId);
@@ -191,7 +197,7 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
     const record = JSON.parse(text);
     if (record.operationId !== operationId || !sameGrant(record.binding, record.binding) || !OPERATION_STATES.includes(record.state) ||
         !Array.isArray(record.files) || !/^[a-f0-9]{64}$/.test(record.revisionId) ||
-        (record.expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(record.expectedCatalogRevision))) throw new Error("Invalid CloudLibrary operation.");
+        !hasExpectedPointer(record)) throw new Error("Invalid CloudLibrary operation.");
     validateOperationId(record.localLessonId);
     validateOperationId(record.episodeId);
     return record;
@@ -203,6 +209,9 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
     const recordPath = path.join(operationDir, "operation.json");
     const record = await readOperation(operationId);
     const next = { ...record, ...patch, updatedAt: new Date(now()).toISOString() };
+    if (record.expectedCatalogRevision !== next.expectedCatalogRevision || record.expectedSwitchId !== next.expectedSwitchId) {
+      throw new Error("Cannot change a staged catalog pointer.");
+    }
     await atomicWrite(recordPath, JSON.stringify(next));
     return next;
   }
@@ -248,10 +257,13 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
   async function readIntent(id) {
     const intent = JSON.parse(await fsp.readFile(intentPath(id), "utf8"));
     if (intent.lessonId !== id || !sameGrant(intent.binding, intent.binding) || !validateOperationId(intent.episodeId) ||
-        !(intent.expectedCatalogRevision === null || /^[\da-f]{64}$/.test(intent.expectedCatalogRevision))) throw new Error("Invalid cloud intent.");
+        !hasExpectedPointer(intent)) throw new Error("Invalid cloud intent.");
     return intent;
   }
-  async function writeIntent(intent) { await atomicWrite(intentPath(intent.lessonId), JSON.stringify(intent)); }
+  async function writeIntent(intent) {
+    if (!hasExpectedPointer(intent)) throw new Error("Invalid cloud intent.");
+    await atomicWrite(intentPath(intent.lessonId), JSON.stringify(intent));
+  }
   async function listIncompleteIntents() {
     let names;
     try { names = await fsp.readdir(noLinks(intentDir)); } catch (e) { if (e.code === "ENOENT") return []; throw e; }
@@ -263,8 +275,7 @@ function createCloudLibrarySpoolStore({ spoolRoot, now = () => Date.now(), isUnu
         const intent = await readIntent(name.slice(0, -5));
         if (intent.operationId) {
           const operation = await readOperation(intent.operationId);
-          if (operation.localLessonId !== intent.lessonId || operation.episodeId !== intent.episodeId ||
-              operation.expectedCatalogRevision !== intent.expectedCatalogRevision || !sameGrant(operation.binding, intent.binding)) throw new Error("Invalid intent operation.");
+          if (!matchesSaveIntent(operation, intent)) throw new Error("Invalid intent operation.");
         } else if (!(intent.savePhase === "reserved" && isUnusedReservation && await isUnusedReservation(intent))) pending.push(intent);
       } catch { pending.push({ corrupt: true, state: "corrupt" }); }
     }
@@ -327,7 +338,7 @@ module.exports = {
   CONSENT_VERSION,
   CONSENT_CATEGORIES,
   OPERATION_STATES,
-  validIdentity, sameIdentity, sameGrant, exactCategories, validDate, validateOperationId,
+  validIdentity, sameIdentity, sameGrant, matchesSaveIntent, exactCategories, validDate, validateOperationId,
   sha256Hex,
   createCloudLibraryConsentStore,
   createCloudLibrarySpoolStore,

@@ -13,7 +13,7 @@ const {
   createCloudLibraryCacheStore
 } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
-const { syntheticOwner } = require("./helpers/cloudLibraryOwner");
+const { syntheticOwner, stageLinkedUpload } = require("./helpers/cloudLibraryOwner");
 const { CONSENT_CATEGORIES, sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
 const spoolBinding = { ownerId: "11111111-1111-4111-8111-111111111111", projectId: "https://synthetic.invalid",
   consentId: crypto.randomUUID(), acceptedAt: "2026-01-02T03:04:05Z" };
@@ -47,6 +47,7 @@ test("CloudLibrary spool stages exact files, verifies hashes and is idempotent",
   const operationId = crypto.randomUUID();
   const bytes = Buffer.from("synthetic mp3");
   const first = await store.stageOperation({
+    expectedCatalogRevision: null, expectedSwitchId: null,
     binding: spoolBinding,
     operationId,
     episodeId: crypto.randomUUID(),
@@ -55,6 +56,7 @@ test("CloudLibrary spool stages exact files, verifies hashes and is idempotent",
     files: [{ relativePath: "audio.mp3", bytes }]
   });
   const second = await store.stageOperation({
+    expectedCatalogRevision: null, expectedSwitchId: null,
     binding: spoolBinding,
     operationId,
     episodeId: first.episodeId,
@@ -70,6 +72,7 @@ test("CloudLibrary spool rejects unsafe paths", async (t) => {
   const root = await tempRoot(t);
   const store = createCloudLibrarySpoolStore({ spoolRoot: root });
   await assert.rejects(() => store.stageOperation({
+    expectedCatalogRevision: null, expectedSwitchId: null,
     binding: spoolBinding,
     operationId: crypto.randomUUID(),
     episodeId: crypto.randomUUID(),
@@ -84,6 +87,7 @@ test("CloudLibrary publishes one complete spool record on concurrent staging", a
   const store = createCloudLibrarySpoolStore({ spoolRoot: root });
   const bytes = Buffer.from("source");
   const operation = { operationId: crypto.randomUUID(), episodeId: crypto.randomUUID(), binding: spoolBinding,
+    expectedCatalogRevision: null, expectedSwitchId: null,
     revisionId: crypto.createHash("sha256").update(bytes).digest("hex"),
     files: [{ relativePath: "source-inputs/text.json", bytes }] };
   await Promise.all([store.stageOperation(operation), store.stageOperation(operation)]);
@@ -149,7 +153,8 @@ test("CloudLibrary retry does not report committed when the remote receipt is mi
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "grant.json"), remote });
   await service.acceptConsent(CONSENT_CATEGORIES);
   const spool = service.spoolStore;
-  await spool.stageOperation({
+  await stageLinkedUpload(spool, {
+    expectedCatalogRevision: null, expectedSwitchId: null,
     operationId,
     binding: await service.requireLiveBinding(),
     episodeId: crypto.randomUUID(),

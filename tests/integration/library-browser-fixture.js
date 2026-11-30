@@ -22,7 +22,7 @@ async function main() {
     for (const f of op.files) files.set(f.relativePath, await read(f.relativePath));
     const manifestBytes = files.get("manifest.json"), manifestSha256 = sha256Hex(manifestBytes);
     pkg = { ...id, manifestBytes, manifestSha256, manifest: op.manifest, files };
-    row = { owner_id: id.ownerId, episode_id: op.episodeId, active_revision: op.revisionId, previous_revision: null,
+    row = { owner_id: id.ownerId, episode_id: op.episodeId, active_revision: op.revisionId, previous_revision: null, switch_id: op.operationId,
       manifest_sha256: manifestSha256, audio_path: `${id.ownerId}/${op.episodeId}/${op.revisionId}/audio.mp3`,
       title: op.manifest.title, audio_bytes: op.manifest.audioSize, audio_sha256: op.manifest.audioSha256,
       listener_visible: true, created_at: op.createdAt, updated_at: op.createdAt, duration_sec: op.manifest.durationSec };

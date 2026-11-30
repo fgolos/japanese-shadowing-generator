@@ -4,9 +4,15 @@ on:
     paths:
       - 'server/**'
       - 'listener/**'
+      - 'learning-app/**'
       - 'supabase/**'
-      - 'tests/integration/cloud-library-supabase.test.js'
+      - 'tests/integration/**'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/test-cloud-library.yml'
+concurrency:
+  group: cloud-library-integration-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

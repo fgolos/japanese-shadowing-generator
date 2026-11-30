@@ -12,8 +12,8 @@ the owner speak Japanese more fluently, not code coverage or architectural elega
 - Tests and smoke runs use temporary folders and mock modes only. Isolate with `LIBRARY_ROOT`, `ARTIFACT_ROOT`,
   `STUDY_CONTEXT_PATH` and `PUBLICATION_ROOT` pointing at temp folders.
 - No paid or provider calls (Azure speech, models) unless the prompt explicitly authorises one named call.
-- No real uploads to Supabase and no deployments unless the prompt explicitly says so. Single owner account only:
-  never add a second identity, never use a service-role or secret key.
+- No real uploads to Supabase and no deployments unless explicitly authorized. Real and shared projects remain single-owner. Never use a service-role or secret key.
+- #142 fixture only: after claiming a fresh, isolated, disposable loopback Supabase, the integration test may use exactly two synthetic Auth identities (owner and unenrolled stranger) plus anonymous requests without a user token. Never enroll the stranger, link a real project or reuse the fixture. No second identity in the app or on the owner's machine.
 - **Never merge a PR.** Open it and leave it for review. Do not commit to `master`; work on a branch and open a PR
   that says `Closes #N` (use `Part of #N` only when the issue clearly needs more than one PR or the prompt says so).
 - Leave unrelated untracked files (any you did not create) alone. Stage files by name, never `git add -A`.
@@ -35,6 +35,9 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
 
 ## Workflow
 
+- Read the [local-first policy in #84](https://github.com/fgolos/japanese-shadowing-generator/issues/84), the issue, approved plan and all current reviews. Finish the agreed acceptance criteria in one PR, not one push per comment.
+- Before one authorized, consolidated push: run focused regressions, all three local commands above, browser smoke for UI and independent review. Use synthetic temp roots, mock AI/TTS and real FFmpeg for playback. Review cloud/auth/storage changes with `security-reviewer` as well. Local commits, pushes, UAT, real data access and deployments are separate decisions; a local-only request forbids remote writes.
+- Diagnose failures from logs and reproduce locally first. An unavailable environment or quota is **BLOCKED**, not PASS. After infrastructure recovers, rerun only failed jobs once on the unchanged current SHA. Never push an empty commit to trigger CI or change billing. Require applicable CI, security checks and consolidated owner UAT on the final reviewed SHA before merge.
 - Big or risky issues (security, auth, session lifetime, storage, architecture): **post a short plan and wait for
   approval before writing code.** Small, well-specified issues: just implement.
 - For "implement issue #N" use the `issue-to-pr` skill; for "address the review on PR #N" use `address-review`.
@@ -60,7 +63,7 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
   `openGeneratedEpisode`). Editing such a function means updating its regex test.
 - jsdom UI tests listen on port 0; the OS can pick a fetch-blocked port ("URL uses a disallowed port"). Rerun.
 - On Windows a few tests flake on file locks (`evaluation/tests/rejudge.test.js`, `study-context-store.test.js`,
-  temp-folder removal). Rerun once before investigating. A hung or cancelled CI job: rerun it once and say so.
+  temp-folder removal). Reproduce the failing test locally before retrying the suite; report any flake.
 - When tests add objects straight to `mockSupabase.objects`, also set `objectMeta` `createdAt`.
 - Static test forbids `setInterval` in app code: use `setTimeout` polling. Phone width (< 900 px) must hide
   desktop-only actions (`isDesktop()`).

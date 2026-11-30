@@ -10,7 +10,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 function fixture() {
   const episodeId = randomUUID(), active = "a".repeat(64), prev = "b".repeat(64);
   const id = { ownerId: randomUUID(), projectId: "https://synthetic.invalid", sessionEpoch: randomUUID(), expiresAt: Date.now() + 300000 };
-  const row = { episode_id: episodeId, owner_id: id.ownerId, active_revision: active, previous_revision: prev };
+  const row = { episode_id: episodeId, owner_id: id.ownerId, active_revision: active, previous_revision: prev, switch_id: randomUUID() };
   const files = new Map(Object.entries({
     "audio.mp3": "0123456789", "script.txt": "テスト", "metadata.json": { storageKind: "episode_real_package", formatVersion: "episode_v1", episodeType: "podcast_drill" },
     "settings.json": {}, "generation-result.json": { episode: { sections: [] } }, "diagnostics.json": {}, "sync.json": {}, "validation-meta.json": {},
@@ -32,7 +32,8 @@ function fixture() {
     },
     readCloudLibraryPackage: async () => { env.reads++; return pkg; },
     rollbackCloudLibraryOperation: async op => { assert.equal(op.expectedCatalogRevision, row.active_revision);
-      [row.active_revision, row.previous_revision] = [row.previous_revision, row.active_revision]; }
+      assert.equal(op.expectedSwitchId, row.switch_id);
+      [row.active_revision, row.previous_revision] = [row.previous_revision, row.active_revision]; row.switch_id = op.operationId; }
   };
   return { env, remote, id, pkg, row, active, prev, episodeId };
 }
@@ -63,8 +64,7 @@ test("CloudLibrary rollback replay reaches the durable receipt even after the po
   let saved, switches = 0;
   const execute = async op => {
     if (saved) {
-      assert.equal(op.expectedSwitchId, null, "an ACK replay must not adopt the new switch");
-      assert.deepEqual({ ...op, expectedSwitchId: originalSwitch }, saved);
+      assert.deepEqual(op, saved, "an ACK replay must not adopt the new switch");
       return { state: "committed" };
     }
     assert.equal(op.expectedSwitchId, originalSwitch);
@@ -74,7 +74,7 @@ test("CloudLibrary rollback replay reaches the durable receipt even after the po
     switches++;
     throw new Error("ACK unavailable");
   };
-  const rollback = () => desktop.rollback(f.episodeId, f.active, f.prev, f.id, execute, opId);
+  const rollback = () => desktop.rollback(f.episodeId, f.active, f.prev, f.id, execute, opId, originalSwitch);
   await assert.rejects(rollback, /ACK/);
   await rollback();
   assert.equal(switches, 1);
@@ -106,17 +106,20 @@ test("CloudLibrary desktop HTTP: verified list/range/text/source, replacement CA
   const { token } = await (await get("/api/publish/config")).json();
   const post = (url, body = {}) => fetch(origin + url, { method: "POST", headers: { origin, "Content-Type": "application/json", "X-Publish-Token": token }, body: JSON.stringify(body) });
   const base = "/api/library/lessons/cloud-" + f.episodeId;
-  const pin = "?rev=" + f.active;
+  const pin = "?rev=" + f.active + "&switchId=" + f.row.switch_id;
   const list = await (await get("/api/library/episodes")).json();
   assert.equal(list.episodes[0].id, "cloud-" + f.episodeId);
   assert.equal(list.episodes[0].sourceInputsAvailable, true);
+  assert.equal(list.episodes[0].switchId, f.row.switch_id);
   assert.equal(JSON.stringify(list).includes("テスト"), false);
   const audio = await fetch(origin + base + "/audio" + pin, { headers: { Range: "bytes=3-5" } });
   assert.equal(audio.status, 206); assert.equal(await audio.text(), "345");
   assert.equal((await (await get(base + "/transcript" + pin)).json()).revision, f.active);
   assert.equal((await (await get(base + "/source-inputs" + pin)).json()).sourceInputs.input.text, "テスト");
   assert.equal((await get("/api/library/lessons/" + f.episodeId + "/audio")).status, 409);
-  assert.equal((await post(base + "/regenerate?rev=" + f.prev)).status, 409);
+  assert.equal((await post(base + "/regenerate?rev=" + f.prev + "&switchId=" + f.row.switch_id)).status, 409);
+  assert.equal((await post(base + "/regenerate?rev=" + f.active + "&switchId=" + randomUUID())).status, 409);
+  assert.equal((await post(base + "/regenerate?rev=" + f.active)).status, 409);
   assert.equal(generates, 0);
   for (const [url, expected] of [[base + "/regenerate" + pin, f.active], ["/api/generate-episode", null]]) {
     events.length = 0;
@@ -126,9 +129,10 @@ test("CloudLibrary desktop HTTP: verified list/range/text/source, replacement CA
     assert.equal(events[0][1], events[1][1]); assert.equal(events[2][1], events[0][1]);
     assert.deepEqual(events[1][2], grant);
     assert.equal(events[0][2].expectedCatalogRevision || null, expected);
+    if (expected) assert.equal(events[0][2].expectedSwitchId, f.row.switch_id);
     assert.equal(saved.lessonId, "cloud-" + (expected ? f.episodeId : events[0][1]));
   }
-  assert.equal((await post(base + "/restore-previous", { revision: f.active, previousRevision: f.prev })).status, 200);
+  assert.equal((await post(base + "/restore-previous", { revision: f.active, previousRevision: f.prev, switchId: f.row.switch_id, operationId: randomUUID() })).status, 200);
   assert.equal((await get(base + "/audio" + pin)).status, 409);
   await post("/api/publish/logout");
   assert.equal((await (await get("/api/library/episodes")).json()).cloudCatalog, "unavailable");

@@ -1,9 +1,7 @@
 "use strict";
 
-const { createHash, randomUUID } = require("node:crypto");
-
-const UUID = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
-const HASH = /^[a-f\d]{64}$/;
+const { createHash } = require("node:crypto");
+const { UUID, HASH, validPointer } = require("./catalogPointer");
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const keyOf = x => JSON.stringify([x.projectId, x.ownerId, x.sessionEpoch]);
 const unavailable = () => Object.assign(new Error("Облачная библиотека недоступна."), { status: 503 });
@@ -26,14 +24,14 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
   async function rows(id) {
     const result = await remote.listCloudLibraryCatalog();
     if (!Array.isArray(result) || !result.every(r => r.owner_id === id.ownerId && UUID.test(r.episode_id)
-      && HASH.test(r.manifest_sha256) && HASH.test(r.active_revision) && (!r.previous_revision || HASH.test(r.previous_revision)))) throw unavailable();
+      && HASH.test(r.manifest_sha256) && validPointer(r.active_revision, r.switch_id, false) && (r.previous_revision === null || HASH.test(r.previous_revision)))) throw unavailable();
     await same(id);
     return result;
   }
-  async function current(episodeId, revision) {
+  async function current(episodeId, revision, switchId) {
     const id = await identity();
     const row = (await rows(id)).find(r => r.episode_id === episodeId);
-    if (!row || (revision != null && revision !== row.active_revision)) throw changed();
+    if (!row || (revision != null && revision !== row.active_revision) || (switchId !== undefined && switchId !== row.switch_id)) throw changed();
     return { id, row };
   }
   function manifestOf(pkg, row) {
@@ -50,7 +48,7 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
       const m = manifestOf(rev, row);
       records.push({
         id: "cloud-" + row.episode_id, cloudOwned: true, title: m.title, audioRevision: row.active_revision,
-        previousRevision: row.previous_revision, previousVersionAvailable: Boolean(row.previous_revision),
+        switchId: row.switch_id, previousRevision: row.previous_revision, previousVersionAvailable: Boolean(row.previous_revision),
         createdAt: row.created_at, savedAt: row.updated_at, storage: "audio", playable: true,
         studyReady: m.studyReady === true, audioKind: m.studyReady === true ? "real_speech" : "test_audio",
         goal: m.goal, format: m.format, intent: m.intent, lessonNumber: m.lessonNumber, durationSec: m.durationSec,
@@ -63,9 +61,9 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
     await same(id);
     return { records, expiresAt: id.expiresAt };
   }
-  async function read(episodeId, revision) {
-    const { id, row } = await current(episodeId, revision);
-    const key = JSON.stringify([keyOf(id), episodeId, row.active_revision, row.manifest_sha256]);
+  async function read(episodeId, revision, switchId) {
+    const { id, row } = await current(episodeId, revision, switchId);
+    const key = JSON.stringify([keyOf(id), episodeId, row.active_revision, row.switch_id, row.manifest_sha256]);
     if (cached?.key === key) return cached.value;
     const pkg = await remote.readCloudLibraryPackage(episodeId, row.active_revision);
     const manifest = manifestOf(pkg, row);
@@ -76,9 +74,9 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
       if (!Buffer.isBuffer(bytes) || bytes.length !== f.size || sha(bytes) !== f.sha256) throw unavailable();
       size += bytes.length;
     }
-    const after = await current(episodeId, row.active_revision);
+    const after = await current(episodeId, row.active_revision, row.switch_id);
     if (keyOf(after.id) !== keyOf(id) || after.row.manifest_sha256 !== row.manifest_sha256) throw changed();
-    const value = { files: pkg.files, manifest, revision: row.active_revision, expiresAt: Math.min(id.expiresAt, after.id.expiresAt) };
+    const value = { files: pkg.files, manifest, revision: row.active_revision, switchId: row.switch_id, expiresAt: Math.min(id.expiresAt, after.id.expiresAt) };
     clear();
     const until = Math.min(now() + ttl, id.expiresAt, after.id.expiresAt);
     if (size <= maxBytes && until > now()) {
@@ -88,23 +86,18 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
     }
     return value;
   }
-  async function rollback(episodeId, revision, previous, binding, execute, operationId = randomUUID()) {
-    if (!HASH.test(revision) || !HASH.test(previous) || !UUID.test(operationId)) throw changed();
-    const { id, row } = await current(episodeId);
-    // A replay after a lost ACK may already see the switched pointers. Only the matching durable
-    // receipt (not the pointers) can finish that operation; the worker reconciles before CAS.
-    if (!((row.active_revision === revision && row.previous_revision === previous) ||
-        (row.active_revision === previous && row.previous_revision === revision)) ||
-        binding.ownerId !== id.ownerId || binding.projectId !== id.projectId) throw changed();
+  async function rollback(episodeId, revision, previous, binding, execute, operationId, expectedSwitchId) {
+    if (!validPointer(revision, expectedSwitchId, false) || !HASH.test(previous) || previous === revision || !UUID.test(operationId)) throw changed();
+    const id = await identity();
+    if (binding.ownerId !== id.ownerId || binding.projectId !== id.projectId) throw unavailable();
     const descriptor = await remote.readCloudLibraryRevision(episodeId, previous);
     if (keyOf(descriptor) !== keyOf(id) || sha(descriptor.manifestBytes) !== descriptor.manifestSha256 ||
         descriptor.manifest?.packageRevision !== previous || descriptor.manifest.episodeId !== episodeId) throw unavailable();
     const result = await execute({ operationId, episodeId, expectedCatalogRevision: revision, revisionId: previous,
-      expectedSwitchId: row.active_revision === revision ? row.switch_id : null, manifestSha256: descriptor.manifestSha256, binding });
+      expectedSwitchId, manifestSha256: descriptor.manifestSha256, binding });
     if (result?.state !== "committed") throw unavailable();
     clear();
     await same(id);
-    if ((await current(episodeId, previous)).row.previous_revision !== revision) throw changed();
     return result;
   }
   return { list, current, read, rollback, clear };

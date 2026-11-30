@@ -56,7 +56,7 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
         if (action === "regenerate" && req.method === "POST") return false; // Preflight in generation handler.
         if (action === "restore-previous" && req.method === "POST") {
           const body = await readJson(req);
-          await canonical.rollback(id, body.revision, body.previousRevision, await service.requireLiveBinding(), service.executeRollback, body.operationId);
+          await canonical.rollback(id, body.revision, body.previousRevision, await service.requireLiveBinding(), service.executeRollback, body.operationId, body.switchId);
           send(res, 200, { status: "ok", lessonId: "cloud-" + id });
           return true;
         }
@@ -69,7 +69,8 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
         if (action === "source-inputs") {
           try { canReplace = Boolean(await service.requireLiveBinding()); } catch { /* reads do not imply write consent */ }
         }
-        const { files, revision, expiresAt } = await canonical.read(id, rev);
+        const { files, revision, switchId, expiresAt } = await canonical.read(id, rev,
+          action === "source-inputs" && url.searchParams.has("switchId") ? url.searchParams.get("switchId") : undefined);
         const lessonId = "cloud-" + id;
         if (action === "audio") {
           const audio = files.get("audio.mp3");
@@ -100,7 +101,7 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
           const { parseCloudLibraryPackage } = require("./cloudLibraryPackage");
           const { record, sourceInputs } = parseCloudLibraryPackage(id, files);
           if (action && !sourceInputs) throw new Error("No saved inputs");
-          if (action) send(res, 200, { status: "ok", lessonId, revision, expiresAt, canReplace, sourceInputs });
+          if (action) send(res, 200, { status: "ok", lessonId, revision, switchId, expiresAt, canReplace, sourceInputs });
           else send(res, 200, { status: "ok", lessonId, revision, formatVersion: record.formatVersion,
             episodeType: record.episodeType, generationResult: record.generationResult, metadata: record.metadata,
             scriptText: record.scriptText, sync: record.sync, audio: { contentType: "audio/mpeg",

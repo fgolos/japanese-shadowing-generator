@@ -1,7 +1,7 @@
 name: Deploy listener
 
 # Deploys the iPhone listener (listener/) to the existing Vercel project: production when master changes it,
-# a preview for a pull request from this repository. The Vercel project is not connected to Git; this workflow
+# an explicitly requested preview for a pull request from this repository. The Vercel project is not connected to Git; this workflow
 # is the only thing that deploys automatically. `cd listener; vercel deploy --prod` still works as a manual fallback.
 #
 # Needs (Settings > Secrets and variables > Actions):
@@ -110,7 +110,7 @@ jobs:
   preview:
     needs: test
     # Not for forks (they get no secrets), and never from a pull request into production.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.body, '<!-- no-listener-preview -->')
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, format('<!-- listener-preview {0} -->', github.event.pull_request.head.sha)) && !contains(github.event.pull_request.body, '<!-- no-listener-preview -->')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -119,6 +119,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4

@@ -5,9 +5,10 @@ const path = require("node:path");
 const { parseCloudLibraryPackage, measureAudioDuration, validatedTranscript } = require("./cloudLibraryPackage");
 const { toLibraryRecord } = require("../generation/libraryEpisodeView");
 const { validateRoots, withDiskLock } = require("./cloudLibraryDisk");
+const { validPointer, catalogConflict, preflight } = require("./catalogPointer");
 const {
   sha256Hex,
-  validIdentity, sameIdentity, sameGrant, exactCategories, validDate, validateOperationId,
+  validIdentity, sameIdentity, sameGrant, matchesSaveIntent, exactCategories, validDate, validateOperationId,
   createCloudLibraryConsentStore,
   createCloudLibrarySpoolStore,
   createCloudLibraryCacheStore
@@ -37,7 +38,7 @@ function createCloudLibraryService({
   if (enabled) validateRoots({ spoolRoot, cacheRoot, consentPath,
     protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH, env.PUBLICATION_ROOT,
       libraryStore?.libraryRoot && path.join(path.dirname(libraryStore.libraryRoot), "publication"),
-      ...["runtime/library", "runtime/artifacts", "runtime/publication", "runtime/study-context.json", ".env", ".git"].map(name => path.resolve(__dirname, "../..", name))] });
+      path.resolve(__dirname, "../..")] });
   const consentStore = enabled ? createCloudLibraryConsentStore({ consentPath, now }) : null;
   const spoolStore = enabled ? createCloudLibrarySpoolStore({ spoolRoot, now, isUnusedReservation }) : null;
   const cacheStore = enabled ? createCloudLibraryCacheStore({ cacheRoot }) : null;
@@ -91,10 +92,13 @@ function createCloudLibraryService({
       });
     } catch { return false; } // A writer may still be publishing; never skip ambiguous originals.
   }
-  async function prepareLocked(lessonId, { episodeId = lessonId, expectedCatalogRevision = null, expectedSwitchId = null, binding: requiredGrant } = {}, reserved = false) {
+  async function prepareLocked(lessonId, options = {}, reserved = false) {
+    const { episodeId = lessonId, binding: requiredGrant } = options;
+    const { expectedCatalogRevision, expectedSwitchId } = ("expectedCatalogRevision" in options || "expectedSwitchId" in options)
+      ? options : { expectedCatalogRevision: null, expectedSwitchId: null };
     validateOperationId(lessonId);
     validateOperationId(episodeId);
-    if (expectedCatalogRevision !== null && !/^[a-f0-9]{64}$/.test(expectedCatalogRevision)) throw new Error("Invalid expected revision.");
+    if (!validPointer(expectedCatalogRevision, expectedSwitchId)) throw new Error("Invalid expected catalog pointer.");
     if (!enabled) return null;
     if (requiredGrant === null && episodeId === lessonId) return null;
     const grant = await consentStore.read();
@@ -149,14 +153,18 @@ function createCloudLibraryService({
     }
     const consent = await consentStore.read();
     const id = await identity().catch(() => null);
+    const operations = await spoolStore.listOperations();
+    const intents = await spoolStore.listIncompleteIntents();
     return {
       enabled,
       consentAccepted: await shouldOwnNewEpisode(),
+      localGrantActive: Boolean(consent && !consent.revokedAt),
       consent: sameIdentity(consent, id) ? consent : null,
       pendingRevoke: Boolean(consent?.pendingRevoke),
-      pendingIntentCount: (await spoolStore.listIncompleteIntents()).filter(
-        intent => intent.corrupt || sameIdentity(intent.binding, id || consent)).length,
-      pendingOperations: (await spoolStore.listOperations()).filter(op => sameIdentity(op.binding, id)).map(
+      corruptQueueCount: sameIdentity(consent, id)
+        ? intents.filter(intent => intent.corrupt).length + operations.filter(op => op.corrupt).length : 0,
+      pendingIntentCount: intents.filter(intent => !intent.corrupt && sameIdentity(intent.binding, id || consent)).length,
+      pendingOperations: operations.filter(op => !op.corrupt && sameIdentity(op.binding, id)).map(
         ({ operationId, episodeId, state, attempts, nextAttemptAt, lastError }) => ({ operationId, episodeId, state, attempts, nextAttemptAt, lastError }))
     };
   }
@@ -189,7 +197,14 @@ function createCloudLibraryService({
   async function finishRevocation(local) {
     if (!local?.pendingRevoke) return local;
     if (!sameIdentity(local, await identity())) throw new Error("Pending revocation requires the original project and owner.");
-    const receipt = await remote.revokeCloudLibraryConsent(local);
+    let receipt;
+    try { receipt = await remote.revokeCloudLibraryConsent(local); }
+    catch (error) {
+      if (error?.code !== "LIBRARY_CONSENT_CHANGED") throw error;
+      const current = await remote.readCloudLibraryConsent(local);
+      if (current?.user_id !== local.ownerId || !validDate(current.accepted_at) || current.accepted_at === local.acceptedAt) throw error;
+      return consentStore.confirmRevoke(local);
+    }
     if (receipt?.revoked !== true) throw new Error("Remote revocation not confirmed.");
     return consentStore.confirmRevoke(local);
   }
@@ -250,7 +265,7 @@ function createCloudLibraryService({
       bytes: Buffer.from(JSON.stringify(manifest, null, 2), "utf8")
     });
     const revisionId = packageRevisionId;
-    const operationKey = sha256Hex(JSON.stringify([lessonId, episodeId, packageRevisionId, expectedCatalogRevision])).slice(0, 32);
+    const operationKey = sha256Hex(JSON.stringify([lessonId, episodeId, packageRevisionId, expectedCatalogRevision, expectedSwitchId])).slice(0, 32);
     const operationVariant = "89ab"[parseInt(operationKey[16], 16) % 4];
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
     return spoolStore.stageOperation({
@@ -266,6 +281,15 @@ function createCloudLibraryService({
     const attempts = Math.min(20, (previous.attempts || 0) + 1);
     return { attempts, lastError: message, nextAttemptAt: new Date(now() + Math.min(3600000, 30000 * 2 ** (attempts - 1))).toISOString() };
   }
+  function syncFailure(error) {
+    switch (error.code) {
+      case "PUBLISH_AUTH": case "PUBLISH_SESSION": case "PUBLISH_NOT_OWNER": case "PUBLISH_DENIED":
+        return "Cloud owner authorization required.";
+      case "PUBLISH_TOO_LARGE": return "Cloud quota or transfer limit reached.";
+      case "PUBLISH_NETWORK": return "Cloud service unavailable.";
+      default: return "Cloud sync pending.";
+    }
+  }
   async function finishStage({ lessonId }) {
     if (!enabled) throw new Error("Cloud library is disabled.");
     validateOperationId(lessonId);
@@ -277,13 +301,11 @@ function createCloudLibraryService({
         await requireEpisodeBinding(lessonId);
         if (intent.operationId) {
           const op = await spoolStore.readOperation(intent.operationId);
-          if (!sameGrant(op.binding, intent.binding) || op.localLessonId !== lessonId ||
-              op.episodeId !== intent.episodeId || op.expectedCatalogRevision !== intent.expectedCatalogRevision) throw new Error("Cloud library intent conflicts with operation.");
+          if (!matchesSaveIntent(op, intent)) throw new Error("Cloud library intent conflicts with operation.");
           return op;
         }
         const existing = (await spoolStore.listOperations()).filter(op => !op.isRollback && op.localLessonId === lessonId);
-        if (existing.length > 1 || (existing.length && (!sameGrant(existing[0].binding, intent.binding) ||
-            existing[0].episodeId !== intent.episodeId || existing[0].expectedCatalogRevision !== intent.expectedCatalogRevision))) {
+        if (existing.length > 1 || (existing.length && !matchesSaveIntent(existing[0], intent))) {
           throw new Error("Cloud library save intent has conflicting operations.");
         }
         const operation = existing[0] || await stageEpisode({ lessonId });
@@ -310,16 +332,19 @@ function createCloudLibraryService({
     return withDiskLock(spoolRoot, validateOperationId(operationId), async () => {
       const op = await spoolStore.readOperation(operationId);
       if (!sameGrant(grant, op.binding)) throw new Error("Cloud operation is not bound to the current consent.");
+      if (!op.isRollback) {
+        const intent = await spoolStore.readIntent(op.localLessonId);
+        if (intent.operationId !== operationId || !matchesSaveIntent(op, intent)) {
+          throw new Error("Cloud library save intent does not authorize this operation.");
+        }
+      }
       if (op.state === "committed" && !reconcileOnly) return op;
-      if (op.state === "conflict" && !reconcileOnly) throw new Error("Cloud library revision conflict; explicit resolution required.");
+      if (op.state === "conflict" && !reconcileOnly) throw catalogConflict();
       let missingReceipt = false;
       try {
-        let receipt;
-        if (reconcileOnly || op.isRollback || op.state !== "staged") receipt = await remote.reconcileCloudLibraryOperation(op);
+        let receipt = reconcileOnly ? await remote.reconcileCloudLibraryOperation(op)
+          : await preflight(op, remote.reconcileCloudLibraryOperation, remote.readCloudLibraryCatalogPointer);
         if (receipt?.committed !== true && !reconcileOnly) {
-          if (await remote.readCloudLibraryCatalogActive(op.episodeId, op.binding) !== op.expectedCatalogRevision) {
-            throw Object.assign(new Error("Cloud library revision conflict; staged originals retained."), { code: "CLOUD_LIBRARY_CONFLICT" });
-          }
           await spoolStore.updateOperation(operationId, { state: "uploading" });
           for (const file of op.files) await spoolStore.readFile(operationId, file.relativePath);
           await activeGrant(op.binding);
@@ -340,7 +365,7 @@ function createCloudLibraryService({
         if (op.state === "conflict" || e.code === "CLOUD_LIBRARY_CONFLICT") {
           await spoolStore.updateOperation(operationId, { state: "conflict", lastError: "Cloud catalog base changed. Explicit resolution required.", nextAttemptAt: null });
         } else if (op.state !== "committed") await spoolStore.updateOperation(operationId, { state: "failed",
-          ...failure(op, missingReceipt ? "Cloud commit receipt missing." : "Cloud sync pending.") });
+          ...failure(op, missingReceipt ? "Cloud commit receipt missing." : syncFailure(e)) });
         throw e;
       }
     });
@@ -350,11 +375,6 @@ function createCloudLibraryService({
   async function executeRollback({ episodeId, expectedCatalogRevision, expectedSwitchId, revisionId, binding, manifestSha256, operationId }) {
     await activeGrant(binding);
     if (!binding || !expectedCatalogRevision || expectedCatalogRevision === revisionId) throw new Error("Invalid rollback.");
-    // On ACK loss the pointer has already switched. Reuse the precondition of
-    // this very operation; never rebase its request onto the current catalog.
-    let existing;
-    try { existing = await spoolStore.readOperation(operationId); } catch (e) { if (e.code !== "ENOENT") throw e; }
-    if (existing?.isRollback) expectedSwitchId = existing.expectedSwitchId;
     await spoolStore.stageOperation({ episodeId, expectedCatalogRevision, expectedSwitchId, revisionId, binding, manifestSha256, operationId, files: [], isRollback: true });
     return retryOperation(operationId);
   }

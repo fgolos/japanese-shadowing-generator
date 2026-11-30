@@ -291,17 +291,18 @@ const seeded = { seed: seedStandardLibrary };
 
 test("CloudLibrary canonical rows use verified media and reuse links, block local mutations, and expire visibly", async () => {
   const id = "cloud-11111111-1111-4111-8111-111111111111", rev = "a".repeat(64);
+  const switchId = "22222222-2222-4222-8222-222222222222";
   await withApp({ url: "/app/#/lessons", verifiedCloud: true, beforeParse(win) {
     const fetch = win.fetch;
     win.fetch = (url, init) => {
       if (url === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
         cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
-          id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev,
+          id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev, switchId,
           requestedTopicIds: [], previousRevision: "b".repeat(64), sourceInputsAvailable: true, previousVersionAvailable: true
         }]
       }) });
       if (url === "/api/cloud-library/status") return Promise.resolve({ ok: true, json: async () => ({
-        enabled: true, consentAccepted: false, pendingIntentCount: 1
+        enabled: true, consentAccepted: false, pendingIntentCount: 1, corruptQueueCount: 2
       }) });
       return fetch(url, init);
     };
@@ -312,9 +313,12 @@ test("CloudLibrary canonical rows use verified media and reuse links, block loca
     assert.ok(card.querySelector('[data-action="fav"]').disabled);
     assert.ok(card.querySelector('[data-action="lesson-restore"]').disabled);
     assert.equal(card.querySelector('[data-action="lesson-rename"],[data-action="lesson-delete"],[data-action="cloud-toggle"]'), null);
-    assert.ok(card.querySelector('[data-action="lesson-reuse"]').href.includes(`rev=${rev}`));
+    const reuse = new URL(card.querySelector('[data-action="lesson-reuse"]').href);
+    assert.equal(reuse.searchParams.get("rev"), rev);
+    assert.equal(reuse.searchParams.get("switchId"), switchId);
     assert.ok(card.querySelector(`a[href*="/audio?rev=${rev}"]`));
     assert.match(page.text(), /Ожидают подготовки: 1/);
+    assert.match(page.text(), /Повреждённые записи очереди: 2\. Не удаляйте их/);
     await waitFor(() => !page.app.data.records.has(id), "session expiry");
     assert.match(page.text(), /Облачный каталог недоступен/);
   });

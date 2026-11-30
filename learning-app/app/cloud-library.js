@@ -142,12 +142,12 @@
         await loadConfig();
         if (state.configured) {
           apply(await request("GET", "/api/publish/cloud-status"));
-          await loadCloudLibrary();
         }
         state.message = "";
       } catch (error) {
         state.message = error.userMessage || "";
       }
+      await loadCloudLibrary();
       state.loaded = true;
       onChange();
     }
@@ -269,8 +269,10 @@
           state.cloudLibrary = {
             enabled: Boolean(status.enabled),
             consentAccepted: Boolean(status.consentAccepted),
+            localGrantActive: Boolean(status.localGrantActive),
             consent: status.consent || null,
             pendingRevoke: Boolean(status.pendingRevoke),
+            corruptQueueCount: Number(status.corruptQueueCount) || 0,
             pendingIntentCount: Number(status.pendingIntentCount) || 0,
             pendingOperations: Array.isArray(status.pendingOperations) ? status.pendingOperations : []
           };
@@ -310,7 +312,13 @@
     }
 
     async function revokeCloudLibraryConsent() {
-      await cloudLibraryRequest("POST", "/api/cloud-library/consent/revoke", { revoked: true });
+      try {
+        await cloudLibraryRequest("POST", "/api/cloud-library/consent/revoke", { revoked: true });
+      } catch (error) {
+        await loadCloudLibrary();
+        if (state.cloudLibrary.pendingRevoke) return;
+        throw error;
+      }
       await loadCloudLibrary();
     }
 
