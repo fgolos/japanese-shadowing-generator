@@ -58,6 +58,20 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     scriptText: text, audioBuffer: mp3, requestId: "req-synthetic"
   }, { cloudLibraryOwned: await service.shouldOwnNewEpisode() });
   const op = await service.stageEpisode({ lessonId });
+  // Use the ordinary authenticated adapter, interrupt only the upload phase. The RPC
+  // itself is real and must refuse to expose a revision whose bytes are not in Storage.
+  const ownerClient = createClient({ url, publishableKey });
+  const ownerSession = await ownerClient.signIn(email, password);
+  const emptyCommit = await ownerClient.request("POST", "/rest/v1/rpc/commit_library_operation", {
+    token: ownerSession.access_token, body: {
+      p_operation_id: op.operationId, p_episode_id: lessonId, p_expected_revision: op.revisionId,
+      p_expected_catalog_revision: null, p_manifest_sha256: op.files.find(f => f.relativePath === "manifest.json").sha256,
+      p_package_sha256: op.manifest.packageSha256, p_package_bytes: op.files.reduce((n, f) => n + f.size, 0),
+      p_audio_sha256: op.manifest.audioSha256, p_audio_bytes: mp3.length, p_title: op.manifest.title
+    }
+  }).then(() => null, error => error);
+  assert.match(emptyCommit?.message ?? "", /LIBRARY_STORAGE_MISMATCH/);
+  assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), null);
   assert.equal((await service.retryOperation(op.operationId)).state, "committed");
   assert.equal((await service.reconcileOperation(op.operationId)).state, "committed");
 

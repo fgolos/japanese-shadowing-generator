@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fsp = require("node:fs/promises");
 const { buildTranscriptPayload } = require("../generation/transcriptView");
+const transcriptCore = require("../../learning-app/scripts/transcript-core");
 const {
   sha256Hex,
   createCloudLibraryConsentStore,
@@ -95,21 +96,10 @@ function createCloudLibraryService({
       { relativePath: "audio.mp3", bytes: await fsp.readFile(audio.filePath) }
     ];
 
-    try {
-      const transcript = await libraryStore.readLessonTranscript(lessonId);
-      if (transcript && transcript.episode) {
-        files.push({
-          relativePath: "episode.json",
-          bytes: Buffer.from(JSON.stringify(transcript.episode, null, 2), "utf8")
-        });
-      }
-      if (transcript && transcript.sync) {
-        files.push({
-          relativePath: "sync.json",
-          bytes: Buffer.from(JSON.stringify(transcript.sync, null, 2), "utf8")
-        });
-      }
-    } catch { /* transcript is optional */ }
+    const transcript = await libraryStore.readLessonTranscript(lessonId, audio.revision);
+    if (!transcript?.episode || !transcript.sync) throw new Error("Cloud library transcript or timings are missing.");
+    files.push({ relativePath: "episode.json", bytes: Buffer.from(JSON.stringify(transcript.episode, null, 2)) },
+      { relativePath: "sync.json", bytes: Buffer.from(JSON.stringify(transcript.sync, null, 2)) });
 
     try {
       const source = await libraryStore.readLessonSourceInputs(lessonId);
@@ -186,6 +176,14 @@ function createCloudLibraryService({
         sync,
         customDisplayName: record.customDisplayName
       });
+      const clean = transcriptCore.sanitizeTranscriptPayload(payload);
+      const timedSteps = new Set(clean.instances?.map(instance => instance.sourceStepId));
+      if (!clean.ok || !payload.hasSync || clean.syncDamaged || !Number.isFinite(sync.durationMs) || sync.durationMs <= 0
+        || !clean.episode.sections.some(section => section.steps.some(step => timedSteps.has(step.id) && step.text.trim()))
+        || transcriptCore.sanitizeSyncInstances(sync.instances).dropped
+        || !transcriptCore.timingsFitAudio(clean.instances, sync.durationMs / 1000)) {
+        throw new Error("Cloud library transcript or timings are invalid.");
+      }
       const existingTranscript = files.find((file) => file.relativePath === "transcript.json");
       if (existingTranscript) {
         existingTranscript.bytes = Buffer.from(JSON.stringify(payload, null, 2), "utf8");

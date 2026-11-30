@@ -204,9 +204,25 @@ test("CloudLibrary stages real audio metadata and distinguishes edits with uncha
       isCloudLibraryOwned: async id => id === lessonId,
       readLesson: async () => record,
       getLessonAudioFile: async () => ({ filePath }),
-      readLessonTranscript: async () => ({ episode: { sections: [{ steps: [{ text: "こんにちは" }] }] },
-        sync: { durationMs: 1000, instances: [] } })
+      readLessonTranscript: async () => ({ episode: { sections: [{ steps: [{ id: "a", text: "こんにちは" }] }] },
+        sync: { durationMs: 1000, instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 800, endMs: 1000 }] } })
     }
+  });
+
+  await t.test("CloudLibrary never stages a playable package without its required transcript", async (t) => {
+    const root = await tempRoot(t);
+    const filePath = path.join(root, "fixture.mp3");
+    await fsp.writeFile(filePath, "fixture");
+    const lessonId = crypto.randomUUID();
+    const service = createCloudLibraryService({
+      env: { CLOUD_LIBRARY_ENABLED: "1" }, spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"),
+      libraryStore: { isCloudLibraryOwned: async () => true, readLesson: async () => ({}),
+        getLessonAudioFile: async () => ({ filePath }),
+        readLessonTranscript: async () => { throw new Error("Unreadable transcript"); } }
+    });
+    await service.consentStore.accept(require("../../server/cloudLibrary/cloudLibraryStore").CONSENT_CATEGORIES);
+    await assert.rejects(service.stageEpisode({ lessonId }), /transcript/i);
+    assert.deepEqual(await service.listOperations(), []);
   });
   await service.consentStore.accept(require("../../server/cloudLibrary/cloudLibraryStore").CONSENT_CATEGORIES);
   const first = await service.stageEpisode({ lessonId });

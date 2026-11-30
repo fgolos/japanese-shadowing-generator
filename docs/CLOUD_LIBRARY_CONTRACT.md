@@ -34,11 +34,11 @@ Supabase хранит отдельные owner-bound таблицы `library_cat
 
 Полный immutable package сначала атомарно сохраняется в durable spool. Pending spool никогда не удаляется TTL и не считается cache. Повторная операция использует тот же operation id и не запускает AI/TTS. Readback проверяет size и SHA-256 до commit.
 
-Read cache ограничен configured byte limit, не является библиотекой и очищается при sign-out или expiry. Cache hit не подтверждает cloud commit. Потеря диска перед первым verified commit документально считается реальным риском; независимый backup остаётся необходимым.
+Read cache ограничен по объёму, но его подключение к чтению, выходу и истечению сессии ещё не завершено. Cache hit не подтверждает cloud commit. Потеря диска перед первым verified commit остаётся реальным риском; независимый backup необходим.
 
 ## Сбой и откат
 
-Cloud outage, quota, missing auth/consent, stale expected revision или conflict fail closed. UI показывает pending/retry, а не false saved state. Restore previous revision switches existing active/previous pointers and does not synthesize new audio. Automatic physical GC и automatic migration запрещены.
+Перед фиксацией новой ревизии RPC проверяет наличие аудио и manifest, размер аудио, размер переданного transcript и суммарный размер объектов ревизии. Это не доказательство SHA-256 содержимого Storage: загрузчик проверяет байты повторным скачиванием. Для нового занятия отсутствие текста или непригодные тайминги блокируют staging. Пользовательский облачный откат пока не реализован. Автоматическая очистка и миграция запрещены.
 
 ## РР·РѕР»СЏС†РёРѕРЅРЅР°СЏ РїСЂРѕРІРµСЂРєР°
 

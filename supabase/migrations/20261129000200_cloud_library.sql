@@ -202,6 +202,7 @@ declare
   v_existing public.library_operations%rowtype;
   v_catalog public.library_catalog%rowtype;
   v_previous text;
+  v_prefix text := v_owner::text || '/' || p_episode_id || '/' || p_expected_revision || '/';
 begin
   if v_owner is null or not exists (select 1 from public.app_owner o where o.user_id = v_owner) then
     raise exception 'LIBRARY_OWNER_REQUIRED' using errcode = '42501';
@@ -227,9 +228,10 @@ begin
   for update;
 
   if found then
-    if v_existing.episode_id <> p_episode_id
-      or v_existing.expected_revision <> p_expected_revision
-      or v_existing.manifest_sha256 <> p_manifest_sha256 then
+    if v_existing.episode_id is distinct from p_episode_id
+      or v_existing.expected_revision is distinct from p_expected_revision
+      or v_existing.expected_catalog_revision is distinct from p_expected_catalog_revision
+      or v_existing.manifest_sha256 is distinct from p_manifest_sha256 then
       raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = '40001';
     end if;
     if v_existing.state = 'committed' then
@@ -250,6 +252,23 @@ begin
     v_previous := v_catalog.active_revision;
   elsif p_expected_catalog_revision is not null then
     raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
+  end if;
+
+  -- Storage metadata can confirm presence and size, not the digest of the bytes.
+  -- The uploader independently downloads each immutable object and verifies SHA-256.
+  if not exists (
+    select from storage.objects s where s.bucket_id = 'private-library'
+      and s.name = v_prefix || 'audio.mp3' and (s.metadata->>'size')::bigint = p_audio_bytes
+  ) or not exists (
+    select from storage.objects s where s.bucket_id = 'private-library'
+      and s.name = v_prefix || 'manifest.json' and (s.metadata->>'size')::bigint > 0
+  ) or (p_sync_body is not null and not exists (
+    select from storage.objects s where s.bucket_id = 'private-library'
+      and s.name = v_prefix || 'transcript.json' and (s.metadata->>'size')::bigint = octet_length(p_sync_body)
+      and encode(sha256(convert_to(p_sync_body, 'UTF8')), 'hex') = p_sync_sha256
+  )) or (select sum((s.metadata->>'size')::bigint) from storage.objects s
+      where s.bucket_id = 'private-library' and starts_with(s.name, v_prefix)) is distinct from p_package_bytes then
+    raise exception 'LIBRARY_STORAGE_MISMATCH' using errcode = '23514';
   end if;
 
   insert into public.library_operations (
@@ -319,7 +338,11 @@ begin
       current_topic_ids = excluded.current_topic_ids,
       review_topic_ids = excluded.review_topic_ids,
       requested_topic_ids = excluded.requested_topic_ids,
-      updated_at = now();
+      updated_at = now()
+  where public.library_catalog.owner_id = v_owner;
+  if not found then
+    raise exception 'LIBRARY_CATALOG_CONFLICT' using errcode = '40001';
+  end if;
 
   if p_sync_body is not null then
     insert into public.library_transcripts (
