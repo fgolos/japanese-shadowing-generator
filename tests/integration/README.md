@@ -5,10 +5,12 @@ The PR workflow uses a fresh GitHub-hosted runner. The alternative below is **on
 On an ordinary checkout, this offline preflight runs only the gate and mocked session test (no Docker, network or Auth signup):
 
 ```sh
-node --test --test-name-pattern="local fixture gate|owner session changes" tests/integration/cloud-library-supabase.test.js
+node --test --test-name-pattern="Storage denial|local fixture gate|owner session changes" tests/integration/cloud-library-supabase.test.js
 ```
 
 ## On the disposable VM only
+
+The Storage read/sign checks compare the same synthetic MP3 before and after the stranger and anonymous requests, then repeat after removing owner enrollment. HTTP success is never a denial. Diagnostics report the actor, route category, MIME family, status and comparison booleans, not object names or bearer URLs. The v1.26.4 [error handler](https://github.com/supabase/storage/blob/v1.26.4/src/http/error-handler.ts) can return HTTP 400 for a 403/404 JSON `statusCode`; the [error schema](https://github.com/supabase/storage/blob/v1.26.4/src/http/schemas/error.ts) may omit `code`. Keep SQL write-policy evidence separate from HTTP write coverage.
 
 The delayed replacement after rollback must return HTTP 409 with SQLSTATE `PT409` and message `LIBRARY_CATALOG_STALE`. A gateway timeout or a PostgreSQL serialization failure (`40001`) is not a successful stale-write check. On failure CI reports container images and counts of matching log lines, not raw request/database logs.
 

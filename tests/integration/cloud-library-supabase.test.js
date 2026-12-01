@@ -13,6 +13,19 @@ const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLi
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
 const { fixtureProject, claimFixture } = require("./disposable-supabase");
+const { classify } = require("./storage-response");
+
+test("Storage denial requires a recognized response and the correct actor", () => {
+  const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
+  const missing = { statusCode: "400", error: "Bad Request", message: "headers must have required property 'authorization'" };
+  assert.equal(classify("stranger", 400, hidden), "hidden-object");
+  assert.equal(classify("anon", 400, missing), "missing-authorization");
+  for (const [status, payload] of [[400, missing], [200, hidden], [503, hidden], [400, { ...hidden, signedURL: "fixture" }],
+    [400, { statusCode: "403", error: "Unauthorized", message: "Invalid JWT" }],
+    [404, { statusCode: 404, error: "Not Found", message: "Route missing" }]]) {
+    assert.equal(classify("stranger", status, payload), "unexpected");
+  }
+});
 
 test("local fixture gate refuses ambient hosts, CI and remote Docker", () => {
   const opted = { CLOUD_LIBRARY_LOCAL_FIXTURE: "isolated-disposable-vm" };
@@ -287,27 +300,68 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
       e => e.status === 403 && e.code === "42501" && e.message === "LIBRARY_OWNER_REQUIRED");
   }
   const object = `private-library/${prefix}/audio.mp3`;
-  const ownerObject = await fetch(`${url}/storage/v1/object/authenticated/${object}`, {
-    redirect: "error", headers: { apikey: publishableKey, Authorization: `Bearer ${token}` }
-  });
-  assert.equal(ownerObject.status, 200);
-  assert.deepEqual(Buffer.from(await ownerObject.arrayBuffer()), mp3);
-  assert.ok((await acl.request("POST", `/storage/v1/object/sign/${object}`, { token, body: { expiresIn: 60 } })).signedURL);
+  assert.equal(sql("select (not public) from storage.buckets where id='private-library';"), "t");
+  assert.equal(sql("select relrowsecurity from pg_class where oid='storage.objects'::regclass;"), "t");
+  t.diagnostic(`storage.objects policy command counts: ${sql("select string_agg(cmd||':'||n, ',' order by cmd) from (select cmd,count(*) n from pg_policies where schemaname='storage' and tablename='objects' group by cmd) p;")}`);
+  async function checkStorage(actor, auth, subject) {
+    if (auth) {
+      const live = await acl.request("GET", "/auth/v1/user", { token: auth }).catch(() => { throw new Error("Cannot verify fixture Auth subject"); });
+      assert.equal(live.id === subject, true, "wrong live Auth subject");
+    }
+    const role = actor === "anon" ? "anon" : "authenticated";
+    await t.test(`${actor}: SQL visibility of committed object`, () => {
+      const visible = sql(`begin; set local role ${role};
+        set local request.jwt.claim.sub = '${subject || ""}';
+        select exists(select from storage.objects where bucket_id='private-library' and name='${prefix}/audio.mp3'); rollback;`);
+      assert.equal(visible, actor === "owner" ? "t" : "f");
+    });
+    for (const route of ["authenticated", "sign"]) await t.test(`${actor}: ${route}`, async () => {
+      const signing = route === "sign", method = signing ? "POST" : "GET";
+      const res = await fetch(`${url}/storage/v1/object/${route}/${object}`, {
+        method, redirect: "error", headers: { apikey: publishableKey, ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+          ...(signing ? { "Content-Type": "application/json" } : {}) },
+        body: signing ? JSON.stringify({ expiresIn: 60 }) : undefined
+      }).catch(() => { throw new Error("Storage transport failed"); });
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const type = (res.headers.get("content-type") || "").split(";")[0];
+      let payload;
+      if (type === "application/json") {
+        try { payload = JSON.parse(bytes.toString("utf8")); } catch { assert.fail("Malformed Storage JSON"); }
+      }
+      const matchesAudio = bytes.equals(mp3), hasSignature = typeof payload?.signedURL === "string" && payload.signedURL.length > 0;
+      const result = classify(actor, res.status, payload);
+      const errorTag = [payload?.code, payload?.error].find(v =>
+        ["NoSuchKey", "AccessDenied", "NoSuchBucket", "not_found", "Unauthorized", "Bucket not found", "Bad Request", "InvalidJWT", "InternalError", "FastifyError"].includes(v)) || "none-or-other";
+      t.diagnostic(`${actor} ${method} ${route}: HTTP ${res.status} ${["application/json","audio/mpeg"].includes(type) ? type : "other"} tag=${errorTag} result=${result} audioMatch=${matchesAudio} signature=${hasSignature}`);
+      if (actor === "owner") {
+        assert.ok(res.status === 200 && (signing ? hasSignature : matchesAudio), "Owner control failed");
+        if (signing) {
+          assert.ok(payload.signedURL.startsWith(`/object/sign/${object}?token=`), "Unexpected owner signature");
+          const signed = await fetch(`${url}/storage/v1${payload.signedURL}`, { redirect: "error" })
+            .catch(() => { throw new Error("Owner signed read failed"); });
+          assert.ok(signed.ok && Buffer.from(await signed.arrayBuffer()).equals(mp3), "Owner signed bytes changed");
+        }
+      }
+      else assert.ok(!res.ok && !matchesAudio && !hasSignature && result !== "unexpected", "Unconfirmed Storage denial");
+    });
+  }
+  await checkStorage("owner", token, ownerId);
+  await checkStorage("stranger", other.access_token, stranger.id);
+  await checkStorage("anon");
   for (const auth of [other.access_token, undefined]) {
     await assert.rejects(acl.request("PATCH", `/rest/v1/library_catalog?episode_id=eq.${lessonId}`,
       { token: auth, body: { title: "Synthetic policy check" } }),
     e => [401, 403].includes(e.status) && e.code === "42501");
-    for (const [method, api, body] of [["GET", `authenticated/${object}`, undefined], ["POST", `sign/${object}`, { expiresIn: 60 }]]) {
-      await assert.rejects(acl.request(method, `/storage/v1/object/${api}`, { token: auth, body }),
-        e => [401, 403, 404].includes(e.status) || (e.status === 400 && /not found|does not exist|not authorized|unauthorized|access denied/i.test(e.message)), `private object ${api.split("/")[0]} must be denied`);
-    }
     assert.ok((await acl.request("GET", `/rest/v1/library_catalog?episode_id=eq.${lessonId}&select=title`,
       { token }))[0].title === op.manifest.title, "catalog survived denied writes");
     await receiptsUnchanged();
   }
   assert.deepEqual(await rows("library_catalog", token), [{ episode_id: lessonId }], "owner remains authorized");
+  await checkStorage("owner", token, ownerId);
   await otherClient.signOut();
   sql(`delete from public.app_owner where user_id = '${ownerId}';`);
+  assert.equal(sql(`select count(*) from storage.objects where bucket_id='private-library' and name='${prefix}/audio.mp3';`), "1");
+  await checkStorage("unenrolled", token, ownerId);
   for (const table of tables) assert.deepEqual(await rows(table, token), [], `unenrolled: ${table}`);
   assert.deepEqual(await files(token), [], "unenrolled session cannot list the committed audio");
   await acl.signOut();
