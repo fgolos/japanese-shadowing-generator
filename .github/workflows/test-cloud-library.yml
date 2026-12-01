@@ -42,12 +42,14 @@ jobs:
           cd "$RUNNER_TEMP/cloud-library-ci"
           supabase init
           cp -r "$GITHUB_WORKSPACE/supabase/migrations" supabase/
-          trap 'supabase stop --no-backup >/dev/null' EXIT
-          supabase start >/dev/null
+          network=cloud-library-ci-loopback
+          docker network create --driver bridge --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
+          trap 'cd "$RUNNER_TEMP/cloud-library-ci"; supabase stop --no-backup >/dev/null; docker network rm "$network" >/dev/null' EXIT
+          supabase start --network-id "$network" >/dev/null
+          docker inspect --format 'Storage image: {{.Config.Image}}' supabase_storage_cloud-library-ci
           TEST_SUPABASE_PUBLIC_KEY="$(supabase status -o json | jq -er .ANON_KEY)"
           export TEST_SUPABASE_PUBLIC_KEY
           cd "$GITHUB_WORKSPACE"
-          trap 'cd "$RUNNER_TEMP/cloud-library-ci"; supabase stop --no-backup >/dev/null' EXIT
           if ! node --test tests/integration/cloud-library-supabase.test.js; then
             # Only numeric counts and image versions leave the disposable fixture, never raw log lines.
             for name in rest db; do

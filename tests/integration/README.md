@@ -2,7 +2,9 @@
 
 The PR workflow uses a fresh GitHub-hosted runner. The alternative below is **only for an already provisioned, single-use, isolated Linux VM**. Never use a workstation, shared Docker daemon, linked/cloud project, production credentials or real lessons. Do not set `CI`, `GITHUB_ACTIONS` or `RUNNER_ENVIRONMENT` to make the test run.
 
-On an ordinary checkout, this offline preflight runs only the gate and mocked session test (no Docker, network or Auth signup):
+The PR runner starts the stack on a [loopback-bound Docker bridge](https://supabase.com/docs/guides/local-development) and records the Storage image tag. Both hosted and local runs refuse to claim the fixture if the API gateway is published on any non-loopback address.
+
+On an ordinary checkout, this offline preflight checks the gate, Storage error classification and mocked session handling (no Docker, network or Auth signup):
 
 ```sh
 node --test --test-name-pattern="Storage denial|local fixture gate|owner session changes" tests/integration/cloud-library-supabase.test.js

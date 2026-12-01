@@ -12,7 +12,7 @@ const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
-const { fixtureProject, claimFixture } = require("./disposable-supabase");
+const { fixtureProject, claimFixture, assertGatewayBindings } = require("./disposable-supabase");
 const { classify } = require("./storage-response");
 
 test("Storage denial requires a recognized response and the correct actor", () => {
@@ -35,6 +35,14 @@ test("local fixture gate refuses ambient hosts, CI and remote Docker", () => {
     assert.throws(() => fixtureProject(env, "linux"));
   }
   assert.throws(() => fixtureProject(opted, "win32"));
+});
+
+test("local fixture gate refuses wildcard or mixed gateway bindings even on a hosted runner", () => {
+  for (const bindings of [["0.0.0.0:54321"], ["127.0.0.1:54321", "[::]:54321"], [], ["127.0.0.1:54322"]]) {
+    assert.throws(() => assertGatewayBindings(bindings), /exclusively to loopback/);
+  }
+  assertGatewayBindings(["127.0.0.1:54321"]);
+  assertGatewayBindings(["127.0.0.1:54321", "[::1]:54321"]);
 });
 
 test("owner session changes invalidate an in-flight catalog read", async () => {

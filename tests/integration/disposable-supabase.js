@@ -15,6 +15,11 @@ function fixtureProject(env, platform = process.platform) {
   return "cloud-library-local-test";
 }
 
+function assertGatewayBindings(bindings) {
+  assert.ok(bindings.includes("127.0.0.1:54321") && bindings.every(binding => ["127.0.0.1:54321", "[::1]:54321"].includes(binding)),
+    "Fixture gateway must be bound exclusively to loopback");
+}
+
 function claimFixture(env = process.env) {
   const project = fixtureProject(env);
   const docker = (args, input) => execFileSync("docker", ["--host=unix:///var/run/docker.sock", ...args],
@@ -25,12 +30,7 @@ function claimFixture(env = process.env) {
       "Refusing a daemon with containers outside the disposable fixture");
   }
   const bindings = docker(["port", `supabase_kong_${project}`, "8000/tcp"]).split(/\r?\n/);
-  if (project === "cloud-library-ci") {
-    assert.ok(bindings.some(binding => binding === "127.0.0.1:54321" || binding === "0.0.0.0:54321"), "Hosted gateway must own port 54321");
-  } else {
-    assert.ok(bindings.includes("127.0.0.1:54321") && bindings.every(binding => ["127.0.0.1:54321", "[::1]:54321"].includes(binding)),
-      "Local fixture gateway must be bound exclusively to loopback");
-  }
+  assertGatewayBindings(bindings);
   const sql = input => docker(["exec", "-i", `supabase_db_${project}`, "psql", "-XAtq", "-U", "postgres",
     "-d", "postgres", "-v", "ON_ERROR_STOP=1"], input);
   assert.equal(sql(`select not exists(select from auth.users) and not exists(select from public.app_owner)
@@ -41,4 +41,4 @@ function claimFixture(env = process.env) {
   return sql;
 }
 
-module.exports = { fixtureProject, claimFixture };
+module.exports = { fixtureProject, claimFixture, assertGatewayBindings };
