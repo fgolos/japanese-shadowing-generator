@@ -27,13 +27,22 @@ function errorSummary(body) {
   return `inner=${inner} error=${tag(body?.error)} code=${tag(body?.code)} messageTag=${messageTags.get(body?.message) || "other"}`;
 }
 
-function denial(actor, status, payload, target) {
+// Match the entire deparsed listening-audio predicate, not a policy name or a substring.
+// Its bucket equality is false for private-library regardless of JWT claims or session settings.
+function onlyOtherBucketDeletes(quals) {
+  const listeningOnly = /^\(\(bucket_id = 'listening-audio'::text\) AND \(EXISTS \( SELECT 1 FROM (?:public\.)?app_owner o WHERE \(o\.user_id = \( SELECT auth\.uid\(\)(?: AS uid)?\)\)\)\)\)$/;
+  return Array.isArray(quals) && quals.every(q => typeof q === "string" && listeningOnly.test(q.replace(/\s+/g, " ").trim()));
+}
+
+function denial(actor, status, payload, target, proof) {
   if (!["owner", "stranger", "anon"].includes(actor) || !["new", "existing"].includes(target) ||
       !payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.message !== "string" ||
       ![400, 403, 404, "400", "403", "404"].includes(payload.statusCode) ||
       Object.keys(payload).some(key => !["statusCode", "error", "code", "message"].includes(key))) return "unexpected";
 
   const reason = classify(actor, status, payload);
+  if (reason === "hidden-object" && actor === "owner" && target === "existing" &&
+      proof?.method === "DELETE" && proof.deleteRuledOut === true) return "hidden-from-delete";
   if (reason === "missing-authorization" && actor === "anon") return reason;
   if (reason === "hidden-object" && target === "existing" && actor !== "owner") return reason;
   if (reason === "access-denied" && actor !== "owner") return reason;
@@ -48,7 +57,7 @@ function denial(actor, status, payload, target) {
   return "unexpected";
 }
 
-async function mutation(t, { publishableKey, actor, token, method, name, bytes, target, upsert = false }) {
+async function mutation(t, { publishableKey, actor, token, method, name, bytes, target, upsert = false, deleteRuledOut = false }) {
   const headers = { apikey: publishableKey, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   if (method !== "DELETE") {
     headers["Content-Type"] = "audio/mpeg";
@@ -62,7 +71,7 @@ async function mutation(t, { publishableKey, actor, token, method, name, bytes, 
   if (type === "application/json") {
     try { body = await response.json(); } catch { assert.fail("Malformed Storage error envelope"); }
   } else await response.arrayBuffer();
-  const reason = denial(actor, response.status, body, target);
+  const reason = denial(actor, response.status, body, target, { method, deleteRuledOut });
   t.diagnostic(`${actor} ${method}${upsert ? " upsert" : ""}: HTTP ${response.status} result=${reason} ${errorSummary(body)}`);
   assert.ok(!response.ok && reason !== "unexpected", "Storage denial not established");
 }
@@ -123,7 +132,22 @@ async function checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId,
   cases.push({ label: "owner: sealed upsert", actor: "owner", token, method: "POST", name: audio, upsert: true });
   cases.push({ label: "owner: sealed delete", actor: "owner", token, method: "DELETE", name: audio });
   for (const item of cases) await t.test(item.label, async sub => {
-    try { await mutation(sub, { publishableKey, bytes: replacement, ...item, target: names.includes(item.name) ? "existing" : "new" }); }
+    let deleteRuledOut = false;
+    if (item.actor === "owner" && item.method === "DELETE" && item.name === audio) {
+      assert.ok((await ownerRead(audio)).equals(mp3), "Original audio not readable before owner DELETE");
+      const proof = JSON.parse(sql(`begin read only;
+        set local role authenticated;
+        set local request.jwt.claim.sub = '${ownerId}';
+        select json_build_object('visible', row_security_active('storage.objects'::regclass) and
+          auth.uid()='${ownerId}'::uuid and exists (select from storage.objects
+            where bucket_id='private-library' and name='${audio}'),
+          'quals', (select coalesce(json_agg(qual),'[]'::json) from pg_policies
+            where schemaname='storage' and tablename='objects'
+            and permissive='PERMISSIVE' and cmd in ('ALL','DELETE'))); rollback;`));
+      deleteRuledOut = proof.visible === true && onlyOtherBucketDeletes(proof.quals);
+      assert.ok(deleteRuledOut, "Deployed RLS does not establish owner DELETE denial");
+    }
+    try { await mutation(sub, { publishableKey, bytes: replacement, ...item, target: names.includes(item.name) ? "existing" : "new", deleteRuledOut }); }
     finally { await invariant(sub); }
   });
   await t.test("all original synthetic object bytes are unchanged", async sub => {
@@ -133,4 +157,4 @@ async function checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId,
   });
 }
 
-module.exports = { denial, errorSummary, checkPreConsent, checkStorageWrites };
+module.exports = { denial, errorSummary, onlyOtherBucketDeletes, checkPreConsent, checkStorageWrites };

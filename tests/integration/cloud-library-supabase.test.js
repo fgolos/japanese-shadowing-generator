@@ -14,7 +14,7 @@ const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibrarySt
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
 const { fixtureProject, claimFixture, assertGatewayBindings } = require("./disposable-supabase");
 const { classify } = require("./storage-response");
-const { denial, errorSummary, checkPreConsent, checkStorageWrites } = require("./storage-write-check");
+const { denial, errorSummary, onlyOtherBucketDeletes, checkPreConsent, checkStorageWrites } = require("./storage-write-check");
 
 test("Storage denial requires a recognized response and the correct actor", () => {
   const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
@@ -43,6 +43,26 @@ test("Storage denial for a write must explain the case under test", () => {
   assert.equal(denial("owner", 403, fence("LIBRARY_REVISION_SEALED"), "existing"), "revision-sealed");
   assert.equal(denial("anon", 400, missing, "new"), "missing-authorization");
   assert.equal(denial("stranger", 400, missing, "new"), "unexpected");
+});
+
+test("Storage denial: hidden owner object only explains DELETE with independent RLS evidence", () => {
+  const listening = "((bucket_id = 'listening-audio'::text) AND (EXISTS ( SELECT 1\n FROM app_owner o\n WHERE (o.user_id = ( SELECT auth.uid() AS uid)))))";
+  assert.equal(onlyOtherBucketDeletes([listening]), true);
+  assert.equal(onlyOtherBucketDeletes([]), true);
+  for (const q of [null, "true", listening.replace(" AND ", " OR "), `${listening} OR auth.jwt() IS NOT NULL`,
+    "(auth.jwt()->>'role' = 'authenticated')", listening.replace("listening-audio", "private-library")]) {
+    assert.equal(onlyOtherBucketDeletes([listening, q]), false);
+  }
+  const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
+  const checked = { method: "DELETE", deleteRuledOut: true };
+  assert.equal(denial("owner", 400, hidden, "existing", checked), "hidden-from-delete");
+  for (const [status, payload, target, proof] of [
+    [400, hidden, "existing", { ...checked, deleteRuledOut: false }],
+    [400, hidden, "existing", { ...checked, method: "PUT" }],
+    [400, hidden, "new", checked],
+    [400, { ...hidden, error: "NoSuchBucket", message: "Bucket not found" }, "existing", checked],
+    [500, { statusCode: "500", error: "DatabaseError", code: "DatabaseError", message: "other" }, "existing", checked]
+  ]) assert.equal(denial("owner", status, payload, target, proof), "unexpected");
 });
 
 test("Storage denial for a write rejects contradictory or incomplete error envelopes", () => {
