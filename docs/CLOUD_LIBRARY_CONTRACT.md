@@ -63,6 +63,8 @@ node tests/integration/library-browser-fixture.js
 
 Браузерная фикстура печатает два loopback-адреса на пять минут. На desktop включите «Показать тестовые записи» и «Слушать с текстом». В тестовом listener используйте `owner@example.test` и вымышленный пароль; данные настоящего владельца не вводите. Отдельная проверка Auth/Storage/RPC запускается в одноразовом Supabase в GitHub Actions. Маркер `<!-- no-listener-preview -->` в описании PR выключает job Vercel preview, не отменяя тесты.
 
+Для проверки перемотки в listener откройте «Слушать с текстом». На паузе нажмите строку из середины занятия: воспроизведение должно начаться с её отметки, а счётчик времени должен двигаться дальше. Не ставя на паузу, нажмите другую строку: время должно перейти к ней, а звук продолжиться без возврата к `0:00`.
+
 `server/cloudLibrary/recovery.js` предоставляет `exportLibrary(recoverySource(remote, spoolStore, protectedRoots), destination)`,
 `verifyLibraryExport(destination, sha256)` и `restoreLibrary(destination, sha256, newRoot)`.
 Все пути явные, вне checkout. Родитель целевого каталога должен уже существовать на защищённом диске с доступом только владельца.

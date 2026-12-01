@@ -9,9 +9,26 @@ const path = require("node:path");
 const { desktop, generateThroughDesktop } = require("./library-desktop-scenario");
 const { syntheticOwner } = require("../generation/helpers/cloudLibraryOwner");
 const { sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
+const { parseByteRange } = require("../../server/index");
 
-async function main() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-library-browser-"));
+function sendAudio(req, res, audio) {
+  const headers = { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "Accept-Ranges": "bytes" };
+  let header = req.method === "GET" ? req.headers.range : undefined;
+  const bounded = /^bytes=(\d+)-(\d+)$/.exec(header || "");
+  if (bounded && Number(bounded[2]) >= audio.length) header = `bytes=${bounded[1]}-${audio.length - 1}`;
+  const range = parseByteRange(header, audio.length);
+  if (range?.invalid) {
+    res.writeHead(416, { ...headers, "Content-Range": `bytes */${audio.length}` });
+    return res.end();
+  }
+  const bytes = range ? audio.subarray(range.start, range.end + 1) : audio;
+  if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${audio.length}`;
+  res.writeHead(range ? 206 : 200, { ...headers, "Content-Length": bytes.length });
+  res.end(req.method === "HEAD" ? undefined : bytes);
+}
+
+async function withBrowserFixture(run) {
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "cloud-library-browser-"));
   const remote = syntheticOwner();
   const id = { ...await remote.getCloudLibraryIdentity(), sessionEpoch: 1, expiresAt: Date.now() + 600000 };
   remote.getCloudLibraryIdentity = async () => id;
@@ -64,13 +81,17 @@ async function main() {
             body_bytes: bytes.length, body_sha256: sha256Hex(bytes) }]);
         }
         if (route === `/storage/v1/object/sign/private-library/${row.audio_path}` && req.method === "POST") return json({ signedURL: `/object/sign/private-library/${row.audio_path}?token=synthetic` });
-        if (route === `/storage/v1/object/sign/private-library/${row.audio_path}` && req.method === "GET") return send("audio/mpeg", pkg.files.get("audio.mp3"));
+        if (route === `/storage/v1/object/sign/private-library/${row.audio_path}` && (req.method === "GET" || req.method === "HEAD")) return sendAudio(req, res, pkg.files.get("audio.mp3"));
         return send("text/plain", "not found", 404);
       } catch { res.writeHead(500).end(); }
     });
     await new Promise(resolve => listener.listen(0, "127.0.0.1", resolve));
-    console.log(JSON.stringify({ desktop: `${reader.origin}/app/#/lessons`, listener: `http://127.0.0.1:${listener.address().port}/` }));
-    await new Promise(resolve => { const timer = setTimeout(resolve, 300000); process.once("SIGINT", () => { clearTimeout(timer); resolve(); }); });
+    await run({ desktop: `${reader.origin}/app/#/lessons`, listener: `http://127.0.0.1:${listener.address().port}/` });
   } finally { await close(); }
 }
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) withBrowserFixture(async urls => {
+  console.log(JSON.stringify(urls));
+  await new Promise(resolve => { const timer = setTimeout(resolve, 300000); process.once("SIGINT", () => { clearTimeout(timer); resolve(); }); });
+}).catch(error => { console.error(error.message); process.exitCode = 1; });
+
+module.exports = { withBrowserFixture };

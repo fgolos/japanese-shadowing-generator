@@ -1525,17 +1525,17 @@ test("the current line is highlighted as the recording plays, and a tap on a lin
     page.$("np-toggle").click();
     assert.equal(page.audio().paused, true);
     const plays = page.media.plays;
-    lineOf(page, "a").click();
-    assert.equal(page.audio().currentTime, 0);
+    lineOf(page, "c").click();
     await until(() => !page.audio().paused, "playback after a tap");
+    assert.equal(page.audio().currentTime, 200, "resumes at the selected noninitial line");
     assert.equal(page.media.plays, plays + 1);
     assert.equal(page.signCalls(), 1, "no new link was needed");
 
     // The player's own controls work as before.
     page.$("np-forward").click();
-    assert.equal(page.audio().currentTime, 15);
+    assert.equal(page.audio().currentTime, 215);
     page.$("np-back").click();
-    assert.equal(page.audio().currentTime, 0);
+    assert.equal(page.audio().currentTime, 200);
   });
 });
 
