@@ -104,7 +104,7 @@ function readJson(req) {
 const str = (value, max) => (typeof value === "string" && value.length <= max ? value : "");
 
 // `handle` returns true when the request was for /api/publish/* (and was answered), false otherwise.
-function createPublishRoutes({ service, token = newToken() }) {
+function createPublishRoutes({ service, token = newToken(), canonicalOnly = false }) {
   async function handle(req, res, url) {
     if (!url.pathname.startsWith("/api/publish/")) return false;
     const method = req.method;
@@ -118,8 +118,19 @@ function createPublishRoutes({ service, token = newToken() }) {
     }
     try {
       if (isConfig) {
-        send(res, 200, { status: "ok", ...service.describeConfig(), token });
+        send(res, 200, { status: "ok", ...service.describeConfig(), canonicalOnly, token });
         return true;
+      }
+      if (canonicalOnly) {
+        // Share the guarded account session, never its A catalog comparison or publication jobs.
+        if (method === "GET" && url.pathname === "/api/publish/cloud-status") {
+          send(res, 200, { status: "ok", session: service.session() });
+          return true;
+        }
+        if (method !== "POST" || !["/api/publish/login", "/api/publish/logout"].includes(url.pathname)) {
+          send(res, 410, { status: "error", userMessage: "Отдельная публикация отключена. Занятия сохраняются в облачной библиотеке." });
+          return true;
+        }
       }
       const episode = /^\/api\/publish\/episodes\/([^/]+)$/.exec(url.pathname);
       if (method === "GET" && episode) {

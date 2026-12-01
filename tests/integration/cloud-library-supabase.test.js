@@ -257,7 +257,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal(JSON.parse(restored.files.get("source-inputs/manifest.json")).input.text, text);
   assert.deepEqual(await remote.downloadCloudLibraryFile(ownerId, lessonId, op.revisionId, "source-inputs/image-001.png"), image);
 
-  const listener = createClient({ url, publishableKey, cloudLibraryEnabled: true });
+  const listener = createClient({ url, publishableKey, cloudLibraryEnabled: true, cloudLibraryCutoverApproved: true });
   await listener.signIn(email, password);
   const row = (await listener.listEpisodes()).find(r => r.id === lessonId);
   assert.equal(row?.revision, op.revisionId);
@@ -356,7 +356,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   await remote.signIn(email, password);
   const { desktop, generateThroughDesktop } = require("./library-desktop-scenario");
   const generated = await generateThroughDesktop(path.join(root, "first-desktop"), remote);
-  const reader = await desktop(path.join(root, "clean-desktop"), remote);
+  const reader = await desktop(path.join(root, "clean-desktop"), remote, { canonicalOnly:true });
   try {
     const url = `/api/library/lessons/cloud-${generated.row.episode_id}`;
     const audio = Buffer.from(await (await reader.request(`${url}/audio?rev=${generated.row.active_revision}`)).arrayBuffer());
@@ -365,6 +365,9 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     const source = await (await reader.request(`${url}/source-inputs?rev=${generated.row.active_revision}`)).json();
     assert.equal(source.sourceInputs.input.text, generated.request.input.text);
   } finally { await reader.close(); }
+  await t.test("owner imports two verified backups, resumes and verifies all catalog bytes", async () => {
+    await require("./cutover-rehearsal").rehearse(root,remote,input);
+  });
   await remote.signOut();
 
   // Verify isolation against populated tables and a known existing object while the owner stays enrolled.

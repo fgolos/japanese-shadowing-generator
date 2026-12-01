@@ -296,7 +296,7 @@ test("CloudLibrary canonical rows use verified media and reuse links, block loca
     const fetch = win.fetch;
     win.fetch = (url, init) => {
       if (url === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
-        cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
+        canonicalOnly: true, cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
           id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev, switchId,
           requestedTopicIds: [], previousRevision: "b".repeat(64), sourceInputsAvailable: true, previousVersionAvailable: true
         }]
@@ -321,6 +321,7 @@ test("CloudLibrary canonical rows use verified media and reuse links, block loca
     assert.match(page.text(), /Повреждённые записи очереди: 2\. Не удаляйте их/);
     await waitFor(() => !page.app.data.records.has(id), "session expiry");
     assert.match(page.text(), /Облачный каталог недоступен/);
+    assert.doesNotMatch(page.text(), /Показаны только локальные занятия|Пока нет готовых занятий|Ничего не найдено/);
   });
 });
 

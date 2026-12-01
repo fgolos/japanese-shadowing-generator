@@ -411,6 +411,7 @@
     const doc = settings.document || globalScope.document;
     const fetchImpl = settings.fetchImpl || (typeof fetch === "function" ? fetch.bind(globalScope) : null);
     const form = settings.form || {};
+    let contextToken = null;
 
     const el = {
       card: doc.getElementById("studyContextCard"),
@@ -495,9 +496,13 @@
       const init = { method: method };
       if (body !== undefined) {
         init.headers = { "Content-Type": "application/json" };
+        if (contextToken && url === "/api/study-context") init.headers["X-Study-Context-Token"] = contextToken;
         init.body = JSON.stringify(body);
       }
       const response = await fetchImpl(url, init);
+      if (method === "GET" && url === "/api/study-context") {
+        contextToken = response.headers?.get?.("X-Study-Context-Token") || null;
+      }
       let payload = null;
       try {
         payload = await response.json();

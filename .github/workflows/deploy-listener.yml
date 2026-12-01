@@ -76,6 +76,8 @@ jobs:
         env:
           LISTENER_SUPABASE_URL: ${{ vars.LISTENER_SUPABASE_URL }}
           LISTENER_SUPABASE_PUBLISHABLE_KEY: ${{ vars.LISTENER_SUPABASE_PUBLISHABLE_KEY }}
+          LISTENER_CLOUD_LIBRARY_ENABLED: ${{ vars.LISTENER_CLOUD_LIBRARY_ENABLED }}
+          LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED: ${{ vars.LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED }}
         run: node scripts/write-listener-config.js
 
       - name: Deploy to Vercel production
@@ -132,6 +134,8 @@ jobs:
         env:
           LISTENER_SUPABASE_URL: ${{ vars.LISTENER_SUPABASE_URL }}
           LISTENER_SUPABASE_PUBLISHABLE_KEY: ${{ vars.LISTENER_SUPABASE_PUBLISHABLE_KEY }}
+          LISTENER_CLOUD_LIBRARY_ENABLED: ${{ vars.LISTENER_CLOUD_LIBRARY_ENABLED }}
+          LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED: ${{ vars.LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED }}
         run: node scripts/write-listener-config.js
 
       - name: Deploy a Vercel preview

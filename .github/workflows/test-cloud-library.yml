@@ -1,18 +1,10 @@
 name: Cloud library integration
 on:
   pull_request:
-    paths:
-      - 'server/**'
-      - 'listener/**'
-      - 'learning-app/**'
-      - 'supabase/**'
-      - 'tests/integration/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/test-cloud-library.yml'
+  workflow_dispatch:
 concurrency:
-  group: cloud-library-integration-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: cloud-library-integration-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -22,19 +14,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Select contract and transitive dependencies
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'required=true' >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --no-renames -z "$BASE"...HEAD | node scripts/cloud-library-ci-scope.js >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.required == 'true'
         with:
           node-version: '22'
       - uses: supabase/setup-cli@v1
+        if: steps.scope.outputs.required == 'true'
         with:
           version: 2.39.2
       - name: Install test dependencies
+        if: steps.scope.outputs.required == 'true'
         run: |
           npm ci
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Run local Supabase with synthetic data only
+        if: steps.scope.outputs.required == 'true'
         shell: bash
         run: |
           set -euo pipefail

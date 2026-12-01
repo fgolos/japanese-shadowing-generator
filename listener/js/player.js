@@ -341,7 +341,7 @@
     }
 
     // Leave the page's listening (the owner signed out, or the session ended). `forget`: also drop the saved place.
-    function stop(forget) {
+    function stop(forget, clearCurrent = forget) {
       generation += 1;
       signing = false;
       saveProgress(true);
@@ -356,6 +356,8 @@
       if (forget) {
         progress = { v: PROGRESS_KEY_VERSION, last: null, items: {} };
         writeProgress(store, { v: PROGRESS_KEY_VERSION, last: null, items: {} });
+      }
+      if (clearCurrent) {
         current = null;
         position = 0;
         duration = 0;

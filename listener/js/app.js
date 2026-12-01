@@ -90,7 +90,7 @@
   } else {
     try {
       client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore,
-        cloudLibraryEnabled: config.cloudLibraryEnabled === true });
+        cloudLibraryEnabled: config.cloudLibraryEnabled === true, cloudLibraryCutoverApproved: config.cloudLibraryCutoverApproved });
     } catch (error) {
       setStatus(error.message, true);
     }
@@ -168,17 +168,21 @@
     renderState();
   }
 
+  function clearEpisodeDetails() {
+    // Hidden is not gone: the titles of private episodes must not stay in the page's text either.
+    for (const id of ["mini-title", "mini-sub", "np-title", "np-meta", "np-notice-text", "np-status"]) $(id).replaceChildren();
+    // Nor the Japanese text of the episode that was open.
+    if (transcript) transcript.clear();
+    shownEpisodeKey = "";
+  }
+
   function showLogin(message, isError) {
     sessionEpoch += 1;
     loadingCatalog = false;
     rows = [];
     cards.clear();
     $("episodes").replaceChildren();
-    // Hidden is not gone: the titles of private episodes must not stay in the page's text either.
-    for (const id of ["mini-title", "mini-sub", "np-title", "np-meta", "np-notice-text", "np-status"]) $(id).replaceChildren();
-    // Nor the Japanese text of the episode that was open.
-    if (transcript) transcript.clear();
-    shownEpisodeKey = "";
+    clearEpisodeDetails();
     setLibraryState("none");
     showScreen("login");
     setStatus(message || "", Boolean(isError));
@@ -228,13 +232,20 @@
       setStatus("");
     } catch (error) {
       if (epoch !== sessionEpoch) return;
+      if (config.cloudLibraryCutoverApproved === true) {
+        rows = [];
+        renderList();
+        player.stop(false, true);
+        hideNow(true);
+        clearEpisodeDetails();
+      }
       if (error.status === 401 || !sessionStore.get()) {
         if (error.code === "network") {
-          setLibraryState(hadRows ? "list" : "error", text.loadOffline);
+          setLibraryState(rows.length ? "list" : "error", text.loadOffline);
         } else {
           sessionEnded();
         }
-      } else if (hadRows) {
+      } else if (rows.length) {
         setLibraryState("list");
         setStatus(error.code === "network" ? text.refreshFailed : text.loadFailed, true);
       } else {

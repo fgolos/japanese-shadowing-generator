@@ -47,8 +47,42 @@ test("an enabled cloud catalog outage is not an empty library; unlisted private 
     store: { get: () => ({ access_token: "synthetic", expires_at: 4e9, user: { id: "synthetic" } }) },
     fetchImpl: async url => new Response("[]", { status: url.includes("/library_catalog?") ? 503 : 200 })
   });
+
   await assert.rejects(client.listEpisodes(), err => err.status === 503);
   await assert.rejects(client.signAudio("arbitrary/audio.mp3"), err => err.code === "bad_audio_path");
+});
+
+test("approved listener cutover pages one catalog, reads only its pins and discards them on outage", async () => {
+    const owner = "fixture", rev = "a".repeat(64), id = "11111111-1111-4111-8111-111111111111";
+    const audio = `${owner}/${id}/${rev}/audio.mp3`;
+    let offline = false;
+    const requested = [];
+    const client = lite.createClient({
+      url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryCutoverApproved: true,
+      store: { get: () => ({ access_token: "fixture", expires_at: 4e9, user: { id: owner } }) },
+      fetchImpl: async url => {
+        const { pathname, searchParams } = new URL(url);
+        requested.push(pathname);
+        if (pathname === "/rest/v1/library_catalog") {
+          assert.equal(searchParams.get("listener_visible"), "eq.true");
+          if (offline) return new Response("[]", { status: 503 });
+          return Response.json(searchParams.has("episode_id") ? [] : [{ episode_id: id, active_revision: rev, audio_path: audio }]);
+        }
+        if (pathname === "/rest/v1/library_transcripts") return Response.json([{ revision: rev }]);
+        if (pathname.startsWith("/storage/v1/object/sign/private-library/")) return Response.json({ signedURL: "/fixture?token=fixture" });
+        assert.fail("Unexpected catalog or bucket");
+      }
+    });
+    assert.deepEqual((await client.listEpisodes()).map(r => r.id), [id]);
+    assert.equal((await client.getTranscript(id, rev)).revision, rev);
+    await client.signAudio(audio);
+    offline = true;
+    await assert.rejects(client.listEpisodes(), err => err.status === 503);
+    const before = requested.length;
+    await assert.rejects(client.signAudio(audio), err => err.code === "bad_audio_path");
+    await assert.rejects(client.signAudio("episodes/old/r.mp3"), err => err.code === "bad_audio_path");
+    await assert.rejects(client.getTranscript(id, rev), err => err.code === "bad_catalog");
+    assert.equal(requested.length, before, "no A transcript or signed URL fallback");
 });
 
 async function withSeededMock(options, fn) {
@@ -145,10 +179,10 @@ test("sign-out clears the local session even when the network is down", async ()
 
 // ---- the page, in jsdom -----------------------------------------------------------------------
 
-async function openPage(mock, config) {
+async function openPage(mock, config, fetchImpl = fetch) {
   const dom = new JSDOM(read("index.html").replace(/<script[^>]*src=[^>]*><\/script>/g, ""), { url: "http://127.0.0.1/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
-  window.fetch = (url, init) => fetch(url, init);
+  window.fetch = (url, init) => fetchImpl(url, init);
   window.HTMLMediaElement.prototype.play = function play() { return Promise.resolve(); };
   window.HTMLMediaElement.prototype.load = function load() {};
   if (config !== null) window.LISTENER_CONFIG = config || { supabaseUrl: mock.url, publishableKey: mock.publishableKey };
@@ -204,6 +238,33 @@ test("a project without the text table answers 404: the client reports it as a s
     await client.signIn("owner@example.test", "owner-password-1");
     await assert.rejects(client.getTranscript("ep-1", "a".repeat(16)), (error) => error.status === 404 && error.code === "PGRST205");
   });
+});
+
+test("the approved listener page clears previously visible titles on catalog outage", async () => {
+  const id = "11111111-1111-4111-8111-111111111111", rev = "a".repeat(64), owner = "fixture";
+  let outage = false;
+  const page = await openPage(null, { supabaseUrl: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test",
+    cloudLibraryCutoverApproved: true }, async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/auth/v1/token") return Response.json({ access_token: "fixture", refresh_token: "fixture",
+      expires_at: 4e9, user: { id: owner } });
+    assert.equal(pathname, "/rest/v1/library_catalog");
+    if (outage) return new Response("[]", { status: 503 });
+    return Response.json(searchParams.has("episode_id") ? [] : [{ episode_id: id, active_revision: rev,
+      audio_path: `${owner}/${id}/${rev}/audio.mp3`, title: "Каноническая запись", created_at: "2026-01-01" }]);
+  });
+  try {
+    const el = name => page.document.getElementById(name);
+    await until(() => !el("login-panel").hidden, "sign in");
+    el("email").value = "fixture@example.test";
+    el("password").value = "fixture";
+    el("login-form").dispatchEvent(new page.Event("submit", { cancelable: true }));
+    await until(() => el("episodes").children.length === 1, "verified catalog");
+    outage = true;
+    el("reload").click();
+    await until(() => !el("library-error").hidden, "unavailable catalog");
+    assert.doesNotMatch(page.document.body.textContent, /Каноническая запись/);
+  } finally { page.close(); }
 });
 
 test("the page: login, private catalog, real signed audio URL, logout", async () => {

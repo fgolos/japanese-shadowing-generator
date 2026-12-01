@@ -5,6 +5,10 @@ const assert = require("node:assert/strict");
 const { randomUUID, createHash } = require("node:crypto");
 const { createAppServer } = require("../../server/index");
 const { createCanonicalDesktop } = require("../../server/cloudLibrary/canonicalDesktop");
+const { canonicalRuntime } = require("../../server/config/canonicalRuntime");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function fixture() {
@@ -55,6 +59,101 @@ test("CloudLibrary cache hit requires live identity, expires, rejects changed by
     await assert.rejects(() => desktop.read(f.episodeId, f.active));
     await assert.rejects(() => desktop.read(f.episodeId, f.prev));
   } finally { desktop.clear(); }
+});
+
+test("approved cutover isolates old roots and never falls back to local list, old IDs, publish or unowned create", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "canonical-runtime-"));
+  const fresh = path.join(base, "canonical"), old = path.join(base, "old-library");
+  await fs.mkdir(old);
+  const original = path.join(old, "pending-original");
+  await fs.writeFile(original, "untouched");
+  const env = { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
+    CLOUD_LIBRARY_CUTOVER_ROOT: fresh, LIBRARY_ROOT: old, ARTIFACT_ROOT: path.join(base, "old-artifacts"),
+    PUBLICATION_ROOT: path.join(base, "old-publication"), STUDY_CONTEXT_PATH: path.join(base, "old-study.json") };
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const repo = path.resolve(__dirname, "../..");
+  for (const overrides of [{ CLOUD_LIBRARY_CUTOVER_APPROVED: "0" }, { CLOUD_LIBRARY_ENABLED: "0" },
+    { CLOUD_LIBRARY_CUTOVER_ROOT: old }, { CLOUD_LIBRARY_CUTOVER_ROOT: path.join(old, "staging") },
+    { CLOUD_LIBRARY_CUTOVER_ROOT: base }, { CLOUD_LIBRARY_CUTOVER_ROOT: repo }]) {
+    assert.throws(() => canonicalRuntime({ ...env, ...overrides }, repo));
+  }
+  const unmarked = path.join(base, "preexisting");
+  await fs.mkdir(unmarked);
+  assert.throws(() => canonicalRuntime({ ...env, CLOUD_LIBRARY_CUTOVER_ROOT: unmarked }, repo));
+  const resolved = canonicalRuntime(env, repo);
+  assert.deepEqual(canonicalRuntime(env, repo), resolved, "restart retains the owned root");
+  await fs.cp(fresh, unmarked, { recursive: true });
+  assert.throws(() => canonicalRuntime({ ...env, CLOUD_LIBRARY_CUTOVER_ROOT: unmarked }, repo), /Unrecognized/,
+    "a copied old runtime is not adopted as a new authority");
+  for (const name of ["LIBRARY_ROOT", "ARTIFACT_ROOT", "PUBLICATION_ROOT", "STUDY_CONTEXT_PATH",
+    "CLOUD_LIBRARY_SPOOL_ROOT", "CLOUD_LIBRARY_CACHE_ROOT", "CLOUD_LIBRARY_CONSENT_PATH"]) {
+    assert.equal(path.dirname(resolved[name]), fresh);
+  }
+  const f = fixture();
+  f.row.listener_visible = true;
+  const hidden = { ...f.row, episode_id: randomUUID(), listener_visible: false };
+  f.remote.listCloudLibraryCatalog = async () => [f.row, hidden];
+  f.remote.session = () => ({ signedIn: f.env.activeSession });
+  let consent = false, generations = 0, contextTouches = 0;
+  const saved = [], staged = [];
+  const server = createAppServer({
+    env, publishService: f.remote,
+    studyContextStore: { read() { contextTouches++; }, save() { contextTouches++; } },
+    libraryStore: { async saveLessonPackage(_, owned) { assert.equal(owned.cloudLibraryOwned, true); saved.push(owned); return { lessonId: owned.lessonId }; } },
+    cloudLibraryService: {
+      requireLiveBinding: async () => {
+        if (!consent || !f.env.activeSession) throw new Error("No grant");
+        return f.id;
+      },
+      saveWithEpisodeIntent: async (_id, opts, save) => ({ binding: opts.binding, result: await save(opts.binding) }),
+      stageEpisode: async op => staged.push(op.lessonId)
+    },
+    plannedEpisodeOrchestrator: { async generate() { generations++; return { ok: true, generationResult: {
+      requestId: "mock", status: "ok", generationResult: {}, audio: {}, script: {}, sync: {} } }; } },
+    artifactStore: { getArtifactPaths: () => ({ mp3Path: original, scriptPath: original }), cleanupExpiredArtifacts: async () => {} }
+  });
+  // In-process policy cases only: rejected requests must not even open the store.
+  const dispatch = server.listeners("request")[0];
+  for (const [method, remoteAddress] of [["GET", "192.0.2.1"], ["PUT", "127.0.0.1"]]) {
+    let status;
+    await dispatch({ url: "/api/study-context", method, socket: { remoteAddress },
+      headers: { host: "localhost", origin: "http://localhost", "content-type": "application/json" } },
+    { writeHead(code) { status = code; }, end() {} });
+    assert.equal(status, 403);
+  }
+  assert.equal(contextTouches, 0);
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const config = await (await fetch(origin + "/api/publish/config")).json();
+    assert.equal(config.canonicalOnly, true);
+    const call = (route, method = "GET") => fetch(origin + route, { method,
+      headers: { origin, "Content-Type": "application/json", "X-Publish-Token": config.token }, body: method === "GET" ? undefined : "{}" });
+    const list = async () => (await call("/api/library/episodes")).json();
+    assert.deepEqual((await list()).episodes.map(r => r.id), ["cloud-" + f.episodeId]);
+    assert.equal((await call("/api/generate-episode", "POST")).status, 409);
+    assert.equal(generations, 0);
+    for (const [route, method] of [["/api/library/lessons"], ["/api/library/lessons/" + f.episodeId],
+      ["/api/library/lessons/" + f.episodeId + "/regenerate", "POST"], ["/api/library/lessons/" + f.episodeId, "DELETE"],
+      ["/api/publish/refresh-status", "POST"], ["/api/publish/plan", "POST"], ["/api/publish/jobs", "POST"]]) {
+      assert.equal((await call(route, method)).status, 410, route);
+    }
+    assert.equal((await (await call("/api/publish/cloud-status")).json()).session.signedIn, true);
+    consent = true;
+    f.env.activeSession = false;
+    const outage = await list();
+    assert.equal(outage.cloudCatalog, "unavailable");
+    assert.deepEqual(outage.episodes, []);
+    assert.equal((await call("/api/generate-episode", "POST")).status, 409);
+    assert.equal(generations, 0);
+    f.env.activeSession = true;
+    const result = await (await call("/api/generate-episode", "POST")).json();
+    assert.equal(generations, 1);
+    assert.equal(result.cloudLibraryStatus, "pending");
+    assert.equal(result.lessonId, "cloud-" + saved[0].lessonId);
+    assert.deepEqual(staged, [saved[0].lessonId]);
+    assert.equal(await fs.readFile(original, "utf8"), "untouched");
+  } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
 test("CloudLibrary rollback replay reaches the durable receipt even after the pointer switched", async () => {

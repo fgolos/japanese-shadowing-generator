@@ -7,6 +7,7 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { pipeline } = require("node:stream");
 const { loadEnvironment } = require("./config/environment");
+const { canonicalRuntime } = require("./config/canonicalRuntime");
 const { resolveRuntimeMode, buildEffectiveEnv, RuntimeModeError } = require("./config/runtimeMode");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
 const {
@@ -20,7 +21,7 @@ const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContr
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
 const { buildTranscriptPayload, buildTranscriptText } = require("./generation/transcriptView");
-const { checkLocalRequest } = require("./cloudPublish/uiGuard");
+const { checkLocalRequest, newToken } = require("./cloudPublish/uiGuard");
 const { createApprovalStore } = require("./publication/approvalStore");
 const { createPublishService } = require("./cloudPublish/uiService");
 const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
@@ -122,7 +123,9 @@ function createAppServer(options) {
   if (!runtime.ok) {
     throw new RuntimeModeError(runtime.errors);
   }
-  const effectiveEnv = buildEffectiveEnv(env, runtime);
+  const effectiveEnv = canonicalRuntime(buildEffectiveEnv(env, runtime), path.join(__dirname, ".."));
+  const canonicalOnly = effectiveEnv.CLOUD_LIBRARY_CUTOVER_APPROVED === "1";
+  const contextToken = canonicalOnly ? newToken() : null;
   const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: effectiveEnv,
@@ -153,6 +156,7 @@ function createAppServer(options) {
   // saved episodes keep their own input snapshot and never read this.
   const studyContextStore = (options && options.studyContextStore) || createStudyContextStore({
     repoRoot: path.join(__dirname, ".."),
+    ...(canonicalOnly ? { env: effectiveEnv } : {}),
     catalog: minnaCatalog
   });
 
@@ -168,9 +172,9 @@ function createAppServer(options) {
           listLessons: () => libraryStore.listLessons({ localOnly: true })
         }),
         approvalStore: (options && options.approvalStore) || createApprovalStore({ env: effectiveEnv, libraryRoot: libraryStore.libraryRoot }),
-        env
+        env: effectiveEnv
       });
-      publishRoutes = createPublishRoutes({ service: publishService });
+      publishRoutes = createPublishRoutes({ service: publishService, canonicalOnly });
     }
     return publishRoutes;
   }
@@ -183,7 +187,7 @@ function createAppServer(options) {
   function getCloudLibraryRoutes() {
     if (!cloudLibraryRoutes) {
       const publishRoutesForToken = getPublishRoutes();
-      if (effectiveEnv.CLOUD_LIBRARY_ENABLED === "1") canonical = createCanonicalDesktop(publishService);
+      if (effectiveEnv.CLOUD_LIBRARY_ENABLED === "1") canonical = createCanonicalDesktop(publishService, { listenerVisibleOnly: canonicalOnly });
       cloudLibraryService = (options && options.cloudLibraryService) || createCloudLibraryService({
         env: effectiveEnv,
         libraryStore,
@@ -296,7 +300,7 @@ function createAppServer(options) {
           ? getCloudLibraryServiceInstance() : null;
         const reservedId = cloudLibrary && randomUUID();
         const save = binding => {
-          if ((args.cloudTarget || args.creationBinding) && !binding) throw new Error("Cloud consent required");
+          if ((canonicalOnly || args.cloudTarget || args.creationBinding) && !binding) throw new Error("Cloud consent required");
           return persistPackage({ ...baseLibraryInput, storageKind: "episode_real_package", sync: payload.sync, scriptText, audioBuffer },
             { lessonId: reservedId, cloudLibraryOwned: Boolean(binding), cloudLibraryBinding: binding });
         };
@@ -322,7 +326,7 @@ function createAppServer(options) {
         return saveResult;
       }
 
-      if (args.cloudTarget || args.creationBinding) throw new Error("Cloud save requires a complete package");
+      if (canonicalOnly || args.cloudTarget || args.creationBinding) throw new Error("Cloud save requires a complete package");
       return await persistPackage({
         ...baseLibraryInput,
         storageKind: "episode_scaffold_preview"
@@ -430,6 +434,10 @@ function createAppServer(options) {
       // Staging IDs never become local playback or mutation aliases, even with the feature switched off.
       const localLesson = /^\/api\/library\/lessons\/([^/]+)/.exec(url.pathname);
       if (localLesson && !localLesson[1].startsWith("cloud-")) {
+        if (canonicalOnly) {
+          sendJson(res, 410, { status: "error", userMessage: "Локальные занятия недоступны после перехода. Откройте облачную библиотеку." });
+          return;
+        }
         let id;
         try { id = decodeURIComponent(localLesson[1]).trim(); }
         catch {
@@ -443,6 +451,10 @@ function createAppServer(options) {
       }
 
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
+        if (canonicalOnly) {
+          sendJson(res, 410, { status: "error", userMessage: "Аудио доступно только из облачной библиотеки." });
+          return;
+        }
         await serveArtifact(req, res, url.pathname, artifactStore);
         return;
       }
@@ -477,7 +489,7 @@ function createAppServer(options) {
       }
 
       if (url.pathname === "/api/study-context" && (req.method === "GET" || req.method === "PUT")) {
-        await handleStudyContextRequest(req, res, studyContextStore);
+        await handleStudyContextRequest(req, res, studyContextStore, contextToken);
         return;
       }
 
@@ -500,9 +512,9 @@ function createAppServer(options) {
           return;
         }
         try {
-          const entries = await libraryStore.listLessons({ localOnly: true });
-          const versionStates = await libraryStore.listLessonVersionStates({ localOnly: true });
-          let canonicalRecords = [], cloudCatalog, cloudExpiresAt;
+          const entries = canonicalOnly ? [] : await libraryStore.listLessons({ localOnly: true });
+          const versionStates = canonicalOnly ? {} : await libraryStore.listLessonVersionStates({ localOnly: true });
+          let canonicalRecords = [], cloudCatalog = canonicalOnly ? "unavailable" : undefined, cloudExpiresAt;
           if (canonical && checkLocalRequest(req, { isWrite: false }).ok) {
             try {
               const result = await canonical.list();
@@ -511,7 +523,7 @@ function createAppServer(options) {
               cloudCatalog = "ready";
             } catch { cloudCatalog = "unavailable"; }
           }
-          sendJson(res, 200, { status: "ok", cloudCatalog, cloudExpiresAt,
+          sendJson(res, 200, { status: "ok", canonicalOnly, cloudCatalog, cloudExpiresAt,
             ...searchLibrary(entries, { ...parsed.params, versionStates, canonicalRecords }, minnaCatalog) });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
@@ -522,6 +534,10 @@ function createAppServer(options) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/library/lessons") {
+        if (canonicalOnly) {
+          sendJson(res, 410, { status: "error", userMessage: "Откройте облачную библиотеку занятий." });
+          return;
+        }
         try {
           const lessons = await libraryStore.listLessons({ localOnly: true });
           sendJson(res, 200, {
@@ -988,7 +1004,8 @@ function createAppServer(options) {
         let creationBinding;
         if (!replaceLessonId && canonical) {
           try {
-            creationBinding = await cloudLibraryService.getCreationBinding();
+            creationBinding = canonicalOnly ? await cloudLibraryService.requireLiveBinding() : await cloudLibraryService.getCreationBinding();
+            if (canonicalOnly && !creationBinding) throw new Error("Cloud consent required");
           } catch {
             sendJson(res, 409, { status: "error", retryable: false, userMessage: "Проверьте вход и согласие в облачной библиотеке. Создание не запущено." });
             return;
@@ -1109,7 +1126,9 @@ function startServer() {
       console.log(runtime.warning);
     }
     // Where episodes are saved, so an isolated run (LIBRARY_ROOT) is visibly not the everyday library.
-    console.log(`Библиотека занятий: ${resolveLibraryRoot({ env: process.env, repoRoot: path.join(__dirname, "..") })}`);
+    console.log(process.env.CLOUD_LIBRARY_CUTOVER_APPROVED === "1"
+      ? `Облачная библиотека. Каталог подготовки: ${process.env.CLOUD_LIBRARY_CUTOVER_ROOT}`
+      : `Библиотека занятий: ${resolveLibraryRoot({ env: process.env, repoRoot: path.join(__dirname, "..") })}`);
     runtime.notes.forEach((note) => console.log(note));
     for (const entry of runtime.missingLiveConfig) {
       console.log(`Для рабочего режима не хватает: ${entry.label} (${entry.variables.join(", ")}).`);
@@ -1230,7 +1249,7 @@ const STUDY_CONTEXT_REQUEST_MAX_BYTES = 16 * 1024;
 
 // GET returns the saved context (or the editable seed). PUT validates and saves a
 // whole context. It never starts a generation and never touches the library.
-async function handleStudyContextRequest(req, res, studyContextStore) {
+async function handleStudyContextRequest(req, res, studyContextStore, contextToken) {
   const sendError = (httpStatus, errorCode, message, field) => sendJson(res, httpStatus, {
     status: "error",
     errorCode,
@@ -1238,6 +1257,14 @@ async function handleStudyContextRequest(req, res, studyContextStore) {
     ...(field ? { field } : {})
   });
 
+  if (contextToken) {
+    const tokenHeader = "x-study-context-token", isWrite = req.method !== "GET";
+    if (!checkLocalRequest(req, { isWrite, needsToken: isWrite, token: contextToken, tokenHeader }).ok) {
+      sendError(403, "STUDY_CONTEXT_FORBIDDEN", "Учебный контекст доступен только на этом компьютере.");
+      return;
+    }
+    if (!isWrite) res.setHeader(tokenHeader, contextToken);
+  }
   try {
     if (req.method === "GET") {
       const result = await studyContextStore.read();

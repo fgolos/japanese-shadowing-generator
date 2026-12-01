@@ -130,6 +130,7 @@
       config = payload;
       token = payload.token;
       state.configured = Boolean(payload.configured);
+      state.canonicalOnly = payload.canonicalOnly === true;
       state.email = payload.email || null;
       state.destinationHost = payload.destinationHost || null;
       state.listenerUrl = payload.listenerUrl || null;
@@ -173,6 +174,11 @@
     function refresh() {
       return work("refresh", async function () {
         await loadConfig();
+        if (state.canonicalOnly) {
+          apply(await request("GET", "/api/publish/cloud-status"));
+          await loadCloudLibrary();
+          return;
+        }
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
         await loadCloudLibrary();

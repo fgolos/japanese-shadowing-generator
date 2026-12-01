@@ -33,7 +33,7 @@ function sameToken(expected, given) {
 }
 
 // -> { ok: true } or { ok: false, reason } where reason is a short code for logs and tests.
-function checkLocalRequest(req, { needsToken, token, isWrite }) {
+function checkLocalRequest(req, { needsToken, token, isWrite, tokenHeader = TOKEN_HEADER }) {
   const peer = req && req.socket ? req.socket.remoteAddress : undefined;
   if (!peer || !LOOPBACK_ADDRESSES.has(peer)) return { ok: false, reason: "not_loopback" };
   const headers = (req && req.headers) || {};
@@ -50,7 +50,7 @@ function checkLocalRequest(req, { needsToken, token, isWrite }) {
     if (origin === undefined) return { ok: false, reason: "no_origin" };
     if (!/^application\/json(\s*;|$)/i.test(String(headers["content-type"] || ""))) return { ok: false, reason: "not_json" };
   }
-  if (needsToken && !sameToken(token, headers[TOKEN_HEADER])) return { ok: false, reason: "bad_token" };
+  if (needsToken && !sameToken(token, headers[tokenHeader])) return { ok: false, reason: "bad_token" };
   return { ok: true };
 }
 

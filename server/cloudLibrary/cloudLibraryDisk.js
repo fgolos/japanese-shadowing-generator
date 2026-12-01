@@ -27,30 +27,33 @@ function noLinks(target) {
   return full;
 }
 
-function validateRoots({ spoolRoot, cacheRoot, consentPath, protectedRoots }) {
-  const canonical = value => {
-    let full = path.resolve(value);
-    if (process.platform !== "win32") return full;
-    // Expand existing legacy short-name components without traversing protected data.
-    while (true) {
-      const short = /^(.*?\\[\w$-]+~\d+(?:\.[^\\]+)?)(?=\\|$)/i.exec(full);
-      if (!short) return full;
-      const expanded = fs.realpathSync.native(short[1]);
-      if (expanded.toLowerCase() === short[1].toLowerCase()) throw new Error("Ambiguous cloud library short path.");
-      full = expanded + full.slice(short[1].length);
-    }
-  };
-  for (const root of [spoolRoot, cacheRoot, consentPath]) {
-    if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(root).root ||
-        (process.platform === "win32" && (!/^[a-z]:[\\/]/i.test(root) ||
-          root.slice(3).split(/[\\/]/).some(part => /:|[ .]$/.test(part))))) {
-      throw new Error("Explicit absolute cloud library roots are required.");
-    }
-    if (protectedRoots.filter(Boolean).some(value => overlaps(canonical(root), canonical(noLinks(value))))) {
-      throw new Error("Cloud library storage overlaps a protected root.");
-    }
-    noLinks(root);
+function canonical(value) {
+  let full = path.resolve(value);
+  if (process.platform !== "win32") return full;
+  // Expand existing legacy short-name components without traversing protected data.
+  while (true) {
+    const short = /^(.*?\\[\w$-]+~\d+(?:\.[^\\]+)?)(?=\\|$)/i.exec(full);
+    if (!short) return full;
+    const expanded = fs.realpathSync.native(short[1]);
+    if (expanded.toLowerCase() === short[1].toLowerCase()) throw new Error("Ambiguous cloud library short path.");
+    full = expanded + full.slice(short[1].length);
   }
+}
+
+function validateIsolatedRoot(root, protectedRoots) {
+  if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(root).root ||
+      (process.platform === "win32" && (!/^[a-z]:[\\/]/i.test(root) ||
+        root.slice(3).split(/[\\/]/).some(part => /:|[ .]$/.test(part))))) {
+    throw new Error("Explicit absolute cloud library roots are required.");
+  }
+  if (protectedRoots.filter(Boolean).some(value => overlaps(canonical(root), canonical(noLinks(value))))) {
+    throw new Error("Cloud library storage overlaps a protected root.");
+  }
+  return noLinks(root);
+}
+
+function validateRoots({ spoolRoot, cacheRoot, consentPath, protectedRoots }) {
+  for (const root of [spoolRoot, cacheRoot, consentPath]) validateIsolatedRoot(root, protectedRoots);
   if (overlaps(canonical(spoolRoot), canonical(cacheRoot)) || overlaps(canonical(cacheRoot), canonical(consentPath)) ||
       overlaps(canonical(spoolRoot), canonical(consentPath))) {
     throw new Error("Cloud library roots must be disjoint.");
@@ -88,4 +91,4 @@ async function withDiskLock(root, key, work) {
   } finally { await fsp.rm(path.join(dir, ticket), { force: true }); }
 }
 
-module.exports = { noLinks, validateRoots, atomicWrite, withDiskLock };
+module.exports = { noLinks, validateIsolatedRoot, validateRoots, atomicWrite, withDiskLock };

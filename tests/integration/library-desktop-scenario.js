@@ -8,15 +8,20 @@ const { createStudyContextStore } = require("../../server/studyContextStore");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 
 // Only called with the synthetic owner and test roots of the disposable integration.
-async function desktop(root, remote) {
+async function desktop(root, remote, { canonicalOnly = false } = {}) {
   const env = {
     APP_MODE: "mock", LIBRARY_ROOT: path.join(root, "library"), ARTIFACT_ROOT: path.join(root, "artifacts"),
     PUBLICATION_ROOT: path.join(root, "publication"), STUDY_CONTEXT_PATH: path.join(root, "study.json"),
     CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_SPOOL_ROOT: path.join(root, "spool"),
     CLOUD_LIBRARY_CACHE_ROOT: path.join(root, "cache"), CLOUD_LIBRARY_CONSENT_PATH: path.join(root, "consent.json")
   };
+  if (canonicalOnly) {
+    await require("node:fs/promises").mkdir(root, { recursive:true });
+    env.CLOUD_LIBRARY_CUTOVER_APPROVED = "1";
+    env.CLOUD_LIBRARY_CUTOVER_ROOT = path.join(root,"canonical");
+  }
   const server = createAppServer({ env, studyContextStore: createStudyContextStore({ filePath: env.STUDY_CONTEXT_PATH }),
-    publishService: { ...remote, describeConfig: () => ({ configured: true }),
+    publishService: { ...remote, describeConfig: () => ({ configured: true }), session: () => ({ signedIn:true }),
       cloudStatus: async () => ({ session: { signedIn: true }, check: { fresh: false }, episodes: {} }),
       closeAll: async () => {} } });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));

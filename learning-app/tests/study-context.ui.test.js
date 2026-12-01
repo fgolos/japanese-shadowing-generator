@@ -78,7 +78,10 @@ async function withPage(fn, options) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.savedContext));
   }
   const server = createAppServer({
-    env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    env: options?.cutover ? { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
+      CLOUD_LIBRARY_CUTOVER_ROOT: path.join(base, "canonical") }
+      : { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    ...(options?.cutover ? { cloudLibraryService: {} } : {}),
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
     studyContextStore: createStudyContextStore({ filePath: studyContextFile })
@@ -97,7 +100,8 @@ async function withPage(fn, options) {
       window.TextEncoder = TextEncoder;
       window.fetch = (url, init) => {
         calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
-        return fetch(new URL(url, origin), init);
+        // Node fetch does not supply the Origin that a browser attaches to same-origin writes.
+        return fetch(new URL(url, origin), init?.method === "PUT" ? { ...init, headers: { ...init.headers, Origin: origin } } : init);
       };
     }
   });
@@ -172,6 +176,15 @@ test("the card shows the seed topics, labelled as unsaved, and the generate form
     assert.deepEqual(page.generateCalls(), []);
     assert.ok(page.calls.some((call) => call.url === "/api/minna-catalog"), "the page reads the catalog from the server");
   });
+});
+
+test("canonical study context: local editor reads and saves with its per-run token", async () => {
+  await withPage(async page => {
+    page.click("studyContextEditBtn");
+    page.tick("mn-25-moshi");
+    await saveAndWait(page);
+    assert.ok((await page.savedContext()).studyContext.currentFocusTopicIds.includes("mn-25-moshi"));
+  }, { cutover: true });
 });
 
 test("own-text memorization shows the editable plan before confirmation and sends no early generation request", async () => {

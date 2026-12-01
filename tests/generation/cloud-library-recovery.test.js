@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
-const { recoverySource, exportLibrary, verifyLibraryExport, restoreLibrary, inspectLibraryReceipt } = require("../../server/cloudLibrary/recovery");
+const { recoverySource, libraryFence, exportLibrary, verifyLibraryExport, restoreLibrary, inspectLibraryReceipt } = require("../../server/cloudLibrary/recovery");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
 const { createCloudLibrarySpoolStore, CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
@@ -16,6 +16,32 @@ const { createCanonicalDesktop } = require("../../server/cloudLibrary/canonicalD
 const { createCloudLibraryRoutes } = require("../../server/cloudLibrary/cloudLibraryRoutes");
 
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const revisionRows = (ownerId, episodeId, objects) => [...objects].map(([revision, files]) => ({
+  owner_id: ownerId, episode_id: episodeId, revision, manifest_sha256: hash(files.get("manifest.json"))
+}));
+
+test("full recovery fence independently pins invisible history and validates every listed owner and pointer", async () => {
+  const remote = syntheticOwner(), { ownerId } = await remote.getCloudLibraryIdentity();
+  const episodeId = randomUUID(), a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
+  const rows = [a,b,c].map(revision => ({ owner_id: ownerId, episode_id: episodeId, revision, manifest_sha256: hash(revision) }));
+  const pointer = { episode_id: episodeId, owner_id: ownerId, switch_id: randomUUID(), listener_visible: true,
+    active_revision: c, previous_revision: b, manifest_sha256: hash(c) };
+  const source = recoverySource({ ...remote, listCloudLibraryCatalog: async () => [pointer], listCloudLibraryRevisions: async () => rows },
+    { listIncompleteIntents: async () => [], listOperations: async () => [] }, []);
+  const first = await libraryFence(source);
+  assert.deepEqual(first.revisions.map(r => r.revision), [a,b,c]);
+  rows[0].manifest_sha256 = hash("different retained package");
+  assert.notDeepEqual(await libraryFence(source), first);
+  rows[0].owner_id = randomUUID();
+  await assert.rejects(libraryFence(source), /owner/);
+  rows.shift();
+  assert.deepEqual((await libraryFence(source)).revisions.map(r => r.revision), [b,c]);
+  rows.push(rows[1]);
+  await assert.rejects(libraryFence(source), /Unresolved/);
+  rows.splice(0, 1);
+  rows.pop();
+  await assert.rejects(libraryFence(source), /Unresolved/);
+});
 
 test("pending descriptors distinguish empty rollback inventories and reject corrupt spool records explicitly", async () => {
   const remote = syntheticOwner();
@@ -101,6 +127,7 @@ test("offline restore verifies playable active, previous and pending original pa
   const catalog = [{ episode_id: episodeId, owner_id: ownerId, active_revision: active.op.revisionId,
     previous_revision: previous.op.revisionId, switch_id: active.op.operationId, listener_visible: true, manifest_sha256: hash(active.files.get("manifest.json")) }];
   const source = recoverySource({ ...remote, listCloudLibraryCatalog: async () => catalog,
+    listCloudLibraryRevisions: async () => revisionRows(ownerId, episodeId, committed),
     reconcileCloudLibraryOperation: async () => ({ committed: false }),
     readCloudLibraryRevision: async (id, rev) => {
       assert.equal(id, episodeId);
@@ -160,7 +187,7 @@ test("offline restore verifies playable active, previous and pending original pa
       }
       const envelope = Buffer.from(JSON.stringify(manifest));
       files.set("manifest.json", envelope);
-      const invalid = { ...source, catalog: async () => [], pending: async () => (await source.pending()).map(p =>
+      const invalid = { ...source, revisions: async () => [], catalog: async () => [], pending: async () => (await source.pending()).map(p =>
         ({ ...p, manifestSha256: hash(envelope) })), pendingFile: async (_op, name) => files.get(name) };
       const target = path.join(root, fault);
       await assert.rejects(exportLibrary(invalid, target), /verification|digest|transcript/i);
@@ -241,6 +268,7 @@ test("offline restore verifies playable active, previous and pending original pa
         switch_id: switchId, listener_visible: false, manifest_sha256: hash(objects.get(active).get("manifest.json")) };
     };
     const source = recoverySource({ ...remote, listCloudLibraryCatalog: async () => [row],
+      listCloudLibraryRevisions: async () => revisionRows(ownerId, episodeId, objects),
       readCloudLibraryRevision: async (_, rev) => ({ manifestSha256: hash(objects.get(rev).get("manifest.json")) }),
       downloadCloudLibraryFile: async (_owner, _id, rev, name) => objects.get(rev).get(name),
       reconcileCloudLibraryOperation: async op => {
@@ -265,6 +293,15 @@ test("offline restore verifies playable active, previous and pending original pa
     const d = await commit("fourth drill lesson", c.revisionId, c.operationId);
     point(d.revisionId, c.revisionId, d.operationId);
     await backup("advanced", "fourth drill lesson");
+    const retainedFiles = objects.get(b.revisionId);
+    await t.test("changing only an unreferenced retained revision invalidates the independent fence", async () => {
+      let pass = 0;
+      const unstable = { ...source, revisions: async () => {
+        const rows = await source.revisions();
+        return ++pass === 1 ? rows : rows.filter(r => r.revision !== b.revisionId);
+      } };
+      await assert.rejects(exportLibrary(unstable, path.join(root, "retained-change")), /changed/);
+    });
     await t.test("a stale rollback requires exactly its immutable target, not a catalog substitute", async () => {
       const target = path.join(root, "bad-target");
       const corrupt = { ...source, pending: async () => (await source.pending()).map(p => ({
@@ -285,6 +322,11 @@ test("offline restore verifies playable active, previous and pending original pa
       await t.test(label, async () => {
         const clean = path.join(root, "restored-" + label);
         await restoreLibrary(archive, sha256, clean);
+        if (label === "advanced") {
+          for (const [file, bytes] of retainedFiles) {
+            assert.deepEqual(await fs.readFile(path.join(clean, "packages", episodeId, b.revisionId, file)), bytes);
+          }
+        }
         const backend = await restoredBackend(clean);
         await checkDesktop(backend.remote, backend.row, title, audioHash);
         const op = await backend.worker.spoolStore.readOperation(args.operationId);
@@ -308,6 +350,16 @@ test("offline restore verifies playable active, previous and pending original pa
   });
   const indexPath = path.join(archive, "snapshot.json");
   const originalIndex = await fs.readFile(indexPath);
+  await t.test("older v2 archives remain verifiable and restorable, without claiming complete retention", async () => {
+    const bytes = Buffer.from(JSON.stringify({ ...JSON.parse(originalIndex), version: 2 }));
+    await fs.writeFile(indexPath, bytes);
+    const target = path.join(root, "restore-v2");
+    assert.equal((await verifyLibraryExport(archive, hash(bytes))).fullRevisionInventory, false);
+    const result = await restoreLibrary(archive, hash(bytes), target);
+    assert.equal(result.extractionOnly, false);
+    assert.deepEqual(await fs.readFile(path.join(target, "packages", episodeId, active.op.revisionId, "script.txt")),
+      active.files.get("script.txt"));
+  });
   await t.test("verified v1 extraction never synthesizes a queue or missing switch", async () => {
     const legacy = JSON.parse(originalIndex);
     legacy.version = 1;
