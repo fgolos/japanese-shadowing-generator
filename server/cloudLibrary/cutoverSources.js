@@ -258,7 +258,7 @@ async function restoreLegacy(archive, sha256, target, protectedRoots = []) {
 const original = name => ORIGINAL_FILES.includes(name) || ["study.json", "source-inputs/manifest.json"].includes(name) ||
   /^source-inputs\/image-[0-9]{3,}\.(?:png|jpg|webp)$/.test(name);
 
-async function localSource({ source, archive, sha256 }, entries, blockers, contexts) {
+async function localSource({ source, archive, sha256 }, entries, blockers, contexts, archiveOnlyIndex) {
   await outside(archive);
   await readFile(archive, "manifest.json", sha256);
   const verified = await verifySnapshot(archive);
@@ -274,8 +274,17 @@ async function localSource({ source, archive, sha256 }, entries, blockers, conte
   const approvalsFile = manifest.entries.find(e => e.alias === "publication" && e.relativePath === "approvals.json");
   const approvals = approvalsFile ? parse(await read(approvalsFile)).approvals : {};
   for (const localId of library.orphanPackages) blockers.push({ code: "orphan-package", source, localId });
-  if (library.unknownEntries.length) blockers.push({ code: "unknown-library-files", source, count: library.unknownEntries.length });
+  let unknown = library.unknownEntries;
+  if (archiveOnlyIndex) {
+    const { relativePath, sha256: fileSha } = archiveOnlyIndex;
+    need(indexFile && unknown.includes(relativePath) &&
+      libraryFiles.some(f => f.relativePath === relativePath && f.sha256 === fileSha),
+    "Archive-only index does not match the verified backup.");
+    unknown = unknown.filter(name => name !== relativePath);
+  }
+  if (unknown.length) blockers.push({ code: "unknown-library-files", source, count: unknown.length });
   const evidence = { source, sha256, snapshotId: manifest.snapshotId, createdAt: manifest.createdAtUtc,
+    ...(archiveOnlyIndex ? { archiveOnlyIndex } : {}),
     repoSha: manifest.repoSha, catalogSha256: manifest.catalogSha256, indexSha256: indexFile?.sha256 ?? null,
     approvalsSha256: approvalsFile?.sha256 ?? null, studyContextSha256: context?.sha256 ?? null,
     files: verified.totals.files, bytes: verified.totals.bytes,
@@ -405,7 +414,15 @@ async function loadSources(config) {
   need(Array.isArray(mappings) && mappings.every(m => exact(m, ["legacyId","source","localId","version"])),
     "Invalid explicit legacy mapping.");
   const entries = [], blockers = [], snapshotEvidence = [], contexts = new Map();
-  for (const s of snapshots) snapshotEvidence.push(await localSource(s, entries, blockers, contexts));
+  const { archiveOnlyIndex } = config;
+  if (archiveOnlyIndex !== undefined) {
+    need(exact(archiveOnlyIndex, ["source","snapshotSha256","relativePath","sha256"]) &&
+      matches(/^index\.json\.backup-[0-9]{13}$/, archiveOnlyIndex.relativePath) && matches(hex, archiveOnlyIndex.sha256) &&
+      snapshots.some(s => s.source === archiveOnlyIndex.source && s.sha256 === archiveOnlyIndex.snapshotSha256),
+    "Invalid archive-only index disposition.");
+  }
+  for (const s of snapshots) snapshotEvidence.push(await localSource(s, entries, blockers, contexts,
+    archiveOnlyIndex?.source === s.source ? archiveOnlyIndex : undefined));
   let contextSource = config.studyContextSource;
   if (contextSource !== undefined) need(contexts.has(contextSource), "Selected snapshot has no saved study context.");
   else if (new Set([...contexts.values()].map(bytes => hash(bytes))).size > 1) {

@@ -223,6 +223,7 @@ test("two actual #140 backups, publication and #142 active/pending packages yiel
     "-codec:a","libmp3lame","-f","mp3","pipe:1"]);
   const { remote, legacyId } = await transport({ audio });
   const snapshots = [];
+  const archivedPath = "index.json.backup-1700000000000", archivedBytes = Buffer.from('{"lessons":[]}');
   let localId, secondLocalId, initialFiles;
   for (const source of ["first-source","second-source"]) {
     const libraryRoot = path.join(root, source, "library");
@@ -230,6 +231,7 @@ test("two actual #140 backups, publication and #142 active/pending packages yiel
     const first = await store.saveLessonPackage(episode(audio, "first"));
     if (!localId) {
       localId = first.lessonId;
+      await fs.writeFile(path.join(libraryRoot, archivedPath), archivedBytes);
       initialFiles = await store.readCloudLibraryOriginals(localId);
       await store.replaceLessonPackage(localId, episode(audio, "second"));
       // Simulate an interrupted old-version cleanup: #140 reports but does not open this retained package.
@@ -261,7 +263,16 @@ test("two actual #140 backups, publication and #142 active/pending packages yiel
     committedFile: async (_id,_rev,f) => cf.get(f), pendingFile: async (_id,f) => cf.get(f) }, cloud.archive));
   ({ sha256: legacy.sha256 } = await exportLegacy(remote, legacy.archive, []));
   const config = { snapshots, legacy, cloud, keepHidden:[cloudId], mappings: [{ source: snapshots[1].source, localId: secondLocalId, version: "initial", legacyId }] };
+  assert.ok((await loadSources(config)).blockers.some(b => b.code === "unknown-library-files"));
+  const archiveOnlyIndex = { source: snapshots[0].source, snapshotSha256: snapshots[0].sha256,
+    relativePath: archivedPath, sha256: hash(archivedBytes) };
+  config.archiveOnlyIndex = archiveOnlyIndex;
   const all = await loadSources(config);
+  assert.deepEqual(all.evidence.snapshots[0].archiveOnlyIndex, archiveOnlyIndex);
+  for (const change of [{ relativePath:"index.json" }, { relativePath:"nested/"+archivedPath }, { sha256:"0".repeat(64) },
+    { source:snapshots[1].source }, { snapshotSha256:snapshots[1].sha256 }]) {
+    await assert.rejects(loadSources({...config, archiveOnlyIndex:{...archiveOnlyIndex,...change}}), /archive-only index/i);
+  }
   assert.deepEqual(all.entries.map(e => e.position).sort(), ["active","active","previous","retained"]);
   assert.deepEqual(all.entries.find(e => e.position === "retained").files, initialFiles);
   assert.deepEqual(all.cloudEntries[0].files, initialFiles);

@@ -45,6 +45,12 @@ session files, naked inventories or boolean "verified" flags to the planner.
   The index, stored metadata and any approval are kept as provenance; an approval is not new
   consent. Unknown package files, previews without originals, orphan packages and unresolved
   cloud-ownership markers block import. Do not copy artifact staging into a package.
+- An owner may keep **one** historical root index in its verified backup without importing it.
+  Add `archiveOnlyIndex: {source, snapshotSha256, relativePath, sha256}` to the private worksheet.
+  `relativePath` must be the exact root filename `index.json.backup-<13 decimal digits>`; both hashes
+  must match the pinned snapshot and its file entry. The active `index.json` must still be present.
+  The disposition is part of the new plan digest. Other unknown files and all other blockers remain
+  blockers. Do not edit old plans, manifests, archives or source files.
 - The legacy export reads the catalog, transcript rows (including publication timestamps)
   and the entire `listening-audio` bucket under the owner session. An absent transcript is
   recorded as absent. A missing transcript table, malformed/unclassified path, missing object, stale transcript,
