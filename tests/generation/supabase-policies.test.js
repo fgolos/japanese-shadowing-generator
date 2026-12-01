@@ -29,7 +29,8 @@ test("migrations are ordered, have a matching rollback, and are non-empty", () =
     "20261120000100_private_catalog.sql",
     "20261120000200_owner_write.sql",
     "20261121000100_episode_transcripts.sql",
-    "20261129000200_cloud_library.sql"
+    "20261129000200_cloud_library.sql",
+    "20261201000100_keep_hidden_revisions.sql"
   ]);
   for (const name of MIGRATIONS) {
     assert.ok(stripComments(readSql("migrations", name)).trim().length > 0);
@@ -41,7 +42,10 @@ test("every policy targets authenticated only and none is unconditional", () => 
   for (const name of MIGRATIONS) {
     const sql = stripComments(readSql("migrations", name));
     const policies = sql.split(/create policy/i).slice(1);
-    assert.ok(policies.length > 0, `${name} creates policies`);
+    if (name === "20261201000100_keep_hidden_revisions.sql") {
+      assert.equal(policies.length,0,"the visibility guard must not add a policy");
+      assert.doesNotMatch(sql,/\bgrant\b/i,"the guard must not grant access");
+    } else assert.ok(policies.length > 0, `${name} creates policies`);
     for (const policy of policies) {
       const head = policy.slice(0, 160);
       assert.match(head, /to authenticated/i, `policy must name its role: ${head.split("\n")[0]}`);
@@ -342,6 +346,7 @@ test("RLS on a real PostgreSQL", { skip: PG_BIN ? false : "PostgreSQL binaries n
 
   await t.test("the full rollback leaves nothing behind, and the migrations can be applied again", () => {
     must("postgres", "create database rollback_all template base");
+    must("rollback_all", readSql("rollback", "20261201000100_keep_hidden_revisions_down.sql"));
     must("rollback_all", readSql("rollback", "20261129000200_cloud_library_down.sql"));
     must("rollback_all", readSql("rollback", "20261121000100_episode_transcripts_down.sql"));
     must("rollback_all", readSql("rollback", "20261120000200_owner_write_down.sql"));

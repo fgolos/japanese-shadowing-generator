@@ -120,7 +120,7 @@ function parseContentRange(value) {
   return m ? { from: m[1] === undefined ? null : Number(m[1]), to: m[2] === undefined ? null : Number(m[2]), total: Number(m[3]) } : null;
 }
 
-function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs }) {
+function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity }) {
   let base;
   let key;
   try {
@@ -135,6 +135,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     };
     throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
   }
+  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from verified cutover.");
   const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
   const clean = typeof scrub === "function" ? scrub : (text) => String(text);
@@ -223,7 +224,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
     if (!r.ok) throw fail("check the owner record", r);
     const rows = r.json();
-    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId) {
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId ||
+      (preparedIdentity && preparedIdentity.ownerId !== userId)) {
       throw new PublishError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
     }
   }
@@ -453,6 +455,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const rows = r.json();
     const ownerId = session.user.id;
     if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
+      (preparedIdentity && preparedIdentity.ownerId !== ownerId) ||
       (binding && (binding.ownerId !== ownerId || binding.projectId !== base))) {
       throw new PublishError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
     }

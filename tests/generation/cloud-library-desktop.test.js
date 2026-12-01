@@ -64,10 +64,11 @@ test("CloudLibrary cache hit requires live identity, expires, rejects changed by
 test("approved cutover isolates old roots and never falls back to local list, old IDs, publish or unowned create", async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "canonical-runtime-"));
   const fresh = path.join(base, "canonical"), old = path.join(base, "old-library");
+  const f = fixture();
   await fs.mkdir(old);
   const original = path.join(old, "pending-original");
   await fs.writeFile(original, "untouched");
-  const env = { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
+  const env = { APP_MODE: "mock", SUPABASE_URL:f.id.projectId, CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
     CLOUD_LIBRARY_CUTOVER_ROOT: fresh, LIBRARY_ROOT: old, ARTIFACT_ROOT: path.join(base, "old-artifacts"),
     PUBLICATION_ROOT: path.join(base, "old-publication"), STUDY_CONTEXT_PATH: path.join(base, "old-study.json") };
   t.after(() => fs.rm(base, { recursive: true, force: true }));
@@ -80,6 +81,9 @@ test("approved cutover isolates old roots and never falls back to local list, ol
   const unmarked = path.join(base, "preexisting");
   await fs.mkdir(unmarked);
   assert.throws(() => canonicalRuntime({ ...env, CLOUD_LIBRARY_CUTOVER_ROOT: unmarked }, repo));
+  assert.throws(() => canonicalRuntime(env, repo), "unprepared runtime must not silently open with seed");
+  require("../../server/config/canonicalRuntime").initializeCanonicalRuntime(fresh,[repo,old],null,f.id);
+  assert.throws(()=>canonicalRuntime({...env,SUPABASE_URL:"https://other.invalid"},repo),/differs/);
   const resolved = canonicalRuntime(env, repo);
   assert.deepEqual(canonicalRuntime(env, repo), resolved, "restart retains the owned root");
   await fs.cp(fresh, unmarked, { recursive: true });
@@ -89,7 +93,6 @@ test("approved cutover isolates old roots and never falls back to local list, ol
     "CLOUD_LIBRARY_SPOOL_ROOT", "CLOUD_LIBRARY_CACHE_ROOT", "CLOUD_LIBRARY_CONSENT_PATH"]) {
     assert.equal(path.dirname(resolved[name]), fresh);
   }
-  const f = fixture();
   f.row.listener_visible = true;
   const hidden = { ...f.row, episode_id: randomUUID(), listener_visible: false };
   f.remote.listCloudLibraryCatalog = async () => [f.row, hidden];

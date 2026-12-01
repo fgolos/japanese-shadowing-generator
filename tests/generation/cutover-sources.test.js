@@ -47,7 +47,7 @@ async function transport({ audio = Buffer.from("ID3synthetic"), title = "first" 
     published_at: timestamp };
   const root = [{ name: "episodes", id: null }], files = [{ name: `${revision}.mp3`, id: "object",
     created_at: timestamp, metadata: { size: audio.length } }];
-  const state = { audio, row, tr, body, root, files, downloads: 0, textDownloads: 0 };
+  const state = { audio, row, tr, body, root, files, retained: new Map(), downloads: 0, textDownloads: 0 };
   const response = (v, headers = {}) => new Response(JSON.stringify(v), { headers });
   const remote = createRemote({ url: binding.projectId, publishableKey: "sb_publishable_cutover_fixture", fetchImpl: async (target, init) => {
     const url = new URL(target);
@@ -67,8 +67,10 @@ async function transport({ audio = Buffer.from("ID3synthetic"), title = "first" 
       const items = prefix === "" ? root : prefix === "episodes" ? [{ name: legacyId, id: null }] : files;
       return response(items.slice(offset, offset + 1)); // server-side cap below requested limit
     }
-    assert.ok(url.pathname.endsWith(`/${row.audio_path}`));
     state.downloads++;
+    const name = url.pathname.split("/").pop();
+    if (state.retained.has(name)) return new Response(state.retained.get(name));
+    assert.ok(url.pathname.endsWith(`/${row.audio_path}`));
     return new Response(state.audio);
   } });
   await remote.signIn("fixture@example.invalid", "synthetic-only");
@@ -94,8 +96,8 @@ test("legacy live fence independently downloads both payloads and refuses incons
   state.files.push({ name: "nested", id: null });
   await assert.rejects(legacyFence(remote), /listEpisodeObjects/);
   state.files.pop();
-  state.files.push({ ...state.files[0], name: "bbbbbbbbbbbbbbbb.mp3" });
-  await assert.rejects(legacyFence(remote), /Stray/);
+  state.files.push({ ...state.files[0] });
+  await assert.rejects(legacyFence(remote), /duplicate/i);
   state.files.pop();
   state.tr.revision = "bbbbbbbbbbbbbbbb";
   await assert.rejects(legacyFence(remote), /Stray/);
@@ -108,11 +110,50 @@ test("cutover always requires independently pinned archives, not an inline inven
     legacy: {}, cloud: {} }), /pinned/);
 });
 
+test("prepared owner identity is required before login can enable catalog or consent", async () => {
+  const { openOwnerSession } = require("../../server/cloudPublish/publisher");
+  const requests = [], other = randomUUID();
+  const remote = createRemote({ url:binding.projectId,publishableKey:"sb_publishable_cutover_fixture",preparedIdentity:binding,
+    fetchImpl:async target=>{
+      const path = new URL(target).pathname;
+      requests.push(path);
+      if (path === "/auth/v1/token") return Response.json({user:{id:other},access_token:"fixture",refresh_token:"fixture",expires_in:3600});
+      if (path === "/rest/v1/app_owner") return Response.json([{user_id:other}]);
+      assert.equal(path,"/auth/v1/logout"); return new Response(null,{status:204});
+    }});
+  await assert.rejects(openOwnerSession({remote,email:"fixture@example.invalid",password:"synthetic"}),/owner/i);
+  await assert.rejects(remote.getCloudLibraryIdentity(),/owner session/);
+  assert.deepEqual(requests,["/auth/v1/token","/rest/v1/app_owner","/auth/v1/logout"]);
+});
+
 async function fixtureRoot(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "jsg-cutover-sources-"));
   t.after(() => fs.rm(root, { force: true, recursive: true }));
   return root;
 }
+
+test("retained legacy audio survives exact restore, contributes to quota, and is fenced live", async t => {
+  const root = await fixtureRoot(t), archive = path.join(root,"export"), restore = path.join(root,"restore");
+  const { remote, state } = await transport();
+  const bytes = Buffer.from("ID3previous synthetic revision"), sha256 = hash(bytes);
+  const name = sha256.slice(0,16)+".mp3", key = `episodes/${state.row.id}/${name}`;
+  state.retained.set(name,bytes);
+  state.files.push({...state.files[0],name,metadata:{size:bytes.length}});
+  const exported = await exportLegacy(remote,archive);
+  const verified = await restoreLegacy(archive,exported.sha256,restore);
+  assert.equal(verified.totals.audioBytes,state.audio.length+bytes.length);
+  assert.equal(verified.retained[0].sha256,sha256);
+  assert.equal(verified.retained[0].path,key);
+  assert.deepEqual(await fs.readFile(path.join(restore,"objects",key)),bytes);
+  await fs.writeFile(path.join(restore,"objects",key),Buffer.alloc(bytes.length));
+  await assert.rejects(verifyLegacy(restore,exported.sha256),/digest/i);
+  state.retained.set(name,Buffer.alloc(bytes.length,"x"));
+  await assert.rejects(legacyFence(remote),/digest|format/i);
+  state.files.pop();
+  const before = [state.downloads,state.textDownloads];
+  await assert.rejects(legacyFence(remote,verified.listingSha256),/listing changed/);
+  assert.deepEqual([state.downloads,state.textDownloads],before);
+});
 
 test("owner CLI lost-ACK rehearsal exercises production fences and reads migrated canonical audio", async t => {
   const root = await fixtureRoot(t);
@@ -120,11 +161,16 @@ test("owner CLI lost-ACK rehearsal exercises production fences and reads migrate
   await createCloudLibraryConsentStore({consentPath:path.join(root,"first-desktop","consent.json")})
     .accept(CONSENT_CATEGORIES,binding,timestamp);
   const packages = new Map(), catalog = new Map(), receipts = new Set();
+  const legacyRows = [], legacyObjects = new Map();
   const identity = {...binding,sessionEpoch:"fixture",expiresAt:Date.now()+3600_000};
   const remote = {
     getCloudLibraryIdentity:async()=>identity,
     readCloudLibraryConsent:async()=>({user_id:binding.ownerId,accepted_at:timestamp,revoked_at:null,schema_version:1,categories:CONSENT_CATEGORIES}),
-    listCatalog:async()=>[],listEpisodeObjects:async()=>({strict:true,skippedFolders:[],objects:[]}),
+    uploadObject:async(key,bytes)=>{legacyObjects.set(key,bytes); return {created:true};},
+    insertRow:async row=>{legacyRows.push(row);return {inserted:true};},
+    listCatalog:async()=>legacyRows,
+    listEpisodeObjects:async()=>({strict:true,skippedFolders:[],objects:[...legacyObjects].map(([path,b])=>({path,size:b.length,createdAt:timestamp}))}),
+    downloadObject:async key=>legacyObjects.get(key),
     listTranscripts:async()=>({available:true,rows:[]}),
     listCloudLibraryCatalog:async()=>[...catalog.values()],
     listCloudLibraryRevisions:async()=>[...packages.values()].map(p=>({owner_id:binding.ownerId,episode_id:p.manifest.episodeId,
@@ -214,7 +260,7 @@ test("two actual #140 backups, publication and #142 active/pending packages yiel
     pending: async () => [operation], revision: async () => ({ manifest_sha256: manifestSha256 }),
     committedFile: async (_id,_rev,f) => cf.get(f), pendingFile: async (_id,f) => cf.get(f) }, cloud.archive));
   ({ sha256: legacy.sha256 } = await exportLegacy(remote, legacy.archive, []));
-  const config = { snapshots, legacy, cloud, mappings: [{ source: snapshots[1].source, localId: secondLocalId, version: "initial", legacyId }] };
+  const config = { snapshots, legacy, cloud, keepHidden:[cloudId], mappings: [{ source: snapshots[1].source, localId: secondLocalId, version: "initial", legacyId }] };
   const all = await loadSources(config);
   assert.deepEqual(all.entries.map(e => e.position).sort(), ["active","active","previous","retained"]);
   assert.deepEqual(all.entries.find(e => e.position === "retained").files, initialFiles);
@@ -224,6 +270,10 @@ test("two actual #140 backups, publication and #142 active/pending packages yiel
   assert.deepEqual(all.pending, [operation]);
   assert.deepEqual(all.published[0].mapping, config.mappings[0]);
   assert.deepEqual(all.blockers.map(b => b.code), ["pending-operation"]);
+  const undecided = await loadSources({...config,keepHidden:[]});
+  assert.ok(undecided.blockers.some(b=>b.code==="confirm-keep-hidden" && b.episodeId===cloudId));
+  assert.deepEqual(all.evidence.cloud.hidden,[cloudId]);
+  assert.equal(all.catalog[0].listener_visible,false);
   const packageBytes = [...cf.values()].reduce((n,b) => n + b.length, 0);
   assert.equal(all.evidence.cloud.bytes, packageBytes);
   assert.equal(all.evidence.cloud.pendingBytes, packageBytes);

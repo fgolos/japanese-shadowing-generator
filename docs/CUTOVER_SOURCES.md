@@ -10,7 +10,10 @@ const inventory = await loadSources({
   ],
   legacy: { archive: legacyExportDirectory, sha256: legacyPin },
   cloud: { archive: recoveryExportDirectory, sha256: recoveryPin },
-  mappings: [{ legacyId, source: "worktree-a", localId, version: "initial" }] // optional
+  mappings: [{ legacyId, source: "worktree-a", localId, version: "initial" }],
+  retainedMappings: [{ path: retainedObjectKey, source: "worktree-b", localId: originalId, version: originalVersion }],
+  studyContextSource: "worktree-b",
+  keepHidden: [intentionallyHiddenEpisodeId]
 });
 ```
 
@@ -44,9 +47,25 @@ session files, naked inventories or boolean "verified" flags to the planner.
   cloud-ownership markers block import. Do not copy artifact staging into a package.
 - The legacy export reads the catalog, transcript rows (including publication timestamps)
   and the entire `listening-audio` bucket under the owner session. An absent transcript is
-  recorded as absent. A missing transcript table, extra path, missing object, stale transcript,
+  recorded as absent. A missing transcript table, malformed/unclassified path, missing object, stale transcript,
   or disagreement between listing and downloaded payload stops the export. Both passes
   download every MP3 and transcript. Budget one full audio+text read per subsequent live fence.
+  V2 legacy exports cover active MP3s **and** retained managed `episodes/<uuid>/<revision>.mp3`
+  keys, even without a current catalog row. Every object records its size, timestamp and full
+  SHA-256; the filename must match its digest prefix. V1 exports can still be restored offline,
+  but must be replaced with a fresh v2 export for cutover. Retained objects count towards
+  `legacy.audioBytes` and both fences in the transfer budget. Explicit `retainedMappings` link
+  each object to a verified complete local or cloud package; they never create new catalog rows.
+  At verification, compare the pinned listing (including sizes) **before** downloading any payload.
+  The prepared desktop root records its verified project and owner, never credentials. A different
+  project cannot start against that root and another owner cannot establish a publishing session.
+- `studyContextSource` selects one of the pinned #140 snapshots when there are two different
+  current study-context files. Missing is not a replacement for saved. The plan includes the
+  selected source and digest, not the contents. `prepare-runtime` copies the original bytes
+  locally after full verification; daily context is never uploaded. The other context and
+  any v1 backup/corrupt copy remain in the independent snapshots.
+- `keepHidden` acknowledges each baseline episode intentionally absent from **both** canonical
+  clients. Nothing is hidden or made visible by this acknowledgement. Missing decisions block apply.
 - The offline legacy restore is a **filesystem restore**, not a database write: `snapshot.json`
   holds rows and object descriptors, `objects/` contains the exact bucket keys, and `transcripts/`
   contains the exact UTF-8 bodies by episode/revision. Use a private, pre-existing parent

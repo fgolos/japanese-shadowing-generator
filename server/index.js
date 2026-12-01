@@ -172,7 +172,7 @@ function createAppServer(options) {
           listLessons: () => libraryStore.listLessons({ localOnly: true })
         }),
         approvalStore: (options && options.approvalStore) || createApprovalStore({ env: effectiveEnv, libraryRoot: libraryStore.libraryRoot }),
-        env: effectiveEnv
+        env: effectiveEnv, preparedIdentity:canonicalOnly ? effectiveEnv.preparedIdentity : undefined
       });
       publishRoutes = createPublishRoutes({ service: publishService, canonicalOnly });
     }

@@ -345,6 +345,20 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
   await assert.rejects(remote.rollbackCloudLibraryOperation({ ...undo, operationId: randomUUID() }));
   await assertRolledBack("receipt replay and rejected stale rollback");
+  await t.test("a hidden baseline retains its pointer and an acknowledged receipt stays replayable", async () => {
+    sql(`update public.library_catalog set listener_visible=false where episode_id='${lessonId}';`);
+    try {
+      assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed,true);
+      const restore = { ...undo,operationId:randomUUID(),expectedCatalogRevision:op.revisionId,
+        expectedSwitchId:undo.operationId,revisionId:winner.revisionId,
+        manifestSha256:(await remote.readCloudLibraryRevision(lessonId,winner.revisionId)).manifestSha256 };
+      await assert.rejects(remote.rollbackCloudLibraryOperation(restore),{code:"CLOUD_LIBRARY_CONFLICT"});
+      const row = (await remote.listCloudLibraryCatalog()).find(r=>r.episode_id===lessonId);
+      assert.equal(row.listener_visible,false);
+      assert.equal(row.switch_id,undo.operationId);
+      await receiptsUnchanged();
+    } finally { sql(`update public.library_catalog set listener_visible=true where episode_id='${lessonId}';`); }
+  });
   await service.revokeConsent();
   await assert.rejects(rpc(rpcBody), /LIBRARY_CONSENT_REQUIRED/);
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), op.revisionId, "revocation keeps committed data");

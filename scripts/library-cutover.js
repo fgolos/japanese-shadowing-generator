@@ -11,6 +11,7 @@ const { createCloudLibraryConsentStore, createCloudLibrarySpoolStore, sameIdenti
 const { noLinks, withDiskLock } = require("../server/cloudLibrary/cloudLibraryDisk");
 const { inventory, assertAbsolute, assertSafeDestination, assertSourcesOutsideRepository } = require("../server/libraryBackup");
 const { promptHidden } = require("./cloud-publish");
+const { initializeCanonicalRuntime } = require("../server/config/canonicalRuntime");
 const repo = path.resolve(__dirname, "..");
 const pin = /^[a-f0-9]{64}$/;
 function check(v, m) { if (!v) throw Object.assign(new Error(m), { cutoverMessage:m }); }
@@ -46,10 +47,11 @@ async function rootBindings(localRoots) {
 function args(argv) {
   const commands = { "export-legacy":["sources","out"], "restore-legacy":["sources","out"],
     "export-cloud":["sources","out"], "restore-cloud":["sources","out"], plan:["sources","out"],
-    apply:["sources","plan","sha256"],resume:["sources","plan","sha256"],verify:["sources","plan","sha256"] };
+    apply:["sources","plan","sha256"],resume:["sources","plan","sha256"],verify:["sources","plan","sha256"],
+    "prepare-runtime":["sources","plan","sha256","out"] };
   const [cmd,...rest] = argv;
   const opts = {};
-  check(Object.hasOwn(commands,cmd),"Choose export-legacy, restore-legacy, export-cloud, restore-cloud, plan, apply, resume or verify.");
+  check(Object.hasOwn(commands,cmd),"Choose export-legacy, restore-legacy, export-cloud, restore-cloud, plan, apply, resume, verify or prepare-runtime.");
   for (let i=0;i<rest.length;i+=2) {
     const key = rest[i].slice(2);
     check(rest[i] === "--"+key && commands[cmd].includes(key) && !opts[key] && rest[i+1],"Invalid cutover argument.");
@@ -71,7 +73,7 @@ async function main(argv, env = process.env, existingSession) {
   const protectedRoots = [...worksheet,...archives.filter(a=>a !== target).map(a=>a.archive)];
   if (opts.out) {
     if (target) check(path.resolve(opts.out) === path.resolve(target.archive),"Export destination differs from worksheet.");
-    await assertSafeDestination(await safe(opts.out),protectedRoots);
+    await assertSafeDestination(await safe(opts.out),opts.plan ? [...protectedRoots,await safe(opts.plan)] : protectedRoots);
   }
   const consent = createCloudLibraryConsentStore({ consentPath:config.consentPath });
   const spool = createCloudLibrarySpoolStore({ spoolRoot:config.spoolRoot });
@@ -136,7 +138,7 @@ async function main(argv, env = process.env, existingSession) {
     const source = recoverySource(remote,spool,roots);
     const checkSources = async () => {
       await checkLocalSources();
-      check(await legacyFence(remote) === inputs.evidence.legacy.fenceSha256,"Legacy cloud source changed.");
+      check(await legacyFence(remote,inputs.evidence.legacy.listingSha256) === inputs.evidence.legacy.fenceSha256,"Legacy cloud source changed.");
       const byId = list => [...list].sort((a,b)=>a.operationId.localeCompare(b.operationId));
       check(equal(byId(await source.pending()),byId(inputs.pending)),"Pending source changed.");
       // An earlier committed revision may no longer be active or previous.
@@ -148,10 +150,12 @@ async function main(argv, env = process.env, existingSession) {
       check([...known].every(([k,h])=>live.get(k)===h) && [...live].every(([k,h])=>(known.get(k)||planned.get(k))===h),
         "Unaccounted or changed immutable revision.");
     };
-    return run({prepared,remote,consent,checkSources,verifyOnly:cmd==="verify",checkpoint: async operationId=>{
+    const result = await run({prepared,remote,consent,checkSources,verifyOnly:cmd==="verify" || cmd==="prepare-runtime",checkpoint: async operationId=>{
       // Receipt is authoritative even when power is lost before this local append.
       await fs.appendFile(noLinks(path.join(dir,"progress.jsonl")),JSON.stringify({sha256:prepared.sha256,operationId})+"\n",{mode:0o600});
     }});
+    if (cmd === "prepare-runtime") initializeCanonicalRuntime(opts.out,[repo,dir,...roots],inputs.contextBytes,binding);
+    return result;
   }));
 }
 if (require.main === module) main(process.argv.slice(2)).then(r=>{

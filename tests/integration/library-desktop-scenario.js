@@ -8,7 +8,7 @@ const { createStudyContextStore } = require("../../server/studyContextStore");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 
 // Only called with the synthetic owner and test roots of the disposable integration.
-async function desktop(root, remote, { canonicalOnly = false } = {}) {
+async function desktop(root, remote, { canonicalOnly = false, prepared = false } = {}) {
   const env = {
     APP_MODE: "mock", LIBRARY_ROOT: path.join(root, "library"), ARTIFACT_ROOT: path.join(root, "artifacts"),
     PUBLICATION_ROOT: path.join(root, "publication"), STUDY_CONTEXT_PATH: path.join(root, "study.json"),
@@ -19,8 +19,12 @@ async function desktop(root, remote, { canonicalOnly = false } = {}) {
     await require("node:fs/promises").mkdir(root, { recursive:true });
     env.CLOUD_LIBRARY_CUTOVER_APPROVED = "1";
     env.CLOUD_LIBRARY_CUTOVER_ROOT = path.join(root,"canonical");
+    const identity = await remote.getCloudLibraryIdentity();
+    env.SUPABASE_URL = identity.projectId;
+    if (!prepared) require("../../server/config/canonicalRuntime").initializeCanonicalRuntime(env.CLOUD_LIBRARY_CUTOVER_ROOT,
+      [env.LIBRARY_ROOT,env.ARTIFACT_ROOT,env.STUDY_CONTEXT_PATH,env.PUBLICATION_ROOT],null,identity);
   }
-  const server = createAppServer({ env, studyContextStore: createStudyContextStore({ filePath: env.STUDY_CONTEXT_PATH }),
+  const server = createAppServer({ env, ...(canonicalOnly ? {} : {studyContextStore: createStudyContextStore({ filePath: env.STUDY_CONTEXT_PATH })}),
     publishService: { ...remote, describeConfig: () => ({ configured: true }), session: () => ({ signedIn:true }),
       cloudStatus: async () => ({ session: { signedIn: true }, check: { fresh: false }, episodes: {} }),
       closeAll: async () => {} } });

@@ -83,7 +83,7 @@ function readConfig(env) {
 }
 
 // The *Ms options exist so tests can use short timers; the defaults are the real values.
-function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, ownerIdleMs = OWNER_IDLE_MS, ownerMaxMs = OWNER_MAX_MS, operationTtlMs = OPERATION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
+function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, preparedIdentity, ownerIdleMs = OWNER_IDLE_MS, ownerMaxMs = OWNER_MAX_MS, operationTtlMs = OPERATION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const publicationRoot = path.dirname(approvalStore.filePath);
   const uiRoot = path.join(publicationRoot, UI_DIR);
@@ -286,7 +286,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     const fence = loginFence;
     try {
       if (owner && owner.busy === 0) await closeOwner(owner);
-      const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl });
+      const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl, preparedIdentity });
       let target;
       try {
         target = await openOwnerSession({ remote, email: cfg.email, password });

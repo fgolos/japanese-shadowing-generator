@@ -77,9 +77,12 @@ async function withPage(fn, options) {
   if (options && options.savedContext) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.savedContext));
   }
+  const projectId = "https://synthetic.supabase.co";
+  if (options?.cutover) require("../../server/config/canonicalRuntime")
+    .initializeCanonicalRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
   const server = createAppServer({
     env: options?.cutover ? { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
-      CLOUD_LIBRARY_CUTOVER_ROOT: path.join(base, "canonical") }
+      CLOUD_LIBRARY_CUTOVER_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
       : { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     ...(options?.cutover ? { cloudLibraryService: {} } : {}),
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
