@@ -9,6 +9,25 @@ const { create } = require("../app/cloud-library.js");
 
 const iso = (ms) => new Date(ms).toISOString();
 
+test("local stop remains available without publishing setup and confirms pending offline revocation", async () => {
+  let stopped = false;
+  const cloud = create({ onChange() {}, fetchImpl: async (url, init) => {
+    if (url === "/api/publish/config") return { ok: true, json: async () => ({ status: "ok", configured: false, token: "fixture" }) };
+    if (url.endsWith("/consent/revoke")) {
+      assert.equal(init.headers["X-Publish-Token"], "fixture");
+      stopped = true;
+      return { ok: false, json: async () => ({ status: "error" }) };
+    }
+    assert.equal(url, "/api/cloud-library/status");
+    return { ok: true, json: async () => ({ enabled: true, localGrantActive: !stopped, pendingRevoke: stopped }) };
+  } });
+  await cloud.load();
+  assert.equal(cloud.state.cloudLibrary.localGrantActive, true);
+  await cloud.revokeCloudLibraryConsent();
+  assert.equal(cloud.state.cloudLibrary.pendingRevoke, true);
+  assert.equal(cloud.state.cloudLibrary.localGrantActive, false);
+});
+
 function stubServer(session, checkAt) {
   const calls = [];
   const answers = { session, check: { fresh: true, at: iso(checkAt), error: null }, episodes: { a: { state: "published", differs: [] } } };

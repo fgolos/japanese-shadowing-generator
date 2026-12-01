@@ -1147,5 +1147,9 @@ module.exports = {
   createBackup,
   verifySnapshot,
   restoreSnapshot,
-  assertAbsolute
+  assertAbsolute,
+  assertSafeDestination,
+  assertSourcesOutsideRepository,
+  assertNoReparseAncestors,
+  assertSafeComponent
 };

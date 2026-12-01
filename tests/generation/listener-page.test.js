@@ -1,6 +1,6 @@
 "use strict";
 
-// The iPhone listener (issue #59, phase C1): the playback controller (listener/js/player.js) with a fake audio element, and
+// The iPhone listener (issue #59, phase ): the playback controller (listener/js/player.js) with a fake audio element, and
 // the page (listener/index.html + js/app.js) in jsdom against the local Supabase mock and a fake media element.
 // No real Supabase, no real audio, no network beyond loopback. jsdom has no media engine, so the events below are the ones a
 // browser fires; real playback, widths and orientation are covered by the separate real-browser smoke run.
@@ -1525,17 +1525,17 @@ test("the current line is highlighted as the recording plays, and a tap on a lin
     page.$("np-toggle").click();
     assert.equal(page.audio().paused, true);
     const plays = page.media.plays;
-    lineOf(page, "a").click();
-    assert.equal(page.audio().currentTime, 0);
+    lineOf(page, "c").click();
     await until(() => !page.audio().paused, "playback after a tap");
+    assert.equal(page.audio().currentTime, 200, "resumes at the selected noninitial line");
     assert.equal(page.media.plays, plays + 1);
     assert.equal(page.signCalls(), 1, "no new link was needed");
 
     // The player's own controls work as before.
     page.$("np-forward").click();
-    assert.equal(page.audio().currentTime, 15);
+    assert.equal(page.audio().currentTime, 215);
     page.$("np-back").click();
-    assert.equal(page.audio().currentTime, 0);
+    assert.equal(page.audio().currentTime, 200);
   });
 });
 

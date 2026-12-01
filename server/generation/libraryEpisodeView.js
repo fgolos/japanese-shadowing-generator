@@ -215,7 +215,7 @@ function searchLibrary(entries, params, catalogIndex) {
         const versionState = options.versionStates ? options.versionStates[entry.lessonId] : undefined;
         const revision = versionState && versionState.revision;
         return toLibraryRecord(entry, revision, versionState);
-      })
+      }).concat(options.canonicalRecords || [])
   ).filter((record) => (!options.playableOnly || record.playable)
     && (!options.studyReadyOnly || record.studyReady)
     && (goal === "any" || record.goal === goal)

@@ -1648,6 +1648,9 @@
     }
     state.reuseSource = {
       lessonId: source.lessonId,
+      revision: source.revision || null,
+      switchId: source.switchId || null,
+      cloudReadOnly: source.cloudReadOnly === true,
       displayName: source.displayName,
       limitations: model.limitations,
       previousVersionAvailable: Boolean(source.previousVersionAvailable)
@@ -1731,7 +1734,10 @@
     state.isLoadingSourceInputs = true;
 
     try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs");
+      const revision = request && request.revision;
+      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs"
+        + (revision ? "?rev=" + encodeURIComponent(revision) : "")
+        + (request?.switchId ? "&switchId=" + encodeURIComponent(request.switchId) : ""));
       let payload = null;
       try {
         payload = await response.json();
@@ -1754,8 +1760,21 @@
         return;
       }
 
+      if (normalizedLessonId.startsWith("cloud-") && Number.isFinite(payload.expiresAt)) {
+        const forget = () => {
+          if (state.reuseSource?.lessonId === normalizedLessonId) globalScope.location.replace("/create");
+        };
+        globalScope.setTimeout(forget, Math.max(0, payload.expiresAt - Date.now()));
+        if (globalScope.BroadcastChannel) {
+          const channel = new globalScope.BroadcastChannel("learning-owner-session");
+          channel.onmessage = event => { if (event.data === "ended") { channel.close(); forget(); } };
+        }
+      }
       openCreateEpisodeWithReusedInputs(payload.sourceInputs, {
         lessonId: normalizedLessonId,
+        revision: payload.revision,
+        switchId: payload.switchId,
+        cloudReadOnly: normalizedLessonId.startsWith("cloud-") && payload.canReplace !== true,
         displayName,
         previousVersionAvailable
       });
@@ -1882,7 +1901,7 @@
     applyRoute(initialRoute, { skipHistoryPush: true });
     // Replace the initial history entry before asynchronous startup can race with navigation.
     applyRoute(initialRoute, { historyMode: "replace" });
-    const reuseRequest = reuseInputsOnOpen ? { lessonId: reuseInputsOnOpen } : null;
+    const reuseRequest = reuseInputsOnOpen ? { lessonId: reuseInputsOnOpen, revision: episodeQuery.get("rev"), switchId: episodeQuery.get("switchId") } : null;
     state.pendingReuseRequest = reuseRequest;
 
     await applyMode({ skipViewSwitch: true });
@@ -1905,6 +1924,7 @@
     try {
       const response = await fetch("/api/runtime-modes");
       const payload = response.ok ? await response.json() : null;
+      state.cloudLibraryEnabled = Boolean(payload && payload.cloudLibraryEnabled);
       if (payload && payload.status === "ok") {
         runtime = {
           appMode: String(payload.appMode || ""),
@@ -3375,8 +3395,9 @@
     // Replacing an episode is offered only while its inputs are being reused.
     if (dom.regenerateBtn) {
       dom.regenerateBtn.hidden = !state.reuseSource;
-      dom.regenerateBtn.disabled = !ready || !state.reuseSource;
-      dom.regenerateBtn.textContent = "Создать это занятие заново";
+      const readOnly = Boolean(state.reuseSource && state.reuseSource.cloudReadOnly);
+      dom.regenerateBtn.disabled = !ready || !state.reuseSource || readOnly;
+      dom.regenerateBtn.textContent = readOnly ? "Для замены требуется облачное согласие" : "Создать это занятие заново";
     }
   }
 
@@ -3995,7 +4016,18 @@
       },
       body: JSON.stringify(requestPayload)
     };
-    const response = regenerateLessonId
+    const cloudReplace = regenerateLessonId.startsWith("cloud-");
+    const base = options?.catalogBase;
+    if (cloudReplace || (!regenerateLessonId && state.cloudLibraryEnabled)) {
+      if (globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
+      const config = await fetch("/api/publish/config");
+      if (!config.ok) throw new Error("Облачная библиотека недоступна.");
+      requestInit.headers["X-Publish-Token"] = (await config.json()).token;
+    }
+    const response = cloudReplace
+      ? await fetch("/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1&rev="
+        + encodeURIComponent(base?.revision || "") + "&switchId=" + encodeURIComponent(base?.switchId || ""), requestInit)
+      : regenerateLessonId
       ? await fetch(
         "/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1",
         requestInit
@@ -4106,6 +4138,7 @@
         ownTextSnapshot: snapshot,
         sourceRevision: previousOwnTextConfirmation.sourceRevision,
         requestPayload: previousPayload,
+        catalogBase: previousRequest.catalogBase,
         regenerateLessonId: previousRequest.regenerateLessonId
       });
       return;
@@ -4123,6 +4156,7 @@
     }
     await startGeneration({
       regenerateLessonId: previousRequest.regenerateLessonId,
+      catalogBase: previousRequest.catalogBase,
       requestPayload: previousRequest.requestPayload
     });
   }
@@ -4133,7 +4167,9 @@
       return;
     }
     if (dom.regenerateConfirmMessage) {
-      dom.regenerateConfirmMessage.textContent = "Содержимое занятия "
+      dom.regenerateConfirmMessage.textContent = reuse.lessonId.startsWith("cloud-")
+        ? "Создать новую версию в облачной библиотеке? Прежняя останется доступна до проверки новой версии."
+        : "Содержимое занятия "
         + (reuse.displayName ? "\u00ab" + reuse.displayName + "\u00bb" : "(исходного)")
         + " будет заменено новой версией, созданной по этой форме. Ссылка, название, избранное и дата создания останутся прежними. "
         + "Текущая версия сохранится, и её можно будет вернуть один раз."
@@ -4210,8 +4246,12 @@
     });
 
     state.enteredTopic = text;
+    const catalogBase = regenerateLessonId.startsWith("cloud-")
+      ? (retryPayload ? options.catalogBase : { revision: state.reuseSource?.revision, switchId: state.reuseSource?.switchId })
+      : null;
     state.lastGenerationRequest = {
       requestPayload,
+      catalogBase,
       regenerateLessonId
     };
     state.isGenerating = true;
@@ -4221,13 +4261,13 @@
     resetProgressDisplay();
     clearErrors();
 
-    await generateMilestone2Lesson(requestPayload, { regenerateLessonId });
+    await generateMilestone2Lesson(requestPayload, { regenerateLessonId, catalogBase });
   }
 
   async function generateMilestone2Lesson(requestPayload, options) {
     const regenerateLessonId = options && options.regenerateLessonId ? String(options.regenerateLessonId) : "";
     try {
-      const payload = await requestGenerationWithProgress(requestPayload, { regenerateLessonId });
+      const payload = await requestGenerationWithProgress(requestPayload, options);
       renderProgressMilestonesFromLog(payload && payload.generationLog);
 
       if (!payload || payload.status !== "ok") {
@@ -4305,6 +4345,13 @@
         return;
       }
 
+      if (payload.cloudLibraryStatus) {
+        showErrors([payload.cloudLibraryStatus === "pending"
+          ? "Занятие сохранено для передачи. Оно появится в облачной библиотеке после проверки. Повторно создавать его не нужно."
+          : "Локальный пакет сохранён, но ещё не передан. Проверьте ожидающие операции в облачной библиотеке. Не запускайте создание повторно."],
+        { checkLibrary: true });
+        return;
+      }
       const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
       if (!normalizedResponse.lesson) {
         showErrors(

@@ -64,6 +64,36 @@ async function withServer(fn) {
   }
 }
 
+test("restarted desktop refuses local mutations of a cloud-owned lesson even with cloud disabled", async (t) => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "cloud-owned-route-"));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const libraryRoot = path.join(root, "library");
+  const first = createLibraryStore({ libraryRoot });
+  const input = pkg({ title: "Synthetic owned lesson", speech: "mock", generation: "mock" });
+  const { lessonId } = await first.saveLessonPackage(input, { cloudLibraryOwned: true });
+  const local = await first.saveLessonPackage(input);
+  const restarted = createLibraryStore({ libraryRoot });
+  const server = createAppServer({
+    env: { CLOUD_LIBRARY_ENABLED: "0", ARTIFACT_ROOT: path.join(root, "artifacts"),
+      STUDY_CONTEXT_PATH: path.join(root, "study.json"), PUBLICATION_ROOT: path.join(root, "publication") },
+    libraryStore: restarted
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/library/lessons/`;
+  for (const [method, suffix] of [["PATCH", ""], ["POST", "/restore-previous"], ["DELETE", ""]]) {
+    const result = await fetch(endpoint + lessonId + suffix, {
+      method, headers: { "Content-Type": "application/json" },
+      ...(method === "PATCH" ? { body: JSON.stringify({ isFavorite: true }) } : {})
+    });
+    assert.equal(result.status, 409, method);
+    assert.deepEqual((await result.json()).errorCodes, ["LIBRARY_CLOUD_OWNED"]);
+  }
+  await assert.rejects(restarted.replaceLessonPackage(lessonId, input), { code: "LIBRARY_CLOUD_OWNED" });
+  assert.deepEqual((await restarted.readLesson(lessonId)).audioBuffer, AUDIO);
+  assert.equal((await fetch(endpoint + local.lessonId, { method: "DELETE" })).status, 200);
+});
+
 test("the audio endpoint streams the saved MP3 with the right headers, and HEAD sends none of the body", async () => {
   await withServer(async ({ origin, store }) => {
     const { lessonId } = await store.saveLessonPackage(pkg({ title: "Real", speech: "azure", generation: "real", study }));

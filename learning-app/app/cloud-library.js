@@ -52,6 +52,7 @@
 
     let token = null;
     let config = null;
+    let cloudLibraryToken = null;
     const state = {
       loaded: false,          // the server has answered at least once
       configured: false,      // SUPABASE_URL, key and e-mail are set in .env
@@ -62,7 +63,8 @@
       check: { fresh: false, at: null, error: null },
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
-      message: ""             // the last problem, in Russian, for the account bar
+      message: "",            // the last problem, in Russian, for the account bar
+      cloudLibrary: { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] }
     };
 
     async function request(method, path, body) {
@@ -138,11 +140,14 @@
     async function load() {
       try {
         await loadConfig();
-        if (state.configured) apply(await request("GET", "/api/publish/cloud-status"));
+        if (state.configured) {
+          apply(await request("GET", "/api/publish/cloud-status"));
+        }
         state.message = "";
       } catch (error) {
         state.message = error.userMessage || "";
       }
+      await loadCloudLibrary();
       state.loaded = true;
       onChange();
     }
@@ -170,6 +175,7 @@
         await loadConfig();
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
+        await loadCloudLibrary();
         if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
         else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
@@ -180,8 +186,11 @@
       await loadConfig();
       const payload = await request("POST", "/api/publish/login", { password: password });
       state.session = payload.session;
+      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      onChange();
       state.message = "";
       watchExpiry();
+      await loadCloudLibrary();
       onChange();
       return payload.session;
     }
@@ -190,6 +199,13 @@
       return work("logout", async function () {
         const payload = await request("POST", "/api/publish/logout", {});
         state.session = payload.session;
+        if (typeof window !== "undefined" && window.BroadcastChannel) {
+          const signal = new window.BroadcastChannel("learning-owner-session");
+          signal.postMessage("ended");
+          signal.close();
+        }
+        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+        onChange();
         watchExpiry();
         apply(await request("GET", "/api/publish/cloud-status"));
       });
@@ -246,7 +262,84 @@
       return "Статусы не проверены.";
     }
 
-    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers, state, config: function () { return config; } };
+    async function loadCloudLibrary() {
+      try {
+        const status = await callFetch("/api/cloud-library/status", { method: "GET", headers: {} }).then(function (response) { return response.json(); });
+        if (status && status.status !== "error") {
+          state.cloudLibrary = {
+            enabled: Boolean(status.enabled),
+            consentAccepted: Boolean(status.consentAccepted),
+            localGrantActive: Boolean(status.localGrantActive),
+            consent: status.consent || null,
+            pendingRevoke: Boolean(status.pendingRevoke),
+            corruptQueueCount: Number(status.corruptQueueCount) || 0,
+            pendingIntentCount: Number(status.pendingIntentCount) || 0,
+            pendingOperations: Array.isArray(status.pendingOperations) ? status.pendingOperations : []
+          };
+          onChange();
+        } else throw new Error("status");
+      } catch (_error) {
+        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, unavailable: true, consentAccepted: false, pendingOperations: [] };
+        onChange();
+      }
+    }
+
+    async function cloudLibraryRequest(method, path, body) {
+      await loadConfig();
+      cloudLibraryToken = token;
+      const response = await callFetch(path, {
+        method: method,
+        headers: { "Content-Type": "application/json", "X-Publish-Token": cloudLibraryToken || "" },
+        body: JSON.stringify(body || {})
+      });
+      let payload = await response.json().catch(function () { return null; });
+      if (!response.ok || !payload || payload.status === "error") {
+        throw { code: (payload && payload.code) || "CLOUD_LIBRARY_ERROR", userMessage: (payload && payload.userMessage) || "Облачная операция не выполнена." };
+      }
+      return payload;
+    }
+
+    async function acceptCloudLibraryConsent() {
+      await loadCloudLibrary();
+      await cloudLibraryRequest("POST", "/api/cloud-library/consent", { accepted: true, categories: [
+        "private_episode_audio",
+        "source_text_and_images",
+        "generation_script_sync_and_metadata",
+        "study_context_and_source_settings",
+        "diagnostics"
+      ] });
+      await loadCloudLibrary();
+    }
+
+    async function revokeCloudLibraryConsent() {
+      try {
+        await cloudLibraryRequest("POST", "/api/cloud-library/consent/revoke", { revoked: true });
+      } catch (error) {
+        await loadCloudLibrary();
+        if (state.cloudLibrary.pendingRevoke) return;
+        throw error;
+      }
+      await loadCloudLibrary();
+    }
+
+    async function stageCloudLibraryEpisode(lessonId) {
+      await loadCloudLibrary();
+      return cloudLibraryRequest("POST", "/api/cloud-library/episodes/stage", { lessonId: lessonId });
+    }
+
+    async function retryCloudLibraryOperation(operationId) {
+      await cloudLibraryRequest("POST", "/api/cloud-library/operations/retry", { operationId: operationId });
+      await loadCloudLibrary();
+    }
+
+    async function reconcileCloudLibraryOperation(operationId) {
+      return cloudLibraryRequest("POST", "/api/cloud-library/operations/reconcile", { operationId: operationId });
+    }
+
+    return { load, refresh, login, logout, request, loadConfig, describe, summary, signedIn, fresh, canRemove, canCheckLeftovers,
+      loadCloudLibrary, acceptCloudLibraryConsent, revokeCloudLibraryConsent, stageCloudLibraryEpisode,
+      retryCloudLibraryOperation, reconcileCloudLibraryOperation, cloudLibraryRequest,
+      state, config: function () { return config; } };
   }
 
   return { create, STATE_TEXT, DIFF_LABELS, timeLabel };

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { ORIGINAL_FILES, SOURCE_MANIFEST, parseSourceManifest } = require("../cloudLibrary/cloudLibraryPackage");
 const { isStructurallyValidNormalizedImage } = require("./episodeInputContract");
 const { normalizeStudyMetadata, readStudyMetadata } = require("./studySelection");
 const { buildEpisodeV1 } = require("./episodeV1Contract");
@@ -29,6 +30,7 @@ const LIBRARY_ERROR_CODES = {
   LESSON_REPLACE_FAILED: "LIBRARY_LESSON_REPLACE_FAILED",
   LESSON_RESTORE_FAILED: "LIBRARY_LESSON_RESTORE_FAILED",
   PREVIOUS_VERSION_NOT_FOUND: "LIBRARY_PREVIOUS_VERSION_NOT_FOUND",
+  CLOUD_OWNED: "LIBRARY_CLOUD_OWNED",
   AUDIO_NOT_FOUND: "LIBRARY_AUDIO_NOT_FOUND",
   REVISION_NOT_FOUND: "LIBRARY_REVISION_NOT_FOUND"
 };
@@ -1379,7 +1381,44 @@ function createLibraryStore(options) {
     await writePackageVersions(lessonDir, versions);
   }
 
-  async function saveLessonPackage(input) {
+  async function isCloudLibraryOwned(lessonId) {
+    try {
+      await fsp.lstat(path.join(getLessonDir(lessonId), "cloud-library-owned"));
+      return true;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  }
+
+  async function requireLocalOwnership(lessonId) {
+    if (await isCloudLibraryOwned(lessonId)) {
+      throw createError(LIBRARY_ERROR_CODES.CLOUD_OWNED, "Cloud library episodes cannot be changed through the local library.");
+    }
+  }
+
+  async function getCloudLibraryBinding(lessonId) {
+    const raw = await fsp.readFile(path.join(getLessonDir(lessonId), "cloud-library-owned"), "utf8");
+    return raw ? JSON.parse(raw) : null;
+  }
+
+  // Called under the consent/save lock. An interrupted write can exist before its final rename.
+  async function isCloudLibrarySaveAbsent(lessonId) {
+    const id = validateLessonId(lessonId);
+    for (let dir = libraryRoot; ; dir = path.dirname(dir)) {
+      try {
+        const stat = await fsp.lstat(dir);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+      } catch (e) { if (e.code !== "ENOENT") throw e; }
+      if (dir === path.dirname(dir)) break;
+    }
+    let names;
+    try { names = await fsp.readdir(libraryRoot); }
+    catch (e) { if (e.code === "ENOENT") return true; throw e; }
+    return !names.some(n => n.toLowerCase() === id.toLowerCase() || n.toLowerCase().startsWith(`.tmp-${id.toLowerCase()}-`));
+  }
+
+  async function saveLessonPackage(input, { cloudLibraryOwned = false, cloudLibraryBinding = null, lessonId: reservedId } = {}) {
     const storageKind = validatePackageInput(input);
     const preparedSourceInputs = prepareSourceInputsForStorage(input.sourceInputs);
     const study = prepareStudyForStorage(input.study);
@@ -1396,7 +1435,7 @@ function createLibraryStore(options) {
     } = input;
     
     // Generate and validate lessonId
-    const lessonId = generateId();
+    const lessonId = reservedId || generateId();
     const validatedId = validateLessonId(lessonId); // Will throw if invalid format
     
     const now_iso = new Date(now()).toISOString();
@@ -1447,6 +1486,10 @@ function createLibraryStore(options) {
         preparedSourceInputs,
         study
       });
+
+      if (cloudLibraryOwned) {
+        await fsp.writeFile(path.join(tempDir, "cloud-library-owned"), cloudLibraryBinding ? JSON.stringify(cloudLibraryBinding) : "", { flag: "wx" });
+      }
 
       // Test hook: allow test to inject failure before rename
       if (onBeforeRename) {
@@ -1520,7 +1563,7 @@ function createLibraryStore(options) {
     }
   }
 
-  async function listLessons() {
+  async function listLessons({ localOnly = false } = {}) {
     try {
       return await withIndexLock(async () => {
         const index = await readIndex();
@@ -1534,6 +1577,7 @@ function createLibraryStore(options) {
           }
 
           const lessonId = String(entry && entry.lessonId || "").trim();
+          if (localOnly && lessonId && await isCloudLibraryOwned(lessonId)) continue;
           const lessonDir = lessonId ? getLessonDir(lessonId) : null;
           const enriched = lessonDir
             ? await enrichIndexEntryStatsFromFiles(entry, await resolveActivePackageDirForListing(lessonDir))
@@ -1591,6 +1635,8 @@ function createLibraryStore(options) {
 
         const versions = await readPackageVersions(lessonDir);
         const record = await readPackageRecord(validatedId, resolveVersionDir(lessonDir, versions.activeVersionId));
+        record.activeVersionId = versions.activeVersionId;
+        record.previousVersionId = versions.previousVersionId;
         record.hasPreviousVersion = versions.previousVersionId !== null;
         record.customDisplayName = await readCustomDisplayName(validatedId);
         return record;
@@ -1601,6 +1647,51 @@ function createLibraryStore(options) {
       }
       throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, `Failed to read lesson: ${error && error.message}`);
     }
+  }
+
+  // Pin one version under the same lock as replacement/restore. Never enumerate
+  // an episode folder: only originals written by writePackageFiles are eligible.
+  async function readCloudLibraryOriginals(lessonId) {
+    const id = validateLessonId(lessonId);
+    return withLessonLock(id, async () => {
+      try {
+        async function expectPath(target, directory, optional = false) {
+          let stat;
+          try { stat = await fsp.lstat(target); } catch (error) {
+            if (optional && error.code === "ENOENT") return false;
+            throw error;
+          }
+          if (stat.isSymbolicLink() || !(directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1)) {
+            throw new Error("Unsafe package path.");
+          }
+          return true;
+        }
+        const lessonDir = getLessonDir(id);
+        await expectPath(lessonDir, true);
+        await expectPath(path.join(lessonDir, PACKAGE_VERSIONS_FILE), false, true);
+        const { activeVersionId } = await readPackageVersions(lessonDir);
+        const dir = resolveVersionDir(lessonDir, activeVersionId);
+        if (dir !== lessonDir) {
+          await expectPath(path.join(lessonDir, PACKAGE_VERSIONS_DIR), true);
+          await expectPath(dir, true);
+        }
+        const files = new Map();
+        async function add(name, optional) {
+          const target = path.join(dir, name);
+          if (await expectPath(target, false, optional)) files.set(name, await fsp.readFile(target));
+        }
+        for (const name of ORIGINAL_FILES) await add(name);
+        await add(STUDY_FILE, true);
+        if (await expectPath(path.join(dir, SOURCE_INPUTS_DIR), true, true)) {
+          await add(SOURCE_MANIFEST);
+          const manifest = parseSourceManifest(files.get(SOURCE_MANIFEST));
+          for (const entry of manifest.input.images) await add(`${SOURCE_INPUTS_DIR}/${entry.fileName}`);
+        }
+        return files;
+      } catch {
+        throw createError(LIBRARY_ERROR_CODES.LESSON_READ_FAILED, "Unable to snapshot original episode package.");
+      }
+    });
   }
 
   async function inspectLessonPackagesForBackup(lessonId) {
@@ -1941,6 +2032,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
         const versionsBefore = await readPackageVersions(lessonDir);
 
@@ -2027,6 +2119,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
         const versionsBefore = await readPackageVersions(lessonDir);
         if (versionsBefore.previousVersionId === null) {
@@ -2229,7 +2322,7 @@ function createLibraryStore(options) {
 
   // The active revision and availability of optional actions for the lean library view.
   // Only small version pointers and the source-input manifest are read; episode content is not loaded.
-  async function listLessonVersionStates() {
+  async function listLessonVersionStates({ localOnly = false } = {}) {
     try {
       const index = await readIndex();
       const states = {};
@@ -2238,6 +2331,7 @@ function createLibraryStore(options) {
         if (!lessonId || (entry && entry.deletedAt)) {
           continue;
         }
+        if (localOnly && await isCloudLibraryOwned(lessonId)) continue;
         try {
           const versions = await readPackageVersions(getLessonDir(lessonId));
           const activePackageDir = resolveVersionDir(getLessonDir(lessonId), versions.activeVersionId);
@@ -2265,6 +2359,7 @@ function createLibraryStore(options) {
       const lessonDir = getLessonDir(validatedId);
 
       return await withLessonLock(validatedId, async () => {
+        await requireLocalOwnership(validatedId);
         await assertLessonDirExists(lessonDir, validatedId);
 
         // Hard delete: remove the folder (every version and all saved source
@@ -2313,6 +2408,7 @@ function createLibraryStore(options) {
 
       return await withLessonLock(validatedId, () => withIndexLock(async () => {
         // Read index and find the lesson entry
+        await requireLocalOwnership(validatedId);
         const indexContent = await readIndex();
         const lessonEntry = (indexContent.lessons || []).find(entry => entry.lessonId === validatedId);
 
@@ -2389,12 +2485,16 @@ function createLibraryStore(options) {
   return {
     libraryRoot,
     saveLessonPackage,
+    isCloudLibraryOwned,
+    getCloudLibraryBinding,
+    isCloudLibrarySaveAbsent,
     replaceLessonPackage,
     restorePreviousLessonVersion,
     getLessonVersionState,
     listLessons,
     listLessonVersionStates,
     readLesson,
+    readCloudLibraryOriginals,
     inspectLessonPackagesForBackup,
     inspectLibraryForBackup,
     readLessonTranscript,

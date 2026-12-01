@@ -73,7 +73,7 @@ const revisionOf = (sha256) => String(sha256).slice(0, REVISION_LENGTH);
 async function inspectEpisodes({ libraryStore, approvalStore, onlyIds }) {
   const approvals = (await approvalStore.read()).approvals;
   const wanted = Array.isArray(onlyIds) ? new Set(onlyIds) : null;
-  const entries = (await libraryStore.listLessons()).filter((entry) => !wanted || wanted.has(entry.lessonId));
+  const entries = (await libraryStore.listLessons({ localOnly: true })).filter((entry) => !wanted || wanted.has(entry.lessonId));
   const rows = [];
   for (const entry of entries) {
     const record = toLibraryRecord(entry);

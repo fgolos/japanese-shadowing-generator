@@ -92,6 +92,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   const jobs = new Map();
   let owner = null; // { remote, target, email, openedAt, lastUsedAt, busy, dead, timer }: the one signed-in owner
   let signingIn = false;
+  let loginFence = 0;
   let epochs = 0; // numbers each sign-in, so a catalog read is known to belong to one of them
   let snapshot = null; // the last live catalog read: { rows, at, epoch }
   let snapshotError = null;
@@ -278,9 +279,11 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   async function login({ password }) {
     const cfg = requireConfig();
     if (alive(owner)) return sessionView();
+    if (owner?.busy) throw new PublishError(CODES.BUSY, "Previous owner session is still in use.");
     if (signingIn) throw new PublishError(CODES.BUSY, "A sign-in is already in progress.");
     checkAttempts();
     signingIn = true;
+    const fence = loginFence;
     try {
       if (owner && owner.busy === 0) await closeOwner(owner);
       const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl });
@@ -291,6 +294,10 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         if (error && (error.code === CODES.AUTH || error.code === CODES.NOT_OWNER)) failures.push(clock());
         throw error;
       }
+      if (fence !== loginFence) {
+        await remote.signOut();
+        throw new PublishError(CODES.AUTH, "Sign-in was cancelled.");
+      }
       owner = { epoch: (epochs += 1), remote, target, email: cfg.email, openedAt: clock(), lastUsedAt: clock(), busy: 0, dead: false, timer: null };
       armOwnerTimer(owner);
       return sessionView();
@@ -300,6 +307,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   }
 
   async function logout() {
+    loginFence++;
     if (!owner) return sessionView();
     if (owner.busy > 0) throw new PublishError(CODES.BUSY, "A publication is in progress; sign out when it has finished.");
     await closeOwner(owner);
@@ -307,6 +315,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   }
 
   const closeAll = async () => {
+    loginFence++;
     await closeOwner(owner);
     await Promise.all([...operations.keys()].map(removeOperation));
   };
@@ -714,7 +723,45 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     await removeOperation(String(operationId || ""));
   }
 
-  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll, STATUS, UUID_PATTERN };
+  function commitCloudLibraryOperation(operation, readFile) {
+    return useOwner((o) => o.remote.commitCloudLibraryOperation(operation, readFile));
+  }
+
+  function reconcileCloudLibraryOperation(operation) {
+    return cloudRead("reconcileCloudLibraryOperation", operation);
+  }
+
+  function readCloudLibraryActive(episodeId, binding) {
+    return cloudRead("readCloudLibraryCatalogActive", episodeId, binding);
+  }
+
+  // Reads (including the background worker's consent/status checks) must not extend idle expiry.
+  async function cloudRead(method, ...args) {
+    const o = liveOwner();
+    const result = await o.remote[method](...args);
+    if (o !== liveOwner()) throw new PublishError(CODES.SESSION, "Owner session changed.");
+    if (method === "getCloudLibraryIdentity") return { ...result,
+      expiresAt: Math.min(result.expiresAt, o.openedAt + ownerMaxMs, o.lastUsedAt + ownerIdleMs) };
+    return result;
+  }
+  function acceptCloudLibraryConsent(categories, binding) {
+    return useOwner((o) => o.remote.acceptCloudLibraryConsent(categories, binding));
+  }
+  function revokeCloudLibraryConsent(binding) {
+    return useOwner((o) => o.remote.revokeCloudLibraryConsent(binding));
+  }
+
+  return { describeConfig, episodeStatus, approve, login, logout, session: sessionView, cloudStatus, refreshStatuses, plan, planUnpublish, startJob, job, cancel, closeAll,
+    commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent,
+    getCloudLibraryIdentity: (...args) => cloudRead("getCloudLibraryIdentity", ...args),
+    readCloudLibraryConsent: (...args) => cloudRead("readCloudLibraryConsent", ...args),
+    readCloudLibraryCatalogPointer: (...args) => cloudRead("readCloudLibraryCatalogPointer", ...args),
+    listCloudLibraryCatalog: () => cloudRead("listCloudLibraryCatalog"),
+    readCloudLibraryRevision: (...args) => cloudRead("readCloudLibraryRevision", ...args),
+    readCloudLibraryPackage: (...args) => cloudRead("readCloudLibraryPackage", ...args),
+    rollbackCloudLibraryOperation: op => useOwner(o => o.remote.rollbackCloudLibraryOperation(op)),
+    STATUS, UUID_PATTERN
+  };
 }
 
 module.exports = { createPublishService, readConfig, DEFAULT_LISTENER_URL, OWNER_IDLE_MS, OWNER_MAX_MS, REMOVE_CONFIRMATION };
