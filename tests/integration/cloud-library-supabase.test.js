@@ -14,6 +14,7 @@ const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibrarySt
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
 const { fixtureProject, claimFixture, assertGatewayBindings } = require("./disposable-supabase");
 const { classify } = require("./storage-response");
+const { denial, checkPreConsent, checkStorageWrites } = require("./storage-write-check");
 
 test("Storage denial requires a recognized response and the correct actor", () => {
   const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
@@ -25,6 +26,37 @@ test("Storage denial requires a recognized response and the correct actor", () =
     [404, { statusCode: 404, error: "Not Found", message: "Route missing" }]]) {
     assert.equal(classify("stranger", status, payload), "unexpected");
   }
+});
+
+test("Storage denial for a write must explain the case under test", () => {
+  const bucket = { statusCode: "404", error: "Bucket not found", message: "Bucket not found" };
+  const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
+  const missing = { statusCode: "400", error: "Bad Request", message: "headers must have required property 'authorization'" };
+  const fence = message => ({ statusCode: "403", error: "Unauthorized", message });
+  assert.equal(denial("owner", 400, bucket, "new"), "unexpected");
+  assert.equal(denial("stranger", 400, hidden, "new"), "unexpected");
+  assert.equal(denial("stranger", 400, hidden, "existing"), "hidden-object");
+  assert.equal(denial("owner", 400, hidden, "existing"), "unexpected");
+  assert.equal(denial("owner", 400, fence("LIBRARY_REVISION_SEALED"), "new"), "unexpected");
+  assert.equal(denial("owner", 400, fence("LIBRARY_UPLOAD_NOT_AUTHORIZED"), "existing"), "unexpected");
+  assert.equal(denial("owner", 400, fence("LIBRARY_UPLOAD_NOT_AUTHORIZED"), "new"), "upload-not-authorized");
+  assert.equal(denial("owner", 403, fence("LIBRARY_REVISION_SEALED"), "existing"), "revision-sealed");
+  assert.equal(denial("anon", 400, missing, "new"), "missing-authorization");
+  assert.equal(denial("stranger", 400, missing, "new"), "unexpected");
+});
+
+test("Storage denial for a write rejects contradictory or incomplete error envelopes", () => {
+  const rls = { statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy" };
+  for (const [status, patch] of [[400, { statusCode: "500" }], [404, {}], [403, { code: "InternalError" }],
+    [400, { error: "not_found" }], [400, { statusCode: undefined }], [400, { statusCode: [403] }],
+    [400, { signedURL: "fixture" }], [200, {}], [503, {}]]) {
+    assert.equal(denial("owner", status, { ...rls, ...patch }, "new"), "unexpected");
+  }
+  assert.equal(denial("owner", 400, rls, "new"), "rls-denied");
+  assert.equal(denial("owner", 403, { ...rls, statusCode: 403, code: "AccessDenied" }, "new"), "rls-denied");
+  assert.equal(denial("stranger", 403, { ...rls, message: ["Access denied"] }, "existing"), "unexpected");
+  assert.equal(denial("owner", 403, { ...rls, message: "permission denied for table objects" }, "new"), "unexpected");
+  assert.equal(denial("owner", 403, rls, "existing"), "unexpected");
 });
 
 test("local fixture gate refuses ambient hosts, CI and remote Docker", () => {
@@ -113,9 +145,15 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const service = createCloudLibraryService({ env: { CLOUD_LIBRARY_ENABLED: "1" }, libraryStore, remote,
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"),
     consentPath: path.join(root, "consent.json") });
-  await service.acceptConsent(CONSENT_CATEGORIES);
   const mp3 = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
     "-codec:a", "libmp3lame", "-f", "mp3", "pipe:1"]);
+  const preConsentClient = createClient({ url, publishableKey });
+  const preConsentSession = await preConsentClient.signIn(email, password);
+  assert.equal(preConsentSession.user.id, ownerId);
+  try {
+    await checkPreConsent(t, { sql, publishableKey, token: preConsentSession.access_token, ownerId, mp3 });
+  } finally { await preConsentClient.signOut(); }
+  await service.acceptConsent(CONSENT_CATEGORIES);
   const text = "こんにちは";
   const episode = { format: "podcast_drill", episode_type: "active_production_drill", title: "Synthetic",
     topic: "Synthetic", language: "ja", sections: [{ id: "s", type: "setup", steps: [{
@@ -356,6 +394,8 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   await checkStorage("owner", token, ownerId);
   await checkStorage("stranger", other.access_token, stranger.id);
   await checkStorage("anon");
+  await checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId: stranger.id,
+    token, strangerToken: other.access_token, lessonId, revisionId: op.revisionId, mp3 });
   for (const auth of [other.access_token, undefined]) {
     await assert.rejects(acl.request("PATCH", `/rest/v1/library_catalog?episode_id=eq.${lessonId}`,
       { token: auth, body: { title: "Synthetic policy check" } }),
