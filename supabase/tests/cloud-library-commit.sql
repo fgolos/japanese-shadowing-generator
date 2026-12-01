@@ -55,7 +55,7 @@ begin
     begin
       insert into storage.objects(bucket_id,name,metadata) values ('private-library',prefix || 'study.json','{"size":12}');
       raise exception 'Committed inventory changed';
-    exception when check_violation then
+    exception when sqlstate '42501' then
       if sqlerrm <> 'LIBRARY_REVISION_SEALED' then raise; end if;
     end;
     if i = 1 then

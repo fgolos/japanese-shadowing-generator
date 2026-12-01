@@ -51,13 +51,17 @@ function denial(actor, status, payload, target, proof) {
   if (![400, 403].includes(status) || ![403, "403"].includes(payload.statusCode) ||
       !["Unauthorized", "AccessDenied"].includes(payload.error) ||
       ![undefined, "AccessDenied"].includes(payload.code)) return "unexpected";
+  // v1.26.4 maps 42501 to this fixed message, not to the trigger's SQLERRM.
+  if (actor !== "anon" && target === "existing" && proof?.sealedAudioVerified === true &&
+      (proof.method === "PUT" || (proof.method === "POST" && proof.upsert === true)) &&
+      payload.error === "Unauthorized" && payload.message === "new row violates row-level security policy") return "sealed-write-denied";
   if (target === "new" && /^new row violates row-level security policy(?: for table "objects")?$/i.test(payload.message)) return "rls-denied";
   if (actor === "owner" && target === "new" && payload.message === "LIBRARY_UPLOAD_NOT_AUTHORIZED") return "upload-not-authorized";
   if (actor === "owner" && target === "existing" && payload.message === "LIBRARY_REVISION_SEALED") return "revision-sealed";
   return "unexpected";
 }
 
-async function mutation(t, { publishableKey, actor, token, method, name, bytes, target, upsert = false, deleteRuledOut = false }) {
+async function mutation(t, { publishableKey, actor, token, method, name, bytes, target, upsert = false, deleteRuledOut = false, sealedAudioVerified = false }) {
   const headers = { apikey: publishableKey, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   if (method !== "DELETE") {
     headers["Content-Type"] = "audio/mpeg";
@@ -71,7 +75,7 @@ async function mutation(t, { publishableKey, actor, token, method, name, bytes, 
   if (type === "application/json") {
     try { body = await response.json(); } catch { assert.fail("Malformed Storage error envelope"); }
   } else await response.arrayBuffer();
-  const reason = denial(actor, response.status, body, target, { method, deleteRuledOut });
+  const reason = denial(actor, response.status, body, target, { method, upsert, deleteRuledOut, sealedAudioVerified });
   t.diagnostic(`${actor} ${method}${upsert ? " upsert" : ""}: HTTP ${response.status} result=${reason} ${errorSummary(body)}`);
   assert.ok(!response.ok && reason !== "unexpected", "Storage denial not established");
 }
@@ -108,6 +112,8 @@ async function checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId,
   const names = inventory();
   assert.ok(names.includes(audio) && names.every(name => name.startsWith(`${ownerId}/`)), "Unexpected synthetic inventory");
   assert.ok((await ownerRead(audio)).equals(mp3), "Initial audio bytes differ");
+  assert.equal(sql(`select exists(select from public.library_revisions where owner_id='${ownerId}'
+    and episode_id='${lessonId}' and revision='${revisionId}');`), "t", "Fixture revision is not sealed");
   const initialCatalog = catalogDigest();
   const hashes = new Map();
   for (const name of names) hashes.set(name, digest(await ownerRead(name)));
@@ -147,7 +153,8 @@ async function checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId,
       deleteRuledOut = proof.visible === true && onlyOtherBucketDeletes(proof.quals);
       assert.ok(deleteRuledOut, "Deployed RLS does not establish owner DELETE denial");
     }
-    try { await mutation(sub, { publishableKey, bytes: replacement, ...item, target: names.includes(item.name) ? "existing" : "new", deleteRuledOut }); }
+    try { await mutation(sub, { publishableKey, bytes: replacement, ...item, target: names.includes(item.name) ? "existing" : "new",
+      deleteRuledOut, sealedAudioVerified: item.name === audio }); }
     finally { await invariant(sub); }
   });
   await t.test("all original synthetic object bytes are unchanged", async sub => {

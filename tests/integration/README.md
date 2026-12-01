@@ -18,6 +18,8 @@ For write checks, `inner` is the response body's status, not the HTTP status. `e
 
 On single-object DELETE, [Storage v1.26.4](https://github.com/supabase/storage/blob/v1.26.4/src/storage/object.ts) returns `NoSuchKey` if no row was deleted. For this owner case only, the fixture requires exact audio immediately before and after the request, an unchanged inventory and proof that active RLS admits the owner to read the row but no deployed permissive DELETE/ALL policy admits it for deletion. This does not change owner read or upload expectations. A generic `DatabaseError` with no case-linked SQLSTATE and known cause remains unexplained, even if all the original bytes survived.
 
+The immutable revision fence raises SQLSTATE `42501` with `LIBRARY_REVISION_SEALED`. The SQL regression checks both; Storage v1.26.4 maps `42501` to `AccessDenied` with a fixed RLS message. On replace/upsert the HTTP test checks that envelope against a verified committed object and checks the protected state afterwards. This demonstrates denial, not which database rule produced a particular HTTP response. Earlier 500s were not traced to a specific SQLSTATE.
+
 The delayed replacement after rollback must return HTTP 409 with SQLSTATE `PT409` and message `LIBRARY_CATALOG_STALE`. A gateway timeout or a PostgreSQL serialization failure (`40001`) is not a successful stale-write check. On failure CI reports container images and counts of matching log lines, not raw request/database logs.
 
 Before opting in, verify that the VM is dedicated to this run, has no production access, uses its own local Docker socket and disks, and its Supabase ports are inaccessible outside the VM. The checks in the harness cannot establish these facts for you. If any prerequisite is missing, **stop**:

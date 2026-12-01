@@ -503,7 +503,7 @@ begin
     perform pg_advisory_xact_lock(hashtextextended(owner_text, 0));
     if exists (select from public.library_revisions r where r.episode_id = episode
       and r.owner_id::text = owner_text and r.revision = split_part(old.name, '/', 3)) then
-      raise exception 'LIBRARY_REVISION_SEALED' using errcode = '23514';
+      raise exception 'LIBRARY_REVISION_SEALED' using errcode = '42501';
     end if;
   end if;
   if tg_op = 'DELETE' then return old; end if;
@@ -520,7 +520,7 @@ begin
   end if;
   if exists (select from public.library_revisions r where r.owner_id::text = owner_text
     and r.episode_id = episode and r.revision = split_part(new.name, '/', 3)) then
-    raise exception 'LIBRARY_REVISION_SEALED' using errcode = '23514';
+    raise exception 'LIBRARY_REVISION_SEALED' using errcode = '42501';
   end if;
   return new;
 end;

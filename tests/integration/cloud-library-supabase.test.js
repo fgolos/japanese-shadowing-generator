@@ -65,6 +65,25 @@ test("Storage denial: hidden owner object only explains DELETE with independent 
   ]) assert.equal(denial("owner", status, payload, target, proof), "unexpected");
 });
 
+test("Storage denial: mapped 42501 for verified sealed replacement and upsert only", () => {
+  const mapped = { statusCode: "403", error: "Unauthorized", code: "AccessDenied", message: "new row violates row-level security policy" };
+  const put = { method: "PUT", sealedAudioVerified: true };
+  const upsert = { method: "POST", upsert: true, sealedAudioVerified: true };
+  const { code, ...legacy } = mapped;
+  for (const actor of ["owner", "stranger"]) {
+    assert.equal(denial(actor, 400, mapped, "existing", put), "sealed-write-denied");
+    assert.equal(denial(actor, 403, legacy, "existing", upsert), "sealed-write-denied");
+  }
+  for (const [status, payload, proof] of [
+    [400, mapped, { ...put, sealedAudioVerified: false }], [400, mapped, { ...upsert, upsert: false }],
+    [400, mapped, { ...put, method: "DELETE" }], [400, { ...mapped, error: "AccessDenied" }, put],
+    [400, { ...mapped, code: "DatabaseError" }, put], [400, { ...mapped, statusCode: 500 }, put],
+    [400, { ...mapped, message: 'new row violates row-level security policy for table "objects"' }, put],
+    [500, { statusCode: "500", code: "DatabaseError", error: "DatabaseError", message: "LIBRARY_REVISION_SEALED" }, put]
+  ]) assert.equal(denial("owner", status, payload, "existing", proof), "unexpected");
+  assert.equal(denial("anon", 400, mapped, "existing", put), "unexpected");
+});
+
 test("Storage denial for a write rejects contradictory or incomplete error envelopes", () => {
   const rls = { statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy" };
   for (const [status, patch] of [[400, { statusCode: "500" }], [404, {}], [403, { code: "InternalError" }],
