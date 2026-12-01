@@ -14,7 +14,7 @@ const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibrarySt
 const { createClient, assertPublishableKey } = require("../../listener/js/supabase-lite");
 const { fixtureProject, claimFixture, assertGatewayBindings } = require("./disposable-supabase");
 const { classify } = require("./storage-response");
-const { denial, checkPreConsent, checkStorageWrites } = require("./storage-write-check");
+const { denial, errorSummary, checkPreConsent, checkStorageWrites } = require("./storage-write-check");
 
 test("Storage denial requires a recognized response and the correct actor", () => {
   const hidden = { statusCode: "404", error: "not_found", message: "Object not found" };
@@ -57,6 +57,20 @@ test("Storage denial for a write rejects contradictory or incomplete error envel
   assert.equal(denial("stranger", 403, { ...rls, message: ["Access denied"] }, "existing"), "unexpected");
   assert.equal(denial("owner", 403, { ...rls, message: "permission denied for table objects" }, "new"), "unexpected");
   assert.equal(denial("owner", 403, rls, "existing"), "unexpected");
+});
+
+test("Storage denial diagnostics separate known error fields from the verdict without logging response data", () => {
+  const sealed = { statusCode: "500", error: "DatabaseError", message: "LIBRARY_REVISION_SEALED" };
+  assert.equal(errorSummary(sealed), "inner=500 error=DatabaseError code=absent messageTag=sealed");
+  assert.equal(denial("owner", 500, sealed, "existing"), "unexpected");
+  const hidden = { statusCode: 404, code: "NoSuchKey", error: "not_found", message: "Object not found" };
+  assert.equal(errorSummary(hidden), "inner=404 error=not_found code=NoSuchKey messageTag=object-not-found");
+  assert.equal(denial("owner", 400, hidden, "existing"), "unexpected");
+  const privateText = "synthetic-private-marker";
+  assert.equal(errorSummary({ statusCode: ["500"], code: privateText, error: [privateText],
+    message: `LIBRARY_REVISION_SEALED ${privateText}`, resource: privateText }),
+  "inner=other error=other code=other messageTag=other");
+  assert.equal(errorSummary(null), "inner=absent error=absent code=absent messageTag=other");
 });
 
 test("local fixture gate refuses ambient hosts, CI and remote Docker", () => {

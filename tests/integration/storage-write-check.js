@@ -10,6 +10,23 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 const encode = name => name.split("/").map(encodeURIComponent).join("/");
 const freshPath = subject => `${subject}/${randomUUID()}/${randomBytes(32).toString("hex")}/audio.mp3`;
 
+const errorTags = new Set(["AccessDenied", "Unauthorized", "DatabaseError", "InternalError", "Internal",
+  "NoSuchKey", "not_found", "NoSuchBucket", "Bucket not found", "ResourceAlreadyExists", "Duplicate"]);
+const messageTags = new Map([
+  ["LIBRARY_REVISION_SEALED", "sealed"], ["LIBRARY_UPLOAD_NOT_AUTHORIZED", "upload-not-authorized"],
+  ["new row violates row-level security policy", "rls"], ["Object not found", "object-not-found"],
+  ["Bucket not found", "bucket-not-found"], ["Internal Server Error", "internal"]
+]);
+
+// DatabaseError.message may contain a query or identifiers. Only emit exact, known labels.
+function errorSummary(body) {
+  const tag = value => value === undefined ? "absent" : errorTags.has(value) ? value : "other";
+  const status = body?.statusCode;
+  const inner = status === undefined ? "absent" :
+    (typeof status === "string" || typeof status === "number") && /^[45]\d\d$/.test(String(status)) ? status : "other";
+  return `inner=${inner} error=${tag(body?.error)} code=${tag(body?.code)} messageTag=${messageTags.get(body?.message) || "other"}`;
+}
+
 function denial(actor, status, payload, target) {
   if (!["owner", "stranger", "anon"].includes(actor) || !["new", "existing"].includes(target) ||
       !payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.message !== "string" ||
@@ -46,7 +63,7 @@ async function mutation(t, { publishableKey, actor, token, method, name, bytes, 
     try { body = await response.json(); } catch { assert.fail("Malformed Storage error envelope"); }
   } else await response.arrayBuffer();
   const reason = denial(actor, response.status, body, target);
-  t.diagnostic(`${actor} ${method}${upsert ? " upsert" : ""}: HTTP ${response.status} result=${reason}`);
+  t.diagnostic(`${actor} ${method}${upsert ? " upsert" : ""}: HTTP ${response.status} result=${reason} ${errorSummary(body)}`);
   assert.ok(!response.ok && reason !== "unexpected", "Storage denial not established");
 }
 
@@ -116,4 +133,4 @@ async function checkStorageWrites(t, { sql, publishableKey, ownerId, strangerId,
   });
 }
 
-module.exports = { denial, checkPreConsent, checkStorageWrites };
+module.exports = { denial, errorSummary, checkPreConsent, checkStorageWrites };
