@@ -165,6 +165,11 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const attempts = await Promise.allSettled(proposals.map(p => service.retryOperation(p.operationId)));
   assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
   const winner = proposals[attempts.findIndex(r => r.status === "fulfilled")];
+  const loserIndex = attempts.findIndex(r => r.status === "rejected");
+  assert.equal(attempts[loserIndex].reason?.code, "CLOUD_LIBRARY_CONFLICT");
+  const loser = await service.spoolStore.readOperation(proposals[loserIndex].operationId);
+  assert.equal(loser.state, "conflict");
+  assert.equal(loser.nextAttemptAt, null);
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
   assert.equal((await rpc(rpcBody))[0].operation_id, op.operationId, "lost acknowledgement replays the old receipt only");
   assert.equal(await remote.readCloudLibraryCatalogActive(lessonId), winner.revisionId);
@@ -197,10 +202,33 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   await assertRolledBack("initial rollback");
   const delayed = proposals.find(p => p !== winner);
   const delayedFile = path => service.spoolStore.readFile(delayed.operationId, path);
-  await assert.rejects(rpc({ ...rpcBody, p_operation_id: delayed.operationId, p_expected_revision: delayed.revisionId,
+  const receipts = () => ownerClient.request("GET",
+    `/rest/v1/library_operations?episode_id=eq.${lessonId}&select=*&order=operation_id`, { token: ownerSession.access_token });
+  const beforeStale = await receipts();
+  assert.equal(beforeStale.length, 3);
+  const stale = await fetch(`${url}/rest/v1/rpc/commit_library_operation`, { method: "POST", redirect: "error",
+    headers: { apikey: publishableKey, Authorization: `Bearer ${ownerSession.access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...rpcBody, p_operation_id: delayed.operationId, p_expected_revision: delayed.revisionId,
     p_expected_catalog_revision: op.revisionId, p_expected_switch_id: op.operationId,
     p_manifest_body: (await delayedFile("manifest.json")).toString("utf8"),
-    p_sync_body: (await delayedFile("transcript.json")).toString("utf8") }), /LIBRARY_CATALOG_STALE/);
+    p_sync_body: (await delayedFile("transcript.json")).toString("utf8") }) });
+  const staleBody = await stale.json().catch(() => null);
+  t.diagnostic(`delayed ABA: HTTP ${stale.status}, SQLSTATE ${/^[A-Z0-9]{5}$/.test(staleBody?.code) ? staleBody.code : "unavailable"}`);
+  assert.ok(stale.status === 409 && staleBody?.code === "PT409" && staleBody.message === "LIBRARY_CATALOG_STALE",
+    "Expected an exact stale-catalog response");
+  const receiptsUnchanged = async () => assert.ok(require("node:util").isDeepStrictEqual(await receipts(), beforeStale), "Receipt set changed");
+  await receiptsUnchanged();
+  await assertRolledBack("rejected delayed operation");
+  for (const committed of [op, winner]) {
+    const pkg = await remote.readCloudLibraryPackage(lessonId, committed.revisionId);
+    const textRows = await ownerClient.request("GET", `/rest/v1/library_transcripts?episode_id=eq.${lessonId}&revision=eq.${committed.revisionId}&select=body`, { token: ownerSession.access_token });
+    assert.ok(textRows.length === 1 && Buffer.from(textRows[0].body).equals(await service.spoolStore.readFile(committed.operationId, "transcript.json")),
+      "Listener transcript bytes changed");
+    for (const file of committed.files) {
+      assert.ok(pkg.files.get(file.relativePath)?.equals(await service.spoolStore.readFile(committed.operationId, file.relativePath)),
+        "immutable package bytes changed");
+    }
+  }
   assert.equal((await remote.reconcileCloudLibraryOperation(undo)).committed, true);
   assert.equal((await remote.rollbackCloudLibraryOperation(undo)).committed, true);
   await assert.rejects(remote.rollbackCloudLibraryOperation({ ...undo, operationId: randomUUID() }));
@@ -255,7 +283,8 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   await assert.rejects(consentRows(), e => [401, 403].includes(e.status));
   for (const [command, body] of [["accept_library_consent", { p_categories: CONSENT_CATEGORIES }],
     ["commit_library_operation", rpcBody]]) {
-    await assert.rejects(otherClient.request("POST", `/rest/v1/rpc/${command}`, { token: other.access_token, body }), /LIBRARY_OWNER_REQUIRED/);
+    await assert.rejects(otherClient.request("POST", `/rest/v1/rpc/${command}`, { token: other.access_token, body }),
+      e => e.status === 403 && e.code === "42501" && e.message === "LIBRARY_OWNER_REQUIRED");
   }
   const object = `private-library/${prefix}/audio.mp3`;
   const ownerObject = await fetch(`${url}/storage/v1/object/authenticated/${object}`, {
@@ -265,10 +294,16 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.deepEqual(Buffer.from(await ownerObject.arrayBuffer()), mp3);
   assert.ok((await acl.request("POST", `/storage/v1/object/sign/${object}`, { token, body: { expiresIn: 60 } })).signedURL);
   for (const auth of [other.access_token, undefined]) {
+    await assert.rejects(acl.request("PATCH", `/rest/v1/library_catalog?episode_id=eq.${lessonId}`,
+      { token: auth, body: { title: "Synthetic policy check" } }),
+    e => [401, 403].includes(e.status) && e.code === "42501");
     for (const [method, api, body] of [["GET", `authenticated/${object}`, undefined], ["POST", `sign/${object}`, { expiresIn: 60 }]]) {
       await assert.rejects(acl.request(method, `/storage/v1/object/${api}`, { token: auth, body }),
-        e => [400, 401, 403, 404].includes(e.status), `private object ${api.split("/")[0]} must be denied`);
+        e => [401, 403, 404].includes(e.status) || (e.status === 400 && /not found|does not exist|not authorized|unauthorized|access denied/i.test(e.message)), `private object ${api.split("/")[0]} must be denied`);
     }
+    assert.ok((await acl.request("GET", `/rest/v1/library_catalog?episode_id=eq.${lessonId}&select=title`,
+      { token }))[0].title === op.manifest.title, "catalog survived denied writes");
+    await receiptsUnchanged();
   }
   assert.deepEqual(await rows("library_catalog", token), [{ episode_id: lessonId }], "owner remains authorized");
   await otherClient.signOut();

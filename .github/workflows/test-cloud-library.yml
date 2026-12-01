@@ -48,4 +48,14 @@ jobs:
           export TEST_SUPABASE_PUBLIC_KEY
           cd "$GITHUB_WORKSPACE"
           trap 'cd "$RUNNER_TEMP/cloud-library-ci"; supabase stop --no-backup >/dev/null' EXIT
-          node --test tests/integration/cloud-library-supabase.test.js
+          if ! node --test tests/integration/cloud-library-supabase.test.js; then
+            # Only numeric counts and image versions leave the disposable fixture, never raw log lines.
+            for name in rest db; do
+              container="supabase_${name}_cloud-library-ci"
+              docker inspect --format '{{.Config.Image}}' "$container"
+              docker logs --tail 200 "$container" 2>&1 | awk '
+                /40001/{s++} /PT409/{p++} /[Tt]imeout|timing out/{t++}
+                END{printf "last <=200 lines: serialization=%d application_conflict=%d timeout=%d\n", s,p,t}'
+            done
+            exit 1
+          fi

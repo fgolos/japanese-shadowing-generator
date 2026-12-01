@@ -40,7 +40,11 @@ function libraryResponseError(r, commit = false) {
   }
   // PostgREST maps SQLSTATE to HTTP status. A generic serialization error (or
   // a generic HTTP 409) is not evidence that the catalog changed.
-  if (commit && body?.code === "40001" && body.message === "LIBRARY_CATALOG_STALE") return catalogConflict();
+  if (commit && r.status === 409 && body?.code === "PT409" && body.message === "LIBRARY_CATALOG_STALE") return catalogConflict();
+  if (commit && r.status === 409 && body?.code === "PT409" &&
+      ["LIBRARY_OPERATION_CONFLICT", "LIBRARY_REVISION_CONFLICT", "LIBRARY_TRANSCRIPT_CONFLICT", "LIBRARY_CATALOG_CONFLICT"].includes(body.message)) {
+    return Object.assign(new Error("Immutable cloud library data conflicts with this operation."), { code: "CLOUD_LIBRARY_IMMUTABLE_CONFLICT" });
+  }
   if (r.status >= 500) return new PublishError(CODES.NETWORK, "Cloud library service unavailable.");
   return null;
 }
@@ -675,7 +679,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     });
     if (!r.ok) {
       const error = fail("revoke CloudLibrary consent", r);
-      if (r.json()?.code === "40001" && r.json()?.message === "LIBRARY_CONSENT_CHANGED") error.code = "LIBRARY_CONSENT_CHANGED";
+      if (r.status === 409 && r.json()?.code === "PT409" && r.json()?.message === "LIBRARY_CONSENT_CHANGED") error.code = "LIBRARY_CONSENT_CHANGED";
       throw error;
     }
     if (r.json() !== true) invalidLibrary();

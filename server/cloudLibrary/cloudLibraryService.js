@@ -362,8 +362,10 @@ function createCloudLibraryService({
         return spoolStore.updateOperation(operationId, { state: "committed", lastError: null, nextAttemptAt: null,
           committedAt: receipt.committedAt || new Date(now()).toISOString() });
       } catch (e) {
-        if (op.state === "conflict" || e.code === "CLOUD_LIBRARY_CONFLICT") {
-          await spoolStore.updateOperation(operationId, { state: "conflict", lastError: "Cloud catalog base changed. Explicit resolution required.", nextAttemptAt: null });
+        if (op.state === "conflict" || e.code === "CLOUD_LIBRARY_CONFLICT" || e.code === "CLOUD_LIBRARY_IMMUTABLE_CONFLICT") {
+          await spoolStore.updateOperation(operationId, { state: "conflict", lastError: op.state === "conflict" ? op.lastError
+            : e.code === "CLOUD_LIBRARY_IMMUTABLE_CONFLICT" ? "Immutable data conflict. Explicit resolution required."
+            : "Cloud catalog base changed. Explicit resolution required.", nextAttemptAt: null });
         } else if (op.state !== "committed") await spoolStore.updateOperation(operationId, { state: "failed",
           ...failure(op, missingReceipt ? "Cloud commit receipt missing." : syncFailure(e)) });
         throw e;

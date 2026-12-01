@@ -78,7 +78,7 @@ begin
   begin
     perform public.commit_library_operation(gen_random_uuid(),episode,rev,repeat('a',64),manifest,transcript,grant_at,false,first_switch);
     raise exception 'Stale operation accepted after rollback to its original base';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     if sqlerrm <> 'LIBRARY_CATALOG_STALE' then raise; end if;
   end;
   perform public.revoke_library_consent(grant_at);
@@ -93,18 +93,31 @@ begin
   begin
     perform public.revoke_library_consent(grant_at);
     raise exception 'Stale revocation changed the new grant';
-  exception when serialization_failure then
+  exception when sqlstate 'PT409' then
     if sqlerrm <> 'LIBRARY_CONSENT_CHANGED' then raise; end if;
   end;
 end $$;
 -- Ordinary read under an unaffiliated subject (not a second identity).
 set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
 do $$
+declare
+  owner_prefix constant text := '11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333/';
+  object_name text := owner_prefix || repeat('a',64) || '/audio.mp3';
 begin
   if exists (select from public.library_catalog) or exists (select from public.library_revisions)
     or exists (select from public.library_transcripts) or exists (select from public.library_operations)
     or exists (select from storage.objects where bucket_id='private-library') then
     raise exception 'Unexpected visibility';
   end if;
+  begin
+    insert into storage.objects(bucket_id,name,metadata)
+      values ('private-library',owner_prefix || repeat('f',64) || '/audio.mp3','{"size":100}');
+    raise exception 'Unexpected storage insert';
+  exception when insufficient_privilege then null;
+  end;
+  update storage.objects set metadata='{"size":1}' where bucket_id='private-library' and name=object_name;
+  if found then raise exception 'Unexpected storage update'; end if;
+  delete from storage.objects where bucket_id='private-library' and name=object_name;
+  if found then raise exception 'Unexpected storage delete'; end if;
 end $$;
 rollback;

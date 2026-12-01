@@ -170,7 +170,7 @@ begin
   update public.library_consents
   set revoked_at = coalesce(revoked_at, now())
   where user_id = v_owner and accepted_at = p_accepted_at;
-  if not found then raise exception 'LIBRARY_CONSENT_CHANGED' using errcode = '40001'; end if;
+  if not found then raise exception 'LIBRARY_CONSENT_CHANGED' using errcode = 'PT409'; end if;
   return true;
 end;
 $$;
@@ -298,7 +298,7 @@ begin
       or v_existing.is_rollback is distinct from p_rollback
       or v_existing.consent_accepted_at is distinct from p_accepted_at
       or v_existing.manifest_sha256 is distinct from p_manifest_sha256 then
-      raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = '40001';
+      raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = 'PT409';
     end if;
     if v_existing.state = 'committed' then
       return query select v_existing.operation_id, v_existing.state, v_existing.manifest_sha256;
@@ -314,15 +314,15 @@ begin
   if found then
     if p_expected_catalog_revision is null or v_catalog.active_revision <> p_expected_catalog_revision
       or v_catalog.switch_id is distinct from p_expected_switch_id then
-      raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
+      raise exception 'LIBRARY_CATALOG_STALE' using errcode = 'PT409';
     end if;
     v_previous := v_catalog.active_revision;
     if p_expected_revision = v_previous
       or (p_rollback and v_catalog.previous_revision is distinct from p_expected_revision) then
-      raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
+      raise exception 'LIBRARY_CATALOG_STALE' using errcode = 'PT409';
     end if;
   elsif p_expected_catalog_revision is not null or p_expected_switch_id is not null or p_rollback then
-    raise exception 'LIBRARY_CATALOG_STALE' using errcode = '40001';
+    raise exception 'LIBRARY_CATALOG_STALE' using errcode = 'PT409';
   end if;
 
   -- Storage metadata can confirm presence and size, not the digest of the bytes.
@@ -352,7 +352,7 @@ begin
   set state = 'committing', updated_at = now()
   where public.library_operations.owner_id = v_owner;
   if not found then
-    raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = '40001';
+    raise exception 'LIBRARY_OPERATION_CONFLICT' using errcode = 'PT409';
   end if;
 
   insert into public.library_revisions (
@@ -374,7 +374,7 @@ begin
         or r.audio_sha256 <> m->>'audioSha256'
         or r.audio_bytes <> (m->>'audioSize')::bigint)
   ) then
-    raise exception 'LIBRARY_REVISION_CONFLICT' using errcode = '40001';
+    raise exception 'LIBRARY_REVISION_CONFLICT' using errcode = 'PT409';
   end if;
 
   insert into public.library_catalog (
@@ -413,7 +413,7 @@ begin
       updated_at = now()
   where public.library_catalog.owner_id = v_owner;
   if not found then
-    raise exception 'LIBRARY_CATALOG_CONFLICT' using errcode = '40001';
+    raise exception 'LIBRARY_CATALOG_CONFLICT' using errcode = 'PT409';
   end if;
 
   if p_sync_body is not null then
@@ -433,7 +433,7 @@ begin
           or t.body_sha256 <> p_sync_sha256
           or t.body_bytes <> octet_length(p_sync_body))
     ) then
-      raise exception 'LIBRARY_TRANSCRIPT_CONFLICT' using errcode = '40001';
+      raise exception 'LIBRARY_TRANSCRIPT_CONFLICT' using errcode = 'PT409';
     end if;
   end if;
 

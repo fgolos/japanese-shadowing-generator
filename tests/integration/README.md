@@ -10,6 +10,8 @@ node --test --test-name-pattern="local fixture gate|owner session changes" tests
 
 ## On the disposable VM only
 
+The delayed replacement after rollback must return HTTP 409 with SQLSTATE `PT409` and message `LIBRARY_CATALOG_STALE`. A gateway timeout or a PostgreSQL serialization failure (`40001`) is not a successful stale-write check. On failure CI reports container images and counts of matching log lines, not raw request/database logs.
+
 Before opting in, verify that the VM is dedicated to this run, has no production access, uses its own local Docker socket and disks, and its Supabase ports are inaccessible outside the VM. The checks in the harness cannot establish these facts for you. If any prerequisite is missing, **stop**:
 
 - Clean source checkout with installed lockfile dependencies, Node 22, FFmpeg with libmp3lame, Docker CLI, `jq`, Supabase CLI 2.39.2. No `.env`, provider credentials, existing lesson library or linked Supabase project.

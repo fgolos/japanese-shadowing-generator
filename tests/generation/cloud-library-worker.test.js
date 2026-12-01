@@ -255,11 +255,15 @@ test("CloudLibrary classifies a late SQL CAS loss as terminal, not auth, quota o
   const binding = await service.getCreationBinding();
   const message = "LIBRARY_CATALOG_STALE";
   for (const [status, code, bodyMessage, state, lastError] of [
-    [400, "40001", message, "conflict", /base changed/],
+    [409, "PT409", message, "conflict", /base changed/],
+    [409, "40001", message, "failed", /sync pending/],
+    [504, "PT409", message, "failed", /unavailable/],
     [403, "42501", "LIBRARY_CONSENT_REQUIRED", "failed", /authorization/],
     [507, "storage_limit", "full", "failed", /quota/],
     [503, "unavailable", "offline", "failed", /unavailable/],
-    [409, "40001", "LIBRARY_OPERATION_CONFLICT", "failed", /sync pending/]
+    [409, "PT409", "LIBRARY_OPERATION_CONFLICT", "conflict", /Immutable data/],
+    [409, "PT409", "LIBRARY_REVISION_CONFLICT", "conflict", /Immutable data/],
+    [409, "PT409", "UNRELATED", "failed", /sync pending/]
   ]) {
     const operationId = crypto.randomUUID();
     await stageLinkedUpload(service.spoolStore, { operationId, episodeId: crypto.randomUUID(), binding, expectedCatalogRevision: null,
