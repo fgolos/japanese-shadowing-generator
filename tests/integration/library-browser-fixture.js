@@ -54,7 +54,8 @@ async function withBrowserFixture(run) {
   }
   try {
     await generateThroughDesktop(path.join(root, "first"), remote);
-    reader = await desktop(path.join(root, "second"), remote);
+    const canonicalOnly = process.argv.includes("--cutover");
+    reader = await desktop(path.join(root, "second"), remote, { canonicalOnly });
     const ui = path.join(__dirname, "../../listener");
     const scripts = new Set(["app", "player", "supabase-lite", "sync", "episode-cover", "transcript", "transcript-core"]);
     listener = http.createServer(async (req, res) => {
@@ -69,12 +70,13 @@ async function withBrowserFixture(run) {
         }
         if (route === "/css/app.css") return send("text/css", await fs.readFile(path.join(ui, "css/app.css")));
         if (route === "/config.js") return send("application/javascript",
-          `window.LISTENER_CONFIG={supabaseUrl:location.origin,publishableKey:"sb_publishable_synthetic",cloudLibraryEnabled:true};`);
+          `window.LISTENER_CONFIG={supabaseUrl:location.origin,publishableKey:"sb_publishable_synthetic",cloudLibraryEnabled:true,cloudLibraryCutoverApproved:${canonicalOnly}};`);
         const script = /^\/js\/([a-z-]+)\.js$/.exec(route);
         if (script && scripts.has(script[1])) return send("application/javascript", await fs.readFile(path.join(ui, `js/${script[1]}.js`)));
         if (route === "/auth/v1/token") return json({ user: { id: id.ownerId }, access_token: "mock", refresh_token: "mock", expires_in: 3600 });
         if (route === "/rest/v1/episodes") return json([]);
-        if (route === "/rest/v1/library_catalog") return json([row]);
+        if (route === "/rest/v1/library_catalog") return json(
+          url.searchParams.get("episode_id") === `gt.${row.episode_id}` ? [] : [row]);
         if (route === "/rest/v1/library_transcripts") {
           const bytes = pkg.files.get("transcript.json");
           return json([{ episode_id: row.episode_id, revision: row.active_revision, body: bytes.toString("utf8"), has_sync: true,

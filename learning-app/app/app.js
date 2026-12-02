@@ -225,7 +225,7 @@
     }
     const s = cloud.state;
     const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>" : "вход не выполнен";
-    const status = s.working === "refresh" ? "Проверяем облако…" : cloud.summary();
+    const status = s.working === "refresh" ? "Проверяем облако…" : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
     let cloudLibraryHtml = "";
     if (s.cloudLibrary && s.cloudLibrary.enabled) {
       cloudLibraryHtml = s.cloudLibrary.consentAccepted || s.cloudLibrary.localGrantActive
@@ -255,7 +255,7 @@
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
       + (cloud.signedIn()
-        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Обновить статусы</button>"
+        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">" + (s.canonicalOnly ? "Обновить библиотеку" : "Обновить статусы") + "</button>"
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"
         : "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-login\"" + (s.working ? " disabled" : "") + ">Войти в облако</button>")
       + "</span>" + cloudLibraryHtml;
@@ -264,7 +264,7 @@
   // The cloud state changed: only the account bar and the list are redrawn, so a half-typed search is not disturbed.
   function cloudChanged() {
     const signedIn = cloud.signedIn();
-    if (cloud.state.loaded && !signedIn && allRecords().some(r => r.cloudOwned)) expireCloudRows();
+    if (cloud.state.loaded && !signedIn && (allRecords().some(r => r.cloudOwned) || (data.canonicalOnly && data.cloudCatalog === "ready"))) expireCloudRows();
     if (cloud.state.loaded && signedIn && !wasCloudSignedIn && data.cloudCatalog === "unavailable") {
       refreshLessonRecords().catch(() => expireCloudRows());
     }
@@ -500,7 +500,12 @@
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"reload\">Повторить</button></div>";
   }
 
+  function unavailableCatalogHtml() {
+    return "<p role=\"status\">Облачный каталог недоступен. Проверьте вход и обновите список в разделе «Мои занятия».</p>";
+  }
+
   function emptyLibraryHtml() {
+    if (data.canonicalOnly && data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
     const tests = testRecordCount();
     return "<div class=\"empty\"><p><strong>Пока нет готовых занятий.</strong></p>"
       + "<p>Здесь появятся занятия с настоящей озвучкой. Создайте первое на компьютере: выберите темы и нажмите «Создать занятие».</p>"
@@ -862,6 +867,10 @@
       if (sequence !== p.seq) {
         return;
       }
+      if (body.canonicalOnly && body.cloudCatalog === "unavailable") {
+        expireCloudRows();
+        return;
+      }
       // Cards need the full lean record; merge what the search returned into the cache.
       [].concat(body.exact || [], body.partial || []).forEach(function (match) { data.records.set(match.episode.id, match.episode); });
       p.result = { exact: body.exact || [], partial: body.partial || [] };
@@ -907,6 +916,10 @@
     }
     const result = ui.practice.result;
     let html = "";
+    if (data.canonicalOnly && data.cloudCatalog === "unavailable") {
+      holder.innerHTML = unavailableCatalogHtml();
+      return;
+    }
     if (!result || result.loading) {
       html = "<p class=\"loading\">Ищем подходящие занятия…</p>";
     } else if (result.error) {
@@ -1138,6 +1151,7 @@
   }
 
   function libraryContentHtml() {
+    if (data.canonicalOnly && data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
     const warning = data.cloudCatalog === "unavailable" && isDesktop()
       ? "<p role=\"status\">Облачный каталог недоступен. Показаны только локальные занятия. Проверьте вход и обновите список.</p>" : "";
     return warning + (ui.library.view === "table" ? libraryTableHtml() : libraryListHtml());
@@ -1331,6 +1345,7 @@
   function installRecords(body) {
     clearTimeout(cloudExpiry);
     data.cloudCatalog = body.cloudCatalog;
+    data.canonicalOnly = body.canonicalOnly === true;
     if (data.records.get(player.getState().currentId)?.cloudOwned && body.cloudCatalog !== "ready") player.unload();
     data.records = new Map((body.episodes || []).map(r => [r.id, r]));
     if (body.cloudExpiresAt) cloudExpiry = setTimeout(expireCloudRows, Math.max(0, body.cloudExpiresAt - Date.now()));

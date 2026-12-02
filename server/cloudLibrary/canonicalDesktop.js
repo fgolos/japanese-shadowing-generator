@@ -9,7 +9,7 @@ const changed = () => Object.assign(new Error("Версия изменилась
 
 // No offline authority: even a cache hit requires a live identity and the current catalog pointer.
 // Only one verified package is retained in process memory; no private data survives restart.
-function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 * 1024, ttl = 60000 } = {}) {
+function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 * 1024, ttl = 60000, listenerVisibleOnly = false } = {}) {
   let cached, timer;
   function clear() { cached = null; clearTimeout(timer); }
   async function identity() {
@@ -24,9 +24,10 @@ function createCanonicalDesktop(remote, { now = Date.now, maxBytes = 64 * 1024 *
   async function rows(id) {
     const result = await remote.listCloudLibraryCatalog();
     if (!Array.isArray(result) || !result.every(r => r.owner_id === id.ownerId && UUID.test(r.episode_id)
+      && (!listenerVisibleOnly || typeof r.listener_visible === "boolean")
       && HASH.test(r.manifest_sha256) && validPointer(r.active_revision, r.switch_id, false) && (r.previous_revision === null || HASH.test(r.previous_revision)))) throw unavailable();
     await same(id);
-    return result;
+    return listenerVisibleOnly ? result.filter(r => r.listener_visible === true) : result;
   }
   async function current(episodeId, revision, switchId) {
     const id = await identity();

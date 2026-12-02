@@ -120,7 +120,7 @@ function parseContentRange(value) {
   return m ? { from: m[1] === undefined ? null : Number(m[1]), to: m[2] === undefined ? null : Number(m[2]), total: Number(m[3]) } : null;
 }
 
-function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs }) {
+function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity }) {
   let base;
   let key;
   try {
@@ -135,6 +135,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     };
     throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
   }
+  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from verified cutover.");
   const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
   const clean = typeof scrub === "function" ? scrub : (text) => String(text);
@@ -223,7 +224,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
     if (!r.ok) throw fail("check the owner record", r);
     const rows = r.json();
-    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId) {
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId ||
+      (preparedIdentity && preparedIdentity.ownerId !== userId)) {
       throw new PublishError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
     }
   }
@@ -272,8 +274,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   const tableMissing = (r) => looksMissing(r) || /PGRST205|42P01/.test(String((r.json() || {}).code || ""));
 
   // What texts exist, WITHOUT their bodies: episode, revision, size, hash, whether it carries timings.
-  async function listTranscripts() {
-    const rows = await listAllRows("episode_transcripts", TRANSCRIPT_COLUMNS, "episode_id.asc,revision.asc", "text list", (row) => `${row.episode_id}|${row.revision}`, { allowMissing: true });
+  async function listTranscripts({ backup = false } = {}) {
+    const columns = backup ? [...TRANSCRIPT_COLUMNS, "published_at"] : TRANSCRIPT_COLUMNS;
+    const rows = await listAllRows("episode_transcripts", columns, "episode_id.asc,revision.asc", "text list", (row) => `${row.episode_id}|${row.revision}`, { allowMissing: true });
     if (rows === null) return { available: false, rows: [] };
     for (const row of rows) {
       if (!row || typeof row.episode_id !== "string" || typeof row.revision !== "string" || typeof row.body_sha256 !== "string") {
@@ -379,7 +382,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   // Immediate children of a prefix: folders (id null) and files with their size and creation time.
-  async function listChildren(prefix) {
+  async function listChildren(prefix, strict = false) {
     const items = [];
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const r = await call("POST", `/storage/v1/object/list/${BUCKET}`, {
@@ -393,22 +396,37 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         if (!item || typeof item.name !== "string") throw new PublishError(CODES.BAD_RESPONSE, "A storage listing entry has an unexpected shape.");
         items.push(item);
       }
-      if (batch.length < PAGE_SIZE) return items;
+      // Strict inventory requires an empty final page, even if a server caps page size below our request.
+      if (batch.length === 0 || (!strict && batch.length < PAGE_SIZE)) return items;
     }
     throw new PublishError(CODES.INCOMPLETE_LISTING, "The storage listing is too long to be read completely.");
   }
 
   // Every object under episodes/<id>/ for each managed id folder, plus the unmanaged folders that were skipped.
-  async function listEpisodeObjects() {
-    const folders = await listChildren("episodes");
+  async function listEpisodeObjects({ strict = false } = {}) {
+    const incomplete = () => { throw new PublishError(CODES.INCOMPLETE_LISTING, "Unexpected entry in legacy audio bucket."); };
+    let hasEpisodes;
+    if (strict) {
+      const root = await listChildren("", true);
+      if (root.length > 1 || root.some(item => item.name !== "episodes" || item.id !== null)) incomplete();
+      hasEpisodes = root.length === 1;
+    }
+    const folders = await listChildren("episodes", strict);
+    if (strict && hasEpisodes !== (folders.length > 0)) incomplete();
     const objects = [];
     const skippedFolders = [];
+    const seenFolders = new Set();
     for (const folder of folders) {
+      if (strict && (!isManagedId(folder.name) || folder.id !== null || seenFolders.has(folder.name))) incomplete();
+      seenFolders.add(folder.name);
       if (!isManagedId(folder.name)) {
         skippedFolders.push(folder.name);
         continue;
       }
-      for (const file of await listChildren(`episodes/${folder.name}`)) {
+      const files = await listChildren(`episodes/${folder.name}`, strict);
+      if (strict && !files.length) incomplete();
+      for (const file of files) {
+        if (strict && (!file.id || !/^[a-f0-9]{16}\.mp3$/.test(file.name))) incomplete();
         if (file.id === null || file.id === undefined) continue; // a nested folder is not ours
         objects.push({
           path: `episodes/${folder.name}/${file.name}`,
@@ -417,7 +435,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         });
       }
     }
-    return { objects, skippedFolders };
+    return { objects, skippedFolders, ...(strict ? { strict: true } : {}) };
   }
 
   // Removing a storage object always goes through the Storage API (a SQL delete would orphan the file). A
@@ -437,6 +455,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const rows = r.json();
     const ownerId = session.user.id;
     if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
+      (preparedIdentity && preparedIdentity.ownerId !== ownerId) ||
       (binding && (binding.ownerId !== ownerId || binding.projectId !== base))) {
       throw new PublishError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
     }
@@ -510,6 +529,16 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     });
     if (!r.ok) throw libraryResponseError(r) || fail("read an immutable cloud library file", r);
     return r.bytes;
+  }
+
+  async function listCloudLibraryRevisions() {
+    const id = await getCloudLibraryIdentity();
+    const rows = await listAllRows("library_revisions", ["episode_id","revision","owner_id","manifest_sha256"],
+      "episode_id.asc,revision.asc", "cloud revisions", r => `${r.episode_id}/${r.revision}`);
+    checkEpoch(id.sessionEpoch);
+    if (rows.some(r => r.owner_id !== id.ownerId || !UUID.test(r.episode_id) || !REV.test(r.revision) ||
+      !REV.test(r.manifest_sha256))) invalidLibrary();
+    return rows;
   }
 
   async function readCloudLibraryRevision(episodeId, revisionId) {
@@ -711,7 +740,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
-    getCloudLibraryIdentity, listCloudLibraryCatalog, readCloudLibraryConsent, readCloudLibraryRevision,
+    getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,
     downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };

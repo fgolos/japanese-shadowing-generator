@@ -13,6 +13,7 @@
     "test:eval": "node --test \"evaluation/tests/*.test.js\"",
     "library:reset": "node scripts/library-reset.js",
     "library:backup": "node scripts/library-backup.js",
+    "library:cutover": "node scripts/library-cutover.js",
     "publication": "node scripts/publication.js",
     "cloud-publish": "node scripts/cloud-publish.js",
     "eval:dry-run": "node evaluation/src/cli.js dry-run",

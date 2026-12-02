@@ -21,6 +21,7 @@ const path = require("node:path");
 const readline = require("node:readline");
 
 const { createLibraryStore } = require("../server/generation/libraryStore");
+const { requestsCanonicalRuntime } = require("../server/config/canonicalRuntime");
 const { createApprovalStore, resolvePublicationRoot } = require("../server/publication/approvalStore");
 const { createRemote } = require("../server/cloudPublish/remote");
 const { CODES, PublishError, makeScrubber } = require("../server/cloudPublish/common");
@@ -123,6 +124,7 @@ async function main(argv, io = {}) {
   if (!known.includes(command) || positional.length > 1) { USAGE.forEach((l) => log(l)); return 2; }
 
   const env = io.env || process.env;
+  if (requestsCanonicalRuntime(env)) { log("Manual publication is disabled for a canonical runtime."); return 2; }
   const repoRoot = path.resolve(__dirname, "..");
   const libraryStore = io.libraryStore || createLibraryStore({ env, repoRoot });
   const approvalStore = io.approvalStore || createApprovalStore({ filePath: undefined, env, libraryRoot: libraryStore.libraryRoot });

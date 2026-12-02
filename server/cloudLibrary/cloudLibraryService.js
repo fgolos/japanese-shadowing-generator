@@ -2,8 +2,7 @@
 
 const crypto = require("node:crypto");
 const path = require("node:path");
-const { parseCloudLibraryPackage, measureAudioDuration, validatedTranscript } = require("./cloudLibraryPackage");
-const { toLibraryRecord } = require("../generation/libraryEpisodeView");
+const { buildLibraryPackage } = require("./libraryPackageBuilder");
 const { validateRoots, withDiskLock } = require("./cloudLibraryDisk");
 const { validPointer, catalogConflict, preflight } = require("./catalogPointer");
 const {
@@ -209,63 +208,13 @@ function createCloudLibraryService({
     return consentStore.confirmRevoke(local);
   }
 
-  async function collectFiles(lessonId) {
-    if (!validateLessonId(lessonId)) throw new Error("Invalid episode id.");
-    const originals = await libraryStore.readCloudLibraryOriginals(lessonId);
-    const { record } = parseCloudLibraryPackage(lessonId, originals, { includeSourceDataUrls: false });
-    if (record.metadata.lessonId !== lessonId) throw new Error("Cloud library snapshot identity mismatch.");
-    const files = [...originals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([relativePath, bytes]) => ({ relativePath, bytes }));
-    return { record, files };
-  }
-
   async function stageEpisode({ lessonId }) {
     if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
     const { binding, episodeId, expectedCatalogRevision, expectedSwitchId } = await requireEpisodeBinding(lessonId);
-    const { record, files } = await collectFiles(lessonId);
-    const audioBytes = record.audioBuffer;
-    const audioRevisionId = sha256Hex(audioBytes);
-    const inventory = files.map(file => [file.relativePath, sha256Hex(file.bytes)]);
-    const packageRevisionId = sha256Hex(JSON.stringify([1, episodeId, inventory]));
-    const episode = record.generationResult.episode;
-    const durationSec = await measureAudioDuration(audioBytes, env?.FFMPEG_PATH);
-    const payload = validatedTranscript(record, episodeId, packageRevisionId, durationSec);
-    files.push({ relativePath: "transcript.json", bytes: Buffer.from(JSON.stringify(payload, null, 2)) });
-    const packageHash = crypto.createHash("sha256").update(`${episodeId}:${packageRevisionId}:`);
-    for (const { relativePath, bytes } of files) packageHash.update(relativePath).update(Buffer.from(sha256Hex(bytes), "hex")).update(bytes);
-    const summary = toLibraryRecord({ lessonId: episodeId, storageKind: record.storageKind, study: record.study,
-      title: episode.title, displayName: record.validationMeta.displayTitle, canonicalEpisodeType: episode.episode_type,
-      episodeStats: record.diagnostics });
-    const manifest = {
-      schemaVersion: 1,
-      episodeId,
-      packageRevision: packageRevisionId,
-      packageSha256: packageHash.digest("hex"),
-      audioRevision: audioRevisionId,
-      audioSize: audioBytes.length,
-      audioSha256: audioRevisionId,
-      title: Array.from(summary.title || episodeId).slice(0, 200).join(""),
-      durationSec, format: summary.format, audioKind: summary.audioKind, studyReady: summary.studyReady,
-      goal: summary.goal, intent: summary.intent, lessonNumber: summary.lessonNumber,
-      currentTopicIds: summary.currentTopicIds, reviewTopicIds: summary.reviewTopicIds, requestedTopicIds: summary.requestedTopicIds,
-      files: files.map((file) => ({
-        relativePath: file.relativePath,
-        role: file.relativePath === "audio.mp3" ? "audio"
-          : file.relativePath === "transcript.json" ? "transcript"
-          : file.relativePath === "sync.json" ? "sync"
-          : file.relativePath === "generation-result.json" ? "episode"
-          : file.relativePath.includes("source-inputs") ? "source_input"
-          : "metadata",
-        size: file.bytes.length,
-        sha256: sha256Hex(file.bytes)
-      }))
-    };
-    files.push({
-      relativePath: "manifest.json",
-      bytes: Buffer.from(JSON.stringify(manifest, null, 2), "utf8")
-    });
-    const revisionId = packageRevisionId;
-    const operationKey = sha256Hex(JSON.stringify([lessonId, episodeId, packageRevisionId, expectedCatalogRevision, expectedSwitchId])).slice(0, 32);
+    const originals = await libraryStore.readCloudLibraryOriginals(lessonId);
+    const { files, manifest } = await buildLibraryPackage(lessonId, episodeId, originals, env?.FFMPEG_PATH);
+    const revisionId = manifest.packageRevision;
+    const operationKey = sha256Hex(JSON.stringify([lessonId, episodeId, revisionId, expectedCatalogRevision, expectedSwitchId])).slice(0, 32);
     const operationVariant = "89ab"[parseInt(operationKey[16], 16) % 4];
     const operationId = `${operationKey.slice(0, 8)}-${operationKey.slice(8, 12)}-4${operationKey.slice(13, 16)}-${operationVariant}${operationKey.slice(17, 20)}-${operationKey.slice(20, 32)}`;
     return spoolStore.stageOperation({

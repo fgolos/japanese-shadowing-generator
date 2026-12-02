@@ -16,6 +16,7 @@
 const path = require("node:path");
 
 const { createLibraryStore } = require("../server/generation/libraryStore");
+const { requestsCanonicalRuntime } = require("../server/config/canonicalRuntime");
 const { createApprovalStore } = require("../server/publication/approvalStore");
 const {
   STATUS, inspectEpisodes, approveEpisode, exportPackage, verifyPackage
@@ -70,6 +71,7 @@ async function main(argv, io) {
 
   // The folders come from the environment (isolated runs) or the defaults; tests inject stores.
   const env = (io && io.env) || process.env;
+  if (requestsCanonicalRuntime(env)) { log("Manual publication is disabled for a canonical runtime."); return 2; }
   const libraryStore = (io && io.libraryStore) || createLibraryStore({ env, repoRoot: path.resolve(__dirname, "..") });
   const approvalStore = (io && io.approvalStore)
     || createApprovalStore({ filePath: undefined, env, libraryRoot: libraryStore.libraryRoot });

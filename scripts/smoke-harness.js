@@ -73,7 +73,8 @@ async function main() {
     env, libraryStore, artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study.json") })
   });
-  await new Promise((resolve) => server.listen(0, resolve)); // no host: all interfaces, like startServer
+  await new Promise((resolve) => process.argv.includes("--loopback")
+    ? server.listen(0, "127.0.0.1", resolve) : server.listen(0, resolve));
 
   const uiDir = path.join(base, "publication", "ui");
   const dropNext = (match) => mock.faults.push({ match, times: 1, drop: true });
