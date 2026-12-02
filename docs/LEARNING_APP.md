@@ -2,13 +2,14 @@
 
 Issue #34. The approved Russian UX direction (see [PRODUCT_UX_VISION.md](PRODUCT_UX_VISION.md))
 now runs on **real local data**: the saved episodes, the Minna catalog, the Study Context and a
-real `<audio>` element. The demo at `/ux-preview/` and the generator page stay as they were.
+real `<audio>` element. The demo at `/ux-preview/` stays separate; the generator remains at `/create`
+with its own form and progress state.
 
 Open it with `npm run dev`, then <http://localhost:3000/> (since issue #36 the app is the front door;
-`/app/` still works). The creation page lives at `/create`; My lessons has a compact list and an expanded table,
-and the existing `/library` route continues to serve the standalone table. Episode links and completed
-generation open the Learning App's single player; `/episodes/:id` is retired and returns 404. The desktop
-pages share the app's sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
+`/app/` still works). The creation page lives at `/create`; My lessons at `/app/#/lessons` has a compact
+list and an expanded table. There is no separate library page: `/library` returns 404. Episode links
+and completed generation open the Learning App's single player; `/episodes/:id` is retired and returns 404.
+The desktop app and generator share the sidebar, design tokens and controls: see [DESKTOP_UI.md](DESKTOP_UI.md).
 The app shows the one resolved `APP_MODE` (Home and the side panel) and, in demo mode, warns that new
 recordings are test audio. See [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md).
 
@@ -80,20 +81,19 @@ scaffold has no listening action; its card opens the text with «Читать т
   an audio lesson that may have a cloud copy (including one no longer playable), the app requires a fresh signed-in
   cloud check confirming it is not published. Known published/different states and incomplete verification block the
   entire batch, even when a fresh catalog check says the episode is unpublished; use the per-episode cloud action or
-  leftovers check to resolve it. Cloud copies are never removed automatically. The standalone `/library` table
-  remains available for saved links.
+  leftovers check to resolve it. Cloud copies are never removed automatically.
 - **Плеер**: two modes on a desktop-width window, **«Слушать»** (audio only) and **«Слушать с текстом»** (the
   synchronized Japanese text; see "Listening with the text" below), over one audio element. Both show the same episode
   cover as My lessons; in text mode it is compact beside the title. Play/pause, ±15 s
   (±5 s while reading along), seek, speed, previous/next, favourite and the queue (add, reorder,
   remove, clear). A mini player shows on the other screens and can be hidden with its «Скрыть плеер» button
   (see "Hiding the mini player" below). Media Session metadata and controls are
-  set where the browser supports them; this is **not verified on iPhone**. Opening an episode from My lessons,
-  the standalone table or a generation result uses this same player. A phone-width
+  set where the browser supports them; this is **not verified on iPhone**. Opening an episode from My lessons
+  or a generation result uses this same player. A phone-width
   window has only «Слушать».
 
 The sidebar's brand (the logo tile and «Мой японский») is one link to Home. The sidebar and the icons are shared
-with the local pages (`learning-app/scripts/app-shell.js`). Icons drawn only with lines (the plus
+with the generator page (`learning-app/scripts/app-shell.js`). Icons drawn only with lines (the plus
 of «Создать занятие», the cross of «Скрыть плеер») are marked as such there
 (`LINE_ICONS`) and stroked wherever they are used; a button that only fills its icons would show them as a blank.
 
@@ -238,7 +238,7 @@ shows only "Создание занятий доступно на компьют
 | File | Role |
 | --- | --- |
 | `index.html`, `app.css` | page shell and the app's own styles (visual direction from `/ux-preview/`, no demo code) |
-| `../styles/tokens.css`, `../styles/shell.css`, `../scripts/app-shell.js` | design tokens, the page frame with the sidebar and shared controls, and the icon set with the sidebar markup; shared with the local pages ([DESKTOP_UI.md](DESKTOP_UI.md)) |
+| `../styles/tokens.css`, `../styles/shell.css`, `../scripts/app-shell.js` | design tokens, the page frame with the sidebar and shared controls, and the icon set with the sidebar markup; shared with the generator page ([DESKTOP_UI.md](DESKTOP_UI.md)) |
 | `learning-format.js` | pure Russian text helpers |
 | `learning-api.js` | the only code that calls the server; search query and generator link builders, and the read-only transcript request |
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
@@ -261,12 +261,12 @@ the server's validated results.
 - `learning-app/tests/learning-app.ui.test.js`: the real server and the app in jsdom with a fake media
   element: empty library, matches, mock exclusion, queue by `ended`, resume, error recovery, favourites,
   default card view and expanded-table sorting, selected-only downloads and confirmed selected-only deletion,
-  `/library` compatibility,
+  `/library` 404,
   handoff, Russian-only copy, Home listening/lesson/queue behavior, hiding the mini player (pause, place, queue,
   reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
 - `learning-app/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
   (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
-- `learning-app/tests/desktop-shell.ui.test.js`: the sidebar shared with the local pages, generation navigation, and
+- `learning-app/tests/desktop-shell.ui.test.js`: the sidebar shared with the generator page, generation navigation, and
   the retired episode route returning 404 ([DESKTOP_UI.md](DESKTOP_UI.md)).
 - `learning-app/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
   an unbroken position across mode switches, the queue and resume in both modes, hiding the mini player, active line,

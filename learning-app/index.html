@@ -5,19 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <base href="/">
   <script>
-    (function () {
-      var pathname = window.location && typeof window.location.pathname === "string"
-        ? window.location.pathname
-        : "/";
-      var root = document.documentElement;
-
-      if (pathname === "/create") {
-        root.classList.add("route-create");
-        return;
-      }
-
-      root.classList.add("route-library");
-    })();
+    document.documentElement.classList.add("route-create");
   </script>
   <title>Мой японский</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -43,83 +31,15 @@
     });
   </script>
   <div class="content">
-  <main id="main" class="page" data-view="library" tabindex="-1">
-    <!-- Library View: Browse and manage saved episodes -->
-    <section id="libraryView" class="view library-view" aria-label="Список сохранённых занятий">
-      <header class="header library-header">
-        <div class="title-wrap">
-          <h1 id="libraryHeaderTitle" class="page-title">Таблица занятий</h1>
-        </div>
-        <div class="header-actions">
-          <button id="generateNewBtn" class="button primary" type="button" aria-label="Перейти к созданию нового занятия">Создать занятие</button>
-        </div>
-      </header>
-
-      <div class="search-box">
-        <input id="librarySearch" class="input" type="text" placeholder="Поиск занятий..." aria-label="Искать занятия по названию">
-      </div>
-
-      <p id="libraryStatus" class="library-status" role="status" aria-live="polite" hidden></p>
-
-      <div class="library-content">
-        <div class="library-table-wrap" aria-live="polite" aria-label="Таблица сохранённых занятий">
-          <table class="library-table">
-            <thead>
-              <tr>
-                <th scope="col" class="col-select">
-                  <label class="library-th-select" title="Выбрать все показанные занятия">
-                    <input id="librarySelectAllVisible" type="checkbox" aria-label="Выбрать все показанные занятия">
-                  </label>
-                </th>
-                <th scope="col" class="col-type">
-                  <button id="librarySortType" class="library-sort-btn" type="button" data-sort-key="type" aria-label="Сортировать по типу">Тип</button>
-                </th>
-                <th scope="col" class="col-title">
-                  <button id="librarySortTopic" class="library-sort-btn" type="button" data-sort-key="topic" aria-label="Сортировать по теме запроса">Тема</button>
-                </th>
-                <th scope="col" class="col-created">
-                  <button id="librarySortCreated" class="library-sort-btn" type="button" data-sort-key="created" aria-label="Сортировать по дате создания">Создано</button>
-                </th>
-                <th scope="col" class="col-transcript">
-                  <button id="librarySortTranscript" class="library-sort-btn" type="button" data-sort-key="transcript" aria-label="Сортировать по размеру текста">Текст</button>
-                </th>
-                <th scope="col" class="col-audio">
-                  <button id="librarySortAudio" class="library-sort-btn" type="button" data-sort-key="audio" aria-label="Сортировать по длительности аудио">Аудио</button>
-                </th>
-                <th scope="col" class="col-plays">
-                  <button id="librarySortPlays" class="library-sort-btn" type="button" data-sort-key="plays" aria-label="Сортировать по числу прослушиваний">Прослушано</button>
-                </th>
-                <th scope="col" class="col-favorite">
-                  <button id="librarySortFavorite" class="library-sort-btn" type="button" data-sort-key="favorite" aria-label="Сортировать по избранному">★</button>
-                </th>
-              </tr>
-            </thead>
-            <tbody id="libraryList"></tbody>
-            <tfoot>
-              <tr class="library-table-footer-row">
-                <td id="libraryFooterSummary" class="library-cell library-footer-summary">0</td>
-                <td class="library-cell">
-                  <button id="bulkDownloadMp3Btn" class="button compact" type="button" disabled>Скачать MP3</button>
-                </td>
-                <td class="library-cell">
-                  <button id="bulkDeleteBtn" class="button compact button-delete" type="button" disabled>Удалить</button>
-                </td>
-                <td class="library-cell" colspan="5"></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </section>
-
+  <main id="main" class="page" data-view="generate" tabindex="-1">
     <!-- Generate View: Create new episodes -->
-    <section id="generateView" class="view generate-view" aria-label="Создание нового занятия" hidden>
+    <section id="generateView" class="view generate-view is-active" aria-label="Создание нового занятия">
       <header class="header generate-header">
         <div class="title-wrap">
           <h1 class="page-title">Создать занятие</h1>
         </div>
         <div class="header-actions">
-          <button id="backToLibraryFromGenBtn" class="button back-button" type="button" aria-label="Назад к таблице занятий">Таблица занятий</button>
+          <a id="backToLessonsLink" class="button back-button" href="/app/#/lessons">Мои занятия</a>
         </div>
       </header>
 
@@ -282,7 +202,7 @@
         <h2>Не удалось создать занятие</h2>
         <ul id="errorList"></ul>
         <button id="retryGenerateBtn" class="button primary" type="button" hidden>Попробовать снова</button>
-        <button id="checkLibraryBtn" class="button" type="button" hidden>Проверить таблицу занятий</button>
+        <a id="checkLessonsLink" class="button" href="/app/#/lessons" hidden>Открыть «Мои занятия»</a>
         <details id="errorDetails" class="error-details" hidden>
           <summary>Подробности</summary>
           <ul id="errorDetailsList"></ul>

@@ -11,8 +11,9 @@ routes and this documentation stay in English.
 | --- | --- |
 | `/` | The learning app: Home, Practice, My lessons, player (it was at `/app/`, which still works) |
 | `/create` | "Создать занятие": the creation page with the Study Context card and the topic picker |
-| `/library` | The old table of saved episodes (sorting, bulk MP3 download, bulk delete) |
+| `/app/#/lessons` | The only saved-episodes section: list and expanded-table views |
 | `/?play=<id>&t=<seconds>&mode=text#/player` | One-time handoff to the unified player; cleaned after opening |
+| `/library` | Retired; returns 404 |
 | `/episodes/:id` | Retired; returns 404 |
 | `/ux-preview/` | The demo prototype from issue #29 (unchanged) |
 
@@ -171,5 +172,4 @@ npm run dev
 - Live AI output (see the spoken-language audit above) and Azure behaviour are not covered by automated
   tests; they need the listening check.
 - The mixed-mode override is a developer tool: a `custom` badge means real calls may happen in part.
-- The old `/library` page and the developer review panel keep technical field names (translated labels,
-  English values such as role ids).
+- The developer review panel keeps technical field names (translated labels, English values such as role ids).

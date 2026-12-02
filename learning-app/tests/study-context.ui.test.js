@@ -143,8 +143,8 @@ async function withPage(fn, options) {
   };
   try {
     await waitFor(() => !/^Загружаю/.test(page.summary()), "the study context to load");
-    // Let the app finish its own startup (runtime badge, library list) before the test acts.
-    await waitFor(() => calls.some((call) => call.url === "/api/library/lessons"), "the app to finish starting");
+    // Let the app finish its own startup. The generator no longer loads the lessons list on entry.
+    await waitFor(() => byId("nav").querySelector('.mode-badge[data-mode="mock"]'), "the app to finish starting");
     await new Promise((resolve) => setTimeout(resolve, 100));
     await fn(page);
   } finally {

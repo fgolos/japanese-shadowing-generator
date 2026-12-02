@@ -335,7 +335,7 @@ test("auto is the default practice format and content-source controls are remove
   assert.ok(html.includes("value=\"dialogue_practice\""));
   assert.ok(html.includes("value=\"guided_grammar_lesson\""));
   assert.ok(html.includes("value=\"active_production_drill\""));
-  assert.ok(html.includes("Таблица занятий"));
+  assert.ok(html.includes("href=\"/app/#/lessons\">Мои занятия</a>"));
   assert.equal(html.includes("id=\"lessonTitle\""), false);
   assert.equal(html.includes("id=\"lessonTopicLine\""), false);
   assert.equal(html.includes("Episode topic:"), false);
@@ -415,26 +415,15 @@ test("the generator shell does not include a second episode player", () => {
   }
 });
 
-test("the library keeps its Create action and has no standalone episode header", () => {
+test("the generator has no duplicate saved-lesson page or table actions", () => {
   const html = readIndexHtml();
 
-  assert.ok(html.includes("id=\"generateNewBtn\""));
-  assert.equal(html.includes("id=\"playNewBtn\""), false);
-});
-
-test("library footer exposes bulk MP3 download action", () => {
-  const html = readIndexHtml();
-
-  assert.ok(html.includes("id=\"bulkDownloadMp3Btn\""));
-  assert.ok(html.includes(">Скачать MP3<"));
-});
-
-test("the create header links to the table; the retired episode header is absent", () => {
-  const html = readIndexHtml();
-
-  assert.ok(html.includes("id=\"backToLibraryFromGenBtn\""));
-  assert.equal(html.includes("id=\"backToLibraryFromPlayBtn\""), false);
-  assert.equal((html.match(/id="backToLibraryFromGenBtn"[^>]*>Таблица занятий</g) || []).length, 1);
+  assert.equal(html.includes("id=\"libraryView\""), false);
+  assert.equal(html.includes("id=\"libraryList\""), false);
+  assert.equal(html.includes("id=\"bulkDownloadMp3Btn\""), false);
+  assert.equal(html.includes("Таблица занятий"), false);
+  assert.ok(html.includes("id=\"backToLessonsLink\""));
+  assert.ok(html.includes("href=\"/app/#/lessons\">Мои занятия</a>"));
 });
 
 test("progressive sentence drill option is visible", () => {

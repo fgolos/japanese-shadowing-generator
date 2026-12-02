@@ -8,6 +8,9 @@ Issue #101 implemented the single-player proposal: episode links and generated l
 which now also owns local management actions. The old `/episodes/:id` route returns 404. Treat the older proposal
 statements below that say to keep this route as current behavior as superseded.
 
+Issue #146 later retired the separate `/library` table route. Its current replacement is the expanded-table view
+inside `/app/#/lessons`; `/library` returns 404. The audit below remains historical.
+
 ## Итог аудита
 
 Сейчас приложение состоит из двух документов, которые выглядят как одна оболочка, но остаются разными маршрутами:

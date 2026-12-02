@@ -1714,12 +1714,12 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
 }
 
 async function serveStatic(req, res, pathname, root) {
-  if (/^\/episodes(?:\/|$)/.test(pathname)) {
+  if (/^\/library(?:\/|$)/.test(pathname) || /^\/episodes(?:\/|$)/.test(pathname)) {
     sendJson(res, 404, { status: "error", message: "Not found" });
     return;
   }
 
-  // The learning app is the front door. The generator page (/create) and the old library fall through below.
+  // The learning app is the front door. The generator page (/create) is the only separate local page.
   let cleanPath = pathname === "/" ? "/app/index.html" : pathname;
   if (cleanPath === "/favicon.ico") {
     cleanPath = "/favicon.svg";

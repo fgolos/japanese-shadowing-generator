@@ -28,6 +28,12 @@ The rules that used to be pasted into every prompt now live in the repo: `.githu
 
 Start a **new Copilot session for every issue**. Use the same session only for step 4 of that issue.
 
+## Keep the current app simple, and conserve AI Credits
+
+Treat each new version as the first version: remove superseded routes, screens, navigation and compatibility code rather than carrying them forward for history's sake. Keep useful current behavior and data; never remove real files, cloud records or backups without explicit approval, and do not weaken security or spending limits.
+
+Use Fusion Standard by default, escalating only for genuinely complex or high-risk work. Search the relevant code and diff first, keep command output concise, do not repeat settled research or successful checks on an unchanged SHA, and run one independent review on the final changed block (plus security review for cloud/auth/storage changes). These efficiency rules do not relax required tests, review, privacy or production-authorization gates.
+
 ## Local-first integration
 
 Read [#84](https://github.com/fgolos/japanese-shadowing-generator/issues/84), the approved plan and all open review findings. Work through the entire agreed block locally. Run focused regressions, `npm run check:mojibake`, `npm test`, `npm run test:eval`, browser smoke for UI and independent code/security review as applicable. Use a disposable checkout or synthetic temp roots, mock AI/TTS and real FFmpeg; never substitute a mocked policy check for real Supabase evidence.
@@ -58,6 +64,8 @@ never merge, tests and PR format). So:
     Out of scope: what must not change
     Risks: anything security- or data-related
 - Keep issues small: one user-visible slice each.
+- Treat each new version as the first: retire superseded routes and compatibility code, while preserving useful current behavior and data. Do not remove real files, cloud records or backups without explicit approval, or weaken security and spending limits.
+- Use Fusion Standard by default and escalate only for genuinely complex or high-risk work. Prefer targeted searches and concise output, avoid repeating settled research or successful checks on an unchanged SHA, and use one focused independent review without relaxing required safety gates.
 - When I give you a PR link, review it for: does it do what the issue asked, is the Russian UI clear, is anything
   claimed that is not proven (for example "published" without a live check), does it touch security or data. Answer
   as a list of findings, most important first, each with the file or behaviour and why. Say clearly what is fine.
