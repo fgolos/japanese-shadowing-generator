@@ -181,6 +181,8 @@
     const clock = now || (() => Date.now());
     const memory = { value: null };
     let cloudAudioPaths = new Set();
+    let refreshInFlight = null;
+    let sessionEpoch = 0;
     const sessionStore = store || { get: () => memory.value, set: (v) => { memory.value = v; }, clear: () => { memory.value = null; } };
 
     async function request(method, path, { token, body, headers } = {}) {
@@ -215,6 +217,8 @@
     async function signIn(email, password) {
       const payload = await request("POST", "/auth/v1/token?grant_type=password", { body: { email: String(email), password: String(password) } });
       const session = toSession(payload);
+      sessionEpoch += 1;
+      refreshInFlight = null;
       cloudAudioPaths.clear();
       sessionStore.set(session);
       return session;
@@ -223,8 +227,14 @@
     async function refresh(session) {
       const payload = await request("POST", "/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: session.refresh_token } });
       const next = toSession(payload);
-      sessionStore.set(next);
-      return next;
+      // Only the tab that started the refresh and only the still-current session may write it back.
+      // A logout or a newer sign-in invalidates this refresh result.
+      const current = sessionStore.get();
+      if (current && current.refresh_token === session.refresh_token) {
+        sessionStore.set(next);
+        return next;
+      }
+      return current || null;
     }
 
     // The current session, refreshed shortly before it expires. Null when signed out.
@@ -232,17 +242,26 @@
       const session = sessionStore.get();
       if (!session) return null;
       if (session.expires_at - Math.floor(clock() / 1000) > REFRESH_MARGIN_SECONDS) return session;
-      try {
-        return await refresh(session);
-      } catch (error) {
+      if (refreshInFlight) return refreshInFlight;
+      const epoch = sessionEpoch;
+      refreshInFlight = (async () => {
+        try {
+          return await refresh(session);
+        } catch (error) {
         // A refusal from the server ends the session. No answer at all (the phone is offline) does not: the refresh
         // token is still good, and the next attempt, with a connection, will use it.
-        if (!(error && error.code === "network")) sessionStore.clear();
-        throw error;
-      }
+          if (!(error && error.code === "network") && epoch === sessionEpoch && sessionStore.get() && sessionStore.get().refresh_token === session.refresh_token) sessionStore.clear();
+          throw error;
+        } finally {
+          if (epoch === sessionEpoch) refreshInFlight = null;
+        }
+      })();
+      return refreshInFlight;
     }
 
     async function signOut() {
+      sessionEpoch += 1;
+      refreshInFlight = null;
       cloudAudioPaths.clear();
       const session = sessionStore.get();
       sessionStore.clear();

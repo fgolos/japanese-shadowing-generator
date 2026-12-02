@@ -120,7 +120,7 @@ function parseContentRange(value) {
   return m ? { from: m[1] === undefined ? null : Number(m[1]), to: m[2] === undefined ? null : Number(m[2]), total: Number(m[3]) } : null;
 }
 
-function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity }) {
+function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity, persistentStore }) {
   let base;
   let key;
   try {
@@ -145,8 +145,14 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   // Every call to the server goes through here: no redirects, a timeout, and network failures
   // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
   const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-  const newClient = () => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout) });
+  const newClient = (store) => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout), store });
   let client = newClient();
+  let memorySession = null;
+  const memoryStore = {
+    get: () => memorySession,
+    set: (session) => { memorySession = session; },
+    clear: () => { memorySession = null; }
+  };
   let sessionEpoch = randomUUID();
   const checkEpoch = epoch => {
     if (epoch !== sessionEpoch) throw new PublishError(CODES.AUTH, "The owner session changed.");
@@ -155,6 +161,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   async function token() {
     const session = await client.getSession().catch(() => null);
     if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
+    if (persistentStore) await persistentStore.set(session).catch(() => null);
     return session.access_token;
   }
 
@@ -200,10 +207,12 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   async function signIn(email, password) {
     const epoch = sessionEpoch = randomUUID();
-    client = newClient();
+    memorySession = null;
+    client = newClient(memoryStore);
     try {
       const session = await client.signIn(email, password);
       checkEpoch(epoch);
+      if (persistentStore) await persistentStore.set(session).catch(() => null);
       return { userId: session.user && session.user.id };
     } catch (error) {
       if (error && error.status === 400) throw new PublishError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
@@ -212,12 +221,23 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     }
   }
 
-  const signOut = () => {
+  const signOut = async () => {
     const old = client;
-    client = newClient();
+    client = newClient(memoryStore);
     sessionEpoch = randomUUID();
-    return old.signOut().catch(() => null);
+    if (persistentStore) await persistentStore.clear();
+    const ending = old.signOut().catch(() => null);
+    memorySession = null;
+    return ending;
   };
+
+  const restoreSession = (session) => {
+    memorySession = session;
+    client = newClient(memoryStore);
+    sessionEpoch = randomUUID();
+  };
+
+  const getSession = () => client.getSession();
 
   // The signed-in user must be THE owner: the only visible app_owner row is their own.
   async function assertOwner(userId) {
@@ -737,7 +757,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   return {
-    baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
+    baseUrl: base, signIn, signOut, restoreSession, getSession, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
     getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,

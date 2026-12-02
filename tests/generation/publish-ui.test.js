@@ -86,7 +86,7 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
       return id;
     },
     status: async (id) => (await world.call("GET", `/api/publish/episodes/${id}`)).json.episode,
-    login: (password = world.password) => world.call("POST", "/api/publish/login", { body: { password } }),
+    login: (password = world.password, remember = false) => world.call("POST", "/api/publish/login", { body: { password, remember } }),
     logout: () => world.call("POST", "/api/publish/logout", { body: {} }),
     cloud: async () => (await world.call("GET", "/api/publish/cloud-status")).json,
     refresh: async () => (await world.call("POST", "/api/publish/refresh-status", { body: {} })).json,
@@ -688,6 +688,36 @@ test("the screen still has no delete-everything, garbage-collection or overwrite
 // (idle and absolute expiry of the owner sign-in are tested in the lifecycle section below)
 
 // ---- one owner sign-in for the whole app run -------------------------------------------------------------
+
+test("desktop remembered login can publish and refresh the status", async () => {
+  await withWorld(async (world) => {
+    const id = await world.episode("Remembered");
+    assert.equal((await world.login(world.password, true)).status, 200);
+    assert.equal((await world.refresh()).check.fresh, true);
+    const planned = await world.plan(id);
+    assert.equal(planned.status, 200, planned.text);
+  });
+});
+
+test("desktop remembered login has no in-process idle or 8-hour expiry", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const session = (await world.cloud()).session;
+    assert.equal(session.signedIn, true);
+    assert.equal(session.idleExpiresAt, null);
+    assert.equal(session.maxExpiresAt, null);
+    assert.equal((await world.logout()).status, 200);
+  });
+});
+
+test("desktop temporary login is not remembered and explicit logout ends it", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, false)).status, 200);
+    assert.equal((await world.cloud()).session.signedIn, true);
+    assert.equal((await world.logout()).status, 200);
+    assert.equal((await world.cloud()).session.signedIn, false);
+  });
+});
 
 test("sign-in is explicit and visible, exposes no secrets, and logout ends it at Supabase", async () => {
   await withWorld(async (world) => {

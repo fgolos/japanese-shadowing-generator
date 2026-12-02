@@ -653,14 +653,15 @@ function makePage(mock, options, opened) {
     audio: () => $("player"),
     cards: () => [...$("episodes").querySelectorAll("button.episode")],
     tick(seconds) { $("player").currentTime = seconds; $("player").dispatchEvent(new window.Event("timeupdate")); },
-    async login(email = "owner@example.test", password = "owner-password-1") {
+    async login(email = "owner@example.test", password = "owner-password-1", remember = false) {
       await until(() => !$("login-panel").hidden, "the login form");
       $("email").value = email;
       $("password").value = password;
+      $("remember-session").checked = remember;
       $("login-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
     },
     async library() {
-      await page.login();
+      await page.login("owner@example.test", "owner-password-1", false);
       await until(() => page.cards().length > 0, "the list");
     },
     signCalls: () => net.requests.filter((line) => line.startsWith("POST /storage/v1/object/sign/")).length, // this page's own requests
@@ -762,6 +763,27 @@ test("login, library, logout: the list shows what the catalog really holds, no r
     assert.match(text(page.$("status")), /Вы вышли/);
     assert.equal(page.window.sessionStorage.getItem("listener-session"), null);
     assert.equal(page.window.sessionStorage.getItem("listener-progress") === null || !/ep-|lesson-25/.test(page.window.sessionStorage.getItem("listener-progress")), true);
+  });
+});
+
+test("the iPhone login remembers by default for 30 calendar days and temporary login stays session-only", async () => {
+  await withPage({}, async (page) => {
+    assert.equal(page.$("remember-session").checked, true);
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    assert.ok(page.window.localStorage.getItem("listener-session-persistent"), "the session is available after reopening");
+    const expiresAt = Number(page.window.localStorage.getItem("listener-session-remembers-until"));
+    assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 31 * 24 * 60 * 60 * 1000);
+    page.$("logout").click();
+    await until(() => !page.$("login-panel").hidden, "the remembered sign-in to end");
+    assert.equal(page.window.localStorage.getItem("listener-session-persistent"), null);
+    assert.equal(page.window.localStorage.getItem("listener-session-remembers-until"), null);
+
+    page.$("remember-session").checked = false;
+    await page.login();
+    await until(() => page.cards().length > 0, "the temporary session");
+    assert.ok(page.window.sessionStorage.getItem("listener-session"), "the temporary session uses tab storage");
+    assert.equal(page.window.localStorage.getItem("listener-session-persistent"), null);
   });
 });
 

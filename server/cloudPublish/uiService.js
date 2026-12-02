@@ -29,6 +29,7 @@ const { CODES, PublishError, hashOf, formatBytes, objectPathOf, UUID_PATTERN } =
 const { openOwnerSession, planOperation, applyPlanFile, verifyRemote } = require("./publisher");
 const { buildEntryTranscript } = require("./transcript");
 const { rowDiffs, computeUnpublishPlan } = require("./plan");
+const { createPersistentSessionStore } = require("./persistentSession");
 
 // The owner sign-in: idle and absolute lifetimes. A plan that is reviewed but not run keeps its package copy for OPERATION_TTL_MS.
 const OWNER_IDLE_MS = 30 * 60 * 1000;
@@ -83,11 +84,18 @@ function readConfig(env) {
 }
 
 // The *Ms options exist so tests can use short timers; the defaults are the real values.
-function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, preparedIdentity, ownerIdleMs = OWNER_IDLE_MS, ownerMaxMs = OWNER_MAX_MS, operationTtlMs = OPERATION_TTL_MS, jobKeepMs = JOB_KEEP_MS }) {
+function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now, preparedIdentity, ownerIdleMs = OWNER_IDLE_MS, ownerMaxMs = OWNER_MAX_MS, operationTtlMs = OPERATION_TTL_MS, jobKeepMs = JOB_KEEP_MS, persistentStore: injectedPersistentStore }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const publicationRoot = path.dirname(approvalStore.filePath);
   const uiRoot = path.join(publicationRoot, UI_DIR);
   const planDir = path.join(publicationRoot, "plans");
+  const cfgForStore = readConfig(env);
+  const persistentStore = injectedPersistentStore || createPersistentSessionStore({
+    filePath: path.join(publicationRoot, "owner-session.dpapi"),
+    projectUrl: cfgForStore.url,
+    ownerEmail: cfgForStore.email,
+    now: clock
+  });
   const operations = new Map();
   const jobs = new Map();
   let owner = null; // { remote, target, email, openedAt, lastUsedAt, busy, dead, timer }: the one signed-in owner
@@ -99,6 +107,9 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   let refreshing = null;
   let failures = [];
   let planning = false;
+  let restorePromise = null;
+  let logoutEpoch = 0;
+  let signingOut = false;
 
   const config = () => readConfig(env);
 
@@ -186,7 +197,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     return statusView(await inspectOne(lessonId));
   }
 
-  // ---- the owner's cloud sign-in: one per app run, in memory only ------------------------------------
+  // ---- the owner's cloud sign-in: temporary per app run or remembered for 30 days ---------------------
   //
   // The password signs in once; the Supabase session (access and refresh tokens) stays in `owner.remote`,
   // in this process's memory, and nowhere else. It ends by an explicit logout, after an idle period, after an
@@ -194,19 +205,22 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   // it busy: logout is refused and expiry waits until the work is over, so a publication in progress never
   // loses its sign-in or its package copy. Token refresh is done by the shared client before each call.
 
-  const alive = (o) => Boolean(o) && !o.dead && clock() - o.openedAt < ownerMaxMs && (o.busy > 0 || clock() - o.lastUsedAt < ownerIdleMs);
+  const alive = (o) => Boolean(o) && !o.dead && (!o.rememberedUntil || clock() < o.rememberedUntil) && (o.remembered
+    || (clock() - o.openedAt < ownerMaxMs && (o.busy > 0 || clock() - o.lastUsedAt < ownerIdleMs)));
   const isoAt = (ms) => new Date(ms).toISOString();
 
   function armOwnerTimer(o) {
     clearTimeout(o.timer);
     o.timer = null;
     if (owner !== o || o.busy > 0) return;
-    const due = Math.min(o.lastUsedAt + ownerIdleMs, o.openedAt + ownerMaxMs);
+    const due = o.remembered
+      ? o.rememberedUntil
+      : Math.min(o.lastUsedAt + ownerIdleMs, o.openedAt + ownerMaxMs);
     o.timer = setTimeout(() => {
       o.timer = null;
       if (owner !== o || o.busy > 0) return;
       if (alive(o)) armOwnerTimer(o); else closeOwner(o).catch(() => null);
-    }, Math.max(10, due - clock()));
+    }, Math.min(2147483647, Math.max(10, due - clock())));
     if (o.timer.unref) o.timer.unref();
   }
 
@@ -222,7 +236,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   function afterBusy(o) {
     if (owner !== o || o.busy > 0) return;
     o.lastUsedAt = clock();
-    if (o.dead || clock() - o.openedAt >= ownerMaxMs) { closeOwner(o).catch(() => null); return; }
+    if (o.dead || (!o.remembered && clock() - o.openedAt >= ownerMaxMs)) { closeOwner(o).catch(() => null); return; }
     armOwnerTimer(o);
   }
 
@@ -265,8 +279,8 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
       signedIn: true,
       email: owner.email,
       busy,
-      idleExpiresAt: busy ? null : isoAt(owner.lastUsedAt + ownerIdleMs),
-      maxExpiresAt: isoAt(owner.openedAt + ownerMaxMs)
+      idleExpiresAt: busy || owner.remembered ? null : isoAt(owner.lastUsedAt + ownerIdleMs),
+      maxExpiresAt: owner.remembered ? null : isoAt(owner.openedAt + ownerMaxMs)
     };
   }
 
@@ -275,9 +289,76 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     if (failures.length >= MAX_PASSWORD_ATTEMPTS) throw new PublishError(CODES.LOCKED, "Too many failed sign-ins.");
   }
 
+  async function restorePersistentOwner() {
+    if (owner || signingOut) return;
+    if (!restorePromise) {
+      const fence = loginFence;
+      const logoutAtStart = logoutEpoch;
+      restorePromise = (async () => {
+        let cfg;
+        try {
+          cfg = requireConfig();
+        } catch {
+          return;
+        }
+        const session = await persistentStore.get();
+        if (!session || fence !== loginFence || logoutAtStart !== logoutEpoch) return;
+        const remote = createRemote({
+          url: cfg.url,
+          publishableKey: cfg.key,
+          fetchImpl,
+          preparedIdentity,
+          persistentStore
+        });
+        remote.restoreSession(session);
+        let refreshedSession = null;
+        try {
+          refreshedSession = await remote.getSession();
+        } catch (error) {
+          if (fence !== loginFence || logoutAtStart !== logoutEpoch) {
+            await remote.signOut();
+            await persistentStore.clear();
+            return;
+          }
+          if (error && error.code !== "network") {
+            await persistentStore.clear();
+            return;
+          }
+        }
+        if (fence !== loginFence || logoutAtStart !== logoutEpoch || owner) {
+          await remote.signOut();
+          await persistentStore.clear();
+          return;
+        }
+        if (refreshedSession) {
+          const persisted = await persistentStore.set(refreshedSession);
+          if (persisted === false) return;
+        }
+        const rememberedUntil = persistentStore.getRememberUntil();
+        owner = {
+          epoch: (epochs += 1),
+          remote,
+          target: { origin: remote.baseUrl, ownerUserId: session.user && session.user.id },
+          email: cfg.email,
+          openedAt: clock(),
+          lastUsedAt: clock(),
+          busy: 0,
+          dead: false,
+          remembered: true,
+          rememberedUntil,
+          timer: null
+        };
+        armOwnerTimer(owner);
+      })().finally(() => { restorePromise = null; });
+    }
+    await restorePromise;
+  }
+
   // The password is used for this one sign-in and dropped. Signed in already: nothing to do.
-  async function login({ password }) {
+  async function login({ password, remember = false }) {
     const cfg = requireConfig();
+    if (signingOut) throw new PublishError(CODES.BUSY, "A sign-out is still in progress.");
+    await restorePersistentOwner();
     if (alive(owner)) return sessionView();
     if (owner?.busy) throw new PublishError(CODES.BUSY, "Previous owner session is still in use.");
     if (signingIn) throw new PublishError(CODES.BUSY, "A sign-in is already in progress.");
@@ -286,7 +367,15 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
     const fence = loginFence;
     try {
       if (owner && owner.busy === 0) await closeOwner(owner);
-      const remote = createRemote({ url: cfg.url, publishableKey: cfg.key, fetchImpl, preparedIdentity });
+      if (remember !== true) await persistentStore.clear();
+      else if (typeof persistentStore.enable === "function") persistentStore.enable();
+      const remote = createRemote({
+        url: cfg.url,
+        publishableKey: cfg.key,
+        fetchImpl,
+        preparedIdentity,
+        persistentStore: remember === true ? persistentStore : null
+      });
       let target;
       try {
         target = await openOwnerSession({ remote, email: cfg.email, password });
@@ -298,7 +387,19 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
         await remote.signOut();
         throw new PublishError(CODES.AUTH, "Sign-in was cancelled.");
       }
-      owner = { epoch: (epochs += 1), remote, target, email: cfg.email, openedAt: clock(), lastUsedAt: clock(), busy: 0, dead: false, timer: null };
+      owner = {
+        epoch: (epochs += 1),
+        remote,
+        target,
+        email: cfg.email,
+        openedAt: clock(),
+        lastUsedAt: clock(),
+        busy: 0,
+        dead: false,
+        remembered: remember === true,
+        rememberedUntil: remember === true ? persistentStore.getRememberUntil() : null,
+        timer: null
+      };
       armOwnerTimer(owner);
       return sessionView();
     } finally {
@@ -308,15 +409,30 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
 
   async function logout() {
     loginFence++;
-    if (!owner) return sessionView();
-    if (owner.busy > 0) throw new PublishError(CODES.BUSY, "A publication is in progress; sign out when it has finished.");
-    await closeOwner(owner);
-    return sessionView();
+    logoutEpoch++;
+    signingOut = true;
+    try {
+      await restorePersistentOwner();
+      if (!owner) {
+        await persistentStore.clear();
+        return sessionView();
+      }
+      if (owner.busy > 0) throw new PublishError(CODES.BUSY, "A publication is in progress; sign out when it has finished.");
+      await closeOwner(owner);
+      return sessionView();
+    } finally {
+      signingOut = false;
+    }
   }
 
   const closeAll = async () => {
     loginFence++;
-    await closeOwner(owner);
+    if (owner) {
+      const o = owner;
+      owner = null;
+      clearTimeout(o.timer);
+      if (!o.remembered) await o.remote.signOut();
+    }
     await Promise.all([...operations.keys()].map(removeOperation));
   };
 
@@ -339,6 +455,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   }
 
   async function refreshStatuses() {
+    await restorePersistentOwner();
     if (!refreshing) {
       refreshing = useOwner(refreshSnapshot)
         .catch((error) => {
@@ -352,6 +469,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   }
 
   async function cloudStatus() {
+    await restorePersistentOwner();
     const locals = await inspectEpisodes({ libraryStore, approvalStore });
     const snap = snapshot; // a refresh may replace it while the texts below are read
     const episodes = {};

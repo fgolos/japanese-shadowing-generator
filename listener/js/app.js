@@ -30,7 +30,36 @@
       clear() { window.sessionStorage.removeItem(key); }
     };
   }
-  const sessionStore = sessionBox("listener-session");
+  function persistentSessionBox(key, expiryKey) {
+    return {
+      get() {
+        try {
+          const until = Number(window.localStorage.getItem(expiryKey));
+          if (!Number.isFinite(until) || until <= Date.now()) return null;
+          return JSON.parse(window.localStorage.getItem(key));
+        } catch { return null; }
+      },
+      set(value) {
+        window.localStorage.setItem(key, JSON.stringify(value));
+        const existing = Number(window.localStorage.getItem(expiryKey));
+        if (!Number.isFinite(existing) || existing <= Date.now()) {
+          window.localStorage.setItem(expiryKey, String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+        }
+      },
+      clear() {
+        window.localStorage.removeItem(key);
+        window.localStorage.removeItem(expiryKey);
+      }
+    };
+  }
+  const temporarySessionStore = sessionBox("listener-session");
+  const persistentSessionStore = persistentSessionBox("listener-session-persistent", "listener-session-remembers-until");
+  let rememberSession = Boolean(persistentSessionStore.get());
+  const sessionStore = {
+    get() { return rememberSession ? persistentSessionStore.get() : temporarySessionStore.get(); },
+    set(value) { if (rememberSession) persistentSessionStore.set(value); else temporarySessionStore.set(value); },
+    clear() { temporarySessionStore.clear(); persistentSessionStore.clear(); }
+  };
   const progressStore = sessionBox("listener-progress");
 
   const text = {
@@ -189,6 +218,7 @@
   }
 
   function sessionEnded() {
+    rememberSession = false;
     sessionStore.clear();
     if (player) player.stop(false);
     showLogin(text.sessionEnded, false);
@@ -701,6 +731,9 @@
       submit.disabled = true;
       setStatus(text.signingIn);
       try {
+        rememberSession = Boolean($("remember-session").checked);
+        if (rememberSession) temporarySessionStore.clear();
+        else persistentSessionStore.clear();
         await client.signIn($("email").value, $("password").value);
         $("password").value = "";
         setStatus("");
@@ -714,6 +747,7 @@
     });
     $("logout").addEventListener("click", async () => {
       sessionEpoch += 1; // a catalog request still on its way belongs to the session that is ending
+      rememberSession = false;
       player.stop(true);
       // signOut() clears the local session before it waits for the server, so the private list can go at once: leaving the
       // screen must not depend on a slow or hung network. The server-side logout is best effort and finishes by itself.

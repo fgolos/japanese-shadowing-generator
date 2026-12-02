@@ -144,6 +144,8 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
         await page.see(/Войти и составить план/);
         const field = document.getElementById("pubPassword");
         field.value = password;
+        const remember = document.getElementById("pubRemember");
+        if (remember) remember.checked = false;
         field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       },
       nonGetCalls: () => calls.filter((c) => c.method !== "GET"),
@@ -185,6 +187,8 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
       async fillPassword(password) {
         const field = await waitFor(() => document.getElementById("pubPassword"), "the password field");
         field.value = password;
+        const remember = document.getElementById("pubRemember");
+        if (remember) remember.checked = false;
         field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       },
       // The whole dialog journey for one episode: approve if needed, sign in if needed, plan, publish, close.

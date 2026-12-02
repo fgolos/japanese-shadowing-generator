@@ -67,7 +67,7 @@ On a wide (desktop) window, «Мои занятия» shows a compact bar and a 
 
 | Bar | Meaning |
 | --- | --- |
-| «Облако iPhone: вход не выполнен. Статусы не проверены.» + «Войти в облако» | The default after every start of the app. Nothing has been asked of the cloud. |
+| «Облако iPhone: вход не выполнен. Статусы не проверены.» + «Войти в облако» | При первом входе или когда 30-дневный срок закончился. Ничего не запрашивается до явного входа. |
 | «…вы вошли как fgolos@gmail.com. Статусы проверены в 14:05.» + «Обновить статусы», «Выйти из облака» | Signed in, and the badges below come from a catalog read made in this sign-in. |
 | «Статусы устарели: последняя проверка в 14:05.» | Not signed in any more, or the last refresh failed: the badges are the result of that earlier check. |
 
@@ -121,8 +121,9 @@ longer playable; the server still checks the selected episode and removal confir
 - The Supabase session (access and refresh tokens) lives **only in server memory**. It is never written to a file, `localStorage`,
   a cookie, a URL, a log or an environment variable, and the browser never receives it. The browser holds only the per-run local
   token that the security guard below requires.
-- Bounded lifetime: **30 minutes without activity** or **8 hours in total**, whichever comes first; also when the app stops.
-  Restarting the app (or Windows) always means signing in again. There is no persistent login.
+- Temporary login: **30 minutes without activity** or **8 hours in total**, whichever comes first.
+- Remembered login: the 30-calendar-day marker is set on the explicit sign-in and is not reset by access-token refresh. Restarting Windows or the app restores it.
+- The Windows session is protected by the current-user DPAPI store. The listener uses browser local storage for the remembered session and session storage for temporary login.
 - «Выйти из облака» signs out at Supabase (the refresh token stops working) and forgets the session.
 - **Never under a running job.** A plan, an upload, a verification or a status refresh keeps the sign-in busy: logout and cancel are
   refused (`PUBLISH_BUSY`), the idle and the absolute limits wait, and they end the sign-in right after the work is over. A failed job

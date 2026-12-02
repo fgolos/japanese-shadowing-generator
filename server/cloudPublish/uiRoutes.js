@@ -153,7 +153,7 @@ function createPublishRoutes({ service, token = newToken(), canonicalOnly = fals
           return true;
         }
         if (url.pathname === "/api/publish/login") {
-          send(res, 200, { status: "ok", session: await service.login({ password: str(body.password, 256) }) });
+          send(res, 200, { status: "ok", session: await service.login({ password: str(body.password, 256), remember: body.remember === true }) });
           return true;
         }
         if (url.pathname === "/api/publish/logout") {

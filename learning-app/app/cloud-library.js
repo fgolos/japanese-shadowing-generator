@@ -188,9 +188,9 @@
     }
 
     // The password is read by the caller from its field and handed over here once; it is not stored.
-    async function login(password) {
+    async function login(password, remember = true) {
       await loadConfig();
-      const payload = await request("POST", "/api/publish/login", { password: password });
+      const payload = await request("POST", "/api/publish/login", { password: password, remember: remember !== false });
       state.session = payload.session;
       state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
       onChange();
