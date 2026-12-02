@@ -1,6 +1,6 @@
 "use strict";
 
-// Issue #49, phase B: one desktop shell for the Learning App (/app/) and the local pages (/create, /library).
+// The Learning App and the local generator page share one desktop shell.
 //
 // The real server (temp library, mock mode) serves the real pages into jsdom. jsdom has no media engine and no
 // layout, so the <audio> element is a small fake that fires the events a browser would, and scrolling is
@@ -20,12 +20,12 @@ const read = (...parts) => fs.readFileSync(path.join(PROTOTYPE, ...parts), "utf8
 // The shared shell
 // ---------------------------------------------------------------------------
 
-test("the sidebar is one piece of markup: the same sections inside the Learning App and on the local pages", () => {
+test("the sidebar is one piece of markup: one lessons section and the generator link", () => {
   const titles = (html) => [...html.matchAll(/<a class="nav-link"[^>]*href="([^"]+)"[^>]*>.*?<span>([^<]+)<\/span><\/a>/g)].map((match) => `${match[2]} -> ${match[1]}`);
 
   // Inside the app its screens are hash links (no reload); the two local pages are ordinary paths.
   const inApp = shell.navHtml({ current: "lessons", inApp: true, desktop: true, lesson: 25, runtime: { appMode: "mock", label: "Демо", warning: "" } });
-  assert.deepEqual(titles(inApp), ["Главная -> #/home", "Практика -> #/practice", "Мои занятия -> #/lessons", "Создать занятие -> /create", "Таблица занятий -> /library"]);
+  assert.deepEqual(titles(inApp), ["Главная -> #/home", "Практика -> #/practice", "Мои занятия -> #/lessons", "Создать занятие -> /create"]);
   assert.equal((inApp.match(/aria-current="page"/g) || []).length, 1);
   assert.match(inApp, /data-nav="lessons" href="#\/lessons" aria-current="page"/);
   assert.match(inApp, /<a class="brand" href="#\/home"/);
@@ -34,15 +34,15 @@ test("the sidebar is one piece of markup: the same sections inside the Learning 
 
   // From a local page the app's screens are reached through its address.
   const local = shell.navHtml({ current: "create", desktop: true });
-  assert.deepEqual(titles(local), ["Главная -> /#/home", "Практика -> /#/practice", "Мои занятия -> /#/lessons", "Создать занятие -> /create", "Таблица занятий -> /library"]);
+  assert.deepEqual(titles(local), ["Главная -> /#/home", "Практика -> /#/practice", "Мои занятия -> /#/lessons", "Создать занятие -> /create"]);
   assert.match(local, /data-nav="create" href="\/create" aria-current="page"/);
   assert.match(local, /<a class="brand" href="\/#\/home"/);
   assert.ok(!/mode-badge|Урок/.test(local), "nothing is invented before the lesson and the mode are known");
 
-  // A phone gets the three listening sections only: creating and the table are desktop pages.
+  // A phone gets the three learning sections only; creating remains desktop-only.
   assert.deepEqual(titles(shell.navHtml({ current: "home", inApp: true, desktop: false })), ["Главная -> #/home", "Практика -> #/practice", "Мои занятия -> #/lessons"]);
 
-  assert.deepEqual(["/library", "/", "/create"].map(shell.sectionForPath), ["table", "table", "create"]);
+  assert.deepEqual(["/library", "/", "/create"].map(shell.sectionForPath), ["", "", "create"]);
   assert.equal((shell.navHtml({ current: "", desktop: true }).match(/aria-current/g) || []).length, 0);
 
   // Text from the server is escaped.
@@ -79,50 +79,27 @@ test("both documents load the shared tokens and frame before their own styles, a
   assert.ok(!/#0b6bcb|#084a8c|#f5f7fb|Segoe UI", "Noto Sans JP"/i.test(read("styles", "main.css")));
 });
 
-test("the local pages wear the Learning App's sidebar: same links, the open section marked, in-place switching", async () => {
-  await withServer(async ({ open, ids }) => {
+test("the Learning App and generator share one sidebar, and the retired library route is a 404", async () => {
+  await withServer(async ({ open, origin }) => {
     const app = await open("/app/");
-    await waitFor(() => app.nav().length >= 6 && app.$("#nav .mode-badge"), "the app's sidebar");
-    const strip = (links) => links.map((link) => link.text);
-    const appLinks = app.nav();
-    assert.deepEqual(strip(appLinks), ["Мой японский", "Главная", "Практика", "Мои занятия", "Создать занятие", "Таблица занятий"]);
-    assert.deepEqual(appLinks.filter((link) => link.current).map((link) => link.text), ["Главная"]);
+    await waitFor(() => app.nav().length >= 5 && app.$("#nav .mode-badge"), "the app's sidebar");
+    const generator = await open("/create");
+    await waitFor(() => generator.nav().length >= 5 && generator.$("#nav .mode-badge"), "the generator sidebar");
+    await waitFor(() => generator.$("#nav .nav-note").textContent.includes("Урок 25 сейчас"), "the generator's current lesson");
+    const labels = (page) => page.nav().map((link) => link.text);
+    assert.deepEqual(labels(app), ["Мой японский", "Главная", "Практика", "Мои занятия", "Создать занятие"]);
+    assert.deepEqual(labels(generator), labels(app));
+    assert.deepEqual(generator.nav().map((link) => link.href), ["/#/home", "/#/home", "/#/practice", "/#/lessons", "/create"]);
+    assert.deepEqual(generator.nav().filter((link) => link.current).map((link) => link.text), ["Создать занятие"]);
+    assert.equal(generator.$("#nav .nav-note").textContent, app.$("#nav .nav-note").textContent);
+    assert.equal(generator.$("#app").getAttribute("data-device"), "desktop");
+    assert.equal(generator.$(".skip-link").getAttribute("href"), "#main");
+    assert.equal(generator.all('a[href="/library"]').length, 0);
 
-    const page = await open("/library");
-    await waitFor(() => page.$("#nav .mode-badge") && /Урок 25 сейчас/.test(page.$("#nav .nav-note").textContent), "the sidebar with the lesson and the mode");
-    assert.deepEqual(strip(page.nav()), strip(appLinks), "the same sections in the same order");
-    assert.deepEqual(page.nav().map((link) => link.href), ["/#/home", "/#/home", "/#/practice", "/#/lessons", "/create", "/library"]);
-    assert.deepEqual(page.nav().filter((link) => link.current).map((link) => [link.text, link.current]), [["Таблица занятий", "page"]]);
-    assert.equal(page.$("#nav .nav-note").textContent, app.$("#nav .nav-note").textContent, "the same footer note");
-    assert.equal(page.document.title, "Таблица занятий · Мой японский");
-    assert.equal(page.$("#libraryHeaderTitle").textContent, "Таблица занятий");
-    assert.equal(page.$("#app").getAttribute("data-device"), "desktop");
-    assert.equal(page.$(".skip-link").getAttribute("href"), "#main");
-    assert.equal(page.all("#runtimeModeBadge, #openLearningAppLink").length, 0, "the old floating badge and header link are replaced by the sidebar");
-
-    // "Создать занятие" in the sidebar opens the form in place, like the header button.
-    page.$('#nav a[data-nav="create"]').click();
-    assert.equal(page.dom.window.location.pathname, "/create");
-    assert.equal(page.$("#generateView").hidden, false);
-    assert.equal(page.$("#libraryView").hidden, true);
-    assert.deepEqual(page.nav().filter((link) => link.current).map((link) => link.text), ["Создать занятие"]);
-    assert.equal(page.document.title, "Создать занятие · Мой японский");
-
-    // Pressing the open section again changes nothing (the form is not reset).
-    page.$("#universalTextInput").value = "мой запрос";
-    page.$('#nav a[data-nav="create"]').click();
-    assert.equal(page.$("#universalTextInput").value, "мой запрос");
-
-    page.$('#nav a[data-nav="table"]').click();
-    assert.equal(page.dom.window.location.pathname, "/library");
-    assert.equal(page.$("#libraryView").hidden, false);
-    assert.deepEqual(page.nav().filter((link) => link.current).map((link) => link.text), ["Таблица занятий"]);
-
-    // The table opens the canonical Learning App player directly, never a second player page.
-    await waitFor(() => page.$("#libraryList .library-table-topic-link"), "the table rows");
-    const link = page.all("#libraryList .library-table-topic-link").find((entry) => entry.getAttribute("href") === `/?play=${ids.drill}&mode=text#/player`);
-    assert.ok(link);
-    assert.equal(page.all('a[href^="/episodes/"]').length, 0);
+    const retiredRoute = await fetch(`${origin}/library`);
+    assert.equal(retiredRoute.status, 404);
+    assert.match(await retiredRoute.text(), /not found/i);
+    assert.equal((await fetch(`${origin}/library/anything`)).status, 404);
   });
 });
 
@@ -187,11 +164,9 @@ async function startHeldGeneration(page, held, text) {
   await waitFor(() => held.requests.length === 1 && !page.$("#progressPanel").hidden, "the generation to start");
 }
 
-// The page finishes its start-up (the table is filled, then its own address is recorded) a moment after the form
-// is usable. A person cannot act that early; a test can, and would then be moving through history that is still
-// being written.
+// The form is usable before the asynchronous runtime badge finishes loading.
 async function pageStarted(page) {
-  await waitFor(() => page.$("#libraryList .library-table-topic-link"), "the page to finish starting");
+  await waitFor(() => page.$("#studyContextPracticeBtn") && !page.$("#studyContextPracticeBtn").disabled, "the generator form");
   await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
@@ -203,8 +178,7 @@ function createPageIsStillShown(page, text) {
   assert.equal(page.dom.window.location.pathname, "/create");
   assert.equal(page.$("#generateView").hidden, false, "the form stays");
   // (A page opened straight at /create leaves the table's hidden flag alone and relies on the route class in CSS.)
-  assert.equal(page.$("#libraryView").classList.contains("is-active"), false);
-  assert.ok(root.classList.contains("route-create") && !root.classList.contains("route-library"));
+  assert.ok(root.classList.contains("route-create"));
   assert.equal(page.$("#progressPanel").hidden, false, "the progress stays");
   assert.equal(page.$("#universalTextInput").value, text, "the request stays");
   assert.equal(page.$("#generateBtn").disabled, true, "it cannot be started a second time");
@@ -213,14 +187,11 @@ function createPageIsStillShown(page, text) {
   assert.equal(page.$("#generationNavigationNotice").textContent, NOTICE);
 }
 
-test("while an episode is being created, the sidebar, the header button and Back keep the Create page on screen with a notice", async () => {
+test("while an episode is being created, navigation to My lessons is blocked without duplicating generation", async () => {
   await withServer(async ({ open, origin }) => {
     const held = holdGeneration(origin);
-    // Start from the table, so there is an earlier page for Back to go to.
-    const page = await open("/library", { intercept: held.intercept });
+    const page = await open("/create", { intercept: held.intercept });
     await pageStarted(page);
-    page.$('#nav a[data-nav="create"]').click();
-    assert.equal(page.dom.window.location.pathname, "/create");
     assert.equal(page.$("#generationNavigationNotice").hidden, true, "no notice while nothing is being created");
 
     await startHeldGeneration(page, held, "Потренировать ～たら");
@@ -228,91 +199,28 @@ test("while an episode is being created, the sidebar, the header button and Back
     const entries = page.dom.window.history.length;
     assert.equal(page.$("#generationNavigationNotice").hidden, true, "the notice is for a blocked move, not for every generation");
 
-    // Sidebar: «Таблица занятий».
-    page.$('#nav a[data-nav="table"]').click();
+    page.$('#nav a[data-nav="lessons"]').click();
     createPageIsStillShown(page, text);
     assert.equal(page.dom.window.history.length, entries, "no history entry for a move that did not happen");
 
-    // The header button on the Create page leads to the same place, and is stopped the same way.
     page.$("#generationNavigationNotice").hidden = true;
-    page.$("#backToLibraryFromGenBtn").click();
+    page.$("#backToLessonsLink").click();
     createPageIsStillShown(page, text);
     assert.equal(page.dom.window.history.length, entries);
 
-    // Pressing the open section again is still a no-op, and the notice stays out of it.
     page.$("#generationNavigationNotice").hidden = true;
     page.$('#nav a[data-nav="create"]').click();
     assert.equal(page.$("#generationNavigationNotice").hidden, true);
 
-    // Browser Back goes to the table's address; the Create page is put back in front of it.
-    page.$("#generationNavigationNotice").hidden = true;
-    page.dom.window.history.back();
-    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Back");
-    createPageIsStillShown(page, text);
-    assert.equal(page.dom.window.history.length, entries, "the entries before it are as they were");
-
-    // Back again gives the same answer instead of piling up entries.
-    page.$("#generationNavigationNotice").hidden = true;
-    page.dom.window.history.back();
-    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after a second Back");
-    createPageIsStillShown(page, text);
-    assert.equal(page.dom.window.history.length, entries);
-
-    // Nothing was started again, and the one request is still the one that is waiting.
     assert.equal(held.requests.length, 1);
     const sent = JSON.parse(held.requests[0]);
     assert.equal(sent.input.text, text);
-    assert.equal(sent.input.text === "" || held.requests.length > 1, false);
 
-    // The result arrives and asks the browser to hand off to the unified player.
     held.go();
     await waitFor(() => page.$("#progressPanel").hidden && page.$("#errorPanel").hidden, "the result handoff");
     assert.equal(held.requests.length, 1, "still one request");
     assert.equal(page.$("#generationNavigationNotice").hidden, true);
-
-    // After completion navigation is ordinary again.
-    page.$('#nav a[data-nav="table"]').click();
-    assert.equal(page.dom.window.location.pathname, "/library");
-    assert.equal(page.$("#libraryView").hidden, false);
-    assert.equal(page.$("#generationNavigationNotice").hidden, true);
-    page.dom.window.history.back();
-    await waitFor(() => page.dom.window.location.pathname === "/create" && page.$("#generateView").hidden === false, "Back to the form");
-    page.$('#nav a[data-nav="create"]').click();
-    assert.equal(page.dom.window.location.pathname, "/create");
-    assert.equal(page.$("#generateView").hidden, false);
-    assert.equal(held.requests.length, 1, "navigating never made another request");
-  });
-});
-
-test("browser Forward away from the Create page is stopped the same way while an episode is being created", async () => {
-  await withServer(async ({ open, origin }) => {
-    const held = holdGeneration(origin);
-    const page = await open("/create", { intercept: held.intercept });
-    await pageStarted(page);
-
-    // /create -> /library -> back to /create, so that Forward leads to the table.
-    page.$('#nav a[data-nav="table"]').click();
-    assert.equal(page.dom.window.location.pathname, "/library");
-    page.dom.window.history.back();
-    await waitFor(() => page.dom.window.location.pathname === "/create" && page.$("#generateView").hidden === false, "Back to the form");
-
-    const text = "Вежливо заказать кофе";
-    await startHeldGeneration(page, held, text);
-    const entries = page.dom.window.history.length;
-    page.dom.window.history.forward();
-    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Forward");
-    createPageIsStillShown(page, text);
-    // Forward had already gone to the table's entry; the Create page is put in front of it, so Back is stopped too.
-    assert.equal(page.dom.window.history.length, entries + 1);
-    assert.equal(held.requests.length, 1);
-    page.$("#generationNavigationNotice").hidden = true;
-    page.dom.window.history.back();
-    await waitFor(() => !page.$("#generationNavigationNotice").hidden, "the notice after Back from there");
-    createPageIsStillShown(page, text);
-
-    held.go();
-    await waitFor(() => page.$("#progressPanel").hidden && page.$("#errorPanel").hidden, "the result handoff");
-    assert.equal(held.requests.length, 1);
+    assert.equal(page.$("#backToLessonsLink").getAttribute("href"), "/app/#/lessons");
   });
 });
 
@@ -324,7 +232,7 @@ test("when a held generation fails, the form and the request are kept and the pa
     const text = "Использовать упражнение из учебника";
     await startHeldGeneration(page, held, text);
 
-    page.$('#nav a[data-nav="table"]').click();
+    page.$('#nav a[data-nav="lessons"]').click();
     createPageIsStillShown(page, text);
 
     held.fail();
@@ -335,9 +243,7 @@ test("when a held generation fails, the form and the request are kept and the pa
     assert.equal(page.$("#generateBtn").disabled, false);
 
     // Nothing is running now, so leaving is the ordinary thing again.
-    page.$('#nav a[data-nav="table"]').click();
-    assert.equal(page.dom.window.location.pathname, "/library");
-    assert.equal(page.$("#libraryView").hidden, false);
+    assert.equal(page.$("#backToLessonsLink").getAttribute("href"), "/app/#/lessons");
     assert.equal(held.requests.length, 1);
   });
 });

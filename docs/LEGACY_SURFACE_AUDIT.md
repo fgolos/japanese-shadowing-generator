@@ -2,6 +2,10 @@
 
 Issue #107, 26 November 2026. This is a bounded, evidence-backed inventory, not a claim that every owner's usage has been established.
 
+**Superseded route decision:** issue #146 removed the separate `/library` page on 2 December 2026.
+Saved episodes now have one user-facing section at `/app/#/lessons`; `/library` returns 404. The
+historical rows below record the audit's original findings and are not current route guidance.
+
 ## Decisions
 
 | Surface | Evidence checked | Decision |

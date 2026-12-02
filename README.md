@@ -18,8 +18,9 @@ the offline and paid commands, and the review sheet.
 UI: Home, Practice, My lessons, player). The player listens in two ways over one audio element:
 «Слушать» and «Слушать с текстом» (synchronized Japanese text with furigana, see
 [docs/LEARNING_APP.md](docs/LEARNING_APP.md)). The page for creating new episodes is at
-`/create` and the table of saved episodes at `/library`. Generation results and lesson links open the
-Learning App's unified player; the retired `/episodes/:id` route returns 404
+`/create`; saved episodes live in one «Мои занятия» section at `/app/#/lessons`, with list and
+expanded-table views. `/library` returns 404. Generation results and lesson links open the Learning
+App's unified player; the retired `/episodes/:id` route also returns 404
 ([docs/DESKTOP_UI.md](docs/DESKTOP_UI.md)). One setting, `APP_MODE=mock|live`, decides whether the
 app is a free demo or really calls Azure. See
 [docs/RUSSIAN_CREATION_UX.md](docs/RUSSIAN_CREATION_UX.md). The current keep/remove decisions and evidence for

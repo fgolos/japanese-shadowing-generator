@@ -7,7 +7,7 @@ const path = require("node:path");
 // DOM/browser-flow test for the universal generation path.
 //
 // This test drives the real Learning App UI flow inside a minimal fake DOM:
-//   1. Open the Generate (create) view.
+//   1. The generator form is the page's only view.
 //   2. Ingest a single valid image via the image input change handler.
 //   3. Leave the universal textarea empty.
 //   4. Click Generate, intercepting fetch.
@@ -218,9 +218,6 @@ test("clicking Generate with an image and empty text posts an image-only request
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
     }
-    if (requestUrl.startsWith("/api/library/lessons")) {
-      return jsonResponse({ status: "ok", lessons: [] });
-    }
     return jsonResponse({ status: "ok" });
   };
   globalThis.fetch = fetchImpl;
@@ -231,7 +228,7 @@ test("clicking Generate with an image and empty text posts an image-only request
   delete require.cache[appPath];
   require(appPath);
 
-  // Let initialize() settle (runtime-modes + library fetches resolve).
+  // Let initialize() settle.
   await nextTick();
   await nextTick();
 
@@ -240,22 +237,18 @@ test("clicking Generate with an image and empty text posts an image-only request
     assert.ok(element, `expected element #${id} to be registered`);
     const handlers = element._handlers[type] || [];
     assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
-    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false });
   };
 
-  // 1. Open the Generate (create) view so image ingestion is allowed.
-  dispatch("generateNewBtn", "click");
-  await nextTick();
-
-  // 2. Provide one valid image through the file input change handler.
+  // Provide one valid image through the file input change handler.
   registry.get("universalImageInput").files = [{ type: "image/png", size: 2048, name: "textbook.png" }];
   await dispatch("universalImageInput", "change");
   await nextTick();
 
-  // 3. Leave the universal textarea empty.
+  // Leave the universal textarea empty.
   assert.equal(String(registry.get("universalTextInput").value || ""), "");
 
-  // 4. Click Generate.
+  // Click Generate.
   await dispatch("generateBtn", "click");
   await nextTick();
 
@@ -293,9 +286,6 @@ test("a retryable generation failure retries the same request and respects a ter
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
     }
-    if (requestUrl.startsWith("/api/library/lessons")) {
-      return jsonResponse({ status: "ok", lessons: [] });
-    }
     return jsonResponse({ status: "ok" });
   };
   globalThis.fetch = fetchImpl;
@@ -312,11 +302,9 @@ test("a retryable generation failure retries the same request and respects a ter
     assert.ok(element, `expected element #${id} to be registered`);
     const handlers = element._handlers[type] || [];
     assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
-    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false });
   };
 
-  dispatch("generateNewBtn", "click");
-  await nextTick();
   registry.get("universalTextInput").value = "Мой запрос";
   const firstGeneration = dispatch("generateBtn", "click");
   await nextTick();
@@ -328,7 +316,7 @@ test("a retryable generation failure retries the same request and respects a ter
   assert.equal(registry.get("generationRequestFields").disabled, true);
 
   dispatch("generateBtn", "click");
-  dispatch("backToLibraryFromGenBtn", "click");
+  dispatch("backToLessonsLink", "click");
   assert.equal(requestBodies.length, 1, "repeated create clicks do not start a second request");
   assert.equal(registry.get("generationNavigationNotice").hidden, false);
 
@@ -361,10 +349,9 @@ test("a retryable generation failure retries the same request and respects a ter
   assert.equal(registry.get("retryGenerateBtn").hidden, true);
 });
 
-test("an interrupted progress stream cannot be blindly retried", async () => {
+test("an interrupted progress stream points to My lessons instead of offering a blind retry", async () => {
   const { registry, fakeWindow } = installFakeDom();
   const requestBodies = [];
-  let libraryRequestCount = 0;
   const fetchImpl = async function (url, options) {
     const requestUrl = String(url);
     if (requestUrl.startsWith("/api/generate-episode")) {
@@ -396,10 +383,6 @@ test("an interrupted progress stream cannot be blindly retried", async () => {
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
     }
-    if (requestUrl.startsWith("/api/library/lessons")) {
-      libraryRequestCount += 1;
-      return jsonResponse({ status: "ok", lessons: [] });
-    }
     return jsonResponse({ status: "ok" });
   };
   globalThis.fetch = fetchImpl;
@@ -416,27 +399,19 @@ test("an interrupted progress stream cannot be blindly retried", async () => {
     assert.ok(element, `expected element #${id} to be registered`);
     const handlers = element._handlers[type] || [];
     assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
-    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false });
   };
 
-  dispatch("generateNewBtn", "click");
-  await nextTick();
   registry.get("universalTextInput").value = "Мой запрос";
   await dispatch("generateBtn", "click");
 
   assert.equal(requestBodies.length, 1);
   assert.equal(registry.get("retryGenerateBtn").hidden, true);
-  assert.equal(registry.get("checkLibraryBtn").hidden, false);
-  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Проверьте таблицу занятий")));
+  assert.equal(registry.get("checkLessonsLink").hidden, false);
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Мои занятия")));
   const technicalText = registry.get("errorDetailsList").children.map((item) => item.textContent).join(" ");
   assert.match(technicalText, /saving_artifacts/);
-
-  const previousLibraryRequestCount = libraryRequestCount;
-  await dispatch("checkLibraryBtn", "click");
-  assert.equal(registry.get("generateView").hidden, true);
-  assert.equal(registry.get("libraryView").hidden, false);
-  assert.equal(libraryRequestCount, previousLibraryRequestCount + 1, "checking the library reloads saved lessons");
-  assert.equal(requestBodies.length, 1, "checking the library does not submit another generation request");
+  assert.equal(requestBodies.length, 1, "opening My lessons cannot submit another generation request");
 });
 
 test("a successful but incomplete response does not offer a duplicate-producing retry", async () => {
@@ -449,9 +424,6 @@ test("a successful but incomplete response does not offer a duplicate-producing 
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
     }
-    if (requestUrl.startsWith("/api/library/lessons")) {
-      return jsonResponse({ status: "ok", lessons: [] });
-    }
     return jsonResponse({ status: "ok" });
   };
   globalThis.fetch = fetchImpl;
@@ -468,15 +440,13 @@ test("a successful but incomplete response does not offer a duplicate-producing 
     assert.ok(element, `expected element #${id} to be registered`);
     const handlers = element._handlers[type] || [];
     assert.ok(handlers.length > 0, `expected a ${type} handler on #${id}`);
-    return handlers[0].call(element, { preventDefault() {}, clipboardData: null });
+    return handlers[0].call(element, { preventDefault() {}, clipboardData: null, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false });
   };
 
-  dispatch("generateNewBtn", "click");
-  await nextTick();
   registry.get("universalTextInput").value = "Мой запрос";
   await dispatch("generateBtn", "click");
 
   assert.equal(registry.get("retryGenerateBtn").hidden, true);
-  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Проверьте таблицу занятий")));
+  assert.ok(registry.get("errorList").children.some((item) => item.textContent.includes("Мои занятия")));
   assert.equal(registry.get("generationRequestFields").disabled, false);
 });

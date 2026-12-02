@@ -719,8 +719,6 @@ test("a failed own-text replacement cannot be retried after leaving its reused i
     page.click("#retryGenerateBtn");
     assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
     assert.equal(attempts, 1);
-    page.click('[data-nav="table"]');
-    page.click('[data-nav="create"]');
     page.click("#retryGenerateBtn");
     assert.match(page.document.getElementById("errorList").textContent, /Исходный текст или занятие изменились/);
     assert.equal(attempts, 1);
@@ -748,7 +746,7 @@ test("an image-only input is ignored by preview, then its image payload survives
       };
     }
   }, async (page) => {
-    await waitFor(() => !page.document.getElementById("generateView").hidden, "the create form");
+    await waitFor(() => !page.document.getElementById("studyContextPracticeBtn").disabled, "the initialized create form");
     const format = page.document.getElementById("practiceFormatSelect");
     const input = page.document.getElementById("universalTextInput");
     const imageList = page.document.getElementById("universalImageList");
@@ -761,7 +759,8 @@ test("an image-only input is ignored by preview, then its image payload survives
     );
     Object.defineProperty(imageInput, "files", { configurable: true, value: [file] });
     page.fire(imageInput, "change");
-    await waitFor(() => imageList.querySelector("img"), "the attached image");
+    await waitFor(() => imageList.querySelector("img") || !page.document.getElementById("errorPanel").hidden, "image ingestion");
+    assert.ok(imageList.querySelector("img"), page.document.getElementById("errorList").textContent);
     const imageDataUrl = imageList.querySelector("img").src;
 
     assert.equal(input.value, "");
@@ -789,7 +788,7 @@ test("an image-only input is ignored by preview, then its image payload survives
   });
 });
 
-for (const action of ["leave", "leave-return", "leave-error", "edit", "format"]) {
+for (const action of ["edit", "format"]) {
   test(`a delayed saved-input response does not override the user's decision to ${action}`, async () => {
     let releaseResponse;
     let responseDelivered;
@@ -817,14 +816,7 @@ for (const action of ["leave", "leave-return", "leave-error", "edit", "format"])
       try {
         await waitFor(() => page.calls.some((call) => call.url.endsWith("/source-inputs")), "the saved-input request");
         const input = page.document.getElementById("universalTextInput");
-        if (action.startsWith("leave")) {
-          page.click("#backToLibraryFromGenBtn");
-          assert.equal(page.dom.window.location.pathname, "/library");
-          if (action === "leave-return") {
-            page.click("#generateNewBtn");
-            assert.equal(page.dom.window.location.pathname, "/create");
-          }
-        } else if (action === "format") {
+        if (action === "format") {
           const format = page.document.getElementById("practiceFormatSelect");
           format.value = "dialogue_practice";
           page.fire(format, "change");
@@ -835,11 +827,7 @@ for (const action of ["leave", "leave-return", "leave-error", "edit", "format"])
         releaseResponse();
         await delivered;
         await new Promise((resolve) => setTimeout(resolve, 50));
-        if (action === "leave" || action === "leave-error") {
-          assert.equal(page.dom.window.location.pathname, "/library");
-          assert.equal(page.document.getElementById("libraryView").hidden, false);
-          assert.equal(input.value, "");
-        } else if (action === "edit") {
+        if (action === "edit") {
           assert.equal(page.dom.window.location.pathname, "/create");
           assert.equal(input.value, "My new request");
         } else {
@@ -858,39 +846,6 @@ for (const action of ["leave", "leave-return", "leave-error", "edit", "format"])
     });
   });
 }
-
-test("leaving during startup does not restore Create or start a stale saved-input request", async () => {
-  let releaseRuntime;
-  const released = new Promise((resolve) => { releaseRuntime = resolve; });
-  await withApp({
-    legacy: true,
-    seed: seedManagedLesson,
-    url: (ids) => `/create?reuseFrom=${ids.managed}`,
-    beforeParse(window) {
-      const originalFetch = window.fetch;
-      window.fetch = async (url, init) => {
-        const response = await originalFetch(url, init);
-        if (String(url) === "/api/runtime-modes") {
-          await released;
-        }
-        return response;
-      };
-    }
-  }, async (page) => {
-    try {
-      await waitFor(() => page.calls.some((call) => call.url === "/api/runtime-modes"), "startup runtime request");
-      page.click("#backToLibraryFromGenBtn");
-      releaseRuntime();
-      await waitFor(() => page.calls.some((call) => call.url === "/api/library/lessons"), "startup library request");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.equal(page.dom.window.location.pathname, "/library");
-      assert.equal(page.document.getElementById("libraryView").hidden, false);
-      assert.equal(page.calls.some((call) => call.url.endsWith("/source-inputs")), false);
-    } finally {
-      releaseRuntime();
-    }
-  });
-});
 
 test("reusing a Mixed Review restores its saved topics and format in the create form", async () => {
   await withApp({
@@ -1071,170 +1026,6 @@ test("bulk deletion removes selected queue items and skips any episode that beco
     assert.deepEqual(deletedIds, [page.ids.both]);
     assert.equal(page.app.data.records.has(page.ids.tara), true, "the newly active episode stays in the library");
     assert.equal(page.app.ui.library.selectedIds.has(page.ids.tara), false, "an episode that becomes active is removed from the selection");
-  });
-});
-
-test("the saved /library route serves the sortable table without a second player", async () => {
-  await withApp({ ...seeded, legacy: true, url: "/library" }, async (page) => {
-    await waitFor(() => page.document.querySelector("#librarySortCreated"), "the legacy table");
-    assert.ok(page.document.querySelector("#librarySortType"));
-    assert.ok(page.document.querySelector("#bulkDownloadMp3Btn"));
-    assert.ok(page.document.querySelector("#bulkDeleteBtn"));
-    assert.equal(page.document.querySelector("#lessonAudio"), null);
-    assert.equal(page.document.querySelector("#playView"), null);
-  });
-});
-
-test("the legacy /library table blocks the whole selection before confirmation when a real recording is published", async () => {
-  await withApp({
-    ...seeded,
-    legacy: true,
-    url: "/library",
-    verifiedCloud: true,
-    cloudStatesById: { both: "published" }
-  }, async (page) => {
-    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
-
-    for (const id of [page.ids.both, page.ids.tara]) {
-      const checkbox = page.document.querySelector(`input[data-library-lesson-id="${id}"]`);
-      assert.ok(checkbox, `expected selectable row for ${id}`);
-      checkbox.click();
-    }
-
-    let confirmations = 0;
-    page.dom.window.confirm = () => {
-      confirmations += 1;
-      return true;
-    };
-    page.click("#bulkDeleteBtn");
-    const status = await waitFor(() => {
-      const element = page.document.getElementById("libraryStatus");
-      return element && element.classList.contains("is-error") ? element : null;
-    }, "the visible published-recording deletion refusal");
-
-    assert.equal(status.hidden, false);
-    assert.equal(status.getAttribute("role"), "alert");
-    assert.match(status.textContent, /найдена облачная копия/);
-    assert.equal(status.querySelector("a").getAttribute("href"), "/#/lessons");
-    assert.match(status.querySelector("a").textContent, /Мои занятия/);
-
-    assert.equal(confirmations, 0);
-    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
-    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
-    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.tara}`)).json());
-  });
-});
-
-test("the legacy /library table deletes a verified unpublished recording only after confirmation", async () => {
-  await withApp({ ...seeded, legacy: true, url: "/library", verifiedCloud: true }, async (page) => {
-    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
-    page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
-
-    let confirmationCount = 0;
-    page.dom.window.confirm = (message) => {
-      confirmationCount += 1;
-      assert.match(message, /только с этого компьютера/);
-      return false;
-    };
-    page.click("#bulkDeleteBtn");
-    await waitFor(() => page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length === 1,
-      "the first fresh cloud check");
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(confirmationCount, 1);
-    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0,
-      "canceling the native confirmation does not delete");
-    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
-
-    page.dom.window.confirm = () => {
-      confirmationCount += 1;
-      return true;
-    };
-    page.click("#bulkDeleteBtn");
-    await waitFor(() => page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length === 1,
-      "the confirmed local delete");
-    assert.equal(confirmationCount, 2);
-    assert.equal(page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length, 3,
-      "each attempt checks the cloud before confirmation and again before deletion");
-    const remaining = await (await fetch(`${page.origin}/api/library/lessons`)).json();
-    assert.ok(!remaining.lessons.some((lessonEntry) => lessonEntry.lessonId === page.ids.both));
-  });
-});
-
-test("the legacy /library table explains published, different, unknown, unconfigured, signed-out, and unavailable cloud checks visibly", async () => {
-  const scenarios = [
-    { name: "different", cloudState: "different", message: /найдена облачная копия/ },
-    { name: "unknown", cloudState: "unknown", message: /Не удалось подтвердить состояние облака/ },
-    { name: "not configured", cloudConfigured: false, message: /не настроено/ },
-    { name: "signed out", cloudSignedIn: false, message: /не подтверждён/ },
-    { name: "unavailable", cloudUnavailable: true, message: /Не удалось проверить состояние облака/ }
-  ];
-  for (const scenario of scenarios) {
-    await withApp({ ...seeded, legacy: true, url: "/library", verifiedCloud: true, ...scenario }, async (page) => {
-      await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
-      page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
-      let confirmations = 0;
-      page.dom.window.confirm = () => {
-        confirmations += 1;
-        return true;
-      };
-      page.click("#bulkDeleteBtn");
-      const status = await waitFor(() => {
-        const element = page.document.getElementById("libraryStatus");
-        return element && element.classList.contains("is-error") ? element : null;
-      }, `the visible ${scenario.name} refusal`);
-      assert.equal(status.hidden, false, `${scenario.name} refusal is not hidden`);
-      assert.equal(status.getAttribute("role"), "alert", `${scenario.name} refusal is announced`);
-      assert.match(status.textContent, scenario.message);
-      assert.equal(status.querySelector("a").getAttribute("href"), "/#/lessons");
-      assert.equal(confirmations, 0, `${scenario.name} blocks before confirmation`);
-      assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
-      assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
-    });
-  }
-});
-
-test("the legacy /library table rechecks cloud status after confirmation and blocks a newly published lesson", async () => {
-  await withApp({
-    ...seeded,
-    legacy: true,
-    url: "/library",
-    verifiedCloud: true,
-    cloudStates: ["not_published", "published"]
-  }, async (page) => {
-    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.both}"]`), "the legacy library row");
-    page.document.querySelector(`input[data-library-lesson-id="${page.ids.both}"]`).click();
-    page.dom.window.confirm = () => true;
-    page.click("#bulkDeleteBtn");
-    const status = await waitFor(() => {
-      const element = page.document.getElementById("libraryStatus");
-      return element && element.classList.contains("is-error") ? element : null;
-    }, "the second-check refusal");
-
-    assert.match(status.textContent, /найдена облачная копия/);
-    assert.equal(page.calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/publish/refresh-status")).length, 2);
-    assert.equal(page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length, 0);
-    assert.ok(await (await fetch(`${page.origin}/api/library/lessons/${page.ids.both}`)).json());
-  });
-});
-
-test("the legacy /library table keeps test-audio and text-only deletion available without cloud setup", async () => {
-  await withApp({ ...seeded, legacy: true, url: "/library" }, async (page) => {
-    await waitFor(() => page.document.querySelector(`[data-lesson-id="${page.ids.tone}"]`), "the legacy test-audio row");
-    for (const id of [page.ids.tone, page.ids.text]) {
-      page.document.querySelector(`input[data-library-lesson-id="${id}"]`).click();
-    }
-    page.dom.window.confirm = () => true;
-    page.click("#bulkDeleteBtn");
-    await waitFor(() => page.calls.filter((call) => call.method === "DELETE" && call.url.includes("/api/library/lessons/")).length === 2,
-      "both confirmed non-managed records to be deleted");
-    assert.equal(page.calls.some((call) => call.url.startsWith("/api/publish/")), false, "non-managed records do not need cloud checks");
-    const remaining = await waitFor(async () => {
-      const payload = await (await fetch(`${page.origin}/api/library/lessons`)).json();
-      return payload.lessons.some((lessonEntry) => [page.ids.tone, page.ids.text].includes(lessonEntry.lessonId))
-        ? null
-        : payload;
-    }, "test-audio and text-only records to leave the temporary library");
-    assert.ok(!remaining.lessons.some((lessonEntry) => [page.ids.tone, page.ids.text].includes(lessonEntry.lessonId)));
   });
 });
 
@@ -1784,16 +1575,13 @@ test("the production routes are untouched, and the generator page links to the n
     for (const url of ["/app/", "/app", "/app/app.js", "/app/app.css", "/app/learning-player.js", "/app/learning-api.js", "/app/learning-format.js"]) {
       assert.equal((await fetch(`${page.origin}${url}`)).status, 200, url);
     }
-    // The learning app is the front door; the generator stays at /create and the table at /library.
+    // The learning app is the front door; the generator stays at /create.
     const front = await (await fetch(`${page.origin}/`)).text();
     assert.match(front, /<title>Мой японский<\/title>/);
-    for (const route of ["/create", "/library"]) {
-      const legacy = await (await fetch(`${page.origin}${route}`)).text();
-      // The way back to the app is the shared sidebar, rendered from scripts/app-shell.js
-      // (its links are checked in desktop-shell.ui.test.js).
-      assert.match(legacy, /<nav class="nav" id="nav"[^>]*><\/nav>\s*<script src="scripts\/app-shell\.js"><\/script>/, route);
-      assert.match(legacy, /Создать занятие/, route);
-    }
+    const generator = await (await fetch(`${page.origin}/create`)).text();
+    assert.match(generator, /<nav class="nav" id="nav"[^>]*><\/nav>\s*<script src="scripts\/app-shell\.js"><\/script>/);
+    assert.match(generator, /Создать занятие/);
+    assert.equal((await fetch(`${page.origin}/library`)).status, 404);
     const demoFiles = fs.readFileSync(path.join(__dirname, "..", "app", "app.js"), "utf8");
     assert.ok(!/ux-preview|UxPreview|setInterval/.test(demoFiles), "the production app uses no demo code and no timer");
   });
@@ -1940,7 +1728,7 @@ test("Home names the one resolved mode and warns that demo recordings are test a
     assert.match(page.main().textContent, /тестовый звук/);
     assert.equal(modes.appMode, "mock");
     assert.match(page.document.getElementById("nav").textContent, /Сейчас: Демо/);
-    assert.ok(page.document.querySelector('#nav a[href="/library"]'), "the old table moved to /library");
+    assert.ok(page.document.querySelector('#nav a[data-nav="lessons"][href="#/lessons"]'), "My lessons is the only saved-episode section");
     assert.ok(page.document.querySelector('#nav a[href="/create"]'), "the creation page stays one click away");
   });
 });

@@ -1,7 +1,7 @@
 /* Learning app styles (visual direction approved in /ux-preview/). Mobile-first; the layout
    switches on [data-device], which app.js sets from the real window width.
    The design tokens live in /styles/tokens.css and the page frame (sidebar, brand, focus ring) in
-   /styles/shell.css; both are shared with the local pages and are loaded before this file. */
+   /styles/shell.css; both are shared with the generator page and are loaded before this file. */
 
 h1, h2, h3, p, ul, ol, fieldset { margin: 0; padding: 0; }
 ul, ol { list-style: none; }

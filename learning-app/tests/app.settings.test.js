@@ -2,9 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
-  extractReferenceImageFilesFromDataTransfer,
-  sanitizeMp3DownloadNameBase,
-  resolveBulkDownloadTitle
+  extractReferenceImageFilesFromDataTransfer
 } = require("../scripts/app.js");
 
 test("extractReferenceImageFilesFromDataTransfer returns every image file in the order supplied", () => {
@@ -54,21 +52,4 @@ test("extractReferenceImageFilesFromDataTransfer can read image clipboard items"
 test("extractReferenceImageFilesFromDataTransfer returns nothing for a text-only paste", () => {
   assert.deepEqual(extractReferenceImageFilesFromDataTransfer({ files: [], items: [{ kind: "string", type: "text/plain" }] }), []);
   assert.deepEqual(extractReferenceImageFilesFromDataTransfer(null), []);
-});
-
-test("bulk MP3 filename prefers saved title over requested topic", () => {
-  const lessonEntry = {
-    title: "Podcast Drill: Travel",
-    requestedTopic: "travel"
-  };
-
-  const resolvedTitle = resolveBulkDownloadTitle(lessonEntry, {
-    lesson: {
-      topic: "travel"
-    }
-  }, "lesson-123");
-
-  const filename = sanitizeMp3DownloadNameBase(resolvedTitle, "episode-lesson-123") + ".mp3";
-  assert.equal(filename, "Podcast Drill Travel.mp3");
-  assert.notEqual(filename, "travel.mp3");
 });

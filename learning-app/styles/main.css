@@ -1,24 +1,6 @@
-/* The local desktop pages served from learning-app/index.html: the saved-episodes table (/library) and the
-   generator form (/create).
+/* The generator form served at /create.
    Colours, radii and fonts come from tokens.css; the frame, sidebar, buttons and inputs from shell.css.
-   This file holds only what these pages add. */
-
-/* Prepaint route guard: prevent library flash on hard reload of deep links. */
-html.route-create #libraryView {
-  display: none !important;
-}
-
-html.route-create #generateView {
-  display: flex !important;
-}
-
-html.route-library #generateView {
-  display: none !important;
-}
-
-html.route-library #libraryView {
-  display: flex !important;
-}
+   This file holds only what the generator adds. */
 
 [hidden] {
   display: none !important;
@@ -261,25 +243,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
   color: var(--muted);
 }
 
-.library-status {
-  margin: 0 0 1rem;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--indigo-soft);
-  color: var(--indigo-dark);
-}
-
-.library-status.is-error {
-  background: var(--vermilion-soft);
-  color: var(--vermilion-dark);
-}
-
-.library-status a {
-  display: inline-block;
-  margin-left: 0.35rem;
-  font-weight: 600;
-}
-
 /* Plain notes and notices: sample mode and reused inputs. */
 .sample-note,
 .reuse-inputs-notice {
@@ -308,184 +271,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
 .card.error ul {
   margin: 0;
   padding-left: 1.25rem;
-}
-
-/* ------------------------------------------------------------------ /library: the table */
-
-.library-view {
-  flex: 1;
-}
-
-.search-box {
-  display: flex;
-}
-
-.library-content {
-  min-width: 0;
-}
-
-.library-table-wrap {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  overflow: auto;
-  background: var(--card);
-}
-
-.library-table {
-  width: 100%;
-  min-width: 720px;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.9375rem;
-}
-
-.library-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--paper-dim);
-  color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 700;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.library-table .col-select { width: 44px; }
-.library-table .col-title { width: 42%; }
-.library-table .col-favorite { width: 48px; }
-
-.library-table thead th.col-transcript,
-.library-table thead th.col-audio,
-.library-table thead th.col-plays,
-.library-table tbody td:nth-child(5),
-.library-table tbody td:nth-child(6),
-.library-table tbody td:nth-child(7) {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.library-table tbody td:nth-child(2),
-.library-table tbody td:nth-child(4) {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.library-table thead th.col-favorite,
-.library-table tbody td:nth-child(8) {
-  text-align: center;
-}
-
-.library-sort-btn {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.library-sort-btn:hover,
-.library-sort-btn.is-active {
-  color: var(--indigo-dark);
-}
-
-.library-th-select,
-.library-table-select {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.library-table input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--indigo);
-}
-
-.library-cell {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
-  vertical-align: middle;
-}
-
-.library-table tbody tr:hover {
-  background: var(--paper-dim);
-}
-
-/* The episode that is open in the player. */
-.library-row.is-active {
-  background: var(--indigo-soft);
-}
-
-.library-row.is-active .library-cell:first-child {
-  box-shadow: inset 4px 0 0 var(--indigo);
-}
-
-.library-cell-title {
-  min-width: 200px;
-}
-
-.library-table-title {
-  font-weight: 600;
-}
-
-.library-table-topic-link {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.library-table-topic-link:hover {
-  color: var(--indigo-dark);
-  text-decoration: underline;
-}
-
-/* Made in demo mode: a test recording, not study material. */
-.library-cell-mock {
-  color: #6b5b1f;
-}
-
-.library-table tfoot td {
-  border-bottom: 0;
-  background: var(--paper-dim);
-}
-
-.library-footer-summary {
-  color: var(--muted);
-  font-weight: 600;
-  text-align: center;
-}
-
-.library-table-footer-row .button {
-  white-space: nowrap;
-}
-
-.star-toggle-btn {
-  font-size: 1.125rem;
-  line-height: 1;
-}
-
-.star-toggle-btn.is-favorite {
-  color: #a66a00;
-}
-
-.library-favorite-toggle {
-  width: 36px;
-  height: 36px;
-  border: 0;
-  border-radius: 50%;
-  padding: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.library-favorite-toggle:hover {
-  background: var(--hover);
 }
 
 /* ------------------------------------------------------------------ /create: the generator form */
@@ -941,9 +726,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; }
     grid-template-columns: 1fr;
   }
 
-  .library-table tbody td:nth-child(2) {
-    white-space: normal;
-  }
 }
 
 /* Below the Learning App's desktop width the sidebar becomes a bar across the top. Only the mode badge

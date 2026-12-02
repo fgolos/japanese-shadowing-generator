@@ -2,15 +2,14 @@
   "use strict";
 
   // The frame every desktop page shares: the icon set and the sidebar (brand, sections, footer note).
-  // The Learning App (/app/) and the local pages (/create, /library) both render their
-  // sidebar from here, so the navigation cannot drift apart. Pure functions: they return markup and read
+  // The Learning App (/app/) and the generator (/create) both render their sidebar from here, so
+  // the navigation cannot drift apart. Pure functions: they return markup and read
   // nothing from the page.
 
   const ICONS = {
     home: "<path d=\"M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>",
     practice: "<path d=\"M12 3a7 7 0 0 0-4 12.7V18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 3zM9.5 21h5\"/>",
     library: "<path d=\"M5 4h4v16H5zM10 4h4v16h-4zM15.5 5.5l3.8-1 3 14.6-3.8 1z\"/>",
-    table: "<path d=\"M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14\"/>",
     player: "<path d=\"M8 5v14l11-7z\"/>",
     create: "<path d=\"M12 5v14M5 12h14\"/>",
     play: "<path d=\"M8 5v14l11-7z\"/>",
@@ -36,28 +35,23 @@
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  // The sections of the application, in sidebar order. `hash` sections are screens of the Learning App;
-  // `path` sections are the local desktop pages and are offered on a desktop-sized window only.
+  // The sections of the application, in sidebar order. `hash` sections are Learning App screens;
+  // `path` sections are local desktop pages and are offered on a desktop-sized window only.
   const NAV_ITEMS = Object.freeze([
     Object.freeze({ id: "home", title: "Главная", icon: "home", hash: "#/home" }),
     Object.freeze({ id: "practice", title: "Практика", icon: "practice", hash: "#/practice" }),
     Object.freeze({ id: "lessons", title: "Мои занятия", icon: "library", hash: "#/lessons" }),
-    Object.freeze({ id: "create", title: "Создать занятие", icon: "create", path: "/create" }),
-    Object.freeze({ id: "table", title: "Таблица занятий", icon: "table", path: "/library" })
+    Object.freeze({ id: "create", title: "Создать занятие", icon: "create", path: "/create" })
   ]);
 
   // Which sidebar section a served local page belongs to.
   function sectionForPath(pathname) {
-    const path = String(pathname || "");
-    if (path === "/create") {
-      return "create";
-    }
-    return "table";
+    return String(pathname || "") === "/create" ? "create" : "";
   }
 
   // options.current  the id of the section being shown ("" for none)
   // options.inApp    true inside the Learning App: its screens are linked by hash alone, without a reload
-  // options.desktop  false on a phone-sized window, where the local desktop pages are not offered
+  // options.desktop  false on a phone-sized window, where the local desktop page is not offered
   // options.lesson   the current lesson number, when known
   // options.runtime  { appMode, label, warning } as resolved by the server, when known
   function navHtml(options) {

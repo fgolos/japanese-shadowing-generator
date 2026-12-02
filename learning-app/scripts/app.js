@@ -6,17 +6,6 @@
   const ruPlural = RuMessages.ruPlural;
   const describePracticeFormatRu = RuMessages.describePracticeFormat;
 
-  // The transcript's pure parts (safe furigana, badges, timing lookups, DOM and highlight) are shared with the
-  // Learning App's player: scripts/transcript-core.js.
-  const TranscriptCore = globalScope.TranscriptCore || require("./transcript-core.js");
-  const {
-    buildTranscriptRoleBadge,
-    buildTranscriptRepeatBadge,
-    renderSafeRubyText,
-    buildRepeatProgressBySource,
-    buildTranscriptDebugEntries
-  } = TranscriptCore;
-
   const PRACTICE_FORMATS = Object.freeze({
     AUTO: "auto",
     TRANSFORMATION_DRILL: "transformation_drill",
@@ -41,13 +30,6 @@
   // the "long" content volume. These labels only describe a saved old length in
   // the reuse notice.
   const PRACTICE_LENGTH_LABELS_RU = Object.freeze({ short: "Короткое", normal: "Обычное", long: "Длинное" });
-
-  function resolveResponseKind(normalizedResponse) {
-    const kind = normalizedResponse && typeof normalizedResponse.responseKind === "string"
-      ? normalizedResponse.responseKind.trim()
-      : "";
-    return kind || "legacy_lesson";
-  }
 
   // Universal episode request builder for POST /api/generate-episode.
   // Produces the canonical universal request: free-form text plus the browser's
@@ -757,219 +739,6 @@
     return { acceptedIndexes, rejections };
   }
 
-  function utf8ByteLength(text) {
-    const value = String(text || "");
-    if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
-      return Buffer.byteLength(value, "utf8");
-    }
-    return new TextEncoder().encode(value).length;
-  }
-
-  function buildBase64AudioDataUrl(base64Audio, contentType) {
-    const base64 = String(base64Audio || "").trim();
-    if (!base64) {
-      return "";
-    }
-    const mime = String(contentType || "audio/mpeg").trim() || "audio/mpeg";
-    return "data:" + mime + ";base64," + base64;
-  }
-
-  function buildScriptDataUrl(scriptText) {
-    const text = String(scriptText || "");
-    return "data:text/plain;charset=utf-8," + encodeURIComponent(text);
-  }
-
-  function summarizeArtifactSource(src, options) {
-    const cfg = options || {};
-    const trimmed = String(src || "").trim();
-    const sourceLabel = String(cfg.sourceLabel || "Файл").trim() || "Файл";
-    const maxLength = Number.isFinite(cfg.maxLength) && cfg.maxLength > 20 ? Math.floor(cfg.maxLength) : 120;
-    const byteLength = Number.isFinite(cfg.byteLength) ? cfg.byteLength : null;
-
-    if (!trimmed) {
-      return "";
-    }
-
-    const dataUrlMatch = /^data:([^;,]+)(;base64)?,/i.exec(trimmed);
-    if (dataUrlMatch) {
-      const mime = dataUrlMatch[1] || "application/octet-stream";
-      const encodingSuffix = dataUrlMatch[2] ? ", base64" : "";
-      const sizeSuffix = byteLength !== null ? `, ${byteLength} байт` : "";
-      return `${sourceLabel} встроен в data URL (${mime}${encodingSuffix}${sizeSuffix})`;
-    }
-
-    if (/^blob:/i.test(trimmed)) {
-      const sizeSuffix = byteLength !== null ? `, ${byteLength} байт` : "";
-      return `${sourceLabel}: blob URL (${sizeSuffix ? sizeSuffix.slice(2) : "в памяти"})`;
-    }
-
-    if (trimmed.length <= maxLength) {
-      return trimmed;
-    }
-
-    return `${trimmed.slice(0, maxLength - 3)}...`;
-  }
-
-  function normalizeLibraryLessonResponse(payload) {
-    const input = payload && typeof payload === "object" ? payload : {};
-    // Wrapper metadata ONLY - no fallback to canonical fields
-    const formatVersion = String(input.formatVersion || "").trim();
-    const episodeType = String(input.episodeType || "").trim();
-
-    if (
-      formatVersion === "episode_v1"
-      && episodeType === "podcast_drill"
-      && input.generationResult
-      && input.generationResult.episode
-    ) {
-      const metadataForEpisode = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
-      const validationMetaForEpisode = input.validationMeta && typeof input.validationMeta === "object"
-        ? Object.assign({}, input.validationMeta)
-        : {};
-      const explicitEpisodeMode = String(
-        input.episodeGenerationMode
-        || validationMetaForEpisode.episodeGenerationMode
-        || ""
-      ).trim();
-      const normalizedEpisodeMode = explicitEpisodeMode || null;
-      const episodeDiagnostics = input.diagnostics && typeof input.diagnostics === "object"
-        ? Object.assign({}, input.diagnostics)
-        : {};
-
-      if (!episodeDiagnostics.generationMode && normalizedEpisodeMode) {
-        episodeDiagnostics.generationMode = normalizedEpisodeMode;
-      }
-      if (!episodeDiagnostics.speechMode) {
-        episodeDiagnostics.speechMode = "transcript_only";
-      }
-      if (!episodeDiagnostics.provider) {
-        episodeDiagnostics.provider = "transcript_only";
-      }
-
-      const episodeRequestId = String(input.requestId || metadataForEpisode.generationRequestId || input.lessonId || "").trim() || null;
-
-      const hasEmbeddedAudio = Boolean(input.audio && typeof input.audio === "object" && typeof input.audio.base64 === "string" && input.audio.base64.trim());
-      const hasEmbeddedSync = Boolean(input.sync && typeof input.sync === "object" && Array.isArray(input.sync.instances));
-      const hasEmbeddedScript = typeof input.scriptText === "string" && input.scriptText.length > 0;
-
-      if (hasEmbeddedAudio || hasEmbeddedSync || hasEmbeddedScript) {
-        const syncForEpisode = input.sync && typeof input.sync === "object" ? input.sync : { instances: [] };
-        const audioForEpisode = input.audio && typeof input.audio === "object" ? input.audio : {};
-        const durationCandidateForEpisode = Number.isFinite(episodeDiagnostics.mp3DurationMs)
-          ? episodeDiagnostics.mp3DurationMs
-          : Number.isFinite(syncForEpisode.durationMs)
-            ? syncForEpisode.durationMs
-            : null;
-
-        return {
-          status: "ok",
-          requestId: episodeRequestId,
-          formatVersion: "episode_v1",
-          episodeType: "podcast_drill",
-          episodeGenerationMode: normalizedEpisodeMode,
-          generationResult: input.generationResult,
-          validationMeta: validationMetaForEpisode,
-          diagnostics: episodeDiagnostics,
-          audio: {
-            src: buildBase64AudioDataUrl(audioForEpisode.base64, audioForEpisode.contentType),
-            durationMs: durationCandidateForEpisode,
-            byteLength: Number.isFinite(audioForEpisode.byteLength) ? audioForEpisode.byteLength : null,
-            contentType: String(audioForEpisode.contentType || "audio/mpeg").trim() || "audio/mpeg",
-            downloadName: "lesson.mp3"
-          },
-          script: {
-            src: buildScriptDataUrl(String(input.scriptText || "")),
-            byteLength: utf8ByteLength(String(input.scriptText || "")),
-            contentType: "text/plain; charset=utf-8",
-            downloadName: "lesson.txt"
-          },
-          sync: syncForEpisode
-        };
-      }
-
-      return {
-        status: "ok",
-        requestId: episodeRequestId,
-        formatVersion: "episode_v1",
-        episodeType: "podcast_drill",
-        episodeGenerationMode: normalizedEpisodeMode,
-        generationResult: input.generationResult,
-        validationMeta: validationMetaForEpisode,
-        diagnostics: episodeDiagnostics
-      };
-    }
-
-    const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
-    const sync = input.sync && typeof input.sync === "object" ? input.sync : { instances: [] };
-    const diagnostics = input.diagnostics && typeof input.diagnostics === "object" ? input.diagnostics : {};
-    const validationMeta = input.validationMeta && typeof input.validationMeta === "object"
-      ? Object.assign({}, input.validationMeta)
-      : {};
-    const settings = input.settings && typeof input.settings === "object" ? input.settings : null;
-    if (settings) {
-      validationMeta.settings = Object.assign({}, settings);
-    }
-
-    const audio = input.audio && typeof input.audio === "object" ? input.audio : {};
-    const scriptText = String(input.scriptText || "");
-    const lessonId = String(input.lessonId || "").trim();
-    const requestId = String(metadata.generationRequestId || lessonId || "").trim() || null;
-
-    const durationCandidate = Number.isFinite(diagnostics.mp3DurationMs)
-      ? diagnostics.mp3DurationMs
-      : Number.isFinite(sync.durationMs)
-        ? sync.durationMs
-        : null;
-
-    return {
-      status: "ok",
-      requestId,
-      lesson: input.lesson || null,
-      validationMeta,
-      diagnostics,
-      audio: {
-        src: buildBase64AudioDataUrl(audio.base64, audio.contentType),
-        durationMs: durationCandidate,
-        byteLength: Number.isFinite(audio.byteLength) ? audio.byteLength : null,
-        contentType: String(audio.contentType || "audio/mpeg").trim() || "audio/mpeg",
-        downloadName: "lesson.mp3"
-      },
-      script: {
-        src: buildScriptDataUrl(scriptText),
-        byteLength: utf8ByteLength(scriptText),
-        contentType: "text/plain; charset=utf-8",
-        downloadName: "lesson.txt"
-      },
-      sync
-    };
-  }
-
-  function resolveLibraryLessonIdForRequestId(libraryLessons, requestId) {
-    const normalizedRequestId = String(requestId || "").trim();
-    if (!normalizedRequestId || !Array.isArray(libraryLessons)) {
-      return null;
-    }
-
-    for (const lesson of libraryLessons) {
-      const lessonId = String(lesson && lesson.lessonId || "").trim();
-      if (!lessonId) {
-        continue;
-      }
-
-      const generationRequestId = String(lesson && lesson.generationRequestId || "").trim();
-      const lessonRequestId = String(lesson && lesson.requestId || "").trim();
-      if (generationRequestId === normalizedRequestId || lessonRequestId === normalizedRequestId) {
-        return lessonId;
-      }
-    }
-
-    return null;
-  }
-
-  function isLibraryRowInteractiveTarget(target) {
-    return Boolean(target && typeof target.closest === "function" && target.closest("input, button, label, select, a"));
-  }
-
   function listFromArrayLike(value) {
     if (!value || typeof value.length !== "number") {
       return [];
@@ -1045,21 +814,6 @@
     planReferenceImageAdditions,
     describeReferenceImageLimits,
     describeKnownGenerationFailures,
-    resolveResponseKind,
-    sanitizeMp3DownloadNameBase,
-    resolveBulkDownloadTitle,
-    buildBase64AudioDataUrl,
-    buildScriptDataUrl,
-    summarizeArtifactSource,
-    buildTranscriptRoleBadge,
-    buildTranscriptRepeatBadge,
-    renderSafeRubyText,
-    buildTranscriptDebugEntries,
-    buildRepeatProgressBySource,
-    resolveLibraryLessonDisplayName,
-    normalizeLibraryLessonResponse,
-    resolveLibraryLessonIdForRequestId,
-    isLibraryRowInteractiveTarget,
     validateReferenceImageFile,
     extractReferenceImageFilesFromDataTransfer
   };
@@ -1077,16 +831,10 @@
   const state = {
     assetsReady: false,
     enteredTopic: "",
-    libraryLessons: [],
-    librarySelectedLessonIds: new Set(),
-    libraryLastClickedLessonId: null,
-    librarySortKey: "created",
-    librarySortDirection: "desc",
     isGenerating: false,
-    route: { view: "library" },
+    route: { view: "create" },
     // { appMode, label, warning } as resolved by the server; shown in the sidebar.
     runtimeMode: null,
-    pendingDeleteEpisodeIds: [],
     // Images attached to the create form, in the order they will be sent:
     // { mimeType, dataUrl, byteLength, name }.
     referenceImages: [],
@@ -1146,16 +894,9 @@
 
   const dom = {
     page: document.querySelector(".page"),
-    libraryView: document.getElementById("libraryView"),
     generateView: document.getElementById("generateView"),
-    libraryPanel: document.getElementById("libraryView"),
-    libraryHeaderTitle: document.getElementById("libraryHeaderTitle"),
     nav: document.getElementById("nav"),
-    libraryFooterSummary: document.getElementById("libraryFooterSummary"),
-    librarySearch: document.getElementById("librarySearch"),
-    librarySortHeaders: document.querySelectorAll(".library-sort-btn"),
-    generateNewBtn: document.getElementById("generateNewBtn"),
-    backToLibraryFromGenBtn: document.getElementById("backToLibraryFromGenBtn"),
+    backToLessonsLink: document.getElementById("backToLessonsLink"),
     universalTextInput: document.getElementById("universalTextInput"),
     universalTextHelp: document.getElementById("universalTextHelp"),
     universalImageDropZone: document.getElementById("universalImageDropZone"),
@@ -1188,11 +929,6 @@
     studySelectionRemoveBtn: document.getElementById("studySelectionRemoveBtn"),
     reuseInputsSummary: document.getElementById("reuseInputsSummary"),
     reuseInputsLimitations: document.getElementById("reuseInputsLimitations"),
-    librarySelectAllVisible: document.getElementById("librarySelectAllVisible"),
-    bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
-    bulkDownloadMp3Btn: document.getElementById("bulkDownloadMp3Btn"),
-    libraryStatus: document.getElementById("libraryStatus"),
-    libraryList: document.getElementById("libraryList"),
     sampleModeNote: document.getElementById("sampleModeNote"),
     progressPanel: document.getElementById("progressPanel"),
     generationRequestFields: document.getElementById("generationRequestFields"),
@@ -1206,7 +942,7 @@
     errorDetails: document.getElementById("errorDetails"),
     errorDetailsList: document.getElementById("errorDetailsList"),
     retryGenerateBtn: document.getElementById("retryGenerateBtn"),
-    checkLibraryBtn: document.getElementById("checkLibraryBtn"),
+    checkLessonsLink: document.getElementById("checkLessonsLink"),
     regenerateBtn: document.getElementById("regenerateBtn"),
     regenerateConfirmModal: document.getElementById("regenerateConfirmModal"),
     regenerateConfirmMessage: document.getElementById("regenerateConfirmMessage"),
@@ -1214,15 +950,12 @@
     regenerateConfirmOk: document.getElementById("regenerateConfirmOk")
   };
 
-  // View management for the local Library -> Generate flow.
+  // The generator is the only view on this separate page.
   const viewManager = {
-    currentView: "library",
-    views: ["library", "generate"],
+    currentView: "generate",
+    views: ["generate"],
 
     getViewElement(viewName) {
-      if (viewName === "library") {
-        return dom.libraryView;
-      }
       if (viewName === "generate") {
         return dom.generateView;
       }
@@ -1274,10 +1007,6 @@
       }
     },
 
-    showLibrary() {
-      this.setCurrentView("library");
-    },
-
     showGenerate() {
       this.setCurrentView("generate");
     },
@@ -1288,58 +1017,24 @@
 
 
   function normalizeRoute(routeLike) {
-    if (!routeLike || typeof routeLike !== "object") {
-      return { view: "library" };
-    }
-
-    const view = String(routeLike.view || "").trim().toLowerCase();
-    const normalizedView = (view === "library" || view === "create")
-      ? view
-      : "library";
-    return { view: normalizedView };
+    return { view: "create" };
   }
 
-  // Convert a normalised route object to a URL path string.
-  function routeToPath(route) {
-    if (!route || route.view === "library") {
-      return "/library";
-    }
-    if (route.view === "create") {
-      return "/create";
-    }
-    return "/library";
+  function routeToPath() {
+    return "/create";
   }
 
-  // Parse a URL pathname back into a route object.
   function pathToRoute(pathname) {
-    if (!pathname || pathname === "/" || pathname === "/library") {
-      return { view: "library" };
-    }
-    if (pathname === "/create") {
-      return { view: "create" };
-    }
-    return { view: "library" };
+    return String(pathname || "") === "/create" ? { view: "create" } : null;
   }
 
-  function applyDocumentRouteClass(route) {
+  function applyDocumentRouteClass() {
     if (!globalScope.document || !globalScope.document.documentElement) {
       return;
     }
 
     const root = globalScope.document.documentElement;
-    root.classList.remove("route-library", "route-create");
-
-    if (!route || route.view === "library") {
-      root.classList.add("route-library");
-      return;
-    }
-
-    if (route.view === "create") {
-      root.classList.add("route-create");
-      return;
-    }
-
-    root.classList.add("route-library");
+    root.classList.add("route-create");
   }
 
   // The sidebar is the one the Learning App shows (scripts/app-shell.js, loaded before this script; absent only
@@ -1353,16 +1048,14 @@
     if (!doc) {
       return;
     }
-    const view = state.route ? state.route.view : "library";
-    const heading = view === "create" ? "Создать занятие" : "Таблица занятий";
-    doc.title = heading + " · Мой японский";
+    doc.title = "Создать занятие · Мой японский";
 
     if (!appShell) {
       return;
     }
     const context = studyContextController ? studyContextController.getState().context : null;
     const html = appShell.navHtml({
-      current: view === "create" ? "create" : "table",
+      current: "create",
       desktop: true,
       lesson: context ? context.currentLesson : null,
       runtime: state.runtimeMode
@@ -1382,7 +1075,7 @@
       state.pendingReuseRequest = null;
     }
     state.route = nextRoute;
-    applyDocumentRouteClass(nextRoute);
+    applyDocumentRouteClass();
     updateShell();
 
     const skipHistoryPush = options && options.skipHistoryPush;
@@ -1391,23 +1084,12 @@
       const historyState = { view: nextRoute.view };
       if (options && options.historyMode === "replace") {
         globalScope.history.replaceState(historyState, "", targetPath);
-      } else {
+      } else if (!globalScope.location || globalScope.location.pathname !== targetPath) {
         globalScope.history.pushState(historyState, "", targetPath);
       }
     }
 
-    if (nextRoute.view === "library") {
-      viewManager.setCurrentView("library");
-      renderLibraryLessons();
-      return;
-    }
-
-    if (nextRoute.view === "create") {
-      viewManager.setCurrentView("generate");
-      return;
-    }
-
-    viewManager.setCurrentView("library");
+    viewManager.setCurrentView("generate");
   }
 
   // While an episode is being created (a request that may be paid and cannot be taken back), the Create page
@@ -1458,40 +1140,6 @@
       globalScope.history.pushState({ view: route.view }, "", routeToPath(route));
     }
     showGenerationNavigationNotice();
-  }
-
-  function openLibrary(options) {
-    if (isNavigationBlockedByGeneration()) {
-      return;
-    }
-
-    applyRoute({ view: "library" }, options);
-  }
-
-  function resolveCreateEpisodeTopic(options) {
-    if (options && typeof options.topic === "string") {
-      return options.topic.trim();
-    }
-    return String(state.enteredTopic || "").trim();
-  }
-
-  function openCreateEpisode(options) {
-    state.pendingReuseRequest = null;
-    // "New" starts a fresh request. An in-flight generation keeps its form so a
-    // failure still leaves the edited inputs available to retry.
-    if (!state.isGenerating) {
-      endReuseInputsMode();
-    }
-    const nextTopic = resolveCreateEpisodeTopic(options);
-
-    state.enteredTopic = nextTopic;
-    if (dom.universalTextInput && nextTopic) {
-      dom.universalTextInput.value = nextTopic;
-    }
-
-    applyRoute({ view: "create" });
-
-    updateGenerationFormState();
   }
 
   const NO_SAVED_INPUTS_MESSAGE = "У этого занятия нет сохранённых исходных данных, использовать нечего. "
@@ -1721,19 +1369,50 @@
     }
 
     const normalizedLessonId = String(lessonId || "").trim();
-    const libraryEntry = (state.libraryLessons || []).find(function (entry) {
-      return String(entry && entry.lessonId || "").trim() === normalizedLessonId;
-    });
     if (!normalizedLessonId) {
       showErrors([NO_SAVED_INPUTS_MESSAGE]);
       return;
     }
 
-    const displayName = String(libraryEntry && (libraryEntry.customDisplayName || libraryEntry.title) || "").trim();
-    const previousVersionAvailable = Boolean(libraryEntry && libraryEntry.previousVersionAvailable);
     state.isLoadingSourceInputs = true;
 
     try {
+      const listResponse = await fetch("/api/library/episodes");
+      let listPayload = null;
+      try {
+        listPayload = await listResponse.json();
+      } catch (_error) {
+        listPayload = null;
+      }
+
+      if (!isCurrentRequest()) {
+        return;
+      }
+      if (!listResponse.ok || !listPayload || listPayload.status !== "ok" || !Array.isArray(listPayload.episodes)) {
+        showErrors([
+          RuMessages.describeActionFailure(SOURCE_INPUTS_LOAD_FAILED_MESSAGE, listPayload) + " Попробуйте ещё раз."
+        ]);
+        return;
+      }
+      if (listPayload.canonicalOnly && listPayload.cloudCatalog === "unavailable") {
+        showErrors(["Облачный каталог недоступен. Проверьте подключение и повторите попытку."]);
+        return;
+      }
+
+      const libraryEntry = listPayload.episodes.find(function (entry) {
+        return String(entry && entry.id || "").trim() === normalizedLessonId;
+      });
+      if (!libraryEntry) {
+        if (normalizedLessonId.startsWith("cloud-") && listPayload.cloudCatalog === "unavailable") {
+          showErrors(["Не удалось проверить облачное занятие. Проверьте подключение и повторите попытку."]);
+        } else {
+          showErrors([NO_SAVED_INPUTS_MESSAGE]);
+        }
+        return;
+      }
+
+      const displayName = String(libraryEntry.title || "").trim();
+      const previousVersionAvailable = libraryEntry.previousVersionAvailable === true;
       const revision = request && request.revision;
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs"
         + (revision ? "?rev=" + encodeURIComponent(revision) : "")
@@ -1797,22 +1476,6 @@
     }
     globalScope.location.assign(buildLearningPlayerUrl(generatedLessonId, 0));
     return true;
-  }
-
-  async function refreshLibraryAfterGeneration(normalizedResponse) {
-    const generatedRequestId = String(normalizedResponse && normalizedResponse.requestId || "").trim() || null;
-    await refreshLibraryLessons();
-
-    const resolvedLessonId = resolveLibraryLessonIdForRequestId(state.libraryLessons, generatedRequestId);
-    if (!resolvedLessonId) {
-      return null;
-    }
-
-    if (state.route && state.route.view === "library") {
-      renderLibraryLessons();
-    }
-
-    return resolvedLessonId;
   }
 
   // Study Context card (scripts/study-context.js). It only prepares this form;
@@ -1893,7 +1556,7 @@
 
     // Determine the target view from the URL before touching the DOM.
     const createHandoff = readCreateHandoff(globalScope.location ? globalScope.location.search : "");
-    const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
+    const initialRoute = pathToRoute(globalScope.location ? globalScope.location.pathname : "/") || { view: "create" };
     const episodeQuery = new URLSearchParams(globalScope.location ? globalScope.location.search : "");
     const reuseInputsOnOpen = initialRoute.view === "create" ? String(episodeQuery.get("reuseFrom") || "").trim() : "";
 
@@ -1906,7 +1569,6 @@
 
     await applyMode({ skipViewSwitch: true });
     await refreshRuntimeModeBadge();
-    await refreshLibraryLessons();
     if (reuseInputsOnOpen) {
       await reuseInputsFromLibraryLesson(reuseInputsOnOpen, reuseRequest);
     }
@@ -1941,20 +1603,20 @@
 
   function bindEvents() {
     // Restore view when the user navigates with browser Back / Forward.
-    globalScope.addEventListener("popstate", function (event) {
-        const routeFromState = event.state && (event.state.view === "library" || event.state.view === "create")
-        ? event.state
-        : pathToRoute(globalScope.location ? globalScope.location.pathname : "/");
-      const normalized = normalizeRoute(routeFromState);
-
-      // Only the Create page is allowed to be on screen while an episode is being created.
-      if (state.isGenerating && normalized.view !== "create") {
+    globalScope.addEventListener("popstate", function () {
+      const pathname = globalScope.location ? globalScope.location.pathname : "";
+      if (state.isGenerating && pathname !== "/create") {
         restoreCreateRouteAfterHistoryMove();
         return;
       }
 
+      if (pathname !== "/create") {
+        globalScope.location.reload();
+        return;
+      }
+
       state.pendingReuseRequest = null;
-      applyRoute(normalized, { skipHistoryPush: true });
+      applyRoute({ view: "create" }, { skipHistoryPush: true });
 
     });
 
@@ -1967,13 +1629,6 @@
 
     if (dom.retryGenerateBtn) {
       dom.retryGenerateBtn.addEventListener("click", onRetryGenerationClicked);
-    }
-
-    if (dom.checkLibraryBtn) {
-      dom.checkLibraryBtn.addEventListener("click", function () {
-        openLibrary();
-        return refreshLibraryLessons();
-      });
     }
 
     if (dom.universalTextInput) {
@@ -2239,76 +1894,16 @@
       });
     }
 
-    if (dom.generateNewBtn) {
-      dom.generateNewBtn.addEventListener("click", function () {
-        openCreateEpisode();
-      });
-    }
-
-    if (dom.backToLibraryFromGenBtn) {
-      dom.backToLibraryFromGenBtn.addEventListener("click", function () {
-        openLibrary();
-      });
-    }
-
-    if (dom.librarySearch) {
-      dom.librarySearch.addEventListener("input", function () {
-        renderLibraryLessons();
-      });
-    }
-
-    if (dom.librarySortHeaders && dom.librarySortHeaders.length) {
-      for (const sortHeader of dom.librarySortHeaders) {
-        sortHeader.addEventListener("click", function () {
-          const key = String(sortHeader.getAttribute("data-sort-key") || "").trim().toLowerCase();
-          if (!key) {
-            return;
-          }
-
-          if (state.librarySortKey === key) {
-            state.librarySortDirection = state.librarySortDirection === "asc" ? "desc" : "asc";
-          } else {
-            state.librarySortKey = key;
-            state.librarySortDirection = key === "created" ? "desc" : "asc";
-          }
-
-          renderLibraryLessons();
-        });
-      }
-    }
-
-    if (dom.librarySelectAllVisible) {
-      dom.librarySelectAllVisible.addEventListener("change", function () {
-        const visibleLessons = getVisibleLibraryLessons();
-        const shouldSelectAll = Boolean(dom.librarySelectAllVisible.checked);
-
-        for (const lesson of visibleLessons) {
-          const id = String(lesson && lesson.lessonId || "").trim();
-          if (!id) {
-            continue;
-          }
-          if (shouldSelectAll) {
-            state.librarySelectedLessonIds.add(id);
-          } else {
-            state.librarySelectedLessonIds.delete(id);
-          }
+    [dom.backToLessonsLink, dom.checkLessonsLink].filter(Boolean).forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+          return;
         }
-
-        renderLibraryLessons();
+        if (isNavigationBlockedByGeneration()) {
+          event.preventDefault();
+        }
       });
-    }
-
-    if (dom.bulkDeleteBtn) {
-      dom.bulkDeleteBtn.addEventListener("click", async function () {
-        await bulkDeleteSelectedLessons();
-      });
-    }
-
-    if (dom.bulkDownloadMp3Btn) {
-      dom.bulkDownloadMp3Btn.addEventListener("click", async function () {
-        await bulkDownloadSelectedLessonMp3s();
-      });
-    }
+    });
 
     if (dom.regenerateBtn) {
       dom.regenerateBtn.addEventListener("click", function () {
@@ -2350,25 +1945,19 @@
       }
     });
 
-    // The two local sections open in place, exactly like the buttons in the page headers. Every other
-    // sidebar link is an ordinary navigation to the Learning App.
+    // Keep an in-flight generation on this page. Other sections are ordinary links to the Learning App.
     dom.nav.addEventListener("click", function (event) {
       const link = event.target && typeof event.target.closest === "function" ? event.target.closest("a[data-nav]") : null;
       if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
       const section = link.getAttribute("data-nav");
-      if (section !== "create" && section !== "table") {
-        return;
-      }
-      event.preventDefault();
-      if (link.getAttribute("aria-current") === "page") {
-        return;
-      }
       if (section === "create") {
-        openCreateEpisode();
-      } else {
-        openLibrary();
+        event.preventDefault();
+        return;
+      }
+      if (isNavigationBlockedByGeneration()) {
+        event.preventDefault();
       }
     });
 
@@ -2379,7 +1968,7 @@
     clearErrors();
     dom.progressPanel.hidden = true;
     if (!skipViewSwitch) {
-      openLibrary({ skipHistoryPush: true });
+      viewManager.showGenerate();
     }
 
     setGenerationControlsEnabled(true);
@@ -2398,851 +1987,7 @@
     clearReferenceImageState();
 
     state.assetsReady = true;
-    if (dom.libraryPanel) {
-      dom.libraryPanel.hidden = false;
-    }
     updateGenerationFormState();
-  }
-
-  function setLibraryStatus(message) {
-    if (!dom.libraryStatus) {
-      return;
-    }
-    const text = String(message || "");
-    dom.libraryStatus.textContent = text;
-    dom.libraryStatus.hidden = !text;
-    dom.libraryStatus.setAttribute("role", "status");
-    dom.libraryStatus.setAttribute("aria-live", "polite");
-    dom.libraryStatus.classList.remove("is-error");
-  }
-
-  function showLibraryDeleteBlocked(message) {
-    setLibraryStatus(message);
-    if (!dom.libraryStatus) {
-      return;
-    }
-    dom.libraryStatus.setAttribute("role", "alert");
-    dom.libraryStatus.setAttribute("aria-live", "assertive");
-    dom.libraryStatus.classList.add("is-error");
-
-    const link = document.createElement("a");
-    link.href = "/#/lessons";
-    link.textContent = "Открыть «Мои занятия» для проверки облака";
-    dom.libraryStatus.appendChild(document.createTextNode(" "));
-    dom.libraryStatus.appendChild(link);
-  }
-
-  function updateLibraryFooterSummary() {
-    if (!dom.libraryFooterSummary) {
-      return;
-    }
-
-    const totalCount = Array.isArray(state.libraryLessons) ? state.libraryLessons.length : 0;
-    const selectedCount = state.librarySelectedLessonIds ? state.librarySelectedLessonIds.size : 0;
-
-    if (selectedCount > 0) {
-      dom.libraryFooterSummary.textContent = selectedCount + "/" + totalCount;
-      return;
-    }
-
-    dom.libraryFooterSummary.textContent = String(totalCount);
-  }
-
-  function formatLibrarySavedAt(savedAt) {
-    const value = String(savedAt || "").trim();
-    if (!value) {
-      return "unknown save date";
-    }
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime())) {
-      return value;
-    }
-    return date.toLocaleString("ru-RU");
-  }
-
-  function formatLibraryDate(value) {
-    const normalized = String(value || "").trim();
-    if (!normalized) {
-      return "unknown";
-    }
-    const date = new Date(normalized);
-    if (!Number.isFinite(date.getTime())) {
-      return normalized;
-    }
-    return date.toLocaleString("ru-RU");
-  }
-
-  function formatDurationSeconds(seconds) {
-    const numeric = Number(seconds);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      return "—";
-    }
-    const totalSeconds = Math.round(numeric);
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    if (mins <= 0) {
-      return `${secs} с`;
-    }
-    return `${mins} мин ${secs.toString().padStart(2, "0")} с`;
-  }
-
-  function formatByteSize(bytes) {
-    const numeric = Number(bytes);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      return "—";
-    }
-    const units = ["Б", "КБ", "МБ", "ГБ"];
-    let value = numeric;
-    let unitIndex = 0;
-    while (value >= 1024 && unitIndex < units.length - 1) {
-      value /= 1024;
-      unitIndex += 1;
-    }
-    const decimals = value >= 10 || unitIndex === 0 ? 0 : 1;
-    return `${value.toFixed(decimals)} ${units[unitIndex]}`;
-  }
-
-  function resolveLibraryDuration(lesson) {
-    const stats = lesson && lesson.episodeStats && typeof lesson.episodeStats === "object"
-      ? lesson.episodeStats
-      : null;
-    if (stats && Number.isFinite(Number(stats.actualAudioDurationSec))) {
-      return Number(stats.actualAudioDurationSec);
-    }
-    if (stats && Number.isFinite(Number(stats.estimatedDurationSec))) {
-      return Number(stats.estimatedDurationSec);
-    }
-    return null;
-  }
-
-  function resolveLibraryLessonDisplayName(lesson) {
-    const displayName = String(lesson && lesson.displayName || "").trim();
-    if (displayName) {
-      return displayName;
-    }
-
-    const title = String(lesson && lesson.title || "").trim();
-    const topic = String(lesson && lesson.topic || "").trim();
-    if (!title && !topic) {
-      return "Занятие без названия";
-    }
-    if (!title) {
-      return topic;
-    }
-    if (!topic) {
-      return title;
-    }
-    if (title.toLowerCase().includes(topic.toLowerCase())) {
-      return title;
-    }
-    return title + " - " + topic;
-  }
-
-  function resolveLibraryLessonTypeLabel(lesson) {
-    const canonicalType = String(lesson && lesson.canonicalEpisodeType || "").trim();
-    if (!canonicalType) {
-      return "Не указан";
-    }
-
-    // The four current formats use their learner-facing names; older types keep a plain Russian label.
-    const normalized = canonicalType.toLowerCase();
-    const TYPE_LABELS = {
-      active_production_drill: "Говорю сам",
-      guided_grammar_lesson: "Разбираю грамматику",
-      progressive_grammar_drill: "Слушаю и повторяю",
-      dialogue_practice: "Диалоги",
-      textbook_exercise_drill: "Упражнение из учебника",
-      transformation_drill: "Преобразование форм",
-      vocabulary_drill: "Слова",
-      shadowing_marathon: "Шэдоуинг"
-    };
-    return TYPE_LABELS[normalized] || canonicalType;
-  }
-
-  function resolveLibraryLessonRequestedTopic(lesson) {
-    const requestedTopic = String(lesson && lesson.requestedTopic || "").trim();
-    if (requestedTopic) {
-      return requestedTopic;
-    }
-    const topic = String(lesson && lesson.topic || "").trim();
-    return topic || "unknown";
-  }
-
-  function getVisibleLibraryLessons() {
-    const allLessons = Array.isArray(state.libraryLessons) ? state.libraryLessons.slice() : [];
-    const searchTerm = String(dom.librarySearch && dom.librarySearch.value || "").trim().toLowerCase();
-    const sortKey = String(state.librarySortKey || "created").trim().toLowerCase();
-    const sortDirection = String(state.librarySortDirection || "desc").trim().toLowerCase();
-
-    let lessons = allLessons;
-
-    if (searchTerm) {
-      lessons = lessons.filter(function (lesson) {
-        const displayName = resolveLibraryLessonDisplayName(lesson).toLowerCase();
-        return displayName.includes(searchTerm);
-      });
-    }
-
-    lessons.sort(function (a, b) {
-      let compareValue = 0;
-
-      if (sortKey === "type") {
-        compareValue = resolveLibraryLessonTypeLabel(a).localeCompare(resolveLibraryLessonTypeLabel(b));
-      } else if (sortKey === "topic") {
-        compareValue = resolveLibraryLessonRequestedTopic(a).localeCompare(resolveLibraryLessonRequestedTopic(b));
-      } else if (sortKey === "transcript") {
-        const aStats = a && a.episodeStats && typeof a.episodeStats === "object" ? a.episodeStats : {};
-        const bStats = b && b.episodeStats && typeof b.episodeStats === "object" ? b.episodeStats : {};
-        compareValue = Number(aStats.transcriptSizeBytes || 0) - Number(bStats.transcriptSizeBytes || 0);
-      } else if (sortKey === "audio") {
-        compareValue = Number(resolveLibraryDuration(a) || 0) - Number(resolveLibraryDuration(b) || 0);
-      } else if (sortKey === "plays") {
-        const aStats = a && a.episodeStats && typeof a.episodeStats === "object" ? a.episodeStats : {};
-        const bStats = b && b.episodeStats && typeof b.episodeStats === "object" ? b.episodeStats : {};
-        compareValue = Number(aStats.playCount || 0) - Number(bStats.playCount || 0);
-      } else if (sortKey === "favorite") {
-        compareValue = Number(Boolean(a && a.isFavorite)) - Number(Boolean(b && b.isFavorite));
-      } else {
-        const aTime = new Date(a && (a.savedAt || a.createdAt) || 0).getTime();
-        const bTime = new Date(b && (b.savedAt || b.createdAt) || 0).getTime();
-        compareValue = aTime - bTime;
-      }
-
-      return sortDirection === "asc" ? compareValue : -compareValue;
-    });
-
-    return lessons;
-  }
-
-  function updateLibrarySortIndicators() {
-    if (!dom.librarySortHeaders || !dom.librarySortHeaders.length) {
-      return;
-    }
-
-    for (const header of dom.librarySortHeaders) {
-      const key = String(header.getAttribute("data-sort-key") || "").trim().toLowerCase();
-      const isActive = key === state.librarySortKey;
-      const baseLabel = String(header.getAttribute("data-label") || header.textContent || "").replace(/\s[▲▼]$/, "");
-      if (!header.getAttribute("data-label")) {
-        header.setAttribute("data-label", baseLabel);
-      }
-      header.classList.toggle("is-active", isActive);
-      header.textContent = baseLabel + (isActive ? (state.librarySortDirection === "asc" ? " ▲" : " ▼") : "");
-    }
-  }
-
-  function renderLibraryLessons() {
-    if (!dom.libraryList) {
-      return;
-    }
-
-    dom.libraryList.innerHTML = "";
-    const lessons = getVisibleLibraryLessons();
-
-    syncLibraryBulkActions(lessons);
-
-    if (lessons.length === 0) {
-      setLibraryStatus("Нет занятий, подходящих под поиск.");
-      updateLibrarySortIndicators();
-      updateLibraryFooterSummary();
-      return;
-    }
-
-    setLibraryStatus("Сохранённых занятий: " + lessons.length);
-    updateLibrarySortIndicators();
-
-    const visibleLessonIds = lessons.map(function (lesson) {
-      return String(lesson && lesson.lessonId || "").trim();
-    }).filter(Boolean);
-
-    for (const lesson of lessons) {
-      const lessonId = String(lesson && lesson.lessonId || "").trim();
-      const isFavorite = Boolean(lesson && lesson.isFavorite);
-      const isSelected = state.librarySelectedLessonIds.has(lessonId);
-      const row = document.createElement("tr");
-      row.className = "library-row";
-      row.dataset.lessonId = lessonId;
-
-      const selectCell = document.createElement("td");
-      selectCell.className = "library-cell library-cell-select";
-
-      const selectWrap = document.createElement("label");
-      selectWrap.className = "library-table-select";
-      const selectCheckbox = document.createElement("input");
-      selectCheckbox.type = "checkbox";
-      selectCheckbox.dataset.libraryLessonId = lessonId;
-      selectCheckbox.checked = isSelected;
-      selectCheckbox.setAttribute("aria-label", "Выбрать занятие " + resolveLibraryLessonDisplayName(lesson));
-      selectCheckbox.addEventListener("click", function (event) {
-        event.preventDefault();
-
-        const currentlySelected = state.librarySelectedLessonIds.has(lessonId);
-        const nextSelected = !currentlySelected;
-        const anchorId = String(state.libraryLastClickedLessonId || "").trim();
-
-        if (event.shiftKey && anchorId && anchorId !== lessonId) {
-          const anchorIndex = visibleLessonIds.indexOf(anchorId);
-          const currentIndex = visibleLessonIds.indexOf(lessonId);
-
-          if (anchorIndex >= 0 && currentIndex >= 0) {
-            const fromIndex = Math.min(anchorIndex, currentIndex);
-            const toIndex = Math.max(anchorIndex, currentIndex);
-            for (let index = fromIndex; index <= toIndex; index += 1) {
-              const rangeId = visibleLessonIds[index];
-              if (!rangeId) {
-                continue;
-              }
-              if (nextSelected) {
-                state.librarySelectedLessonIds.add(rangeId);
-              } else {
-                state.librarySelectedLessonIds.delete(rangeId);
-              }
-            }
-          } else if (nextSelected) {
-            state.librarySelectedLessonIds.add(lessonId);
-          } else {
-            state.librarySelectedLessonIds.delete(lessonId);
-          }
-        } else if (nextSelected) {
-          state.librarySelectedLessonIds.add(lessonId);
-        } else {
-          state.librarySelectedLessonIds.delete(lessonId);
-        }
-
-        state.libraryLastClickedLessonId = lessonId;
-        renderLibraryLessons();
-      });
-      selectWrap.appendChild(selectCheckbox);
-      selectCell.appendChild(selectWrap);
-
-      const typeCell = document.createElement("td");
-      typeCell.className = "library-cell";
-      typeCell.textContent = resolveLibraryLessonTypeLabel(lesson);
-
-      const titleCell = document.createElement("td");
-      titleCell.className = "library-cell library-cell-title";
-      const title = document.createElement("div");
-      title.className = "library-table-title";
-      const displayName = resolveLibraryLessonDisplayName(lesson);
-      if (lessonId) {
-        const topicLink = document.createElement("a");
-        topicLink.className = "library-table-topic-link";
-        topicLink.href = buildLearningPlayerUrl(lessonId, 0);
-        topicLink.textContent = displayName;
-        topicLink.setAttribute("aria-label", "Открыть занятие " + displayName);
-        title.appendChild(topicLink);
-      } else {
-        title.textContent = displayName;
-      }
-      titleCell.appendChild(title);
-
-      const createdCell = document.createElement("td");
-      createdCell.className = "library-cell";
-      createdCell.textContent = formatLibraryDate(lesson && lesson.createdAt);
-
-      const stats = lesson && lesson.episodeStats && typeof lesson.episodeStats === "object"
-        ? lesson.episodeStats
-        : {};
-
-      const generationMode = String(stats.generationMode || "").toLowerCase();
-      const speechMode = String(stats.speechMode || "").toLowerCase();
-      const isTranscriptMock = generationMode === "mock";
-      const isAudioMock = speechMode === "mock";
-
-      const transcriptCell = document.createElement("td");
-      transcriptCell.className = "library-cell" + (isTranscriptMock ? " library-cell-mock" : "");
-      const transcriptSize = Number(stats.transcriptSizeBytes || 0);
-      transcriptCell.textContent = transcriptSize > 0 ? formatByteSize(transcriptSize) : "—";
-
-      const audioCell = document.createElement("td");
-      audioCell.className = "library-cell" + (isAudioMock ? " library-cell-mock" : "");
-      audioCell.textContent = formatDurationSeconds(resolveLibraryDuration(lesson));
-
-      const playsCell = document.createElement("td");
-      playsCell.className = "library-cell";
-      playsCell.textContent = Number.isFinite(Number(stats.playCount)) ? String(Number(stats.playCount)) : "0";
-
-      const favoriteCell = document.createElement("td");
-      favoriteCell.className = "library-cell";
-      const favoriteBtn = document.createElement("button");
-      favoriteBtn.type = "button";
-      favoriteBtn.className = "library-favorite-toggle star-toggle-btn" + (isFavorite ? " is-favorite" : "");
-      favoriteBtn.textContent = isFavorite ? "★" : "☆";
-      favoriteBtn.setAttribute("aria-label", (isFavorite ? "Убрать из избранного: " : "Добавить в избранное: ") + resolveLibraryLessonDisplayName(lesson));
-      favoriteBtn.setAttribute("title", isFavorite ? "Убрать из избранного" : "В избранное");
-      favoriteBtn.addEventListener("click", async function (event) {
-        event.stopPropagation();
-        const updated = await updateLibraryLesson(lessonId, {
-          isFavorite: !isFavorite
-        });
-        if (updated) {
-          renderLibraryLessons();
-        }
-      });
-      favoriteCell.appendChild(favoriteBtn);
-
-      row.appendChild(selectCell);
-      row.appendChild(typeCell);
-      row.appendChild(titleCell);
-      row.appendChild(createdCell);
-      row.appendChild(transcriptCell);
-      row.appendChild(audioCell);
-      row.appendChild(playsCell);
-      row.appendChild(favoriteCell);
-
-      dom.libraryList.appendChild(row);
-    }
-  }
-
-  function syncLibraryBulkActions(visibleLessons) {
-    const visibleIds = new Set((visibleLessons || []).map(function (lesson) {
-      return String(lesson && lesson.lessonId || "").trim();
-    }).filter(Boolean));
-
-    // Keep only selections that still exist in the loaded library list
-    const existingIds = new Set((state.libraryLessons || []).map(function (lesson) {
-      return String(lesson && lesson.lessonId || "").trim();
-    }).filter(Boolean));
-
-    for (const selectedId of state.librarySelectedLessonIds) {
-      if (!existingIds.has(selectedId)) {
-        state.librarySelectedLessonIds.delete(selectedId);
-      }
-    }
-
-    const selectedCount = state.librarySelectedLessonIds.size;
-
-    if (dom.bulkDeleteBtn) {
-      dom.bulkDeleteBtn.disabled = selectedCount === 0;
-    }
-
-    if (dom.bulkDownloadMp3Btn) {
-      dom.bulkDownloadMp3Btn.disabled = selectedCount === 0;
-    }
-
-    if (dom.librarySelectAllVisible) {
-      const visibleCount = visibleIds.size;
-      let selectedVisibleCount = 0;
-      for (const id of visibleIds) {
-        if (state.librarySelectedLessonIds.has(id)) {
-          selectedVisibleCount += 1;
-        }
-      }
-      dom.librarySelectAllVisible.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleCount;
-      dom.librarySelectAllVisible.checked = visibleCount > 0 && selectedVisibleCount === visibleCount;
-      dom.librarySelectAllVisible.disabled = visibleCount === 0;
-    }
-
-    updateLibraryFooterSummary();
-  }
-
-  async function updateLibraryLesson(lessonId, updates) {
-    const normalizedId = String(lessonId || "").trim();
-    if (!normalizedId) {
-      return false;
-    }
-
-    try {
-      const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId), {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(updates || {})
-      });
-
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok") {
-        showErrors(buildActionFailureLines("Не удалось обновить занятие.", payload));
-        setLibraryStatus("Не удалось обновить занятие.");
-        return false;
-      }
-
-      state.libraryLessons = (state.libraryLessons || []).map(function (entry) {
-        if (String(entry && entry.lessonId || "").trim() !== normalizedId) {
-          return entry;
-        }
-        return Object.assign({}, entry, updates || {});
-      });
-
-      return true;
-    } catch (_error) {
-      showErrors(["Не удалось обновить занятие."]);
-      setLibraryStatus("Не удалось обновить занятие.");
-      return false;
-    }
-  }
-
-  async function refreshLibraryLessons() {
-    if (!dom.libraryList) {
-      return;
-    }
-
-    setLibraryStatus("Загружаю сохранённые занятия...");
-    try {
-      const response = await fetch("/api/library/lessons");
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-
-      if (!response.ok || !payload || payload.status !== "ok" || !Array.isArray(payload.lessons)) {
-        setLibraryStatus("Не удалось загрузить сохранённые занятия.");
-        state.libraryLessons = [];
-        renderLibraryLessons();
-        return;
-      }
-
-      state.libraryLessons = payload.lessons;
-      syncLibraryBulkActions(getVisibleLibraryLessons());
-      renderLibraryLessons();
-    } catch (_error) {
-      setLibraryStatus("Не удалось загрузить сохранённые занятия.");
-      state.libraryLessons = [];
-      syncLibraryBulkActions([]);
-      renderLibraryLessons();
-    }
-  }
-
-  async function bulkDeleteSelectedLessons() {
-    const selectedIds = Array.from(state.librarySelectedLessonIds || []);
-    if (selectedIds.length === 0) {
-      return;
-    }
-
-    const safety = await verifyLibraryLessonsBeforeDelete(selectedIds);
-    if (!safety.allowed) {
-      showLibraryDeleteBlocked(safety.message);
-      return;
-    }
-
-    state.pendingDeleteEpisodeIds = selectedIds;
-    if (!globalScope.confirm(deleteConfirmationMessage(selectedIds.length))) {
-      state.pendingDeleteEpisodeIds = [];
-      return;
-    }
-    await confirmEpisodeDelete();
-  }
-
-  function isRealManagedLibraryLesson(lesson) {
-    if (!lesson || lesson.storageKind !== "episode_real_package") {
-      return false;
-    }
-    const stats = lesson.episodeStats && typeof lesson.episodeStats === "object"
-      ? lesson.episodeStats
-      : {};
-    const speech = String(stats.speechMode || "").trim().toLowerCase();
-    const generation = String(stats.generationMode || "").trim().toLowerCase();
-    return (speech === "azure" || speech === "real") && generation !== "" && generation !== "mock";
-  }
-
-  async function readPublishJson(method, path, body, token) {
-    const headers = {};
-    if (body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
-    if (token) {
-      headers["X-Publish-Token"] = token;
-    }
-    try {
-      const response = await fetch(path, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body)
-      });
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-      if (!response.ok || !payload || payload.status === "error") {
-        return null;
-      }
-      return payload;
-    } catch (_error) {
-      return null;
-    }
-  }
-
-  async function verifyLibraryLessonsBeforeDelete(selectedIds) {
-    const lessonsById = new Map((state.libraryLessons || []).map(function (lesson) {
-      return [String(lesson && lesson.lessonId || "").trim(), lesson];
-    }));
-    const realIds = selectedIds.filter(function (id) {
-      return isRealManagedLibraryLesson(lessonsById.get(id));
-    });
-
-    if (realIds.length === 0) {
-      return { allowed: true, message: "" };
-    }
-
-    const config = await readPublishJson("GET", "/api/publish/config");
-    if (!config || config.status !== "ok" || !config.configured) {
-      return {
-        allowed: false,
-        message: "Подключение к облаку не настроено. Перейдите в «Мои занятия», чтобы проверить настройки перед удалением реальных занятий."
-      };
-    }
-
-    const status = await readPublishJson("POST", "/api/publish/refresh-status", {}, config.token);
-    if (!status || status.status !== "ok") {
-      return {
-        allowed: false,
-        message: "Не удалось проверить состояние облака. Перейдите в «Мои занятия» и повторите проверку перед удалением реальных занятий."
-      };
-    }
-    if (!status.session || status.session.signedIn !== true || !status.check || status.check.fresh !== true || status.check.error) {
-      return {
-        allowed: false,
-        message: "Облачный статус не подтверждён. Перейдите в «Мои занятия», войдите в облако и повторите проверку перед удалением реальных занятий."
-      };
-    }
-
-    const episodes = status.episodes && typeof status.episodes === "object" ? status.episodes : {};
-    const blockedPublished = [];
-    const blockedUnknown = [];
-    for (const lessonId of realIds) {
-      const entry = episodes[lessonId];
-      const cloudState = entry && String(entry.state || "").trim();
-      if (cloudState === "published" || cloudState === "different") {
-        blockedPublished.push(lessonId);
-      } else if (!entry || cloudState !== "not_published") {
-        blockedUnknown.push(lessonId);
-      }
-    }
-
-    if (blockedPublished.length > 0) {
-      return {
-        allowed: false,
-        message: "Для выбранного занятия найдена облачная копия. Локальные записи не удалены. Перейдите в «Мои занятия», чтобы управлять публикацией."
-      };
-    }
-    if (blockedUnknown.length > 0) {
-      return {
-        allowed: false,
-        message: "Не удалось подтвердить состояние облака для выбранного занятия. Перейдите в «Мои занятия» и повторите проверку."
-      };
-    }
-    return { allowed: true, message: "" };
-  }
-
-  function sanitizeMp3DownloadNameBase(input, fallback) {
-    const raw = String(input || "").trim();
-    const candidate = raw || String(fallback || "episode").trim() || "episode";
-
-    // Replace reserved filesystem characters to keep downloads portable.
-    const withoutInvalidChars = candidate.replace(/[\\/:*?"<>|]/g, " ");
-    const collapsed = withoutInvalidChars.replace(/\s+/g, " ").trim();
-    const withoutTrailingDots = collapsed.replace(/[.\s]+$/g, "");
-    return withoutTrailingDots || "episode";
-  }
-
-  function triggerFileDownload(href, downloadName) {
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    anchor.download = downloadName;
-    anchor.rel = "noopener";
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  }
-
-  function resolveBulkDownloadTitle(lessonEntry, normalizedResponse, lessonId) {
-    const libraryTitle = String(lessonEntry && lessonEntry.title || "").trim();
-    if (libraryTitle) {
-      return libraryTitle;
-    }
-
-    const displayName = String(lessonEntry && lessonEntry.displayName || "").trim();
-    if (displayName) {
-      return displayName;
-    }
-
-    const responseLesson = normalizedResponse && normalizedResponse.lesson;
-    const responseTitle = String(responseLesson && responseLesson.title || "").trim();
-    if (responseTitle) {
-      return responseTitle;
-    }
-
-    const requestedTopic = String(lessonEntry && lessonEntry.requestedTopic || "").trim();
-    if (requestedTopic) {
-      return requestedTopic;
-    }
-
-    const lessonTopic = String(lessonEntry && lessonEntry.topic || "").trim();
-    if (lessonTopic) {
-      return lessonTopic;
-    }
-
-    const responseTopic = String(responseLesson && responseLesson.topic || "").trim();
-    if (responseTopic) {
-      return responseTopic;
-    }
-
-    return "episode-" + String(lessonId || "").trim();
-  }
-
-  async function bulkDownloadSelectedLessonMp3s() {
-    const selectedIds = Array.from(state.librarySelectedLessonIds || []);
-    if (selectedIds.length === 0) {
-      return;
-    }
-
-    setLibraryStatus("Готовлю MP3 для скачивания: " + selectedIds.length + "...");
-
-    const lessonsById = new Map((state.libraryLessons || []).map(function (lesson) {
-      return [String(lesson && lesson.lessonId || "").trim(), lesson];
-    }));
-
-    let downloadedCount = 0;
-    const skippedMissingAudio = [];
-    const failedIds = [];
-
-    for (const lessonId of selectedIds) {
-      const normalizedId = String(lessonId || "").trim();
-      if (!normalizedId) {
-        continue;
-      }
-
-      try {
-        const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedId));
-
-        let payload = null;
-        try {
-          payload = await response.json();
-        } catch (_error) {
-          payload = null;
-        }
-
-        if (!response.ok || !payload || payload.status !== "ok") {
-          failedIds.push(normalizedId);
-          continue;
-        }
-
-        const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(
-          normalizeLibraryLessonResponse(payload)
-        );
-        const audioSrc = String(normalizedResponse && normalizedResponse.audio && normalizedResponse.audio.src || "").trim();
-        if (!audioSrc) {
-          skippedMissingAudio.push(normalizedId);
-          continue;
-        }
-
-        const lessonEntry = lessonsById.get(normalizedId) || null;
-        const title = resolveBulkDownloadTitle(lessonEntry, normalizedResponse, normalizedId);
-        const fileNameBase = sanitizeMp3DownloadNameBase(title, "episode-" + normalizedId);
-        triggerFileDownload(audioSrc, fileNameBase + ".mp3");
-        downloadedCount += 1;
-      } catch (_error) {
-        failedIds.push(normalizedId);
-      }
-    }
-
-    if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
-      const errorLines = [];
-      if (failedIds.length > 0) {
-        errorLines.push("Не удалось подготовить MP3 для: " + failedIds.join(", "));
-      }
-      if (skippedMissingAudio.length > 0) {
-        errorLines.push("Занятия без MP3 для скачивания: " + skippedMissingAudio.join(", "));
-      }
-      showErrors(errorLines);
-    }
-
-    if (downloadedCount === 0) {
-      setLibraryStatus("Ни один MP3-файл не скачан.");
-      return;
-    }
-
-    if (failedIds.length > 0 || skippedMissingAudio.length > 0) {
-      setLibraryStatus("Скачано MP3: " + downloadedCount + ". Некоторые занятия пропущены.");
-      return;
-    }
-
-    setLibraryStatus("Скачано MP3: " + downloadedCount + ".");
-  }
-
-  function deleteConfirmationMessage(episodeCount) {
-    const count = Number(episodeCount) || 1;
-    return count === 1
-      ? "Удалить занятие только с этого компьютера? Облачная копия не удаляется. Это нельзя отменить."
-      : "Удалить выбранные занятия (" + count + ") только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.";
-  }
-
-  async function confirmEpisodeDelete() {
-    const bulkIds = state.pendingDeleteEpisodeIds.slice();
-    state.pendingDeleteEpisodeIds = [];
-
-    if (bulkIds.length === 0) {
-      return;
-    }
-
-    const safety = await verifyLibraryLessonsBeforeDelete(bulkIds);
-    if (!safety.allowed) {
-      showLibraryDeleteBlocked(safety.message);
-      return;
-    }
-
-    setLibraryStatus("Удаляю занятия: " + bulkIds.length + "...");
-
-    let deletedCount = 0;
-    const failedIds = [];
-
-    for (const lessonId of bulkIds) {
-      try {
-        const response = await fetch("/api/library/lessons/" + encodeURIComponent(lessonId), {
-          method: "DELETE"
-        });
-
-        let payload = null;
-        try {
-          payload = await response.json();
-        } catch (_error) {
-          payload = null;
-        }
-
-        if (!response.ok || !payload || payload.status !== "ok") {
-          failedIds.push(lessonId);
-          continue;
-        }
-
-        deletedCount += 1;
-        state.librarySelectedLessonIds.delete(lessonId);
-      } catch (_error) {
-        failedIds.push(lessonId);
-      }
-    }
-
-    await refreshLibraryLessons();
-
-    if (failedIds.length > 0) {
-      showErrors([
-        "Некоторые выбранные занятия не удалось удалить.",
-        "Идентификаторы: " + failedIds.join(", ")
-      ]);
-    }
-
-    if (deletedCount > 0 && failedIds.length === 0) {
-      setLibraryStatus("Удалено занятий: " + deletedCount + ".");
-      return;
-    }
-
-    if (deletedCount > 0) {
-      setLibraryStatus("Удалено занятий: " + deletedCount + ". Не удалось удалить: " + failedIds.length + ".");
-      return;
-    }
-
-    setLibraryStatus("Не удалось удалить выбранные занятия.");
   }
 
   function setGenerationControlsEnabled(enabled) {
@@ -4316,8 +3061,8 @@
 
         if (!payload || payload.status !== "error") {
           showErrors(
-            ["Не удалось подтвердить, завершилось ли создание. Проверьте таблицу занятий перед повторным запуском."],
-            { checkLibrary: true, technicalDetails }
+            ["Не удалось подтвердить, завершилось ли создание. Проверьте раздел «Мои занятия» перед повторным запуском."],
+            { checkLessons: true, technicalDetails }
           );
           return;
         }
@@ -4335,11 +3080,11 @@
         if (payload.retryable === false) {
           errorLines.push("Измените запрос или настройки перед новой попыткой.");
         } else if (!canRetry) {
-          errorLines.push("Сначала проверьте таблицу занятий, прежде чем запускать создание повторно.");
+          errorLines.push("Сначала проверьте раздел «Мои занятия», прежде чем запускать создание повторно.");
         }
         showErrors(errorLines, {
           retryGeneration: canRetry,
-          checkLibrary: !canRetry && payload.retryable !== false,
+          checkLessons: !canRetry && payload.retryable !== false,
           technicalDetails
         });
         return;
@@ -4349,14 +3094,14 @@
         showErrors([payload.cloudLibraryStatus === "pending"
           ? "Занятие сохранено для передачи. Оно появится в облачной библиотеке после проверки. Повторно создавать его не нужно."
           : "Локальный пакет сохранён, но ещё не передан. Проверьте ожидающие операции в облачной библиотеке. Не запускайте создание повторно."],
-        { checkLibrary: true });
+        { checkLessons: true });
         return;
       }
       const normalizedResponse = LessonViewModel.normalizeGeneratedResponse(payload);
       if (!normalizedResponse.lesson) {
         showErrors(
-          ["Создание завершилось, но приложение не смогло открыть занятие. Проверьте таблицу занятий, чтобы не создавать его повторно."],
-          { checkLibrary: true, technicalDetails: ["В успешном ответе сервера отсутствует содержимое занятия."] }
+          ["Создание завершилось, но приложение не смогло открыть занятие. Проверьте раздел «Мои занятия», чтобы не создавать его повторно."],
+          { checkLessons: true, technicalDetails: ["В успешном ответе сервера отсутствует содержимое занятия."] }
         );
         return;
       }
@@ -4364,15 +3109,15 @@
       state.isGenerating = false;
       if (!openGeneratedEpisode(normalizedResponse)) {
         showErrors(
-          ["Занятие создано, но в ответе сервера нет его идентификатора. Проверьте таблицу занятий перед повторным запуском."],
-          { checkLibrary: true, technicalDetails: ["В успешном ответе сервера отсутствует lessonId."] }
+          ["Занятие создано, но в ответе сервера нет его идентификатора. Проверьте раздел «Мои занятия» перед повторным запуском."],
+          { checkLessons: true, technicalDetails: ["В успешном ответе сервера отсутствует lessonId."] }
         );
       }
     } catch (error) {
       showErrors([
-        "Не удалось подтвердить, завершилось ли создание. Проверьте таблицу занятий перед повторным запуском."
+        "Не удалось подтвердить, завершилось ли создание. Проверьте раздел «Мои занятия» перед повторным запуском."
       ], {
-        checkLibrary: true,
+        checkLessons: true,
         technicalDetails: [
           "Сбой запроса: " + String(error && error.message || error),
           ...state.progressStageLog.map(function (stage) {
@@ -4404,8 +3149,8 @@
       dom.retryGenerateBtn.hidden = settings.retryGeneration !== true;
       dom.retryGenerateBtn.disabled = false;
     }
-    if (dom.checkLibraryBtn) {
-      dom.checkLibraryBtn.hidden = settings.checkLibrary !== true;
+    if (dom.checkLessonsLink) {
+      dom.checkLessonsLink.hidden = settings.checkLessons !== true;
     }
     if (dom.errorDetails && dom.errorDetailsList) {
       const technicalDetails = Array.isArray(settings.technicalDetails) ? settings.technicalDetails : [];
@@ -4426,8 +3171,8 @@
     if (dom.retryGenerateBtn) {
       dom.retryGenerateBtn.hidden = true;
     }
-    if (dom.checkLibraryBtn) {
-      dom.checkLibraryBtn.hidden = true;
+    if (dom.checkLessonsLink) {
+      dom.checkLessonsLink.hidden = true;
     }
     if (dom.errorDetails) {
       dom.errorDetails.hidden = true;

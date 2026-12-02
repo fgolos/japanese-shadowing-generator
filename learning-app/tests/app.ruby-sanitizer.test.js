@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { JSDOM } = require("jsdom");
 
-const { renderSafeRubyText } = require("../scripts/app.js");
+const { renderSafeRubyText } = require("../scripts/transcript-core.js");
 
 function renderToSpan(input) {
   const dom = new JSDOM("<!doctype html><html><body><span id=\"target\"></span></body></html>");

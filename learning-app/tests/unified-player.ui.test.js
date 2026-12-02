@@ -757,10 +757,12 @@ test("successful scaffold generation opens its text in the unified app without a
   }, { plannedEpisodeOrchestrator: orchestrator });
 });
 
-test("a saved text-only episode opens from the legacy library table without starting another episode", async () => {
+test("a saved text-only episode opens from My lessons without starting another episode", async () => {
   await withServer(async ({ open, ids }) => {
-    const library = await open("/library");
-    const link = await waitFor(() => library.$(`.library-table-topic-link[href^="/?play=${ids.textOnly}"]`), "the text-only library link");
+    const library = await open("/app/#/lessons");
+    const showTest = await waitFor(() => library.$("#showTest"), "the test-record filter");
+    showTest.click();
+    const link = await waitFor(() => library.$(`a[href="#/player/text-only/${ids.textOnly}"]`), "the text-only lesson link");
     const page = await open(link.getAttribute("href"), { storage: { [STORE]: savedState(ids) } });
     await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the saved text-only episode");
 

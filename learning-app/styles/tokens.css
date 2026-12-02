@@ -1,5 +1,5 @@
-/* Design tokens shared by every desktop page: the Learning App (/app/) and the local pages
-   /create and /library. Colours, radii, sizes and fonts are defined here only. */
+/* Design tokens shared by the Learning App (/app/) and the local generator page (/create).
+   Colours, radii, sizes and fonts are defined here only. */
 
 :root {
   --paper: #faf7f2;
