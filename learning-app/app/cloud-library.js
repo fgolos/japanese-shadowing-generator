@@ -1,7 +1,8 @@
 "use strict";
 
 // Learning app: the cloud side of the desktop library (issues #51 and #46). It talks to the local server's
-// /api/publish/* endpoints, which hold the owner's Supabase sign-in IN SERVER MEMORY. This module keeps only
+// /api/publish/* endpoints, which keep the owner's current Supabase session in memory and, when requested,
+// a DPAPI-protected copy for 30-day restore. This module keeps only
 // what the screen needs: whether publishing is set up, the sign-in state (an e-mail and expiry times, never a
 // password or token), and the cloud status of each local episode.
 //
@@ -59,7 +60,7 @@
       email: null,
       destinationHost: null,
       listenerUrl: null,
-      session: { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null },
+      session: { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false },
       check: { fresh: false, at: null, error: null },
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
@@ -201,18 +202,28 @@
       return payload.session;
     }
 
+    function sessionEnded(session) {
+      state.session = session || { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false };
+      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      if (typeof window !== "undefined" && window.BroadcastChannel) {
+        const signal = new window.BroadcastChannel("learning-owner-session");
+        signal.postMessage("ended");
+        signal.close();
+      }
+      watchExpiry();
+      onChange();
+    }
+
     function logout() {
       return work("logout", async function () {
-        const payload = await request("POST", "/api/publish/logout", {});
-        state.session = payload.session;
-        if (typeof window !== "undefined" && window.BroadcastChannel) {
-          const signal = new window.BroadcastChannel("learning-owner-session");
-          signal.postMessage("ended");
-          signal.close();
+        let payload;
+        try {
+          payload = await request("POST", "/api/publish/logout", {});
+        } catch (error) {
+          if (error && ["PUBLISH_REMOTE_SIGNOUT", "PUBLISH_LOGOUT_INCOMPLETE"].includes(error.code)) sessionEnded(null);
+          throw error;
         }
-        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
-        onChange();
-        watchExpiry();
+        sessionEnded(payload.session);
         apply(await request("GET", "/api/publish/cloud-status"));
       });
     }

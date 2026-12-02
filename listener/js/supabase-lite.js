@@ -172,7 +172,7 @@
     return "other";
   }
 
-  function createClient({ url, publishableKey, fetchImpl, store, now, cloudLibraryEnabled = false, cloudLibraryCutoverApproved = false }) {
+  function createClient({ url, publishableKey, fetchImpl, store, now, withRefreshLock, cloudLibraryEnabled = false, cloudLibraryCutoverApproved = false }) {
     if (typeof cloudLibraryCutoverApproved !== "boolean") throw new SupabaseError("Некорректный режим библиотеки.", 0, "bad_config");
     const base = normalizeProjectUrl(url);
     const key = assertPublishableKey(publishableKey);
@@ -183,7 +183,11 @@
     let cloudAudioPaths = new Set();
     let refreshInFlight = null;
     let sessionEpoch = 0;
+    let lastRotatedFrom = null;
+    let lastRotatedSession = null;
+    let lastRevokedFrom = null;
     const sessionStore = store || { get: () => memory.value, set: (v) => { memory.value = v; }, clear: () => { memory.value = null; } };
+    const refreshLock = typeof withRefreshLock === "function" ? withRefreshLock : async (work) => work();
 
     async function request(method, path, { token, body, headers } = {}) {
       // The publishable key goes in `apikey` only; it is not a JWT, so it is never sent as a bearer token.
@@ -214,27 +218,72 @@
       return { access_token: payload.access_token, refresh_token: payload.refresh_token, expires_at: expiresAt, user: payload.user ? { id: payload.user.id, email: payload.user.email } : null };
     }
 
+    async function revokeRotatedSession(session, sourceRefreshToken) {
+      await request("POST", "/auth/v1/logout?scope=local", { token: session.access_token });
+      if (session.remembered && typeof sessionStore.markSignOutRevoked === "function") {
+        await sessionStore.markSignOutRevoked(session);
+      }
+      lastRevokedFrom = sourceRefreshToken;
+    }
+
     async function signIn(email, password) {
       const payload = await request("POST", "/auth/v1/token?grant_type=password", { body: { email: String(email), password: String(password) } });
       const session = toSession(payload);
       sessionEpoch += 1;
       refreshInFlight = null;
       cloudAudioPaths.clear();
-      sessionStore.set(session);
+      try {
+        const stored = await sessionStore.set(session, { explicitSignIn: true });
+        if (stored === false) throw new SupabaseError("Не удалось сохранить запомненный вход.", 0, "storage");
+      } catch (error) {
+        sessionEpoch += 1;
+        let cleanupFailed = false;
+        try { await sessionStore.clear(session); } catch { cleanupFailed = true; }
+        try { await request("POST", "/auth/v1/logout?scope=local", { token: session.access_token }); } catch { /* the failed local sign-in is not kept */ }
+        if (cleanupFailed) throw new SupabaseError("Не удалось безопасно сохранить вход.", 0, "storage");
+        if (error && error.code === "storage") throw error;
+        throw new SupabaseError("Не удалось безопасно сохранить вход.", 0, "storage");
+      }
       return session;
     }
 
     async function refresh(session) {
       const payload = await request("POST", "/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: session.refresh_token } });
       const next = toSession(payload);
+      if (session.remembered) {
+        next.remembered = true;
+        next.rememberedSessionId = session.rememberedSessionId;
+      }
+      lastRotatedFrom = session.refresh_token;
+      lastRotatedSession = next;
       // Only the tab that started the refresh and only the still-current session may write it back.
       // A logout or a newer sign-in invalidates this refresh result.
       const current = sessionStore.get();
       if (current && current.refresh_token === session.refresh_token) {
-        sessionStore.set(next);
-        return next;
+        let stored;
+        try { stored = await sessionStore.set(next, { refresh: true }); }
+        catch (error) {
+          await revokeRotatedSession(next, session.refresh_token);
+          throw error;
+        }
+        if (stored === false) {
+          await revokeRotatedSession(next, session.refresh_token);
+          return null;
+        }
+        const latest = sessionStore.get();
+        return latest && latest.refresh_token === next.refresh_token ? latest : latest || null;
       }
-      return current || null;
+      if (current) {
+        const replacedSession = session.remembered
+          ? current.rememberedSessionId !== session.rememberedSessionId
+          : current.refresh_token !== next.refresh_token;
+        if (replacedSession) {
+          await revokeRotatedSession(next, session.refresh_token);
+        }
+        return current;
+      }
+      await revokeRotatedSession(next, session.refresh_token);
+      return null;
     }
 
     // The current session, refreshed shortly before it expires. Null when signed out.
@@ -246,11 +295,23 @@
       const epoch = sessionEpoch;
       refreshInFlight = (async () => {
         try {
-          return await refresh(session);
+          const refreshCurrent = async () => {
+            if (epoch !== sessionEpoch) return null;
+            const latest = sessionStore.get();
+            if (!latest) return null;
+            if (latest.expires_at - Math.floor(clock() / 1000) > REFRESH_MARGIN_SECONDS) return latest;
+            return refresh(latest);
+          };
+          const result = session.remembered ? await refreshLock(refreshCurrent) : await refreshCurrent();
+          return epoch === sessionEpoch ? result : null;
         } catch (error) {
-        // A refusal from the server ends the session. No answer at all (the phone is offline) does not: the refresh
-        // token is still good, and the next attempt, with a connection, will use it.
-          if (!(error && error.code === "network") && epoch === sessionEpoch && sessionStore.get() && sessionStore.get().refresh_token === session.refresh_token) sessionStore.clear();
+          // A stale tab may get refused after another tab rotated the token. Preserve the newer shared session.
+          const current = sessionStore.get();
+          if (current && current.refresh_token !== session.refresh_token) return current;
+          const definitiveRefusal = error && [400, 401, 403].includes(error.status);
+          if (definitiveRefusal && epoch === sessionEpoch && current && current.refresh_token === session.refresh_token) {
+            await sessionStore.clear(session);
+          }
           throw error;
         } finally {
           if (epoch === sessionEpoch) refreshInFlight = null;
@@ -260,15 +321,64 @@
     }
 
     async function signOut() {
+      const pendingRefresh = refreshInFlight;
       sessionEpoch += 1;
       refreshInFlight = null;
       cloudAudioPaths.clear();
       const session = sessionStore.get();
-      sessionStore.clear();
-      if (!session) return;
-      // Ends this device's session on the server (its refresh token stops working). The short-lived
-      // access token itself stays valid until it expires: that is how stateless tokens work.
-      try { await request("POST", "/auth/v1/logout?scope=local", { token: session.access_token }); } catch { /* signed out locally either way */ }
+      let signOutId = null;
+      let signOutError = null;
+      try {
+        if (typeof sessionStore.beginSignOut === "function") {
+          try { signOutId = await sessionStore.beginSignOut(session); } catch (error) { signOutError = error; }
+        } else {
+          try { await sessionStore.clear(session); } catch (error) { signOutError = error; }
+        }
+        try {
+          const revoke = async ({ refreshExpiredSession = true } = {}) => {
+            if (signOutId && typeof sessionStore.isSignOutRevoked === "function" &&
+              await sessionStore.isSignOutRevoked(signOutId)) return;
+            let logoutSession = session;
+            if (!logoutSession) return;
+            if (refreshExpiredSession &&
+              logoutSession.expires_at - Math.floor(clock() / 1000) <= REFRESH_MARGIN_SECONDS) {
+              try {
+                const payload = await request("POST", "/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: logoutSession.refresh_token } });
+                logoutSession = toSession(payload);
+              } catch { /* The existing access token may still authorize sign-out. */ }
+            }
+            // Ends this device's session on the server (its refresh token stops working). The short-lived
+            // access token itself stays valid until it expires: that is how stateless tokens work.
+            await request("POST", "/auth/v1/logout?scope=local", { token: logoutSession.access_token });
+          };
+          if (session && session.remembered) await refreshLock(revoke);
+          else if (pendingRefresh && session) {
+            let immediateError = null;
+            try { await revoke({ refreshExpiredSession: false }); }
+            catch (error) { immediateError = error; }
+            if (immediateError) {
+              try { await pendingRefresh; } catch { /* Retry with the captured refresh token below. */ }
+              if (lastRevokedFrom !== session.refresh_token) {
+                let logoutSession;
+                if (lastRotatedFrom === session.refresh_token && lastRotatedSession) {
+                  logoutSession = lastRotatedSession;
+                } else {
+                  const payload = await request("POST", "/auth/v1/token?grant_type=refresh_token", {
+                    body: { refresh_token: session.refresh_token }
+                  });
+                  logoutSession = toSession(payload);
+                }
+                await revokeRotatedSession(logoutSession, session.refresh_token);
+              }
+            }
+          } else await revoke();
+        } catch (error) { signOutError = signOutError || error; }
+      } finally {
+        if (signOutId && typeof sessionStore.finishSignOut === "function") {
+          try { await sessionStore.finishSignOut(signOutId); } catch (error) { signOutError = signOutError || error; }
+        }
+      }
+      if (signOutError) throw signOutError;
     }
 
     async function requireToken() {

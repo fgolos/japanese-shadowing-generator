@@ -17,6 +17,7 @@ const { createArtifactStore } = require("../../server/generation/artifactStore")
 const { createApprovalStore } = require("../../server/publication/approvalStore");
 const { approveEpisode, STATUS, inspectEpisodes } = require("../../server/publication/publicationPackage");
 const { createPublishService } = require("../../server/cloudPublish/uiService");
+const { createPersistentSessionStore } = require("../../server/cloudPublish/persistentSession");
 const { checkLocalRequest, LOOPBACK_ADDRESSES } = require("../../server/cloudPublish/uiGuard");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
@@ -26,6 +27,28 @@ const { startMockSupabase } = require("./support/mockSupabase");
 const study = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] } }, getMinnaCatalog());
 const PASSWORD = "owner-password-1";
 const mp3 = (seed, length = 3000) => Buffer.concat([Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00", "latin1"), Buffer.from(Array.from({ length }, (_, i) => (i * seed) % 251))]);
+
+function testPersistentStore(filePath, mock, now = () => mock.clock.now) {
+  const options = {
+    filePath,
+    projectUrl: mock.url,
+    ownerEmail: "owner@example.test",
+    now,
+    protect: async (target, record) => {
+      await fsp.mkdir(path.dirname(target), { recursive: true });
+      await fsp.writeFile(target, JSON.stringify(record), "utf8");
+    },
+    unprotect: async (target) => {
+      try {
+        return JSON.parse(await fsp.readFile(target, "utf8"));
+      } catch (error) {
+        if (error && error.code === "ENOENT") return null;
+        throw error;
+      }
+    }
+  };
+  return { create: () => createPersistentSessionStore(options), options };
+}
 
 function pkg({ title, audio, speech = "azure", generation = "real" }) {
   return {
@@ -39,7 +62,7 @@ function pkg({ title, audio, speech = "azure", generation = "real" }) {
   };
 }
 
-async function withWorld(fn, { mockOptions, config = {} } = {}) {
+async function withWorld(fn, { mockOptions, config = {}, persistentStore: injectedPersistentStore, serviceOptions = {} } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-ui-"));
   const libraryRoot = path.join(base, "library");
   const libraryStore = createLibraryStore({ libraryRoot });
@@ -51,15 +74,27 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
     SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test",
     CLOUD_LISTENER_URL: "https://listener.example.test", PUBLICATION_ROOT: path.join(base, "publication"), ...config
   };
+  const sessionStoreFactory = testPersistentStore(path.join(base, "owner-session.dpapi"), mock);
+  const persistentStore = injectedPersistentStore || sessionStoreFactory.create();
+  const publishService = createPublishService({
+    libraryStore,
+    approvalStore: createApprovalStore({ env, libraryRoot }),
+    env,
+    now: () => mock.clock.now,
+    persistentStore,
+    ...serviceOptions
+  });
   const server = createAppServer({
     env, libraryStore, artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
-    studyContextStore: require("../../server/studyContextStore").createStudyContextStore({ filePath: path.join(base, "study.json") })
+    studyContextStore: require("../../server/studyContextStore").createStudyContextStore({ filePath: path.join(base, "study.json") }),
+    publishService
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   const approvalStore = createApprovalStore({ env, libraryRoot });
   const world = {
-    base, libraryRoot, libraryStore, approvalStore, mock, port, server, password: PASSWORD, token: null,
+    base, libraryRoot, libraryStore, approvalStore, mock, port, server, publishService, persistentStore, env, password: PASSWORD, token: null,
+    newPersistentStore: () => sessionStoreFactory.create(),
     origin: `http://127.0.0.1:${port}`,
     // A request the way the app's own page makes it; `headers` overrides or (with undefined) removes.
     call(method, url, { body, headers = {} } = {}) {
@@ -88,7 +123,13 @@ async function withWorld(fn, { mockOptions, config = {} } = {}) {
     status: async (id) => (await world.call("GET", `/api/publish/episodes/${id}`)).json.episode,
     login: (password = world.password, remember = false) => world.call("POST", "/api/publish/login", { body: { password, remember } }),
     logout: () => world.call("POST", "/api/publish/logout", { body: {} }),
-    cloud: async () => (await world.call("GET", "/api/publish/cloud-status")).json,
+    cloud: async () => {
+      const response = await world.call("GET", "/api/publish/cloud-status");
+      if (!response.json || !response.json.session) {
+        throw new Error(`Cloud status returned ${response.status}: ${response.text}`);
+      }
+      return response.json;
+    },
     refresh: async () => (await world.call("POST", "/api/publish/refresh-status", { body: {} })).json,
     // The owner signs in once; later plans reuse that sign-in. A failed sign-in is the answer, as the screen would see it.
     async plan(id, extra = {}) {
@@ -699,14 +740,341 @@ test("desktop remembered login can publish and refresh the status", async () => 
   });
 });
 
-test("desktop remembered login has no in-process idle or 8-hour expiry", async () => {
+test("desktop remembered login keeps one 30-day deadline beyond the temporary-session windows", async () => {
   await withWorld(async (world) => {
     assert.equal((await world.login(world.password, true)).status, 200);
-    const session = (await world.cloud()).session;
-    assert.equal(session.signedIn, true);
-    assert.equal(session.idleExpiresAt, null);
-    assert.equal(session.maxExpiresAt, null);
+    const firstView = (await world.cloud()).session;
+    const deadline = world.persistentStore.getRememberUntil();
+    assert.ok(deadline > world.mock.clock.now && deadline <= world.mock.clock.now + 30 * 24 * 60 * 60 * 1000);
+    assert.equal(Date.parse(firstView.maxExpiresAt), deadline, "the UI exposes the actual remembered deadline");
+
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+    assert.equal((await world.cloud()).session.signedIn, true, "the old idle and absolute windows do not end a remembered session");
+    const identity = await world.publishService.getCloudLibraryIdentity();
+    assert.ok(identity.expiresAt > world.mock.clock.now, "canonical library identity remains valid after the old eight-hour window");
+    assert.ok(identity.expiresAt <= deadline, "the canonical identity is capped by the same 30-day deadline");
+    assert.equal(world.persistentStore.getRememberUntil(), deadline, "refresh does not extend the remembered period");
+
+    world.mock.clock.advance(30 * 24 * 60 * 60 * 1000 - 9 * 60 * 60 * 1000);
+    assert.equal((await world.cloud()).session.signedIn, false, "the session ends at the original 30-day deadline");
+    assert.equal(await world.persistentStore.get(), null, "an expired encrypted record is discarded");
     assert.equal((await world.logout()).status, 200);
+  });
+});
+
+test("a remembered desktop session restores after restart only after owner verification", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    assert.ok(saved && saved.refresh_token);
+    await world.publishService.closeAll();
+
+    const restarted = restartedService(world);
+    try {
+      const restored = await restarted.cloudStatus();
+      assert.equal(restored.session.signedIn, true);
+      assert.equal(restored.session.maxExpiresAt, new Date(world.persistentStore.getRememberUntil()).toISOString());
+      assert.ok(world.mock.log.includes("GET /rest/v1/app_owner"), "restoring rechecks the owner row");
+      assert.equal((await restarted.logout()).signedIn, false);
+      assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked));
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a transient owner-check response preserves a rotated remembered session for retry", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+    const restarted = restartedService(world);
+    try {
+      world.mock.faults.push({
+        match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+        times: 1,
+        status: 503
+      });
+
+      const unavailable = await restarted.cloudStatus();
+      assert.deepEqual(
+        [unavailable.session.signedIn, unavailable.session.restoreUnavailable],
+        [false, true],
+        "an unavailable owner check is not treated as a definitive invalid session"
+      );
+      const preserved = await world.newPersistentStore().get();
+      assert.notEqual(preserved.refresh_token, saved.refresh_token, "the consumed refresh token is replaced before the owner check is retried");
+      assert.equal(preserved.rememberUntil, saved.rememberUntil, "refresh does not extend the fixed remembered deadline");
+      assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the remote session was not logged out");
+      assert.equal((await restarted.cloudStatus()).session.signedIn, true, "restore succeeds when the owner check recovers");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a concurrent status request cannot restore a previous session during a remembered login", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    await world.publishService.closeAll();
+
+    const restarted = restartedService(world);
+    let releaseSignIn;
+    const signInGate = new Promise((resolve) => { releaseSignIn = resolve; });
+    const signInFault = {
+      match: (method, p) => method === "POST" && p === "/auth/v1/token",
+      times: 1,
+      hold: signInGate
+    };
+    try {
+      world.mock.faults.push({
+        match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+        times: 1,
+        status: 503
+      });
+      assert.equal((await restarted.cloudStatus()).session.restoreUnavailable, true);
+
+      world.mock.faults.push({
+        match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+        times: 1,
+        status: 503
+      });
+      world.mock.faults.push(signInFault);
+      const login = restarted.login({ password: world.password, remember: true });
+      await until(() => signInFault.entered, "the replacement password sign-in to pause");
+
+      const duringLogin = await restarted.cloudStatus();
+      releaseSignIn();
+      const completedLogin = await login;
+      assert.equal(duringLogin.session.signedIn, false, "a status request cannot install the old owner over the login in progress");
+      assert.equal(completedLogin.signedIn, true);
+    } finally {
+      releaseSignIn();
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a token that expires during owner verification is rotated before a transient restore is retried", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    const restarted = restartedService(world);
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = {
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      times: 1,
+      status: 503,
+      hold: gate
+    };
+    world.mock.faults.push(fault);
+    try {
+      const restoring = restarted.cloudStatus();
+      await until(() => fault.entered, "the owner check to pause");
+      world.mock.clock.advance(60 * 60 * 1000 + 1);
+      release();
+
+      const unavailable = await restoring;
+      assert.equal(unavailable.session.restoreUnavailable, true, "the temporary owner outage is reported");
+      const preserved = await world.newPersistentStore().get();
+      assert.notEqual(preserved.refresh_token, saved.refresh_token, "the refresh token consumed after the owner check is saved");
+      assert.equal(preserved.rememberUntil, saved.rememberUntil, "refresh keeps the original fixed deadline");
+      assert.equal((await restarted.cloudStatus()).session.signedIn, true, "a later owner check restores the session");
+    } finally {
+      release();
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a remembered deadline that passes while a rotated token is saved is discarded", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const deadline = world.persistentStore.getRememberUntil();
+    const store = world.newPersistentStore();
+    const originalSet = store.set.bind(store);
+    let writeEntered = false;
+    let releaseWrite;
+    const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+    store.set = async (session, options) => {
+      const result = await originalSet(session, options);
+      if (options && options.refresh) {
+        writeEntered = true;
+        await writeGate;
+      }
+      return result;
+    };
+    const restarted = restartedService(world, store);
+    let releaseOwner;
+    const ownerGate = new Promise((resolve) => { releaseOwner = resolve; });
+    const fault = {
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      times: 1,
+      status: 503,
+      hold: ownerGate
+    };
+    world.mock.faults.push(fault);
+    try {
+      const restoring = restarted.cloudStatus();
+      await until(() => fault.entered, "the owner check to pause");
+      world.mock.clock.advance(60 * 60 * 1000 + 1);
+      releaseOwner();
+      await until(() => writeEntered, "the rotated protected-session write to pause");
+      world.mock.clock.advance(deadline - world.mock.clock.now + 1);
+      releaseWrite();
+
+      const unavailable = await restoring;
+      assert.equal(unavailable.session.signedIn, false);
+      assert.equal(await world.newPersistentStore().get(), null, "an expired deadline cannot survive the asynchronous write");
+      assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "the expired remote session is ended");
+    } finally {
+      releaseOwner();
+      releaseWrite();
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a deadline that expires during outage-path refresh revokes the rotated remote session", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const deadline = world.persistentStore.getRememberUntil();
+    const restarted = restartedService(world);
+    let releaseOwner;
+    const ownerGate = new Promise((resolve) => { releaseOwner = resolve; });
+    const ownerFault = {
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      times: 1,
+      status: 503,
+      hold: ownerGate
+    };
+    let releaseRefresh;
+    const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+    const refreshFault = {
+      match: (method, p) => method === "POST" && p === "/auth/v1/token",
+      times: 1,
+      hold: refreshGate
+    };
+    world.mock.faults.push(ownerFault, refreshFault);
+    try {
+      const restoring = restarted.cloudStatus();
+      await until(() => ownerFault.entered, "the owner check to pause");
+      world.mock.clock.advance(60 * 60 * 1000 + 1);
+      releaseOwner();
+      await until(() => refreshFault.entered, "the outage-path token refresh to pause");
+      world.mock.clock.advance(deadline - world.mock.clock.now + 1);
+      releaseRefresh();
+
+      const unavailable = await restoring;
+      assert.equal(unavailable.session.signedIn, false);
+      assert.equal(unavailable.session.restoreUnavailable, false, "expired is not reported as retryable");
+      assert.equal(await world.newPersistentStore().get(), null, "the expired protected record is removed");
+      assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "the rotated remote session is revoked");
+    } finally {
+      releaseOwner();
+      releaseRefresh();
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a remembered session that expires during owner verification is not restored", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const deadline = world.persistentStore.getRememberUntil();
+    const restarted = restartedService(world);
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = { match: (method, p) => method === "GET" && p === "/rest/v1/app_owner", times: 1, hold: gate };
+    world.mock.faults.push(fault);
+    try {
+      const restoring = restarted.cloudStatus();
+      await until(() => fault.entered, "the owner check to pause");
+      world.mock.clock.advance(deadline - world.mock.clock.now + 1);
+      release();
+
+      const result = await restoring;
+      assert.equal(result.session.signedIn, false);
+      assert.equal(await world.newPersistentStore().get(), null, "the expired protected record is removed");
+      assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked), "the expired Supabase session is ended");
+    } finally {
+      release();
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a transient refresh failure preserves the remembered desktop session without reporting logout", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+    world.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, drop: true });
+
+    await assert.rejects(world.publishService.getCloudLibraryIdentity(), (error) => error.code === "PUBLISH_NETWORK");
+    assert.equal((await world.cloud()).session.signedIn, true);
+    assert.deepEqual(await world.persistentStore.get(), saved, "transient failures do not erase or rotate the protected copy");
+  });
+});
+
+test("a transient HTTP refresh response preserves the remembered desktop session", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    await world.publishService.closeAll();
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+
+    const restarted = restartedService(world);
+    try {
+      world.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, status: 408 });
+      const unavailable = await restarted.cloudStatus();
+      assert.deepEqual(
+        [unavailable.session.signedIn, unavailable.session.restoreUnavailable],
+        [false, true],
+        "a timeout response is retryable, not proof that the session is invalid"
+      );
+      assert.deepEqual(await world.newPersistentStore().get(), saved, "the protected record remains available for retry");
+      assert.equal((await restarted.cloudStatus()).session.signedIn, true, "restore succeeds when Supabase responds");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("offline restore and a failed explicit sign-in preserve the remembered desktop session", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    await world.publishService.closeAll();
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+
+    const restarted = restartedService(world);
+    try {
+      world.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 2, drop: true });
+      const offline = await restarted.cloudStatus();
+      assert.equal(offline.session.signedIn, false);
+      assert.equal(offline.session.restoreUnavailable, true, "offline restore is not reported as signed out");
+      assert.deepEqual(await world.persistentStore.get(), saved, "offline restore preserves the protected record");
+
+      await assert.rejects(restarted.login({ password: "incorrect-password", remember: true }), (error) => error.code === "PUBLISH_AUTH");
+      assert.deepEqual(await world.persistentStore.get(), saved, "a failed login attempt does not erase the existing record");
+      assert.equal((await restarted.cloudStatus()).session.signedIn, true, "the remembered session can still restore when the connection returns");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a definitive revoked refresh clears the remembered desktop session", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    for (const entry of world.mock.refreshTokens.values()) entry.revoked = true;
+    world.mock.clock.advance(9 * 60 * 60 * 1000);
+
+    await assert.rejects(world.publishService.getCloudLibraryIdentity(), (error) => error.code === "PUBLISH_SESSION");
+    await until(async () => (await world.persistentStore.get()) === null, "the revoked protected session to be cleared");
+    assert.equal((await world.cloud()).session.signedIn, false);
   });
 });
 
@@ -719,9 +1087,116 @@ test("desktop temporary login is not remembered and explicit logout ends it", as
   });
 });
 
+test("desktop login persists only after the account passes the owner check", async () => {
+  await withWorld(async (world) => {
+    const writes = [];
+    const store = {
+      enable() {},
+      async clear() {},
+      async get() { return null; },
+      getRememberUntil() { return Date.now() + 30 * 24 * 60 * 60 * 1000; },
+      async set(session, options) {
+        writes.push({ session, options, lastRequest: world.mock.log[world.mock.log.length - 1] });
+        return true;
+      }
+    };
+    const ownerCheckService = createPublishService({
+      libraryStore: world.libraryStore,
+      approvalStore: world.approvalStore,
+      env: world.env,
+      now: () => world.mock.clock.now,
+      persistentStore: store
+    });
+    world.mock.faults.push({
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      status: 200,
+      times: 1,
+      body: [{ user_id: "22222222-2222-4222-8222-222222222222" }]
+    });
+    await assert.rejects(ownerCheckService.login({ password: PASSWORD, remember: true }), /owner/i);
+    assert.deepEqual(writes, [], "a non-owner session is never persisted");
+
+    await ownerCheckService.login({ password: PASSWORD, remember: true });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].lastRequest, "GET /rest/v1/app_owner", "persistence follows successful owner verification");
+    await ownerCheckService.closeAll();
+  });
+});
+
+test("an unreadable remembered record can be replaced by an explicit owner-verified login", async () => {
+  await withWorld(async (world) => {
+    let failFirstRead = true;
+    let clears = 0;
+    let saved = null;
+    const store = {
+      enable() {},
+      async clear() { clears += 1; saved = null; },
+      async get() {
+        if (failFirstRead) {
+          failFirstRead = false;
+          throw Object.assign(new Error("synthetic DPAPI failure"), { code: "PUBLISH_STORAGE" });
+        }
+        return saved;
+      },
+      getRememberUntil() { return world.mock.clock.now + 30 * 24 * 60 * 60 * 1000; },
+      async set(session) { saved = session; return true; }
+    };
+    const service = createPublishService({
+      libraryStore: world.libraryStore,
+      approvalStore: world.approvalStore,
+      env: world.env,
+      now: () => world.mock.clock.now,
+      persistentStore: store
+    });
+
+    const session = await service.login({ password: PASSWORD, remember: true });
+    assert.equal(session.signedIn, true);
+    assert.equal(clears, 1, "the unreadable record is removed before the explicit sign-in");
+    assert.ok(world.mock.log.includes("GET /rest/v1/app_owner"), "the new session still passes the owner check");
+    await service.logout();
+    assert.ok([...world.mock.refreshTokens.values()].every((entry) => entry.revoked));
+  });
+});
+
+test("logout fences a login waiting to clear an unreadable remembered record", async () => {
+  let entered;
+  let release;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  let clears = 0;
+  const store = {
+    enable() {},
+    async clear() { clears += 1; },
+    async get() {
+      entered();
+      await gate;
+      throw Object.assign(new Error("synthetic DPAPI failure"), { code: "PUBLISH_STORAGE" });
+    },
+    getRememberUntil() { return null; },
+    async set() { return true; }
+  };
+  await withWorld(async (world) => {
+    const passwordSignInsBefore = world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
+    const service = createPublishService({
+      libraryStore: world.libraryStore,
+      approvalStore: world.approvalStore,
+      env: world.env,
+      now: () => world.mock.clock.now,
+      persistentStore: store
+    });
+    const login = service.login({ password: PASSWORD, remember: true });
+    await started;
+    assert.equal((await service.logout()).signedIn, false);
+    release();
+    await assert.rejects(login, (error) => error.code === "PUBLISH_AUTH");
+    assert.equal(clears, 2, "logout and the interrupted restore both remove the unreadable record");
+    assert.equal(world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length, passwordSignInsBefore, "the fenced login never reaches Auth");
+  });
+});
+
 test("sign-in is explicit and visible, exposes no secrets, and logout ends it at Supabase", async () => {
   await withWorld(async (world) => {
-    assert.deepEqual((await world.cloud()).session, { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null });
+    assert.deepEqual((await world.cloud()).session, { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false });
     const login = await world.login();
     assert.equal(login.status, 200);
     const session = login.json.session;
@@ -736,6 +1211,47 @@ test("sign-in is explicit and visible, exposes no secrets, and logout ends it at
     assert.equal((await world.logout()).status, 200, "logging out twice is harmless");
     assert.equal((await world.call("POST", "/api/publish/refresh-status", { body: {} })).status, 200, "a refresh while signed out is not an error");
     assert.equal((await world.call("POST", "/api/publish/plan", { body: { lessonId: await world.episode("X") } })).json.code, "PUBLISH_SESSION");
+  });
+});
+
+test("a failed remote logout clears the remembered session and reports that Supabase may retain it", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    world.mock.faults.push({
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      times: 1,
+      status: 503
+    });
+
+    const response = await world.logout();
+    assert.equal(response.status, 502);
+    assert.equal(response.json.code, "PUBLISH_REMOTE_SIGNOUT");
+    assert.equal(await world.persistentStore.get(), null, "local remembered credentials are cleared immediately");
+    assert.equal(world.publishService.session().signedIn, false);
+    assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the failed remote revocation is not reported as success");
+  });
+});
+
+test("a failed local clear and remote logout report both remaining session risks", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    world.persistentStore.clear = async () => {
+      throw Object.assign(new Error("synthetic protected-storage failure"), { code: "PUBLISH_STORAGE" });
+    };
+    world.mock.faults.push({
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      times: 1,
+      status: 503
+    });
+
+    const response = await world.logout();
+    assert.equal(response.status, 502);
+    assert.equal(response.json.code, "PUBLISH_LOGOUT_INCOMPLETE");
+    assert.match(response.json.userMessage, /Не удалось удалить запомненный вход/);
+    assert.match(response.json.userMessage, /Supabase не подтвердил выход/);
+    assert.ok(await world.persistentStore.get(), "protected credentials may remain when clearing fails");
+    assert.equal(world.publishService.session().signedIn, false);
+    assert.ok([...world.mock.refreshTokens.values()].some((entry) => !entry.revoked), "the remote session may remain active");
   });
 });
 
@@ -976,6 +1492,7 @@ async function withShortTimers(fn, timers = {}) {
     let offset = 0; // real time plus what a test fast-forwards
     const service = createPublishService({
       libraryStore, approvalStore, now: () => Date.now() + offset, ownerIdleMs: TTL, operationTtlMs: TTL, jobKeepMs: TTL, ...timers,
+      persistentStore: testPersistentStore(path.join(base, "owner-session.dpapi"), mock, () => Date.now() + offset).create(),
       env: { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
     });
     const approved = async (title, seed) => {
@@ -1016,7 +1533,8 @@ test("the owner sign-in ends after its idle time and after its absolute lifetime
     assert.equal(service.session().signedIn, false);
     await assert.rejects(service.plan({ lessonId: id, operationId: second.operationId }), (error) => error.code === "PUBLISH_SESSION");
     assert.throws(() => service.startJob({ operationId: second.operationId, planId: second.planId, kind: "apply" }), (error) => error.code === "PUBLISH_SESSION");
-    await until(() => signedIn() === 0 && packages() === 0, "expiry to sign out and remove the package copy");
+    await until(() => signedIn() === 0, "expiry to sign out");
+    await until(() => packages() === 0, "expiry to remove the package copy");
 
     await signIn();
     advance(31 * minute); // idle expiry
@@ -1683,10 +2201,12 @@ const failSecondStorageDelete = (world) => {
 };
 
 // A service as a restarted app would have it: no sign-in, no plan, no job and no catalog read in memory.
-function restartedService(world) {
+function restartedService(world, persistentStore = world.newPersistentStore()) {
   return createPublishService({
     libraryStore: world.libraryStore, approvalStore: world.approvalStore,
-    env: { SUPABASE_URL: world.mock.url, SUPABASE_PUBLISHABLE_KEY: world.mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" }
+    env: { SUPABASE_URL: world.mock.url, SUPABASE_PUBLISHABLE_KEY: world.mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" },
+    now: () => world.mock.clock.now,
+    persistentStore
   });
 }
 

@@ -172,7 +172,7 @@ test("sign-out clears the local session even when the network is down", async ()
     const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: flaky });
     await client.signIn("owner@example.test", "owner-password-1");
     down = true;
-    await client.signOut();
+    await assert.rejects(client.signOut(), (error) => error.code === "network");
     assert.equal(await client.getSession(), null);
   });
 });

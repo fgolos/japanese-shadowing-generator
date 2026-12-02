@@ -613,12 +613,57 @@ function installMedia(window, media) {
   };
 }
 
+function makeSharedStorage() {
+  return { values: new Map(), windows: [] };
+}
+
+function installSharedLocalStorage(window, shared) {
+  const notify = (other, key, oldValue, newValue, source) => {
+    const url = source.location.href;
+    setTimeout(() => {
+      const event = new other.Event("storage");
+      Object.defineProperties(event, {
+        key: { value: key },
+        oldValue: { value: oldValue },
+        newValue: { value: newValue },
+        url: { value: url }
+      });
+      other.dispatchEvent(event);
+    }, 0);
+  };
+  const storage = {
+    get length() { return shared.values.size; },
+    key(index) { return [...shared.values.keys()][index] || null; },
+    getItem(key) { return shared.values.has(String(key)) ? shared.values.get(String(key)) : null; },
+    setItem(key, value) {
+      key = String(key);
+      const oldValue = shared.values.has(key) ? shared.values.get(key) : null;
+      const newValue = String(value);
+      shared.values.set(key, newValue);
+      for (const other of shared.windows) if (other !== window) notify(other, key, oldValue, newValue, window);
+    },
+    removeItem(key) {
+      key = String(key);
+      const oldValue = shared.values.has(key) ? shared.values.get(key) : null;
+      shared.values.delete(key);
+      for (const other of shared.windows) if (other !== window) notify(other, key, oldValue, null, window);
+    },
+    clear() {
+      for (const key of [...shared.values.keys()]) this.removeItem(key);
+    }
+  };
+  Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
+  shared.windows.push(window);
+}
+
 function makePage(mock, options, opened) {
   const dom = new JSDOM(read("index.html").replace(/<script[^>]*src=[^>]*><\/script>/g, ""), { url: "http://127.0.0.1/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const media = { loads: [], plays: 0, duration: 300, failLoads: 0, blockPlay: false };
   const net = { offline: false, requests: [], activeSigns: 0, maxSigns: 0 };
-  const skew = { ms: 0 };
+  const skew = { ms: options.clockOffset || 0 };
+  const sharedStorage = options.sharedStorage || makeSharedStorage();
+  installSharedLocalStorage(window, sharedStorage);
   installMedia(window, media);
   window.fetch = (url, init) => {
     net.requests.push(`${(init && init.method) || "GET"} ${String(url).replace(mock.url, "")}`);
@@ -647,8 +692,9 @@ function makePage(mock, options, opened) {
     reopen() {
       const kept = {};
       for (let i = 0; i < window.sessionStorage.length; i += 1) kept[window.sessionStorage.key(i)] = window.sessionStorage.getItem(window.sessionStorage.key(i));
-      return makePage(mock, { ...options, storage: kept }, opened);
+      return makePage(mock, { ...options, storage: kept, sharedStorage, clockOffset: skew.ms }, opened);
     },
+    newTab() { return makePage(mock, { ...options, storage: {}, sharedStorage, clockOffset: skew.ms }, opened); },
     pass(ms) { skew.ms += ms; mock.clock.advance(ms); },
     audio: () => $("player"),
     cards: () => [...$("episodes").querySelectorAll("button.episode")],
@@ -665,7 +711,11 @@ function makePage(mock, options, opened) {
       await until(() => page.cards().length > 0, "the list");
     },
     signCalls: () => net.requests.filter((line) => line.startsWith("POST /storage/v1/object/sign/")).length, // this page's own requests
-    close: () => window.close()
+    close() {
+      const index = sharedStorage.windows.indexOf(window);
+      if (index >= 0) sharedStorage.windows.splice(index, 1);
+      window.close();
+    }
   };
   opened.push(page);
   return page;
@@ -677,7 +727,7 @@ async function withPage(options, fn) {
   addEpisode(mock, "review-23", { ageMin: 60, fields: { title: "Повторение: уроки 23–25", goal: "speak", lesson_number: 25, duration_sec: 600 } });
   const opened = [];
   try {
-    await fn(makePage(mock, options, opened));
+    await fn(makePage(mock, { ...options, sharedStorage: makeSharedStorage() }, opened));
   } finally {
     await new Promise((resolve) => setTimeout(resolve, 80)); // let what the pages started finish before their windows go
     for (const page of opened) page.close();
@@ -772,18 +822,435 @@ test("the iPhone login remembers by default for 30 calendar days and temporary l
     await page.login("owner@example.test", "owner-password-1", true);
     await until(() => page.cards().length > 0, "the remembered session");
     assert.ok(page.window.localStorage.getItem("listener-session-persistent"), "the session is available after reopening");
-    const expiresAt = Number(page.window.localStorage.getItem("listener-session-remembers-until"));
+    const expiresAt = JSON.parse(page.window.localStorage.getItem("listener-session-persistent")).rememberUntil;
     assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 31 * 24 * 60 * 60 * 1000);
+    const again = page.reopen();
+    await until(() => again.cards().length > 0, "the remembered session after a new page instance");
+    assert.equal(JSON.parse(again.window.localStorage.getItem("listener-session-persistent")).rememberUntil, expiresAt);
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "the remembered sign-in to end");
     assert.equal(page.window.localStorage.getItem("listener-session-persistent"), null);
     assert.equal(page.window.localStorage.getItem("listener-session-remembers-until"), null);
+    await until(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the remembered Supabase session to be revoked");
+    assert.ok([...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "logout revokes the remembered Supabase session");
+    again.close();
 
     page.$("remember-session").checked = false;
     await page.login();
     await until(() => page.cards().length > 0, "the temporary session");
     assert.ok(page.window.sessionStorage.getItem("listener-session"), "the temporary session uses tab storage");
     assert.equal(page.window.localStorage.getItem("listener-session-persistent"), null);
+  });
+});
+
+test("a browser-storage failure during remembered login is reported and the new session is revoked", async () => {
+  await withPage({}, async (page) => {
+    const setItem = page.window.localStorage.setItem.bind(page.window.localStorage);
+    page.window.localStorage.setItem = (key, value) => {
+      if (key === "listener-session-persistent") throw new Error("synthetic storage quota failure");
+      setItem(key, value);
+    };
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.$("status").textContent.includes("Не удалось безопасно сохранить вход"), "a visible storage error");
+    assert.equal(page.window.localStorage.getItem("listener-session-persistent"), null);
+    await until(() => page.mock.refreshTokens.size > 0 && [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the unsaved session to be revoked");
+  });
+});
+
+test("a temporary tab logout leaves an independent remembered session intact", async () => {
+  await withPage({}, async (page) => {
+    const temporaryTab = page.newTab();
+    await temporaryTab.login("owner@example.test", "owner-password-1", false);
+    await until(() => temporaryTab.cards().length > 0, "the temporary session");
+
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const remembered = JSON.parse(page.window.localStorage.getItem("listener-session-persistent"));
+    temporaryTab.$("logout").click();
+    await until(() => !temporaryTab.$("login-panel").hidden, "temporary logout");
+    assert.deepEqual(JSON.parse(page.window.localStorage.getItem("listener-session-persistent")), remembered);
+    assert.equal(page.$("catalog-panel").hidden, false, "the remembered tab stays signed in");
+    temporaryTab.close();
+  });
+});
+
+test("temporary-session logout still revokes remotely when shared lock storage fails", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", false);
+    await until(() => page.cards().length > 0, "the temporary session");
+    const token = [...page.mock.refreshTokens.keys()][0];
+    const storage = page.window.localStorage;
+    const getItem = storage.getItem.bind(storage);
+    const setItem = storage.setItem.bind(storage);
+    let lockAttempted = false;
+    storage.getItem = (key) => {
+      if (key === "listener-auth-refresh-lock") {
+        lockAttempted = true;
+        throw new Error("synthetic lock storage failure");
+      }
+      return getItem(key);
+    };
+    storage.setItem = (key, value) => {
+      if (key === "listener-auth-refresh-lock") {
+        lockAttempted = true;
+        throw new Error("synthetic lock storage failure");
+      }
+      setItem(key, value);
+    };
+
+    page.$("logout").click();
+    await until(() => page.mock.refreshTokens.get(token).revoked, "the temporary session to be revoked");
+    assert.equal(lockAttempted, false, "tab-only sessions do not require the shared cross-tab lock");
+    assert.equal(page.window.sessionStorage.getItem("listener-session"), null);
+  });
+});
+
+test("temporary logout retries with the captured refresh token after a failed in-flight refresh", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", false);
+    await until(() => page.cards().length > 0, "the temporary session");
+    const originalToken = [...page.mock.refreshTokens.keys()][0];
+    page.pass(60 * 60 * 1000);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const heldRefresh = {
+      match: (method, p) => method === "POST" && p === "/auth/v1/token",
+      status: 503,
+      times: 1,
+      hold: gate,
+      body: { msg: "temporary refresh outage" }
+    };
+    const failedLogout = {
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      status: 503,
+      times: 1,
+      body: { msg: "temporary logout outage" }
+    };
+    page.mock.faults.push(heldRefresh);
+    page.$("reload").click();
+    await until(() => heldRefresh.entered, "the catalog refresh to reach Supabase");
+
+    page.mock.faults.push(failedLogout);
+    page.$("logout").click();
+    await until(() => failedLogout.times === 0, "logout to be attempted while refresh is held");
+    await until(() => !page.$("login-panel").hidden, "the immediate local logout");
+    assert.equal(page.window.sessionStorage.getItem("listener-session"), null, "local sign-out is immediate");
+    release();
+
+    await until(() => [...page.mock.refreshTokens.keys()].some((token) => token !== originalToken), "the in-flight refresh to finish");
+    const rotatedToken = [...page.mock.refreshTokens.keys()].find((token) => token !== originalToken);
+    assert.ok(rotatedToken, "the in-flight refresh rotated the token");
+    await until(() => page.mock.refreshTokens.get(rotatedToken).revoked, "the rotated temporary session to be revoked");
+  });
+});
+
+test("expiry cleanup and refresh never slide or revive the iPhone's remembered deadline", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const key = "listener-session-persistent";
+    const first = JSON.parse(page.window.localStorage.getItem(key));
+    const refreshesBefore = page.net.requests.filter((line) => line.startsWith("POST /auth/v1/token?grant_type=refresh_token")).length;
+    page.pass(29 * 24 * 60 * 60 * 1000);
+    page.$("reload").click();
+    await until(() => page.net.requests.filter((line) => line.startsWith("POST /auth/v1/token?grant_type=refresh_token")).length > refreshesBefore,
+      "the expired access token to refresh");
+    assert.equal(JSON.parse(page.window.localStorage.getItem(key)).rememberUntil, first.rememberUntil, "refresh does not slide the deadline");
+
+    page.pass(24 * 60 * 60 * 1000);
+    const expiredPage = page.reopen();
+    await until(() => !expiredPage.$("login-panel").hidden, "the expired session to request sign-in");
+    assert.equal(expiredPage.window.localStorage.getItem(key), null, "expired credentials are deleted on restore");
+    expiredPage.close();
+
+    const fresh = page.newTab();
+    await fresh.login("owner@example.test", "owner-password-1", true);
+    await until(() => fresh.cards().length > 0, "a fresh explicit login");
+    const renewed = JSON.parse(fresh.window.localStorage.getItem(key));
+    assert.ok(renewed.rememberUntil > first.rememberUntil, "only explicit sign-in starts a new 30-day period");
+    fresh.close();
+  });
+});
+
+test("a remembered logout in one tab clears the other tab and revokes the shared device session", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const other = page.newTab();
+    await until(() => other.cards().length > 0, "the same remembered session in another tab");
+
+    page.$("logout").click();
+    await until(() => other.$("login-panel").hidden === false, "the other tab to return to sign-in");
+    await until(() => other.$("episodes").children.length === 0, "private rows to be removed from the other tab");
+    assert.equal(other.window.localStorage.getItem("listener-session-persistent"), null);
+    await until(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the shared listener session to be revoked");
+    assert.ok([...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "only the shared listener session is revoked");
+    other.close();
+  });
+});
+
+test("a remembered logout does not revoke a temporary same-user session in another tab", async () => {
+  await withPage({}, async (page) => {
+    const temporary = page.newTab();
+    await temporary.login("owner@example.test", "owner-password-1", false);
+    await until(() => temporary.cards().length > 0, "the temporary session");
+    const temporaryToken = [...page.mock.refreshTokens.keys()][0];
+
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const rememberedToken = [...page.mock.refreshTokens.keys()].find((token) => token !== temporaryToken);
+    assert.ok(rememberedToken);
+
+    page.pass(60 * 60 * 1000);
+    temporary.pass(60 * 60 * 1000);
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = { match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate };
+    page.mock.faults.push(fault);
+    temporary.$("reload").click();
+    await until(() => fault.entered, "the temporary session's refresh to reach Supabase");
+
+    page.$("logout").click();
+    await until(() => page.$("login-panel").hidden === false, "the remembered logout screen");
+    release();
+    await until(() => !temporary.$("reload").disabled, "the temporary refresh to finish");
+    await until(() => page.mock.refreshTokens.get(rememberedToken).revoked, "the remembered session to be revoked");
+
+    const rotatedTemporary = [...page.mock.refreshTokens.entries()].find(([token]) => token !== temporaryToken && token !== rememberedToken);
+    assert.ok(rotatedTemporary, "the temporary session rotated its token");
+    assert.equal(rotatedTemporary[1].revoked, false, "logout did not revoke the independent temporary session");
+    assert.equal(temporary.$("login-panel").hidden, true, "the temporary tab remains signed in");
+    temporary.close();
+  });
+});
+
+test("logout waits for another tab's refresh and revokes the rotated session", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const other = page.newTab();
+    await until(() => other.cards().length > 0, "the second tab");
+    page.pass(60 * 60 * 1000);
+    other.pass(60 * 60 * 1000);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = { match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate };
+    page.mock.faults.push(fault);
+    const refreshCount = () => page.mock.log.filter((line) => line === "POST /auth/v1/token").length;
+    const before = refreshCount();
+    page.$("reload").click();
+    await until(() => fault.entered, "the first tab's refresh to reach Supabase");
+
+    other.$("logout").click();
+    await until(() => other.$("login-panel").hidden === false, "the logout screen to appear immediately");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(refreshCount(), before + 1, "logout waits on the same cross-tab refresh lock");
+    assert.equal(other.window.localStorage.getItem("listener-session-persistent"), null, "remembered credentials are removed immediately");
+    assert.ok(other.window.localStorage.getItem("listener-session-signout"), "the short-lived marker blocks restore while logout waits");
+    assert.equal(other.window.localStorage.getItem("listener-session-signout-refresh"), null, "no rotated credential is written to shared storage");
+
+    release();
+    await until(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the rotated Supabase session to be revoked");
+    await until(() => page.$("login-panel").hidden === false, "the refreshing tab to return to sign-in");
+    await until(() => page.$("episodes").children.length === 0, "the refreshing tab's private rows to be removed");
+    await until(() => other.window.localStorage.getItem("listener-session-signout") === null, "sign-out marker cleanup");
+    assert.equal(other.window.localStorage.getItem("listener-session-signout"), null);
+    other.close();
+  });
+});
+
+test("a failed marker write still clears remembered credentials and attempts remote revocation", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const token = [...page.mock.refreshTokens.keys()][0];
+    const storage = page.window.localStorage;
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => {
+      if (key === "listener-session-signout") throw new Error("storage quota");
+      return setItem(key, value);
+    };
+
+    page.$("logout").click();
+    await until(() => /Не удалось полностью завершить выход/.test(text(page.$("status"))), "the incomplete-logout warning");
+    assert.equal(storage.getItem("listener-session-persistent"), null, "the restorable session is cleared despite the marker failure");
+    assert.equal(page.mock.refreshTokens.get(token).revoked, true, "remote revocation is still attempted");
+    page.close();
+  });
+});
+
+test("a stale same-user remembered refresh cannot confirm another session's logout", async () => {
+  await withPage({}, async (page) => {
+    const other = page.newTab();
+    await other.login("owner@example.test", "owner-password-1", true);
+    await until(() => other.cards().length > 0, "the first remembered session");
+    const staleToken = [...page.mock.refreshTokens.keys()][0];
+    other.pass(60 * 60 * 1000);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = { match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate };
+    page.mock.faults.push(fault);
+    other.$("reload").click();
+    await until(() => fault.entered, "the first session's refresh to reach Supabase");
+
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the replacement remembered session");
+    const targetToken = [...page.mock.refreshTokens.keys()].find((token) => token !== staleToken);
+    assert.ok(targetToken);
+    page.$("logout").click();
+    await until(() => page.$("login-panel").hidden === false, "logout of the replacement session");
+    release();
+
+    await until(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "both remembered sessions to be revoked");
+    await until(() => page.window.localStorage.getItem("listener-session-signout") === null, "replacement marker cleanup");
+    assert.equal(page.mock.refreshTokens.get(staleToken).revoked, true);
+    assert.equal(page.mock.refreshTokens.get(targetToken).revoked, true, "the stale same-user refresh did not satisfy the replacement marker");
+    other.close();
+  });
+});
+
+test("a temporary login during remembered logout does not leave the rotated token active", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const rememberedToken = [...page.mock.refreshTokens.keys()][0];
+    const beforeLogin = new Set(page.mock.refreshTokens.keys());
+    page.pass(60 * 60 * 1000);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fault = { match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate };
+    page.mock.faults.push(fault);
+    page.$("reload").click();
+    await until(() => fault.entered, "the remembered refresh to reach Supabase");
+
+    page.$("logout").click();
+    await until(() => page.$("login-panel").hidden === false, "the logout screen");
+    await page.login("owner@example.test", "owner-password-1", false);
+    await until(() => [...page.mock.refreshTokens.keys()].some((token) => !beforeLogin.has(token)), "the temporary sign-in");
+    const temporaryToken = [...page.mock.refreshTokens.keys()].find((token) => !beforeLogin.has(token));
+    await until(() => page.cards().length > 0, "the temporary session's catalog");
+    release();
+
+    await until(() => page.mock.refreshTokens.get(rememberedToken).revoked, "the original remembered session to be revoked");
+    const rotatedRememberedToken = [...page.mock.refreshTokens.keys()].find((token) =>
+      token !== rememberedToken && token !== temporaryToken);
+    assert.ok(rotatedRememberedToken, "the remembered refresh produced a new token");
+    await until(() => page.mock.refreshTokens.get(rotatedRememberedToken).revoked, "the displaced rotated token to be revoked");
+    assert.equal(page.mock.refreshTokens.get(rotatedRememberedToken).revoked, true, "the displaced rotated token is revoked");
+    assert.equal(page.mock.refreshTokens.get(temporaryToken).revoked, false, "the new temporary session remains active");
+    assert.equal(page.$("login-panel").hidden, true, "the temporary login remains visible");
+  });
+});
+
+test("a storage failure while saving a rotated remembered session still revokes it", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const originalToken = [...page.mock.refreshTokens.keys()][0];
+    page.pass(60 * 60 * 1000);
+    const storage = page.window.localStorage;
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => {
+      if (key === "listener-session-persistent") throw new Error("synthetic storage quota failure");
+      return setItem(key, value);
+    };
+
+    page.$("reload").click();
+    await until(() => [...page.mock.refreshTokens.values()].every((entry) => entry.revoked), "the rotated remote session to be revoked");
+    assert.equal(storage.getItem("listener-session-persistent"), null, "no unrevokable credential remains in browser storage");
+    assert.equal(page.mock.refreshTokens.get(originalToken).revoked, true);
+  });
+});
+
+for (const operation of ["getItem", "setItem"]) {
+  test(`refresh fails closed when shared lock storage ${operation} fails`, async () => {
+    await withPage({}, async (page) => {
+      await page.login("owner@example.test", "owner-password-1", true);
+      await until(() => page.cards().length > 0, "the remembered session");
+      page.pass(60 * 60 * 1000);
+
+      const storage = page.window.localStorage;
+      const original = storage[operation].bind(storage);
+      storage[operation] = (key, ...args) => {
+        if (key === "listener-auth-refresh-lock") throw new Error("synthetic lock storage failure");
+        return original(key, ...args);
+      };
+      const refreshCount = () => page.mock.log.filter((line) => line === "POST /auth/v1/token").length;
+      const before = refreshCount();
+
+      page.$("reload").click();
+      await until(() => text(page.$("status")) === "Не удалось загрузить список занятий.", "the visible catalog error");
+      assert.equal(refreshCount(), before, "the refresh token is not used without cross-tab coordination");
+      assert.ok(storage.getItem("listener-session-persistent"), "the remembered session remains available for a safe retry");
+    });
+  });
+}
+
+test("temporary-session refresh does not require shared lock storage", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", false);
+    await until(() => page.cards().length > 0, "the temporary session");
+    const originalToken = [...page.mock.refreshTokens.keys()][0];
+    page.pass(60 * 60 * 1000);
+
+    const storage = page.window.localStorage;
+    const getItem = storage.getItem.bind(storage);
+    const setItem = storage.setItem.bind(storage);
+    let lockAttempted = false;
+    storage.getItem = (key) => {
+      if (key === "listener-auth-refresh-lock") {
+        lockAttempted = true;
+        throw new Error("synthetic lock storage failure");
+      }
+      return getItem(key);
+    };
+    storage.setItem = (key, value) => {
+      if (key === "listener-auth-refresh-lock") {
+        lockAttempted = true;
+        throw new Error("synthetic lock storage failure");
+      }
+      setItem(key, value);
+    };
+
+    page.$("reload").click();
+    await until(() => [...page.mock.refreshTokens.keys()].some((token) => token !== originalToken), "the temporary session to refresh");
+    const stored = JSON.parse(page.window.sessionStorage.getItem("listener-session"));
+    assert.ok(stored.refresh_token !== originalToken);
+    assert.equal(lockAttempted, false, "tab-only sessions do not use shared lock storage");
+  });
+});
+
+test("two tabs coordinate refresh and share the rotated session without a stale-token failure", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const other = page.newTab();
+    await until(() => other.cards().length > 0, "the second tab");
+    page.pass(60 * 60 * 1000);
+    other.pass(60 * 60 * 1000);
+
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate });
+    const refreshCount = () => page.mock.log.filter((line) => line === "POST /auth/v1/token").length;
+    const before = refreshCount();
+    const firstCatalogReads = page.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length;
+    const secondCatalogReads = other.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length;
+    page.$("reload").click();
+    await until(() => page.mock.faults[0].entered, "the first refresh to reach Supabase");
+    other.$("reload").click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(refreshCount(), before + 1, "the second tab waits instead of reusing the rotating refresh token");
+    release();
+    await until(() => page.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length > firstCatalogReads &&
+      other.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length > secondCatalogReads, "both catalogs to reload");
+    await until(() => !page.$("reload").disabled && !other.$("reload").disabled, "both refresh operations to finish");
+    assert.equal(refreshCount(), before + 1);
+    assert.equal(page.window.localStorage.getItem("listener-session-persistent"), other.window.localStorage.getItem("listener-session-persistent"));
   });
 });
 
@@ -1375,6 +1842,7 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
     page.tick(10);
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "logout");
+    await until(() => page.mock.log.includes("POST /auth/v1/logout"), "the remote logout request");
     const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
     assert.deepEqual(kinds, [
       "GET /rest/v1/episodes",

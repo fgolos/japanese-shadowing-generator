@@ -34,6 +34,9 @@ const USER_MESSAGES = Object.freeze({
   [CODES.VERIFY_FAILED]: "Загруженный звук не совпал с утверждённым при проверке. Запись в каталог не добавлена. Составьте план заново.",
   [CODES.TOO_LARGE]: "Файл слишком большой для частного хранилища (предел 50 МБ).",
   [CODES.BUSY]: "Сейчас идёт публикация или подготовка плана. Дождитесь окончания: выйти и отменить пока нельзя.",
+  [CODES.STORAGE]: "Не удалось безопасно прочитать, сохранить или удалить запомненный вход. Проверьте доступ к хранилищу и попробуйте снова.",
+  [CODES.REMOTE_SIGNOUT]: "Локальный вход удалён, но Supabase не подтвердил выход. Удалённая сессия может оставаться активной; отзовите её в Supabase, если это необходимо.",
+  [CODES.LOGOUT_INCOMPLETE]: "Не удалось удалить запомненный вход, а Supabase не подтвердил выход. Локальные учётные данные могут сохраниться, а удалённая сессия может оставаться активной; проверьте хранилище и отзовите сессию в Supabase, если это необходимо.",
   [CODES.USAGE]: "Неверный запрос.",
   [CODES.NOT_CONFIRMED]: "Подтверждение не введено. Ничего не удалено.",
   [CODES.FORBIDDEN]: "Этот запрос разрешён только странице приложения на этом компьютере.",
@@ -49,7 +52,7 @@ const USER_MESSAGES = Object.freeze({
 const STATUS_BY_CODE = Object.freeze({
   [CODES.AUTH]: 401, [CODES.NOT_OWNER]: 403, [CODES.LOCKED]: 429, [CODES.SESSION]: 409, [CODES.STALE_PLAN]: 409, [CODES.NOT_CONFIRMED]: 400,
   [CODES.REVIEW_STALE]: 409, [CODES.BUSY]: 409, [CODES.NEEDS_APPROVAL]: 409, [CODES.PRECONDITION]: 409, [CODES.CONFIG]: 412,
-  [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [CODES.MIGRATION]: 412, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
+  [CODES.USAGE]: 400, [CODES.FORBIDDEN]: 403, [CODES.MIGRATION]: 412, [CODES.STORAGE]: 500, [CODES.REMOTE_SIGNOUT]: 502, [CODES.LOGOUT_INCOMPLETE]: 502, [PUBLICATION_ERROR_CODES.EPISODE_NOT_FOUND]: 404, [PUBLICATION_ERROR_CODES.NOT_STUDY_READY]: 409,
   [PUBLICATION_ERROR_CODES.AUDIO_MISSING]: 409, [CODES.NETWORK]: 502, [CODES.HTTP]: 502
 });
 

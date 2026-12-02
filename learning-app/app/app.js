@@ -224,8 +224,11 @@
       return "";
     }
     const s = cloud.state;
-    const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>" : "вход не выполнен";
-    const status = s.working === "refresh" ? "Проверяем облако…" : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
+    const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>"
+      : s.session.restoreUnavailable ? "сохранённый вход не проверен" : "вход не выполнен";
+    const status = s.working === "refresh" ? "Проверяем облако…"
+      : s.session.restoreUnavailable ? "Нет связи с Supabase; сохранённый вход не удалён."
+        : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
     let cloudLibraryHtml = "";
     if (s.cloudLibrary && s.cloudLibrary.enabled) {
       cloudLibraryHtml = s.cloudLibrary.consentAccepted || s.cloudLibrary.localGrantActive

@@ -1,9 +1,9 @@
 "use strict";
 
 // The private iPhone listener: owner sign-in, the private catalog, and a player over short-lived signed audio links.
-// All text goes in as plain text (never parsed as markup); the signed URL is held only by the audio element; the only
-// things stored are the tab-lifetime session, for the next visit an episode id, its revision and a number of seconds,
-// and two harmless display choices (furigana on or off, the listening view or the text view).
+// All text goes in as plain text (never parsed as markup); the signed URL is held only by the audio element. A
+// remembered Supabase session is kept in browser local storage for at most 30 days; a temporary session is tab-only.
+// Progress and display choices contain no credentials.
 // The Japanese text of the episode on screen (transcript.js) is private: read with the session only when the text view
 // is open, and removed from the page on sign-out.
 // Playback rules (renewing a link without losing the place, one request at a time, no autoplay) live in player.js.
@@ -30,21 +30,164 @@
       clear() { window.sessionStorage.removeItem(key); }
     };
   }
+  const SIGNOUT_MARKER_KEY = "listener-session-signout";
+  const SIGNOUT_MARKER_MS = 2 * 60 * 1000;
+  const newSessionId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  function readSignOutMarker() {
+    const raw = window.localStorage.getItem(SIGNOUT_MARKER_KEY);
+    if (!raw) return null;
+    let marker;
+    try { marker = JSON.parse(raw); } catch { marker = null; }
+    if (!marker || typeof marker.id !== "string" || typeof marker.sessionId !== "string" ||
+      !Number.isFinite(marker.expiresAt) || marker.expiresAt <= Date.now()) {
+      window.localStorage.removeItem("listener-session-persistent");
+      window.localStorage.removeItem("listener-session-remembers-until");
+      window.localStorage.removeItem(SIGNOUT_MARKER_KEY);
+      return null;
+    }
+    return marker;
+  }
+  async function withRefreshLock(work) {
+    const locks = typeof navigator !== "undefined" && navigator.locks;
+    if (locks && typeof locks.request === "function" && typeof AbortController === "function") {
+      const controller = new AbortController();
+      let timedOut = false;
+      let acquired = false;
+      const timer = setTimeout(() => {
+        if (!acquired) {
+          timedOut = true;
+          controller.abort();
+        }
+      }, 30000);
+      try {
+        return await locks.request("listener-auth-refresh", { mode: "exclusive", signal: controller.signal }, async () => {
+          if (timedOut) throw new lite.SupabaseError("Не удалось согласовать обновление входа между вкладками.", 0, "refresh_lock");
+          acquired = true;
+          clearTimeout(timer);
+          return work();
+        });
+      } catch (error) {
+        if (timedOut) throw new lite.SupabaseError("Не удалось согласовать обновление входа между вкладками.", 0, "refresh_lock");
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (locks && typeof locks.request === "function") return locks.request("listener-auth-refresh", work);
+    const lockError = () => new lite.SupabaseError("Не удалось согласовать обновление входа между вкладками.", 0, "refresh_lock");
+    let storage;
+    try { storage = window.localStorage; } catch { throw lockError(); }
+    if (!storage) throw lockError();
+    const key = "listener-auth-refresh-lock";
+    const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const startedAt = Date.now();
+    for (;;) {
+      let current = null;
+      let raw;
+      try { raw = storage.getItem(key); } catch { throw lockError(); }
+      try { current = JSON.parse(raw); } catch { current = null; }
+      if (!current || !Number.isFinite(current.until) || current.until <= Date.now()) {
+        try { storage.setItem(key, JSON.stringify({ owner, until: Date.now() + 120000 })); } catch { throw lockError(); }
+        await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 40)));
+        try { raw = storage.getItem(key); } catch { throw lockError(); }
+        try { current = JSON.parse(raw); } catch { current = null; }
+        if (current && current.owner === owner) {
+          try { return await work(); }
+          finally {
+            try {
+              const held = JSON.parse(storage.getItem(key));
+              if (held && held.owner === owner) storage.removeItem(key);
+            } catch { /* the lease expires if storage is unavailable */ }
+          }
+        }
+      }
+      if (Date.now() - startedAt > 30000) throw new lite.SupabaseError("Не удалось согласовать обновление входа между вкладками.", 0, "refresh_lock");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
   function persistentSessionBox(key, expiryKey) {
     return {
       get() {
         try {
-          const until = Number(window.localStorage.getItem(expiryKey));
-          if (!Number.isFinite(until) || until <= Date.now()) return null;
-          return JSON.parse(window.localStorage.getItem(key));
+          if (readSignOutMarker()) return null;
+          const record = JSON.parse(window.localStorage.getItem(key));
+          if (!record || typeof record !== "object" || !record.session || typeof record.session !== "object" ||
+            !Number.isFinite(record.rememberUntil) || record.rememberUntil <= Date.now()) {
+            window.localStorage.removeItem(key);
+            window.localStorage.removeItem(expiryKey);
+            return null;
+          }
+          let sessionId = record.sessionId;
+          if (typeof sessionId !== "string" || !sessionId) {
+            sessionId = newSessionId();
+            window.localStorage.setItem(key, JSON.stringify({ ...record, sessionId }));
+          }
+          window.localStorage.removeItem(expiryKey);
+          return { ...record.session, remembered: true, rememberedSessionId: sessionId };
         } catch { return null; }
       },
-      set(value) {
-        window.localStorage.setItem(key, JSON.stringify(value));
-        const existing = Number(window.localStorage.getItem(expiryKey));
-        if (!Number.isFinite(existing) || existing <= Date.now()) {
-          window.localStorage.setItem(expiryKey, String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+      set(value, { explicitSignIn = false } = {}) {
+        const marker = readSignOutMarker();
+        if (marker) {
+          if (explicitSignIn) throw Object.assign(new Error("A sign-out is still in progress."), { code: "storage" });
+          return false;
         }
+        let current = null;
+        try { current = JSON.parse(window.localStorage.getItem(key)); } catch { current = null; }
+        const rememberUntil = explicitSignIn ? Date.now() + 30 * 24 * 60 * 60 * 1000 : current && current.rememberUntil;
+        const sessionId = explicitSignIn ? newSessionId() : current && current.sessionId || value.rememberedSessionId;
+        if (!Number.isFinite(rememberUntil) || rememberUntil <= Date.now()) {
+          window.localStorage.removeItem(key);
+          window.localStorage.removeItem(expiryKey);
+          return false;
+        }
+        if (typeof sessionId !== "string" || !sessionId) return false;
+        try {
+          const session = { ...value };
+          delete session.remembered;
+          delete session.rememberedSessionId;
+          window.localStorage.setItem(key, JSON.stringify({ rememberUntil, sessionId, session }));
+          window.localStorage.removeItem(expiryKey);
+        } catch (error) {
+          window.localStorage.removeItem(key);
+          window.localStorage.removeItem(expiryKey);
+          throw error;
+        }
+        return true;
+      },
+      beginSignOut(session) {
+        if (!session) { this.clear(); return null; }
+        if (!session.rememberedSessionId) {
+          this.clear();
+          throw Object.assign(new Error("The remembered session cannot be identified safely."), { code: "storage" });
+        }
+        const id = newSessionId();
+        let failure = null;
+        try {
+          window.localStorage.setItem(SIGNOUT_MARKER_KEY, JSON.stringify({
+            id, sessionId: session.rememberedSessionId, expiresAt: Date.now() + SIGNOUT_MARKER_MS
+          }));
+        } catch (error) { failure = error; }
+        try { this.clear(); } catch (error) { failure = failure || error; }
+        if (failure) throw failure;
+        return id;
+      },
+      markSignOutRevoked(session) {
+        const marker = readSignOutMarker();
+        if (!marker || !session || !session.remembered ||
+          marker.sessionId !== session.rememberedSessionId) return false;
+        marker.revoked = true;
+        window.localStorage.setItem(SIGNOUT_MARKER_KEY, JSON.stringify(marker));
+        return true;
+      },
+      isSignOutRevoked(id) {
+        const marker = readSignOutMarker();
+        return Boolean(marker && marker.id === id && marker.revoked === true);
+      },
+      finishSignOut(id) {
+        const marker = readSignOutMarker();
+        if (!marker || marker.id !== id) return;
+        window.localStorage.removeItem(SIGNOUT_MARKER_KEY);
       },
       clear() {
         window.localStorage.removeItem(key);
@@ -55,21 +198,40 @@
   const temporarySessionStore = sessionBox("listener-session");
   const persistentSessionStore = persistentSessionBox("listener-session-persistent", "listener-session-remembers-until");
   let rememberSession = Boolean(persistentSessionStore.get());
+  let sessionModeEpoch = 0;
+  let signOutPending = false;
   const sessionStore = {
     get() { return rememberSession ? persistentSessionStore.get() : temporarySessionStore.get(); },
-    set(value) { if (rememberSession) persistentSessionStore.set(value); else temporarySessionStore.set(value); },
-    clear() { temporarySessionStore.clear(); persistentSessionStore.clear(); }
+    set(value, options) {
+      if (options && options.refresh && value && value.remembered) return persistentSessionStore.set(value, options);
+      return rememberSession ? persistentSessionStore.set(value, options) : temporarySessionStore.set(value, options);
+    },
+    beginSignOut(session) {
+      if (rememberSession) return persistentSessionStore.beginSignOut(session);
+      temporarySessionStore.clear();
+      return null;
+    },
+    markSignOutRevoked(session) { return persistentSessionStore.markSignOutRevoked(session); },
+    isSignOutRevoked(id) { return persistentSessionStore.isSignOutRevoked(id); },
+    finishSignOut(id) { return persistentSessionStore.finishSignOut(id); },
+    clear(expected) {
+      const current = this.get();
+      if (expected && current && current.user && expected.user && current.user.id !== expected.user.id) return false;
+      return rememberSession ? persistentSessionStore.clear() : temporarySessionStore.clear();
+    }
   };
   const progressStore = sessionBox("listener-progress");
 
   const text = {
     configMissing: "Нет настроек. Скопируйте config.example.js в config.js и впишите адрес проекта и публичный ключ.",
     signedOut: "Вы вышли.",
+    logoutIncomplete: "Не удалось полностью завершить выход. Проверьте подключение и повторите попытку.",
     sessionEnded: "Сессия закончилась. Войдите снова: место в записи сохранено.",
     signingIn: "Входим…",
     wrongLogin: "Неверная почта или пароль.",
     loginNetwork: "Нет связи с облаком. Проверьте интернет и попробуйте снова.",
     loginRate: "Слишком много попыток. Подождите немного и попробуйте снова.",
+    loginStorage: "Не удалось безопасно сохранить вход. Проверьте свободное место в браузере и попробуйте снова.",
     loginFailed: "Не удалось войти. Попробуйте ещё раз.",
     loadFailed: "Не удалось загрузить список занятий.",
     loadOffline: "Нет связи. Не удалось загрузить список занятий.",
@@ -118,7 +280,7 @@
     setStatus(text.configMissing, true);
   } else {
     try {
-      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore,
+      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore, withRefreshLock,
         cloudLibraryEnabled: config.cloudLibraryEnabled === true, cloudLibraryCutoverApproved: config.cloudLibraryCutoverApproved });
     } catch (error) {
       setStatus(error.message, true);
@@ -218,8 +380,9 @@
   }
 
   function sessionEnded() {
-    rememberSession = false;
     sessionStore.clear();
+    rememberSession = false;
+    sessionModeEpoch += 1;
     if (player) player.stop(false);
     showLogin(text.sessionEnded, false);
   }
@@ -693,6 +856,7 @@
     if (error.status === 400) return text.wrongLogin;
     if (error.status === 429) return text.loginRate;
     if (error.code === "network") return text.loginNetwork;
+    if (error.code === "storage") return text.loginStorage;
     return text.loginFailed;
   }
 
@@ -731,9 +895,9 @@
       submit.disabled = true;
       setStatus(text.signingIn);
       try {
+        sessionModeEpoch += 1;
         rememberSession = Boolean($("remember-session").checked);
-        if (rememberSession) temporarySessionStore.clear();
-        else persistentSessionStore.clear();
+        temporarySessionStore.clear();
         await client.signIn($("email").value, $("password").value);
         $("password").value = "";
         setStatus("");
@@ -747,13 +911,29 @@
     });
     $("logout").addEventListener("click", async () => {
       sessionEpoch += 1; // a catalog request still on its way belongs to the session that is ending
-      rememberSession = false;
       player.stop(true);
-      // signOut() clears the local session before it waits for the server, so the private list can go at once: leaving the
-      // screen must not depend on a slow or hung network. The server-side logout is best effort and finishes by itself.
+      // The store is cleared immediately; a refreshing remembered tab revokes its rotated token before releasing the shared lock.
+      const logoutModeEpoch = ++sessionModeEpoch;
+      signOutPending = true;
       const ending = client.signOut();
+      rememberSession = false;
       showLogin(text.signedOut, false);
-      await ending.catch(() => {});
+      try {
+        await ending;
+      } catch {
+        setStatus(text.logoutIncomplete, true);
+      } finally {
+        if (sessionModeEpoch === logoutModeEpoch) {
+          rememberSession = Boolean(persistentSessionStore.get());
+          sessionModeEpoch += 1;
+        }
+        signOutPending = false;
+      }
+    });
+
+    window.addEventListener("storage", (event) => {
+      if (!signOutPending && rememberSession && (!event.key || event.key === "listener-session-persistent" || event.key === "listener-session-remembers-until") &&
+        !persistentSessionStore.get()) sessionEnded();
     });
 
     // Password recovery: nothing is sent until the owner presses the button, and the link can only
