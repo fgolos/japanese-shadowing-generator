@@ -966,6 +966,8 @@
         }
       }
     });
-    client.getSession().then((session) => (session ? showCatalog() : showLogin()), (error) => (error && error.code === "network" ? showCatalog() : showLogin()));
+    client.getSession().then((session) => (session ? showCatalog() : showLogin()), (error) => (
+      lite.isTransientSessionError(error) && sessionStore.get() ? showCatalog() : showLogin()
+    ));
   }
 })();

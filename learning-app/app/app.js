@@ -257,6 +257,9 @@
     return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
+      + (s.session.restoreUnavailable
+        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Повторить восстановление</button>"
+        : "")
       + (cloud.signedIn()
         ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">" + (s.canonicalOnly ? "Обновить библиотеку" : "Обновить статусы") + "</button>"
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"

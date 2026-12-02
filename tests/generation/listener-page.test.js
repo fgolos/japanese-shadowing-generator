@@ -843,6 +843,36 @@ test("the iPhone login remembers by default for 30 calendar days and temporary l
   });
 });
 
+test("reopening with a transient remembered-session refresh error offers the catalog retry without password", async () => {
+  await withPage({}, async (page) => {
+    await page.login("owner@example.test", "owner-password-1", true);
+    await until(() => page.cards().length > 0, "the remembered session");
+    const key = "listener-session-persistent";
+    const record = JSON.parse(page.window.localStorage.getItem(key));
+    const rememberUntil = record.rememberUntil;
+    record.session.expires_at = Math.floor(page.window.Date.now() / 1000) - 1;
+    page.window.localStorage.setItem(key, JSON.stringify(record));
+    page.mock.faults.push({
+      match: (method, path) => method === "POST" && path === "/auth/v1/token",
+      times: 2,
+      status: 503,
+      body: { msg: "temporary restore outage" }
+    });
+
+    const reopened = page.reopen();
+    await until(() => !reopened.$("library-error").hidden || !reopened.$("login-panel").hidden, "startup restore to finish");
+    assert.equal(reopened.$("login-panel").hidden, true, "a transient failure does not send the owner to password login");
+    assert.equal(reopened.$("catalog-panel").hidden, false);
+    assert.equal(reopened.$("library-error").hidden, false, "the existing catalog retry is available");
+    assert.ok(reopened.window.localStorage.getItem(key), "the remembered credentials survive the transient failures");
+
+    reopened.$("library-retry").click();
+    await until(() => reopened.cards().length > 0, "the catalog to load after retry");
+    assert.equal(reopened.net.requests.filter((line) => line.includes("grant_type=password")).length, 0, "retry uses only the remembered session");
+    assert.equal(JSON.parse(reopened.window.localStorage.getItem(key)).rememberUntil, rememberUntil);
+  });
+});
+
 test("a browser-storage failure during remembered login is reported and the new session is revoked", async () => {
   await withPage({}, async (page) => {
     const setItem = page.window.localStorage.setItem.bind(page.window.localStorage);

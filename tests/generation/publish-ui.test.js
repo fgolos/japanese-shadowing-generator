@@ -783,6 +783,80 @@ test("a remembered desktop session restores after restart only after owner verif
   });
 });
 
+test("the first canonical identity read restores the remembered owner after restart without a status request", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const passwordSignIns = world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
+    await world.publishService.closeAll();
+
+    const restarted = restartedService(world);
+    try {
+      const identity = await restarted.getCloudLibraryIdentity();
+      assert.ok(identity.projectId && identity.ownerId && identity.sessionEpoch);
+      assert.ok(identity.expiresAt > world.mock.clock.now);
+      assert.ok(world.mock.log.includes("GET /rest/v1/app_owner"), "canonical identity access verifies the owner on restore");
+      assert.equal(world.mock.rawUrls.filter((url) => url.includes("grant_type=password")).length, passwordSignIns, "restore does not ask for another password");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("owner-scoped operations restore the remembered owner before using it after restart", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    await world.publishService.closeAll();
+    let consentRequest = false;
+    const restarted = restartedService(world, world.newPersistentStore(), {
+      fetchImpl: async (url, init) => {
+        if (new URL(url).pathname === "/rest/v1/rpc/accept_library_consent") {
+          consentRequest = true;
+          return new Response(JSON.stringify([{ schema_version: 1, accepted_at: "2026-01-02T03:04:05.000Z" }]), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        return fetch(url, init);
+      }
+    });
+    try {
+      const result = await restarted.acceptCloudLibraryConsent(["private_episode_audio"]);
+      assert.deepEqual(result, { accepted: true, acceptedAt: "2026-01-02T03:04:05.000Z" });
+      assert.equal(consentRequest, true);
+      assert.ok(world.mock.log.includes("GET /rest/v1/app_owner"), "owner-scoped access verifies the restored account");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
+test("a definitively rejected remembered session is cleared even when remote revocation fails", async () => {
+  await withWorld(async (world) => {
+    assert.equal((await world.login(world.password, true)).status, 200);
+    const saved = await world.persistentStore.get();
+    const persistentStore = {
+      enable: () => world.persistentStore.enable(),
+      get: async () => ({ ...saved, user: { ...saved.user, id: "22222222-2222-4222-8222-222222222222" } }),
+      set: (...args) => world.persistentStore.set(...args),
+      clear: (...args) => world.persistentStore.clear(...args),
+      getRememberUntil: () => world.persistentStore.getRememberUntil()
+    };
+    const restarted = restartedService(world, persistentStore);
+    world.mock.faults.push({
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      times: 1,
+      status: 503
+    });
+
+    try {
+      await assert.rejects(restarted.cloudStatus(), (error) => error.code === "PUBLISH_REMOTE_SIGNOUT");
+      assert.equal(await world.persistentStore.get(), null, "definitively rejected credentials are cleared despite failed remote revocation");
+    } finally {
+      await restarted.closeAll();
+    }
+  });
+});
+
 test("a transient owner-check response preserves a rotated remembered session for retry", async () => {
   await withWorld(async (world) => {
     assert.equal((await world.login(world.password, true)).status, 200);
@@ -2201,12 +2275,13 @@ const failSecondStorageDelete = (world) => {
 };
 
 // A service as a restarted app would have it: no sign-in, no plan, no job and no catalog read in memory.
-function restartedService(world, persistentStore = world.newPersistentStore()) {
+function restartedService(world, persistentStore = world.newPersistentStore(), serviceOptions = {}) {
   return createPublishService({
     libraryStore: world.libraryStore, approvalStore: world.approvalStore,
     env: { SUPABASE_URL: world.mock.url, SUPABASE_PUBLISHABLE_KEY: world.mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" },
     now: () => world.mock.clock.now,
-    persistentStore
+    persistentStore,
+    ...serviceOptions
   });
 }
 

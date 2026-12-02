@@ -131,6 +131,7 @@ longer playable; the server still checks the selected episode and removal confir
   logging out a temporary tab does not delete a separate remembered session.
 - Temporary login: **30 minutes without activity** or **8 hours in total**, whichever comes first.
 - Remembered login: the 30-calendar-day marker starts on explicit successful sign-in and is not reset by access-token refresh. Restarting Windows, the app or the listener restores it, while a temporary login is not restored.
+- On desktop, a canonical-library request after restart also triggers the guarded restore; if it is temporarily unavailable, the account bar offers «Повторить восстановление». On iPhone, a transient startup refresh error with a retained session opens the library and its existing retry control.
 - «Выйти из облака» immediately attempts to clear local credentials on both desktop and iPhone, and asks Supabase to revoke the session.
   An in-flight remembered-session refresh revokes its rotated session before releasing the shared tab lock. If remote revocation
   cannot be confirmed, the UI reports that explicitly; Supabase may retain the refresh token, which can be revoked there if needed.

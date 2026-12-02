@@ -111,7 +111,7 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
     const passwordSignInsAtStart = mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
     const page = {
       signInsAtStart: mock.log.filter((line) => line.startsWith("POST /auth")).length,
-      origin, ids, calls, mock, dom, document, base, libraryStore, libraryRoot, env,
+      origin, ids, calls, mock, dom, document, base, libraryStore, libraryRoot, env, publishService: serverOptions.publishService,
       approvalStore: createApprovalStore({ env, libraryRoot }),
       dialog: () => document.querySelector("[data-publish-overlay]"),
       dialogText: () => (page.dialog() ? page.dialog().textContent.replace(/\s+/g, " ") : ""),
@@ -767,6 +767,47 @@ test("signing in from the account bar checks the cloud once and shows live statu
     assert.ok(!page.dom.serialize().includes(PASSWORD), "the password is nowhere in the page");
     assert.deepEqual(page.mock.writes, [], "signing in and checking write nothing");
   });
+});
+
+test("a remembered desktop session can retry startup restoration without asking for its password", async () => {
+  let saved = null;
+  let rememberUntil = null;
+  const persistentStore = {
+    enable() {},
+    async get() { return saved; },
+    async set(session, options = {}) {
+      saved = session;
+      if (options.explicitSignIn) rememberUntil = Date.now() + 30 * 24 * 60 * 60 * 1000;
+      return true;
+    },
+    async clear() { saved = null; rememberUntil = null; },
+    getRememberUntil() { return rememberUntil; }
+  };
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    const field = await waitFor(() => page.document.getElementById("pubPassword"), "the password field");
+    field.value = PASSWORD;
+    page.document.getElementById("pubRemember").checked = true;
+    field.form.dispatchEvent(new page.dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => !page.dialog(), "the dialog to close after signing in");
+    await page.seeBar(/вы вошли как owner@example\.test/);
+    const passwordSignIns = page.passwordSignIns();
+
+    await page.publishService.closeAll();
+    page.mock.faults.push({
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      times: 1,
+      status: 503
+    });
+    page.document.dispatchEvent(new page.dom.window.Event("visibilitychange"));
+    await page.seeBar(/сохранённый вход не проверен/);
+    assert.deepEqual(page.barButtons(), ["Повторить восстановление", "Войти в облако"]);
+
+    await page.clickBar("Повторить восстановление");
+    await page.seeBar(/вы вошли как owner@example\.test/);
+    assert.equal(page.passwordSignIns(), passwordSignIns, "restoration retry does not submit the password again");
+  }, { persistentStore });
 });
 
 test("a remote logout failure leaves the page signed out and explains that revocation was not confirmed", async () => {

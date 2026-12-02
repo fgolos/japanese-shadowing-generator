@@ -257,6 +257,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
   // Runs `fn` with the owner session, counting it as busy meanwhile. A lost Supabase session (the refresh failed)
   // ends the sign-in once the work is over and is reported as an ended sign-in, never as a password problem.
   async function useOwner(fn) {
+    if (!owner) await restorePersistentOwner();
     const o = liveOwner();
     o.busy += 1;
     clearTimeout(o.timer);
@@ -366,9 +367,12 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
             return;
           }
           if (error && error.code !== CODES.NETWORK) {
-            await remote.signOut({ clearPersistent: false });
-            await persistentStore.clear();
-            restoreUnavailable = false;
+            try {
+              await remote.signOut({ clearPersistent: false });
+            } finally {
+              await persistentStore.clear();
+              restoreUnavailable = false;
+            }
             return;
           }
         }
@@ -943,6 +947,7 @@ function createPublishService({ libraryStore, approvalStore, env, fetchImpl, now
 
   // Reads (including the background worker's consent/status checks) must not extend idle expiry.
   async function cloudRead(method, ...args) {
+    if (!owner) await restorePersistentOwner();
     const o = liveOwner();
     let result;
     try {

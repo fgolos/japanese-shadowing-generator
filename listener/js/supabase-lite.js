@@ -33,6 +33,13 @@
     }
   }
 
+  function isTransientSessionError(error) {
+    if (!error) return false;
+    const status = Number(error.status) || 0;
+    return error.code === "network" || error.code === "refresh_lock"
+      || status === 408 || status === 429 || (status >= 500 && status <= 599);
+  }
+
   function decodeJwtRole(token) {
     try {
       const payload = String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
@@ -507,6 +514,6 @@
   return {
     createClient, assertPublishableKey, normalizeProjectUrl, SupabaseError, BUCKET, DEFAULT_SIGN_SECONDS, MAX_SIGN_SECONDS, CATALOG_COLUMNS,
     assertRecoveryRedirect, recoveryRedirectUrl, parseRecoveryFragment, passwordProblem, recoveryRequestFailure, passwordUpdateFailure,
-    RECOVERY_PATH, MIN_PASSWORD_LENGTH, MAX_PASSWORD_BYTES
+    isTransientSessionError, RECOVERY_PATH, MIN_PASSWORD_LENGTH, MAX_PASSWORD_BYTES
   };
 });

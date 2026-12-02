@@ -183,7 +183,7 @@
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
         await loadCloudLibrary();
-        if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
+        if (!signedIn() && !state.session.restoreUnavailable) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
         else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
     }
