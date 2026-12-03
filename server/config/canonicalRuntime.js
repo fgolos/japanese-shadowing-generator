@@ -39,16 +39,17 @@ function initializeCanonicalRuntime(target, protectedRoots, contextBytes, identi
 }
 
 function requestsCanonicalRuntime(env) {
-  return Boolean(env.CLOUD_LIBRARY_CUTOVER_ROOT) || ![undefined, "", "0"].includes(env.CLOUD_LIBRARY_CUTOVER_APPROVED);
+  return env.APP_MODE === "live";
 }
 
 function canonicalRuntime(env, repoRoot) {
-  const approval = env.CLOUD_LIBRARY_CUTOVER_APPROVED;
-  const target = env.CLOUD_LIBRARY_CUTOVER_ROOT;
   if (!requestsCanonicalRuntime(env)) return env;
-  if (approval !== "1" || env.CLOUD_LIBRARY_ENABLED !== "1" || !target) {
-    throw new Error("Canonical runtime requires explicit cutover approval, cloud library enablement and a fresh root.");
+  let target = env.CANONICAL_RUNTIME_ROOT;
+  if (!target && env.LOCALAPPDATA) {
+    const candidate = path.join(env.LOCALAPPDATA, "CloudLibrary-145-canonical");
+    if (fs.existsSync(path.join(candidate, markerName))) target = candidate;
   }
+  if (!target) throw new Error("Canonical runtime root is not configured or cannot be found.");
   const protectedRoots = [repoRoot, ...Object.keys(paths).map(key => env[key])];
   if (env.LIBRARY_ROOT) protectedRoots.push(path.join(path.dirname(path.resolve(env.LIBRARY_ROOT)), "publication"));
   const root = validateIsolatedRoot(target, protectedRoots);

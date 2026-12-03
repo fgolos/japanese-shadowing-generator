@@ -135,7 +135,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     };
     throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
   }
-  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from verified cutover.");
+  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from the verified runtime.");
   const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
   const clean = typeof scrub === "function" ? scrub : (text) => String(text);

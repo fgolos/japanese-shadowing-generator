@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
 const { JSDOM, VirtualConsole } = require("jsdom");
 
 const { createAppServer } = require("../../../server/index");
@@ -18,6 +19,11 @@ const { createArtifactStore } = require("../../../server/generation/artifactStor
 const { createStudyContextStore } = require("../../../server/studyContextStore");
 const { getMinnaCatalog } = require("../../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../../server/generation/studySelection");
+const { buildTranscriptPayload } = require("../../../server/generation/transcriptView");
+const { toLibraryRecord } = require("../../../server/generation/libraryEpisodeView");
+const { createCloudLibraryService } = require("../../../server/cloudLibrary/cloudLibraryService");
+const { CONSENT_CATEGORIES } = require("../../../server/cloudLibrary/cloudLibraryStore");
+const { createMockCloudLibrary } = require("../../../evaluation/src/mockCloudLibrary");
 
 const STUDY = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] } }, getMinnaCatalog());
 
@@ -129,6 +135,65 @@ async function seed(store) {
   };
 }
 
+async function seedCloudEpisode(remote, store, lessonId) {
+  const record = await store.readLesson(lessonId);
+  const files = await store.readCloudLibraryOriginals(lessonId);
+  const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+  const originals = [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const inventory = originals.map(([name, bytes]) => [name, hash(bytes)]);
+  const revision = hash(JSON.stringify([1, lessonId, inventory]));
+  const transcript = buildTranscriptPayload({
+    lessonId, revision, storageKind: record.storageKind,
+    episode: record.generationResult.episode, sync: record.sync,
+    customDisplayName: record.validationMeta.displayTitle
+  });
+  files.set("transcript.json", Buffer.from(JSON.stringify(transcript)));
+  const packageFiles = [...originals, ["transcript.json", files.get("transcript.json")]];
+  const packageHash = createHash("sha256").update(`${lessonId}:${revision}:`);
+  const entries = packageFiles.map(([relativePath, bytes]) => {
+    const sha256 = hash(bytes);
+    packageHash.update(relativePath).update(Buffer.from(sha256, "hex")).update(bytes);
+    const role = relativePath === "audio.mp3" ? "audio" : relativePath === "transcript.json" ? "transcript"
+      : relativePath === "sync.json" ? "sync" : relativePath === "generation-result.json" ? "episode"
+      : relativePath.startsWith("source-inputs/") ? "source_input" : "metadata";
+    return { relativePath, role, size: bytes.length, sha256 };
+  });
+  const summary = toLibraryRecord({
+    lessonId, storageKind: record.storageKind, study: record.study,
+    title: record.generationResult.episode.title, displayName: record.validationMeta.displayTitle,
+    canonicalEpisodeType: record.generationResult.episode.episode_type, episodeStats: record.diagnostics
+  });
+  const manifest = {
+    schemaVersion: 1, episodeId: lessonId, packageRevision: revision,
+    packageSha256: packageHash.digest("hex"), audioRevision: hash(record.audioBuffer),
+    audioSize: record.audioBuffer.length, audioSha256: hash(record.audioBuffer), title: summary.title,
+    studyReady: summary.studyReady, audioKind: summary.audioKind, durationSec: record.sync.durationMs / 1000,
+    format: summary.format, goal: summary.goal, intent: summary.intent, lessonNumber: summary.lessonNumber,
+    currentTopicIds: summary.currentTopicIds, reviewTopicIds: summary.reviewTopicIds,
+    requestedTopicIds: summary.requestedTopicIds, files: entries
+  };
+  files.set("manifest.json", Buffer.from(JSON.stringify(manifest)));
+  await remote.commitCloudLibraryOperation({
+    operationId: randomUUID(), episodeId: lessonId, revisionId: revision,
+    expectedCatalogRevision: null, expectedSwitchId: null,
+    createdAt: new Date().toISOString(), manifest,
+    files: [...files].map(([relativePath]) => ({ relativePath }))
+  }, name => files.get(name));
+  return { id: `cloud-${lessonId}`, revision };
+}
+
+async function createCloudFixture(base, store, studyContextFile) {
+  const remote = createMockCloudLibrary();
+  const service = createCloudLibraryService({
+    env: {}, libraryStore: store, remote,
+    spoolRoot: path.join(base, "spool"), cacheRoot: path.join(base, "cache"),
+    consentPath: path.join(base, "consent.json"),
+    protectedRoots: [path.join(base, "artifacts"), path.join(base, "publication"), studyContextFile]
+  });
+  await service.acceptConsent(CONSENT_CATEGORIES);
+  return { remote, service, seedEpisode: lessonId => seedCloudEpisode(remote, store, lessonId) };
+}
+
 // A stand-in for the browser's media element, installed before the page's scripts run.
 function installFakeMedia(window, media) {
   const proto = window.HTMLMediaElement.prototype;
@@ -183,17 +248,24 @@ async function listenOnUsablePort(server) {
 async function withServer(fn, serverOptions) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-shell-"));
   const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
-  const ids = await seed(store);
+  const originals = await seed(store);
   const studyContextFile = path.join(base, "study-context.json");
   fs.writeFileSync(studyContextFile, JSON.stringify({
     schemaVersion: 2, course: "minna_no_nihongo_2nd", currentLesson: 25, currentLessonStatus: "studying",
     currentFocusTopicIds: ["mn-25-tara"], reviewTopicIds: [], legacyFocusText: [], languageForCues: "ru"
   }));
+  const cloud = await createCloudFixture(base, store, studyContextFile);
+  const drill = await cloud.seedEpisode(originals.drill);
+  const second = await cloud.seedEpisode(originals.second);
+  const ids = { drill: drill.id, second: second.id, textOnly: originals.textOnly,
+    revisions: { drill: drill.revision, second: second.revision } };
   const server = createAppServer(Object.assign({
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
-    studyContextStore: createStudyContextStore({ filePath: studyContextFile })
+    studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
+    publishService: cloud.remote,
+    cloudLibraryService: cloud.service
   }, serverOptions || {}));
   await listenOnUsablePort(server);
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -324,4 +396,4 @@ function createHub() {
   };
 }
 
-module.exports = { createHub, waitFor, withServer, episodePackage, SECTIONS, SECTIONS_B, SYNC, SYNC_B, DURATION, STUDY, RUBY_LINE, UNSAFE_LINE, UNSAFE_TEXT };
+module.exports = { createCloudFixture, createHub, waitFor, withServer, episodePackage, SECTIONS, SECTIONS_B, SYNC, SYNC_B, DURATION, STUDY, RUBY_LINE, UNSAFE_LINE, UNSAFE_TEXT };

@@ -78,13 +78,12 @@ async function withPage(fn, options) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.savedContext));
   }
   const projectId = "https://synthetic.supabase.co";
-  if (options?.cutover) require("../../server/config/canonicalRuntime")
+  if (options?.cloudLibrary) require("../../server/config/canonicalRuntime")
     .initializeCanonicalRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
   const server = createAppServer({
-    env: options?.cutover ? { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
-      CLOUD_LIBRARY_CUTOVER_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
+    env: options?.cloudLibrary ? { APP_MODE: "mock", CANONICAL_RUNTIME_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
       : { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
-    ...(options?.cutover ? { cloudLibraryService: {} } : {}),
+    ...(options?.cloudLibrary ? { cloudLibraryService: {} } : {}),
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
     studyContextStore: createStudyContextStore({ filePath: studyContextFile })
@@ -187,7 +186,7 @@ test("canonical study context: local editor reads and saves with its per-run tok
     page.tick("mn-25-moshi");
     await saveAndWait(page);
     assert.ok((await page.savedContext()).studyContext.currentFocusTopicIds.includes("mn-25-moshi"));
-  }, { cutover: true });
+  }, { cloudLibrary: true });
 });
 
 test("own-text memorization shows the editable plan before confirmation and sends no early generation request", async () => {

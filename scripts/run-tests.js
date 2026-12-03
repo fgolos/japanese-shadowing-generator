@@ -13,7 +13,6 @@ const { spawnSync } = require("node:child_process");
 // jsdom UI suites that each take 25 s or more; together about 100 s of the Learning App suite.
 const HEAVY_TESTS = new Set([
   "learning-app/tests/study-context.ui.test.js",
-  "learning-app/tests/publish-ui.test.js",
   "learning-app/tests/learning-app.ui.test.js"
 ]);
 

@@ -19,7 +19,6 @@ test("saved-input reuse resolves a lesson from the canonical list before loading
     source,
     /fetch\("\/api\/library\/lessons\/" \+ encodeURIComponent\(normalizedLessonId\) \+ "\/source-inputs"\s*\+ \(revision \? "\?rev=" \+ encodeURIComponent\(revision\) : ""\)\s*\+ \(request\?\.switchId \? "&switchId=" \+ encodeURIComponent\(request\.switchId\) : ""\)\)/
   );
-  assert.match(source, /listPayload\.canonicalOnly && listPayload\.cloudCatalog === "unavailable"/);
 });
 
 test("generation success hands the saved episode to the unified player", () => {

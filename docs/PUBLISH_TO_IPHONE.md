@@ -35,7 +35,7 @@ the iPhone can show the text and follow it. What you see in the dialog:
 - If the migration has not been applied yet, the plan says so («В Supabase ещё нет таблицы для текста…») and changes nothing.
 
 Data model and access: [../supabase/README.md](../supabase/README.md#episode-text-issue-62). The phone side:
-[IPHONE_LISTENER.md](IPHONE_LISTENER.md#the-text-view-c2-issue-62).
+[IPHONE_LISTENER.md](IPHONE_LISTENER.md#the-text-view-issue-62).
 
 ## Episode covers (issue #74)
 

@@ -34,14 +34,9 @@ test("the generated config sets the same global as config.example.js, and the pa
   assert.equal(lite.assertPublishableKey(config.publishableKey), KEY_OK);
 });
 
-test("mixed listener opt-in is not cutover approval; malformed flags refuse config generation", () => {
+test("listener config has only public cloud connection settings", () => {
   const input = { url: URL_OK, key: KEY_OK };
-  const mixed = evaluate(buildConfig({ ...input, cloudLibraryEnabled: "1" }));
-  assert.equal(mixed.cloudLibraryEnabled, true);
-  assert.equal(mixed.cloudLibraryCutoverApproved, undefined);
-  assert.equal(evaluate(buildConfig({ ...input, cutoverApproved: "1" })).cloudLibraryCutoverApproved, true);
-  assert.throws(() => buildConfig({ ...input, cutoverApproved: "yes" }), /flags/);
-  for (const job of ["preview", "production"]) assert.match(jobBlock(job), /LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED: \$\{\{ vars\.LISTENER_CLOUD_LIBRARY_CUTOVER_APPROVED \}\}/);
+  assert.deepEqual(evaluate(buildConfig(input)), { supabaseUrl: URL_OK, publishableKey: KEY_OK });
 });
 
 test("a secret or service-role key, a missing value, or a URL that is not a Supabase project is refused without echoing the key", () => {

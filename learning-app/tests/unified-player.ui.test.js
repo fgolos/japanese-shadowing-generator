@@ -20,7 +20,7 @@ const FOLLOW = "jsg.playback.followTranscript";
 const AUTOPLAY = "jsg.playback.autoplayOnOpen";
 const LOADING = "Загружаю текст…";
 
-const transcriptUrl = (id, revision = "initial") => `/api/library/lessons/${id}/transcript?rev=${revision}`;
+const transcriptUrl = (id, revision) => `/api/library/lessons/${id}/transcript?rev=${revision}`;
 const isTranscript = (entry) => /\/transcript(\?|$)/.test(entry.url);
 
 const savedState = (ids, extra) => JSON.stringify({
@@ -400,7 +400,7 @@ test("when an episode ends the queue goes on in the same mode: the next text is 
     await waitFor(() => audio.duration > 0, "the new audio");
     tick(page, 3);
     assert.deepEqual([active(page), calls(page)], [["b-1"], ["b-1"]]);
-    assert.deepEqual(transcriptFetches(page).map((entry) => entry.url), [transcriptUrl(ids.drill), transcriptUrl(ids.second)], "one request per episode, in order");
+    assert.deepEqual(transcriptFetches(page).map((entry) => entry.url), [transcriptUrl(ids.drill, ids.revisions.drill), transcriptUrl(ids.second, ids.revisions.second)], "one request per episode, in order");
     assert.equal(page.$("#now-h").textContent.includes("Второе"), true);
 
     // The ◀ button goes back to the first episode in the same way.
@@ -416,7 +416,7 @@ test("an answer that arrives for an episode the player has already left is ignor
     const gate = new Promise((resolve) => { release = resolve; });
     const page = await openPlayer(open, ids, {
       storage: { [MODE]: "text" },
-      intercept: (url) => (url === transcriptUrl(ids.second) ? gate.then(() => fetch(origin + url)) : undefined)
+      intercept: (url) => (url === transcriptUrl(ids.second, ids.revisions.second) ? gate.then(() => fetch(origin + url)) : undefined)
     });
     await waitFor(() => lineIds(page).length > 0, "the first text");
 
@@ -472,7 +472,7 @@ test("an episode that is gone, or a network that fails, says so and leaves the s
     // Gone (404).
     const gone = await openPlayer(open, ids, {
       storage: { [MODE]: "text" },
-      intercept: (url) => (url === transcriptUrl(ids.drill) ? respond({ status: "error", errorCodes: ["LIBRARY_LESSON_NOT_FOUND"] }, 404) : undefined)
+      intercept: (url) => (url === transcriptUrl(ids.drill, ids.revisions.drill) ? respond({ status: "error", errorCodes: ["LIBRARY_LESSON_NOT_FOUND"] }, 404) : undefined)
     });
     await waitFor(() => text(gone).includes("Текста этого занятия нет"), "the message");
     assert.equal(gone.$("[data-transcript-retry]"), null, "nothing to retry");
@@ -483,7 +483,7 @@ test("an episode that is gone, or a network that fails, says so and leaves the s
     let fail = true;
     const flaky = await openPlayer(open, ids, {
       storage: { [MODE]: "text" },
-      intercept: (url) => (fail && url === transcriptUrl(ids.drill) ? Promise.reject(new TypeError("Failed to fetch")) : undefined)
+      intercept: (url) => (fail && url === transcriptUrl(ids.drill, ids.revisions.drill) ? Promise.reject(new TypeError("Failed to fetch")) : undefined)
     });
     await waitFor(() => text(flaky).includes("Не удалось загрузить текст занятия. Звук продолжает играть."), "the failure message");
     assert.equal(flaky.$("#transcript .notice-error").getAttribute("role"), "alert");
@@ -516,7 +516,7 @@ test("an answer that is not a transcript is refused; text with nothing to show i
 
 test("hostile text and identifiers from the server are drawn as plain text and never run", async () => {
   await withServer(async ({ open, ids }) => {
-    const payload = goodPayload({
+    const payload = goodPayload({ revision: ids.revisions.drill,
       episode: { sections: [{ id: "s\"><img src=x onerror=\"window.pwned=1\">", type: "evil type\"", steps: [
         { id: "a", role: "speaker_female_ja\" onmouseover=\"window.pwned=2", interaction: "repeat\" onclick=\"window.pwned=3", repeatCount: 1, pauseAfterMs: 5000,
           text: "<img src=x onerror=\"window.pwned=4\"><script>window.pwned=5</script><a href=\"javascript:window.pwned=6\">link</a><ruby onclick=\"window.pwned=7\">漢<rt style=\"color:red\">かん</rt></ruby><iframe src=\"//evil.example\"></iframe>" },
@@ -537,9 +537,12 @@ test("hostile text and identifiers from the server are drawn as plain text and n
 });
 
 test("an episode without timings shows its text without highlight, and its lines do nothing", async () => {
-  await withServer(async ({ open, ids, base }) => {
-    fs.rmSync(path.join(base, "library", ids.drill, "sync.json"), { force: true });
-    const page = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
+  await withServer(async ({ open, ids, origin }) => {
+    const page = await openPlayer(open, ids, {
+      storage: { [MODE]: "text" },
+      intercept: (url) => isTranscript({ url }) ? fetch(origin + url).then(response => response.json())
+        .then(payload => respond({ ...payload, hasSync: false, sync: null })) : undefined
+    });
     await waitFor(() => lineIds(page).length > 0, "the text");
     assert.match(notice(page), /нет данных о времени/);
     assert.ok(textLines(page).every((button) => button.disabled));
@@ -554,7 +557,7 @@ test("an episode without timings shows its text without highlight, and its lines
 
 test("damaged timings: the lines that can be trusted still work, and the owner is told", async () => {
   await withServer(async ({ open, ids }) => {
-    const payload = goodPayload({ sync: { durationMs: 26000, instances: [
+    const payload = goodPayload({ revision: ids.revisions.drill, sync: { durationMs: 26000, instances: [
       { sourceStepId: "a", startMs: 0, speechEndMs: 2000, endMs: 20000 },
       { sourceStepId: "ghost", startMs: 20000, speechEndMs: 21000, endMs: 22000 },
       { sourceStepId: "b", startMs: "later", endMs: 26000 },
@@ -574,7 +577,7 @@ test("damaged timings: the lines that can be trusted still work, and the owner i
 test("timings that belong to another recording are not trusted: no highlight, lines inert, and the reason is given", async () => {
   await withServer(async ({ open, ids }) => {
     // The audio is 26 s long; these timings end at 6 s: the episode was made again.
-    const payload = goodPayload({ sync: { durationMs: 6000, instances: [
+    const payload = goodPayload({ revision: ids.revisions.drill, sync: { durationMs: 6000, instances: [
       { sourceStepId: "a", startMs: 0, speechEndMs: 2000, endMs: 4000 },
       { sourceStepId: "b", startMs: 4000, speechEndMs: 5000, endMs: 6000 }
     ] } });
@@ -828,7 +831,7 @@ test("using the text player talks only to this computer: GET requests for the li
     const urls = [...new Set(page.fetches.map((entry) => entry.url.replace(ids.drill, ":id").replace(ids.second, ":id")))].sort();
     assert.deepEqual(urls, [
       "/api/library/episodes",
-      "/api/library/lessons/:id/transcript?rev=initial",
+      `/api/library/lessons/:id/transcript?rev=${ids.revisions.drill}`,
       "/api/minna-catalog",
       "/api/runtime-modes",
       "/api/study-context"

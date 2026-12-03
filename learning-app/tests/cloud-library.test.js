@@ -12,14 +12,13 @@ const iso = (ms) => new Date(ms).toISOString();
 test("local stop remains available without publishing setup and confirms pending offline revocation", async () => {
   let stopped = false;
   const cloud = create({ onChange() {}, fetchImpl: async (url, init) => {
-    if (url === "/api/publish/config") return { ok: true, json: async () => ({ status: "ok", configured: false, token: "fixture" }) };
     if (url.endsWith("/consent/revoke")) {
       assert.equal(init.headers["X-Publish-Token"], "fixture");
       stopped = true;
       return { ok: false, json: async () => ({ status: "error" }) };
     }
     assert.equal(url, "/api/cloud-library/status");
-    return { ok: true, json: async () => ({ enabled: true, localGrantActive: !stopped, pendingRevoke: stopped }) };
+    return { ok: true, json: async () => ({ status: "ok", configured: false, token: "fixture", localGrantActive: !stopped, pendingRevoke: stopped }) };
   } });
   await cloud.load();
   assert.equal(cloud.state.cloudLibrary.localGrantActive, true);
@@ -35,9 +34,8 @@ function stubServer(session, checkAt) {
     calls, answers,
     fetchImpl: async (url, init = {}) => {
       calls.push(`${init.method || "GET"} ${url}`);
-      const body = url.endsWith("/config")
-        ? { status: "ok", configured: true, email: "owner@example.test", token: "t" }
-        : { status: "ok", ...answers };
+      assert.equal(url, "/api/cloud-library/status");
+      const body = { status: "ok", configured: true, email: "owner@example.test", token: "t", ...answers };
       return { ok: true, json: async () => body };
     }
   };
@@ -92,7 +90,7 @@ test("a 30-day remembered session schedules bounded expiry checks without pollin
   server.answers.session = { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null };
   now += timer.delay;
   await timer.callback();
-  assert.ok(server.calls.slice(initialCalls).includes("GET /api/publish/cloud-status"), "the expiry triggers a server check");
+  assert.ok(server.calls.slice(initialCalls).includes("GET /api/cloud-library/status"), "the expiry triggers a server check");
   assert.equal(cloud.signedIn(), false);
 });
 
@@ -109,7 +107,7 @@ test("when the idle time runs out the page asks the server again and redraws", a
   server.answers.check = { fresh: false, at: iso(now), error: null };
   for (let i = 0; i < 100 && server.calls.length === before; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
   await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.ok(server.calls.slice(before).includes("GET /api/publish/cloud-status"), "it asked the server again");
+  assert.ok(server.calls.slice(before).includes("GET /api/cloud-library/status"), "it asked the server again");
   assert.ok(changes >= 2, "and redrew");
   assert.deepEqual([cloud.signedIn(), cloud.fresh()], [false, false]);
 });

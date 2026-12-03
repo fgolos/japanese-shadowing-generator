@@ -1,8 +1,7 @@
 # The private iPhone listener (`listener/`)
 
-Issue #59 (phase C1 of #49) made the static page in `listener/` a small, mobile-first, **sound-only** listener; issue #62 (phase
-C2) adds the **Japanese text with furigana, following the recording** (see [The text view](#the-text-view-c2-issue-62)). The page is
-deployed separately (Vercel, one owner, Supabase Auth, private Storage). Before C1 it was a proof-of-concept page: a title and meta
+Issue #59 made the static page in `listener/` a small, mobile-first listener. Issue #62 adds the **Japanese text with furigana, following the recording** (see [The text view](#the-text-view-issue-62)). The page is
+deployed separately (Vercel, one owner, Supabase Auth, private Storage). Before the listener was built it was a proof-of-concept page: a title and meta
 list, a «Слушать» button per row and a native `<audio controls>`.
 
 ## Folder layout
@@ -24,7 +23,7 @@ Browser storage keys are `listener-session` and `listener-progress` (`sessionSto
 an open session and forgets the two display choices once.
 
 **Nothing here is deployed by this document.** The production listener keeps serving the previous version until the owner's
-release (see [the release steps](#release-and-live-check-c2)).
+release (see [the release steps](#release-and-live-check)).
 
 ## What was audited, and what must stay as it is
 
@@ -47,8 +46,7 @@ The page still needs only `config.js` (the project URL and the **publishable** k
   signs the owner out. The refresh token is still good, so the next try with a connection uses it. A refusal from the
   server still ends the session, exactly as before. Without this, resuming a tab offline after an hour sent the owner to the
   login screen. No other auth behaviour changed.
-- Nothing in Supabase changes **in C1**: no table, policy, bucket, account or key. (C2 adds one table, `episode_transcripts`; see
-  [The text view](#the-text-view-c2-issue-62).) The Windows app, generation and publishing were untouched by C1.
+- The listener contract uses the private catalog and one transcript table, plus private Storage.
 
 ## The design
 
@@ -104,7 +102,7 @@ the styled tile remains as a placeholder and playback is unaffected.
 The listening view asks for nothing new: the catalog request names only the columns it already did, the page makes no request to any
 other origin and writes nothing to the cloud. The text view makes **one more kind of read**, only while it is open (below).
 
-## The text view (C2, issue #62)
+## The text view (issue #62)
 
 «Слушать» and «Слушать с текстом» are two views of the same sheet (the choice is remembered in `localStorage` as
 `listener-view`). The text view shows the Japanese lines of the episode on screen with furigana, marks the line that is sounding,
@@ -132,7 +130,7 @@ that keeps furigana above the text are untouched, and so are the active-line hig
 `learning-app/scripts/`. `tests/generation/listener-shared.test.js` fails if a copy differs from its original; after editing an original
 run `node scripts/sync-listener-shared.js`.
 
-### Release and live check (C2)
+### Release and live check
 
 The order matters and each step is the owner's (or a separate release run's) after the pull request has been reviewed and merged:
 
@@ -150,7 +148,7 @@ The order matters and each step is the owner's (or a separate release run's) aft
 ## Tests
 
 - `tests/generation/listener-page.test.js` (the controller against a fake audio element, and the page in jsdom against
-  the local Supabase mock; since C2 also **the text view**: nothing is asked while only listening, the request names the loaded
+  the local Supabase mock; **the text view** also loads only the requested recording text: nothing is asked while only listening, the request names the loaded
   revision, furigana on and off, the current line follows the position, a tap jumps and plays, hostile markup, no text / another
   revision / no timings / damaged timings / timings that do not fit / no connection with a retry, text removed from the page on
   sign-out and a late answer dropped, what is stored in the browser): sign-in, sign-out, the library, empty and offline states, playing, seeking, ±15 s, the expiry and
@@ -183,7 +181,7 @@ Only after reviewing this change, and only against a listener build that you dep
 9. Rotate the phone: both the library and the player look right in landscape.
 10. «Выйти»: confirm the private title and cover are cleared from the system card, then sign in again; «Забыли пароль?» (optional): the e-mail and the reset page work as before. Repeat the card check after a session expires.
 
-For C2 (the text view), on an episode published **with** its text:
+For the text view, on an episode published **with** its text:
 
 11. Open the player and tap «Слушать с текстом»: the full Japanese text appears; «Фуригана» hides and shows the readings.
 12. While it plays, the current line is highlighted and stays in view; scroll by hand and it stops following for a few seconds.

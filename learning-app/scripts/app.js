@@ -1394,7 +1394,7 @@
         ]);
         return;
       }
-      if (listPayload.canonicalOnly && listPayload.cloudCatalog === "unavailable") {
+      if (listPayload.cloudCatalog === "unavailable") {
         showErrors(["Облачный каталог недоступен. Проверьте подключение и повторите попытку."]);
         return;
       }
@@ -1586,7 +1586,6 @@
     try {
       const response = await fetch("/api/runtime-modes");
       const payload = response.ok ? await response.json() : null;
-      state.cloudLibraryEnabled = Boolean(payload && payload.cloudLibraryEnabled);
       if (payload && payload.status === "ok") {
         runtime = {
           appMode: String(payload.appMode || ""),
@@ -2763,9 +2762,9 @@
     };
     const cloudReplace = regenerateLessonId.startsWith("cloud-");
     const base = options?.catalogBase;
-    if (cloudReplace || (!regenerateLessonId && state.cloudLibraryEnabled)) {
+    if (cloudReplace) {
       if (globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
-      const config = await fetch("/api/publish/config");
+      const config = await fetch("/api/cloud-library/status");
       if (!config.ok) throw new Error("Облачная библиотека недоступна.");
       requestInit.headers["X-Publish-Token"] = (await config.json()).token;
     }

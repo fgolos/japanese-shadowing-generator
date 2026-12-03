@@ -110,7 +110,24 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
         return true;
       }
       if (req.method === "GET" && url.pathname === "/api/cloud-library/status") {
-        send(res, 200, await service.status());
+        const status = await service.status();
+        send(res, 200, { ...status, token });
+        return true;
+      }
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/login") {
+        const body = await readJson(req);
+        send(res, 200, { status: "ok", session: await service.login(body.password, body.remember) });
+        return true;
+      }
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/logout") {
+        await readJson(req);
+        send(res, 200, { status: "ok", session: await service.logout() });
+        return true;
+      }
+      if (req.method === "POST" && url.pathname === "/api/cloud-library/refresh-status") {
+        await readJson(req);
+        const snapshot = await service.refreshStatus();
+        send(res, 200, { ...(await service.status()), ...snapshot });
         return true;
       }
       if (req.method === "POST" && url.pathname === "/api/cloud-library/consent") {

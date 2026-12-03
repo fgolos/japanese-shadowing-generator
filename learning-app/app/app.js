@@ -184,21 +184,7 @@
   let wasCloudSignedIn = false;
   const cloudVerificationUnknown = new Set();
 
-  const publishPanel = globalScope.PublishPanel && cloud
-    ? globalScope.PublishPanel.create({
-      doc: doc,
-      appEl: appEl,
-      esc: esc,
-      cloud: cloud,
-      topicLabel: function (id) { const topic = data.topics.get(id); return (topic && F.topicLabel(topic)) || id; },
-      goalLabels: F.GOAL_LABELS,
-      onVerification: function (id, verified, quick) {
-        if (verified) cloudVerificationUnknown.delete(id);
-        else if (quick) cloudVerificationUnknown.add(id);
-        refreshLibraryList();
-      }
-    })
-    : null;
+  const publishPanel = null;
 
   // Cloud status of one episode as a compact badge (desktop, publishing set up). A result that is not from a live
   // check of the current sign-in is labelled with the time of that check.
@@ -228,9 +214,9 @@
       : s.session.restoreUnavailable ? "сохранённый вход не проверен" : "вход не выполнен";
     const status = s.working === "refresh" ? "Проверяем облако…"
       : s.session.restoreUnavailable ? "Нет связи с Supabase; сохранённый вход не удалён."
-        : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
+        : "Единая библиотека занятий.";
     let cloudLibraryHtml = "";
-    if (s.cloudLibrary && s.cloudLibrary.enabled) {
+    if (s.cloudLibrary) {
       cloudLibraryHtml = s.cloudLibrary.consentAccepted || s.cloudLibrary.localGrantActive
         ? "<span class=\"cloud-line\"><strong>Облачная библиотека:</strong> " + (s.cloudLibrary.consentAccepted ? "согласие принято." : "локальное согласие сохранено, облако его не подтвердило.") + " <button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-library-revoke\">Отозвать согласие</button></span>"
         : s.cloudLibrary.pendingRevoke || s.cloudLibrary.unavailable ? ""
@@ -261,7 +247,7 @@
         ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Повторить восстановление</button>"
         : "")
       + (cloud.signedIn()
-        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">" + (s.canonicalOnly ? "Обновить библиотеку" : "Обновить статусы") + "</button>"
+        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">"         + "Обновить библиотеку</button>"
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"
         : "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-login\"" + (s.working ? " disabled" : "") + ">Войти в облако</button>")
       + "</span>" + cloudLibraryHtml;
@@ -270,7 +256,7 @@
   // The cloud state changed: only the account bar and the list are redrawn, so a half-typed search is not disturbed.
   function cloudChanged() {
     const signedIn = cloud.signedIn();
-    if (cloud.state.loaded && !signedIn && (allRecords().some(r => r.cloudOwned) || (data.canonicalOnly && data.cloudCatalog === "ready"))) expireCloudRows();
+    if (cloud.state.loaded && !signedIn && allRecords().some(r => r.cloudOwned)) expireCloudRows();
     if (cloud.state.loaded && signedIn && !wasCloudSignedIn && data.cloudCatalog === "unavailable") {
       refreshLessonRecords().catch(() => expireCloudRows());
     }
@@ -511,7 +497,7 @@
   }
 
   function emptyLibraryHtml() {
-    if (data.canonicalOnly && data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
+    if (data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
     const tests = testRecordCount();
     return "<div class=\"empty\"><p><strong>Пока нет готовых занятий.</strong></p>"
       + "<p>Здесь появятся занятия с настоящей озвучкой. Создайте первое на компьютере: выберите темы и нажмите «Создать занятие».</p>"
@@ -873,7 +859,7 @@
       if (sequence !== p.seq) {
         return;
       }
-      if (body.canonicalOnly && body.cloudCatalog === "unavailable") {
+      if (body.cloudCatalog === "unavailable") {
         expireCloudRows();
         return;
       }
@@ -922,7 +908,7 @@
     }
     const result = ui.practice.result;
     let html = "";
-    if (data.canonicalOnly && data.cloudCatalog === "unavailable") {
+    if (data.cloudCatalog === "unavailable") {
       holder.innerHTML = unavailableCatalogHtml();
       return;
     }
@@ -1157,7 +1143,7 @@
   }
 
   function libraryContentHtml() {
-    if (data.canonicalOnly && data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
+    if (data.cloudCatalog === "unavailable") return unavailableCatalogHtml();
     const warning = data.cloudCatalog === "unavailable" && isDesktop()
       ? "<p role=\"status\">Облачный каталог недоступен. Показаны только локальные занятия. Проверьте вход и обновите список.</p>" : "";
     return warning + (ui.library.view === "table" ? libraryTableHtml() : libraryListHtml());
@@ -1351,7 +1337,6 @@
   function installRecords(body) {
     clearTimeout(cloudExpiry);
     data.cloudCatalog = body.cloudCatalog;
-    data.canonicalOnly = body.canonicalOnly === true;
     if (data.records.get(player.getState().currentId)?.cloudOwned && body.cloudCatalog !== "ready") player.unload();
     data.records = new Map((body.episodes || []).map(r => [r.id, r]));
     if (body.cloudExpiresAt) cloudExpiry = setTimeout(expireCloudRows, Math.max(0, body.cloudExpiresAt - Date.now()));

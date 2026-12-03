@@ -22,6 +22,7 @@ const { createArtifactStore } = require("../../server/generation/artifactStore")
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
+const { createCloudFixture } = require("./support/shellHarness");
 
 const catalog = getMinnaCatalog();
 const STORE_KEY = "learningApp.v1";
@@ -184,11 +185,18 @@ async function withApp(options, fn) {
   if (options.studyContext) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.studyContext));
   }
+  const cloud = await createCloudFixture(base, store, studyContextFile);
+  for (const [key, lessonId] of Object.entries(ids)) {
+    const record = await store.readLesson(lessonId);
+    if (record.storageKind === "episode_real_package") ids[key] = (await cloud.seedEpisode(lessonId)).id;
+  }
   const server = createAppServer({
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
-    studyContextStore: createStudyContextStore({ filePath: studyContextFile })
+    studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
+    publishService: cloud.remote,
+    cloudLibraryService: cloud.service
   });
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -296,13 +304,13 @@ test("CloudLibrary canonical rows use verified media and reuse links, block loca
     const fetch = win.fetch;
     win.fetch = (url, init) => {
       if (url === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
-        canonicalOnly: true, cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
+        cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
           id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev, switchId,
           requestedTopicIds: [], previousRevision: "b".repeat(64), sourceInputsAvailable: true, previousVersionAvailable: true
         }]
       }) });
       if (url === "/api/cloud-library/status") return Promise.resolve({ ok: true, json: async () => ({
-        enabled: true, consentAccepted: false, pendingIntentCount: 1, corruptQueueCount: 2
+        consentAccepted: false, pendingIntentCount: 1, corruptQueueCount: 2
       }) });
       return fetch(url, init);
     };
@@ -1192,7 +1200,9 @@ test("playing a card loads the real audio URL and plays; progress is saved and H
     resumeId = page.ids.both;
     page.click(`article[data-episode="${resumeId}"] [data-action="play"]`);
     await waitFor(() => page.audio().readyState === 1, "the audio metadata");
-    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio?rev=initial`), page.audio().src);
+    const revision = page.app.data.records.get(resumeId).audioRevision;
+    assert.match(revision, /^[a-f0-9]{64}$/);
+    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio?rev=${revision}`), page.audio().src);
     assert.equal(page.media.plays, 1);
     assert.equal(page.document.getElementById("mini").hidden, false, "the mini player appears");
 

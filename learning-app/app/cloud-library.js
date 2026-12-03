@@ -65,7 +65,7 @@
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
       message: "",            // the last problem, in Russian, for the account bar
-      cloudLibrary: { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] }
+      cloudLibrary: { consentAccepted: false, consent: null, pendingOperations: [] }
     };
 
     async function request(method, path, body) {
@@ -135,11 +135,10 @@
     // Reads the setup (and the per-run token). Called once; later calls reuse the answer.
     async function loadConfig() {
       if (config) return config;
-      const payload = await request("GET", "/api/publish/config");
+      const payload = await request("GET", "/api/cloud-library/status");
       config = payload;
       token = payload.token;
       state.configured = Boolean(payload.configured);
-      state.canonicalOnly = payload.canonicalOnly === true;
       state.email = payload.email || null;
       state.destinationHost = payload.destinationHost || null;
       state.listenerUrl = payload.listenerUrl || null;
@@ -151,7 +150,7 @@
       try {
         await loadConfig();
         if (state.configured) {
-          apply(await request("GET", "/api/publish/cloud-status"));
+          apply(await request("GET", "/api/cloud-library/status"));
         }
         state.message = "";
       } catch (error) {
@@ -183,25 +182,20 @@
     function refresh() {
       return work("refresh", async function () {
         await loadConfig();
-        if (state.canonicalOnly) {
-          apply(await request("GET", "/api/publish/cloud-status"));
-          await loadCloudLibrary();
-          return;
-        }
-        const payload = await request("POST", "/api/publish/refresh-status", {});
+        const payload = await request("POST", "/api/cloud-library/refresh-status", {});
         apply(payload);
         await loadCloudLibrary();
         if (!signedIn() && !state.session.restoreUnavailable) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
-        else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
+        else if (payload.check && payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
     }
 
     // The password is read by the caller from its field and handed over here once; it is not stored.
     async function login(password, remember = true) {
       await loadConfig();
-      const payload = await request("POST", "/api/publish/login", { password: password, remember: remember !== false });
+      const payload = await request("POST", "/api/cloud-library/login", { password: password, remember: remember !== false });
       state.session = payload.session;
-      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      state.cloudLibrary = { consentAccepted: false, pendingOperations: [] };
       onChange();
       state.message = "";
       watchExpiry();
@@ -212,7 +206,7 @@
 
     function sessionEnded(session) {
       state.session = session || { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false };
-      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      state.cloudLibrary = { consentAccepted: false, pendingOperations: [] };
       if (typeof window !== "undefined" && window.BroadcastChannel) {
         const signal = new window.BroadcastChannel("learning-owner-session");
         signal.postMessage("ended");
@@ -226,13 +220,13 @@
       return work("logout", async function () {
         let payload;
         try {
-          payload = await request("POST", "/api/publish/logout", {});
+          payload = await request("POST", "/api/cloud-library/logout", {});
         } catch (error) {
           if (error && ["PUBLISH_REMOTE_SIGNOUT", "PUBLISH_LOGOUT_INCOMPLETE"].includes(error.code)) sessionEnded(null);
           throw error;
         }
         sessionEnded(payload.session);
-        apply(await request("GET", "/api/publish/cloud-status"));
+        apply(await request("GET", "/api/cloud-library/status"));
       });
     }
 
@@ -292,7 +286,6 @@
         const status = await callFetch("/api/cloud-library/status", { method: "GET", headers: {} }).then(function (response) { return response.json(); });
         if (status && status.status !== "error") {
           state.cloudLibrary = {
-            enabled: Boolean(status.enabled),
             consentAccepted: Boolean(status.consentAccepted),
             localGrantActive: Boolean(status.localGrantActive),
             consent: status.consent || null,
@@ -304,7 +297,7 @@
           onChange();
         } else throw new Error("status");
       } catch (_error) {
-        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, unavailable: true, consentAccepted: false, pendingOperations: [] };
+        state.cloudLibrary = { unavailable: true, consentAccepted: false, pendingOperations: [] };
         onChange();
       }
     }

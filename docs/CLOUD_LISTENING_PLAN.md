@@ -230,7 +230,7 @@ owner approved. **Deliberately absent from the package**: source inputs and imag
 speech/generation modes, play counts, favourites, local file paths, settings, and any secret. Tests scan every file
 of a package for those. Topic tags keep the honesty rule: they say what was *requested*, not proven coverage.
 
-**Since issue #62 (C2) the episode's text is published too, but not inside the package.** The package and the approval are unchanged
+**The episode text is published too, but not inside the package.** The package and the approval are unchanged
 (the approval pins the audio revision). The publisher derives the Japanese lines, furigana markup and verified timings from the
 **same stored library version as the approved audio** (the audio is hashed again), shows them in the plan, re-reads them after the
 confirmation, and writes them to a table of their own, `episode_transcripts`, keyed by episode and audio revision, with the same

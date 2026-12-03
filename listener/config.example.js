@@ -4,7 +4,5 @@
 // must not be in this folder at all.
 window.LISTENER_CONFIG = {
   supabaseUrl: "https://YOUR-PROJECT-REF.supabase.co",
-  publishableKey: "sb_publishable_...",
-  cloudLibraryEnabled: false, // #142 mixed catalog (opt-in)
-  cloudLibraryCutoverApproved: false // #144 canonical only, after verified cutover
+  publishableKey: "sb_publishable_..."
 };

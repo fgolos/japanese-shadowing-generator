@@ -63,9 +63,10 @@ test("the project URL must be https (loopback http allowed for the local mock) w
 
 // ---- the client against the mock ------------------------------------------------------------
 
-test("an enabled cloud catalog outage is not an empty library; unlisted private audio cannot be signed", async () => {
+test("a cloud catalog outage is not an empty library; unlisted private audio cannot be signed", async () => {
   const client = lite.createClient({
-    url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryEnabled: true,
+    url: "http://127.0.0.1:54321",
+    publishableKey: "sb_publishable_test",
     store: { get: () => ({ access_token: "synthetic", expires_at: 4e9, user: { id: "synthetic" } }) },
     fetchImpl: async url => new Response("[]", { status: url.includes("/library_catalog?") ? 503 : 200 })
   });
@@ -74,13 +75,13 @@ test("an enabled cloud catalog outage is not an empty library; unlisted private 
   await assert.rejects(client.signAudio("arbitrary/audio.mp3"), err => err.code === "bad_audio_path");
 });
 
-test("approved listener cutover pages one catalog, reads only its pins and discards them on outage", async () => {
+test("listener pages one catalog, reads only its pins and discards them on outage", async () => {
     const owner = "fixture", rev = "a".repeat(64), id = "11111111-1111-4111-8111-111111111111";
     const audio = `${owner}/${id}/${rev}/audio.mp3`;
     let offline = false;
     const requested = [];
     const client = lite.createClient({
-      url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryCutoverApproved: true,
+      url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test",
       store: { get: () => ({ access_token: "fixture", expires_at: 4e9, user: { id: owner } }) },
       fetchImpl: async url => {
         const { pathname, searchParams } = new URL(url);
@@ -265,8 +266,7 @@ test("a project without the text table answers 404: the client reports it as a s
 test("the approved listener page clears previously visible titles on catalog outage", async () => {
   const id = "11111111-1111-4111-8111-111111111111", rev = "a".repeat(64), owner = "fixture";
   let outage = false;
-  const page = await openPage(null, { supabaseUrl: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test",
-    cloudLibraryCutoverApproved: true }, async url => {
+  const page = await openPage(null, { supabaseUrl: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test" }, async url => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === "/auth/v1/token") return Response.json({ access_token: "fixture", refresh_token: "fixture",
       expires_at: 4e9, user: { id: owner } });

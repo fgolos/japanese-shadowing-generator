@@ -86,7 +86,7 @@ async function fixture(t) {
   const libraryStore = createLibraryStore({ libraryRoot });
   const remote = syntheticOwner(), episodeId = randomUUID();
   const { ownerId } = await remote.getCloudLibraryIdentity();
-  const service = createCloudLibraryService({ env: { CLOUD_LIBRARY_ENABLED: "1" }, libraryStore, remote,
+  const service = createCloudLibraryService({ env: {}, libraryStore, remote,
     spoolRoot, cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "consent.json") });
   await service.acceptConsent(CONSENT_CATEGORIES);
   const audio = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
@@ -219,7 +219,7 @@ test("offline restore verifies playable active, previous and pending original pa
         return { ...pkg, files };
       }
     };
-    const worker = createCloudLibraryService({ env: { CLOUD_LIBRARY_ENABLED: "1" }, remote,
+    const worker = createCloudLibraryService({ env: {}, remote,
       spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "consent.json") });
     return { row, remote, worker };
   }

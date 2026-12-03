@@ -74,7 +74,7 @@ test("restarted desktop refuses local mutations of a cloud-owned lesson even wit
   const local = await first.saveLessonPackage(input);
   const restarted = createLibraryStore({ libraryRoot });
   const server = createAppServer({
-    env: { CLOUD_LIBRARY_ENABLED: "0", ARTIFACT_ROOT: path.join(root, "artifacts"),
+    env: { ARTIFACT_ROOT: path.join(root, "artifacts"),
       STUDY_CONTEXT_PATH: path.join(root, "study.json"), PUBLICATION_ROOT: path.join(root, "publication") },
     libraryStore: restarted
   });

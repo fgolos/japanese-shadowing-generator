@@ -111,10 +111,10 @@ test("CloudLibrary cache evicts oldest bytes and sign-out clears owner", async (
   await assert.rejects(() => store.read(key(3)), /ENOENT/);
 });
 
-test("CloudLibrary service fails closed when disabled or consent is absent", async (t) => {
+test("CloudLibrary service fails closed when consent is absent", async (t) => {
   const root = await tempRoot(t);
   const service = createCloudLibraryService({
-    env: { CLOUD_LIBRARY_ENABLED: "0" },
+    env: {},
     libraryStore: {},
     spoolRoot: path.join(root, "spool"),
     cacheRoot: path.join(root, "cache"),
@@ -123,7 +123,7 @@ test("CloudLibrary service fails closed when disabled or consent is absent", asy
 
   await t.test("CloudLibrary stops local transfers before trying to revoke remotely while offline", async (t) => {
     const root = await tempRoot(t);
-    const config = { env: { CLOUD_LIBRARY_ENABLED: "1" }, spoolRoot: path.join(root, "spool"),
+    const config = { env: {}, spoolRoot: path.join(root, "spool"),
       cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "consent.json") };
     const categories = require("../../server/cloudLibrary/cloudLibraryStore").CONSENT_CATEGORIES;
     const offline = createCloudLibraryService(config);
@@ -140,16 +140,16 @@ test("CloudLibrary service fails closed when disabled or consent is absent", asy
     await assert.rejects(service.revokeConsent(), /offline/);
     await assert.rejects(offline.retryOperation(crypto.randomUUID()), /consent/);
   });
-  assert.equal((await service.status()).enabled, false);
-  await assert.rejects(() => service.acceptConsent(), /disabled/);
-  await assert.rejects(() => service.stageEpisode({ lessonId: crypto.randomUUID() }), /disabled/);
+  assert.equal((await service.status()).consentAccepted, false);
+  await assert.rejects(() => service.acceptConsent(), /consent|session|category/i);
+  await assert.rejects(() => service.stageEpisode({ lessonId: crypto.randomUUID() }), /intent|consent|session/);
 });
 
 test("CloudLibrary retry does not report committed when the remote receipt is missing", async (t) => {
   const root = await tempRoot(t);
   const operationId = crypto.randomUUID();
   const remote = { ...syntheticOwner(), commitCloudLibraryOperation: async () => null };
-  const service = createCloudLibraryService({ env: { CLOUD_LIBRARY_ENABLED: "1" },
+  const service = createCloudLibraryService({ env: {},
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "grant.json"), remote });
   await service.acceptConsent(CONSENT_CATEGORIES);
   const spool = service.spoolStore;
@@ -172,7 +172,7 @@ test("CloudLibrary rejects staging an existing local-only lesson even after cons
   const root = await tempRoot(t);
   const lessonId = crypto.randomUUID();
   const service = createCloudLibraryService({
-    env: { CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_SPOOL_ROOT: root },
+    env: { CLOUD_LIBRARY_SPOOL_ROOT: root },
     libraryStore: {
       isCloudLibraryOwned: async () => false,
       readLesson: async () => ({ lessonId }),
@@ -209,7 +209,7 @@ test("CloudLibrary snapshots the writer's exact originals and independently chec
     audioBuffer: audio, requestId: "synthetic-request", sourceInputs, sync: { durationMs: 1000,
       instances: [{ sourceStepId: "a", startMs: 0, speechEndMs: 800, endMs: 1000 }] } };
   const service = createCloudLibraryService({
-    env: { CLOUD_LIBRARY_ENABLED: "1" }, libraryStore, remote: require("./helpers/cloudLibraryOwner").syntheticOwner(),
+    env: {}, libraryStore, remote: require("./helpers/cloudLibraryOwner").syntheticOwner(),
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"),
     consentPath: path.join(root, "consent.json")
   });
