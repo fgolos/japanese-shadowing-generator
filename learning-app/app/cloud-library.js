@@ -111,9 +111,17 @@
       expiryTimer = null;
       const s = state.session;
       if (!s.signedIn || s.busy) return;
-      const due = Math.min(Date.parse(s.idleExpiresAt) || Infinity, Date.parse(s.maxExpiresAt) || Infinity) - clock();
+      const deadline = Math.min(Date.parse(s.idleExpiresAt) || Infinity, Date.parse(s.maxExpiresAt) || Infinity);
+      const due = deadline - clock();
       if (!Number.isFinite(due)) return;
-      expiryTimer = setTimeout(function () { expiryTimer = null; load(); }, Math.max(due, 0) + 50);
+      expiryTimer = setTimeout(function () {
+        expiryTimer = null;
+        if (clock() < deadline) {
+          watchExpiry();
+        } else {
+          return load();
+        }
+      }, Math.min(2147483647, Math.max(due, 0) + 50));
       if (expiryTimer && expiryTimer.unref) expiryTimer.unref(); // under Node (tests) a pending timer must not keep the process alive
     }
 
