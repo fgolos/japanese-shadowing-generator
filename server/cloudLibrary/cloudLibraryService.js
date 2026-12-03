@@ -29,8 +29,7 @@ function createCloudLibraryService({
   now = () => Date.now()
 }) {
   validateRoots({ spoolRoot, cacheRoot, consentPath,
-    protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH, env.PUBLICATION_ROOT,
-      libraryStore?.libraryRoot && path.join(path.dirname(libraryStore.libraryRoot), "publication"),
+    protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH,
       path.resolve(__dirname, "../..")] });
   const consentStore = createCloudLibraryConsentStore({ consentPath, now });
   const spoolStore = createCloudLibrarySpoolStore({ spoolRoot, now, isUnusedReservation });

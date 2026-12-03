@@ -1,6 +1,6 @@
 "use strict";
 
-// The publisher's whole view of the Supabase project, over plain HTTPS with the publishable key and
+// The owner's view of the Supabase project, over plain HTTPS with the publishable key and
 // the owner's own short-lived session. There is no other credential: no service-role or secret key,
 // no database password. The same account, and therefore the same row-level-security permissions,
 // is used on the PC and on the phone; this module is what makes the PC side able to write.
@@ -11,17 +11,14 @@
 const lite = require("../../listener/js/supabase-lite.js");
 const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
-const { ORIGINAL_FILES } = require("../cloudLibrary/cloudLibraryPackage");
-const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("../cloudLibrary/catalogPointer");
-const {
-  BUCKET, CODES, PublishError, isManagedId, sha256Hex
-} = require("./common");
+const { ORIGINAL_FILES } = require("./cloudLibraryPackage");
+const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("./catalogPointer");
+const { CODES, CloudLibraryError: PublishError, sha256Hex } = require("./cloudLibraryCommon");
 
 const CATALOG_COLUMNS = Object.freeze([
   "id", "revision", "title", "goal", "intent", "lesson_number", "current_topic_ids", "review_topic_ids", "requested_topic_ids",
   "coverage_basis", "coverage_verified", "duration_sec", "created_at", "published_at", "audio_path", "audio_bytes", "audio_sha256"
 ]);
-const TRANSCRIPT_COLUMNS = Object.freeze(["episode_id", "revision", "body_sha256", "body_bytes", "has_sync"]);
 const PAGE_SIZE = 100;
 const MAX_PAGES = 200;
 const JSON_MAX_BYTES = 8 * 1024 * 1024;
@@ -224,10 +221,6 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     if (denied(r)) return new PublishError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
     return new PublishError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
   };
-  const looksMissing = (r) => {
-    const body = r.json() || {};
-    return r.status === 404 || String(body.statusCode) === "404" || /not.?found/i.test(String(body.error || body.message || ""));
-  };
   const looksDuplicate = (r) => {
     const body = r.json() || {};
     return r.status === 409 || String(body.statusCode) === "409" || /duplicate|already exists/i.test(String(body.error || body.message || ""));
@@ -317,12 +310,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   // A whole table, page by page. Completeness is PROVEN from the server's own total, never assumed: a short page,
   // a server-side row cap or a table that changes while it is read all end in an error, so a diff can never be
   // computed from a partial list. `noun` only words the error messages.
-  async function listAllRows(resource, columns, order, noun, keyOf, { allowMissing = false } = {}) {
+  async function listAllRows(resource, columns, order, noun, keyOf) {
     const rows = [];
     let total = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const r = await call("GET", `/rest/v1/${resource}?select=${columns.join(",")}&order=${order}&limit=${PAGE_SIZE}&offset=${rows.length}`, { headers: { Prefer: "count=exact" } });
-      if (!r.ok && allowMissing && tableMissing(r)) return null;
       if (!r.ok) throw fail(`read the ${noun}`, r);
       const batch = r.json();
       const range = parseContentRange(r.headers.get("content-range"));
@@ -343,192 +335,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     return rows;
   }
 
-  async function listCatalog() {
-    const rows = await listAllRows("episodes", CATALOG_COLUMNS, "id.asc", "catalog", (row) => row.id);
-    for (const row of rows) {
-      if (!row || typeof row.id !== "string" || typeof row.revision !== "string" || typeof row.audio_path !== "string") {
-        throw new PublishError(CODES.BAD_RESPONSE, "A catalog row has an unexpected shape.");
-      }
-    }
-    return rows;
-  }
-
-  // The table of texts is created by its own migration. Not being there is an answer, not a failure: the caller
-  // decides whether that matters (it does when a text would be published).
-  const tableMissing = (r) => looksMissing(r) || /PGRST205|42P01/.test(String((r.json() || {}).code || ""));
-
-  // What texts exist, WITHOUT their bodies: episode, revision, size, hash, whether it carries timings.
-  async function listTranscripts({ backup = false } = {}) {
-    const columns = backup ? [...TRANSCRIPT_COLUMNS, "published_at"] : TRANSCRIPT_COLUMNS;
-    const rows = await listAllRows("episode_transcripts", columns, "episode_id.asc,revision.asc", "text list", (row) => `${row.episode_id}|${row.revision}`, { allowMissing: true });
-    if (rows === null) return { available: false, rows: [] };
-    for (const row of rows) {
-      if (!row || typeof row.episode_id !== "string" || typeof row.revision !== "string" || typeof row.body_sha256 !== "string") {
-        throw new PublishError(CODES.BAD_RESPONSE, "A text row has an unexpected shape.");
-      }
-    }
-    return { available: true, rows };
-  }
-
-  // One text with its body, to prove what is stored is what was approved.
-  async function downloadTranscript(episodeId, revision) {
-    const r = await call("GET", `/rest/v1/episode_transcripts?select=body,body_sha256,has_sync&${filterQuery({ episode_id: episodeId, revision })}`);
-    if (!r.ok) throw fail("read a text back for verification", r);
-    const rows = r.json();
-    return Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
-  }
-
-  // Does the object exist, and how big is it? One byte is requested, never the file.
-  async function statObject(path) {
-    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { headers: { Range: "bytes=0-0" }, maxBytes: 4096 }).catch((error) => {
-      // A server that ignores Range sends the whole file: the size is in its header, the body is not needed.
-      if (error instanceof PublishError && error.code === CODES.TOO_LARGE) return { tooLarge: true };
-      throw error;
-    });
-    if (r.tooLarge) return { exists: true, size: null };
-    if (r.status === 206) {
-      const range = parseContentRange(r.headers.get("content-range"));
-      if (!range) throw new PublishError(CODES.BAD_RESPONSE, "The object answered a range request without a size.");
-      return { exists: true, size: range.total };
-    }
-    if (r.ok) return { exists: true, size: r.bytes.length };
-    if (looksMissing(r)) return { exists: false, size: null };
-    throw fail("look at an object", r);
-  }
-
-  async function downloadObject(path, maxBytes) {
-    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { maxBytes, long: true });
-    if (r.ok) return r.bytes;
-    if (looksMissing(r)) throw new PublishError(CODES.VERIFY_FAILED, "The uploaded object cannot be read back.");
-    throw fail("download an object for verification", r);
-  }
-
-  // Never an upsert: an existing object is reported, not overwritten.
-  async function uploadObject(path, bytes) {
-    const r = await call("POST", `/storage/v1/object/${BUCKET}/${encodePath(path)}`, {
-      headers: { "Content-Type": "audio/mpeg", "x-upsert": "false" }, body: bytes, long: true
-    });
-    if (r.ok) return { created: true };
-    if (looksDuplicate(r)) return { created: false };
-    throw fail("accept the upload", r);
-  }
-
   const jsonHeaders = { "Content-Type": "application/json", Prefer: "return=representation" };
   const filterQuery = (filters) => Object.entries(filters).map(([name, value]) => `${encodeURIComponent(name)}=eq.${encodeURIComponent(value)}`).join("&");
-
-  async function insertRow(row) {
-    const r = await call("POST", "/rest/v1/episodes", { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (r.ok) return { inserted: true };
-    if (looksDuplicate(r)) return { inserted: false };
-    throw fail("insert the catalog row", r);
-  }
-
-  // A write that must match the row's current state (the filters). Zero matching rows is not an
-  // error of the request but a failed precondition: somebody else changed the row.
-  async function patchRow(filters, patch) {
-    const r = await call("PATCH", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
-    if (!r.ok) throw fail("update the catalog row", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  async function deleteRow(filters) {
-    const r = await call("DELETE", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
-    if (!r.ok) throw fail("delete the catalog row", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  // The text table. A missing table here is a migration that was not applied, said so in plain words.
-  const textFail = (what, r) => (tableMissing(r)
-    ? new PublishError(CODES.MIGRATION, "The text table does not exist in Supabase. Apply supabase/migrations/20261121000100_episode_transcripts.sql in the SQL editor, then plan again. Nothing was changed.")
-    : fail(what, r));
-
-  async function insertTranscript(row) {
-    const r = await call("POST", "/rest/v1/episode_transcripts", { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (r.ok) return { inserted: true };
-    if (looksDuplicate(r)) return { inserted: false };
-    throw textFail("insert the text", r);
-  }
-
-  async function patchTranscript(filters, patch) {
-    const r = await call("PATCH", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
-    if (!r.ok) throw textFail("update the text", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  async function deleteTranscripts(filters) {
-    const r = await call("DELETE", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
-    if (!r.ok) throw textFail("delete the text", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  // Immediate children of a prefix: folders (id null) and files with their size and creation time.
-  async function listChildren(prefix, strict = false) {
-    const items = [];
-    for (let page = 0; page < MAX_PAGES; page += 1) {
-      const r = await call("POST", `/storage/v1/object/list/${BUCKET}`, {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prefix, limit: PAGE_SIZE, offset: items.length, sortBy: { column: "name", order: "asc" } })
-      });
-      if (!r.ok) throw fail("list storage objects", r);
-      const batch = r.json();
-      if (!Array.isArray(batch)) throw new PublishError(CODES.BAD_RESPONSE, "The storage listing has an unexpected shape.");
-      for (const item of batch) {
-        if (!item || typeof item.name !== "string") throw new PublishError(CODES.BAD_RESPONSE, "A storage listing entry has an unexpected shape.");
-        items.push(item);
-      }
-      // Strict inventory requires an empty final page, even if a server caps page size below our request.
-      if (batch.length === 0 || (!strict && batch.length < PAGE_SIZE)) return items;
-    }
-    throw new PublishError(CODES.INCOMPLETE_LISTING, "The storage listing is too long to be read completely.");
-  }
-
-  // Every object under episodes/<id>/ for each managed id folder, plus the unmanaged folders that were skipped.
-  async function listEpisodeObjects({ strict = false } = {}) {
-    const incomplete = () => { throw new PublishError(CODES.INCOMPLETE_LISTING, "Unexpected entry in legacy audio bucket."); };
-    let hasEpisodes;
-    if (strict) {
-      const root = await listChildren("", true);
-      if (root.length > 1 || root.some(item => item.name !== "episodes" || item.id !== null)) incomplete();
-      hasEpisodes = root.length === 1;
-    }
-    const folders = await listChildren("episodes", strict);
-    if (strict && hasEpisodes !== (folders.length > 0)) incomplete();
-    const objects = [];
-    const skippedFolders = [];
-    const seenFolders = new Set();
-    for (const folder of folders) {
-      if (strict && (!isManagedId(folder.name) || folder.id !== null || seenFolders.has(folder.name))) incomplete();
-      seenFolders.add(folder.name);
-      if (!isManagedId(folder.name)) {
-        skippedFolders.push(folder.name);
-        continue;
-      }
-      const files = await listChildren(`episodes/${folder.name}`, strict);
-      if (strict && !files.length) incomplete();
-      for (const file of files) {
-        if (strict && (!file.id || !/^[a-f0-9]{16}\.mp3$/.test(file.name))) incomplete();
-        if (file.id === null || file.id === undefined) continue; // a nested folder is not ours
-        objects.push({
-          path: `episodes/${folder.name}/${file.name}`,
-          size: Number(file.metadata && file.metadata.size),
-          createdAt: file.created_at || null
-        });
-      }
-    }
-    return { objects, skippedFolders, ...(strict ? { strict: true } : {}) };
-  }
-
-  // Removing a storage object always goes through the Storage API (a SQL delete would orphan the file). A
-  // missing object counts as already removed, so a retry is harmless.
-  async function deleteObject(path) {
-    const r = await call("DELETE", `/storage/v1/object/${BUCKET}/${encodePath(path)}`);
-    if (r.ok || looksMissing(r)) return;
-    throw fail("delete an object", r);
-  }
 
   async function getCloudLibraryIdentity(binding) {
     const epoch = sessionEpoch;
@@ -821,13 +629,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   return {
-    baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
-    insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
-    listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
+    baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner,
     getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,
     downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };
 }
 
-module.exports = { createRemote, verifyManifest, libraryResponseError, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };
+module.exports = { createRemote, verifyManifest, libraryResponseError, parseContentRange, CATALOG_COLUMNS, PAGE_SIZE };

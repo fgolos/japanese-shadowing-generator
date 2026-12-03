@@ -2762,12 +2762,12 @@
     };
     const cloudReplace = regenerateLessonId.startsWith("cloud-");
     const base = options?.catalogBase;
-    if (cloudReplace) {
-      if (globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
-      const config = await fetch("/api/cloud-library/status");
-      if (!config.ok) throw new Error("Облачная библиотека недоступна.");
-      requestInit.headers["X-Publish-Token"] = (await config.json()).token;
-    }
+    if (cloudReplace && globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
+    const config = await fetch("/api/cloud-library/status");
+    if (!config.ok) throw new Error("Облачная библиотека недоступна.");
+    const cloudStatus = await config.json();
+    if (!cloudStatus.token) throw new Error("Облачная библиотека недоступна.");
+    requestInit.headers["X-Cloud-Library-Token"] = cloudStatus.token;
     const response = cloudReplace
       ? await fetch("/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1&rev="
         + encodeURIComponent(base?.revision || "") + "&switchId=" + encodeURIComponent(base?.switchId || ""), requestInit)

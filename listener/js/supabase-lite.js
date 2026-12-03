@@ -6,7 +6,7 @@
 //
 // It holds ONLY the publishable key. Keys that would bypass row-level security are refused on
 // sight, so pasting the wrong key into the config can never silently put it in a browser.
-// `fetchImpl` and `store` are injectable so the tests (and the publisher) need no browser.
+// `fetchImpl` and `store` are injectable so the tests need no browser.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -15,7 +15,7 @@
     root.SupabaseLite = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const BUCKET = "listening-audio";
+  const BUCKET = "private-library";
   const DEFAULT_SIGN_SECONDS = 600; // one listening session; the player signs again on an error
   const MAX_SIGN_SECONDS = 3600;
   const REFRESH_MARGIN_SECONDS = 30;
@@ -399,7 +399,7 @@
       const token = await requireToken();
       const ownerId = sessionStore.get()?.user?.id;
       let cloudLibraryRows = [];
-      const query = "/rest/v1/library_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes,audio_sha256";
+      const query = "/rest/v1/library_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes";
       const badCatalog = () => new SupabaseError("Не удалось прочитать облачную библиотеку.", 0, "bad_catalog");
       // A configured PostgREST row cap is not the end of the catalog.
       let cursor = "";
@@ -440,8 +440,7 @@
         created_at: row.created_at,
         published_at: row.published_at,
         audio_path: row.audio_path,
-        audio_bytes: row.audio_bytes,
-        audio_sha256: row.audio_sha256
+        audio_bytes: row.audio_bytes
       })) : [];
       return mappedCloudLibrary;
     }
@@ -464,8 +463,7 @@
       const token = await requireToken();
       const cloud = cloudAudioPaths.has(audioPath) && audioPath.startsWith(`${sessionStore.get()?.user?.id}/`);
       if (!cloud) throw new SupabaseError("Некорректный путь к аудио.", 0, "bad_audio_path");
-      const bucket = "private-library";
-      const payload = await request("POST", `/storage/v1/object/sign/${bucket}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
+      const payload = await request("POST", `/storage/v1/object/sign/${BUCKET}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
       const signed = payload && (payload.signedURL || payload.signedUrl);
       if (typeof signed !== "string" || !signed.includes("token=")) throw new SupabaseError("Не удалось получить ссылку на аудио.", 0, "bad_sign");
       const relative = signed.startsWith("/storage/v1") ? signed : `/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;

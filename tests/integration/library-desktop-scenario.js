@@ -17,7 +17,7 @@ async function desktop(root, remote) {
   };
   const server = createAppServer({
     env, studyContextStore: createStudyContextStore({ filePath: env.STUDY_CONTEXT_PATH }),
-    publishService: { ...remote, describeConfig: () => ({ configured: true }), session: () => ({ signedIn: true }),
+    cloudLibraryRemote: { ...remote, describeConfig: () => ({ configured: true }), session: () => ({ signedIn: true }),
       cloudStatus: async () => ({ session: { signedIn: true }, check: { fresh: false }, episodes: {} }),
       closeAll: async () => {} }
   });

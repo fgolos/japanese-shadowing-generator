@@ -4,7 +4,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
-const { CODES, PublishError } = require("./common");
+const { CODES, CloudLibraryError: PublishError } = require("./cloudLibraryCommon");
 
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 

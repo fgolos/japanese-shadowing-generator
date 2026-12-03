@@ -34,19 +34,18 @@ them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
 current-lesson and earlier topics into one Active Production episode with a checked
 4/6 split: [docs/MIXED_REVIEW.md](docs/MIXED_REVIEW.md).
 
-**Cloud listening (design only).** [docs/CLOUD_LISTENING_PLAN.md](docs/CLOUD_LISTENING_PLAN.md) is the
-reviewed plan for private listening on an iPhone: architecture options, trust boundaries, explicit approval of
-real-speech episodes, and checklists. Nothing is deployed. `npm run publication -- list` is an offline tool
-that approves episodes and writes a local package folder; it never uploads anything.
+**Private cloud listening.** The current design and its earlier decisions are retained in
+[docs/CLOUD_LISTENING_PLAN.md](docs/CLOUD_LISTENING_PLAN.md); its first-generation publisher workflow is superseded.
+[supabase/README.md](supabase/README.md) documents the current private Supabase project and listener setup.
 
-**Private Supabase setup (stage 2b).** [supabase/README.md](supabase/README.md) is the runbook for the free-tier project behind the
-private listener: reviewed SQL migrations with owner-only row-level security and a private bucket, the listener page in
-`listener/`, the owner setup, and the cloud publisher. It is tested offline (including on a throw-away local PostgreSQL).
-The listener page in `listener/` is the owner's private iPhone player (mobile-first, sound only): [docs/IPHONE_LISTENER.md](docs/IPHONE_LISTENER.md).
-
-**Cloud publisher (stage 2c, manual, plan-first).** `npm run cloud-publish` sends the episodes you approved to the private catalog and bucket from the Windows PC, signing in as the one owner. It plans by default (read-only), applies only a plan you reviewed and typed back, never deletes implicitly, and re-checks every package entry against the local library and approvals. Both devices share one Auth identity, so the phone has the same API permissions; its read-only look is a UI precaution, not authorization isolation. Tested offline with synthetic episodes only; no real episode has been uploaded. Runbook: [supabase/README.md](supabase/README.md).
-
-**Publish to iPhone from the desktop app.** In the learning app («Мои занятия») a real-speech episode has «Опубликовать на iPhone»: review, approve, read the plan, confirm, and see the verified result with the listener link, with no PowerShell. You sign in to the cloud **once per app run** («Войти в облако»; in-memory only, bounded idle and absolute lifetime, «Выйти из облака»), and «Мои занятия» shows per episode whether it is in the cloud (Опубликовано / Изменено после публикации / Не опубликовано / Не проверено, older results labelled with the time of their check). It reuses the publisher above behind loopback-only, token- and origin-checked local endpoints, keeps no password or token anywhere on disk, never deletes implicitly (the one removal is a separate «Удалить из облака» for a single episode, after a read-only plan and a typed confirmation, never touching the local recording; an interrupted removal can be finished later from «Проверить остатки в облаке» on the same card), and has the same shared-identity limit. Needs three `.env` lines. Guide: [docs/PUBLISH_TO_IPHONE.md](docs/PUBLISH_TO_IPHONE.md).
+**Cloud Library.** From the desktop Learning App, sign in to the single owner account and explicitly accept the Cloud Library
+consent before newly generated episodes can be saved to the private cloud. Remembered sign-in is enabled by default for 30 days;
+temporary sign-in is also available. Consent covers private episode audio, transcripts, and saved source text/images. The app
+stores immutable revisions, verifies uploads, and queues/retries interrupted saves. Cloud-owned episodes cannot be locally
+edited or deleted; revoke consent to stop future transfers. Windows and iPhone share the same Auth identity and therefore the
+same API-level permissions; the listener's read-only interface is not an authorization boundary. No real cloud upload or
+deployment was performed as part of this change. See [docs/LEARNING_APP.md](docs/LEARNING_APP.md) and
+[docs/IPHONE_LISTENER.md](docs/IPHONE_LISTENER.md).
 
 **UX preview.** An interactive, Russian-first, mobile-first prototype of the planned
 "learning companion" lives at `/ux-preview/` (run `npm run dev`, then open

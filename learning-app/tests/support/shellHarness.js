@@ -264,7 +264,7 @@ async function withServer(fn, serverOptions) {
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
     studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
-    publishService: cloud.remote,
+    cloudLibraryRemote: cloud.remote,
     cloudLibraryService: cloud.service
   }, serverOptions || {}));
   await listenOnUsablePort(server);
@@ -305,14 +305,22 @@ async function withServer(fn, serverOptions) {
         }
         // Requests in flight are counted, so a page is never closed in the middle of its own start-up.
         window.fetch = (resource, init) => {
-          fetches.push({ url: String(resource), method: (init && init.method) || "GET" });
-          const held = options.intercept ? options.intercept(String(resource), init) : undefined;
+          const requestInit = { ...(init || {}) };
+          const headers = new Headers(requestInit.headers || {});
+          headers.set("Origin", origin);
+          headers.set("Sec-Fetch-Site", "same-origin");
+          requestInit.headers = headers;
+          fetches.push({
+            url: String(resource), method: requestInit.method || "GET",
+            headers: Object.fromEntries(headers.entries())
+          });
+          const held = options.intercept ? options.intercept(String(resource), requestInit) : undefined;
           if (held) {
             return held;
           }
           pending.count += 1;
           const settle = () => { pending.count -= 1; };
-          const request = fetch(new URL(resource, origin), init).then(async (response) => {
+          const request = fetch(new URL(resource, origin), requestInit).then(async (response) => {
             // Read the body here, so "no request in flight" also means "no body still arriving".
             const body = Buffer.from(await response.arrayBuffer());
             return new Response(response.status === 204 || response.status === 304 ? null : body, { status: response.status, statusText: response.statusText, headers: response.headers });

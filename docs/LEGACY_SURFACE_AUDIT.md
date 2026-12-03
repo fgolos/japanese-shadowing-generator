@@ -2,6 +2,10 @@
 
 Issue #107, 26 November 2026. This is a bounded, evidence-backed inventory, not a claim that every owner's usage has been established.
 
+**Cloud Library update:** the audit's references to the `publication` and `cloud-publish` scripts and desktop publishing UI are
+historical. The Cloud Library changes in review #151 retire those workflows in favor of consent-gated Cloud Library. Keep the dated audit findings below as
+evidence of the earlier review; use the current [README](../README.md) and [Supabase runbook](../supabase/README.md) for today's behavior.
+
 **Superseded route decision:** issue #146 removed the separate `/library` page on 2 December 2026.
 Saved episodes now have one user-facing section at `/app/#/lessons`; `/library` returns 404. The
 historical rows below record the audit's original findings and are not current route guidance.

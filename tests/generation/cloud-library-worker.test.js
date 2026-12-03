@@ -8,7 +8,7 @@ const path = require("node:path");
 const { syntheticOwner, stageLinkedUpload } = require("./helpers/cloudLibraryOwner");
 const { CONSENT_CATEGORIES, sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
-const { createRemote, libraryResponseError } = require("../../server/cloudPublish/remote");
+const { createRemote, libraryResponseError } = require("../../server/cloudLibrary/cloudLibraryRemote");
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-worker-"));

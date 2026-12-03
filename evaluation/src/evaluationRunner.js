@@ -68,7 +68,7 @@ function composeIsolatedServer(options) {
   const cloudLibraryService = createCloudLibraryService({ env, libraryStore, remote,
     spoolRoot: env.CLOUD_LIBRARY_SPOOL_ROOT, cacheRoot: env.CLOUD_LIBRARY_CACHE_ROOT,
     consentPath: env.CLOUD_LIBRARY_CONSENT_PATH });
-  const server = createAppServer({ env, artifactStore, libraryStore, publishService: remote, cloudLibraryService });
+  const server = createAppServer({ env, artifactStore, libraryStore, cloudLibraryRemote: remote, cloudLibraryService });
 
   return { server, artifactStore, libraryStore };
 }
@@ -84,7 +84,7 @@ function httpRequest(port, method, route, body, accept, token) {
     }
     if (token) {
       headers.Origin = `http://127.0.0.1:${port}`;
-      headers["X-Publish-Token"] = token;
+      headers["X-Cloud-Library-Token"] = token;
     }
     const req = http.request({ host: "127.0.0.1", port, path: route, method, headers }, (res) => {
       const chunks = [];
@@ -107,7 +107,7 @@ function generateEpisodeStreaming(port, requestBody, token) {
       port,
       path: "/api/generate-episode?streamProgress=1",
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${port}`, "X-Publish-Token": token }
+      headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${port}`, "X-Cloud-Library-Token": token }
     }, (res) => {
       let buffer = "";
       const milestones = [];

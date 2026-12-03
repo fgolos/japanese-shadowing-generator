@@ -1,13 +1,20 @@
-# Cloud listening, stage 1: private publishing contract and iPhone playback plan
+# Cloud listening: historical architecture plan
 
-Issue #39. **Nothing in this document is deployed.** No account, project, bucket, credential,
-upload or cost exists. This stage delivers (1) a written, reviewable architecture and (2) a small
-offline slice that proves the *publication boundary* locally. The next stage starts only after the
-owner approves the provider and any account or payment step (see
-[Decisions for the owner](#decisions-for-the-owner)).
+> **Superseded workflow notice:** the first-generation approval/package publisher and its `npm run publication`,
+> `npm run cloud-publish`, `/api/publish/*`, and per-episode publication-status workflows described below are retired.
+> The current desktop flow is the consent-gated Cloud Library; see [README.md](../README.md),
+> [Learning App](LEARNING_APP.md), and the [Supabase runbook](../supabase/README.md#cloud-library).
+> Cloud Library stores immutable episode revisions and reads them from `library_catalog`, `library_transcripts`, and
+> the private `private-library` bucket. It uses the owner's Auth identity on both desktop and iPhone, so the listener's
+> read-only interface is not API-level isolation. This PR has not written to a real Supabase project or deployed the listener.
+> The dated design, migration, and acceptance notes below are retained as historical evidence; do not follow the retired commands.
 
-Stage 2b (issue #41) adds a free-tier Supabase proof of concept: see [section 7b](#7b-stage-2b-the-supabase-proof-of-concept)
-and the runbook in [supabase/README.md](../supabase/README.md). It is written and tested offline; **no real project has been created or contacted yet**.
+Issue #39. The original plan below records decisions and the proof-of-concept design at that time. The current implementation
+and its operational setup are described in the linked current docs above.
+
+Stage 2b (issue #41) records the historical free-tier Supabase proof of concept; its former runbook has been replaced by the
+[current Cloud Library runbook](../supabase/README.md#cloud-library). The original plan and tests were offline; **no real project
+was created or contacted for that proof of concept**.
 
 Labels used below: **Implemented** (in this PR, tested), **Proposed** (a design, not built),
 **Needs approval** (an owner decision first).
@@ -160,10 +167,10 @@ needs_reapproval     the recording or a listener detail changed since approval; 
   contain **no symbolic links or Windows junctions**: the folder itself, `manifest.json`, `audio/` and every MP3 are checked
   without following links, and anything that resolves outside the package is rejected.
 
-### Implemented (stage 2c, issue #45): the owner-run publisher
+### Superseded historical implementation (stage 2c, issue #45): the owner-run publisher
 
-`npm run cloud-publish` (code in `server/cloudPublish/`, runbook in [supabase/README.md](../supabase/README.md)) syncs an approved,
-verified package to the private catalog and bucket. It is manual, opt-in and **plan-first**: it signs in as the one owner with the
+The retired `npm run cloud-publish` command and its removed `server/cloudPublish/` implementation synced an approved,
+verified package to the private catalog and bucket. It was manual, opt-in and **plan-first**: it signed in as the one owner with the
 publishable key and a hidden password prompt, reads the complete remote catalog, and changes nothing until `apply` is given a plan
 that is identical to a fresh recomputation, less than an hour old, unedited and confirmed by typing its id. It was built and
 tested **offline against a local mock with synthetic episodes; no real episode has been uploaded**, and the first real upload
@@ -189,10 +196,10 @@ isolation**. A separate publisher identity (issue #44) was proposed and declined
 comes from the approvals, the reviewed plan, the confirmation and the preconditions, and from keeping the phone's session private.
 Deleting an episode locally never deletes it in the cloud by itself.
 
-### Implemented (issue #46): publishing from the desktop app
+### Superseded historical implementation (issue #46): publishing from the desktop app
 
-The learning app's «Опубликовать на iPhone» dialog drives the same approval, export, plan, apply and verify code for **one chosen
-episode** (`server/cloudPublish/uiService.js`, `uiRoutes.js`, `uiGuard.js`; guide in [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)).
+The learning app's former «Опубликовать на iPhone» dialog drove the same approval, export, plan, apply and verify code for **one chosen
+episode** (the retired `uiService.js`, `uiRoutes.js` and `uiGuard.js` modules; the former guide has been removed).
 It adds no backend, account or migration. The owner password is typed into the dialog, sent once over loopback and used only to sign in.
 Since issue #51 the Supabase session is **one per app run**, held in server memory only (30 minutes idle or 8 hours in total, never ended under a
 running job, ended by «Выйти из облака» or a restart), so several episodes can be published in turn without a second password; each episode keeps
@@ -230,11 +237,9 @@ owner approved. **Deliberately absent from the package**: source inputs and imag
 speech/generation modes, play counts, favourites, local file paths, settings, and any secret. Tests scan every file
 of a package for those. Topic tags keep the honesty rule: they say what was *requested*, not proven coverage.
 
-**The episode text is published too, but not inside the package.** The package and the approval are unchanged
-(the approval pins the audio revision). The publisher derives the Japanese lines, furigana markup and verified timings from the
-**same stored library version as the approved audio** (the audio is hashed again), shows them in the plan, re-reads them after the
-confirmation, and writes them to a table of their own, `episode_transcripts`, keyed by episode and audio revision, with the same
-owner-only RLS as the catalog. See [supabase/README.md](../supabase/README.md#episode-text-issue-62).
+**Historical text publication.** The retired publisher derived Japanese lines, furigana markup and timings from the same
+stored version as the approved audio, then wrote them to the retired `episode_transcripts` table. The current Cloud Library
+stores its transcript inside each immutable revision; see the [current Supabase runbook](../supabase/README.md#cloud-library).
 
 ## 7. Staged plan (Proposed)
 
@@ -377,29 +382,8 @@ Vercel [Hobby plan](https://vercel.com/docs/plans/hobby) and [fair use guideline
 - The export hashes and copies each MP3 (a few MB each). That is fine now; a very large library would make `list` slower.
 - The tool lists episodes with the same `listLessons()` the app calls on every library view. That call can refresh cached statistics in `index.json` (existing behaviour, not new); approving, revoking and exporting add no other change to the library.
 
-## Using the offline tool (Windows PowerShell)
+## Current development checks
 
-```powershell
-npm run publication -- list
-npm run publication -- approve <episode-id> --note "first listening copy"
-npm run publication -- export --out runtime\publication\first-package
-npm run publication -- verify runtime\publication\first-package
-npm run publication -- revoke <episode-id>
-```
-
-Nothing is uploaded. Use `LIBRARY_ROOT` (see [RUSSIAN_CREATION_UX.md](RUSSIAN_CREATION_UX.md)) and `PUBLICATION_ROOT` to try it on
-a throw-away library first.
-
-### Acceptance without touching your real episodes
-
-```powershell
-$tmp = Join-Path $env:TEMP 'pub-accept'
-$env:LIBRARY_ROOT = "$tmp\library"      # an empty, isolated library
-npm run publication -- list              # "The library has no episodes."
-node --test tests/generation/publication-package.test.js
-Remove-Item Env:LIBRARY_ROOT
-```
-
-The tests build synthetic episodes (real-speech and mock) in a temporary folder and check: only study-ready episodes can be approved,
-the library is byte-for-byte unchanged, no request is attempted, no private field is exported, a changed recording needs a new approval,
-unsafe output folders are refused, and a failed export leaves nothing behind.
+The retired approval and package commands above are no longer available. For current local validation, use the synthetic Cloud Library
+fixtures and temporary roots described in [supabase/README.md](../supabase/README.md#offline-tests). Never use a real project or the
+owner's episode library for a smoke test.

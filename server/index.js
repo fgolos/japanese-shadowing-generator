@@ -21,11 +21,10 @@ const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContr
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
 const { buildTranscriptPayload, buildTranscriptText } = require("./generation/transcriptView");
-const { checkLocalRequest, newToken } = require("./cloudPublish/uiGuard");
-const { createPublishService } = require("./cloudPublish/uiService");
-const { createApprovalStore } = require("./publication/approvalStore");
+const { checkLocalRequest, newToken } = require("./localRequestGuard");
 const { createCloudLibraryService } = require("./cloudLibrary/cloudLibraryService");
 const { createCloudLibraryRoutes } = require("./cloudLibrary/cloudLibraryRoutes");
+const { createCloudLibraryOwnerService } = require("./cloudLibrary/cloudLibraryOwner");
 const { createCanonicalDesktop, HASH: CLOUD_HASH, UUID: CLOUD_UUID } = require("./cloudLibrary/canonicalDesktop");
 const { randomUUID } = require("node:crypto");
 const { ERROR_CODES } = require("./generation/constants");
@@ -159,21 +158,15 @@ function createAppServer(options) {
   });
 
   // The single cloud library uses the owner-bound remote service without the retired publish UI.
-  let publishService = null;
-  function getPublishService() {
-    if (!publishService) {
-      if (options && options.publishService) {
-        publishService = options.publishService;
-      } else {
-        publishService = createPublishService({
-          libraryStore,
-          approvalStore: createApprovalStore({ env: effectiveEnv, libraryRoot: libraryStore.libraryRoot }),
-          env: effectiveEnv,
-          preparedIdentity: effectiveEnv.preparedIdentity
-        });
-      }
+  let cloudLibraryOwnerService = options && options.cloudLibraryOwnerService || null;
+  function getCloudLibraryOwnerService() {
+    if (!cloudLibraryOwnerService) {
+      cloudLibraryOwnerService = createCloudLibraryOwnerService({
+        env: effectiveEnv,
+        preparedIdentity: effectiveEnv.preparedIdentity
+      });
     }
-    return publishService;
+    return cloudLibraryOwnerService;
   }
 
   // The cloud library uses an isolated spool and cache outside the checkout.
@@ -182,13 +175,13 @@ function createAppServer(options) {
   let canonical = null;
   function getCloudLibraryRoutes() {
     if (!cloudLibraryRoutes) {
-      publishService = getPublishService();
-      canonical = createCanonicalDesktop(publishService, { listenerVisibleOnly: true });
+      const remote = options && options.cloudLibraryRemote || getCloudLibraryOwnerService();
+      canonical = createCanonicalDesktop(remote, { listenerVisibleOnly: true });
       cloudLibraryService = (options && options.cloudLibraryService) || createCloudLibraryService({
         env: effectiveEnv,
         libraryStore,
-        remote: publishService,
-        protectedRoots: [libraryStore.libraryRoot, artifactStore.artifactRoot, effectiveEnv.PUBLICATION_ROOT].filter(Boolean),
+        remote,
+        protectedRoots: [libraryStore.libraryRoot, artifactStore.artifactRoot].filter(Boolean),
         spoolRoot: effectiveEnv.CLOUD_LIBRARY_SPOOL_ROOT,
         cacheRoot: effectiveEnv.CLOUD_LIBRARY_CACHE_ROOT,
         consentPath: effectiveEnv.CLOUD_LIBRARY_CONSENT_PATH
@@ -407,23 +400,31 @@ function createAppServer(options) {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-      if (url.pathname.startsWith("/api/publish/")) {
-        sendJson(res, 410, { status: "error", userMessage: "Старая публикация отключена. Используется единая облачная библиотека." });
-        return;
-      }
-      if ((url.pathname.startsWith("/api/cloud-library/") || url.pathname.startsWith("/api/library/lessons/cloud-")) &&
-          await getCloudLibraryRoutes().handle(req, res, url)) {
-        return;
+      const isCloudLibraryRequest = url.pathname.startsWith("/api/cloud-library/")
+        || url.pathname.startsWith("/api/library/lessons/cloud-");
+      if (isCloudLibraryRequest) {
+        const isWrite = req.method !== "GET" && req.method !== "HEAD";
+        if (!checkLocalRequest(req, { needsToken: isWrite, token: contextToken, isWrite }).ok) {
+          sendJson(res, 403, {
+            status: "error",
+            code: "CloudLibrary_FORBIDDEN",
+            userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице."
+          });
+          return;
+        }
+        if (await getCloudLibraryRoutes().handle(req, res, url)) {
+          return;
+        }
       }
       // Staging IDs never become local playback or mutation aliases, even with the feature switched off.
       const localLesson = /^\/api\/library\/lessons\/([^/]+)/.exec(url.pathname);
       if (localLesson && !localLesson[1].startsWith("cloud-")) {
-        sendJson(res, 410, { status: "error", userMessage: "Локальные занятия недоступны. Откройте облачную библиотеку." });
+        sendJson(res, 404, { status: "error", userMessage: "Занятие не найдено." });
         return;
       }
 
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
-        sendJson(res, 410, { status: "error", userMessage: "Аудио доступно только из облачной библиотеки." });
+        sendJson(res, 404, { status: "error", userMessage: "Файл не найден." });
         return;
       }
 
@@ -502,7 +503,7 @@ function createAppServer(options) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/library/lessons") {
-        sendJson(res, 410, { status: "error", userMessage: "Откройте облачную библиотеку занятий." });
+        sendJson(res, 404, { status: "error", userMessage: "Занятия не найдены." });
         return;
       }
 
@@ -530,7 +531,7 @@ function createAppServer(options) {
 
       // The text of one episode and its timings for the Learning App's player: the narrow, local-only twin of the
       // audio route. No audio, no saved inputs, no settings or diagnostics (see generation/transcriptView.js).
-      // It needs the same proof of being local as the publish routes (loopback peer, own Host and Origin).
+      // It needs the same proof of being local as cloud-library writes.
       const lessonTranscriptMatch = /^\/api\/library\/lessons\/([^/]+)\/transcript$/.exec(url.pathname);
       if (lessonTranscriptMatch && req.method === "GET") {
         if (!checkLocalRequest(req, { needsToken: false, isWrite: false }).ok) {
@@ -1030,6 +1031,11 @@ function createAppServer(options) {
         return;
       }
 
+      if (url.pathname.startsWith("/api/")) {
+        sendJson(res, 404, { status: "error", message: "Not found" });
+        return;
+      }
+
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { status: "error", message: "Method not allowed" });
         return;
@@ -1049,7 +1055,11 @@ function createAppServer(options) {
   // A signed-in cloud session lives only in memory: end it when the server stops.
   server.on("close", () => {
     if (cloudLibraryRoutes) cloudLibraryRoutes.close();
-    if (publishService?.closeAll) publishService.closeAll().catch(() => null);
+    if (cloudLibraryOwnerService?.closeAll) {
+      cloudLibraryOwnerService.closeAll().catch((error) => {
+        logInfo({ event: "cloud_library_session_close_failed", errorCode: (error && error.code) || "CLOUD_LIBRARY_SESSION_CLOSE" });
+      });
+    }
   });
   return server;
 }

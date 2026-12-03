@@ -173,36 +173,21 @@
     return textModeOn() ? SKIP_TEXT_SECONDS : Pl.SKIP_SECONDS;
   }
 
-  // «Опубликовать на iPhone»: a dialog from publish-panel.js. Only on the desktop, only for real-speech episodes.
+  // The desktop owner session is optional; the iPhone library is managed from here.
   const cloud = globalScope.CloudLibrary
     ? globalScope.CloudLibrary.create({
       fetchImpl: function () { return globalScope.fetch.apply(globalScope, arguments); },
       onChange: function () { cloudChanged(); }
     })
     : null;
+  const cloudAccountDialog = globalScope.CloudAccountDialog && cloud
+    ? globalScope.CloudAccountDialog.create({ cloud: cloud, doc: doc })
+    : null;
   let cloudStarted = false;
   let wasCloudSignedIn = false;
-  const cloudVerificationUnknown = new Set();
 
-  const publishPanel = null;
-
-  // Cloud status of one episode as a compact badge (desktop, publishing set up). A result that is not from a live
-  // check of the current sign-in is labelled with the time of that check.
   function cloudBadge(record) {
-    if (record.cloudOwned) return "<span class=\"badge\">Облачная библиотека</span>";
-    if (!cloud || !isDesktop() || !cloud.state.configured) {
-      return "";
-    }
-    const cloudStatus = cloud.describe(record.id);
-    const hasCloudCopy = cloudStatus && (cloudStatus.state === "published" || cloudStatus.state === "different");
-    const d = !record.studyReady || !record.playable
-      ? (hasCloudCopy ? cloudStatus : cloud.describe(record.id, false))
-      : cloudStatus;
-    if (cloudVerificationUnknown.has(record.id)) {
-      return "<span class=\"badge cloud-badge cloud-unknown\" data-cloud=\"unknown\" title=\"После последнего действия не удалось подтвердить звук и текст в облаке. Повторите проверку.\">Проверка не завершена</span>";
-    }
-    return d ? "<span class=\"badge cloud-badge cloud-" + d.state + (d.historical ? " is-stale" : "") + "\" data-cloud=\"" + d.state + "\""
-      + (d.title ? " title=\"" + esc(d.title) + "\"" : "") + ">" + esc(d.text) + "</span>" : "";
+    return record.cloudOwned ? "<span class=\"badge\">Облачная библиотека</span>" : "";
   }
 
   function cloudBarHtml() {
@@ -212,7 +197,7 @@
     const s = cloud.state;
     const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>"
       : s.session.restoreUnavailable ? "сохранённый вход не проверен" : "вход не выполнен";
-    const status = s.working === "refresh" ? "Проверяем облако…"
+    const status = s.working === "refresh" ? "Обновляем каталог…"
       : s.session.restoreUnavailable ? "Нет связи с Supabase; сохранённый вход не удалён."
         : "Единая библиотека занятий.";
     let cloudLibraryHtml = "";
@@ -240,7 +225,7 @@
       if (s.cloudLibrary.corruptQueueCount) cloudLibraryHtml += "<span role=\"alert\">Повреждённые записи очереди: " + esc(s.cloudLibrary.corruptQueueCount) + ". Не удаляйте их. Остановите приложение и сохраните копию очереди для восстановления.</span>";
     }
     if (!s.configured) return s.cloudLibrary?.localGrantActive || s.cloudLibrary?.pendingRevoke ? cloudLibraryHtml : "";
-    return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
+    return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum\">" + esc(status) + "</span>"
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
       + (s.session.restoreUnavailable
@@ -288,7 +273,7 @@
     refreshLibraryList();
   }
 
-  // Desktop only, and only once the library view is on screen; a phone never calls the publish endpoints.
+  // Desktop only, and only once the library view is on screen.
   function ensureCloudLoaded() {
     if (cloud && !cloudStarted && isDesktop()) {
       cloudStarted = true;
@@ -300,49 +285,6 @@
         }
       });
     }
-  }
-
-  function publishButton(record, className) {
-    return !record.cloudOwned && publishPanel && isDesktop() && record.studyReady
-      ? "<button type=\"button\" class=\"" + className + "\" data-action=\"publish\" data-id=\"" + esc(record.id) + "\">Опубликовать на iPhone</button>"
-      : "";
-  }
-
-  function cloudToggle(record) {
-    if (record.cloudOwned) return "";
-    if (!publishPanel || !isDesktop() || !cloud || !cloud.state.configured) return "";
-    const status = cloud.describe(record.id);
-    const published = !cloudVerificationUnknown.has(record.id) && status && (status.state === "published" || status.state === "different");
-    const audioUnverified = status && status.differs.indexOf("audio_unverified") !== -1;
-    const audioUnavailable = !record.playable || audioUnverified;
-    const unavailable = !record.studyReady || audioUnavailable;
-    const reason = record.audioKind === "test_audio"
-      ? "Тестовую запись нельзя отправить в облако."
-      : !record.playable ? "У занятия нет звукового файла, поэтому его нельзя отправить в облако."
-        : audioUnverified ? "Локальный звук недоступен, поэтому занятие нельзя опубликовать или обновить."
-        : !record.studyReady ? "Занятие ещё не готово для облака." : status && status.title;
-    const disabledByEligibility = unavailable && !published;
-    const disabled = cloud.state.working || disabledByEligibility;
-    const reasonId = "cloud-toggle-help-" + esc(record.id);
-    return "<button type=\"button\" class=\"cloud-toggle" + (published ? " is-on" : "") + "\" role=\"switch\" aria-checked=\"" + Boolean(published) + "\""
-      + " data-action=\"cloud-toggle\" data-id=\"" + esc(record.id) + "\""
-      + (disabled ? " disabled" : "")
-      + (reason ? " title=\"" + esc(reason) + "\"" : "")
-      + (disabledByEligibility && reason ? " aria-describedby=\"" + reasonId + "\"" : "")
-      + " aria-label=\"В облаке: " + esc(record.title) + "\">"
-      + "<span class=\"cloud-toggle-track\" aria-hidden=\"true\"><span></span></span><span>В облаке</span></button>"
-      + (status && status.state === "different" && !unavailable
-        ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"cloud-update\" data-id=\"" + esc(record.id) + "\" title=\"Обновить только это занятие после явного подтверждения\">Обновить</button>"
-        : "")
-      + (disabledByEligibility && reason ? "<span class=\"cloud-toggle-reason\" id=\"" + reasonId + "\" data-action=\"cloud-toggle-reason\" data-id=\"" + esc(record.id) + "\">" + esc(reason) + "</span>" : "");
-  }
-
-  // «Проверить остатки в облаке»: for an episode the live check shows as not published. That status only says the catalog
-  // has no row; audio left by an interrupted removal is found by this explicit, read-only check of this one episode.
-  function leftoversButton(record) {
-    return !record.cloudOwned && publishPanel && isDesktop() && record.studyReady && cloud.canCheckLeftovers(record.id)
-      ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"leftovers\" data-id=\"" + esc(record.id) + "\" title=\"Только проверка: остались ли в облаке запись или файлы звука этого занятия. Ничего не удаляется.\">Проверить остатки в облаке</button>"
-      : "";
   }
 
   function episodeActionsMenu(record) {
@@ -454,18 +396,16 @@
     let actions;
     if (!record.playable) {
       actions = "<p class=\"fine\">Только текст, без звука: слушать нечего.</p>"
-        + "<a class=\"btn btn-primary\" href=\"" + esc("#/player/text-only/" + encodeURIComponent(record.id)) + "\">Читать текст</a>"
-        + (opts.publish ? cloudToggle(record) + leftoversButton(record) : "");
+        + "<a class=\"btn btn-primary\" href=\"" + esc("#/player/text-only/" + encodeURIComponent(record.id)) + "\">Читать текст</a>";
     } else {
       actions = "<button type=\"button\" class=\"btn btn-primary\" data-action=\"play\" data-id=\"" + id + "\">" + icon("play") + "<span>" + esc(playLabel) + "</span></button>"
         + (record.studyReady
           ? "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"queue-add\" data-id=\"" + id + "\"" + (inQueue ? " aria-disabled=\"true\"" : "") + ">" + (inQueue ? "В очереди" : "В очередь") + "</button>"
           : "")
-        + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\"" + favoriteDisabled(record) + " data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>"
-        + (opts.publish ? cloudToggle(record) + leftoversButton(record) : "");
+        + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\"" + favoriteDisabled(record) + " data-action=\"fav\" data-id=\"" + id + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное: " + esc(record.title) + "\">" + icon("star") + "</button>";
     }
     return "<article class=\"card ep" + (opts.compact ? " ep-compact" : "") + "\" data-episode=\"" + id + "\">"
-      + "<div class=\"ep-head\">" + goalBadge(record) + (opts.publish ? cloudBadge(record) : "")
+      + "<div class=\"ep-head\">" + goalBadge(record) + (opts.storageBadge ? cloudBadge(record) : "")
       + (record.intent === "mixed_review" ? "<span class=\"badge badge-mixed\">Повторение</span>" : "")
       + (record.playable && !record.studyReady ? "<span class=\"badge badge-test\" title=\"Синтетический звук, не настоящая озвучка\">Тест: не озвучка</span>" : "")
       + "</div>"
@@ -1014,10 +954,10 @@
         + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-reset\">Сбросить фильтры</button></div>";
     }
     const body = ui.library.sort === "title"
-      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record, { publish: true, manage: true }); }).join("") + "</div>"
+      ? "<div class=\"cards\">" + records.map(function (record) { return episodeCard(record, { storageBadge: true, manage: true }); }).join("") + "</div>"
       : groupByLesson(records).map(function (group) {
         return "<section class=\"group\" aria-label=\"" + esc(group.title) + "\"><h2 class=\"group-title\">" + esc(group.title) + "</h2>"
-          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record, { publish: true, manage: true }); }).join("") + "</div></section>";
+          + "<div class=\"cards\">" + group.records.map(function (record) { return episodeCard(record, { storageBadge: true, manage: true }); }).join("") + "</div></section>";
       }).join("");
     return "<p class=\"count-line\" role=\"status\">Найдено: " + records.length + " из " + total + "</p>" + body;
   }
@@ -1103,7 +1043,6 @@
       const favorite = "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "")
         + "\"" + favoriteDisabled(record) + " data-action=\"fav\" data-id=\"" + esc(id) + "\" aria-pressed=\"" + Boolean(record.isFavorite)
         + "\" aria-label=\"" + esc(favoriteLabel + record.title) + "\">" + icon("star") + "</button>";
-      const cloudActions = "<div class=\"table-cloud-actions\">" + cloudToggle(record) + leftoversButton(record) + "</div>";
       const position = playerState.currentId === id ? playerState.position : player.progressOf(id).position;
       const playerUrl = buildPlayerUrl(id, position);
       const topicLink = "<a href=\"" + esc(playerUrl) + "\" data-player-link-id=\"" + esc(id) + "\">" + rich(record.title) + "</a>";
@@ -1118,7 +1057,7 @@
         + "<td>" + esc(record.durationSec ? F.formatMinutes(record.durationSec) : "—") + "</td>"
         + "<td>" + esc(String(Number(record.playCount) || 0)) + "</td>"
         + "<td>" + favorite + "</td>"
-        + "<td><span class=\"table-cloud-status\">" + cloudBadge(record) + "</span>" + cloudActions + "</td>"
+        + "<td>" + cloudBadge(record) + "</td>"
         + "</tr>";
     }).join("");
 
@@ -1126,7 +1065,7 @@
       + "<div class=\"lessons-table-wrap\" role=\"region\" aria-label=\"Расширенная таблица занятий\" tabindex=\"0\">"
       + "<table class=\"lessons-table\"><thead><tr>"
       + "<th scope=\"col\"><input type=\"checkbox\" id=\"lessonsSelectAll\" aria-label=\"Выбрать все показанные занятия\"></th>"
-      + header + "<th scope=\"col\">В облаке</th></tr></thead><tbody>" + rows + "</tbody></table></div>"
+      + header + "<th scope=\"col\">Хранилище</th></tr></thead><tbody>" + rows + "</tbody></table></div>"
       + "<div class=\"lessons-table-actions\"><span id=\"lessonsSelectedCount\" role=\"status\">Выбрано: " + selectedCount + "</span>"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"lib-download\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Скачать MP3</button>"
       + "<button type=\"button\" class=\"btn btn-danger\" data-action=\"lib-delete\" " + (selectedCount === 0 || ui.library.bulkBusy ? "disabled" : "") + ">Удалить</button></div>";
@@ -1397,45 +1336,12 @@
       toast("Сначала остановите текущее занятие в плеере.");
       return;
     }
-    const cloudStatuses = selectedIds.map(function (id) {
-      return cloud && cloud.state.configured ? cloud.describe(id) : null;
-    });
-    if (selectedIds.some(function (id) { return cloudVerificationUnknown.has(id); })) {
-      toast("Проверка облака для выбранного занятия не завершена. Повторите проверку через действие в его строке или проверьте остатки, затем обновите статусы перед удалением.");
-      return;
-    }
-    if (cloudStatuses.some(function (status) {
-      return status && (status.state === "published" || status.state === "different");
-    })) {
-      const nextAction = cloud && cloud.fresh()
-        ? "Сначала удалите облачную копию через действия в строках выбранных занятий."
-        : "Войдите в облако и обновите статусы выбранных занятий.";
-      toast(nextAction + " Локальные записи не удалены.");
-      return;
-    }
-    const cloudManagedIds = selectedIds.filter(function (id) {
+    if (selectedIds.some(function (id) {
       const record = data.records.get(id);
-      return record && record.audioKind !== "test_audio" && record.storage !== "text_only";
-    });
-    if (cloudManagedIds.length > 0) {
-      if (!cloud || !cloud.state.configured) {
-        const cloudError = cloud && cloud.state.message;
-        toast(cloudError || "Подключение к облаку не настроено. Настройте его и обновите статусы перед удалением реальных занятий.");
-        return;
-      }
-      if (!cloud.fresh()) {
-        toast("Облачный статус не подтверждён. Войдите в облако и нажмите «Обновить статусы» перед удалением реальных занятий.");
-        return;
-      }
-      const managedStatuses = cloudManagedIds.map(function (id) { return cloud.describe(id); });
-      if (managedStatuses.some(function (status) { return !status || status.state === "unknown"; })) {
-        toast("Не удалось подтвердить состояние облака для выбранного занятия. Нажмите «Обновить статусы» и повторите.");
-        return;
-      }
-      if (managedStatuses.some(function (status) { return status.state !== "not_published"; })) {
-        toast("Облачный статус не позволяет безопасно удалить выбранные занятия. Нажмите «Обновить статусы» и повторите.");
-        return;
-      }
+      return record && record.cloudOwned;
+    })) {
+      toast("Занятия облачной библиотеки нельзя удалить локально.");
+      return;
     }
     const confirmation = isSingle
       ? "Удалить локальную запись «" + data.records.get(selectedIds[0]).title + "»? Копия в облаке не удаляется. Это нельзя отменить."
@@ -1561,7 +1467,6 @@
       + "<div class=\"secondary\">"
       + "<button type=\"button\" class=\"btn btn-quiet\" data-action=\"speed\" id=\"speedBtn\">Скорость " + speedLabel(state.speed) + "</button>"
       + "<button type=\"button\" class=\"icon-btn fav" + (record.isFavorite ? " is-on" : "") + "\"" + favoriteDisabled(record) + " data-action=\"fav\" data-id=\"" + esc(record.id) + "\" aria-pressed=\"" + record.isFavorite + "\" aria-label=\"В избранное\">" + icon("star") + "</button>"
-      + publishButton(record, "btn btn-quiet")
       + episodeActionsMenu(record)
       + "</div></section>"
       + (isDesktop() ? "<label class=\"player-autoplay\"><input type=\"checkbox\" id=\"autoplayOnOpen\"" + (ui.autoplayOnOpen ? " checked" : "") + "> <span>Автозапуск при открытии занятия</span></label>" : "")
@@ -1847,34 +1752,9 @@
       case "practice-lesson":
         go("#/practice/lesson");
         break;
-      case "publish":
-        if (publishPanel && isDesktop()) {
-          publishPanel.open(id, target);
-        }
-        break;
-      case "cloud-toggle":
-        if (publishPanel && isDesktop()) {
-          publishPanel.openToggle(id, target, target.getAttribute("aria-checked") !== "true", false);
-        }
-        break;
-      case "cloud-update":
-        if (publishPanel && isDesktop()) {
-          publishPanel.openToggle(id, target, true, true);
-        }
-        break;
-      case "unpublish":
-        if (publishPanel && isDesktop()) {
-          publishPanel.openRemove(id, target);
-        }
-        break;
-      case "leftovers":
-        if (publishPanel && isDesktop()) {
-          publishPanel.openRemove(id, target, { recovery: true });
-        }
-        break;
       case "cloud-login":
-        if (publishPanel && isDesktop()) {
-          publishPanel.openLogin(target);
+        if (cloudAccountDialog && isDesktop()) {
+          cloudAccountDialog.open(target);
         }
         break;
       case "cloud-refresh":

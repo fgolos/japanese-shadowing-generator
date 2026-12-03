@@ -6,7 +6,7 @@ const { createHash } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { OPERATION_STATES, matchesSaveIntent, sameGrant, validIdentity, validDate } = require("./cloudLibraryStore");
 const { validPointer, UUID: uuid } = require("./catalogPointer");
-const { verifyManifest } = require("../cloudPublish/remote");
+const { verifyManifest } = require("./cloudLibraryRemote");
 const { parseCloudLibraryPackage, measureAudioDuration, validatedTranscript } = require("./cloudLibraryPackage");
 const { DEFAULT_MP3_DURATION_TOLERANCE_MS } = require("../generation/mp3Config");
 const { assertAbsolute, assertSafeDestination, assertSourcesOutsideRepository,

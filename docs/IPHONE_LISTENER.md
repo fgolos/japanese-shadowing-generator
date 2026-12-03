@@ -116,8 +116,8 @@ that keeps furigana above the text are untouched, and so are the active-line hig
 
 | Part | How |
 | --- | --- |
-| **Where the text comes from** | The publisher (`npm run cloud-publish` or the desktop screen) stores one row per episode and **audio revision** in `public.episode_transcripts` ([data model and access](../supabase/README.md#episode-text-issue-62)). |
-| **When it is read** | Only when the text view is open, for the episode on screen: `GET /rest/v1/episode_transcripts?episode_id=eq.<id>&revision=eq.<revision of the loaded recording>`, with the owner's session. Never in advance, never for the list, never through a signed URL. A stranger's session reads no row; no session reads nothing. |
+| **Where the text comes from** | Cloud Library stores the transcript with the immutable episode revision and exposes it through `public.library_transcripts` ([current data model](../supabase/README.md#cloud-library)). |
+| **When it is read** | Only when the text view is open, for the episode on screen: `GET /rest/v1/library_transcripts?episode_id=eq.<id>&revision=eq.<revision of the loaded recording>`, with the owner's session. Never in advance, never for the list, never through a signed URL. A stranger's session reads no row; no session reads nothing. |
 | **Which text** | Exactly the revision of the recording that is loaded. A body that names another revision is never drawn or followed («Текст относится к другой версии записи…»). |
 | **Safe drawing** | `transcript-core.js` (shared with the Learning App; see below): only `<ruby>`, `<rt>`, `<rp>` ever become elements, everything else is text; limits on lines and sizes. The page never uses `innerHTML` itself. |
 | **Furigana** | «Фуригана: вкл./выкл.» hides the `<rt>` readings with a stylesheet rule; the choice is remembered in `localStorage` (`listener-furigana`, `1`/`0`). |
@@ -134,13 +134,14 @@ run `node scripts/sync-listener-shared.js`.
 
 The order matters and each step is the owner's (or a separate release run's) after the pull request has been reviewed and merged:
 
-1. Apply `supabase/migrations/20261121000100_episode_transcripts.sql` in the Supabase SQL editor (nothing existing changes).
+1. For a new disposable project, follow the current Cloud Library migration order in the [Supabase runbook](../supabase/README.md#cloud-library).
+   Do not apply the retired `20261121000100_episode_transcripts.sql` migration as part of the current listener setup.
 2. Deploy the updated `listener/` to the **existing** Vercel project. Merging to `master` does this by itself (the GitHub Action
    [deploy-listener.yml](../.github/workflows/deploy-listener.yml); setup, rollback and the manual `cd listener; vercel deploy --prod`
    fallback are in [supabase/README.md](../supabase/README.md#deploy-the-static-page)). The previous listener keeps working with the
    new table: it simply never asks for text.
-3. Publish an already approved episode through the normal screen or `npm run cloud-publish` and `verify` it; read the plan: it says
-   when text leaves the PC.
+3. Use a disposable Cloud Library fixture and synthetic episode to check the catalog, signed audio and matching transcript.
+   Do not write to the real Supabase project without separate authorization.
 4. Open it on the iPhone in Safari: read the text, switch furigana, watch the current line, tap a line.
 
 "Deployed" is not "works live": the last step is only confirmed by looking at the real published episode on the phone.

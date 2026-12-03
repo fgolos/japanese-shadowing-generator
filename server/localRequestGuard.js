@@ -1,7 +1,7 @@
 "use strict";
 
-// Who may call the desktop "publish to iPhone" endpoints (issue #46). These endpoints can send a
-// recording to the cloud, so they are reachable only by the page of this very app, in a browser on
+// Who may call the desktop cloud-library write endpoints. These endpoints can send data to the cloud,
+// so they are reachable only by the page of this very app, in a browser on
 // this very PC, and they fail closed: anything that cannot be proven to be that is refused.
 //
 //   1. The TCP peer must be a loopback address (the server itself may listen on every interface).
@@ -12,7 +12,7 @@
 //      Origin header must equal http://<Host> exactly, so a page on another site or another localhost
 //      port is refused. A state-changing request MUST carry the Origin header.
 //   5. A state-changing request must be JSON (a plain HTML form cannot send that without a preflight)
-//      and must carry the per-process token the page got from GET /api/publish/config. A different
+//      and must carry the per-process token the page got from GET /api/cloud-library/status. A different
 //      origin cannot read that response, so it cannot learn the token.
 // The token is random for each server start, lives only in memory and is never written or logged.
 
@@ -21,7 +21,7 @@ const crypto = require("node:crypto");
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "via"];
-const TOKEN_HEADER = "x-publish-token";
+const CLOUD_LIBRARY_TOKEN_HEADER = "x-cloud-library-token";
 
 function newToken() {
   return crypto.randomBytes(32).toString("hex");
@@ -33,7 +33,7 @@ function sameToken(expected, given) {
 }
 
 // -> { ok: true } or { ok: false, reason } where reason is a short code for logs and tests.
-function checkLocalRequest(req, { needsToken, token, isWrite, tokenHeader = TOKEN_HEADER }) {
+function checkLocalRequest(req, { needsToken, token, isWrite, tokenHeader = CLOUD_LIBRARY_TOKEN_HEADER }) {
   const peer = req && req.socket ? req.socket.remoteAddress : undefined;
   if (!peer || !LOOPBACK_ADDRESSES.has(peer)) return { ok: false, reason: "not_loopback" };
   const headers = (req && req.headers) || {};
@@ -54,4 +54,4 @@ function checkLocalRequest(req, { needsToken, token, isWrite, tokenHeader = TOKE
   return { ok: true };
 }
 
-module.exports = { checkLocalRequest, newToken, sameToken, TOKEN_HEADER, LOOPBACK_ADDRESSES, HOST_PATTERN };
+module.exports = { checkLocalRequest, newToken, sameToken, CLOUD_LIBRARY_TOKEN_HEADER, LOOPBACK_ADDRESSES, HOST_PATTERN };

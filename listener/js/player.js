@@ -153,6 +153,7 @@
       const message = String(error && error.message || "");
       if (status === 401 || code === "not_signed_in") return { kind: "auth" };
       if (code === "network") return { kind: "network", retryable: true };
+      if (code === "bad_audio_path") return { kind: "gone", retryable: false };
       if ((status === 400 || status === 404) && /not[ _]?found|404/i.test(message + code)) return { kind: "gone", retryable: false };
       return { kind: "link", retryable: true };
     }

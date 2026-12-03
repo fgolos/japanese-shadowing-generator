@@ -20,7 +20,7 @@ Follow the owner's commit/push permissions. A local-only request stops before an
 5. **Verify.** `npm run check:mojibake`, `npm test`, `npm run test:eval`. If something fails, decide whether it is yours:
    rerun the single test in isolation and the suite once before calling it a flake, and say which it was.
 6. **Real-browser check** for UI changes: `node scripts/smoke-harness.js`, drive the app, hostile-request probes for
-   anything under `/api/publish/*`, then stop the harness and delete its temp folder.
+   `/api/cloud-library/*` and cloud-owned episode writes, then stop the harness and delete its temp folder.
 7. **Independent review.** Run the `code-review` agent on the diff (plus `security-reviewer` for
    cloud/auth/storage changes). Fix real findings with regression tests; ignore style nits.
 8. **Commit and PR.** Message in a file with the trailer

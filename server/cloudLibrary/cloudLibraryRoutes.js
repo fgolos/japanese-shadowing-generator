@@ -1,6 +1,6 @@
 "use strict";
 
-const { checkLocalRequest, newToken, TOKEN_HEADER } = require("../cloudPublish/uiGuard");
+const { checkLocalRequest, newToken, CLOUD_LIBRARY_TOKEN_HEADER } = require("../localRequestGuard");
 const { UUID, HASH } = require("./canonicalDesktop");
 const { buildTranscriptText } = require("../generation/transcriptView");
 
@@ -35,6 +35,19 @@ function readJson(req) {
     });
     req.on("error", reject);
   });
+}
+
+function publicError(error) {
+  const code = error && typeof error.code === "string" ? error.code : "";
+  const publicCode = code.startsWith("PUBLISH_")
+    ? `CloudLibrary_${code.slice("PUBLISH_".length)}`
+    : code.startsWith("CLOUD_LIBRARY_") ? code : "CloudLibrary_ERROR";
+  const userMessage = code === "PUBLISH_REMOTE_SIGNOUT"
+    ? "Локальный вход завершён, но Supabase не подтвердил выход."
+    : code === "PUBLISH_LOGOUT_INCOMPLETE"
+      ? "Локальный вход завершён не полностью: не удалось подтвердить очистку сохранённого входа и выход из Supabase."
+      : "Облачная операция не выполнена. Повторите безопасно после проверки состояния.";
+  return { publicCode, userMessage };
 }
 
 function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = newToken() }) {
@@ -158,10 +171,11 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
       }
       send(res, 404, { status: "error", code: "CloudLibrary_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
     } catch (error) {
+      const failure = publicError(error);
       send(res, error.status === 409 ? 409 : episode ? 503 : 422, {
         status: "error",
-        code: "CloudLibrary_ERROR",
-        userMessage: "Облачная операция не выполнена. Повторите безопасно после проверки состояния."
+        code: failure.publicCode,
+        userMessage: failure.userMessage
       });
     }
     return true;
@@ -170,7 +184,7 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
     if (typeof stopWorker === "function") stopWorker();
     canonical?.clear();
   }
-  return { handle, close, token, TOKEN_HEADER };
+  return { handle, close, token, CLOUD_LIBRARY_TOKEN_HEADER };
 }
 
-module.exports = { createCloudLibraryRoutes, TOKEN_HEADER };
+module.exports = { createCloudLibraryRoutes, CLOUD_LIBRARY_TOKEN_HEADER };

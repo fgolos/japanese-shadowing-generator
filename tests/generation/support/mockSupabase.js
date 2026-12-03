@@ -1,15 +1,14 @@
 "use strict";
 
-// A local stand-in for the parts of the Supabase HTTP API the proof of concept uses (Auth, the
-// catalog table over REST, and Storage with signed URLs and Range). It exists so the owner-run
-// checks and the static client can be tested offline. `leaks` switches on deliberate security
-// holes, so the tests can show that the checks notice them. This is NOT a model of Supabase's
-// internals, only of the documented HTTP behaviour the checks rely on.
+// A local stand-in for the Supabase HTTP API the listener and owner account use (Auth, the
+// read-only Cloud Library catalog, and Storage with signed URLs and Range). It exists so the
+// checks can run offline. `leaks` switches on deliberate security holes, so tests can prove the
+// checks notice them. This is NOT a model of Supabase internals.
 
 const http = require("node:http");
 const crypto = require("node:crypto");
 
-const BUCKET = "listening-audio";
+const BUCKET = "private-library";
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const unb64 = (text) => { try { return JSON.parse(Buffer.from(text, "base64url").toString("utf8")); } catch { return null; } };
 
@@ -100,38 +99,46 @@ async function startMockSupabase(options = {}) {
     return send(res, 206, object.subarray(from, to + 1), { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Content-Range": `bytes ${from}-${to}/${reportedTotal}` });
   }
 
-  // PostgREST-style "?column=eq.value" filters (only equality, the one the publisher uses).
+  // PostgREST-style "?column=eq.value" filters used by the listener.
   function filterRows(rows, params) {
     let result = rows;
     for (const [name, value] of params) {
-      if (["select", "order", "limit", "offset"].includes(name) || !String(value).startsWith("eq.")) continue;
-      result = result.filter((row) => String(row[name]) === decodeURIComponent(String(value).slice(3)));
+      if (["select", "order", "limit", "offset"].includes(name)) continue;
+      const filter = String(value);
+      if (filter.startsWith("eq.")) {
+        result = result.filter((row) => String(row[name]) === decodeURIComponent(filter.slice(3)));
+      } else if (filter.startsWith("gt.")) {
+        result = result.filter((row) => String(row[name]) > decodeURIComponent(filter.slice(3)));
+      }
     }
     return result;
   }
 
   // The table constraints of supabase/migrations, so a row the database would refuse is refused here too.
-  function rowViolation(row) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(String(row.id))) return "id";
-    if (!/^[0-9a-f]{64}$/.test(String(row.audio_sha256))) return "audio_sha256";
-    if (row.revision !== String(row.audio_sha256).slice(0, 16)) return "episodes_revision_matches_hash";
-    if (row.audio_path !== `episodes/${row.id}/${row.revision}.mp3`) return "episodes_audio_path_matches";
-    if (typeof row.title !== "string" || row.title.length < 1 || row.title.length > 200) return "title";
-    if (row.goal !== null && row.goal !== undefined && !["speak", "grammar", "shadow", "dialogue"].includes(row.goal)) return "goal";
-    for (const other of episodes.values()) if (other.id !== row.id && other.audio_path === row.audio_path) return "audio_path unique";
-    return null;
+  function toCatalogRow(row) {
+    return {
+      ...row,
+      episode_id: row.episode_id || row.id,
+      active_revision: row.active_revision || row.revision,
+      listener_visible: row.listener_visible !== false
+    };
   }
 
-  // The table constraints of supabase/migrations/20261121000100_episode_transcripts.sql (the text row).
-  function transcriptViolation(row) {
-    if (!episodes.has(row.episode_id)) return "episode_transcripts_episode_id_fkey";
-    if (!/^[0-9a-f]{16}$/.test(String(row.revision))) return "revision";
-    if (typeof row.body !== "string" || row.body.length < 2 || row.body.length > 1000000) return "body";
-    if (row.body_bytes !== Buffer.byteLength(row.body, "utf8")) return "episode_transcripts_bytes_match";
-    if (row.body_sha256 !== crypto.createHash("sha256").update(row.body, "utf8").digest("hex")) return "episode_transcripts_hash_matches";
-    return null;
-  }
   const transcriptKey = (row) => `${row.episode_id}|${row.revision}`;
+  function seedLibraryEpisode(row, audioBytes) {
+    const catalogRow = toCatalogRow(row);
+    const ownerId = users.get("owner@example.test").id;
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(catalogRow.episode_id)
+      || !/^[0-9a-f]{64}$/.test(catalogRow.active_revision)
+      || catalogRow.owner_id !== ownerId
+      || catalogRow.audio_path !== `${ownerId}/${catalogRow.episode_id}/${catalogRow.active_revision}/audio.mp3`
+      || !Buffer.isBuffer(audioBytes)) {
+      throw new Error("Synthetic Cloud Library fixture does not match the catalog contract.");
+    }
+    episodes.set(catalogRow.episode_id, catalogRow);
+    objects.set(catalogRow.audio_path, Buffer.from(audioBytes));
+    objectMeta.set(catalogRow.audio_path, { createdAt: new Date(clock.now).toISOString() });
+  }
   const project = (rows, select) => {
     const columns = String(select || "").split(",").filter(Boolean);
     return columns.length === 0 || columns.includes("*") ? rows : rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])));
@@ -218,16 +225,15 @@ async function startMockSupabase(options = {}) {
       }
     }
 
-    // ---- Catalog over REST (row-level security as the policies define it) ----
-    if (p === "/rest/v1/episodes" || p === "/rest/v1/app_owner") {
-      const table = p.endsWith("episodes") ? "episodes" : "app_owner";
+    // ---- The immutable Cloud Library catalog is read-only to browser clients ----
+    if (p === "/rest/v1/library_catalog" || p === "/rest/v1/app_owner") {
+      const table = p.endsWith("library_catalog") ? "library_catalog" : "app_owner";
       if (req.method === "GET") {
         const visible = isOwner || (who.kind === "user" && leaks.strangerSees) || (who.kind === "anon" && leaks.anonCatalog);
         if (who.kind === "anon" && !leaks.anonCatalog) return send(res, 401, { code: "42501", message: "permission denied for table " + table });
         if (!visible) return send(res, 200, []);
-        if (table !== "episodes") return send(res, 200, [{ user_id: users.get("owner@example.test").id }]);
-        // PostgREST-style filters, order, paging and a Content-Range total (Prefer: count=exact).
-        let all = filterRows([...episodes.values()], url.searchParams);
+        if (table !== "library_catalog") return send(res, 200, [{ user_id: users.get("owner@example.test").id }]);
+        let all = filterRows([...episodes.values()].map(toCatalogRow), url.searchParams);
         const orderBy = (url.searchParams.get("order") || "").split(".")[0];
         if (orderBy) all = all.sort((a, b) => String(a[orderBy]).localeCompare(String(b[orderBy])) * (url.searchParams.get("order").endsWith(".desc") ? -1 : 1));
         const offset = Number(url.searchParams.get("offset") || 0);
@@ -238,55 +244,15 @@ async function startMockSupabase(options = {}) {
         if (!leaks.noContentRange) headers["Content-Range"] = `${page.length ? `${offset}-${offset + page.length - 1}` : "*"}/${leaks.wrongTotal ? all.length + leaks.wrongTotal : all.length}`;
         return send(res, 200, page, headers);
       }
-      const strangerMayWrite = who.kind === "user" && !who.user.owner && (leaks.strangerWrites || leaks.strangerWritesMasked);
-      if (req.method === "POST" && table === "app_owner") {
-        // No API role may write the owner table, owner included.
-        if (strangerMayWrite && leaks.strangerWrites) return send(res, 201);
-        if (strangerMayWrite) return send(res, 409, { code: "23505", message: "duplicate key value violates unique constraint" });
-        return send(res, who.kind === "anon" ? 401 : 403, { code: "42501", message: "permission denied for table app_owner" });
-      }
-      if (req.method === "POST" && table === "episodes") {
-        if (strangerMayWrite && leaks.strangerWritesMasked) return send(res, 409, { code: "23505", message: "duplicate key value" });
-        if (!isOwner && !strangerMayWrite) return send(res, who.kind === "anon" ? 401 : 403, { code: "42501", message: "new row violates row-level security policy" });
-        const row = await readJson(req);
-        if (episodes.has(row.id)) return send(res, 409, { code: "23505" });
-        const violation = rowViolation(row);
-        if (violation) return send(res, 400, { code: "23514", message: violation });
-        episodes.set(row.id, row);
-        return /return=representation/.test(req.headers.prefer || "") ? send(res, 201, [row]) : send(res, 201);
-      }
-      if (req.method === "PATCH" && table === "episodes") {
-        if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episodes" });
-        const targets = filterRows([...episodes.values()], url.searchParams);
-        if (targets.length === 0 || !(isOwner || strangerMayWrite)) return send(res, 200, []); // RLS hides the row, or a precondition failed: zero rows changed
-        const patch = await readJson(req);
-        const changed = [];
-        for (const target of targets) {
-          const next = { ...target, ...patch };
-          const violation = rowViolation(next);
-          if (violation) return send(res, 400, { code: "23514", message: violation });
-          episodes.set(target.id, next);
-          changed.push(next);
-        }
-        return send(res, 200, changed);
-      }
-      if (req.method === "DELETE" && table === "episodes") {
-        if (!isOwner) return send(res, 403, { code: "42501" });
-        const doomed = filterRows([...episodes.values()], url.searchParams);
-        for (const row of doomed) {
-          episodes.delete(row.id);
-          for (const [key, text] of [...transcripts]) if (text.episode_id === row.id && !leaks.noCascade) transcripts.delete(key);
-        }
-        return /return=representation/.test(req.headers.prefer || "") ? send(res, 200, doomed) : send(res, 204);
-      }
+      return send(res, who.kind === "anon" ? 401 : 403, { code: "42501", message: "Cloud Library metadata is read-only to browser clients" });
     }
 
-    // ---- The text of an episode over REST (owner only, like the catalog) ----
-    if (p === "/rest/v1/episode_transcripts") {
-      if (options.noTranscriptTable) return send(res, 404, { code: "PGRST205", message: "Could not find the table 'public.episode_transcripts' in the schema cache" });
+    // ---- The active revision's transcript is read-only and owner-only ----
+    if (p === "/rest/v1/library_transcripts") {
+      if (options.noTranscriptTable) return send(res, 404, { code: "PGRST205", message: "Could not find the table 'public.library_transcripts' in the schema cache" });
       const mayRead = isOwner || (who.kind === "user" && leaks.strangerReadsText);
       if (req.method === "GET") {
-        if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episode_transcripts" });
+        if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table library_transcripts" });
         if (!mayRead) return send(res, 200, []);
         let all = filterRows([...transcripts.values()], url.searchParams).sort((a, b) => transcriptKey(a).localeCompare(transcriptKey(b)));
         const offset = Number(url.searchParams.get("offset") || 0);
@@ -294,35 +260,7 @@ async function startMockSupabase(options = {}) {
         const page = all.slice(offset, offset + limit);
         return send(res, 200, project(page, url.searchParams.get("select")), { "Content-Range": `${page.length ? `${offset}-${offset + page.length - 1}` : "*"}/${all.length}` });
       }
-      if (who.kind === "anon") return send(res, 401, { code: "42501", message: "permission denied for table episode_transcripts" });
-      if (!isOwner) return send(res, req.method === "POST" ? 403 : 200, req.method === "POST" ? { code: "42501", message: "new row violates row-level security policy" } : []);
-      if (req.method === "POST") {
-        const row = await readJson(req);
-        const violation = transcriptViolation(row);
-        if (violation) return send(res, violation.endsWith("_fkey") ? 409 : 400, { code: violation.endsWith("_fkey") ? "23503" : "23514", message: violation });
-        if (transcripts.has(transcriptKey(row))) return send(res, 409, { code: "23505", message: "duplicate key value" });
-        transcripts.set(transcriptKey(row), { ...row, published_at: new Date(clock.now).toISOString() });
-        return /return=representation/.test(req.headers.prefer || "") ? send(res, 201, [row]) : send(res, 201);
-      }
-      if (req.method === "PATCH") {
-        const targets = filterRows([...transcripts.values()], url.searchParams);
-        if (targets.length === 0) return send(res, 200, []);
-        const patch = await readJson(req);
-        const changed = [];
-        for (const target of targets) {
-          const next = { ...target, ...patch };
-          const violation = transcriptViolation(next);
-          if (violation) return send(res, 400, { code: "23514", message: violation });
-          transcripts.set(transcriptKey(target), next);
-          changed.push(next);
-        }
-        return send(res, 200, changed);
-      }
-      if (req.method === "DELETE") {
-        const doomed = filterRows([...transcripts.values()], url.searchParams);
-        for (const row of doomed) transcripts.delete(transcriptKey(row));
-        return /return=representation/.test(req.headers.prefer || "") ? send(res, 200, doomed) : send(res, 204);
-      }
+      return send(res, who.kind === "anon" ? 401 : 403, { code: "42501", message: "Cloud Library transcripts are read-only to browser clients" });
     }
 
     // ---- Storage ----
@@ -404,7 +342,10 @@ async function startMockSupabase(options = {}) {
   return {
     url, publishableKey, clock, log, episodes, transcripts, objects, object: fallback, users, leaks,
     recoveries, allowedRedirects, siteUrl, recoveryFragment, refreshTokens, rawUrls, objectMeta, writes, faults,
-    config: { url, publishableKey, ownerEmail: "owner@example.test", ownerPassword: "owner-password-1", strangerEmail: "stranger@example.test", strangerPassword: "stranger-password-1" },
+    config: {
+      url, publishableKey, ownerEmail: "owner@example.test", ownerPassword: "owner-password-1",
+      strangerEmail: "stranger@example.test", strangerPassword: "stranger-password-1", seedLibraryEpisode
+    },
     // Time passes for the mock only; the checks' `sleep` hook calls this instead of waiting.
     sleep: async (ms) => clock.advance(ms),
     close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); })

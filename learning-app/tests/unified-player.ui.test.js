@@ -685,8 +685,7 @@ test("from a generator handoff: the episode opens paused at the handed-over plac
   });
 });
 
-test("successful scaffold generation opens its text in the unified app without audio controls", async () => {
-  const generatedTitle = "Сгенерировано без звука";
+test("a scaffold without audio is not saved to the Cloud Library", async () => {
   const orchestrator = {
     async generate() {
       return {
@@ -717,71 +716,38 @@ test("successful scaffold generation opens its text in the unified app without a
     }
   };
 
-  await withServer(async ({ open, origin, ids }) => {
+  await withServer(async ({ origin }) => {
+    const before = await (await fetch(`${origin}/api/library/episodes`)).json();
+    const status = await (await fetch(`${origin}/api/cloud-library/status`)).json();
     const response = await fetch(`${origin}/api/generate-episode`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Origin: origin,
+        "Sec-Fetch-Site": "same-origin",
+        "x-cloud-library-token": status.token
+      },
       body: JSON.stringify({ input: { text: "practice", images: [] }, practiceFormat: "auto", targetDurationSec: 300 })
     });
     const generated = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(generated.status, "ok");
-    const page = await open(`/?play=${generated.lessonId}&mode=text#/player`, { storage: { [STORE]: savedState(ids) } });
-    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the generated text-only episode");
-
-    assert.match(text(page), new RegExp(generatedTitle));
-    assert.match(text(page), /Текстовый результат/);
-    assert.match(page.$("#textOnlyNotice").textContent, /Только текст, звука нет/);
-    assert.match(page.$("#now-h").textContent, new RegExp(generatedTitle), "the saved resume episode is not shown instead");
-    assert.equal(page.$("#playBtn"), null);
-    assert.equal(page.$("#seek"), null);
-    assert.equal(page.$("#modeAudio"), null);
-    assert.equal(page.$("#modeText"), null);
-    assert.equal(page.media.plays, 0);
-    assert.equal(page.dom.window.LearningApp.player.getState().currentId, null, "no other episode remains loaded");
-    assert.equal(audioOf(page).getAttribute("src"), null);
-    assert.equal(stored(page).resumeId, ids.drill, "the previous study resume is preserved");
-    page.key("Space");
-    assert.equal(page.media.plays, 0, "keyboard playback shortcuts cannot start another episode");
-    const generatedMenu = page.$(".episode-actions-menu");
-    assert.ok(generatedMenu, "management actions remain available");
-    assert.ok(generatedMenu.querySelector('[data-action="lesson-rename"]'));
-    assert.ok(generatedMenu.querySelector('[data-action="lesson-delete"]'));
-    const location = new URL(page.dom.window.location.href);
-    assert.equal(location.search, "", "the one-time handoff is cleaned");
-    assert.equal(location.hash, `#/player/text-only/${generated.lessonId}`);
-
-    const reloaded = await open(location.pathname + location.search + location.hash, { storage: { [STORE]: savedState(ids) } });
-    await waitFor(() => reloaded.$("#textOnlyNotice") && lineIds(reloaded).length > 0, "the text-only episode after reload");
-    assert.match(reloaded.$("#now-h").textContent, new RegExp(generatedTitle));
-    assert.equal(reloaded.$("#playBtn"), null);
-    assert.equal(reloaded.media.plays, 0);
-    assert.equal(reloaded.dom.window.LearningApp.player.getState().currentId, null);
+    assert.equal(response.status, 500);
+    assert.equal(generated.status, "error");
+    assert.ok(Array.isArray(generated.errorCodes) && generated.errorCodes.length > 0);
+    assert.equal(generated.lessonId, undefined);
+    const episodes = await (await fetch(`${origin}/api/library/episodes`)).json();
+    assert.equal(episodes.episodes.length, before.episodes.length, "an incomplete package is not published");
   }, { plannedEpisodeOrchestrator: orchestrator });
 });
 
-test("a saved text-only episode opens from My lessons without starting another episode", async () => {
+test("local text-only records are not listed in My lessons", async () => {
   await withServer(async ({ open, ids }) => {
     const library = await open("/app/#/lessons");
-    const showTest = await waitFor(() => library.$("#showTest"), "the test-record filter");
-    showTest.click();
-    const link = await waitFor(() => library.$(`a[href="#/player/text-only/${ids.textOnly}"]`), "the text-only lesson link");
-    const page = await open(link.getAttribute("href"), { storage: { [STORE]: savedState(ids) } });
-    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the saved text-only episode");
-
-    assert.equal(page.$("#now-h").textContent, "Только текст", "the saved resume episode is not shown instead");
-    assert.match(page.$("#textOnlyNotice").textContent, /Только текст, звука нет/);
-    assert.equal(page.$("#playBtn"), null);
-    assert.equal(page.media.plays, 0);
-    assert.equal(page.dom.window.LearningApp.player.getState().currentId, null);
-    const savedMenu = page.$(".episode-actions-menu");
-    assert.ok(savedMenu, "management actions remain available");
-    assert.ok(savedMenu.querySelector('[data-action="lesson-rename"]'));
-    assert.ok(savedMenu.querySelector('[data-action="lesson-delete"]'));
+    await waitFor(() => library.$("#libList"), "My lessons");
+    assert.equal(library.$(`[data-episode="${ids.textOnly}"]`), null);
   });
 });
 
-test("direct navigation to a text-only route stops the currently playing episode", async () => {
+test("a legacy text-only route is unavailable and stops the current episode", async () => {
   await withServer(async ({ open, ids }) => {
     const page = await openPlayer(open, ids);
     page.$("#playBtn").click();
@@ -789,7 +755,7 @@ test("direct navigation to a text-only route stops the currently playing episode
     assert.equal(audioOf(page).paused, false);
 
     page.dom.window.location.hash = `#/player/text-only/${encodeURIComponent(ids.textOnly)}`;
-    await waitFor(() => page.$("#textOnlyNotice") && lineIds(page).length > 0, "the directly opened text-only episode");
+    await waitFor(() => text(page).includes("Занятие недоступно"), "the unavailable legacy route");
 
     assert.equal(page.dom.window.LearningApp.player.getState().currentId, null);
     assert.equal(audioOf(page).paused, true);

@@ -195,13 +195,12 @@ async function withApp(options, fn) {
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
     studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
-    publishService: cloud.remote,
+    cloudLibraryRemote: cloud.remote,
     cloudLibraryService: cloud.service
   });
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
-  let cloudStatusReads = 0;
   const media = { loads: [], plays: 0, duration: 100, failing: [] };
   const pageUrl = typeof options.url === "function" ? options.url(ids) : (options.url || "/app/");
   const dom = await JSDOM.fromURL(`${origin}${pageUrl}`, {
@@ -216,29 +215,13 @@ async function withApp(options, fn) {
         window.localStorage.setItem(STORE_KEY, JSON.stringify(options.localStorage(ids)));
       }
       window.fetch = (url, init) => {
-        calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
-        if (options.verifiedCloud && String(url).startsWith("/api/publish/")) {
-          const pathname = new URL(url, origin).pathname;
-          if (pathname === "/api/publish/refresh-status" && options.cloudUnavailable) {
-            return Promise.resolve({ ok: false, json: async () => ({ status: "error" }) });
-          }
-          const currentRead = cloudStatusReads;
-          if (pathname === "/api/publish/refresh-status") cloudStatusReads += 1;
-          const states = options.cloudStates || [];
-          const cloudState = states.length
-            ? states[Math.min(currentRead, states.length - 1)]
-            : (options.cloudState || "not_published");
-          const payload = pathname === "/api/publish/config"
-            ? { status: "ok", configured: options.cloudConfigured !== false, email: "owner@example.test", token: "test-token" }
-            : {
-              status: "ok",
-              session: { signedIn: options.cloudSignedIn !== false, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
-              check: { fresh: options.cloudFresh !== false, at: new Date().toISOString(), error: null },
-              episodes: Object.fromEntries(Object.entries(ids).map(([key, id]) => [id, { state: (options.cloudStatesById && options.cloudStatesById[key]) || cloudState, differs: [] }]))
-            };
-          return Promise.resolve({ ok: true, json: async () => payload });
-        }
-        return fetch(new URL(url, origin), init);
+        const requestInit = { ...(init || {}) };
+        const headers = new Headers(requestInit.headers || {});
+        headers.set("Origin", origin);
+        headers.set("Sec-Fetch-Site", "same-origin");
+        requestInit.headers = headers;
+        calls.push({ method: requestInit.method || "GET", url: String(url), body: requestInit.body ? String(requestInit.body) : null });
+        return fetch(new URL(url, origin), requestInit);
       };
       if (options.beforeParse) {
         options.beforeParse(window);
@@ -300,17 +283,18 @@ const seeded = { seed: seedStandardLibrary };
 test("CloudLibrary canonical rows use verified media and reuse links, block local mutations, and expire visibly", async () => {
   const id = "cloud-11111111-1111-4111-8111-111111111111", rev = "a".repeat(64);
   const switchId = "22222222-2222-4222-8222-222222222222";
-  await withApp({ url: "/app/#/lessons", verifiedCloud: true, beforeParse(win) {
+  await withApp({ url: "/app/#/lessons", beforeParse(win) {
     const fetch = win.fetch;
     win.fetch = (url, init) => {
-      if (url === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
+      if (new URL(url, win.location.origin).pathname === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
         cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
           id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev, switchId,
           requestedTopicIds: [], previousRevision: "b".repeat(64), sourceInputsAvailable: true, previousVersionAvailable: true
         }]
       }) });
       if (url === "/api/cloud-library/status") return Promise.resolve({ ok: true, json: async () => ({
-        consentAccepted: false, pendingIntentCount: 1, corruptQueueCount: 2
+        configured: true, session: { signedIn: true }, consentAccepted: false, localGrantActive: true,
+        pendingIntentCount: 1, corruptQueueCount: 2
       }) });
       return fetch(url, init);
     };
@@ -385,7 +369,7 @@ test("My lessons defaults to cards and switches to the sortable expanded table",
     assert.equal(table.querySelectorAll("tbody tr").length, 3);
     assert.deepEqual(
       [...table.querySelectorAll("thead th")].map((cell) => cell.textContent.trim().replace(/\s*[▲▼]$/, "")),
-      ["", "Тип", "Тема", "Создано", "Текст", "Аудио", "Прослушано", "★", "В облаке"]
+      ["", "Тип", "Тема", "Создано", "Текст", "Аудио", "Прослушано", "★", "Хранилище"]
     );
     assert.ok([...table.querySelectorAll("tbody td")].some((cell) => cell.textContent.trim() === "1 Б"), "text size comes from the existing episode stats");
 
@@ -423,14 +407,12 @@ test("the table link hands off the live playback position, not the last saved ch
 
 test("My lessons keeps frequent actions visible and groups available local actions in a keyboard-accessible menu", async () => {
   await withApp({
-    seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store)),
-    verifiedCloud: true
+    seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store))
   }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     const id = page.ids.managed;
-    const switchButton = await waitFor(() => page.document.querySelector(`[data-episode="${id}"] [data-action="cloud-toggle"]`), "the visible cloud switch");
-    const card = switchButton.closest("article");
+    const card = page.document.querySelector(`[data-episode="${id}"]`);
 
     assert.ok(card.querySelector('[data-action="play"]'), "listening stays on the card");
     assert.ok(card.querySelector('[data-action="fav"]'), "favorite stays on the card");
@@ -520,12 +502,11 @@ test("the canonical player keeps management actions and persists the autoplay pr
   });
 });
 
-test("single local deletion has an explicit local-only confirmation and never calls cloud removal", async () => {
-  await withApp({ seed: seedManagedLesson, verifiedCloud: true }, async (page) => {
+test("single local deletion has an explicit local-only confirmation and never calls a cloud route", async () => {
+  await withApp({ seed: seedManagedLesson }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     const id = page.ids.managed;
-    await waitFor(() => page.document.querySelector(`[data-episode="${id}"] .cloud-badge[data-cloud="not_published"]`), "a verified unpublished cloud status");
     const confirmations = [];
     page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
     page.click(`[data-episode="${id}"] [data-action="lesson-delete"]`);
@@ -533,7 +514,7 @@ test("single local deletion has an explicit local-only confirmation and never ca
     await waitFor(() => !page.document.querySelector(`[data-episode="${id}"]`), "the deleted local card");
     assert.match(confirmations[0], /локальную запись/);
     assert.match(confirmations[0], /Копия в облаке не удаляется/);
-    assert.equal(page.calls.some((call) => /^\/api\/publish\//.test(new URL(call.url, page.origin).pathname) && call.method !== "GET"), false);
+    assert.equal(page.calls.some((call) => /^\/api\/cloud-library\//.test(new URL(call.url, page.origin).pathname) && call.method !== "GET"), false);
   });
 });
 
@@ -953,11 +934,10 @@ test("bulk work temporarily disables row selection", async () => {
 });
 
 test("bulk deletion confirms first and deletes exactly the selected lesson ids", async () => {
-  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
+  await withApp(seeded, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     page.click('[data-action="lib-view"][data-value="table"]');
-    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
     const selectedIds = [page.ids.both, page.ids.tara];
     for (const id of selectedIds) {
       const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
@@ -992,10 +972,9 @@ test("bulk deletion confirms first and deletes exactly the selected lesson ids",
 });
 
 test("bulk deletion removes selected queue items and skips any episode that becomes active", async () => {
-  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
+  await withApp(seeded, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
-    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
     page.app.player.playEpisode(page.ids.review);
     page.app.player.enqueue(page.ids.both);
     page.app.player.enqueue(page.ids.tara);

@@ -424,21 +424,26 @@
       setStatus("");
     } catch (error) {
       if (epoch !== sessionEpoch) return;
-      rows = [];
-      renderList();
-      player.stop(false, true);
-      hideNow(true);
-      clearEpisodeDetails();
       if (error.status === 401 || !sessionStore.get()) {
+        rows = [];
+        renderList();
+        player.stop(false, true);
+        hideNow(true);
+        clearEpisodeDetails();
         if (error.code === "network") {
           setLibraryState(rows.length ? "list" : "error", text.loadOffline);
         } else {
           sessionEnded();
         }
-      } else if (rows.length) {
+      } else if (hadRows && error.code === "network") {
         setLibraryState("list");
-        setStatus(error.code === "network" ? text.refreshFailed : text.loadFailed, true);
+        setStatus(text.refreshFailed, true);
       } else {
+        rows = [];
+        renderList();
+        player.stop(false, true);
+        hideNow(true);
+        clearEpisodeDetails();
         setLibraryState("error", error.code === "network" ? text.loadOffline : text.loadFailed);
       }
     } finally {
