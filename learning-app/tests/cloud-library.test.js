@@ -68,6 +68,34 @@ test("a sign-in that is valid, or busy with a running job, is shown as current",
   assert.deepEqual([busy.signedIn(), busy.fresh()], [true, true]);
 });
 
+test("a 30-day remembered session schedules bounded expiry checks without polling", async (t) => {
+  let now = Date.now();
+  const deadline = now + 30 * 24 * 60 * 60 * 1000;
+  const server = stubServer({ signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: iso(deadline) }, now);
+  let timer;
+  t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    timer = { callback, delay, unref() {} };
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", () => {});
+
+  const cloud = create({ fetchImpl: server.fetchImpl, onChange() {}, now: () => now });
+  await cloud.load();
+  const initialCalls = server.calls.length;
+  assert.equal(timer.delay, 2147483647);
+
+  now += timer.delay;
+  timer.callback();
+  assert.equal(server.calls.length, initialCalls, "an intermediate timer must not poll the server");
+  assert.equal(timer.delay, deadline - now + 50);
+
+  server.answers.session = { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null };
+  now += timer.delay;
+  await timer.callback();
+  assert.ok(server.calls.slice(initialCalls).includes("GET /api/publish/cloud-status"), "the expiry triggers a server check");
+  assert.equal(cloud.signedIn(), false);
+});
+
 test("when the idle time runs out the page asks the server again and redraws", async () => {
   const now = Date.now();
   const server = stubServer({ signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: iso(now + 120), maxExpiresAt: iso(now + 3600000) }, now);

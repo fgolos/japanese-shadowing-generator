@@ -67,7 +67,7 @@ On a wide (desktop) window, «Мои занятия» shows a compact bar and a 
 
 | Bar | Meaning |
 | --- | --- |
-| «Облако iPhone: вход не выполнен. Статусы не проверены.» + «Войти в облако» | The default after every start of the app. Nothing has been asked of the cloud. |
+| «Облако iPhone: вход не выполнен. Статусы не проверены.» + «Войти в облако» | При первом входе или когда 30-дневный срок закончился. Ничего не запрашивается до явного входа. |
 | «…вы вошли как fgolos@gmail.com. Статусы проверены в 14:05.» + «Обновить статусы», «Выйти из облака» | Signed in, and the badges below come from a catalog read made in this sign-in. |
 | «Статусы устарели: последняя проверка в 14:05.» | Not signed in any more, or the last refresh failed: the badges are the result of that earlier check. |
 
@@ -118,18 +118,31 @@ longer playable; the server still checks the selected episode and removal confir
   to your own PC (loopback), used for that one sign-in and not kept. After that, you can publish or verify **several different
   episodes** with no password. Each episode still gets its own approval and reviewed plan. The «Мои занятия» switch can run these
   steps automatically after your explicit click; the player’s full dialog still asks you to review and confirm each step.
-- The Supabase session (access and refresh tokens) lives **only in server memory**. It is never written to a file, `localStorage`,
-  a cookie, a URL, a log or an environment variable, and the browser never receives it. The browser holds only the per-run local
-  token that the security guard below requires.
-- Bounded lifetime: **30 minutes without activity** or **8 hours in total**, whichever comes first; also when the app stops.
-  Restarting the app (or Windows) always means signing in again. There is no persistent login.
-- «Выйти из облака» signs out at Supabase (the refresh token stops working) and forgets the session.
+- The current Supabase session lives in server memory. If «Запомнить вход на 30 дней» is selected, Windows also stores an
+  encrypted DPAPI copy under the current Windows user's local application data, outside the library, publication folder and its
+  backups. The file is scoped to this project checkout, Supabase project and configured owner. The password is never persisted.
+- A remembered session's deadline is established only after successful owner verification and is not extended by token refresh.
+  The desktop UI, canonical-library identity and restore path all use that same deadline. A transient network/service error does
+  not erase the protected copy or report the account as revoked; owner verification must succeed online before a restored session
+  can be used. Temporary desktop login keeps the existing 30-minute idle and 8-hour maximum limits.
+- The iPhone listener stores a remembered session in browser `localStorage` with its fixed 30-day deadline; temporary login stays
+  in that tab's `sessionStorage`. Browser storage is readable by JavaScript running on this origin, so it is not an OS vault,
+  HttpOnly cookie or protection against a successful same-origin script injection. Tabs coordinate refresh and observe logout;
+  logging out a temporary tab does not delete a separate remembered session.
+- Temporary login: **30 minutes without activity** or **8 hours in total**, whichever comes first.
+- Remembered login: the 30-calendar-day marker starts on explicit successful sign-in and is not reset by access-token refresh. Restarting Windows, the app or the listener restores it, while a temporary login is not restored.
+- On desktop, a canonical-library request after restart also triggers the guarded restore; if it is temporarily unavailable, the account bar offers «Повторить восстановление». On iPhone, a transient startup refresh error with a retained session opens the library and its existing retry control.
+- «Выйти из облака» immediately attempts to clear local credentials on both desktop and iPhone, and asks Supabase to revoke the session.
+  An in-flight remembered-session refresh revokes its rotated session before releasing the shared tab lock. If remote revocation
+  cannot be confirmed, the UI reports that explicitly; Supabase may retain the refresh token, which can be revoked there if needed.
+  If desktop protected-storage removal and remote revocation both fail, the warning reports both risks: remembered credentials may
+  remain locally and the Supabase session may remain active.
 - **Never under a running job.** A plan, an upload, a verification or a status refresh keeps the sign-in busy: logout and cancel are
   refused (`PUBLISH_BUSY`), the idle and the absolute limits wait, and they end the sign-in right after the work is over. A failed job
   keeps the sign-in (and its plan, for a retry) until the normal idle limit.
-- The access token is refreshed by the Supabase client shortly before it expires. If Supabase has ended the session meanwhile
-  (for example a sign-out elsewhere), the sign-in ends cleanly and the screen asks for the password again; the error is never
-  presented as a wrong password.
+- The access token is refreshed by the Supabase client shortly before it expires. A temporary network error preserves a
+  remembered session for retry. If Supabase definitively rejects it (for example, because it was revoked elsewhere), the
+  protected copy is cleared and the screen asks for the password again; the error is never presented as a wrong password.
 - The page knows the expiry times: when they pass, the bar and the badges switch to «вход не выполнен» and the historical labels by themselves (and the
   page asks the server again), and again when you come back to the tab. A job that fails after the cloud may have changed re-reads the catalog; if that
   fails too, the statuses are marked as historical rather than live.

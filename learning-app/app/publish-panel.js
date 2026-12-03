@@ -173,6 +173,7 @@
         + "<p>" + intro + "</p>"
         + "<label for=\"pubPassword\" class=\"label\">Пароль</label>"
         + "<input id=\"pubPassword\" class=\"input\" type=\"password\" autocomplete=\"new-password\" autocapitalize=\"off\" spellcheck=\"false\" required>"
+        + "<label class=\"check-row\"><input id=\"pubRemember\" type=\"checkbox\" checked> Запомнить вход на 30 дней</label>"
         + "<div class=\"actions\"><button type=\"submit\" class=\"btn btn-primary\"" + (view.busy ? " disabled" : "") + ">" + (view.busy ? busyLabel : submitLabel) + "</button>"
         + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\"" + (view.busy ? " disabled" : "") + ">Закрыть</button></div></form>";
     }
@@ -189,12 +190,12 @@
           + "<button type=\"button\" class=\"btn btn-quiet\" data-pub=\"close\"" + (view.busy ? " disabled" : "") + ">Закрыть</button></div>";
       }
       return head + passwordForm("Войти и составить план", "Входим…",
-        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. Дальше вы увидите план; пока ничего не отправляется и не меняется.");
+        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Можно запомнить вход на 30 дней для этого Windows-пользователя. Дальше вы увидите план; пока ничего не отправляется и не меняется.");
     }
 
     function loginHtml() {
       return passwordForm("Войти в облако", "Входим…",
-        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Пароль нужен один раз, пока приложение запущено: он нигде не сохраняется и не показывается. После входа статусы занятий проверятся по облаку, а публиковать можно без пароля.");
+        "Вход как владелец: <strong>" + esc(config.email) + "</strong>. Можно запомнить вход на 30 дней для этого Windows-пользователя. После входа статусы занятий проверятся по облаку.");
     }
 
     function quickLoginHtml() {
@@ -510,7 +511,7 @@
       show("quick-planning", { busy: wanted.password ? "login" : "plan", message: "" });
       try {
         if (wanted.password) {
-          await cloud.login(wanted.password);
+          await cloud.login(wanted.password, wanted.remember);
           await cloud.refresh();
         }
         const payload = await request("POST", "/api/publish/unpublish-plan", {
@@ -633,7 +634,7 @@
     }
 
     // `password` only when signing in; with the owner already signed in, planning needs none.
-    async function plan(password) {
+    async function plan(password, remember) {
       if (!password && !cloud.signedIn()) {
         if (view.quick) {
           show("login", { busy: "", message: "Войдите в облако, чтобы продолжить." });
@@ -645,7 +646,7 @@
       show(view.quick ? "quick-planning" : "ready", { busy: password ? "login" : "plan", message: "" });
       try {
         if (password) {
-          await cloud.login(password);
+          await cloud.login(password, remember);
           await cloud.refresh(); // the first live check of the cloud: every card's status
           if (view.quick) {
             view.busy = "plan";
@@ -679,10 +680,10 @@
     }
 
     // The sign-in dialog opened from the account bar (no episode).
-    async function signInOnly(password) {
+    async function signInOnly(password, remember) {
       show("login", { busy: "login", message: "" });
       try {
-        await cloud.login(password);
+        await cloud.login(password, remember);
         await cloud.refresh();
         await close(true);
       } catch (error) {
@@ -722,7 +723,7 @@
       show(wanted.password ? "remove-login" : "remove-planning", { busy: wanted.password ? "login" : "plan", message: "", job: null });
       try {
         if (wanted.password) {
-          await cloud.login(wanted.password);
+          await cloud.login(wanted.password, wanted.remember);
           await cloud.refresh(); // the first live check of the cloud: every card's status
           show("remove-planning", { busy: "plan" });
         }
@@ -936,12 +937,13 @@
         const field = overlay.querySelector("#pubPassword");
         const password = field ? field.value : "";
         if (!password) return;
+        const remember = overlay.querySelector("#pubRemember")?.checked !== false;
         field.value = ""; // the password lives only in this local variable, for this one call
-        if (view.quick && view.quickIntent === "remove") quickRemovePlan({ password: password });
-        else if (view.mode === "remove") removePlan({ password: password });
-        else if (view.step === "login" && view.quick) plan(password);
-        else if (view.step === "login") signInOnly(password);
-        else plan(password);
+        if (view.quick && view.quickIntent === "remove") quickRemovePlan({ password: password, remember });
+        else if (view.mode === "remove") removePlan({ password: password, remember });
+        else if (view.step === "login" && view.quick) plan(password, remember);
+        else if (view.step === "login") signInOnly(password, remember);
+        else plan(password, remember);
       });
     }
 

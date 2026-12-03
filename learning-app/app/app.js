@@ -224,8 +224,11 @@
       return "";
     }
     const s = cloud.state;
-    const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>" : "вход не выполнен";
-    const status = s.working === "refresh" ? "Проверяем облако…" : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
+    const who = cloud.signedIn() ? "вы вошли как <strong>" + esc(s.session.email) + "</strong>"
+      : s.session.restoreUnavailable ? "сохранённый вход не проверен" : "вход не выполнен";
+    const status = s.working === "refresh" ? "Проверяем облако…"
+      : s.session.restoreUnavailable ? "Нет связи с Supabase; сохранённый вход не удалён."
+        : s.canonicalOnly ? "Единая библиотека занятий." : cloud.summary();
     let cloudLibraryHtml = "";
     if (s.cloudLibrary && s.cloudLibrary.enabled) {
       cloudLibraryHtml = s.cloudLibrary.consentAccepted || s.cloudLibrary.localGrantActive
@@ -254,6 +257,9 @@
     return "<span class=\"cloud-line\"><strong>Облако iPhone:</strong> " + who + ". <span class=\"cloud-sum" + (cloud.fresh() ? "" : " is-stale") + "\">" + esc(status) + "</span>"
       + (s.message ? " <span class=\"cloud-msg\" role=\"status\">" + esc(s.message) + "</span>" : "") + "</span>"
       + "<span class=\"cloud-actions\">"
+      + (s.session.restoreUnavailable
+        ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">Повторить восстановление</button>"
+        : "")
       + (cloud.signedIn()
         ? "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-refresh\"" + (s.working ? " disabled" : "") + ">" + (s.canonicalOnly ? "Обновить библиотеку" : "Обновить статусы") + "</button>"
           + "<button type=\"button\" class=\"btn btn-quiet btn-small\" data-action=\"cloud-logout\"" + (s.working ? " disabled" : "") + ">Выйти из облака</button>"

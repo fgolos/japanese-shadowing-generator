@@ -1,7 +1,8 @@
 "use strict";
 
 // Learning app: the cloud side of the desktop library (issues #51 and #46). It talks to the local server's
-// /api/publish/* endpoints, which hold the owner's Supabase sign-in IN SERVER MEMORY. This module keeps only
+// /api/publish/* endpoints, which keep the owner's current Supabase session in memory and, when requested,
+// a DPAPI-protected copy for 30-day restore. This module keeps only
 // what the screen needs: whether publishing is set up, the sign-in state (an e-mail and expiry times, never a
 // password or token), and the cloud status of each local episode.
 //
@@ -59,7 +60,7 @@
       email: null,
       destinationHost: null,
       listenerUrl: null,
-      session: { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null },
+      session: { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false },
       check: { fresh: false, at: null, error: null },
       episodes: {},
       working: "",            // "refresh" | "login" | "logout" while one of them runs
@@ -110,9 +111,17 @@
       expiryTimer = null;
       const s = state.session;
       if (!s.signedIn || s.busy) return;
-      const due = Math.min(Date.parse(s.idleExpiresAt) || Infinity, Date.parse(s.maxExpiresAt) || Infinity) - clock();
+      const deadline = Math.min(Date.parse(s.idleExpiresAt) || Infinity, Date.parse(s.maxExpiresAt) || Infinity);
+      const due = deadline - clock();
       if (!Number.isFinite(due)) return;
-      expiryTimer = setTimeout(function () { expiryTimer = null; load(); }, Math.max(due, 0) + 50);
+      expiryTimer = setTimeout(function () {
+        expiryTimer = null;
+        if (clock() < deadline) {
+          watchExpiry();
+        } else {
+          return load();
+        }
+      }, Math.min(2147483647, Math.max(due, 0) + 50));
       if (expiryTimer && expiryTimer.unref) expiryTimer.unref(); // under Node (tests) a pending timer must not keep the process alive
     }
 
@@ -182,15 +191,15 @@
         const payload = await request("POST", "/api/publish/refresh-status", {});
         apply(payload);
         await loadCloudLibrary();
-        if (!signedIn()) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
+        if (!signedIn() && !state.session.restoreUnavailable) state.message = "Вход в облако закончился. Войдите заново, чтобы проверить статусы.";
         else if (payload.check.error) state.message = "Нет связи с облаком: показаны данные последней проверки.";
       });
     }
 
     // The password is read by the caller from its field and handed over here once; it is not stored.
-    async function login(password) {
+    async function login(password, remember = true) {
       await loadConfig();
-      const payload = await request("POST", "/api/publish/login", { password: password });
+      const payload = await request("POST", "/api/publish/login", { password: password, remember: remember !== false });
       state.session = payload.session;
       state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
       onChange();
@@ -201,18 +210,28 @@
       return payload.session;
     }
 
+    function sessionEnded(session) {
+      state.session = session || { signedIn: false, email: null, busy: false, idleExpiresAt: null, maxExpiresAt: null, restoreUnavailable: false };
+      state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
+      if (typeof window !== "undefined" && window.BroadcastChannel) {
+        const signal = new window.BroadcastChannel("learning-owner-session");
+        signal.postMessage("ended");
+        signal.close();
+      }
+      watchExpiry();
+      onChange();
+    }
+
     function logout() {
       return work("logout", async function () {
-        const payload = await request("POST", "/api/publish/logout", {});
-        state.session = payload.session;
-        if (typeof window !== "undefined" && window.BroadcastChannel) {
-          const signal = new window.BroadcastChannel("learning-owner-session");
-          signal.postMessage("ended");
-          signal.close();
+        let payload;
+        try {
+          payload = await request("POST", "/api/publish/logout", {});
+        } catch (error) {
+          if (error && ["PUBLISH_REMOTE_SIGNOUT", "PUBLISH_LOGOUT_INCOMPLETE"].includes(error.code)) sessionEnded(null);
+          throw error;
         }
-        state.cloudLibrary = { enabled: state.cloudLibrary.enabled, consentAccepted: false, pendingOperations: [] };
-        onChange();
-        watchExpiry();
+        sessionEnded(payload.session);
         apply(await request("GET", "/api/publish/cloud-status"));
       });
     }

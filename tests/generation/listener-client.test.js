@@ -31,6 +31,28 @@ test("only browser-safe keys are accepted: publishable and legacy anon", () => {
   }
 });
 
+test("transient session-restore failures are retryable, but definitive auth failures are not", () => {
+  for (const error of [
+    { code: "network" },
+    { code: "refresh_lock", status: 0 },
+    { status: 408 },
+    { status: 429 },
+    { status: 500 },
+    { status: 503 }
+  ]) {
+    assert.equal(lite.isTransientSessionError(error), true, JSON.stringify(error));
+  }
+  for (const error of [
+    { status: 400 },
+    { status: 401 },
+    { status: 403 },
+    { status: 404 },
+    { code: "storage", status: 0 }
+  ]) {
+    assert.equal(lite.isTransientSessionError(error), false, JSON.stringify(error));
+  }
+});
+
 test("the project URL must be https (loopback http allowed for the local mock) with no credentials or query", () => {
   assert.equal(lite.normalizeProjectUrl("https://abc.supabase.co/"), "https://abc.supabase.co");
   assert.equal(lite.normalizeProjectUrl("http://127.0.0.1:5000"), "http://127.0.0.1:5000");
@@ -172,7 +194,7 @@ test("sign-out clears the local session even when the network is down", async ()
     const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: flaky });
     await client.signIn("owner@example.test", "owner-password-1");
     down = true;
-    await client.signOut();
+    await assert.rejects(client.signOut(), (error) => error.code === "network");
     assert.equal(await client.getSession(), null);
   });
 });

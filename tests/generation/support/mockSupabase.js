@@ -153,6 +153,8 @@ async function startMockSupabase(options = {}) {
       if (fault.hold) {
         fault.entered = true;
         await fault.hold;
+        if (fault.drop) { req.socket.destroy(); return; }
+        if (fault.status || fault.body) return send(res, fault.status || 500, fault.body || { error: "injected failure" });
       } else if (fault.drop) { req.socket.destroy(); return; }
       if (!fault.hold) return send(res, fault.status || 500, fault.body || { error: "injected failure" });
     }
@@ -171,6 +173,7 @@ async function startMockSupabase(options = {}) {
       }
       const entry = refreshTokens.get(body.refresh_token);
       if (!entry || entry.revoked) return send(res, 400, { error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" });
+      entry.revoked = true;
       return send(res, 200, issue(entry.user, { expiresIn: accessTokenSeconds }));
     }
     if (p === "/auth/v1/logout" && req.method === "POST") {

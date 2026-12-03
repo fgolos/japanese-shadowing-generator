@@ -32,7 +32,7 @@ async function openOwnerSession({ remote, email, password }) {
     await remote.assertOwner(userId);
     return { origin: remote.baseUrl, ownerUserId: userId };
   } catch (error) {
-    await remote.signOut();
+    await remote.signOut({ clearPersistent: false });
     throw error;
   }
 }

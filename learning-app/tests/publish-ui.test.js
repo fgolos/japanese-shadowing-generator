@@ -13,6 +13,7 @@ const path = require("node:path");
 const { JSDOM, VirtualConsole } = require("jsdom");
 
 const { createAppServer } = require("../../server/index");
+const { createPublishService } = require("../../server/cloudPublish/uiService");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
@@ -50,7 +51,7 @@ async function waitFor(check, description, timeoutMs = 8000) {
   }
 }
 
-async function withApp(fn, { width = 1280, config = {}, configured = true, includeScaffold = false } = {}) {
+async function withApp(fn, { width = 1280, config = {}, configured = true, includeScaffold = false, persistentStore } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "publish-panel-"));
   const libraryRoot = path.join(base, "library");
   const libraryStore = createLibraryStore({ libraryRoot });
@@ -63,10 +64,22 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
   };
   if (configured) Object.assign(env, { SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey, CLOUD_PUBLISH_EMAIL: "owner@example.test" });
   else for (const key of ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "CLOUD_PUBLISH_EMAIL"]) delete env[key];
-  const server = createAppServer({
+  const serverOptions = {
     env, libraryStore, artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study.json") })
-  });
+  };
+  if (persistentStore) {
+    serverOptions.publishService = createPublishService({
+      libraryStore: Object.assign(Object.create(libraryStore), {
+        listLessons: () => libraryStore.listLessons({ localOnly: true })
+      }),
+      approvalStore: createApprovalStore({ env, libraryRoot }),
+      env,
+      now: () => mock.clock.now,
+      persistentStore
+    });
+  }
+  const server = createAppServer(serverOptions);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
@@ -98,7 +111,7 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
     const passwordSignInsAtStart = mock.rawUrls.filter((url) => url.includes("grant_type=password")).length;
     const page = {
       signInsAtStart: mock.log.filter((line) => line.startsWith("POST /auth")).length,
-      origin, ids, calls, mock, dom, document, base, libraryStore, libraryRoot, env,
+      origin, ids, calls, mock, dom, document, base, libraryStore, libraryRoot, env, publishService: serverOptions.publishService,
       approvalStore: createApprovalStore({ env, libraryRoot }),
       dialog: () => document.querySelector("[data-publish-overlay]"),
       dialogText: () => (page.dialog() ? page.dialog().textContent.replace(/\s+/g, " ") : ""),
@@ -144,6 +157,8 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
         await page.see(/Войти и составить план/);
         const field = document.getElementById("pubPassword");
         field.value = password;
+        const remember = document.getElementById("pubRemember");
+        if (remember) remember.checked = false;
         field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       },
       nonGetCalls: () => calls.filter((c) => c.method !== "GET"),
@@ -185,6 +200,8 @@ async function withApp(fn, { width = 1280, config = {}, configured = true, inclu
       async fillPassword(password) {
         const field = await waitFor(() => document.getElementById("pubPassword"), "the password field");
         field.value = password;
+        const remember = document.getElementById("pubRemember");
+        if (remember) remember.checked = false;
         field.form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       },
       // The whole dialog journey for one episode: approve if needed, sign in if needed, plan, publish, close.
@@ -750,6 +767,97 @@ test("signing in from the account bar checks the cloud once and shows live statu
     assert.ok(!page.dom.serialize().includes(PASSWORD), "the password is nowhere in the page");
     assert.deepEqual(page.mock.writes, [], "signing in and checking write nothing");
   });
+});
+
+test("a remembered desktop session can retry startup restoration without asking for its password", async () => {
+  let saved = null;
+  let rememberUntil = null;
+  const persistentStore = {
+    enable() {},
+    async get() { return saved; },
+    async set(session, options = {}) {
+      saved = session;
+      if (options.explicitSignIn) rememberUntil = Date.now() + 30 * 24 * 60 * 60 * 1000;
+      return true;
+    },
+    async clear() { saved = null; rememberUntil = null; },
+    getRememberUntil() { return rememberUntil; }
+  };
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    const field = await waitFor(() => page.document.getElementById("pubPassword"), "the password field");
+    field.value = PASSWORD;
+    page.document.getElementById("pubRemember").checked = true;
+    field.form.dispatchEvent(new page.dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => !page.dialog(), "the dialog to close after signing in");
+    await page.seeBar(/вы вошли как owner@example\.test/);
+    const passwordSignIns = page.passwordSignIns();
+
+    await page.publishService.closeAll();
+    page.mock.faults.push({
+      match: (method, p) => method === "GET" && p === "/rest/v1/app_owner",
+      times: 1,
+      status: 503
+    });
+    page.document.dispatchEvent(new page.dom.window.Event("visibilitychange"));
+    await page.seeBar(/сохранённый вход не проверен/);
+    assert.deepEqual(page.barButtons(), ["Повторить восстановление", "Войти в облако"]);
+
+    await page.clickBar("Повторить восстановление");
+    await page.seeBar(/вы вошли как owner@example\.test/);
+    assert.equal(page.passwordSignIns(), passwordSignIns, "restoration retry does not submit the password again");
+  }, { persistentStore });
+});
+
+test("a remote logout failure leaves the page signed out and explains that revocation was not confirmed", async () => {
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    await page.fillPassword(PASSWORD);
+    await waitFor(() => !page.dialog(), "the dialog to close after signing in");
+
+    page.mock.faults.push({
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      times: 1,
+      status: 503
+    });
+    await page.clickBar("Выйти из облака");
+    await page.seeBar(/Локальный вход удалён, но Supabase не подтвердил выход/);
+    assert.deepEqual(page.barButtons(), ["Войти в облако"]);
+    assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked));
+  });
+});
+
+test("combined logout failures leave the page signed out and explain both remaining session risks", async () => {
+  const stored = { session: null };
+  const persistentStore = {
+    enable() {},
+    async get() { return stored.session; },
+    async set(session) { stored.session = session; return true; },
+    async clear() { throw new Error("synthetic protected-storage failure"); },
+    getRememberUntil() { return Date.now() + 30 * 24 * 60 * 60 * 1000; }
+  };
+  await withApp(async (page) => {
+    await page.clickBar("Войти в облако");
+    await page.see(/Вход в облако/);
+    const field = await waitFor(() => page.document.getElementById("pubPassword"), "the password field");
+    field.value = PASSWORD;
+    page.document.getElementById("pubRemember").checked = true;
+    field.form.dispatchEvent(new page.dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => !page.dialog(), "the dialog to close after signing in");
+
+    page.mock.faults.push({
+      match: (method, p) => method === "POST" && p === "/auth/v1/logout",
+      times: 1,
+      status: 503
+    });
+    await page.clickBar("Выйти из облака");
+    await page.seeBar(/Не удалось удалить запомненный вход, а Supabase не подтвердил выход/);
+    assert.deepEqual(page.barButtons(), ["Войти в облако"]);
+    assert.ok(stored.session, "the failed protected-storage clear can leave remembered credentials");
+    assert.ok([...page.mock.refreshTokens.values()].some((entry) => !entry.revoked));
+  }, { persistentStore });
 });
 
 test("one password serves two different episodes in a row, and both end up «Опубликовано»", async () => {

@@ -120,7 +120,7 @@ function parseContentRange(value) {
   return m ? { from: m[1] === undefined ? null : Number(m[1]), to: m[2] === undefined ? null : Number(m[2]), total: Number(m[3]) } : null;
 }
 
-function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity }) {
+function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs, transferTimeoutMs, preparedIdentity, persistentStore, now }) {
   let base;
   let key;
   try {
@@ -145,15 +145,50 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   // Every call to the server goes through here: no redirects, a timeout, and network failures
   // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
   const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-  const newClient = () => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout) });
+  const newClient = (store) => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout), store, now });
   let client = newClient();
+  let memorySession = null;
+  let persistenceVerified = false;
+  const memoryStore = {
+    get: () => memorySession,
+    set: async (session) => {
+      const previous = memorySession;
+      if (persistentStore && persistenceVerified && previous &&
+        (previous.access_token !== session.access_token || previous.refresh_token !== session.refresh_token)) {
+        let persisted;
+        try {
+          persisted = await persistentStore.set(session, { refresh: true });
+        } catch {
+          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be updated in protected storage.");
+        }
+        if (persisted === false) throw new PublishError(CODES.AUTH, "The remembered sign-in has expired.");
+      }
+      memorySession = session;
+    },
+    clear: () => { memorySession = null; }
+  };
   let sessionEpoch = randomUUID();
   const checkEpoch = epoch => {
     if (epoch !== sessionEpoch) throw new PublishError(CODES.AUTH, "The owner session changed.");
   };
 
+  async function currentSession() {
+    try {
+      return await client.getSession();
+    } catch (error) {
+      if (error instanceof PublishError) throw error;
+      if (error && (error.code === "network" || [408, 425, 429].includes(error.status) || error.status >= 500)) {
+        throw new PublishError(CODES.NETWORK, "Supabase is temporarily unavailable; the remembered sign-in was kept.");
+      }
+      if (error && [400, 401, 403].includes(error.status)) {
+        throw new PublishError(CODES.AUTH, "The Supabase sign-in is no longer valid.");
+      }
+      throw new PublishError(CODES.HTTP, "The Supabase sign-in could not be checked.");
+    }
+  }
+
   async function token() {
-    const session = await client.getSession().catch(() => null);
+    const session = await currentSession();
     if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
     return session.access_token;
   }
@@ -200,7 +235,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   async function signIn(email, password) {
     const epoch = sessionEpoch = randomUUID();
-    client = newClient();
+    memorySession = null;
+    client = newClient(memoryStore);
     try {
       const session = await client.signIn(email, password);
       checkEpoch(epoch);
@@ -212,17 +248,65 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     }
   }
 
-  const signOut = () => {
+  async function persistVerifiedSession({ explicitSignIn = false, previousSession = null } = {}) {
+    const session = await currentSession();
+    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available.");
+    if (persistentStore) {
+      const unchanged = previousSession &&
+        previousSession.access_token === session.access_token &&
+        previousSession.refresh_token === session.refresh_token;
+      if (!unchanged) {
+        let persisted;
+        try {
+          persisted = await persistentStore.set(session, { explicitSignIn, refresh: !explicitSignIn });
+        } catch {
+          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+        }
+        if (persisted === false) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+      }
+      persistenceVerified = true;
+    }
+    return session;
+  }
+
+  const signOut = async ({ clearPersistent = true } = {}) => {
     const old = client;
-    client = newClient();
+    client = newClient(memoryStore);
     sessionEpoch = randomUUID();
-    return old.signOut().catch(() => null);
+    let clearError = null;
+    if (persistentStore && clearPersistent) {
+      try { await persistentStore.clear(); } catch { clearError = true; }
+    }
+    let remoteError = null;
+    try { await old.signOut(); } catch (error) { remoteError = error; }
+    memorySession = null;
+    if (clearError && remoteError) {
+      throw new PublishError(CODES.LOGOUT_INCOMPLETE, "The remembered sign-in could not be removed from protected storage, and Supabase did not confirm remote sign-out.");
+    }
+    if (clearError) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be removed from protected storage.");
+    if (remoteError) {
+      throw new PublishError(CODES.REMOTE_SIGNOUT, "Local sign-in credentials were cleared, but Supabase did not confirm remote sign-out.");
+    }
   };
+
+  const restoreSession = (session) => {
+    memorySession = session;
+    persistenceVerified = false;
+    client = newClient(memoryStore);
+    sessionEpoch = randomUUID();
+  };
+
+  const getSession = () => currentSession();
 
   // The signed-in user must be THE owner: the only visible app_owner row is their own.
   async function assertOwner(userId) {
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
-    if (!r.ok) throw fail("check the owner record", r);
+    if (!r.ok) {
+      if (r.status === 408 || r.status === 425 || r.status === 429 || r.status >= 500) {
+        throw new PublishError(CODES.NETWORK, "The project owner could not be checked because Supabase is temporarily unavailable.");
+      }
+      throw fail("check the owner record", r);
+    }
     const rows = r.json();
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId ||
       (preparedIdentity && preparedIdentity.ownerId !== userId)) {
@@ -448,7 +532,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   async function getCloudLibraryIdentity(binding) {
     const epoch = sessionEpoch;
-    const session = await client.getSession().catch(() => null);
+    const session = await currentSession();
     if (!session?.user?.id) throw new PublishError(CODES.AUTH, "Cloud library requires an owner session.");
     const r = await call("GET", "/rest/v1/app_owner?select=user_id", { epoch });
     if (!r.ok) throw libraryResponseError(r) || fail("check the CloudLibrary owner", r);
@@ -737,7 +821,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   return {
-    baseUrl: base, signIn, signOut, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
+    baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
     insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
     listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
     getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,
