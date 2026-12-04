@@ -11,6 +11,7 @@
     "test:m2": "node --test \"tests/generation/*.test.js\"",
     "test": "npm run test:m1 && npm run test:m2",
     "test:eval": "node --test \"evaluation/tests/*.test.js\"",
+    "library:setup": "node scripts/setup-library-runtime.js",
     "library:backup": "node scripts/library-backup.js",
     "eval:dry-run": "node evaluation/src/cli.js dry-run",
     "eval:run": "node evaluation/src/cli.js run",

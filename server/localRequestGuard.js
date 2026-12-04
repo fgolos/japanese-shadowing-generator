@@ -29,7 +29,8 @@ function newToken() {
 
 function sameToken(expected, given) {
   if (typeof expected !== "string" || typeof given !== "string" || expected.length !== given.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(given));
+  const left = Buffer.from(expected), right = Buffer.from(given);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
 // -> { ok: true } or { ok: false, reason } where reason is a short code for logs and tests.

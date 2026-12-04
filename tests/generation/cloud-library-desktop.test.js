@@ -6,7 +6,7 @@ const { randomUUID, createHash } = require("node:crypto");
 const http = require("node:http");
 const { createAppServer } = require("../../server/index");
 const { createCanonicalDesktop } = require("../../server/cloudLibrary/canonicalDesktop");
-const { canonicalRuntime } = require("../../server/config/canonicalRuntime");
+const { resolveLibraryRuntime } = require("../../server/config/libraryRuntime");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -64,27 +64,58 @@ test("CloudLibrary cache hit requires live identity, expires, rejects changed by
   } finally { desktop.clear(); }
 });
 
-test("prepared runtime discovery is independent of APP_MODE and migrates only a matching verified marker", async t => {
-  const base = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-runtime-discovery-"));
+test("an explicit runtime retains identity, context and pending files in either generation mode", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-runtime-"));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const f = fixture();
   const root = path.join(base, "owner-selected-root");
   const repo = path.resolve(__dirname, "../..");
-  const runtime = require("../../server/config/canonicalRuntime");
-  runtime.initializeCanonicalRuntime(root, [repo], null, f.id);
-  const env = { APP_MODE: "mock", LOCALAPPDATA: base, SUPABASE_URL: f.id.projectId };
-  const resolved = runtime.canonicalRuntime(env, repo);
-  assert.equal(resolved.LIBRARY_ROOT, path.join(root, "staging"));
-  assert.deepEqual(resolved.preparedIdentity, { projectId: f.id.projectId, ownerId: f.id.ownerId });
-  assert.throws(() => runtime.canonicalRuntime({ ...env, SUPABASE_URL: "https://other.invalid" }, repo),
-    /Configured project differs/);
+  const runtime = require("../../server/config/libraryRuntime");
+  const { SEED_STUDY_CONTEXT } = require("../../server/studyContextStore");
+  const context = Buffer.from(JSON.stringify({ ...SEED_STUDY_CONTEXT, updatedAt: new Date().toISOString() }));
+  runtime.initializeLibraryRuntime(root, [repo], context, f.id);
+  await fs.mkdir(path.join(root, "spool"));
+  await fs.writeFile(path.join(root, "spool", "pending"), "preserve-me");
+  const env = { APP_MODE: "mock", CLOUD_LIBRARY_ROOT: root, SUPABASE_URL: f.id.projectId };
+  for (const mode of ["mock", "live"]) {
+    const resolved = runtime.resolveLibraryRuntime({ ...env, APP_MODE: mode }, repo);
+    assert.equal(resolved.LIBRARY_ROOT, path.join(root, "staging"));
+    assert.deepEqual(resolved.preparedIdentity, { projectId: f.id.projectId, ownerId: f.id.ownerId });
+    assert.deepEqual(await fs.readFile(resolved.STUDY_CONTEXT_PATH), context);
+    assert.equal(await fs.readFile(path.join(resolved.CLOUD_LIBRARY_SPOOL_ROOT, "pending"), "utf8"), "preserve-me");
+  }
+  assert.throws(() => runtime.resolveLibraryRuntime({ ...env, SUPABASE_URL: "https://other.invalid" }, repo), /Configured project differs/);
+  assert.throws(() => runtime.resolveLibraryRuntime({ ...env, CLOUD_LIBRARY_ROOT: "relative" }, repo), /absolute/);
+  assert.throws(() => runtime.resolveLibraryRuntime({ ...env, CLOUD_LIBRARY_ROOT: path.join(repo, "runtime") }, repo), /overlaps/);
+  assert.throws(() => runtime.initializeLibraryRuntime(root, [repo], null, f.id), /EEXIST/);
+  assert.deepEqual(await fs.readFile(path.join(root, "study-context.json")), context);
+  await fs.unlink(path.join(root, "study-context.json"));
+  assert.throws(() => runtime.resolveLibraryRuntime(env, repo), /ENOENT|Missing prepared study context/);
+  await fs.unlink(path.join(root, runtime.markerName));
+  assert.throws(() => runtime.resolveLibraryRuntime(env, repo), /runtime is not configured/);
+});
 
-  const markerPath = path.join(root, ".cloud-library-runtime-v1");
-  const marker = await fs.readFile(markerPath, "utf8");
-  await fs.unlink(markerPath);
-  await fs.writeFile(path.join(root, ".canonical-runtime-v2"), marker);
-  assert.equal(runtime.canonicalRuntime(env, repo).LIBRARY_ROOT, path.join(root, "staging"));
-  assert.equal((await fs.readFile(markerPath, "utf8")), marker, "legacy state is migrated without changing its identity");
+test("first installation setup is offline, rejects invalid identity and never overwrites a runtime", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-library-setup-"));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "new-root");
+  const repo = path.resolve(__dirname, "../..");
+  const { setupLibraryRuntime } = require("../../scripts/setup-library-runtime");
+  const env = { CLOUD_LIBRARY_ROOT: root, SUPABASE_URL: "https://synthetic.invalid", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", CLOUD_LIBRARY_OWNER_EMAIL: "owner@example.invalid" };
+  const ownerId = randomUUID();
+  let calls = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected network access"); };
+  try {
+    assert.throws(() => setupLibraryRuntime(env, repo, "not-a-uuid"), /owner UUID/);
+    await assert.rejects(fs.stat(root), /ENOENT/);
+    assert.throws(() => setupLibraryRuntime({ ...env, SUPABASE_PUBLISHABLE_KEY: "sb_secret_test" }, repo, ownerId), /secret or service-role key/);
+    const result = setupLibraryRuntime(env, repo, ownerId);
+    assert.deepEqual(result.preparedIdentity, { projectId: env.SUPABASE_URL, ownerId });
+    assert.throws(() => setupLibraryRuntime(env, repo, randomUUID()), /EEXIST/);
+    assert.deepEqual(resolveLibraryRuntime(env, repo).preparedIdentity, result.preparedIdentity);
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = previousFetch; }
 });
 
 test("cloud library startup isolates old roots and never falls back to local list, old IDs, publish or unowned create", async t => {
@@ -94,13 +125,13 @@ test("cloud library startup isolates old roots and never falls back to local lis
   await fs.mkdir(old);
   const original = path.join(old, "pending-original");
   await fs.writeFile(original, "untouched");
-  const env = { APP_MODE: "mock", SUPABASE_URL:f.id.projectId, CANONICAL_RUNTIME_ROOT: fresh, LIBRARY_ROOT: old, ARTIFACT_ROOT: path.join(base, "old-artifacts"),
+  const env = { APP_MODE: "mock", SUPABASE_URL:f.id.projectId, CLOUD_LIBRARY_ROOT: fresh, LIBRARY_ROOT: old, ARTIFACT_ROOT: path.join(base, "old-artifacts"),
     PUBLICATION_ROOT: path.join(base, "old-publication"), STUDY_CONTEXT_PATH: path.join(base, "old-study.json") };
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const repo = path.resolve(__dirname, "../..");
-  require("../../server/config/canonicalRuntime").initializeCanonicalRuntime(fresh,[repo,old],null,f.id);
-  const resolved = canonicalRuntime(env, repo);
-  assert.deepEqual(canonicalRuntime(env, repo), resolved, "restart retains the owned root");
+  require("../../server/config/libraryRuntime").initializeLibraryRuntime(fresh,[repo,old],null,f.id);
+  const resolved = resolveLibraryRuntime(env, repo);
+  assert.deepEqual(resolveLibraryRuntime(env, repo), resolved, "restart retains the owned root");
   f.row.listener_visible = true;
   const hidden = { ...f.row, episode_id: randomUUID(), listener_visible: false };
   f.remote.listCloudLibraryCatalog = async () => [f.row, hidden];
@@ -278,7 +309,7 @@ test("cloud account routes report configuration and return the session shape use
 });
 
 test("cloud logout failures retain their distinct public error codes", async t => {
-  let logoutCode = "PUBLISH_REMOTE_SIGNOUT";
+  let logoutCode = "CLOUD_LIBRARY_REMOTE_SIGNOUT";
   const server = createAppServer({
     env: { APP_MODE: "mock" },
     cloudLibraryRemote: fixture().remote,
@@ -293,8 +324,8 @@ test("cloud logout failures retain their distinct public error codes", async t =
   const origin = `http://127.0.0.1:${server.address().port}`;
   const { token } = await (await fetch(origin + "/api/cloud-library/status")).json();
   for (const [internalCode, publicCode] of [
-    ["PUBLISH_REMOTE_SIGNOUT", "CloudLibrary_REMOTE_SIGNOUT"],
-    ["PUBLISH_LOGOUT_INCOMPLETE", "CloudLibrary_LOGOUT_INCOMPLETE"]
+    ["CLOUD_LIBRARY_REMOTE_SIGNOUT", "CLOUD_LIBRARY_REMOTE_SIGNOUT"],
+    ["CLOUD_LIBRARY_LOGOUT_INCOMPLETE", "CLOUD_LIBRARY_LOGOUT_INCOMPLETE"]
   ]) {
     logoutCode = internalCode;
     const response = await fetch(origin + "/api/cloud-library/logout", {
@@ -303,6 +334,7 @@ test("cloud logout failures retain their distinct public error codes", async t =
       body: "{}"
     });
     const payload = await response.json();
+    assert.equal(response.status, 502);
     assert.equal(payload.code, publicCode);
   }
 });
@@ -401,4 +433,13 @@ test("CloudLibrary desktop HTTP: verified list/range/text/source, replacement CA
   await post("/api/cloud-library/logout");
   assert.equal((await (await get("/api/library/episodes")).json()).cloudCatalog, "unavailable");
   assert.equal((await get(base + "/source-inputs")).status, 503);
+});
+test("ordinary startup refuses an unprepared library instead of opening local data", () => {
+  assert.throws(() => createAppServer({ env: { APP_MODE: "mock" }, requireLibraryRuntime: true }), /CLOUD_LIBRARY_ROOT/);
+});
+
+test("malformed multibyte access tokens are refused without throwing", () => {
+  const { sameToken } = require("../../server/localRequestGuard");
+  assert.equal(sameToken("aa", "éa"), false);
+  assert.equal(sameToken("aa", "aa"), true);
 });

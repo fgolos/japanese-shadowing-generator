@@ -12,25 +12,23 @@ const paths = {
   CLOUD_LIBRARY_CACHE_ROOT: "cache", CLOUD_LIBRARY_CONSENT_PATH: "consent.json"
 };
 const markerName = ".cloud-library-runtime-v1";
-const legacyMarkerName = ".canonical-runtime-v2";
 
 function location(root) {
   const real = fs.realpathSync.native(root);
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
-function readMarker(root, name) {
-  const file = noLinks(path.join(root, name));
-  const recorded = JSON.parse(fs.readFileSync(file, "utf8"));
+function validateRuntimeRecord(root, recorded) {
   if (!validIdentity(recorded) || recorded.root !== location(root) || typeof recorded.hasContext !== "boolean") {
-    throw new Error("Unrecognized prepared cloud library runtime.");
+    throw new Error("Unrecognized owner-bound cloud library runtime.");
   }
+  validateContext(root, recorded);
   return recorded;
 }
 
 function validateContext(root, recorded) {
-  if (!recorded.hasContext) return;
   const file = noLinks(path.join(root, paths.STUDY_CONTEXT_PATH));
+  if (!recorded.hasContext && !fs.existsSync(file)) return;
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.nlink !== 1) throw new Error("Missing prepared study context.");
   const doc = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -45,25 +43,15 @@ function configuredProjectMatches(env, recorded) {
   if (project !== recorded.projectId) throw new Error("Configured project differs from prepared runtime.");
 }
 
-function discoverRuntimeRoot(env, repoRoot) {
-  if (env.CANONICAL_RUNTIME_ROOT) return path.resolve(env.CANONICAL_RUNTIME_ROOT);
-  if (!env.SUPABASE_URL || !env.LOCALAPPDATA || !fs.existsSync(env.LOCALAPPDATA)) return null;
-  const candidates = [];
-  for (const entry of fs.readdirSync(env.LOCALAPPDATA, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const root = path.join(env.LOCALAPPDATA, entry.name);
-    if (fs.existsSync(path.join(root, markerName)) || fs.existsSync(path.join(root, legacyMarkerName))) candidates.push(root);
-  }
-  if (candidates.length > 1) throw new Error("Multiple prepared cloud library runtimes were found.");
-  if (candidates.length === 0) return null;
-  return validateIsolatedRoot(candidates[0], [repoRoot]);
+function protectedRuntimeRoots(env, repoRoot) {
+  return [repoRoot, ...Object.keys(paths).map(key => env[key])].filter(Boolean);
 }
 
-// Called only after final verification; publish the marker last. Never adopt a
-// preexisting directory, even an empty one left by an interrupted preparation.
-function initializeCanonicalRuntime(target, protectedRoots, contextBytes, identity) {
+// Create a deliberately new runtime. The configured owner is verified against Auth
+// and app_owner on sign-in before any cloud operation. Never adopt existing files here.
+function initializeLibraryRuntime(target, protectedRoots, contextBytes, identity) {
   const root = validateIsolatedRoot(target, protectedRoots);
-  if (!validIdentity(identity)) throw new Error("Missing verified owner/project.");
+  if (!validIdentity(identity)) throw new Error("A valid owner UUID and project origin are required.");
   if (contextBytes !== null) {
     const doc = JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(contextBytes));
     const validate = doc?.schemaVersion === 1 ? migrateV1StudyContext : validateStudyContext;
@@ -79,25 +67,18 @@ function initializeCanonicalRuntime(target, protectedRoots, contextBytes, identi
   fs.writeFileSync(noLinks(path.join(root,markerName)), JSON.stringify(marker), {flag:"wx",mode:0o600});
 }
 
-function canonicalRuntime(env, repoRoot) {
-  const target = discoverRuntimeRoot(env, repoRoot);
-  if (!target) return env;
-  const protectedRoots = [repoRoot, ...Object.keys(paths).map(key => env[key])];
-  const root = validateIsolatedRoot(target, protectedRoots);
-  let recorded;
-  if (fs.existsSync(path.join(root, markerName))) {
-    recorded = readMarker(root, markerName);
-  } else {
-    recorded = readMarker(root, legacyMarkerName);
-    configuredProjectMatches(env, recorded);
-    validateContext(root, recorded);
-    fs.writeFileSync(noLinks(path.join(root, markerName)), JSON.stringify(recorded), { flag: "wx", mode: 0o600 });
-  }
+function resolveLibraryRuntime(env, repoRoot) {
+  // In-process test harnesses inject isolated storage and a mock remote. The
+  // executable desktop server requires a bound runtime before creating services.
+  if (!env.CLOUD_LIBRARY_ROOT) return env;
+  const root = validateIsolatedRoot(env.CLOUD_LIBRARY_ROOT, protectedRuntimeRoots(env, repoRoot));
+  const file = noLinks(path.join(root, markerName));
+  if (!fs.existsSync(file)) throw new Error("Cloud library runtime is not configured. Select the existing runtime or run the first-install setup.");
+  const recorded = validateRuntimeRecord(root, JSON.parse(fs.readFileSync(file, "utf8")));
   configuredProjectMatches(env, recorded);
-  validateContext(root, recorded);
-  const result = { ...env, preparedIdentity:{projectId:recorded.projectId,ownerId:recorded.ownerId} };
+  const result = { ...env, preparedIdentity: { projectId: recorded.projectId, ownerId: recorded.ownerId } };
   for (const [key, name] of Object.entries(paths)) result[key] = noLinks(path.join(root, name));
   return result;
 }
 
-module.exports = { canonicalRuntime, initializeCanonicalRuntime };
+module.exports = { resolveLibraryRuntime, initializeLibraryRuntime, protectedRuntimeRoots, validateRuntimeRecord, markerName };

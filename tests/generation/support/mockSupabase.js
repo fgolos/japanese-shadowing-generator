@@ -273,7 +273,7 @@ async function startMockSupabase(options = {}) {
       const objectPath = decodeURIComponent(sign[2]);
       return send(res, 200, { signedURL: `/object/sign/${BUCKET}/${sign[2]}?token=${jwt({ url: `${BUCKET}/${objectPath}`, exp })}` });
     }
-    if (sign && req.method === "GET") {
+    if (sign && ["GET", "HEAD"].includes(req.method)) {
       const token = (url.searchParams.get("token") || "").split(".");
       const payload = token.length === 3 && token[2] === "mocksig" ? unb64(token[1]) : null;
       if (!payload || payload.url !== `${BUCKET}/${decodeURIComponent(sign[2])}`) return send(res, 400, { error: "InvalidJWT", message: "invalid signature" });
@@ -281,7 +281,7 @@ async function startMockSupabase(options = {}) {
       const expired = !leaks.noExpiry && payload.exp <= unixNow();
       if (expired && !(leaks.cdnCopy && served.has(key))) return send(res, 400, { error: "InvalidJWT", message: '"exp" claim timestamp check failed' });
       served.add(key);
-      return serveObject(req, res, req.headers.range, objects.get(decodeURIComponent(sign[2])));
+      return serveObject(req, res, req.method === "HEAD" ? undefined : req.headers.range, objects.get(decodeURIComponent(sign[2])));
     }
     const list = /^\/storage\/v1\/object\/list\/([^/]+)$/.exec(p);
     if (list && req.method === "POST") {

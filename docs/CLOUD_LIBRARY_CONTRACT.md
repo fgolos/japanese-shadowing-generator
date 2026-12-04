@@ -5,7 +5,8 @@ The Windows app and iPhone listener use one owner-bound private cloud catalog.
 ## Startup
 
 - Normal `npm run dev` and `npm run start` start the cloud library architecture without mode flags.
-- A live run uses the prepared runtime root and the verified owner/project binding.
+- Configure `CLOUD_LIBRARY_ROOT` as an explicit absolute directory outside the repository and configure the Supabase project and owner account. Every ordinary run uses that runtime and its owner/project binding.
+- On a first installation only, choose a new path under an existing parent and run `npm run library:setup -- <owner-auth-uuid>`. Setup is local only; sign-in verifies the configured UUID against `public.app_owner`. It refuses to overwrite an existing directory. Existing installations retain their existing context, spool, consent and data.
 - Missing configuration, revoked consent, network failure or authentication failure does not fall back to local catalog records.
 - Mock and evaluation runs use isolated roots and a mock backend; they use the same cloud-library contracts.
 

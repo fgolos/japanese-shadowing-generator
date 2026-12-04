@@ -82,7 +82,7 @@ test("logout clears the local account state when the server reports an unconfirm
     fetchImpl: async (url, init) => {
       if (init.method === "POST") {
         return { ok: false, json: async () => ({
-          status: "error", code: "CloudLibrary_REMOTE_SIGNOUT", userMessage: "Local sign-in ended."
+          status: "error", code: "CLOUD_LIBRARY_REMOTE_SIGNOUT", userMessage: "Local sign-in ended."
         }) };
       }
       return { ok: true, json: async () => status(session) };
@@ -103,7 +103,7 @@ test("local consent revocation remains available and reconciles a pending offlin
       if (url.endsWith("/consent/revoke")) {
         assert.equal(init.headers["X-Cloud-Library-Token"], "fixture-token");
         stopped = true;
-        return { ok: false, json: async () => ({ status: "error", code: "CloudLibrary_NETWORK" }) };
+        return { ok: false, json: async () => ({ status: "error", code: "CLOUD_LIBRARY_NETWORK" }) };
       }
       return { ok: true, json: async () => status(null, {
         configured: false,

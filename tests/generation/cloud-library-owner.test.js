@@ -19,7 +19,7 @@ async function createWorld(t) {
   const env = {
     SUPABASE_URL: mock.url,
     SUPABASE_PUBLISHABLE_KEY: mock.publishableKey,
-    CLOUD_PUBLISH_EMAIL: mock.config.ownerEmail,
+    CLOUD_LIBRARY_OWNER_EMAIL: mock.config.ownerEmail,
     LOCALAPPDATA: root
   };
   const sessionStore = createPersistentSessionStore({

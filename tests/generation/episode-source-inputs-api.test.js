@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const util = require("node:util");
 
-const { createAppServer } = require("../../server/index");
+const { seedCloudEpisode } = require("./support/cloudFixture");
 const { SOURCE_INPUTS_SCHEMA_VERSION } = require("../../server/generation/libraryStore");
 const {
   startMockEpisodeServer,
@@ -109,9 +109,12 @@ function restoreApplicationLogs() {
   }
 }
 
-async function readIndexEntry(libraryRoot, lessonId) {
-  const index = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8"));
-  return index.lessons.find((entry) => entry.lessonId === lessonId);
+async function cloudSnapshot(server, id) {
+  const uuid = id.replace(/^cloud-/, "");
+  const row = await server.remote.readCloudLibraryCatalogPointer(uuid);
+  assert.ok(row);
+  const pkg = await server.remote.readCloudLibraryPackage(uuid, row.active_revision);
+  return { row: structuredClone(row), files: [...pkg.files].map(([name, bytes]) => [name, Buffer.from(bytes)]) };
 }
 
 test.before(async () => {
@@ -163,11 +166,11 @@ for (const name of Object.keys(CASES)) {
     );
 
     assert.equal(response.status, 200, response.text);
-    assert.deepEqual(response.payload, {
-      status: "ok",
-      lessonId,
-      sourceInputs: { schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION, ...CASES[name].expected }
-    });
+    assert.equal(response.payload.status, "ok");
+    assert.equal(response.payload.lessonId, lessonId);
+    assert.match(response.payload.revision, /^[a-f0-9]{64}$/);
+    assert.equal(response.payload.canReplace, true);
+    assert.deepEqual(response.payload.sourceInputs, { schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION, lessonId: lessonId.replace(/^cloud-/, ""), ...CASES[name].expected });
   });
 }
 
@@ -187,11 +190,11 @@ test("the saved practice format is the requested Auto, not the format Auto selec
 });
 
 test("library listing and playback responses never include source inputs", async () => {
-  const listing = await requestJson(context.server.baseUrl, "GET", "/api/library/lessons");
+  const listing = await requestJson(context.server.baseUrl, "GET", "/api/library/episodes");
   assert.equal(listing.status, 200, listing.text);
-  assert.equal(listing.payload.lessons.length, Object.keys(CASES).length);
+  assert.equal(listing.payload.episodes.length, Object.keys(CASES).length);
   assertNoSourceContent(listing.text, "library listing");
-  for (const lesson of listing.payload.lessons) {
+  for (const lesson of listing.payload.episodes) {
     assert.equal(Object.prototype.hasOwnProperty.call(lesson, "sourceInputs"), false);
   }
 
@@ -212,10 +215,8 @@ test("library listing and playback responses never include source inputs", async
 test("generating as new from reused inputs leaves the original episode unchanged", async () => {
   const { baseUrl, libraryRoot } = context.server;
   const originalId = context.generated.combined.payload.lessonId;
-  const originalDir = path.join(libraryRoot, originalId);
-  const originalFiles = await snapshotDirectory(originalDir);
-  const originalIndexEntry = await readIndexEntry(libraryRoot, originalId);
-  const lessonCountBefore = (await requestJson(baseUrl, "GET", "/api/library/lessons")).payload.lessons.length;
+  const originalSnapshot = await cloudSnapshot(context.server, originalId);
+  const lessonCountBefore = (await requestJson(baseUrl, "GET", "/api/library/episodes")).payload.episodes.length;
 
   const reused = (await requestJson(baseUrl, "GET", `/api/library/lessons/${originalId}/source-inputs`))
     .payload.sourceInputs;
@@ -230,9 +231,8 @@ test("generating as new from reused inputs leaves the original episode unchanged
   const newId = generation.payload.lessonId;
   assert.ok(newId && newId !== originalId, "generate as new must create a different episode");
 
-  assert.deepEqual(await snapshotDirectory(originalDir), originalFiles, "original package files must be untouched");
-  assert.deepEqual(await readIndexEntry(libraryRoot, originalId), originalIndexEntry);
-  const lessonsAfter = (await requestJson(baseUrl, "GET", "/api/library/lessons")).payload.lessons;
+  assert.deepEqual(await cloudSnapshot(context.server, originalId), originalSnapshot, "original cloud package and pointer must be untouched");
+  const lessonsAfter = (await requestJson(baseUrl, "GET", "/api/library/episodes")).payload.episodes;
   assert.equal(lessonsAfter.length, lessonCountBefore + 1);
 
   const originalSource = await requestJson(baseUrl, "GET", `/api/library/lessons/${originalId}/source-inputs`);
@@ -241,6 +241,7 @@ test("generating as new from reused inputs leaves the original episode unchanged
   const newSource = await requestJson(baseUrl, "GET", `/api/library/lessons/${newId}/source-inputs`);
   assert.deepEqual(newSource.payload.sourceInputs, {
     schemaVersion: SOURCE_INPUTS_SCHEMA_VERSION,
+    lessonId: newId.replace(/^cloud-/, ""),
     input: { text: editedText, images: [JPEG, PNG, WEBP] },
     practiceFormat: "progressive_sentence_drill",
     practiceLength: "short"
@@ -272,119 +273,71 @@ test("an episode saved without inputs still plays and reports that none are save
   const { baseUrl, libraryStore } = context.server;
   // Re-save a real generated package the way packages were saved before source
   // inputs existed: same content, no source inputs.
-  const record = await libraryStore.readLesson(context.generated.textOnly.payload.lessonId);
+  const original = await requestJson(baseUrl, "GET", `/api/library/lessons/${context.generated.textOnly.payload.lessonId}`);
+  assert.equal(original.status, 200);
+  const record = original.payload;
   const legacy = await libraryStore.saveLessonPackage({
-    storageKind: record.storageKind,
+    storageKind: "episode_real_package",
     formatVersion: record.formatVersion,
     episodeType: record.episodeType,
     generationResult: record.generationResult,
     sync: record.sync,
     scriptText: record.scriptText,
-    audioBuffer: record.audioBuffer,
-    settings: record.settings,
-    diagnostics: record.diagnostics,
-    validationMeta: record.validationMeta,
+    audioBuffer: Buffer.from(record.audio.base64, "base64"),
+    settings: {},
+    diagnostics: { generationMode: "mock", speechMode: "mock" },
+    validationMeta: {},
     requestId: "legacy-request-without-inputs"
   });
   assert.equal(fs.existsSync(path.join(context.server.libraryRoot, legacy.lessonId, "source-inputs")), false);
 
-  const playback = await requestJson(baseUrl, "GET", `/api/library/lessons/${legacy.lessonId}`);
+  const seeded = await seedCloudEpisode(context.server.remote, libraryStore, legacy.lessonId);
+  const playback = await requestJson(baseUrl, "GET", `/api/library/lessons/${seeded.id}`);
   assert.equal(playback.status, 200, playback.text);
   assert.equal(playback.payload.sourceInputsAvailable, false);
   assert.ok(playback.payload.audio.base64);
   assert.ok(playback.payload.sync.instances.length > 0);
   assert.ok(playback.payload.generationResult.episode.sections.length > 0);
 
-  const listing = await requestJson(baseUrl, "GET", "/api/library/lessons");
-  assert.ok(listing.payload.lessons.some((lesson) => lesson.lessonId === legacy.lessonId));
+  const listing = await requestJson(baseUrl, "GET", "/api/library/episodes");
+  assert.ok(listing.payload.episodes.some((lesson) => lesson.id === seeded.id));
 
-  const source = await requestJson(baseUrl, "GET", `/api/library/lessons/${legacy.lessonId}/source-inputs`);
+  const source = await requestJson(baseUrl, "GET", `/api/library/lessons/${seeded.id}/source-inputs`);
   assert.equal(source.status, 404);
   assert.deepEqual(source.payload.errorCodes, ["LIBRARY_SOURCE_INPUTS_NOT_FOUND"]);
   assert.equal(source.payload.retryable, false);
 });
 
-test("deleting an episode removes its saved inputs from disk", async () => {
-  const { baseUrl, libraryRoot } = context.server;
+test("a local delete request cannot erase the cloud source package", async () => {
   const lessonId = context.generated.textOnly.payload.lessonId;
-  assert.equal(fs.existsSync(path.join(libraryRoot, lessonId, "source-inputs", "manifest.json")), true);
-
-  const deleted = await requestJson(baseUrl, "DELETE", `/api/library/lessons/${lessonId}`);
-  assert.equal(deleted.status, 200, deleted.text);
-
-  assert.equal(fs.existsSync(path.join(libraryRoot, lessonId)), false);
-  for (const relativePath of await fsp.readdir(libraryRoot, { recursive: true })) {
-    const filePath = path.join(libraryRoot, relativePath);
-    if ((await fsp.stat(filePath)).isFile()) {
-      const content = await fsp.readFile(filePath, "utf8");
-      assert.equal(content.includes("MARKER-TEXT-ONLY"), false, `${relativePath} still holds deleted source text`);
-    }
-  }
-
-  const source = await requestJson(baseUrl, "GET", `/api/library/lessons/${lessonId}/source-inputs`);
-  assert.equal(source.status, 404);
-  assert.deepEqual(source.payload.errorCodes, ["LIBRARY_LESSON_NOT_FOUND"]);
+  const before = await cloudSnapshot(context.server, lessonId);
+  const deleted = await requestJson(context.server.baseUrl, "DELETE", `/api/library/lessons/${lessonId}`);
+  assert.equal(deleted.status, 409);
+  assert.deepEqual(await cloudSnapshot(context.server, lessonId), before);
 });
 
 test("the source-inputs route rejects an invalid lesson id", async () => {
-  const response = await requestJson(context.server.baseUrl, "GET", "/api/library/lessons/not-a-uuid/source-inputs");
-  assert.equal(response.status, 400);
-  assert.deepEqual(response.payload.errorCodes, ["LIBRARY_INVALID_LESSON_ID"]);
+  const response = await requestJson(context.server.baseUrl, "GET", "/api/library/lessons/cloud-not-a-uuid/source-inputs");
+  assert.ok(response.status >= 400);
+  assertNoSourceContent(response.text, "invalid id");
 });
 
 test("a failed library save logs an error code only, never the request", async () => {
   const logStart = context.capturedLogs.length;
-  const server = createAppServer({
-    // Nothing below may reach a provider: generation is stubbed at the orchestrator.
-    episodeGenerationService: {
-      async generateLesson() {
-        throw new Error("the generation service must not be called in this test");
-      }
-    },
-    plannedEpisodeOrchestrator: {
-      async generate() {
-        return {
-          ok: true,
-          generationResult: {
-            status: "ok",
-            requestId: "save-failure-request",
-            generationResult: {
-              kind: "episode_v1_podcast_drill_real",
-              formatVersion: "episode_v1",
-              episode: { format: "podcast_drill", episode_type: "vocabulary_drill", title: "t", topic: "t", sections: [] }
-            },
-            validationMeta: { settings: {} }
-          },
-          orchestrationMeta: { requestedPracticeFormat: "vocabulary_drill", selectedPracticeFormat: "vocabulary_drill" }
-        };
-      }
-    },
-    libraryStore: {
-      async saveLessonPackage(input) {
-        // Worst case: the storage error itself quotes everything it was given.
-        throw new Error(`disk full while writing ${JSON.stringify(input.sourceInputs)}`);
-      }
-    },
-    artifactStore: { async cleanupExpiredArtifacts() {} }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "source-save-failure-"));
+  const server = await startMockEpisodeServer(root, { libraryStoreOptions: {
+    onBeforeRename() { throw new Error(`disk full: ${JSON.stringify(CASES.combined.request)}`); }
+  } });
   try {
-    const response = await requestJson(
-      `http://127.0.0.1:${server.address().port}`,
-      "POST",
-      "/api/generate-episode",
-      CASES.combined.request
-    );
-    assert.equal(response.status, 200, response.text);
+    const response = await requestJson(server.baseUrl, "POST", "/api/generate-episode", CASES.combined.request);
+    assert.equal(response.status, 500, response.text);
     assert.equal(Object.prototype.hasOwnProperty.call(response.payload, "lessonId"), false);
     assert.equal(Object.prototype.hasOwnProperty.call(response.payload, "sourceInputsAvailable"), false);
     assertNoSourceContent(response.text, "response after a failed save");
+    assert.deepEqual(await server.remote.listCloudLibraryCatalog(), []);
   } finally {
-    await new Promise((resolve) => {
-      server.close(resolve);
-      server.closeAllConnections();
-    });
+    await server.close();
+    await fsp.rm(root, { recursive: true, force: true });
   }
 
   const saveFailureLogs = context.capturedLogs.slice(logStart).join("\n");

@@ -1,8 +1,6 @@
 # Private Cloud Library and iPhone listener
 
-This runbook describes the current Cloud Library contract. The former approval/package publisher, `npm run cloud-publish`,
-`npm run publication`, `/api/publish/*`, and the `episodes`/`episode_transcripts` upload workflow are retired; do not follow
-those commands in older design notes. The historical decisions remain in [docs/CLOUD_LISTENING_PLAN.md](../docs/CLOUD_LISTENING_PLAN.md).
+This runbook describes the current owner-bound Cloud Library contract.
 
 ## Current contract
 
@@ -43,9 +41,8 @@ workflow and are not part of a fresh Cloud Library setup. If they were already a
 edit migration history as part of this change; assess that project separately. Never apply migrations to a real project without
 explicit authorization.
 
-For the desktop app, configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `CLOUD_PUBLISH_EMAIL` in the owner's local
-environment. Use only a publishable key, never a secret or service-role key. The server validates the project and owner against
-its prepared runtime before Cloud Library operations. Do not copy passwords or tokens into scripts, browser storage, or chat.
+For the desktop app, configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `CLOUD_LIBRARY_OWNER_EMAIL` in the owner's local
+environment, with `CLOUD_LIBRARY_ROOT` pointing to its owner-bound runtime outside the repository. Use only a publishable key, never a secret or service-role key. On a first installation only, select a new runtime directory under an existing parent and run `npm run library:setup -- <owner-auth-uuid>`, using the UUID enrolled in `public.app_owner`. The command does not contact Supabase. Sign-in verifies the owner and project before cloud operations. An existing installation uses its existing directory, never a newly initialized replacement. Do not copy passwords or tokens into scripts, browser storage, or chat.
 
 Verify the project configuration in the Supabase dashboard before any separately authorized use:
 

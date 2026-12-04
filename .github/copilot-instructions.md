@@ -86,4 +86,4 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
 `server/` backend, `learning-app/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static; merging a change
 under it to `master` deploys it to Vercel through `.github/workflows/deploy-listener.yml`, so keep PRs to it reviewable),
 `server/cloudLibrary/` owner account, consent, immutable cloud storage and recovery, `tests/generation/` and `learning-app/tests/`
-suites, `docs/` design notes (`LEARNING_APP.md`, `CLOUD_LISTENING_PLAN.md`) and current operations (`supabase/README.md`).
+suites, `docs/` design notes (`LEARNING_APP.md`, `CLOUD_LIBRARY_CONTRACT.md`) and current operations (`supabase/README.md`).

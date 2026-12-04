@@ -39,15 +39,19 @@ function readJson(req) {
 
 function publicError(error) {
   const code = error && typeof error.code === "string" ? error.code : "";
-  const publicCode = code.startsWith("PUBLISH_")
-    ? `CloudLibrary_${code.slice("PUBLISH_".length)}`
-    : code.startsWith("CLOUD_LIBRARY_") ? code : "CloudLibrary_ERROR";
-  const userMessage = code === "PUBLISH_REMOTE_SIGNOUT"
+  const publicCode = /^CLOUD_LIBRARY_[A-Z_]+$/.test(code) ? code : "CLOUD_LIBRARY_ERROR";
+  const userMessage = code === "CLOUD_LIBRARY_REMOTE_SIGNOUT"
     ? "Локальный вход завершён, но Supabase не подтвердил выход."
-    : code === "PUBLISH_LOGOUT_INCOMPLETE"
+    : code === "CLOUD_LIBRARY_LOGOUT_INCOMPLETE"
       ? "Локальный вход завершён не полностью: не удалось подтвердить очистку сохранённого входа и выход из Supabase."
       : "Облачная операция не выполнена. Повторите безопасно после проверки состояния.";
-  return { publicCode, userMessage };
+  const accountStatus = {
+    CLOUD_LIBRARY_AUTH: 401, CLOUD_LIBRARY_SESSION: 401, CLOUD_LIBRARY_NOT_OWNER: 403,
+    CLOUD_LIBRARY_DENIED: 403, CLOUD_LIBRARY_BUSY: 409, CLOUD_LIBRARY_LOCKED: 429,
+    CLOUD_LIBRARY_CONFIG: 412, CLOUD_LIBRARY_STORAGE: 500, CLOUD_LIBRARY_REMOTE_SIGNOUT: 502,
+    CLOUD_LIBRARY_LOGOUT_INCOMPLETE: 502, CLOUD_LIBRARY_NETWORK: 503
+  };
+  return { publicCode, userMessage, status: accountStatus[publicCode] };
 }
 
 function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = newToken() }) {
@@ -58,7 +62,7 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
     const isWrite = req.method !== "GET" && req.method !== "HEAD";
     const guard = checkLocalRequest(req, { needsToken: isWrite, token, isWrite });
     if (!guard.ok) {
-      send(res, 403, { status: "error", code: "CloudLibrary_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
+      send(res, 403, { status: "error", code: "CLOUD_LIBRARY_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
       return true;
     }
     try {
@@ -113,10 +117,15 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
         } else if (!action || action === "source-inputs") {
           const { parseCloudLibraryPackage } = require("./cloudLibraryPackage");
           const { record, sourceInputs } = parseCloudLibraryPackage(id, files);
-          if (action && !sourceInputs) throw new Error("No saved inputs");
+          if (action && !sourceInputs) {
+            send(res, 404, { status: "error", errorCodes: ["LIBRARY_SOURCE_INPUTS_NOT_FOUND"], retryable: false,
+              userMessage: "Исходные данные не сохранены." });
+            return true;
+          }
           if (action) send(res, 200, { status: "ok", lessonId, revision, switchId, expiresAt, canReplace, sourceInputs });
           else send(res, 200, { status: "ok", lessonId, revision, formatVersion: record.formatVersion,
             episodeType: record.episodeType, generationResult: record.generationResult, metadata: record.metadata,
+            sourceInputsAvailable: Boolean(sourceInputs),
             scriptText: record.scriptText, sync: record.sync, audio: { contentType: "audio/mpeg",
               byteLength: record.audioBuffer.length, base64: record.audioBuffer.toString("base64") } });
         } else send(res, 404, { status: "error", userMessage: "Действие не найдено." });
@@ -169,10 +178,10 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
         send(res, 200, await service.reconcileOperation(body.operationId));
         return true;
       }
-      send(res, 404, { status: "error", code: "CloudLibrary_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
+      send(res, 404, { status: "error", code: "CLOUD_LIBRARY_NOT_FOUND", userMessage: "Действие облачной библиотеки не найдено." });
     } catch (error) {
       const failure = publicError(error);
-      send(res, error.status === 409 ? 409 : episode ? 503 : 422, {
+      send(res, error.status === 409 ? 409 : (episode ? 503 : failure.status || 422), {
         status: "error",
         code: failure.publicCode,
         userMessage: failure.userMessage

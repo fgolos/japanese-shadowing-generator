@@ -212,8 +212,12 @@ test("clicking Generate with an image and empty text posts an image-only request
   const fetchImpl = async function (url, options) {
     const requestUrl = String(url);
     if (requestUrl.startsWith("/api/generate-episode")) {
+      assert.equal(options.headers["X-Cloud-Library-Token"], "fixture-token");
       captured.generateBody = JSON.parse(options.body);
       return jsonResponse({ status: "error", userMessage: "halted in test", errorCodes: [] });
+    }
+    if (requestUrl === "/api/cloud-library/status") {
+      return jsonResponse({ configured: true, token: "fixture-token" });
     }
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
@@ -277,11 +281,15 @@ test("a retryable generation failure retries the same request and respects a ter
   const fetchImpl = async function (url, options) {
     const requestUrl = String(url);
     if (requestUrl.startsWith("/api/generate-episode")) {
+      assert.equal(options.headers["X-Cloud-Library-Token"], "fixture-token");
       requestBodies.push(JSON.parse(options.body));
       if (requestBodies.length === 1) {
         return new Promise((resolve) => { resolveFirstRequest = resolve; });
       }
       return jsonResponse({ ...failure, retryable: false });
+    }
+    if (requestUrl === "/api/cloud-library/status") {
+      return jsonResponse({ configured: true, token: "fixture-token" });
     }
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
@@ -355,6 +363,7 @@ test("an interrupted progress stream points to My lessons instead of offering a 
   const fetchImpl = async function (url, options) {
     const requestUrl = String(url);
     if (requestUrl.startsWith("/api/generate-episode")) {
+      assert.equal(options.headers["X-Cloud-Library-Token"], "fixture-token");
       requestBodies.push(JSON.parse(options.body));
       return {
         body: {
@@ -379,6 +388,9 @@ test("an interrupted progress stream points to My lessons instead of offering a 
           }
         }
       };
+    }
+    if (requestUrl === "/api/cloud-library/status") {
+      return jsonResponse({ configured: true, token: "fixture-token" });
     }
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });
@@ -419,7 +431,11 @@ test("a successful but incomplete response does not offer a duplicate-producing 
   const fetchImpl = async function (url) {
     const requestUrl = String(url);
     if (requestUrl.startsWith("/api/generate-episode")) {
+      assert.equal(options.headers["X-Cloud-Library-Token"], "fixture-token");
       return jsonResponse({ status: "ok" });
+    }
+    if (requestUrl === "/api/cloud-library/status") {
+      return jsonResponse({ configured: true, token: "fixture-token" });
     }
     if (requestUrl.startsWith("/api/runtime-modes")) {
       return jsonResponse({ status: "ok", plannerMode: "mock", isGenerationMock: true, isSpeechMock: true, speechProvider: "mock" });

@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { createRemote } = require("./cloudLibraryRemote");
-const { CODES, CloudLibraryError: PublishError } = require("./cloudLibraryCommon");
+const { CODES, CloudLibraryError } = require("./cloudLibraryCommon");
 const { createPersistentSessionStore } = require("./cloudLibraryPersistentSession");
 
 const OWNER_IDLE_MS = 30 * 60 * 1000;
@@ -15,18 +15,18 @@ const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 function readConfig(env) {
   const url = String((env && env.SUPABASE_URL) || "").trim();
   const key = String((env && env.SUPABASE_PUBLISHABLE_KEY) || "").trim();
-  const email = String((env && env.CLOUD_PUBLISH_EMAIL) || "").trim();
-  const missing = [["SUPABASE_URL", url], ["SUPABASE_PUBLISHABLE_KEY", key], ["CLOUD_PUBLISH_EMAIL", email]]
+  const email = String((env && env.CLOUD_LIBRARY_OWNER_EMAIL) || "").trim();
+  const missing = [["SUPABASE_URL", url], ["SUPABASE_PUBLISHABLE_KEY", key], ["CLOUD_LIBRARY_OWNER_EMAIL", email]]
     .filter(([, value]) => !value).map(([name]) => name);
   return { url, key, email, missing };
 }
 
 async function openOwnerSession({ remote, email, password }) {
   if (typeof email !== "string" || !email.includes("@")) {
-    throw new PublishError(CODES.CONFIG, "Set CLOUD_PUBLISH_EMAIL to the owner's e-mail address.");
+    throw new CloudLibraryError(CODES.CONFIG, "Set CLOUD_LIBRARY_OWNER_EMAIL to the owner's e-mail address.");
   }
   if (typeof password !== "string" || password.length === 0) {
-    throw new PublishError(CODES.AUTH, "No password was entered.");
+    throw new CloudLibraryError(CODES.AUTH, "No password was entered.");
   }
   try {
     const { userId } = await remote.signIn(email, password);
@@ -94,7 +94,7 @@ function createCloudLibraryOwnerService({
 
   function requireConfig() {
     const cfg = config();
-    if (cfg.missing.length > 0) throw new PublishError(CODES.CONFIG, `Missing settings: ${cfg.missing.join(", ")}.`);
+    if (cfg.missing.length > 0) throw new CloudLibraryError(CODES.CONFIG, `Missing settings: ${cfg.missing.join(", ")}.`);
     return cfg;
   }
 
@@ -140,13 +140,13 @@ function createCloudLibraryOwnerService({
     const session = owner;
     if (alive(session)) return session;
     if (session && session.busy === 0) closeOwner(session).catch(() => null);
-    throw new PublishError(CODES.SESSION, "The cloud sign-in has ended. Sign in again.");
+    throw new CloudLibraryError(CODES.SESSION, "The cloud sign-in has ended. Sign in again.");
   }
 
   function noteAuthLoss(session, error) {
     if (error && error.code === CODES.AUTH) {
       session.dead = true;
-      return new PublishError(CODES.SESSION, "The cloud sign-in is no longer valid.");
+      return new CloudLibraryError(CODES.SESSION, "The cloud sign-in is no longer valid.");
     }
     return error;
   }
@@ -184,7 +184,7 @@ function createCloudLibraryOwnerService({
 
   function checkAttempts() {
     failures = failures.filter((at) => clock() - at < ATTEMPT_WINDOW_MS);
-    if (failures.length >= MAX_PASSWORD_ATTEMPTS) throw new PublishError(CODES.LOCKED, "Too many failed sign-ins.");
+    if (failures.length >= MAX_PASSWORD_ATTEMPTS) throw new CloudLibraryError(CODES.LOCKED, "Too many failed sign-ins.");
   }
 
   async function restorePersistentOwner() {
@@ -219,7 +219,7 @@ function createCloudLibraryOwnerService({
         try {
           refreshedSession = await remote.getSession();
           if (!refreshedSession || !refreshedSession.user || !refreshedSession.user.id) {
-            throw new PublishError(CODES.AUTH, "The remembered sign-in is no longer valid.");
+            throw new CloudLibraryError(CODES.AUTH, "The remembered sign-in is no longer valid.");
           }
           await remote.assertOwner(refreshedSession.user.id);
         } catch (error) {
@@ -300,7 +300,7 @@ function createCloudLibraryOwnerService({
 
   async function login({ password, remember = true }) {
     const cfg = requireConfig();
-    if (signingOut) throw new PublishError(CODES.BUSY, "A sign-out is still in progress.");
+    if (signingOut) throw new CloudLibraryError(CODES.BUSY, "A sign-out is still in progress.");
     const fence = loginFence;
     try {
       await restorePersistentOwner();
@@ -309,10 +309,10 @@ function createCloudLibraryOwnerService({
       await persistentStore.clear();
       restoreUnavailable = false;
     }
-    if (fence !== loginFence || signingOut) throw new PublishError(CODES.AUTH, "Sign-in was cancelled.");
+    if (fence !== loginFence || signingOut) throw new CloudLibraryError(CODES.AUTH, "Sign-in was cancelled.");
     if (alive(owner)) return sessionView();
-    if (owner?.busy) throw new PublishError(CODES.BUSY, "Previous owner session is still in use.");
-    if (signingIn) throw new PublishError(CODES.BUSY, "A sign-in is already in progress.");
+    if (owner?.busy) throw new CloudLibraryError(CODES.BUSY, "Previous owner session is still in use.");
+    if (signingIn) throw new CloudLibraryError(CODES.BUSY, "A sign-in is already in progress.");
     checkAttempts();
     signingIn = true;
     try {
@@ -332,7 +332,7 @@ function createCloudLibraryOwnerService({
       }
       if (fence !== loginFence) {
         await remote.signOut({ clearPersistent: false });
-        throw new PublishError(CODES.AUTH, "Sign-in was cancelled.");
+        throw new CloudLibraryError(CODES.AUTH, "Sign-in was cancelled.");
       }
       if (remember === true) {
         try {
@@ -344,7 +344,7 @@ function createCloudLibraryOwnerService({
       }
       if (fence !== loginFence) {
         await remote.signOut({ clearPersistent: false });
-        throw new PublishError(CODES.AUTH, "Sign-in was cancelled.");
+        throw new CloudLibraryError(CODES.AUTH, "Sign-in was cancelled.");
       }
       restoreUnavailable = false;
       owner = {
@@ -370,7 +370,7 @@ function createCloudLibraryOwnerService({
         restoreUnavailable = false;
         return sessionView();
       }
-      if (owner.busy > 0) throw new PublishError(CODES.BUSY, "A cloud library operation is in progress; sign out when it has finished.");
+      if (owner.busy > 0) throw new CloudLibraryError(CODES.BUSY, "A cloud library operation is in progress; sign out when it has finished.");
       await closeOwner(owner);
       restoreUnavailable = false;
       return sessionView();

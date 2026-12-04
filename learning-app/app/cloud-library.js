@@ -168,7 +168,7 @@
         try {
           payload = await request("POST", "/api/cloud-library/logout", {});
         } catch (error) {
-          if (error && ["CloudLibrary_REMOTE_SIGNOUT", "CloudLibrary_LOGOUT_INCOMPLETE"].includes(error.code)) sessionEnded(null);
+          if (error && ["CLOUD_LIBRARY_REMOTE_SIGNOUT", "CLOUD_LIBRARY_LOGOUT_INCOMPLETE"].includes(error.code)) sessionEnded(null);
           throw error;
         }
         sessionEnded(payload.session);

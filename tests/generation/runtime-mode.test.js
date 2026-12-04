@@ -9,6 +9,7 @@ const path = require("node:path");
 
 const { resolveRuntimeMode, buildEffectiveEnv, RuntimeModeError, MODE_LABELS } = require("../../server/config/runtimeMode");
 const { createAppServer } = require("../../server/index");
+const { createCloudFixture, ownerHeaders, studyHeaders, commitPending } = require("./support/cloudFixture");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
@@ -192,16 +193,19 @@ test("the effective environment carries the resolved modes over the originals an
 
 async function withServer(env, fn) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-mode-"));
+  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, libraryStore);
   const server = createAppServer({
+    ...cloud,
     env,
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts"), env }),
-    libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
+    libraryStore,
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study-context.json") })
   });
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
-    await fn(origin, base);
+    await fn(origin, base, cloud.service);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
@@ -211,7 +215,7 @@ async function withServer(env, fn) {
 async function generate(origin, extra) {
   const response = await fetch(`${origin}/api/generate-episode`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await ownerHeaders(Number(new URL(origin).port)),
     body: JSON.stringify({ input: { text: "Practice ～たら: если пойдёт дождь, я останусь дома.", images: [] }, practiceFormat: "active_production_drill", ...extra })
   });
   return { status: response.status, body: await response.json() };
@@ -267,14 +271,15 @@ test("GET /api/runtime-modes reports the one resolved mode for mock, live and a 
 
 test("mock mode runs the mock planner, generator and speech: a full episode is saved with zero outbound calls", async () => {
   await recordingOutbound(async (outbound) => {
-    await withServer({ APP_MODE: "mock", AZURE_OPENAI_API_KEY: "would-be-paid", AZURE_SPEECH_KEY: "would-be-paid" }, async (origin) => {
+    await withServer({ APP_MODE: "mock", AZURE_OPENAI_API_KEY: "would-be-paid", AZURE_SPEECH_KEY: "would-be-paid" }, async (origin, _base, service) => {
       const result = await generate(origin);
       assert.equal(result.status, 200);
+      await commitPending(service);
       assert.equal(result.body.status, "ok");
       const lessons = (await (await fetch(`${origin}/api/library/episodes`)).json()).episodes;
       assert.equal(lessons.length, 1);
-      assert.equal(lessons[0].speechMode, "mock");
-      assert.equal(lessons[0].generationMode, "mock");
+      assert.equal(result.body.diagnostics.speechMode, "mock");
+      assert.equal(result.body.diagnostics.generationMode, "mock");
       assert.equal(lessons[0].studyReady, false, "a mock episode is never study material");
       assert.equal(lessons[0].audioKind, "test_audio");
     });

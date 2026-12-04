@@ -8,9 +8,11 @@ const { JSDOM, VirtualConsole } = require("jsdom");
 
 const {
   startMockEpisodeServer,
-  requestJson,
-  snapshotDirectory
+  requestJson
 } = require("./support/mockEpisodeServer");
+
+const { seedCloudEpisode, commitPending } = require("./support/cloudFixture");
+const { parseCloudLibraryPackage } = require("../../server/cloudLibrary/cloudLibraryPackage");
 
 // End-to-end workflows: the create handoff opens saved inputs directly, while the
 // Learning App owns episode playback and management.
@@ -60,7 +62,7 @@ function openApp(baseUrl, pathname) {
   });
 
   const dom = new JSDOM(fs.readFileSync(path.join(LEARNING_APP_ROOT, "index.html"), "utf8"), {
-    url: `http://localhost${pathname}`,
+    url: `${baseUrl}${pathname}`,
     runScripts: "outside-only",
     pretendToBeVisual: true,
     virtualConsole
@@ -75,7 +77,10 @@ function openApp(baseUrl, pathname) {
       settled: false
     };
     requests.push(record);
-    return fetch(baseUrl + record.route, init).finally(() => {
+    const headers = new Headers(init?.headers || {});
+    headers.set("Origin", baseUrl);
+    headers.set("Sec-Fetch-Site", "same-origin");
+    return fetch(baseUrl + record.route, { ...init, headers }).finally(() => {
       record.settled = true;
     });
   };
@@ -141,16 +146,35 @@ async function openSavedInputs(lessonId) {
   return app;
 }
 
-async function readIndexEntry(lessonId) {
-  const index = JSON.parse(await fsp.readFile(path.join(context.server.libraryRoot, "index.json"), "utf8"));
-  return index.lessons.find((entry) => entry.lessonId === lessonId);
+async function readIndexEntry(id) {
+  return context.server.remote.readCloudLibraryCatalogPointer(id.replace(/^cloud-/, ""));
+}
+async function readPackage(id) {
+  const row = await readIndexEntry(id);
+  return context.server.remote.readCloudLibraryPackage(id.replace(/^cloud-/, ""), row.active_revision);
+}
+async function readSource(id) {
+  const row = await readIndexEntry(id);
+  const response = await requestJson(context.server.baseUrl, "GET", `/api/library/lessons/${id}/source-inputs?rev=${row.active_revision}&switchId=${row.switch_id}`);
+  assert.equal(response.status, 200, response.text);
+  return response.payload.sourceInputs;
+}
+async function catalog() {
+  const response = await requestJson(context.server.baseUrl, "GET", "/api/library/episodes");
+  assert.equal(response.status, 200);
+  return response.payload.episodes;
+}
+async function finishGeneration(app) {
+  await waitFor("the generated package to be staged", () => /Занятие сохранено для передачи/.test(app.byId("errorList").textContent));
+  await app.networkIdle();
+  await commitPending(context.server.service);
 }
 
 // Save a copy of the original generated package directly through the store, with
 // or without source inputs, so UI cases need no extra generation.
 async function saveCopyOfOriginal(overrides) {
   const { libraryStore } = context.server;
-  const record = await libraryStore.readLesson(context.originalId);
+  const { record } = parseCloudLibraryPackage(context.originalId.replace(/^cloud-/, ""), (await readPackage(context.originalId)).files);
   const saved = await libraryStore.saveLessonPackage({
     storageKind: record.storageKind,
     formatVersion: record.formatVersion,
@@ -165,7 +189,7 @@ async function saveCopyOfOriginal(overrides) {
     requestId: "copy-of-original",
     ...overrides
   });
-  return saved.lessonId;
+  return (await seedCloudEpisode(context.server.remote, libraryStore, saved.lessonId)).id;
 }
 
 test.before(async () => {
@@ -199,14 +223,14 @@ test.after(async () => {
 });
 
 test("reuse inputs, edit, fail, retry, and generate as new without changing the original", async () => {
-  const { libraryRoot, planner } = context.server;
+  const { planner } = context.server;
   const originalId = context.originalId;
   const app = await openSavedInputs(originalId);
 
   try {
     assert.equal(app.requestsMatching("GET", /\/source-inputs$/).length, 1);
 
-    const originalFiles = await snapshotDirectory(path.join(libraryRoot, originalId));
+    const originalFiles = [...(await readPackage(originalId)).files].map(([key, bytes]) => [key, Buffer.from(bytes)]);
     const originalIndexEntry = await readIndexEntry(originalId);
 
     assert.equal(app.window.location.pathname, "/create");
@@ -245,19 +269,15 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.equal(app.byId("reuseInputsNotice").hidden, false);
     assert.equal(app.byId("generateBtn").textContent, "Создать как новое");
     await app.networkIdle();
-    assert.equal(fs.existsSync(path.join(libraryRoot, originalId)), true);
-    assert.equal((await readIndexEntry(originalId)).lessonId, originalId);
+    assert.deepEqual(await readIndexEntry(originalId), originalIndexEntry);
 
     // --- Retry with the same edits saves a NEW episode ---
-    const lessonCountBefore = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8")).lessons.length;
+    const before = new Set((await catalog()).map(row => row.id));
     app.byId("generateBtn").click();
-    await waitFor("the new episode to be saved", () => JSON.parse(
-      fs.readFileSync(path.join(libraryRoot, "index.json"), "utf8")
-    ).lessons.length === lessonCountBefore + 1);
-    await app.networkIdle();
-
-    const savedIndex = JSON.parse(await fsp.readFile(path.join(libraryRoot, "index.json"), "utf8"));
-    const newId = savedIndex.lessons.find((entry) => entry.lessonId !== originalId).lessonId;
+    await finishGeneration(app);
+    const after = await catalog();
+    assert.equal(after.length, before.size + 1);
+    const newId = after.find(row => !before.has(row.id)).id;
     assert.notEqual(newId, originalId);
 
     const generateRequests = app.requestsMatching("POST", /^\/api\/generate-episode/);
@@ -272,7 +292,7 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
     assert.deepEqual(app.requestsMatching("POST", /\/regenerate/), [], "Generate as new never regenerates in place");
 
     // --- The original episode is unchanged; the page only ever read it ---
-    assert.deepEqual(await snapshotDirectory(path.join(libraryRoot, originalId)), originalFiles);
+    assert.deepEqual([...(await readPackage(originalId)).files], originalFiles);
     assert.deepEqual(await readIndexEntry(originalId), originalIndexEntry);
     const requestsTouchingOriginal = app.requests.filter((request) => request.route.includes(originalId));
     assert.deepEqual(
@@ -280,11 +300,11 @@ test("reuse inputs, edit, fail, retry, and generate as new without changing the 
       [`GET /api/library/lessons/${originalId}/source-inputs`]
     );
 
-    const originalSource = await context.server.libraryStore.readLessonSourceInputs(originalId);
+    const originalSource = await readSource(originalId);
     assert.equal(originalSource.input.text, ORIGINAL_TEXT);
     assert.equal(originalSource.practiceLength, "short");
 
-    const newSource = await context.server.libraryStore.readLessonSourceInputs(newId);
+    const newSource = await readSource(newId);
     assert.deepEqual(newSource.input, { text: EDITED_TEXT, images: [PNG] });
     assert.equal(newSource.practiceFormat, "auto");
     // The old saved volume never silently returns: the new episode is long (#82).
@@ -344,26 +364,21 @@ test("several images are restored in order and can be reordered, removed, and ad
     assert.match(app.byId("errorList").textContent, /Файл \u00abnotes\.pdf\u00bb не добавлен\. Поддерживаются только картинки PNG, JPEG и WebP\./);
 
     // Generate as new sends the images exactly as shown.
-    const lessonsBefore = await context.server.libraryStore.listLessons();
-    const lessonIdsBefore = new Set(lessonsBefore.map((entry) => entry.lessonId));
-    const lessonCountBefore = lessonsBefore.length;
+    const lessonIdsBefore = new Set((await catalog()).map(row => row.id));
     app.byId("generateBtn").click();
-    await waitFor("the new episode to be saved", () => JSON.parse(
-      fs.readFileSync(path.join(context.server.libraryRoot, "index.json"), "utf8")
-    ).lessons.length === lessonCountBefore + 1);
-    await app.networkIdle();
+    await finishGeneration(app);
     const [generateRequest] = app.requestsMatching("POST", /^\/api\/generate-episode/);
     assert.deepEqual(generateRequest.body.input.images, [WEBP, PNG, ADDED_PNG]);
-
-    const savedIndex = JSON.parse(await fsp.readFile(path.join(context.server.libraryRoot, "index.json"), "utf8"));
-    const newId = savedIndex.lessons.find((entry) => !lessonIdsBefore.has(entry.lessonId)).lessonId;
+    const after = await catalog();
+    assert.equal(after.length, lessonIdsBefore.size + 1);
+    const newId = after.find(row => !lessonIdsBefore.has(row.id)).id;
     assert.deepEqual(
-      (await context.server.libraryStore.readLessonSourceInputs(newId)).input.images,
+      (await readSource(newId)).input.images,
       [WEBP, PNG, ADDED_PNG]
     );
     // The source episode still has its own three images in their own order.
     assert.deepEqual(
-      (await context.server.libraryStore.readLessonSourceInputs(multiImageId)).input.images,
+      (await readSource(multiImageId)).input.images,
       [JPEG, PNG, WEBP]
     );
     assert.deepEqual(app.pageErrors, []);
@@ -393,7 +408,7 @@ test("a saved request with more images than the form holds shows an explicit lim
     assert.match(limitations.textContent, /Картинки 7\u20138 не включены/);
 
     // Nothing was dropped from the saved episode.
-    const saved = await context.server.libraryStore.readLessonSourceInputs(manyImagesId);
+    const saved = await readSource(manyImagesId);
     assert.deepEqual(saved.input.images, savedImages);
     assert.deepEqual(app.pageErrors, []);
   } finally {
@@ -416,7 +431,7 @@ test("several images are accepted by an accepted format and saved, in order, for
   assert.equal(response.payload.generationResult.episode.episode_type, "dialogue_practice");
   assert.equal(context.server.planner.callCount, callsBefore + 1);
   // The saved request keeps all three images, in order, for reuse or regeneration.
-  const saved = await context.server.libraryStore.readLessonSourceInputs(response.payload.lessonId);
+  const saved = await readSource(response.payload.lessonId);
   assert.deepEqual(saved.input.images, images);
   assert.equal(saved.practiceFormat, "dialogue_practice");
 });

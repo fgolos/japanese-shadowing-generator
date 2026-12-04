@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { createAppServer } = require("../../server/index");
+const { createCloudFixture, ownerHeaders, studyHeaders, commitPending } = require("./support/cloudFixture");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
@@ -22,10 +23,13 @@ const FORMATS = listLearnerPracticeFormats().map((entry) => entry.id).sort();
 
 async function withServer(fn) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "spoken-audit-"));
+  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, libraryStore);
   const server = createAppServer({
+    ...cloud,
     env: { APP_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
-    libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
+    libraryStore,
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study-context.json") })
   });
   await new Promise((resolve) => server.listen(0, resolve));
@@ -48,7 +52,7 @@ test("every accepted format speaks only Russian and Japanese, with no English na
     for (const format of FORMATS) {
       const response = await fetch(`${origin}/api/generate-episode`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await ownerHeaders(Number(new URL(origin).port)),
         body: JSON.stringify({
           input: { text: "Практика ～たら: если пойдёт дождь, я останусь дома.", images: [] },
           practiceFormat: format

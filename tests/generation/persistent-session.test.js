@@ -62,7 +62,7 @@ test("a refresh cannot create a new deadline after the remembered record expires
 
 test("protected-storage read failures are reported instead of looking like a signed-out session", async (t) => {
   const f = await fixture(t, { unprotect: async () => { throw new Error("synthetic DPAPI failure"); } });
-  await assert.rejects(f.create().get(), (error) => error.code === "PUBLISH_STORAGE");
+  await assert.rejects(f.create().get(), (error) => error.code === "CLOUD_LIBRARY_STORAGE");
 });
 
 test("clear fences an in-flight DPAPI read so it cannot restore credentials after logout", async (t) => {

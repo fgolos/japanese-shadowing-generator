@@ -841,7 +841,7 @@
     isLoadingSourceInputs: false,
     pendingReuseRequest: null,
     // Set while the create form holds inputs reused from a saved episode:
-    // { lessonId, displayName, limitations, previousVersionAvailable }.
+    // { lessonId, revision, switchId, displayName, limitations, cloudReadOnly }.
     reuseSource: null,
     // Explicit Mixed Review intent prepared by the Study Context card (or restored
     // from a saved episode): { currentTopicIds, reviewTopicIds, summary } or null.
@@ -1301,7 +1301,6 @@
       cloudReadOnly: source.cloudReadOnly === true,
       displayName: source.displayName,
       limitations: model.limitations,
-      previousVersionAvailable: Boolean(source.previousVersionAvailable)
     };
 
     // A Mixed Review episode reuses its topics too, so the new request stays a Mixed
@@ -1369,7 +1368,7 @@
     }
 
     const normalizedLessonId = String(lessonId || "").trim();
-    if (!normalizedLessonId) {
+    if (!normalizedLessonId.startsWith("cloud-")) {
       showErrors([NO_SAVED_INPUTS_MESSAGE]);
       return;
     }
@@ -1403,16 +1402,11 @@
         return String(entry && entry.id || "").trim() === normalizedLessonId;
       });
       if (!libraryEntry) {
-        if (normalizedLessonId.startsWith("cloud-") && listPayload.cloudCatalog === "unavailable") {
-          showErrors(["Не удалось проверить облачное занятие. Проверьте подключение и повторите попытку."]);
-        } else {
-          showErrors([NO_SAVED_INPUTS_MESSAGE]);
-        }
+        showErrors([NO_SAVED_INPUTS_MESSAGE]);
         return;
       }
 
       const displayName = String(libraryEntry.title || "").trim();
-      const previousVersionAvailable = libraryEntry.previousVersionAvailable === true;
       const revision = request && request.revision;
       const response = await fetch("/api/library/lessons/" + encodeURIComponent(normalizedLessonId) + "/source-inputs"
         + (revision ? "?rev=" + encodeURIComponent(revision) : "")
@@ -1439,7 +1433,7 @@
         return;
       }
 
-      if (normalizedLessonId.startsWith("cloud-") && Number.isFinite(payload.expiresAt)) {
+      if (Number.isFinite(payload.expiresAt)) {
         const forget = () => {
           if (state.reuseSource?.lessonId === normalizedLessonId) globalScope.location.replace("/create");
         };
@@ -1453,9 +1447,8 @@
         lessonId: normalizedLessonId,
         revision: payload.revision,
         switchId: payload.switchId,
-        cloudReadOnly: normalizedLessonId.startsWith("cloud-") && payload.canReplace !== true,
-        displayName,
-        previousVersionAvailable
+        cloudReadOnly: payload.canReplace !== true,
+        displayName
       });
     } catch (_error) {
       if (isCurrentRequest()) {
@@ -2760,22 +2753,18 @@
       },
       body: JSON.stringify(requestPayload)
     };
-    const cloudReplace = regenerateLessonId.startsWith("cloud-");
+    const replacing = Boolean(regenerateLessonId);
+    if (replacing && !regenerateLessonId.startsWith("cloud-")) throw new Error("Занятие не найдено в облачной библиотеке.");
     const base = options?.catalogBase;
-    if (cloudReplace && globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
+    if (replacing && globalScope.innerWidth < 900) throw new Error("Создание облачных занятий доступно на компьютере.");
     const config = await fetch("/api/cloud-library/status");
     if (!config.ok) throw new Error("Облачная библиотека недоступна.");
     const cloudStatus = await config.json();
     if (!cloudStatus.token) throw new Error("Облачная библиотека недоступна.");
     requestInit.headers["X-Cloud-Library-Token"] = cloudStatus.token;
-    const response = cloudReplace
+    const response = replacing
       ? await fetch("/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1&rev="
         + encodeURIComponent(base?.revision || "") + "&switchId=" + encodeURIComponent(base?.switchId || ""), requestInit)
-      : regenerateLessonId
-      ? await fetch(
-        "/api/library/lessons/" + encodeURIComponent(regenerateLessonId) + "/regenerate?streamProgress=1",
-        requestInit
-      )
       : await fetch("/api/generate-episode?streamProgress=1", requestInit);
 
     const contentType = String(response.headers.get("content-type") || "").toLowerCase();
@@ -2911,15 +2900,7 @@
       return;
     }
     if (dom.regenerateConfirmMessage) {
-      dom.regenerateConfirmMessage.textContent = reuse.lessonId.startsWith("cloud-")
-        ? "Создать новую версию в облачной библиотеке? Прежняя останется доступна до проверки новой версии."
-        : "Содержимое занятия "
-        + (reuse.displayName ? "\u00ab" + reuse.displayName + "\u00bb" : "(исходного)")
-        + " будет заменено новой версией, созданной по этой форме. Ссылка, название, избранное и дата создания останутся прежними. "
-        + "Текущая версия сохранится, и её можно будет вернуть один раз."
-        + (reuse.previousVersionAvailable
-          ? " Ранее сохранённая предыдущая версия будет удалена навсегда."
-          : "");
+      dom.regenerateConfirmMessage.textContent = "Создать новую версию в облачной библиотеке? Прежняя останется доступна до проверки новой версии.";
     }
     if (dom.regenerateConfirmModal) {
       dom.regenerateConfirmModal.hidden = false;
@@ -2990,7 +2971,7 @@
     });
 
     state.enteredTopic = text;
-    const catalogBase = regenerateLessonId.startsWith("cloud-")
+    const catalogBase = regenerateLessonId
       ? (retryPayload ? options.catalogBase : { revision: state.reuseSource?.revision, switchId: state.reuseSource?.switchId })
       : null;
     state.lastGenerationRequest = {

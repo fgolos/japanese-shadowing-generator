@@ -26,7 +26,7 @@ function dependencies() {
 function required(changed) {
   const deps = dependencies();
   return changed.some(name => deps.has(name) ||
-    /^(?:supabase\/|server\/(?:cloudLibrary|generation\/schema|data)\/|tests\/integration\/.*\.(?:js|sql)$|tests\/generation\/cloud-library|scripts\/(?:library-backup|write-listener-config|cloud-library-ci-scope)\.js$|package(?:-lock)?\.json$|\.github\/workflows\/(?:test-cloud-library|deploy-listener)\.yml$)/.test(name) ||
+    /^(?:supabase\/|server\/(?:cloudLibrary|generation\/schema|data)\/|tests\/integration\/.*\.(?:js|sql)$|tests\/generation\/cloud-library|scripts\/(?:setup-library-runtime|library-backup|write-listener-config|cloud-library-ci-scope)\.js$|package(?:-lock)?\.json$|\.github\/workflows\/(?:test-cloud-library|deploy-listener)\.yml$)/.test(name) ||
     // Browser entry points are loaded by <script>, not require().
     /^(?:listener\/js\/(?:app|player|supabase-lite|transcript(?:-core)?|sync)|learning-app\/app\/(?:app|cloud-library))\.js$/.test(name));
 }

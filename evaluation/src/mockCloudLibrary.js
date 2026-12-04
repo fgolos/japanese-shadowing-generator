@@ -49,8 +49,23 @@ function createMockCloudLibrary() {
       rows.set(op.episodeId, {
         owner_id: identity.ownerId, episode_id: op.episodeId, active_revision: op.revisionId,
         previous_revision: current?.active_revision || null, switch_id: op.operationId,
-        manifest_sha256: manifestSha256, listener_visible: true, created_at: op.createdAt, updated_at: op.createdAt
+        manifest_sha256: manifestSha256, listener_visible: true, created_at: current?.created_at || op.createdAt, updated_at: op.createdAt
       });
+      const receipt = { committed: true, committedAt: new Date().toISOString() };
+      receipts.set(op.operationId, receipt);
+      return receipt;
+    },
+    rollbackCloudLibraryOperation: async op => {
+      const current = rows.get(op.episodeId);
+      const pkg = packages.get(`${op.episodeId}:${op.revisionId}`);
+      if (!current || current.active_revision !== op.expectedCatalogRevision ||
+          current.switch_id !== op.expectedSwitchId || !pkg ||
+          pkg.manifestSha256 !== op.manifestSha256 || current.previous_revision !== op.revisionId) {
+        throw Object.assign(new Error("Catalog changed."), { code: "CLOUD_LIBRARY_CONFLICT" });
+      }
+      rows.set(op.episodeId, { ...current, active_revision: op.revisionId,
+        previous_revision: current.active_revision, switch_id: op.operationId,
+        manifest_sha256: pkg.manifestSha256, updated_at: new Date().toISOString() });
       const receipt = { committed: true, committedAt: new Date().toISOString() };
       receipts.set(op.operationId, receipt);
       return receipt;

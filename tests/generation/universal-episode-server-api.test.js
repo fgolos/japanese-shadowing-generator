@@ -1,5 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { ownerHeaders } = require("./support/cloudFixture");
 
 const {
   createAppServer,
@@ -17,7 +22,8 @@ const {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-function httpRequest(port, method, route, body, headers) {
+async function httpRequest(port, method, route, body, headers) {
+  if (method === "POST" && route.startsWith("/api/generate-episode")) headers = { ...await ownerHeaders(port), ...headers };
   return new Promise((resolve, reject) => {
     const req = require("node:http").request(
       { host: "127.0.0.1", port, path: route, method, headers: headers || {} },
@@ -39,7 +45,8 @@ function httpRequest(port, method, route, body, headers) {
 
 // Read an NDJSON streaming response, returning the parsed milestone events and
 // the final result payload.
-function streamRequest(port, route, body) {
+async function streamRequest(port, route, body) {
+  const headers = await ownerHeaders(port);
   return new Promise((resolve, reject) => {
     const req = require("node:http").request(
       {
@@ -47,7 +54,7 @@ function streamRequest(port, route, body) {
         port,
         path: route,
         method: "POST",
-        headers: { "Content-Type": "application/json" }
+        headers
       },
       (res) => {
         let buffer = "";
@@ -83,13 +90,29 @@ function streamRequest(port, route, body) {
 }
 
 async function withServer(serverOptions, fn) {
-  const server = createAppServer(serverOptions);
-  await new Promise((resolve) => server.listen(0, resolve));
-  const port = server.address().port;
-  try {
-    await fn(port);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "universal-http-"));
+  const audio = path.join(base, "audio.mp3"), script = path.join(base, "script.txt");
+  await fs.writeFile(audio, Buffer.from("synthetic media for HTTP wiring only"));
+  await fs.writeFile(script, "synthetic script");
+  const binding = { projectId: "https://synthetic.invalid", ownerId: randomUUID(), consentId: randomUUID(), acceptedAt: new Date().toISOString() };
+  const staged = [];
+  const cloudLibraryService = {
+    status: async () => ({ configured: true, consentAccepted: true }),
+    requireLiveBinding: async () => binding,
+    saveWithEpisodeIntent: async (_id, options, save) => {
+      assert.deepEqual(options.binding, binding);
+      return { binding, result: await save(binding) };
+    },
+    stageEpisode: async op => { staged.push(op); }
+  };
+  const server = createAppServer({ ...serverOptions, cloudLibraryService,
+    cloudLibraryRemote: {}, artifactStore: { ...serverOptions.artifactStore, getArtifactPaths: () => ({ mp3Path: audio, scriptPath: script }) },
+    studyContextStore: require("../../server/studyContextStore").createStudyContextStore({ filePath: path.join(base, "study.json") }) });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try { await fn(server.address().port, staged); }
+  finally {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(base, { recursive: true, force: true });
   }
 }
 
@@ -118,6 +141,9 @@ function serviceResultSuccess(extra) {
           sections: []
         }
       },
+      audio: { contentType: "audio/mpeg", byteLength: 10 },
+      script: { text: "synthetic script" },
+      sync: { instances: [] },
       validationMeta: { settings: { targetDurationSec: 300 }, errorCodes: [] }
     },
     extra || {}
@@ -160,9 +186,11 @@ function recordingLibraryStore() {
   const saved = [];
   return {
     saved,
-    async saveLessonPackage(input) {
+    async saveLessonPackage(input, ownership) {
+      assert.equal(ownership.cloudLibraryOwned, true);
+      assert.ok(ownership.cloudLibraryBinding);
       saved.push(input);
-      return { lessonId: `saved-${saved.length}`, savedAt: new Date().toISOString() };
+      return { lessonId: ownership.lessonId, savedAt: new Date().toISOString() };
     },
     async listLessons() {
       return [];
@@ -501,12 +529,12 @@ test("success preserves the playable service payload and safe orchestrationMeta"
   );
 });
 
-test("a successful episode is saved to the library", async () => {
+test("a successful episode is staged for the bound cloud owner", async () => {
   const libraryStore = recordingLibraryStore();
   const orchestrator = recordingOrchestrator(() => orchestratorSuccessResult());
   await withServer(
     { plannedEpisodeOrchestrator: orchestrator, libraryStore, artifactStore: noopArtifactStore() },
-    async (port) => {
+    async (port, staged) => {
       const res = await httpRequest(
         port,
         "POST",
@@ -515,6 +543,8 @@ test("a successful episode is saved to the library", async () => {
         { "Content-Type": "application/json" }
       );
       assert.equal(res.statusCode, 200, res.body);
+      assert.equal(staged.length, 1);
+      assert.equal(JSON.parse(res.body).lessonId, "cloud-" + staged[0].lessonId);
       assert.equal(libraryStore.saved.length, 1);
       const saved = libraryStore.saved[0];
       assert.equal(saved.formatVersion, "episode_v1");

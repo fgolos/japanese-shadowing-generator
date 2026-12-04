@@ -1219,7 +1219,7 @@ for (const operation of ["getItem", "setItem"]) {
       const before = refreshCount();
 
       page.$("reload").click();
-      await until(() => text(page.$("status")) === "Не удалось загрузить список занятий.", "the visible catalog error");
+      await until(() => !page.$("library-error").hidden && text(page.$("library-error-text")) === "Не удалось загрузить список занятий.", "the visible catalog error");
       assert.equal(refreshCount(), before, "the refresh token is not used without cross-tab coordination");
       assert.ok(storage.getItem("listener-session-persistent"), "the remembered session remains available for a safe retry");
     });

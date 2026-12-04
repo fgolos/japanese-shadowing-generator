@@ -34,9 +34,10 @@ them. See [docs/STUDY_CONTEXT.md](docs/STUDY_CONTEXT.md) and
 current-lesson and earlier topics into one Active Production episode with a checked
 4/6 split: [docs/MIXED_REVIEW.md](docs/MIXED_REVIEW.md).
 
-**Private cloud listening.** The current design and its earlier decisions are retained in
-[docs/CLOUD_LISTENING_PLAN.md](docs/CLOUD_LISTENING_PLAN.md); its first-generation publisher workflow is superseded.
+**Private cloud listening.** See the [Cloud Library contract](docs/CLOUD_LIBRARY_CONTRACT.md).
 [supabase/README.md](supabase/README.md) documents the current private Supabase project and listener setup.
+
+**Cloud Library runtime.** Configure `CLOUD_LIBRARY_ROOT` as an explicit absolute path to the owner-bound runtime outside the repository, together with `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `CLOUD_LIBRARY_OWNER_EMAIL`. An existing installation must use its existing runtime. On a first installation only, choose a new directory under an existing parent and run `npm run library:setup -- <owner-auth-uuid>`; the owner UUID is the enrolled Auth user in `public.app_owner`. The setup creates only a local identity record and verifies the owner on the first authenticated operation. Ordinary `npm run dev` / `npm run start` use this same root and refuse missing, mismatched or unsafe runtime configuration.
 
 **Cloud Library.** From the desktop Learning App, sign in to the single owner account and explicitly accept the Cloud Library
 consent before newly generated episodes can be saved to the private cloud. Remembered sign-in is enabled by default for 30 days;

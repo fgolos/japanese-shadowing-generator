@@ -116,12 +116,12 @@ async function withPage(fn, options) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.savedContext));
   }
   const projectId = "https://synthetic.supabase.co";
-  if (options?.cloudLibrary) require("../../server/config/canonicalRuntime")
-    .initializeCanonicalRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
+  if (options?.cloudLibrary) require("../../server/config/libraryRuntime")
+    .initializeLibraryRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
   const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
   const cloud = await createCloudFixture(base, libraryStore, studyContextFile);
   const server = createAppServer({
-    env: options?.cloudLibrary ? { APP_MODE: "mock", CANONICAL_RUNTIME_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
+    env: options?.cloudLibrary ? { APP_MODE: "mock", CLOUD_LIBRARY_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
       : { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     cloudLibraryRemote: cloud.remote,
     cloudLibraryService: cloud.service,

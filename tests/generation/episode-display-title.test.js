@@ -102,13 +102,11 @@ test("the planner's short Russian title names the episode everywhere", async () 
   assert.equal(payload.generationResult.episode.title, SHORT_RUSSIAN_TITLE);
   const lessonId = payload.lessonId;
 
-  const listing = await requestJson(server.baseUrl, "GET", "/api/library/lessons");
-  assert.equal(listing.payload.lessons.find((lesson) => lesson.lessonId === lessonId).displayName, SHORT_RUSSIAN_TITLE);
   assert.equal((await listedRecord(lessonId)).title, SHORT_RUSSIAN_TITLE);
 
   const saved = await requestJson(server.baseUrl, "GET", `/api/library/lessons/${lessonId}`);
   assert.equal(saved.payload.generationResult.episode.title, SHORT_RUSSIAN_TITLE);
-  const transcript = await requestJson(server.baseUrl, "GET", `/api/library/lessons/${lessonId}/transcript`);
+  const transcript = await requestJson(server.baseUrl, "GET", `/api/library/lessons/${lessonId}/transcript?rev=${(await listedRecord(lessonId)).audioRevision}`);
   assert.equal(transcript.payload.title, SHORT_RUSSIAN_TITLE);
 
   // The name is stored, not re-derived: it survives a restart of the library.
@@ -125,42 +123,27 @@ test("an English or over-long proposal never reaches the library", async () => {
   }
 });
 
-test("a name the owner typed beats generated names, also after the episode is regenerated", async () => {
-  const payload = await generate(SHORT_RUSSIAN_TITLE);
-  const lessonId = payload.lessonId;
+test("the retired local rename cannot modify a cloud episode", async () => {
+  const { lessonId } = await generate(SHORT_RUSSIAN_TITLE);
   const renamed = await requestJson(server.baseUrl, "PATCH", `/api/library/lessons/${lessonId}`, { displayName: "Моё название" });
-  assert.equal(renamed.status, 200, renamed.text);
-  assert.equal((await listedRecord(lessonId)).title, "Моё название");
-
-  server.planner.titleRu = "Другое название";
-  const regenerated = await requestJson(
-    server.baseUrl,
-    "POST",
-    `/api/library/lessons/${lessonId}/regenerate`,
-    DIALOGUE_REQUEST
-  );
-  assert.equal(regenerated.status, 200, regenerated.text);
-  assert.equal(regenerated.payload.customDisplayName, "Моё название");
-  assert.equal((await listedRecord(lessonId)).title, "Моё название");
-
-  const transcript = await requestJson(server.baseUrl, "GET", `/api/library/lessons/${lessonId}/transcript`);
-  assert.equal(transcript.payload.title, "Моё название");
-
-  // Restoring the previous version brings back its content, not a generated name over the owner's.
-  const restored = await requestJson(server.baseUrl, "POST", `/api/library/lessons/${lessonId}/restore-previous`);
-  assert.equal(restored.status, 200, restored.text);
-  assert.equal((await listedRecord(lessonId)).title, "Моё название");
+  assert.ok([403, 404, 405, 409].includes(renamed.status), renamed.text);
+  assert.equal((await listedRecord(lessonId)).title, SHORT_RUSSIAN_TITLE);
 });
 
-test("an episode that was not renamed gets the new generated name when it is regenerated", async () => {
-  const payload = await generate(SHORT_RUSSIAN_TITLE);
+test("regeneration changes the generated title and restoring previous restores it", async () => {
+  const { lessonId } = await generate(SHORT_RUSSIAN_TITLE);
+  const original = await listedRecord(lessonId);
   server.planner.titleRu = "Планы на субботу";
-  const regenerated = await requestJson(
-    server.baseUrl,
-    "POST",
-    `/api/library/lessons/${payload.lessonId}/regenerate`,
-    DIALOGUE_REQUEST
-  );
+  const regenerated = await requestJson(server.baseUrl, "POST",
+    `/api/library/lessons/${lessonId}/regenerate?rev=${original.audioRevision}&switchId=${original.switchId}`, DIALOGUE_REQUEST);
   assert.equal(regenerated.status, 200, regenerated.text);
-  assert.equal((await listedRecord(payload.lessonId)).title, "Планы на субботу");
+  const updated = await listedRecord(lessonId);
+  assert.equal(updated.title, "Планы на субботу");
+  assert.equal(updated.previousRevision, original.audioRevision);
+  const restored = await requestJson(server.baseUrl, "POST", `/api/library/lessons/${lessonId}/restore-previous`, {
+    revision: updated.audioRevision, previousRevision: updated.previousRevision,
+    operationId: require("node:crypto").randomUUID(), switchId: updated.switchId
+  });
+  assert.equal(restored.status, 200, restored.text);
+  assert.equal((await listedRecord(lessonId)).title, SHORT_RUSSIAN_TITLE);
 });

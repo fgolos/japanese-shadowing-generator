@@ -216,10 +216,10 @@ function createCloudLibraryService({
   }
   function syncFailure(error) {
     switch (error.code) {
-      case "PUBLISH_AUTH": case "PUBLISH_SESSION": case "PUBLISH_NOT_OWNER": case "PUBLISH_DENIED":
+      case "CLOUD_LIBRARY_AUTH": case "CLOUD_LIBRARY_SESSION": case "CLOUD_LIBRARY_NOT_OWNER": case "CLOUD_LIBRARY_DENIED":
         return "Cloud owner authorization required.";
-      case "PUBLISH_TOO_LARGE": return "Cloud quota or transfer limit reached.";
-      case "PUBLISH_NETWORK": return "Cloud service unavailable.";
+      case "CLOUD_LIBRARY_TOO_LARGE": return "Cloud quota or transfer limit reached.";
+      case "CLOUD_LIBRARY_NETWORK": return "Cloud service unavailable.";
       default: return "Cloud sync pending.";
     }
   }

@@ -13,6 +13,7 @@ const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { buildTranscriptPayload } = require("../../server/generation/transcriptView");
+const { createCloudFixture, seedCloudEpisode, replaceCloudEpisode, restoreCloudEpisode, ownerHeaders } = require("./support/cloudFixture");
 
 // GET /api/library/lessons/:id/transcript (issue #57): the text of one episode and its timings for the Learning
 // App's player. Real HTTP against a disposable library. The point of most of these tests is what the endpoint
@@ -72,8 +73,9 @@ function textOnlyPackage(title) {
 async function withServer(fn) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "transcript-endpoint-"));
   const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, store);
   const server = createAppServer({
-    env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    env: { APP_MODE: "mock" }, ...cloud,
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study-context.json") })
@@ -81,7 +83,8 @@ async function withServer(fn) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   try {
-    await fn({ origin: `http://127.0.0.1:${port}`, port, store, base });
+    await fn({ origin: `http://127.0.0.1:${port}`, port, store, base, cloud,
+      save: async input => seedCloudEpisode(cloud.remote, store, (await store.saveLessonPackage(input)).lessonId) });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
@@ -101,12 +104,12 @@ function rawGet(port, urlPath, headers) {
   });
 }
 
-const url = (origin, id) => `${origin}/api/library/lessons/${id}/transcript`;
+const url = (origin, id, revision) => `${origin}/api/library/lessons/${id}/transcript?rev=${revision}`;
 
 test("an episode's transcript is its text and timings only: no audio, no saved request, no settings, no diagnostics", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(realPackage("Слушаю и повторяю"));
-    const response = await fetch(url(origin, lessonId));
+  await withServer(async ({ origin, save }) => {
+    const { id: lessonId, revision } = await save(realPackage("Слушаю и повторяю"));
+    const response = await fetch(url(origin, lessonId, revision));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const raw = await response.text();
@@ -131,17 +134,13 @@ test("an episode's transcript is its text and timings only: no audio, no saved r
   });
 });
 
-test("the name the owner gave an episode is the title; a text-only episode has text and no timings", async () => {
-  await withServer(async ({ origin, store }) => {
-    const real = await store.saveLessonPackage(realPackage("Generated title"));
-    await store.updateLesson(real.lessonId, { displayName: "Моё имя" });
-    assert.equal((await (await fetch(url(origin, real.lessonId))).json()).title, "Моё имя");
-
+test("the verified display title is returned; a local scaffold cannot masquerade as a cloud episode", async () => {
+  await withServer(async ({ origin, store, save }) => {
+    const { id, revision } = await save(realPackage("Generated title", { validationMeta: { displayTitle: "Моё имя" } }));
+    assert.equal((await (await fetch(url(origin, id, revision))).json()).title, "Моё имя");
     const scaffold = await store.saveLessonPackage(textOnlyPackage("Только текст"));
-    const body = await (await fetch(url(origin, scaffold.lessonId))).json();
-    assert.deepEqual([body.kind, body.hasSync, body.sync], ["text_only", false, null]);
-    assert.equal(body.episode.sections.length, 2);
-    assert.ok(!JSON.stringify(body).includes(SECRET));
+    assert.equal((await fetch(url(origin, scaffold.lessonId, revision))).status, 404);
+    assert.equal((await (await fetch(`${origin}/api/library/episodes`)).json()).episodes.length, 1);
   });
 });
 
@@ -177,44 +176,40 @@ test("damaged timings are left out instead of sent: bad numbers, wrong order, un
   assert.deepEqual(buildTranscriptPayload(null).episode.sections, []);
 });
 
-test("an episode whose timing file is missing or unreadable still gives its text", async () => {
-  await withServer(async ({ origin, store, base }) => {
-    const { lessonId } = await store.saveLessonPackage(realPackage("No timings"));
-    await fsp.rm(path.join(base, "library", lessonId, "sync.json"), { force: true });
-    const body = await (await fetch(url(origin, lessonId))).json();
-    assert.deepEqual([body.status, body.kind, body.hasSync, body.sync], ["ok", "real", false, null]);
-    assert.equal(body.episode.sections.length, 2);
+test("missing or changed cloud timing bytes fail verification rather than returning a partial package", async () => {
+  await withServer(async ({ origin, save, cloud }) => {
+    const { id, revision } = await save(realPackage("No timings"));
+    const pkg = await cloud.remote.readCloudLibraryPackage(id.slice(6), revision);
+    pkg.files.delete("sync.json");
+    const response = await fetch(url(origin, id, revision));
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /SECRET-REQUEST|\"episode\"/);
   });
 });
 
-test("an unknown episode is 404, an invalid id is refused, and nothing can be written through this route", async () => {
-  await withServer(async ({ origin, port, store }) => {
-    const missing = await fetch(url(origin, UNKNOWN_UUID));
-    assert.equal(missing.status, 404);
-    assert.deepEqual((await missing.json()).errorCodes, ["LIBRARY_LESSON_NOT_FOUND"]);
-
-    // Raw requests: fetch would normalize "%2e%2e" before sending it.
-    for (const id of ["not-a-uuid", "..%2F..%2Fetc", "%2e%2e", "%E0%A4%A", "..%5C..%5Cwindows"]) {
-      const bad = await rawGet(port, `/api/library/lessons/${id}/transcript`, { Host: `127.0.0.1:${port}` });
-      // "%2e%2e" is a dot segment to the server's URL parser: the path no longer names this route and falls through to
-      // the page shell. Either way no transcript and no file content comes back.
-      assert.ok(bad.status === 400 || bad.status === 404 || (bad.status === 200 && /^\s*<!doctype html/i.test(bad.body)), `${id} -> ${bad.status}`);
-      assert.ok(!bad.body.includes("root:") && !bad.body.includes("[fonts]") && !bad.body.includes("\"episode\""));
+test("unknown and malformed cloud IDs are refused, and no transcript request can write", async () => {
+  await withServer(async ({ origin, port, save }) => {
+    const { id, revision } = await save(realPackage("Writes"));
+    const missing = await fetch(url(origin, `cloud-${UNKNOWN_UUID}`, revision));
+    assert.ok(missing.status >= 400);
+    for (const badId of ["cloud-not-a-uuid", "cloud-..%2F..%2Fetc", "cloud-%E0%A4%A", "cloud-..%5C..%5Cwindows"]) {
+      const bad = await rawGet(port, `/api/library/lessons/${badId}/transcript?rev=${revision}`, { Host: `127.0.0.1:${port}` });
+      assert.ok(bad.status >= 400);
+      assert.doesNotMatch(bad.body, /SECRET-REQUEST|\"episode\"|root:/);
     }
-
-    const { lessonId } = await store.saveLessonPackage(realPackage("Writes"));
+    const headers = await ownerHeaders(port);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      const refused = await fetch(url(origin, lessonId), { method, headers: { "Content-Type": "application/json" }, body: "{}" });
-      assert.notEqual(refused.status, 200, method);
+      const refused = await fetch(url(origin, id, revision), { method, headers, body: "{}" });
+      assert.equal(refused.status, 409);
     }
-    assert.equal((await fetch(url(origin, lessonId))).status, 200, "the episode is untouched");
+    assert.equal((await fetch(url(origin, id, revision))).status, 200);
   });
 });
 
 test("only this computer's own page may read it: a foreign Host, Origin, site or a proxy is refused", async () => {
-  await withServer(async ({ origin, port, store }) => {
-    const { lessonId } = await store.saveLessonPackage(realPackage("Local"));
-    const pathOf = `/api/library/lessons/${lessonId}/transcript`;
+  await withServer(async ({ origin, port, save }) => {
+    const { id: lessonId, revision } = await save(realPackage("Local"));
+    const pathOf = `/api/library/lessons/${lessonId}/transcript?rev=${revision}`;
     const ok = await rawGet(port, pathOf, { Host: `127.0.0.1:${port}` });
     assert.equal(ok.status, 200);
 
@@ -230,7 +225,7 @@ test("only this computer's own page may read it: a foreign Host, Origin, site or
       const refused = await rawGet(port, pathOf, headers);
       assert.equal(refused.status, 403, JSON.stringify(headers));
       const body = JSON.parse(refused.body);
-      assert.deepEqual(body.errorCodes, ["LOCAL_ONLY"]);
+      assert.equal(body.code, "CLOUD_LIBRARY_FORBIDDEN");
       assert.ok(!refused.body.includes("Local"), "no text in a refusal");
     }
     // The page itself (same origin) is fine.
@@ -239,15 +234,15 @@ test("only this computer's own page may read it: a foreign Host, Origin, site or
   });
 });
 
-test("the route sends nothing to any other service and is not a way to the audio or the package", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(realPackage("Isolated"));
+test("the transcript view over an injected synthetic cloud makes no provider calls", async () => {
+  await withServer(async ({ origin, save }) => {
+    const { id: lessonId, revision } = await save(realPackage("Isolated"));
     const original = globalThis.fetch;
     const seen = [];
     // The server's own outgoing calls would go through the global fetch: there must be none.
     globalThis.fetch = (...args) => { seen.push(String(args[0])); return original(...args); };
     try {
-      const response = await original(url(origin, lessonId));
+      const response = await original(url(origin, lessonId, revision));
       assert.equal(response.status, 200);
     } finally {
       globalThis.fetch = original;
@@ -277,7 +272,6 @@ function versionOf(label, sentence, sync) {
 }
 const SYNC_A = { durationMs: 12000, instances: [{ instanceId: "a1", sourceStepId: "line-1", startMs: 0, speechEndMs: 2000, endMs: 6000 }] };
 const SYNC_B = { durationMs: 12000, instances: [{ instanceId: "b1", sourceStepId: "line-1", startMs: 3000, speechEndMs: 5000, endMs: 9000 }] };
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const getJson = async (target) => { const response = await fetch(target); return { status: response.status, body: await response.json().catch(() => null), response }; };
 const getAudio = async (origin, id, query) => {
@@ -286,111 +280,79 @@ const getAudio = async (origin, id, query) => {
 };
 const catalogRevision = async (origin, id) => (await getJson(`${origin}/api/library/episodes`)).body.episodes.find((entry) => entry.id === id).audioRevision;
 
-test("the audio and the text of a revision are asked for by that revision: another active version never answers for it", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
-    assert.equal(await catalogRevision(origin, lessonId), "initial", "the catalog names the revision the audio will come from");
-
-    await store.replaceLessonPackage(lessonId, versionOf("B", "みずをください", SYNC_B));
-    const revB = await catalogRevision(origin, lessonId);
-    assert.match(revB, UUID);
-
-    // No revision: the active one (as before), and it says which.
-    const active = await getAudio(origin, lessonId);
-    assert.deepEqual([active.status, active.revision, active.text.startsWith("B-audio")], [200, revB, true]);
-    // A pinned revision: exactly that one, active or not.
-    const pinnedA = await getAudio(origin, lessonId, "?rev=initial");
-    assert.deepEqual([pinnedA.status, pinnedA.revision, pinnedA.text.startsWith("A-audio")], [200, "initial", true]);
-    const pinnedB = await getAudio(origin, lessonId, `?rev=${revB}`);
-    assert.deepEqual([pinnedB.status, pinnedB.revision, pinnedB.text.startsWith("B-audio")], [200, revB, true]);
-
-    // The text, the same way: A's timings come only with A's text, whatever is active.
-    const textA = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=initial`)).body;
-    assert.equal(textA.revision, "initial");
-    assert.match(textA.episode.sections[0].steps[0].text, /あめ/);
-    assert.deepEqual(textA.sync.instances.map((entry) => entry.startMs), [0]);
-    const textB = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=${revB}`)).body;
-    assert.equal(textB.revision, revB);
-    assert.match(textB.episode.sections[0].steps[0].text, /みず/);
-    assert.deepEqual(textB.sync.instances.map((entry) => entry.startMs), [3000]);
-    const unpinned = (await getJson(`${origin}/api/library/lessons/${lessonId}/transcript`)).body;
-    assert.equal(unpinned.revision, revB, "without a revision it is the active one, and says so");
+test("audio and text must use the active immutable revision; an old pin never answers with new content", async () => {
+  await withServer(async ({ origin, store, save, cloud }) => {
+    const { id, revision: revA } = await save(versionOf("A", "あめがふる", SYNC_A));
+    assert.equal(await catalogRevision(origin, id), revA);
+    assert.match((await getAudio(origin, id, `?rev=${revA}`)).text, /^A-audio/);
+    assert.deepEqual((await getJson(url(origin, id, revA))).body.sync.instances.map(e => e.startMs), [0]);
+    const { revision: revB } = await replaceCloudEpisode(cloud.remote, store, id, versionOf("B", "みずをください", SYNC_B));
+    assert.notEqual(revB, revA);
+    assert.equal(await catalogRevision(origin, id), revB);
+    assert.equal((await getAudio(origin, id, `?rev=${revA}`)).status, 409);
+    assert.equal((await getJson(url(origin, id, revA))).status, 409);
+    const audio = await getAudio(origin, id, `?rev=${revB}`);
+    assert.deepEqual([audio.status, audio.revision, audio.text.startsWith("B-audio")], [200, revB, true]);
+    const text = (await getJson(url(origin, id, revB))).body;
+    assert.equal(text.revision, revB);
+    assert.match(text.episode.sections[0].steps[0].text, /みず/);
+    assert.deepEqual(text.sync.instances.map(e => e.startMs), [3000]);
+    assert.ok((await getAudio(origin, id)).status >= 400);
+    assert.ok((await getJson(`${origin}/api/library/lessons/${id}/transcript`)).status >= 400);
   });
 });
 
-test("the text can be downloaded as a revision-pinned plain-text file and retired episode routes are not redirected", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
-    const download = await fetch(`${origin}/api/library/lessons/${lessonId}/transcript?download=txt&rev=initial`);
+test("revision-pinned plain-text download, with no retired episode route redirect", async () => {
+  await withServer(async ({ origin, save }) => {
+    const { id, revision } = await save(versionOf("A", "あめがふる", SYNC_A));
+    const download = await fetch(url(origin, id, revision) + "&download=txt");
     assert.equal(download.status, 200);
     assert.match(download.headers.get("content-type"), /^text\/plain; charset=utf-8/);
-    assert.equal(download.headers.get("content-disposition"), `attachment; filename="episode-${lessonId}.txt"`);
+    assert.equal(download.headers.get("content-disposition"), `attachment; filename="episode-${id.slice(6)}.txt"`);
     assert.match(await download.text(), /あめがふる/);
-
-    const retiredRoute = await fetch(`${origin}/episodes/${lessonId}`, { redirect: "manual" });
-    assert.equal(retiredRoute.status, 404);
-    assert.equal(retiredRoute.headers.get("location"), null);
+    const retired = await fetch(`${origin}/episodes/${id}`, { redirect: "manual" });
+    assert.equal(retired.status, 404);
+    assert.equal(retired.headers.get("location"), null);
   });
 });
 
-test("a revision that is no longer stored is refused with 410, for the audio and the text alike; restoring brings the older one back", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
-    await store.replaceLessonPackage(lessonId, versionOf("B", "みずをください", SYNC_B));
-    const revB = await catalogRevision(origin, lessonId);
-    await store.replaceLessonPackage(lessonId, versionOf("C", "おちゃをください", SYNC_A));
-    const revC = await catalogRevision(origin, lessonId);
-
-    // Only the active and the previous version are kept: A is gone, so is its text.
-    for (const target of [`/api/library/lessons/${lessonId}/audio?rev=initial`, `/api/library/lessons/${lessonId}/transcript?rev=initial`]) {
-      const gone = await getJson(origin + target);
-      assert.equal(gone.status, 410, target);
-      assert.deepEqual(gone.body.errorCodes, ["LIBRARY_REVISION_NOT_FOUND"]);
-      assert.ok(!JSON.stringify(gone.body).includes("あめ"), "a refusal carries no text");
+test("restoring changes the active pin without rewriting old bytes or leaking a third revision", async () => {
+  await withServer(async ({ origin, store, save, cloud }) => {
+    const { id, revision: revA } = await save(versionOf("A", "あめがふる", SYNC_A));
+    const { revision: revB } = await replaceCloudEpisode(cloud.remote, store, id, versionOf("B", "みずをください", SYNC_B));
+    const { revision: revC } = await replaceCloudEpisode(cloud.remote, store, id, versionOf("C", "おちゃをください", SYNC_A));
+    for (const revision of [revA, revB]) {
+      assert.equal((await getAudio(origin, id, `?rev=${revision}`)).status, 409);
+      assert.equal((await getJson(url(origin, id, revision))).status, 409);
     }
-    assert.equal((await getAudio(origin, lessonId, `?rev=${revB}`)).text.slice(0, 7), "B-audio", "the previous version is still served");
-
-    // Restoring the previous version makes B active again; C is now the retained one, and both are served.
-    await store.restorePreviousLessonVersion(lessonId);
-    assert.equal(await catalogRevision(origin, lessonId), revB);
-    assert.equal((await getAudio(origin, lessonId)).revision, revB);
-    assert.equal((await getAudio(origin, lessonId, `?rev=${revC}`)).text.slice(0, 7), "C-audio");
-    assert.equal((await getJson(`${origin}/api/library/lessons/${lessonId}/transcript?rev=${revC}`)).body.revision, revC);
-    assert.equal((await getAudio(origin, lessonId, `?rev=${revB}`)).text.slice(0, 7), "B-audio", "the same revision, the same bytes after a restore");
-
-    // Restore once more: C active, B retained, and a revision that came back is the same revision.
-    await store.restorePreviousLessonVersion(lessonId);
-    assert.equal(await catalogRevision(origin, lessonId), revC);
+    assert.equal(await restoreCloudEpisode(cloud.service, cloud.remote, id), revB);
+    assert.equal(await catalogRevision(origin, id), revB);
+    assert.equal((await getAudio(origin, id, `?rev=${revB}`)).text.slice(0, 7), "B-audio");
+    assert.equal((await getAudio(origin, id, `?rev=${revC}`)).status, 409);
+    assert.equal((await getJson(url(origin, id, revC))).status, 409);
+    assert.equal(await restoreCloudEpisode(cloud.service, cloud.remote, id), revC);
+    assert.equal(await catalogRevision(origin, id), revC);
   });
 });
 
-test("a revision is a stored version id and nothing else: malformed values are 400, unknown ones 410, and no path is ever built from it", async () => {
-  await withServer(async ({ origin, port, store }) => {
-    const { lessonId } = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
-    for (const bad of ["", "abc", "..", "..%2F..%2Fetc", "initial%00", "INITIAL", "11111111-1111-1111-1111-11111111111", "a".repeat(500)]) {
+test("malformed or unknown pins cannot select a file path or reveal private content", async () => {
+  await withServer(async ({ origin, port, save }) => {
+    const { id } = await save(versionOf("A", "あめがふる", SYNC_A));
+    for (const bad of ["", "abc", "..", "..%2F..%2Fetc", "initial%00", "a".repeat(500), "f".repeat(64)]) {
       for (const route of ["audio", "transcript"]) {
-        const refused = await rawGet(port, `/api/library/lessons/${lessonId}/${route}?rev=${bad}`, { Host: `127.0.0.1:${port}` });
-        assert.equal(refused.status, 400, `${route} rev=${bad}`);
-        assert.ok(!refused.body.includes("root:") && !refused.body.includes("あめ"));
+        const refused = await rawGet(port, `/api/library/lessons/${id}/${route}?rev=${bad}`, { Host: `127.0.0.1:${port}` });
+        assert.ok(refused.status >= 400);
+        assert.doesNotMatch(refused.body, /root:|あめ|SECRET-REQUEST/);
       }
     }
-    // Valid but unknown: gone. And a valid revision of an episode that does not exist is just not found.
-    const unknown = "11111111-1111-4111-8111-111111111111";
-    assert.equal((await getAudio(origin, lessonId, `?rev=${unknown}`)).status, 410);
-    assert.equal((await getJson(`${origin}/api/library/lessons/${UNKNOWN_UUID}/transcript?rev=initial`)).status, 404);
-    assert.equal((await getAudio(origin, UNKNOWN_UUID, "?rev=initial")).status, 404);
   });
 });
 
-test("only a playable episode has an audio revision in the catalog; the publication record is untouched by it", async () => {
-  await withServer(async ({ origin, store }) => {
-    const real = await store.saveLessonPackage(versionOf("A", "あめがふる", SYNC_A));
-    const textOnly = await store.saveLessonPackage(textOnlyPackage("Только текст"));
+test("catalog includes only committed audio packages with verified revision pins", async () => {
+  await withServer(async ({ origin, store, save }) => {
+    const { id, revision } = await save(versionOf("A", "あめがふる", SYNC_A));
+    await store.saveLessonPackage(textOnlyPackage("Только текст"));
     const list = (await getJson(`${origin}/api/library/episodes`)).body.episodes;
-    assert.equal(list.find((entry) => entry.id === real.lessonId).audioRevision, "initial");
-    assert.equal("audioRevision" in list.find((entry) => entry.id === textOnly.lessonId), false);
-    const { toLibraryRecord } = require("../../server/generation/libraryEpisodeView");
-    const entry = (await store.listLessons()).find((candidate) => candidate.lessonId === real.lessonId);
-    assert.equal("audioRevision" in toLibraryRecord(entry), false, "other callers get the record exactly as before");
+    assert.deepEqual(list.map(r => [r.id, r.audioRevision]), [[id, revision]]);
   });
 });

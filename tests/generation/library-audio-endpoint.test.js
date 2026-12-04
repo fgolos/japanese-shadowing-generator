@@ -19,6 +19,7 @@ const { toLibraryRecord, searchLibrary, parseLibrarySearchQuery } = require("../
 // distinction in the lean library records. Fake MP3 bytes are enough here: this checks the
 // transport, not that any particular device can decode the audio.
 
+const { createCloudFixture, seedCloudEpisode, replaceCloudEpisode, ownerHeaders } = require("./support/cloudFixture");
 const catalog = getMinnaCatalog();
 const AUDIO = Buffer.from(Array.from({ length: 1000 }, (_, index) => index % 251));
 const UNKNOWN_UUID = "99999999-9999-4999-8999-999999999999";
@@ -48,8 +49,9 @@ const study = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds:
 async function withServer(fn) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "library-audio-"));
   const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, store);
   const server = createAppServer({
-    env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    env: { APP_MODE: "mock" }, ...cloud,
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study-context.json") })
@@ -57,14 +59,15 @@ async function withServer(fn) {
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
-    await fn({ origin, store, base });
+    await fn({ origin, store, base, cloud,
+      save: async input => seedCloudEpisode(cloud.remote, store, (await store.saveLessonPackage(input)).lessonId) });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
   }
 }
 
-test("restarted desktop refuses local mutations of a cloud-owned lesson even with cloud disabled", async (t) => {
+test("restarted desktop cannot expose staging or historical records as a local library", async (t) => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "cloud-owned-route-"));
   t.after(() => fsp.rm(root, { recursive: true, force: true }));
   const libraryRoot = path.join(root, "library");
@@ -86,26 +89,26 @@ test("restarted desktop refuses local mutations of a cloud-owned lesson even wit
       method, headers: { "Content-Type": "application/json" },
       ...(method === "PATCH" ? { body: JSON.stringify({ isFavorite: true }) } : {})
     });
-    assert.equal(result.status, 409, method);
-    assert.deepEqual((await result.json()).errorCodes, ["LIBRARY_CLOUD_OWNED"]);
+    assert.equal(result.status, 404, method);
   }
   await assert.rejects(restarted.replaceLessonPackage(lessonId, input), { code: "LIBRARY_CLOUD_OWNED" });
   assert.deepEqual((await restarted.readLesson(lessonId)).audioBuffer, AUDIO);
-  assert.equal((await fetch(endpoint + local.lessonId, { method: "DELETE" })).status, 200);
+  assert.equal((await fetch(endpoint + local.lessonId, { method: "DELETE" })).status, 404);
+  assert.deepEqual((await restarted.readLesson(local.lessonId)).audioBuffer, AUDIO);
 });
 
 test("the audio endpoint streams the saved MP3 with the right headers, and HEAD sends none of the body", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(pkg({ title: "Real", speech: "azure", generation: "real", study }));
+  await withServer(async ({ origin, save }) => {
+    const { id: lessonId, revision } = await save(pkg({ title: "Real", speech: "azure", generation: "real", study }));
 
-    const full = await fetch(`${origin}/api/library/lessons/${lessonId}/audio`);
+    const full = await fetch(`${origin}/api/library/lessons/${lessonId}/audio?rev=${revision}`);
     assert.equal(full.status, 200);
     assert.equal(full.headers.get("content-type"), "audio/mpeg");
     assert.equal(full.headers.get("accept-ranges"), "bytes");
     assert.equal(full.headers.get("content-length"), String(AUDIO.length));
     assert.deepEqual(Buffer.from(await full.arrayBuffer()), AUDIO);
 
-    const head = await fetch(`${origin}/api/library/lessons/${lessonId}/audio`, { method: "HEAD" });
+    const head = await fetch(`${origin}/api/library/lessons/${lessonId}/audio?rev=${revision}`, { method: "HEAD" });
     assert.equal(head.status, 200);
     assert.equal(head.headers.get("content-length"), String(AUDIO.length));
     assert.equal((await head.arrayBuffer()).byteLength, 0);
@@ -113,9 +116,9 @@ test("the audio endpoint streams the saved MP3 with the right headers, and HEAD 
 });
 
 test("byte ranges: 206 with Content-Range for a start-end, open-ended and suffix range; 416 when unsatisfiable or malformed", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(pkg({ title: "Real", speech: "azure", generation: "real" }));
-    const url = `${origin}/api/library/lessons/${lessonId}/audio`;
+  await withServer(async ({ origin, save }) => {
+    const { id: lessonId, revision } = await save(pkg({ title: "Real", speech: "azure", generation: "real" }));
+    const url = `${origin}/api/library/lessons/${lessonId}/audio?rev=${revision}`;
     const ranged = async (range, method) => fetch(url, { method: method || "GET", headers: { Range: range } });
 
     const first = await ranged("bytes=0-99");
@@ -153,32 +156,28 @@ test("byte ranges: 206 with Content-Range for a start-end, open-ended and suffix
   });
 });
 
-test("only a valid episode id is accepted: bad ids are 400, unknown ids and episodes without audio are 404, no path leaks", async () => {
-  await withServer(async ({ origin, store, base }) => {
-    const scaffold = await store.saveLessonPackage(pkg({ title: "Text", speech: "mock", generation: "mock", kind: "scaffold" }));
-
-    for (const id of ["not-a-uuid", "..%2F..%2Findex.json", "11111111-1111-1111-1111-111111111111%2F..", "%E0%A4%A"]) {
-      const response = await fetch(`${origin}/api/library/lessons/${id}/audio`);
-      assert.equal(response.status, 400, id);
-      assert.doesNotMatch(await response.text(), /[A-Za-z]:\\|[\\/]runtime|[\\/]library[\\/]|audio\.mp3/i, "no filesystem path in the error");
+test("invalid IDs, missing pins, and unsaved staging audio are refused without leaking paths", async () => {
+  await withServer(async ({ origin, store, save }) => {
+    const staged = await store.saveLessonPackage(pkg({ title: "Staging", speech: "azure", generation: "real" }));
+    const { id, revision } = await save(pkg({ title: "Real", speech: "azure", generation: "real" }));
+    for (const target of [`${staged.lessonId}/audio`, `cloud-not-a-uuid/audio?rev=${revision}`, `cloud-${UNKNOWN_UUID}/audio?rev=${revision}`, `${id}/audio`, `${id}/audio?rev=../secret`]) {
+      const response = await fetch(`${origin}/api/library/lessons/${target}`);
+      assert.ok(response.status >= 400, target);
+      assert.doesNotMatch(await response.text(), /[A-Za-z]:\\|audio\.mp3|fake-mp3/i);
     }
-    assert.equal((await fetch(`${origin}/api/library/lessons/${UNKNOWN_UUID}/audio`)).status, 404);
-    const noAudio = await fetch(`${origin}/api/library/lessons/${scaffold.lessonId}/audio`);
-    assert.equal(noAudio.status, 404);
-    assert.deepEqual((await noAudio.json()).errorCodes, ["LIBRARY_AUDIO_NOT_FOUND"]);
-    assert.equal((await fetch(`${origin}/api/library/lessons/${scaffold.lessonId}/audio`, { method: "POST" })).status === 200, false);
-    assert.ok(fs.existsSync(path.join(base, "library")));
   });
 });
 
-test("after regeneration the endpoint serves the NEW version, and an empty library has nothing to stream", async () => {
-  await withServer(async ({ origin, store }) => {
-    assert.equal((await fetch(`${origin}/api/library/lessons/${UNKNOWN_UUID}/audio`)).status, 404);
-    const { lessonId } = await store.saveLessonPackage(pkg({ title: "First", speech: "azure", generation: "real" }));
+test("after replacement only the current pinned cloud audio is served", async () => {
+  await withServer(async ({ origin, store, save, cloud }) => {
+    const { id, revision } = await save(pkg({ title: "First", speech: "azure", generation: "real" }));
     const replacement = Buffer.from("second-version-bytes");
-    await store.replaceLessonPackage(lessonId, { ...pkg({ title: "Second", speech: "azure", generation: "real" }), audioBuffer: replacement });
-    const response = await fetch(`${origin}/api/library/lessons/${lessonId}/audio`);
+    const next = await replaceCloudEpisode(cloud.remote, store, id, { ...pkg({ title: "Second", speech: "azure", generation: "real" }), audioBuffer: replacement });
+    assert.notEqual(next.revision, revision);
+    const response = await fetch(`${origin}/api/library/lessons/${id}/audio?rev=${next.revision}`);
+    assert.equal(response.status, 200);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), replacement);
+    assert.equal((await fetch(`${origin}/api/library/lessons/${id}/audio?rev=${revision}`)).status, 409);
   });
 });
 
@@ -212,9 +211,9 @@ test("playable only means an MP3 exists: study-ready needs real speech AND a non
 });
 
 test("the ready=true search keeps only study-ready episodes, for lists and for topic matches", async () => {
-  await withServer(async ({ origin, store }) => {
-    await store.saveLessonPackage(pkg({ title: "RealAzure", speech: "azure", generation: "real", study }));
-    await store.saveLessonPackage(pkg({ title: "MockTone", speech: "mock", generation: "mock", study }));
+  await withServer(async ({ origin, save }) => {
+    await save(pkg({ title: "RealAzure", speech: "azure", generation: "real", study }));
+    await save(pkg({ title: "MockTone", speech: "mock", generation: "mock", study }));
     const get = async (query) => (await fetch(`${origin}/api/library/episodes?${query}`)).json();
 
     assert.deepEqual((await get("")).episodes.map((record) => record.title).sort(), ["MockTone", "RealAzure"]);
@@ -225,14 +224,15 @@ test("the ready=true search keeps only study-ready episodes, for lists and for t
   });
 });
 
-test("a favourite can be set through the existing API and shows in the lean record", async () => {
-  await withServer(async ({ origin, store }) => {
-    const { lessonId } = await store.saveLessonPackage(pkg({ title: "Real", speech: "azure", generation: "real" }));
-    const patched = await fetch(`${origin}/api/library/lessons/${lessonId}`, {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isFavorite: true })
+test("obsolete local metadata writes cannot mutate a cloud package", async () => {
+  await withServer(async ({ origin, save }) => {
+    const { id } = await save(pkg({ title: "Real", speech: "azure", generation: "real" }));
+    const before = (await (await fetch(`${origin}/api/library/episodes`)).json()).episodes;
+    const patched = await fetch(`${origin}/api/library/lessons/${id}`, {
+      method: "PATCH", headers: await ownerHeaders(Number(new URL(origin).port)), body: JSON.stringify({ isFavorite: true })
     });
-    assert.equal(patched.status, 200);
-    assert.equal((await (await fetch(`${origin}/api/library/episodes`)).json()).episodes[0].isFavorite, true);
+    assert.equal(patched.status, 409);
+    assert.deepEqual((await (await fetch(`${origin}/api/library/episodes`)).json()).episodes, before);
   });
 });
 

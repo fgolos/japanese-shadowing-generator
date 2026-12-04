@@ -212,7 +212,7 @@ test("nothing in the server or the generation path can run the reset", () => {
   assert.deepEqual(offenders, []);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.equal(manifest.scripts["library:reset"], "node scripts/library-reset.js");
+  assert.equal(manifest.scripts["library:reset"], undefined);
   for (const name of ["start", "dev", "test", "test:m1", "test:m2", "test:eval", "pretest", "prestart", "predev"]) {
     assert.ok(!String(manifest.scripts[name] || "").includes("library:reset"), `${name} must not run the reset`);
   }

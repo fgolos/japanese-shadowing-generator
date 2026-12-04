@@ -270,7 +270,7 @@ test("CloudLibrary classifies a late SQL CAS loss as terminal, not auth, quota o
       expectedSwitchId: null, revisionId: sha256Hex("content"), files: [] });
     remote.commitCloudLibraryOperation = async () => {
       throw libraryResponseError({ status, json: () => ({ code, message: bodyMessage }) }, true) ||
-        Object.assign(new Error("HTTP failure"), { code: "PUBLISH_HTTP" });
+        Object.assign(new Error("HTTP failure"), { code: "CLOUD_LIBRARY_HTTP" });
     };
     await assert.rejects(service.retryOperation(operationId));
     const op = await service.spoolStore.readOperation(operationId);
@@ -307,7 +307,7 @@ test("remote rollback rejects an ABA before reading objects and returns an exact
   await assert.rejects(remote.rollbackCloudLibraryOperation(op), { code: "CLOUD_LIBRARY_CONFLICT" });
   sealed = true;
   assert.equal((await remote.rollbackCloudLibraryOperation(op)).committed, true);
-  await assert.rejects(remote.rollbackCloudLibraryOperation({ ...op, expectedSwitchId: crypto.randomUUID() }), { code: "PUBLISH_PRECONDITION" });
+  await assert.rejects(remote.rollbackCloudLibraryOperation({ ...op, expectedSwitchId: crypto.randomUUID() }), { code: "CLOUD_LIBRARY_PRECONDITION" });
   assert.equal(pointerReads, 1);
   assert.equal(objectRequests, 0);
 });

@@ -13,7 +13,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORIGINAL_FILES } = require("./cloudLibraryPackage");
 const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("./catalogPointer");
-const { CODES, CloudLibraryError: PublishError, sha256Hex } = require("./cloudLibraryCommon");
+const { CODES, CloudLibraryError, sha256Hex } = require("./cloudLibraryCommon");
 
 const CATALOG_COLUMNS = Object.freeze([
   "id", "revision", "title", "goal", "intent", "lesson_number", "current_topic_ids", "review_topic_ids", "requested_topic_ids",
@@ -28,12 +28,12 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const REV = /^[0-9a-f]{64}$/;
 const FILE_LIMIT = 50 * 1024 * 1024;
 const PACKAGE_LIMIT = 128 * 1024 * 1024;
-const invalidLibrary = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+const invalidLibrary = () => { throw new CloudLibraryError(CODES.PRECONDITION, "Cloud library package failed verification."); };
 function libraryResponseError(r, commit = false) {
   const body = r.json();
-  if (r.status === 401 || r.status === 403) return new PublishError(CODES.DENIED, "Cloud library access denied.");
+  if (r.status === 401 || r.status === 403) return new CloudLibraryError(CODES.DENIED, "Cloud library access denied.");
   if ([402, 413, 429, 507].includes(r.status) || (body?.code === "23514" && body.message === "LIBRARY_PACKAGE_TOO_LARGE")) {
-    return new PublishError(CODES.TOO_LARGE, "Cloud library quota or transfer limit reached.");
+    return new CloudLibraryError(CODES.TOO_LARGE, "Cloud library quota or transfer limit reached.");
   }
   // PostgREST maps SQLSTATE to HTTP status. A generic serialization error (or
   // a generic HTTP 409) is not evidence that the catalog changed.
@@ -42,7 +42,7 @@ function libraryResponseError(r, commit = false) {
       ["LIBRARY_OPERATION_CONFLICT", "LIBRARY_REVISION_CONFLICT", "LIBRARY_TRANSCRIPT_CONFLICT", "LIBRARY_CATALOG_CONFLICT"].includes(body.message)) {
     return Object.assign(new Error("Immutable cloud library data conflicts with this operation."), { code: "CLOUD_LIBRARY_IMMUTABLE_CONFLICT" });
   }
-  if (r.status >= 500) return new PublishError(CODES.NETWORK, "Cloud library service unavailable.");
+  if (r.status >= 500) return new CloudLibraryError(CODES.NETWORK, "Cloud library service unavailable.");
   return null;
 }
 function safeLibraryFile(name) {
@@ -87,7 +87,7 @@ async function readLimited(response, maxBytes) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     try { await response.body.cancel(); } catch { /* already closed */ }
-    throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+    throw new CloudLibraryError(CODES.TOO_LARGE, "The server sent more data than expected.");
   }
   if (!response.body) return Buffer.alloc(0);
   const chunks = [];
@@ -99,7 +99,7 @@ async function readLimited(response, maxBytes) {
     total += value.length;
     if (total > maxBytes) {
       try { await reader.cancel(); } catch { /* ignore */ }
-      throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+      throw new CloudLibraryError(CODES.TOO_LARGE, "The server sent more data than expected.");
     }
     chunks.push(Buffer.from(value));
   }
@@ -130,11 +130,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       unknown_key: "SUPABASE_PUBLISHABLE_KEY does not look like a Supabase publishable key (sb_publishable_...).",
       bad_url: "SUPABASE_URL must be the project's https://<ref>.supabase.co address, with nothing after it."
     };
-    throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
+    throw new CloudLibraryError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
   }
-  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from the verified runtime.");
+  if (preparedIdentity && base !== preparedIdentity.projectId) throw new CloudLibraryError(CODES.CONFIG, "Project differs from the verified runtime.");
   const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
+  if (!rawFetch) throw new CloudLibraryError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
   const clean = typeof scrub === "function" ? scrub : (text) => String(text);
   const shortTimeout = requestTimeoutMs || REQUEST_TIMEOUT_MS;
   const longTimeout = transferTimeoutMs || TRANSFER_TIMEOUT_MS;
@@ -156,9 +156,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { refresh: true });
         } catch {
-          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be updated in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be updated in protected storage.");
         }
-        if (persisted === false) throw new PublishError(CODES.AUTH, "The remembered sign-in has expired.");
+        if (persisted === false) throw new CloudLibraryError(CODES.AUTH, "The remembered sign-in has expired.");
       }
       memorySession = session;
     },
@@ -166,27 +166,27 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   };
   let sessionEpoch = randomUUID();
   const checkEpoch = epoch => {
-    if (epoch !== sessionEpoch) throw new PublishError(CODES.AUTH, "The owner session changed.");
+    if (epoch !== sessionEpoch) throw new CloudLibraryError(CODES.AUTH, "The owner session changed.");
   };
 
   async function currentSession() {
     try {
       return await client.getSession();
     } catch (error) {
-      if (error instanceof PublishError) throw error;
+      if (error instanceof CloudLibraryError) throw error;
       if (error && (error.code === "network" || [408, 425, 429].includes(error.status) || error.status >= 500)) {
-        throw new PublishError(CODES.NETWORK, "Supabase is temporarily unavailable; the remembered sign-in was kept.");
+        throw new CloudLibraryError(CODES.NETWORK, "Supabase is temporarily unavailable; the remembered sign-in was kept.");
       }
       if (error && [400, 401, 403].includes(error.status)) {
-        throw new PublishError(CODES.AUTH, "The Supabase sign-in is no longer valid.");
+        throw new CloudLibraryError(CODES.AUTH, "The Supabase sign-in is no longer valid.");
       }
-      throw new PublishError(CODES.HTTP, "The Supabase sign-in could not be checked.");
+      throw new CloudLibraryError(CODES.HTTP, "The Supabase sign-in could not be checked.");
     }
   }
 
   async function token() {
     const session = await currentSession();
-    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
+    if (!session) throw new CloudLibraryError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
     return session.access_token;
   }
 
@@ -198,14 +198,14 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     try {
       response = await guarded(`${base}${path}`, { method, headers: finalHeaders, body }, long ? longTimeout : shortTimeout);
     } catch {
-      throw new PublishError(CODES.NETWORK, "The connection to Supabase failed or timed out. Nothing was lost: run plan again, then apply.");
+      throw new CloudLibraryError(CODES.NETWORK, "The connection to Supabase failed or timed out. Nothing was lost: run plan again, then apply.");
     }
     let bytes;
     try {
       bytes = await readLimited(response, maxBytes);
     } catch (error) {
-      if (error instanceof PublishError) throw error;
-      throw new PublishError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
+      if (error instanceof CloudLibraryError) throw error;
+      throw new CloudLibraryError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
     }
     checkEpoch(epoch);
     return { status: response.status, ok: response.ok, headers: response.headers, bytes, json: () => parseJson(bytes) };
@@ -218,8 +218,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   };
   const denied = (r) => r.status === 401 || r.status === 403;
   const fail = (what, r) => {
-    if (denied(r)) return new PublishError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
-    return new PublishError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
+    if (denied(r)) return new CloudLibraryError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
+    return new CloudLibraryError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
   };
   const looksDuplicate = (r) => {
     const body = r.json() || {};
@@ -235,15 +235,15 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       checkEpoch(epoch);
       return { userId: session.user && session.user.id };
     } catch (error) {
-      if (error && error.status === 400) throw new PublishError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
-      if (error && error.code === "network") throw new PublishError(CODES.NETWORK, "Cannot reach Supabase to sign in. Check SUPABASE_URL and the connection.");
-      throw new PublishError(CODES.AUTH, `Sign-in failed (${(error && (error.status || error.code)) || "error"}).`);
+      if (error && error.status === 400) throw new CloudLibraryError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
+      if (error && error.code === "network") throw new CloudLibraryError(CODES.NETWORK, "Cannot reach Supabase to sign in. Check SUPABASE_URL and the connection.");
+      throw new CloudLibraryError(CODES.AUTH, `Sign-in failed (${(error && (error.status || error.code)) || "error"}).`);
     }
   }
 
   async function persistVerifiedSession({ explicitSignIn = false, previousSession = null } = {}) {
     const session = await currentSession();
-    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available.");
+    if (!session) throw new CloudLibraryError(CODES.AUTH, "The sign-in session is not available.");
     if (persistentStore) {
       const unchanged = previousSession &&
         previousSession.access_token === session.access_token &&
@@ -253,9 +253,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { explicitSignIn, refresh: !explicitSignIn });
         } catch {
-          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
         }
-        if (persisted === false) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+        if (persisted === false) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
       }
       persistenceVerified = true;
     }
@@ -274,11 +274,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     try { await old.signOut(); } catch (error) { remoteError = error; }
     memorySession = null;
     if (clearError && remoteError) {
-      throw new PublishError(CODES.LOGOUT_INCOMPLETE, "The remembered sign-in could not be removed from protected storage, and Supabase did not confirm remote sign-out.");
+      throw new CloudLibraryError(CODES.LOGOUT_INCOMPLETE, "The remembered sign-in could not be removed from protected storage, and Supabase did not confirm remote sign-out.");
     }
-    if (clearError) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be removed from protected storage.");
+    if (clearError) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be removed from protected storage.");
     if (remoteError) {
-      throw new PublishError(CODES.REMOTE_SIGNOUT, "Local sign-in credentials were cleared, but Supabase did not confirm remote sign-out.");
+      throw new CloudLibraryError(CODES.REMOTE_SIGNOUT, "Local sign-in credentials were cleared, but Supabase did not confirm remote sign-out.");
     }
   };
 
@@ -296,14 +296,14 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
     if (!r.ok) {
       if (r.status === 408 || r.status === 425 || r.status === 429 || r.status >= 500) {
-        throw new PublishError(CODES.NETWORK, "The project owner could not be checked because Supabase is temporarily unavailable.");
+        throw new CloudLibraryError(CODES.NETWORK, "The project owner could not be checked because Supabase is temporarily unavailable.");
       }
       throw fail("check the owner record", r);
     }
     const rows = r.json();
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId ||
       (preparedIdentity && preparedIdentity.ownerId !== userId)) {
-      throw new PublishError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
+      throw new CloudLibraryError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
     }
   }
 
@@ -319,18 +319,18 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       const batch = r.json();
       const range = parseContentRange(r.headers.get("content-range"));
       if (!Array.isArray(batch) || !range) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, `Supabase did not report the ${noun} size, so completeness cannot be proven. Nothing was changed.`);
+        throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `Supabase did not report the ${noun} size, so completeness cannot be proven. Nothing was changed.`);
       }
-      if (total !== null && range.total !== total) throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} changed while it was being read. Run the command again.`);
+      if (total !== null && range.total !== total) throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} changed while it was being read. Run the command again.`);
       total = range.total;
       rows.push(...batch);
       if (rows.length === total) break;
       if (batch.length === 0 || rows.length > total) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing stopped before its reported size. Nothing was changed.`);
+        throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} listing stopped before its reported size. Nothing was changed.`);
       }
     }
     if (total === null || rows.length !== total || new Set(rows.map((row) => row && keyOf(row))).size !== rows.length) {
-      throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing is incomplete or inconsistent. Nothing was changed.`);
+      throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} listing is incomplete or inconsistent. Nothing was changed.`);
     }
     return rows;
   }
@@ -341,7 +341,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   async function getCloudLibraryIdentity(binding) {
     const epoch = sessionEpoch;
     const session = await currentSession();
-    if (!session?.user?.id) throw new PublishError(CODES.AUTH, "Cloud library requires an owner session.");
+    if (!session?.user?.id) throw new CloudLibraryError(CODES.AUTH, "Cloud library requires an owner session.");
     const r = await call("GET", "/rest/v1/app_owner?select=user_id", { epoch });
     if (!r.ok) throw libraryResponseError(r) || fail("check the CloudLibrary owner", r);
     const rows = r.json();
@@ -349,7 +349,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
       (preparedIdentity && preparedIdentity.ownerId !== ownerId) ||
       (binding && (binding.ownerId !== ownerId || binding.projectId !== base))) {
-      throw new PublishError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
+      throw new CloudLibraryError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
     }
     return { ownerId, projectId: base, sessionEpoch: epoch, expiresAt: session.expires_at * 1000 };
   }
@@ -375,7 +375,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${objectPath}`, { maxBytes: bytes.length, long: true, epoch: identity.sessionEpoch });
     if (!readback.ok) throw libraryResponseError(readback) || fail("verify a cloud library upload", readback);
     if (readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
-      throw new PublishError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
+      throw new CloudLibraryError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
     }
   }
 
@@ -396,7 +396,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const consent = await libraryRows("library_consents", "accepted_at,revoked_at",
       { user_id: id.ownerId }, id.sessionEpoch);
     if (!consent || consent.revoked_at !== null || consent.accepted_at !== binding.acceptedAt) {
-      throw new PublishError(CODES.PRECONDITION, "The cloud library consent changed.");
+      throw new CloudLibraryError(CODES.PRECONDITION, "The cloud library consent changed.");
     }
   }
 
@@ -438,7 +438,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const id = await getCloudLibraryIdentity();
     const row = await libraryRows("library_revisions", "manifest_sha256,package_sha256,package_bytes,audio_sha256,audio_bytes",
       { owner_id: id.ownerId, episode_id: episodeId, revision: revisionId }, id.sessionEpoch);
-    if (!row) throw new PublishError(CODES.PRECONDITION, "Cloud library revision not found.");
+    if (!row) throw new CloudLibraryError(CODES.PRECONDITION, "Cloud library revision not found.");
     const manifestBytes = await readLibraryBlob(id, episodeId, revisionId, "manifest.json", JSON_MAX_BYTES);
     const manifestSha256 = sha256Hex(manifestBytes);
     if (manifestSha256 !== row.manifest_sha256) invalidLibrary();
@@ -552,7 +552,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const receipt = rpc.json();
     if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
       || receipt[0].operation_id !== operation.operationId || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
-      throw new PublishError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
+      throw new CloudLibraryError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
     }
     return { committed: true, receipt };
   }

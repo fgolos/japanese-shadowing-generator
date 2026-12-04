@@ -4,7 +4,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
-const { CODES, CloudLibraryError: PublishError } = require("./cloudLibraryCommon");
+const { CODES, CloudLibraryError } = require("./cloudLibraryCommon");
 
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -57,7 +57,7 @@ function unprotectJson(filePath, { spawnImpl = spawn } = {}) {
       await fsp.access(filePath);
     } catch (error) {
       if (error && error.code === "ENOENT") return null;
-      throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.");
+      throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.");
     }
     return new Promise((resolve, reject) => {
       const script = [
@@ -73,11 +73,11 @@ function unprotectJson(filePath, { spawnImpl = spawn } = {}) {
       child.on("error", reject);
       child.on("close", (code) => {
         if (code !== 0) {
-          reject(new PublishError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage."));
+          reject(new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage."));
           return;
         }
         try { resolve(JSON.parse(out)); }
-        catch { reject(new PublishError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.")); }
+        catch { reject(new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.")); }
       });
     });
   })();
@@ -117,7 +117,7 @@ function createPersistentSessionStore({ filePath, projectUrl, ownerEmail, now, s
       } catch (error) {
         if (capturedGeneration !== generation || suspended || expired) return null;
         if (error && error.code === CODES.STORAGE) throw error;
-        throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.");
+        throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be read from protected storage.");
       }
       if (capturedGeneration !== generation || suspended || expired) return null;
       if (!record || typeof record !== "object") return null;
