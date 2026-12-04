@@ -3,15 +3,13 @@ name: CI
 on:
   # master after a merge, and every pull request. Branch pushes are covered by the
   # pull_request run, so a push to a PR branch does not start a second identical run.
-  # Docs-only changes skip this workflow; docs-check.yml still runs the mojibake guard on them.
+  # Markdown-only changes skip this workflow; docs-check.yml still runs the mojibake guard.
   push:
     branches: [master]
     paths-ignore:
-      - "docs/**"
       - "**.md"
   pull_request:
     paths-ignore:
-      - "docs/**"
       - "**.md"
 
 # Least-privilege: CI only needs to read the repository contents.
@@ -34,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The three slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
+          # The two slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
           # check is shorter; `npm test` locally and the master run still cover them.
           - suite: learning-app
             command: >-
@@ -47,8 +45,7 @@ jobs:
             command: node scripts/run-tests.js tests/generation --shard 2/2
     # No Azure or provider secrets are configured for this job. The test suites
     # run entirely with mock/off modes (mock planner, mock generation, mock
-    # speech, no AI judge) and make no provider or paid calls. System package
-    # installation below is the only network access this job performs.
+    # speech, no AI judge) and make no provider or paid calls.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,18 +56,25 @@ jobs:
           node-version: "22"
           cache: npm
 
-      # Episode generation in the server (and so the UI tests that create episodes) encodes audio with FFmpeg.
-      - name: Install FFmpeg
+      # Episode generation and UI tests need a working encoder and probe, not just executables on PATH.
+      - name: Ensure FFmpeg and MP3 encoding
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
-
-      - name: Verify FFmpeg installation
-        run: |
-          command -v ffmpeg
-          command -v ffprobe
-          ffmpeg -version
-          ffprobe -version
+          set -euo pipefail
+          ffmpeg_ready() {
+            ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libmp3lame -f mp3 - |
+              ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 - |
+              grep -qx mp3
+          }
+          if ffmpeg_ready 2>/dev/null; then
+            echo 'FFmpeg: working preinstalled ffmpeg and ffprobe'
+          else
+            echo 'FFmpeg: installing from Ubuntu packages'
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
+          ffmpeg_ready || { echo 'FFmpeg: probe or MP3 encoding failed' >&2; exit 1; }
+          echo 'FFmpeg: ready'
 
       - name: Install dependencies
         run: npm ci

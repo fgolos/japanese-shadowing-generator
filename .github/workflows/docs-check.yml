@@ -1,6 +1,6 @@
 name: Docs check
 
-# ci.yml skips documentation-only changes. The mojibake guard also scans Markdown, so it still runs for them.
+# ci.yml skips Markdown-only changes. The mojibake guard also scans Markdown, so it still runs for them.
 on:
   push:
     branches: [master]
