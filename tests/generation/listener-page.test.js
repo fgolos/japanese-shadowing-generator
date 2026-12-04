@@ -480,11 +480,17 @@ const silent = Buffer.from("fake-mp3-bytes-for-the-listener-page-tests");
 function addEpisode(mock, id, extra = {}) {
   const bytes = Buffer.concat([silent, Buffer.from(id + (extra.salt || ""))]);
   const sha = crypto.createHash("sha256").update(bytes).digest("hex");
-  const revision = sha.slice(0, 16);
+  const episodeIdHash = crypto.createHash("sha256").update(id).digest("hex");
+  const episodeId = `${episodeIdHash.slice(0, 8)}-${episodeIdHash.slice(8, 12)}-${episodeIdHash.slice(12, 16)}-${episodeIdHash.slice(16, 20)}-${episodeIdHash.slice(20, 32)}`;
+  const ownerId = "11111111-1111-4111-8111-111111111111";
+  const revision = sha;
   const row = {
-    id, revision, title: `Занятие ${id}`, goal: "shadow", intent: "lesson_topics", lesson_number: 25, current_topic_ids: ["mn-25-tara"], review_topic_ids: [],
+    id, episode_id: episodeId, owner_id: ownerId, revision, active_revision: revision,
+    title: `Занятие ${id}`, goal: "shadow", intent: "lesson_topics", lesson_number: 25, current_topic_ids: ["mn-25-tara"], review_topic_ids: [],
     requested_topic_ids: ["mn-25-tara"], coverage_basis: "requested_topics", coverage_verified: false, duration_sec: 300,
-    created_at: new Date(Date.now() - (extra.ageMin || 0) * 60000).toISOString(), audio_path: `episodes/${id}/${revision}.mp3`, audio_bytes: bytes.length, audio_sha256: sha, ...(extra.fields || {})
+    created_at: new Date(Date.now() - (extra.ageMin || 0) * 60000).toISOString(),
+    audio_path: `${ownerId}/${episodeId}/${revision}/audio.mp3`, audio_bytes: bytes.length, audio_sha256: sha,
+    listener_visible: true, ...(extra.fields || {})
   };
   mock.episodes.set(id, row);
   mock.objects.set(row.audio_path, bytes);
@@ -660,14 +666,14 @@ function makePage(mock, options, opened) {
   const dom = new JSDOM(read("index.html").replace(/<script[^>]*src=[^>]*><\/script>/g, ""), { url: "http://127.0.0.1/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const media = { loads: [], plays: 0, duration: 300, failLoads: 0, blockPlay: false };
-  const net = { offline: false, requests: [], activeSigns: 0, maxSigns: 0 };
+  const net = { offline: false, offlinePaths: new Set(), requests: [], activeSigns: 0, maxSigns: 0 };
   const skew = { ms: options.clockOffset || 0 };
   const sharedStorage = options.sharedStorage || makeSharedStorage();
   installSharedLocalStorage(window, sharedStorage);
   installMedia(window, media);
   window.fetch = (url, init) => {
     net.requests.push(`${(init && init.method) || "GET"} ${String(url).replace(mock.url, "")}`);
-    if (net.offline) return Promise.reject(new TypeError("Failed to fetch"));
+    if (net.offline || net.offlinePaths.has(new URL(String(url)).pathname)) return Promise.reject(new TypeError("Failed to fetch"));
     const isSign = /\/object\/sign\//.test(String(url)) && ((init && init.method) || "GET") === "POST";
     if (!isSign) return fetch(url, init);
     net.activeSigns += 1;
@@ -1213,7 +1219,7 @@ for (const operation of ["getItem", "setItem"]) {
       const before = refreshCount();
 
       page.$("reload").click();
-      await until(() => text(page.$("status")) === "Не удалось загрузить список занятий.", "the visible catalog error");
+      await until(() => !page.$("library-error").hidden && text(page.$("library-error-text")) === "Не удалось загрузить список занятий.", "the visible catalog error");
       assert.equal(refreshCount(), before, "the refresh token is not used without cross-tab coordination");
       assert.ok(storage.getItem("listener-session-persistent"), "the remembered session remains available for a safe retry");
     });
@@ -1268,16 +1274,16 @@ test("two tabs coordinate refresh and share the rotated session without a stale-
     page.mock.faults.push({ match: (method, p) => method === "POST" && p === "/auth/v1/token", times: 1, hold: gate });
     const refreshCount = () => page.mock.log.filter((line) => line === "POST /auth/v1/token").length;
     const before = refreshCount();
-    const firstCatalogReads = page.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length;
-    const secondCatalogReads = other.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length;
+    const firstCatalogReads = page.net.requests.filter((line) => line.startsWith("GET /rest/v1/library_catalog")).length;
+    const secondCatalogReads = other.net.requests.filter((line) => line.startsWith("GET /rest/v1/library_catalog")).length;
     page.$("reload").click();
     await until(() => page.mock.faults[0].entered, "the first refresh to reach Supabase");
     other.$("reload").click();
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(refreshCount(), before + 1, "the second tab waits instead of reusing the rotating refresh token");
     release();
-    await until(() => page.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length > firstCatalogReads &&
-      other.net.requests.filter((line) => line.startsWith("GET /rest/v1/episodes")).length > secondCatalogReads, "both catalogs to reload");
+    await until(() => page.net.requests.filter((line) => line.startsWith("GET /rest/v1/library_catalog")).length > firstCatalogReads &&
+      other.net.requests.filter((line) => line.startsWith("GET /rest/v1/library_catalog")).length > secondCatalogReads, "both catalogs to reload");
     await until(() => !page.$("reload").disabled && !other.$("reload").disabled, "both refresh operations to finish");
     assert.equal(refreshCount(), before + 1);
     assert.equal(page.window.localStorage.getItem("listener-session-persistent"), other.window.localStorage.getItem("listener-session-persistent"));
@@ -1312,14 +1318,14 @@ test("a catalog with nothing in it says what to do; a stranger's account sees th
 
 test("a list that will not load says so with a retry; coming back online reloads it by itself; a refresh failure keeps the old list", async () => {
   await withPage({}, async (page) => {
-    await page.login();
     // The very first load fails (the phone has no signal).
-    page.net.offline = true;
+    page.net.offlinePaths.add("/rest/v1/library_catalog");
+    await page.login();
     await until(() => !page.$("library-error").hidden, "the error state");
     assert.match(text(page.$("library-error")), /Нет связи/);
     assert.equal(page.$("episodes").hidden, true);
     // The system says the network is back.
-    page.net.offline = false;
+    page.net.offlinePaths.delete("/rest/v1/library_catalog");
     page.window.dispatchEvent(new page.window.Event("online"));
     await until(() => page.cards().length === 2, "the list after coming back online");
     assert.equal(page.$("library-error").hidden, true);
@@ -1353,7 +1359,7 @@ test("a tap on an episode signs one link, opens the player and plays from the st
     page.cards()[0].click();
     await until(() => page.audio().getAttribute("src"), "the audio source");
     const src = page.audio().getAttribute("src");
-    assert.ok(src.startsWith(`${page.mock.url}/storage/v1/object/sign/listening-audio/episodes/lesson-25/`));
+    assert.ok(src.startsWith(`${page.mock.url}/storage/v1/object/sign/private-library/11111111-1111-4111-8111-111111111111/`));
     assert.equal(page.signCalls(), 1);
     await until(() => !page.audio().paused, "playback");
     assert.equal(page.media.plays, 1);
@@ -1438,7 +1444,7 @@ test("an expired link in the middle of listening is renewed with the place kept 
     assert.equal(page.audio().paused, false, "and playing again");
     assert.equal(page.media.plays, 2);
     assert.equal(page.$("np-notice").hidden, true, "nothing to apologise for");
-    assert.match(page.audio().getAttribute("src"), /episodes\/lesson-25\//, "the same recording");
+    assert.equal(new URL(page.audio().getAttribute("src")).pathname, new URL(before).pathname, "the same recording");
   });
 });
 
@@ -1599,7 +1605,7 @@ test("a new version of the chosen recording is offered, not swapped in: the old 
     page.$("np-close").click();
     await until(() => page.$("now").hidden, "the sheet to close");
     page.$("reload").click();
-    await until(() => page.mock.log.filter((line) => line.startsWith("GET /rest/v1/episodes")).length >= 2, "the refresh request");
+    await until(() => page.mock.log.filter((line) => line.startsWith("GET /rest/v1/library_catalog")).length >= 2, "the refresh request");
     page.$("mini-open").click();
     await until(() => /новая версия этой записи/.test(text(page.$("np-notice"))), "the notice");
     assert.equal(page.audio().getAttribute("src"), loaded, "the recording in the element did not change");
@@ -1618,7 +1624,9 @@ test("two quick taps on different episodes never leave two recordings playing, a
     await page.library();
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
-    page.mock.faults.push({ match: (method, p) => method === "POST" && p.includes("/object/sign/") && p.includes("lesson-25"), status: 200, times: 1, hold: gate });
+    const firstEpisodeId = page.mock.episodes.get("lesson-25").episode_id;
+    const secondEpisodeId = page.mock.episodes.get("review-23").episode_id;
+    page.mock.faults.push({ match: (method, p) => method === "POST" && p.includes("/object/sign/") && p.includes(firstEpisodeId), status: 200, times: 1, hold: gate });
     page.cards()[0].click(); // held at the server
     await until(() => page.signCalls() === 1, "the first request");
     page.cards()[1].click();
@@ -1626,9 +1634,9 @@ test("two quick taps on different episodes never leave two recordings playing, a
     assert.equal(page.signCalls(), 1, "the second choice waits for the first request instead of racing it");
     assert.equal(page.net.maxSigns, 1);
     release();
-    await until(() => page.audio().getAttribute("src") && /review-23/.test(page.audio().getAttribute("src")), "the newest choice");
+    await until(() => page.audio().getAttribute("src") && page.audio().getAttribute("src").includes(secondEpisodeId), "the newest choice");
     await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.match(page.audio().getAttribute("src"), /review-23/, "the late answer for the first one was dropped");
+    assert.ok(page.audio().getAttribute("src").includes(secondEpisodeId), "the late answer for the first one was dropped");
     assert.equal(page.net.maxSigns, 1, "never two at once");
     assert.equal(page.media.loads.filter(Boolean).length, 1, "one source ever reached the element");
     assert.equal(page.media.plays, 1);
@@ -1641,7 +1649,7 @@ test("a catalog request that was started before sign-out never fills the page af
   await withPage({}, async (page) => {
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
-    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", status: 200, times: 1, hold: gate });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/library_catalog", status: 200, times: 1, hold: gate });
     await page.login();
     await until(() => page.mock.faults[0].entered, "the catalog request to be held");
     assert.equal(page.$("episodes").children.length, 0);
@@ -1660,7 +1668,7 @@ test("a catalog request that was started before sign-out never fills the page af
     // The same, for a request that outlives a session that ended, then a new sign-in in between.
     let release2;
     const gate2 = new Promise((resolve) => { release2 = resolve; });
-    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episodes", status: 200, times: 1, hold: gate2 });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/library_catalog", status: 200, times: 1, hold: gate2 });
     await page.login();
     await until(() => page.mock.faults.find((f) => f.hold === gate2).entered, "the second held request");
     page.$("logout").click();
@@ -1873,14 +1881,14 @@ test("only what a listener needs ever leaves the page: the owner's login, the ca
     page.$("logout").click();
     await until(() => !page.$("login-panel").hidden, "logout");
     await until(() => page.mock.log.includes("POST /auth/v1/logout"), "the remote logout request");
-    const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/episodes\/[^ ]+/, "episodes/…")))].sort();
+    const kinds = [...new Set(page.net.requests.map((line) => line.replace(/\?.*$/, "").replace(/private-library\/[^ ]+/, "private-library/…")))].sort();
     assert.deepEqual(kinds, [
-      "GET /rest/v1/episodes",
+      "GET /rest/v1/library_catalog",
       "POST /auth/v1/logout",
       "POST /auth/v1/token",
-      "POST /storage/v1/object/sign/listening-audio/episodes/…"
+      "POST /storage/v1/object/sign/private-library/…"
     ]);
-    const catalog = page.net.requests.find((line) => line.startsWith("GET /rest/v1/episodes"));
+    const catalog = page.net.requests.find((line) => line.startsWith("GET /rest/v1/library_catalog"));
     assert.ok(!/transcript|sync|diagnostic|script|text/i.test(decodeURIComponent(catalog)), "the catalog request names no text, timing or diagnostic column");
     assert.equal(page.mock.writes.length, 0, "the listener wrote nothing to the cloud");
   });
@@ -1913,7 +1921,7 @@ const FITTING = [
   { sourceStepId: "c", startMs: 200000, speechEndMs: 290000, endMs: 300000 }
 ];
 
-// Publishes a text for an episode the way the publisher does: a row per episode and audio revision.
+// Adds a transcript row for one immutable Cloud Library audio revision.
 function addTranscript(mock, row, { steps = STEPS, instances = FITTING, hasSync = Boolean(instances), revision = row.revision, rowRevision = revision, mutate } = {}) {
   const document = {
     status: "ok", revision, kind: "real", hasSync, episode: { sections: [{ id: "s1", type: "setup", steps }] },
@@ -1921,8 +1929,8 @@ function addTranscript(mock, row, { steps = STEPS, instances = FITTING, hasSync 
   };
   if (mutate) mutate(document);
   const body = JSON.stringify(document);
-  mock.transcripts.set(`${row.id}|${rowRevision}`, {
-    episode_id: row.id, revision: rowRevision, body, body_bytes: Buffer.byteLength(body, "utf8"),
+  mock.transcripts.set(`${row.episode_id}|${rowRevision}`, {
+    episode_id: row.episode_id, revision: rowRevision, owner_id: row.owner_id, body, body_bytes: Buffer.byteLength(body, "utf8"),
     body_sha256: crypto.createHash("sha256").update(body, "utf8").digest("hex"), has_sync: hasSync
   });
 }
@@ -1940,7 +1948,7 @@ async function withTextPage(setup, fn, options = {}) {
   });
 }
 const lineOf = (page, id) => page.$("np-lines").querySelector(`[data-step="${id}"]`);
-const textRequests = (page) => page.net.requests.filter((line) => line.includes("/rest/v1/episode_transcripts"));
+const textRequests = (page) => page.net.requests.filter((line) => line.includes("/rest/v1/library_transcripts"));
 
 test("the listening view asks for no text; the text view fetches the text of exactly this recording, once, with the session", async () => {
   await withPage({}, async (page) => {
@@ -1955,7 +1963,7 @@ test("the listening view asks for no text; the text view fetches the text of exa
     page.$("np-tab-text").click();
     await until(() => page.$("np-lines").children.length === 3, "the lines");
     const row = page.mock.episodes.get("lesson-25");
-    assert.deepEqual(textRequests(page), [`GET /rest/v1/episode_transcripts?select=revision,has_sync,body&episode_id=eq.lesson-25&revision=eq.${row.revision}&limit=1`]);
+    assert.deepEqual(textRequests(page), [`GET /rest/v1/library_transcripts?select=revision,has_sync,body&episode_id=eq.${row.episode_id}&revision=eq.${row.revision}&limit=1`]);
     assert.ok(page.mock.rawUrls.every((url) => !/token=|access_token|eyJ/.test(url)), "no token in any URL");
     page.$("np-tab-listen").click();
     page.$("np-tab-text").click();
@@ -2174,7 +2182,7 @@ test("a text that arrives after signing out is dropped; a text for the episode l
     // The answer for the first episode is held back, and the owner signs out while it is on its way.
     let release;
     const held = new Promise((resolve) => { release = resolve; });
-    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/episode_transcripts", status: 200, times: 1, hold: held });
+    page.mock.faults.push({ match: (method, p) => method === "GET" && p === "/rest/v1/library_transcripts", status: 200, times: 1, hold: held });
     page.$("np-tab-text").click();
     await until(() => page.mock.faults[0].entered, "the request to be on its way");
     page.$("logout").click();

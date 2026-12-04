@@ -3,18 +3,23 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { sha256Hex } = require("../../server/cloudLibrary/cloudLibraryStore");
-const { withBrowserFixture } = require("../integration/library-browser-fixture");
+const { startMockSupabase } = require("./support/mockSupabase");
+const { seedSynthetic } = require("./support/syntheticFixture");
+const { createClient } = require("../../listener/js/supabase-lite");
 
 test("the browser fixture's signed URL serves seekable ranges of the committed MP3", async () => {
-  await withBrowserFixture(async ({ listener }) => {
-    const [row] = await (await fetch(new URL("rest/v1/library_catalog", listener))).json();
-    const sign = new URL(`storage/v1/object/sign/private-library/${row.audio_path}`, listener);
-    const { signedURL } = await (await fetch(sign, { method: "POST" })).json();
-    const url = new URL("storage/v1" + signedURL, listener);
+  const mock = await startMockSupabase();
+  const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+  seedSynthetic({ config: mock.config, audio: bytes, durationSec: 1 });
+  const client = createClient({ url: mock.url, publishableKey: mock.publishableKey });
+  try {
+    await client.signIn("owner@example.test", "owner-password-1");
+    const [row] = await client.listEpisodes();
+    const { url } = await client.signAudio(row.audio_path);
     const full = await fetch(url);
     assert.equal(full.status, 200);
     const audio = Buffer.from(await full.arrayBuffer());
-    assert.equal(sha256Hex(audio), row.audio_sha256);
+    assert.equal(sha256Hex(audio), sha256Hex(bytes));
     const last = audio.length - 1;
     for (const [header, start, end] of [["bytes=0-", 0, last], ["bytes=8-15", 8, 15], ["bytes=-8", last - 7, last],
       [`bytes=${last}-${last + 1}`, last, last]]) {
@@ -33,5 +38,5 @@ test("the browser fixture's signed URL serves seekable ranges of the committed M
     const invalid = await fetch(url, { headers: { Range: `bytes=${audio.length}-` } });
     assert.equal(invalid.status, 416);
     assert.equal(invalid.headers.get("content-range"), `bytes */${audio.length}`);
-  });
+  } finally { await mock.close(); }
 });

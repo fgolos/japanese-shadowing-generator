@@ -14,6 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { createAppServer } = require("../../server/index");
+const { createCloudFixture, ownerHeaders, studyHeaders, commitPending } = require("./support/cloudFixture");
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
@@ -170,11 +171,12 @@ test("the planned-input contract rejects an intent that does not resolve against
 // The real server in mock mode: generation, saved inputs, Reuse inputs
 // ---------------------------------------------------------------------------
 
-function call(port, method, route, body) {
+async function call(port, method, route, body) {
+  const headers = method === "POST" ? await ownerHeaders(port) : {};
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request(
-      { host: "127.0.0.1", port, path: route, method, headers: payload === undefined ? {} : { "Content-Type": "application/json" } },
+      { host: "127.0.0.1", port, path: route, method, headers },
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
@@ -189,15 +191,18 @@ function call(port, method, route, body) {
 
 async function withServer(fn) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "mixed-review-"));
+  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, libraryStore);
   const server = createAppServer({
+    ...cloud,
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
-    libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
+    libraryStore,
     studyContextStore: createStudyContextStore({ filePath: path.join(base, "study-context.json") })
   });
   await new Promise((resolve) => server.listen(0, resolve));
   try {
-    await fn({ port: server.address().port, base });
+    await fn({ port: server.address().port, base, service: cloud.service });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
@@ -247,9 +252,11 @@ test("a Mixed Review generates end to end in mock mode with the 4/6 quota record
 });
 
 test("the saved episode keeps the topic ids with its inputs, and Reuse inputs can restore them", async () => {
-  await withServer(async ({ port }) => {
-    await call(port, "POST", "/api/generate-episode", request());
-    const lessonId = (await call(port, "GET", "/api/library/lessons")).body.lessons[0].lessonId;
+  await withServer(async ({ port, service }) => {
+    const generated = await call(port, "POST", "/api/generate-episode", request());
+    assert.equal(generated.status, 200);
+    await commitPending(service);
+    const lessonId = generated.body.lessonId;
     const saved = (await call(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}/source-inputs`)).body;
     assert.equal(saved.sourceInputs.input.text, TEXT);
     assert.equal(saved.sourceInputs.practiceFormat, "active_production_drill");
@@ -257,9 +264,10 @@ test("the saved episode keeps the topic ids with its inputs, and Reuse inputs ca
 
     // An ordinary episode saves no intent.
     await call(port, "POST", "/api/generate-episode", { input: { text: "Ordering coffee.", images: [] }, practiceFormat: "active_production_drill" });
-    const lessons = (await call(port, "GET", "/api/library/lessons")).body.lessons;
-    const ordinary = lessons.find((lesson) => lesson.lessonId !== lessonId);
-    const ordinarySaved = (await call(port, "GET", `/api/library/lessons/${encodeURIComponent(ordinary.lessonId)}/source-inputs`)).body;
+    await commitPending(service);
+    const lessons = (await call(port, "GET", "/api/library/episodes")).body.episodes;
+    const ordinary = lessons.find((lesson) => lesson.id !== lessonId);
+    const ordinarySaved = (await call(port, "GET", `/api/library/lessons/${encodeURIComponent(ordinary.id)}/source-inputs`)).body;
     assert.equal("mixedReview" in ordinarySaved.sourceInputs, false);
   });
 });
@@ -276,7 +284,7 @@ test("an invalid Mixed Review is refused at the API with its error code, before 
       assert.equal(response.status, 400, JSON.stringify(response.body).slice(0, 300));
       assert.ok(JSON.stringify(response.body).includes("EPISODE_INPUT_MIXED_REVIEW_INVALID"), JSON.stringify(response.body).slice(0, 300));
     }
-    assert.equal((await call(port, "GET", "/api/library/lessons")).body.lessons.length, 0, "nothing was saved");
+    assert.equal((await call(port, "GET", "/api/library/episodes")).body.episodes.length, 0, "nothing was saved");
   });
 });
 

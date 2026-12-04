@@ -258,20 +258,20 @@ test("server/index.js imports neither legacy module", () => {
 // ---------------------------------------------------------------------------
 
 test("POST /api/generate-episode still succeeds with a universal request", async () => {
-  await withServer(realPipelineOptions(), async (port) => {
-    const res = await httpRequest(
-      port,
-      "POST",
-      "/api/generate-episode",
-      JSON.stringify({
-        input: { text: "Practice ～といい for expressing hopes." },
-        practiceFormat: "auto",
-        targetDurationSec: 300
-      }),
-      { "Content-Type": "application/json" }
-    );
-    assert.equal(res.statusCode, 200, res.body);
-  });
+  const fs = require("node:fs/promises");
+  const root = await fs.mkdtemp(require("node:path").join(require("node:os").tmpdir(), "universal-cloud-"));
+  const { startMockEpisodeServer, requestJson } = require("./support/mockEpisodeServer");
+  let server;
+  try {
+    server = await startMockEpisodeServer(root);
+    const res = await requestJson(server.baseUrl, "POST", "/api/generate-episode", {
+      input: { text: "Practice ～といい for expressing hopes." }, practiceFormat: "auto", practiceLength: "short"
+    });
+    assert.equal(res.status, 200, res.text);
+    assert.match(res.payload.lessonId, /^cloud-/);
+    const catalog = await requestJson(server.baseUrl, "GET", "/api/library/episodes");
+    assert.equal(catalog.payload.episodes[0].id, res.payload.lessonId);
+  } finally { if (server) await server.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
 // ---------------------------------------------------------------------------
@@ -300,54 +300,16 @@ test("universal input contract rejects the retired topic/generationFormat/episod
 });
 
 // ---------------------------------------------------------------------------
-// Old saved library records remain readable
+// A retired local record cannot appear in the cloud catalog (the current
+// catalog and guarded media routes have dedicated HTTP coverage).
 // ---------------------------------------------------------------------------
 
-test("previously saved legacy library records still load through the library endpoints", async () => {
-  const legacyRecord = {
-    lessonId: "legacy-1",
-    title: "Legacy Textbook Drill",
-    savedAt: "2024-01-01T00:00:00.000Z",
-    storageKind: "episode_scaffold_preview",
-    formatVersion: "episode_v1",
-    episodeType: "textbook_exercise_drill",
-    generationResult: {
-      kind: "episode_v1_podcast_drill_scaffold",
-      formatVersion: "episode_v1",
-      episode: {
-        formatVersion: "episode_v1",
-        format: "podcast_drill",
-        episode_type: "textbook_exercise_drill",
-        title: "Legacy Textbook Drill",
-        topic: "legacy",
-        language: "ja",
-        sections: []
-      }
-    },
-    metadata: {},
-    settings: { targetDurationSec: 300 },
-    diagnostics: {},
-    validationMeta: { errorCodes: [] }
-  };
-  const library = recordingLibraryStore([legacyRecord]);
-  await withServer(
-    {
-      plannedEpisodeRuntime: createConfiguredPlannedEpisodeRuntime({
-        env: { EPISODE_PLANNER_MODE: "mock" },
-        generationService: recordingGenerationService()
-      }),
-      libraryStore: library,
-      artifactStore: noopArtifactStore()
-    },
-    async (port) => {
-      const listRes = await httpRequest(port, "GET", "/api/library/lessons");
-      assert.equal(listRes.statusCode, 200, listRes.body);
-      const list = JSON.parse(listRes.body);
-      const ids = (list.lessons || list).map((entry) => entry.lessonId);
-      assert.ok(ids.includes("legacy-1"));
-
-      const detailRes = await httpRequest(port, "GET", "/api/library/lessons/legacy-1");
-      assert.equal(detailRes.statusCode, 200, detailRes.body);
-    }
-  );
+test("an old local catalog is never a fallback for the cloud library", async () => {
+  const library = recordingLibraryStore([{ lessonId: "old-local", title: "Local only" }]);
+  await withServer({ libraryStore: library, artifactStore: noopArtifactStore() }, async port => {
+    const result = await httpRequest(port, "GET", "/api/library/episodes");
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(JSON.parse(result.body).episodes, []);
+    assert.equal((await httpRequest(port, "GET", "/api/library/lessons/old-local")).statusCode, 404);
+  });
 });

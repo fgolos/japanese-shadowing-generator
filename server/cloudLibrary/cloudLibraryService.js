@@ -13,11 +13,6 @@ const {
   createCloudLibraryCacheStore
 } = require("./cloudLibraryStore");
 
-const FEATURE_ENV = "CLOUD_LIBRARY_ENABLED";
-
-function enabledFromEnv(env) {
-  return String(env && env[FEATURE_ENV] || "").trim().toLowerCase() === "1";
-}
 
 function validateLessonId(lessonId) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(lessonId || ""));
@@ -33,14 +28,12 @@ function createCloudLibraryService({
   remote,
   now = () => Date.now()
 }) {
-  const enabled = enabledFromEnv(env);
-  if (enabled) validateRoots({ spoolRoot, cacheRoot, consentPath,
-    protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH, env.PUBLICATION_ROOT,
-      libraryStore?.libraryRoot && path.join(path.dirname(libraryStore.libraryRoot), "publication"),
+  validateRoots({ spoolRoot, cacheRoot, consentPath,
+    protectedRoots: [...protectedRoots, libraryStore?.libraryRoot, env.LIBRARY_ROOT, env.ARTIFACT_ROOT, env.STUDY_CONTEXT_PATH,
       path.resolve(__dirname, "../..")] });
-  const consentStore = enabled ? createCloudLibraryConsentStore({ consentPath, now }) : null;
-  const spoolStore = enabled ? createCloudLibrarySpoolStore({ spoolRoot, now, isUnusedReservation }) : null;
-  const cacheStore = enabled ? createCloudLibraryCacheStore({ cacheRoot }) : null;
+  const consentStore = createCloudLibraryConsentStore({ consentPath, now });
+  const spoolStore = createCloudLibrarySpoolStore({ spoolRoot, now, isUnusedReservation });
+  const cacheStore = createCloudLibraryCacheStore({ cacheRoot });
   async function withConsentLock(work) {
     const deadline = Date.now() + 30000;
     for (;;) {
@@ -65,7 +58,7 @@ function createCloudLibraryService({
     return row;
   }
   async function activeGrant(expected) {
-    const local = enabled && await consentStore.read();
+    const local = await consentStore.read();
     if (!local || local.revokedAt || (expected && !sameGrant(local, expected))) throw new Error("Matching cloud library standing consent required.");
     const id = await identity();
     if (!sameIdentity(local, id) || (await remoteConsent(id)).accepted_at !== local.acceptedAt ||
@@ -76,7 +69,6 @@ function createCloudLibraryService({
     try { return Boolean(await activeGrant()); } catch { return false; }
   }
   async function getCreationBinding() {
-    if (!enabled) return null;
     const grant = await consentStore.read();
     return grant && !grant.revokedAt ? activeGrant(grant) : null;
   }
@@ -98,7 +90,6 @@ function createCloudLibraryService({
     validateOperationId(lessonId);
     validateOperationId(episodeId);
     if (!validPointer(expectedCatalogRevision, expectedSwitchId)) throw new Error("Invalid expected catalog pointer.");
-    if (!enabled) return null;
     if (requiredGrant === null && episodeId === lessonId) return null;
     const grant = await consentStore.read();
     if ((!grant || grant.revokedAt) && !requiredGrant && episodeId === lessonId && expectedCatalogRevision === null) return null;
@@ -119,11 +110,9 @@ function createCloudLibraryService({
     return binding;
   }
   async function prepareEpisodeIntent(lessonId, options) {
-    if (!enabled) return null;
     return withConsentLock(() => prepareLocked(lessonId, options));
   }
   async function saveWithEpisodeIntent(lessonId, options, save) {
-    if (!enabled) return { binding: null, result: await save(null) };
     return withConsentLock(async () => {
       const binding = await prepareLocked(lessonId, options, true);
       if (!binding) return { binding, result: await save(binding) };
@@ -147,15 +136,13 @@ function createCloudLibraryService({
   }
 
   async function status() {
-    if (!enabled) {
-      return { enabled: false, consentAccepted: false, consent: null, pendingOperations: [] };
-    }
     const consent = await consentStore.read();
     const id = await identity().catch(() => null);
     const operations = await spoolStore.listOperations();
     const intents = await spoolStore.listIncompleteIntents();
     return {
-      enabled,
+      ...(typeof remote?.describeConfig === "function" ? remote.describeConfig() : { configured: false }),
+      session: typeof remote?.session === "function" ? remote.session() : null,
       consentAccepted: await shouldOwnNewEpisode(),
       localGrantActive: Boolean(consent && !consent.revokedAt),
       consent: sameIdentity(consent, id) ? consent : null,
@@ -169,7 +156,6 @@ function createCloudLibraryService({
   }
 
   async function acceptConsent(categories) {
-    if (!enabled) throw new Error("Cloud library is disabled.");
     if (!exactCategories(categories)) throw new Error("Explicit consent to every cloud library category is required.");
     return withConsentLock(async () => {
       const current = await consentStore.read();
@@ -186,7 +172,6 @@ function createCloudLibraryService({
   }
 
   async function revokeConsent() {
-    if (!enabled) throw new Error("Cloud library is disabled.");
     return withConsentLock(async () => {
       const local = await consentStore.revoke();
       return finishRevocation(local);
@@ -209,7 +194,6 @@ function createCloudLibraryService({
   }
 
   async function stageEpisode({ lessonId }) {
-    if (!enabled) throw new Error("CloudLibrary cloud library is disabled.");
     const { binding, episodeId, expectedCatalogRevision, expectedSwitchId } = await requireEpisodeBinding(lessonId);
     const originals = await libraryStore.readCloudLibraryOriginals(lessonId);
     const { files, manifest } = await buildLibraryPackage(lessonId, episodeId, originals, env?.FFMPEG_PATH);
@@ -232,15 +216,14 @@ function createCloudLibraryService({
   }
   function syncFailure(error) {
     switch (error.code) {
-      case "PUBLISH_AUTH": case "PUBLISH_SESSION": case "PUBLISH_NOT_OWNER": case "PUBLISH_DENIED":
+      case "CLOUD_LIBRARY_AUTH": case "CLOUD_LIBRARY_SESSION": case "CLOUD_LIBRARY_NOT_OWNER": case "CLOUD_LIBRARY_DENIED":
         return "Cloud owner authorization required.";
-      case "PUBLISH_TOO_LARGE": return "Cloud quota or transfer limit reached.";
-      case "PUBLISH_NETWORK": return "Cloud service unavailable.";
+      case "CLOUD_LIBRARY_TOO_LARGE": return "Cloud quota or transfer limit reached.";
+      case "CLOUD_LIBRARY_NETWORK": return "Cloud service unavailable.";
       default: return "Cloud sync pending.";
     }
   }
   async function finishStage({ lessonId }) {
-    if (!enabled) throw new Error("Cloud library is disabled.");
     validateOperationId(lessonId);
     return withDiskLock(spoolRoot, `intent-${lessonId}`, async () => {
       let intent;
@@ -269,14 +252,13 @@ function createCloudLibraryService({
   }
 
   async function cacheOwnerRevision(key) {
-    if (!enabled || !sameIdentity(await identity(), key)) throw new Error("Invalid cloud library cache session.");
+    if (!sameIdentity(await identity(), key)) throw new Error("Invalid cloud library cache session.");
     await cacheStore.write(key);
     if (!sameIdentity(await identity(), key)) throw new Error("Cloud library cache session changed.");
     return cacheStore.read(key);
   }
 
   async function runOperation(operationId, reconcileOnly) {
-    if (!enabled) throw new Error("Cloud library is disabled.");
     const grant = await activeGrant();
     return withDiskLock(spoolRoot, validateOperationId(operationId), async () => {
       const op = await spoolStore.readOperation(operationId);
@@ -331,7 +313,7 @@ function createCloudLibraryService({
   }
   let stopWorker;
   async function runWorkerOnce(stopped = () => false) {
-    if (!enabled || stopped()) return;
+    if (stopped()) return;
     const local = await consentStore.read();
     if (local?.pendingRevoke) {
       await withDiskLock(spoolRoot, "consent", async () => finishRevocation(await consentStore.read()));
@@ -350,7 +332,6 @@ function createCloudLibraryService({
     }
   }
   function startWorker() {
-    if (!enabled) return () => {};
     if (stopWorker) return stopWorker;
     let stopped = false;
     let timer;
@@ -366,6 +347,10 @@ function createCloudLibraryService({
 
   return {
     status,
+    withBrowserSession: (req, res, work) => remote?.withBrowserSession ? remote.withBrowserSession(req, res, work) : work(),
+    login: async (password, remember) => remote?.login(password, remember),
+    logout: async () => remote?.logout(),
+    refreshStatus: async () => remote?.refreshStatuses(),
     acceptConsent,
     revokeConsent,
     shouldOwnNewEpisode,
@@ -380,12 +365,12 @@ function createCloudLibraryService({
     startWorker,
     runWorkerOnce,
     cacheOwnerRevision,
-    listOperations: async () => enabled ? spoolStore.listOperations() : [],
-    clearOwnerCache: async (ownerId, projectId) => { if (enabled) await cacheStore.clearOwner(ownerId, projectId); },
+    listOperations: async () => spoolStore.listOperations(),
+    clearOwnerCache: async (ownerId, projectId) => cacheStore.clearOwner(ownerId, projectId),
     spoolStore,
     cacheStore,
     consentStore
   };
 }
 
-module.exports = { FEATURE_ENV, enabledFromEnv, createCloudLibraryService };
+module.exports = { createCloudLibraryService };

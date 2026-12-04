@@ -280,8 +280,7 @@
     setStatus(text.configMissing, true);
   } else {
     try {
-      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore, withRefreshLock,
-        cloudLibraryEnabled: config.cloudLibraryEnabled === true, cloudLibraryCutoverApproved: config.cloudLibraryCutoverApproved });
+      client = lite.createClient({ url: config.supabaseUrl, publishableKey: config.publishableKey, store: sessionStore, withRefreshLock });
     } catch (error) {
       setStatus(error.message, true);
     }
@@ -425,23 +424,26 @@
       setStatus("");
     } catch (error) {
       if (epoch !== sessionEpoch) return;
-      if (config.cloudLibraryCutoverApproved === true) {
+      if (error.status === 401 || !sessionStore.get()) {
         rows = [];
         renderList();
         player.stop(false, true);
         hideNow(true);
         clearEpisodeDetails();
-      }
-      if (error.status === 401 || !sessionStore.get()) {
         if (error.code === "network") {
           setLibraryState(rows.length ? "list" : "error", text.loadOffline);
         } else {
           sessionEnded();
         }
-      } else if (rows.length) {
+      } else if (hadRows && error.code === "network") {
         setLibraryState("list");
-        setStatus(error.code === "network" ? text.refreshFailed : text.loadFailed, true);
+        setStatus(text.refreshFailed, true);
       } else {
+        rows = [];
+        renderList();
+        player.stop(false, true);
+        hideNow(true);
+        clearEpisodeDetails();
         setLibraryState("error", error.code === "network" ? text.loadOffline : text.loadFailed);
       }
     } finally {

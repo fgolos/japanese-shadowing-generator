@@ -8,6 +8,9 @@ const path = require("node:path");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createAppServer } = require("../../server/index");
+const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
+const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
+const { createMockCloudLibrary } = require("./mockCloudLibrary");
 
 const { normalizeCase, buildImageDescriptor, resolveImagePath } = require("./corpusLoader");
 const { buildExecutionId, EXECUTION_STATES } = require("./runStore");
@@ -48,23 +51,29 @@ function applyEnvOverrides(modes) {
   };
 }
 
-// Compose an isolated in-process app server using the REAL production server
-// composition. Mode overrides are applied to process.env BEFORE this is called
-// (see applyEnvOverrides), so createAppServer composes its normal generation
-// service and planned runtime from process.env. We inject only the run's own
-// isolated artifact and library stores; we never duplicate production synthesis
-// configuration in evaluation code.
+// The generation pipeline and cloud lifecycle are production code; only the
+// remote is synthetic, and all local state belongs to this evaluation run.
 function composeIsolatedServer(options) {
-  const env = options.env || process.env;
+  const root = path.dirname(options.libraryRoot);
+  const env = { ...(options.env || process.env), APP_MODE: "mock", ALLOW_MODE_OVERRIDES: "1",
+    GENERATION_MODE: process.env.GENERATION_MODE, SPEECH_MODE: process.env.SPEECH_MODE,
+    EPISODE_PLANNER_MODE: process.env.EPISODE_PLANNER_MODE,
+    LIBRARY_ROOT: options.libraryRoot, ARTIFACT_ROOT: options.artifactRoot,
+    PUBLICATION_ROOT: path.join(root, "publication"), STUDY_CONTEXT_PATH: path.join(root, "study.json"),
+    CLOUD_LIBRARY_SPOOL_ROOT: path.join(root, "spool"), CLOUD_LIBRARY_CACHE_ROOT: path.join(root, "cache"),
+    CLOUD_LIBRARY_CONSENT_PATH: path.join(root, "consent.json") };
   const artifactStore = createArtifactStore({ artifactRoot: options.artifactRoot, env });
   const libraryStore = createLibraryStore({ libraryRoot: options.libraryRoot });
-
-  const server = createAppServer({ artifactStore, libraryStore });
+  const remote = createMockCloudLibrary();
+  const cloudLibraryService = createCloudLibraryService({ env, libraryStore, remote,
+    spoolRoot: env.CLOUD_LIBRARY_SPOOL_ROOT, cacheRoot: env.CLOUD_LIBRARY_CACHE_ROOT,
+    consentPath: env.CLOUD_LIBRARY_CONSENT_PATH });
+  const server = createAppServer({ env, artifactStore, libraryStore, cloudLibraryRemote: remote, cloudLibraryService });
 
   return { server, artifactStore, libraryStore };
 }
 
-function httpRequest(port, method, route, body, accept) {
+function httpRequest(port, method, route, body, accept, token) {
   return new Promise((resolve, reject) => {
     const headers = {};
     if (typeof body === "string") {
@@ -72,6 +81,10 @@ function httpRequest(port, method, route, body, accept) {
     }
     if (accept) {
       headers.Accept = accept;
+    }
+    if (token) {
+      headers.Origin = `http://127.0.0.1:${port}`;
+      headers["X-Cloud-Library-Token"] = token;
     }
     const req = http.request({ host: "127.0.0.1", port, path: route, method, headers }, (res) => {
       const chunks = [];
@@ -87,14 +100,14 @@ function httpRequest(port, method, route, body, accept) {
 }
 
 // POST /api/generate-episode?streamProgress=1 and collect milestones + result.
-function generateEpisodeStreaming(port, requestBody) {
+function generateEpisodeStreaming(port, requestBody, token) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       host: "127.0.0.1",
       port,
       path: "/api/generate-episode?streamProgress=1",
       method: "POST",
-      headers: { "Content-Type": "application/json" }
+      headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${port}`, "X-Cloud-Library-Token": token }
     }, (res) => {
       let buffer = "";
       const milestones = [];
@@ -173,17 +186,9 @@ function buildRequestSummary(normalized, descriptors) {
   };
 }
 
-async function fetchArtifactText(port, requestId, fileName) {
-  const res = await httpRequest(port, "GET", `/artifacts/${encodeURIComponent(requestId)}/${fileName}`);
-  if (res.statusCode !== 200) {
-    return null;
-  }
-  return res.body;
-}
-
 // Execute a single case repetition end to end.
 async function executeOne(context, normalized, repetition) {
-  const { port, runStore, corpusDir, modes, judgeProvider, learnerProfile, env } = context;
+  const { port, token, runStore, corpusDir, modes, judgeProvider, learnerProfile, env } = context;
   const executionId = buildExecutionId(normalized.id, repetition);
 
   await runStore.writeExecutionStatus(executionId, {
@@ -207,7 +212,7 @@ async function executeOne(context, normalized, repetition) {
   let generation;
   let transportError = null;
   try {
-    generation = await generateEpisodeStreaming(port, JSON.stringify(requestBody));
+    generation = await generateEpisodeStreaming(port, JSON.stringify(requestBody), token);
   } catch (error) {
     transportError = error;
   }
@@ -283,34 +288,36 @@ async function executeOne(context, normalized, repetition) {
     return { executionId, state: EXECUTION_STATES.FAILED };
   }
 
-  // Fetch artifacts before the server is closed.
+  // Commit the staged episode through the cloud worker's normal retry route,
+  // then read back the verified package through the same API as the desktop.
   let audioBuffer = null;
   let scriptText = "";
-  if (payload.requestId) {
-    audioBuffer = await fetchArtifactText(port, payload.requestId, "lesson.mp3");
-    const scriptBuffer = await fetchArtifactText(port, payload.requestId, "lesson.txt");
-    scriptText = scriptBuffer ? scriptBuffer.toString("utf8") : "";
+  let savedLibraryResponse = null;
+  try {
+    if (!String(payload.lessonId || "").startsWith("cloud-")) throw new Error("Missing cloud episode ID.");
+    const statusRes = await httpRequest(port, "GET", "/api/cloud-library/status");
+    if (statusRes.statusCode !== 200) throw new Error("Cloud status unavailable.");
+    const status = JSON.parse(statusRes.body.toString("utf8"));
+    const operation = status.pendingOperations.find(item => item.episodeId === payload.lessonId.slice(6));
+    if (!operation) throw new Error("Cloud operation missing.");
+    if (operation.state !== "committed") {
+      const retry = await httpRequest(port, "POST", "/api/cloud-library/operations/retry",
+        JSON.stringify({ operationId: operation.operationId }), null, token);
+      if (retry.statusCode !== 200) throw new Error("Cloud operation did not commit.");
+    }
+    const episodeRes = await httpRequest(port, "GET", `/api/library/lessons/${encodeURIComponent(payload.lessonId)}`);
+    if (episodeRes.statusCode !== 200) throw new Error("Cloud episode readback failed.");
+    savedLibraryResponse = JSON.parse(episodeRes.body.toString("utf8"));
+    audioBuffer = Buffer.from(savedLibraryResponse.audio.base64, "base64");
+    scriptText = savedLibraryResponse.scriptText;
+  } catch (error) {
+    console.error(`Evaluation cloud readback failed: ${error.message}`);
   }
   if (audioBuffer) {
     await runStore.writeExecutionFile(executionId, "audio.mp3", audioBuffer);
   }
   await runStore.writeExecutionFile(executionId, "script.txt", Buffer.from(scriptText, "utf8"));
 
-  // Fetch the saved library record through the HTTP library endpoint.
-  let savedLibraryResponse = null;
-  try {
-    const listRes = await httpRequest(port, "GET", "/api/library/lessons");
-    const listPayload = JSON.parse(listRes.body.toString("utf8"));
-    const lesson = Array.isArray(listPayload.lessons)
-      ? listPayload.lessons.find((entry) => entry.lessonId === payload.lessonId) || listPayload.lessons[listPayload.lessons.length - 1]
-      : null;
-    if (lesson) {
-      const lessonRes = await httpRequest(port, "GET", `/api/library/lessons/${encodeURIComponent(lesson.lessonId)}`);
-      savedLibraryResponse = JSON.parse(lessonRes.body.toString("utf8"));
-    }
-  } catch (_error) {
-    savedLibraryResponse = null;
-  }
   if (savedLibraryResponse) {
     // Do not persist the full audio base64 twice; keep a playable-marker copy.
     const slim = { ...savedLibraryResponse };
@@ -427,29 +434,21 @@ async function runEvaluation(options) {
   const restoreEnv = applyEnvOverrides(modes);
 
   const composeServer = typeof cfg.composeServer === "function" ? cfg.composeServer : composeIsolatedServer;
-  const composed = composeServer({
-    env,
-    artifactRoot: path.join(runStore.runDir, "artifact-store"),
-    libraryRoot: path.join(runStore.runDir, "library-store")
-  });
-  const server = composed.server;
-
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
-
-  // Judge provider (only constructed when judging is on).
-  let judgeProvider = null;
-  if (modes.judge === "ai") {
-    judgeProvider = typeof cfg.judgeProviderFactory === "function"
-      ? cfg.judgeProviderFactory({ env })
-      : createAiJudgeProvider({ env });
+  let composed;
+  try {
+    composed = composeServer({
+      env,
+      artifactRoot: path.join(runStore.runDir, "artifact-store"),
+      libraryRoot: path.join(runStore.runDir, "library-store")
+    });
+  } catch (error) {
+    restoreEnv();
+    throw error;
   }
-
-  const context = { port, runStore, corpusDir, modes, judgeProvider, learnerProfile, env };
-  const executions = buildExecutionPlan(corpus, cfg.selectedCases || corpus.cases);
-
+  const server = composed.server;
+  let context;
   let interrupted = false;
-  const queue = executions.slice();
+  let queue = [];
 
   const worker = async () => {
     while (queue.length > 0) {
@@ -483,6 +482,26 @@ async function runEvaluation(options) {
   };
 
   try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
+    });
+    const port = server.address().port;
+    const statusResponse = await httpRequest(port, "GET", "/api/cloud-library/status");
+    if (statusResponse.statusCode !== 200) throw new Error("Evaluation cloud status unavailable.");
+    const token = JSON.parse(statusResponse.body.toString("utf8")).token;
+    if (!token) throw new Error("Evaluation cloud token missing.");
+    const consent = await httpRequest(port, "POST", "/api/cloud-library/consent",
+      JSON.stringify({ accepted: true, categories: CONSENT_CATEGORIES }), null, token);
+    if (consent.statusCode !== 200) throw new Error("Evaluation cloud consent failed.");
+    let judgeProvider = null;
+    if (modes.judge === "ai") {
+      judgeProvider = typeof cfg.judgeProviderFactory === "function"
+        ? cfg.judgeProviderFactory({ env })
+        : createAiJudgeProvider({ env });
+    }
+    context = { port, token, runStore, corpusDir, modes, judgeProvider, learnerProfile, env };
+    queue = buildExecutionPlan(corpus, cfg.selectedCases || corpus.cases).slice();
     const workers = [];
     for (let i = 0; i < concurrency; i += 1) {
       workers.push(worker());
@@ -493,7 +512,7 @@ async function runEvaluation(options) {
       interrupted = true;
     }
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
     restoreEnv();
   }
 

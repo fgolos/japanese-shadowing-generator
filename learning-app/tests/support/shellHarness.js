@@ -18,6 +18,7 @@ const { createArtifactStore } = require("../../../server/generation/artifactStor
 const { createStudyContextStore } = require("../../../server/studyContextStore");
 const { getMinnaCatalog } = require("../../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../../server/generation/studySelection");
+const { createCloudFixture: createFixture, seedCloudEpisode, replaceCloudEpisode, restoreCloudEpisode } = require("../../../tests/generation/support/cloudFixture");
 
 const STUDY = buildStudyMetadata({ studySelection: { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] } }, getMinnaCatalog());
 
@@ -129,6 +130,11 @@ async function seed(store) {
   };
 }
 
+async function createCloudFixture(base, store, studyContextFile) {
+  const cloud = await createFixture(base, store, { studyContextPath: studyContextFile });
+  return { ...cloud, seedEpisode: lessonId => seedCloudEpisode(cloud.remote, store, lessonId) };
+}
+
 // A stand-in for the browser's media element, installed before the page's scripts run.
 function installFakeMedia(window, media) {
   const proto = window.HTMLMediaElement.prototype;
@@ -183,17 +189,24 @@ async function listenOnUsablePort(server) {
 async function withServer(fn, serverOptions) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-shell-"));
   const store = createLibraryStore({ libraryRoot: path.join(base, "library") });
-  const ids = await seed(store);
+  const originals = await seed(store);
   const studyContextFile = path.join(base, "study-context.json");
   fs.writeFileSync(studyContextFile, JSON.stringify({
     schemaVersion: 2, course: "minna_no_nihongo_2nd", currentLesson: 25, currentLessonStatus: "studying",
     currentFocusTopicIds: ["mn-25-tara"], reviewTopicIds: [], legacyFocusText: [], languageForCues: "ru"
   }));
+  const cloud = await createCloudFixture(base, store, studyContextFile);
+  const drill = await cloud.seedEpisode(originals.drill);
+  const second = await cloud.seedEpisode(originals.second);
+  const ids = { drill: drill.id, second: second.id, textOnly: originals.textOnly,
+    revisions: { drill: drill.revision, second: second.revision } };
   const server = createAppServer(Object.assign({
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
-    studyContextStore: createStudyContextStore({ filePath: studyContextFile })
+    studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
+    cloudLibraryRemote: cloud.remote,
+    cloudLibraryService: cloud.service
   }, serverOptions || {}));
   await listenOnUsablePort(server);
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -233,14 +246,22 @@ async function withServer(fn, serverOptions) {
         }
         // Requests in flight are counted, so a page is never closed in the middle of its own start-up.
         window.fetch = (resource, init) => {
-          fetches.push({ url: String(resource), method: (init && init.method) || "GET" });
-          const held = options.intercept ? options.intercept(String(resource), init) : undefined;
+          const requestInit = { ...(init || {}) };
+          const headers = new Headers(requestInit.headers || {});
+          headers.set("Origin", origin);
+          headers.set("Sec-Fetch-Site", "same-origin");
+          requestInit.headers = headers;
+          fetches.push({
+            url: String(resource), method: requestInit.method || "GET",
+            headers: Object.fromEntries(headers.entries())
+          });
+          const held = options.intercept ? options.intercept(String(resource), requestInit) : undefined;
           if (held) {
             return held;
           }
           pending.count += 1;
           const settle = () => { pending.count -= 1; };
-          const request = fetch(new URL(resource, origin), init).then(async (response) => {
+          const request = fetch(new URL(resource, origin), requestInit).then(async (response) => {
             // Read the body here, so "no request in flight" also means "no body still arriving".
             const body = Buffer.from(await response.arrayBuffer());
             return new Response(response.status === 204 || response.status === 304 ? null : body, { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -283,7 +304,9 @@ async function withServer(fn, serverOptions) {
   }
 
   try {
-    await fn({ origin, ids, open, base, store });
+    await fn({ origin, ids, open, base, store, cloud,
+      replaceCloudEpisode: (id, input) => replaceCloudEpisode(cloud.remote, store, id, input),
+      restoreCloudEpisode: id => restoreCloudEpisode(cloud.service, cloud.remote, id) });
   } finally {
     // Let every page finish what it started (its start-up makes several requests in a row) before closing it:
     // a closed jsdom window has no document or history left for a late continuation to use.
@@ -324,4 +347,4 @@ function createHub() {
   };
 }
 
-module.exports = { createHub, waitFor, withServer, episodePackage, SECTIONS, SECTIONS_B, SYNC, SYNC_B, DURATION, STUDY, RUBY_LINE, UNSAFE_LINE, UNSAFE_TEXT };
+module.exports = { createCloudFixture, createHub, waitFor, withServer, episodePackage, SECTIONS, SECTIONS_B, SYNC, SYNC_B, DURATION, STUDY, RUBY_LINE, UNSAFE_LINE, UNSAFE_TEXT };

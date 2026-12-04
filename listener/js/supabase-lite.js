@@ -6,7 +6,7 @@
 //
 // It holds ONLY the publishable key. Keys that would bypass row-level security are refused on
 // sight, so pasting the wrong key into the config can never silently put it in a browser.
-// `fetchImpl` and `store` are injectable so the tests (and the publisher) need no browser.
+// `fetchImpl` and `store` are injectable so the tests need no browser.
 
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -15,7 +15,7 @@
     root.SupabaseLite = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const BUCKET = "listening-audio";
+  const BUCKET = "private-library";
   const DEFAULT_SIGN_SECONDS = 600; // one listening session; the player signs again on an error
   const MAX_SIGN_SECONDS = 3600;
   const REFRESH_MARGIN_SECONDS = 30;
@@ -179,8 +179,7 @@
     return "other";
   }
 
-  function createClient({ url, publishableKey, fetchImpl, store, now, withRefreshLock, cloudLibraryEnabled = false, cloudLibraryCutoverApproved = false }) {
-    if (typeof cloudLibraryCutoverApproved !== "boolean") throw new SupabaseError("Некорректный режим библиотеки.", 0, "bad_config");
+  function createClient({ url, publishableKey, fetchImpl, store, now, withRefreshLock }) {
     const base = normalizeProjectUrl(url);
     const key = assertPublishableKey(publishableKey);
     const doFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -396,33 +395,25 @@
 
     // Rows are visible to the owner only (RLS). An empty list also means "not the owner".
     async function listEpisodes() {
-      if (cloudLibraryCutoverApproved) cloudAudioPaths.clear();
+      cloudAudioPaths.clear();
       const token = await requireToken();
       const ownerId = sessionStore.get()?.user?.id;
-      const rows = cloudLibraryCutoverApproved ? [] : await request("GET", `/rest/v1/episodes?select=${CATALOG_COLUMNS.join(",")}&order=created_at.desc`, { token });
       let cloudLibraryRows = [];
-      if (cloudLibraryCutoverApproved || cloudLibraryEnabled === true) {
-        const query = "/rest/v1/library_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes,audio_sha256";
-        const badCatalog = () => new SupabaseError("Не удалось прочитать облачную библиотеку.", 0, "bad_catalog");
-        if (cloudLibraryCutoverApproved) {
-          // A configured PostgREST row cap is not the end of the catalog.
-          let cursor = "";
-          for (;;) {
-            const page = await request("GET", `${query}&order=episode_id.asc&limit=100${cursor ? `&episode_id=gt.${encodeURIComponent(cursor)}` : ""}`, { token });
-            if (!Array.isArray(page) || sessionStore.get()?.access_token !== token) throw badCatalog();
-            if (!page.length) break;
-            for (const row of page) {
-              if (!row || typeof row.episode_id !== "string" || row.episode_id <= cursor) throw badCatalog();
-              cursor = row.episode_id;
-              cloudLibraryRows.push(row);
-            }
-          }
-          cloudLibraryRows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-        } else {
-          cloudLibraryRows = await request("GET", query + "&order=created_at.desc", { token });
-          if (!Array.isArray(cloudLibraryRows)) throw badCatalog();
+      const query = "/rest/v1/library_catalog?listener_visible=eq.true&select=episode_id,active_revision,title,goal,intent,lesson_number,current_topic_ids,review_topic_ids,requested_topic_ids,coverage_basis,coverage_verified,duration_sec,created_at,published_at,audio_path,audio_bytes";
+      const badCatalog = () => new SupabaseError("Не удалось прочитать облачную библиотеку.", 0, "bad_catalog");
+      // A configured PostgREST row cap is not the end of the catalog.
+      let cursor = "";
+      for (;;) {
+        const page = await request("GET", `${query}&order=episode_id.asc&limit=100${cursor ? `&episode_id=gt.${encodeURIComponent(cursor)}` : ""}`, { token });
+        if (!Array.isArray(page) || sessionStore.get()?.access_token !== token) throw badCatalog();
+        if (!page.length) break;
+        for (const row of page) {
+          if (!row || typeof row.episode_id !== "string" || row.episode_id <= cursor) throw badCatalog();
+          cursor = row.episode_id;
+          cloudLibraryRows.push(row);
         }
       }
+      cloudLibraryRows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
       const verified = new Set();
       for (const row of cloudLibraryRows) {
         if (!ownerId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(row.episode_id)
@@ -433,7 +424,6 @@
         verified.add(row.audio_path);
       }
       cloudAudioPaths = verified;
-      const publicRows = Array.isArray(rows) ? rows : [];
       const mappedCloudLibrary = Array.isArray(cloudLibraryRows) ? cloudLibraryRows.map((row) => ({
         id: row.episode_id,
         revision: row.active_revision,
@@ -450,10 +440,9 @@
         created_at: row.created_at,
         published_at: row.published_at,
         audio_path: row.audio_path,
-        audio_bytes: row.audio_bytes,
-        audio_sha256: row.audio_sha256
+        audio_bytes: row.audio_bytes
       })) : [];
-      return [...mappedCloudLibrary, ...publicRows].filter((row, index, all) => all.findIndex((candidate) => candidate.id === row.id) === index);
+      return mappedCloudLibrary;
     }
 
     // The text of ONE recording: the row for this episode and exactly this audio revision, or null when none is published.
@@ -462,8 +451,8 @@
       const token = await requireToken();
       const query = `episode_id=eq.${encodeURIComponent(episodeId)}&revision=eq.${encodeURIComponent(revision)}`;
       const cloudPath = `${sessionStore.get()?.user?.id}/${episodeId}/${revision}/audio.mp3`;
-      if (cloudLibraryCutoverApproved && !cloudAudioPaths.has(cloudPath)) throw new SupabaseError("Запись недоступна в каталоге.", 0, "bad_catalog");
-      const table = cloudAudioPaths.has(cloudPath) ? "library_transcripts" : "episode_transcripts";
+      if (!cloudAudioPaths.has(cloudPath)) throw new SupabaseError("Запись недоступна в каталоге.", 0, "bad_catalog");
+      const table = "library_transcripts";
       const rows = await request("GET", `/rest/v1/${table}?select=revision,has_sync,body&${query}&limit=1`, { token });
       return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
     }
@@ -473,9 +462,8 @@
       const seconds = Math.min(Math.max(Math.floor(Number(expiresIn) || DEFAULT_SIGN_SECONDS), 1), MAX_SIGN_SECONDS);
       const token = await requireToken();
       const cloud = cloudAudioPaths.has(audioPath) && audioPath.startsWith(`${sessionStore.get()?.user?.id}/`);
-      if (!cloud && (cloudLibraryCutoverApproved || !String(audioPath).startsWith("episodes/"))) throw new SupabaseError("Некорректный путь к аудио.", 0, "bad_audio_path");
-      const bucket = cloud ? "private-library" : BUCKET;
-      const payload = await request("POST", `/storage/v1/object/sign/${bucket}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
+      if (!cloud) throw new SupabaseError("Некорректный путь к аудио.", 0, "bad_audio_path");
+      const payload = await request("POST", `/storage/v1/object/sign/${BUCKET}/${encodePath(audioPath)}`, { token, body: { expiresIn: seconds } });
       const signed = payload && (payload.signedURL || payload.signedUrl);
       if (typeof signed !== "string" || !signed.includes("token=")) throw new SupabaseError("Не удалось получить ссылку на аудио.", 0, "bad_sign");
       const relative = signed.startsWith("/storage/v1") ? signed : `/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;

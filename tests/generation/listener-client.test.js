@@ -63,9 +63,10 @@ test("the project URL must be https (loopback http allowed for the local mock) w
 
 // ---- the client against the mock ------------------------------------------------------------
 
-test("an enabled cloud catalog outage is not an empty library; unlisted private audio cannot be signed", async () => {
+test("a cloud catalog outage is not an empty library; unlisted private audio cannot be signed", async () => {
   const client = lite.createClient({
-    url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryEnabled: true,
+    url: "http://127.0.0.1:54321",
+    publishableKey: "sb_publishable_test",
     store: { get: () => ({ access_token: "synthetic", expires_at: 4e9, user: { id: "synthetic" } }) },
     fetchImpl: async url => new Response("[]", { status: url.includes("/library_catalog?") ? 503 : 200 })
   });
@@ -74,13 +75,13 @@ test("an enabled cloud catalog outage is not an empty library; unlisted private 
   await assert.rejects(client.signAudio("arbitrary/audio.mp3"), err => err.code === "bad_audio_path");
 });
 
-test("approved listener cutover pages one catalog, reads only its pins and discards them on outage", async () => {
+test("listener pages one catalog, reads only its pins and discards them on outage", async () => {
     const owner = "fixture", rev = "a".repeat(64), id = "11111111-1111-4111-8111-111111111111";
     const audio = `${owner}/${id}/${rev}/audio.mp3`;
     let offline = false;
     const requested = [];
     const client = lite.createClient({
-      url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test", cloudLibraryCutoverApproved: true,
+      url: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test",
       store: { get: () => ({ access_token: "fixture", expires_at: 4e9, user: { id: owner } }) },
       fetchImpl: async url => {
         const { pathname, searchParams } = new URL(url);
@@ -128,11 +129,11 @@ test("sign-in, catalog, signed URL and sign-out; the key is only ever an apikey 
     await client.signIn("owner@example.test", "owner-password-1");
     const rows = await client.listEpisodes();
     assert.equal(rows.length, 1);
-    const catalogRequest = requests.find((r) => r.url.includes("/rest/v1/episodes"));
+    const catalogRequest = requests.find((r) => r.url.includes("/rest/v1/library_catalog"));
     assert.ok(catalogRequest.url.includes("select=") && !catalogRequest.url.includes("audio_sha256"), "the client asks only for the columns the page shows");
 
     const signed = await client.signAudio(rows[0].audio_path, 99999);
-    assert.ok(signed.url.startsWith(`${mock.url}/storage/v1/object/sign/listening-audio/episodes/`));
+    assert.ok(signed.url.startsWith(`${mock.url}/storage/v1/object/sign/private-library/11111111-1111-4111-8111-111111111111/`));
     assert.equal(signed.expiresIn, lite.MAX_SIGN_SECONDS, "expiry is clamped");
     const audio = await fetch(signed.url, { headers: { Range: "bytes=0-9" } });
     assert.equal(audio.status, 206);
@@ -150,7 +151,7 @@ test("a stranger signs in but sees an empty catalog and cannot get a URL", async
     const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey });
     await client.signIn("stranger@example.test", "stranger-password-1");
     assert.deepEqual(await client.listEpisodes(), []);
-    await assert.rejects(client.signAudio("episodes/poc-synthetic-tone/x.mp3"), (error) => error.status >= 400);
+    await assert.rejects(client.signAudio("unlisted/audio.mp3"), (error) => error.code === "bad_audio_path");
   });
 });
 
@@ -224,33 +225,36 @@ const until = async (check, label) => {
 
 test("the text of a recording is read with the session only, for that exact revision, and is the owner's alone", async () => {
   await withSeededMock({}, async (mock) => {
-    const body = JSON.stringify({ status: "ok", revision: "a".repeat(16) });
-    mock.episodes.set("ep-1", { id: "ep-1", revision: "a".repeat(16), title: "T", audio_path: "episodes/ep-1/" + "a".repeat(16) + ".mp3" });
+    const catalog = [...mock.episodes.values()][0];
+    const { episode_id: episodeId, active_revision: revision } = catalog;
+    const body = JSON.stringify({ status: "ok", revision });
     const crypto = require("node:crypto");
-    mock.transcripts.set(`ep-1|${"a".repeat(16)}`, {
-      episode_id: "ep-1", revision: "a".repeat(16), body, body_bytes: Buffer.byteLength(body), body_sha256: crypto.createHash("sha256").update(body).digest("hex"), has_sync: true
+    mock.transcripts.set(`${episodeId}|${revision}`, {
+      episode_id: episodeId, revision, owner_id: catalog.owner_id, body, body_bytes: Buffer.byteLength(body),
+      body_sha256: crypto.createHash("sha256").update(body).digest("hex"), has_sync: true
     });
     const requests = [];
     const spy = (url, init) => { requests.push({ url: String(url), headers: new Headers(init.headers) }); return fetch(url, init); };
 
     const anonymous = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
-    await assert.rejects(anonymous.getTranscript("ep-1", "a".repeat(16)), (error) => error.status === 401 && error.code === "not_signed_in");
+    await assert.rejects(anonymous.getTranscript(episodeId, revision), (error) => error.status === 401 && error.code === "not_signed_in");
     assert.deepEqual(requests, [], "without a session nothing is even asked");
 
     const owner = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
     await owner.signIn("owner@example.test", "owner-password-1");
-    const row = await owner.getTranscript("ep-1", "a".repeat(16));
+    await owner.listEpisodes();
+    const row = await owner.getTranscript(episodeId, revision);
     assert.deepEqual(Object.keys(row).sort(), ["body", "has_sync", "revision"]);
-    assert.equal(JSON.parse(row.body).revision, "a".repeat(16));
-    assert.equal(await owner.getTranscript("ep-1", "b".repeat(16)), null, "another revision has no row");
-    assert.equal(await owner.getTranscript("ep-2", "a".repeat(16)), null);
-    const asked = requests.filter((r) => r.url.includes("/rest/v1/episode_transcripts"));
+    assert.equal(JSON.parse(row.body).revision, revision);
+    await assert.rejects(owner.getTranscript(episodeId, "b".repeat(64)), (error) => error.code === "bad_catalog", "another revision is not active");
+    await assert.rejects(owner.getTranscript("44444444-4444-4444-8444-444444444444", revision), (error) => error.code === "bad_catalog");
+    const asked = requests.filter((r) => r.url.includes("/rest/v1/library_transcripts"));
     assert.ok(asked.every((r) => /^Bearer /.test(r.headers.get("authorization")) && r.headers.get("apikey") === mock.publishableKey));
     assert.ok(asked.every((r) => !/token=|access_token/.test(r.url)), "the session is never in a URL");
 
     const stranger = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey, fetchImpl: spy });
     await stranger.signIn("stranger@example.test", "stranger-password-1");
-    assert.equal(await stranger.getTranscript("ep-1", "a".repeat(16)), null, "a signed-in stranger gets nothing");
+    await assert.rejects(stranger.getTranscript(episodeId, revision), (error) => error.code === "bad_catalog", "a signed-in stranger gets no catalog path to query");
   });
 });
 
@@ -258,15 +262,15 @@ test("a project without the text table answers 404: the client reports it as a s
   await withSeededMock({ noTranscriptTable: true }, async (mock) => {
     const client = lite.createClient({ url: mock.url, publishableKey: mock.publishableKey });
     await client.signIn("owner@example.test", "owner-password-1");
-    await assert.rejects(client.getTranscript("ep-1", "a".repeat(16)), (error) => error.status === 404 && error.code === "PGRST205");
+    const [row] = await client.listEpisodes();
+    await assert.rejects(client.getTranscript(row.id, row.revision), (error) => error.status === 404 && error.code === "PGRST205");
   });
 });
 
 test("the approved listener page clears previously visible titles on catalog outage", async () => {
   const id = "11111111-1111-4111-8111-111111111111", rev = "a".repeat(64), owner = "fixture";
   let outage = false;
-  const page = await openPage(null, { supabaseUrl: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test",
-    cloudLibraryCutoverApproved: true }, async url => {
+  const page = await openPage(null, { supabaseUrl: "http://127.0.0.1:54321", publishableKey: "sb_publishable_test" }, async url => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === "/auth/v1/token") return Response.json({ access_token: "fixture", refresh_token: "fixture",
       expires_at: 4e9, user: { id: owner } });
@@ -306,7 +310,7 @@ test("the page: login, private catalog, real signed audio URL, logout", async ()
     $("episodes").querySelector("button").click();
     await until(() => $("player").getAttribute("src"), "the audio source");
     const src = $("player").getAttribute("src");
-    assert.ok(src.startsWith(`${mock.url}/storage/v1/object/sign/listening-audio/`));
+    assert.ok(src.startsWith(`${mock.url}/storage/v1/object/sign/private-library/`));
     assert.match(window.document.querySelector(".about").textContent, /временную защищённую ссылку/, "the page explains the temporary link in general terms, without showing it");
     assert.ok(!window.document.body.textContent.includes("token="), "the signed URL is never written into the page text");
     assert.equal((await fetch(src, { headers: { Range: "bytes=0-9" } })).status, 206);

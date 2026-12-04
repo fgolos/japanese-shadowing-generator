@@ -75,13 +75,11 @@ scaffold has no listening action; its card opens the text with «Читать т
   situation clues from the title, otherwise the practice format; dialogue and speaking use conversation art). The renderer
   does not inspect episode text, use an image provider, save new data or delay audio generation. «Расширенная таблица» shows
   the same saved episodes with sortable columns, explicit row
-  selection, bulk MP3 download and confirmed deletion. Both views keep the cloud status and per-episode actions.
+  selection, bulk MP3 download and confirmed deletion.   Cloud-owned episodes are marked as cloud storage and cannot be locally edited or deleted. New local episodes are not shown as cloud-owned.
   Selection is cleared when filters change; bulk requests use only the selected episode IDs. A playing episode
   cannot be selected, while a paused loaded episode is safely unloaded after deletion is confirmed. Before deleting
-  an audio lesson that may have a cloud copy (including one no longer playable), the app requires a fresh signed-in
-  cloud check confirming it is not published. Known published/different states and incomplete verification block the
-  entire batch, even when a fresh catalog check says the episode is unpublished; use the per-episode cloud action or
-  leftovers check to resolve it. Cloud copies are never removed automatically.
+  cloud-owned episodes cannot enter local delete or edit actions. Revoking Cloud Library consent stops future transfers;
+  it does not delete cloud records.
 - **Плеер**: two modes on a desktop-width window, **«Слушать»** (audio only) and **«Слушать с текстом»** (the
   synchronized Japanese text; see "Listening with the text" below), over one audio element. Both show the same episode
   cover as My lessons; in text mode it is compact beside the title. Play/pause, ±15 s
@@ -244,8 +242,8 @@ shows only "Создание занятий доступно на компьют
 | `learning-player.js` | real-audio player, resume and queue (browser storage) |
 | `transcript-player.js` | the «Слушать с текстом» view: loads the text, draws it with `../scripts/transcript-core.js`, follows the player's position (no audio of its own) |
 | `../scripts/transcript-core.js`, `../scripts/playback-lock.js`, `../styles/transcript.css` | shared transcript logic, styling and the one-voice lock |
-| `cloud-library.js` | desktop-only: the cloud sign-in state and the per-episode cloud status for the account bar and badges (see [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md)); keeps nothing in browser storage |
-| `publish-panel.js` | the desktop-only «Опубликовать на iPhone» dialog and the «Войти в облако» dialog; keeps nothing in browser storage |
+| `cloud-library.js` | desktop-only Cloud Library account, consent, retry and session client; keeps no account token or password in browser storage |
+| `cloud-account-dialog.js` | accessible sign-in dialog with remembered (30-day) and temporary sessions |
 | `app.js` | the views and event wiring (plain DOM, no framework) |
 
 The server does not import any of it, and the app does not import `ux-preview/`. Topic matching stays
@@ -264,8 +262,7 @@ the server's validated results.
   `/library` 404,
   handoff, Russian-only copy, Home listening/lesson/queue behavior, hiding the mini player (pause, place, queue,
   reload, resume, another episode, focus, the button's name), stroked outline icons and the brand link.
-- `learning-app/tests/publish-ui.test.js`: the account bar, cloud badges and publish dialog end to end against the real server and a mock Supabase
-  (one sign-in for two episodes, statuses and historical labels, errors, retry, stale plan, no stored secrets, desktop only).
+- `learning-app/tests/cloud-library.test.js` and `learning-app/tests/cloud-account-dialog.test.js`: Cloud Library state, token-protected requests, logout handling and accessible account-dialog behavior.
 - `learning-app/tests/desktop-shell.ui.test.js`: the sidebar shared with the generator page, generation navigation, and
   the retired episode route returning 404 ([DESKTOP_UI.md](DESKTOP_UI.md)).
 - `learning-app/tests/unified-player.ui.test.js`: the two modes in jsdom against the real server: one audio element and
@@ -302,8 +299,7 @@ npm run dev
 2. **Mock check:** in "Мои занятия" tick "Показать тестовые записи". A mock episode shows
    "Тест: не озвучка", plays a synthetic tone and has no "В очередь". A text-only scaffold offers
    «Читать текст»; open it and confirm its text appears without audio controls or playback.
-   Switch between «Список» and «Расширенная таблица»; the table keeps the active filters and shows the same
-   cloud statuses/actions. Verify download and deletion only with a disposable test library.
+   Switch between «Список» and «Расширенная таблица»;    the table keeps the active filters. Verify download and deletion only with a disposable test library.
 3. **Real-audio check (needs one real Azure episode you already generated; no extra paid call):**
    generate it normally on the creation page with `APP_MODE=live`, then open the app. In "Практика",
    ～たら and ～ても (lesson 25) should show that episode under "Точное совпадение". Press "Слушать".
@@ -328,12 +324,14 @@ npm run dev
    «Продолжить» card, «С начала» where a position is saved, «Слушать дальше», «Все мои занятия», «Практиковать урок» and
    the short queue. Creation is not repeated on Home. In an empty library only one desktop «Создать занятие» action appears.
 
-9. **Publish to iPhone (desktop only, optional):** in «Мои занятия» a bar shows the cloud sign-in («Войти в облако» / «Выйти из облака» / «Обновить статусы»)
-   and each episode has a cloud badge (Опубликовано, Изменено после публикации, Не опубликовано, Не проверено); a real-speech episode has «Опубликовать на iPhone».
-   It needs the `.env` setup and your password once per app run; follow [PUBLISH_TO_IPHONE.md](PUBLISH_TO_IPHONE.md). Nothing is sent until you
-   confirm a plan you have read. A published episode also has a red-outline «Удалить из облака»: it shows a read-only plan and needs a typed
-   confirmation, removes only that episode from the cloud, and leaves the local episode untouched. A not published episode has «Проверить остатки
-   в облаке» instead: a read-only check for files an interrupted removal may have left, with the same confirmation before anything is removed.
+9. **Cloud Library (desktop only, optional):** sign in using the owner account, then review and accept the explicit consent in the account bar.
+   Remembered sign-in is on by default for 30 days using a browser cookie (HttpOnly, SameSite=Strict, Secure on localhost), not Windows session files. This is a convenience deadline, not a server-enforced maximum session lifetime; an already authorized transfer may finish. Localhost cookies are not isolated by port, so use only a trusted browser profile and trusted local software, with IT permission on managed devices. Open the app in the same browser to restore access after restarting the server; the background queue waits if the browser is unavailable for token refresh. A temporary session is also available. Consent covers private episode audio,
+   source text and images, generated script/synchronization/metadata, Study Context and source settings, and diagnostics. With consent active,
+   new episodes are queued for immutable cloud storage and interrupted saves can be retried. Cloud-owned episodes are read-only locally.
+   Explicit logout waits for any expiry-triggered remote sign-out already in progress. If remote revocation fails, logout reports the
+   failure even though local access has ended; subsequent logout requests in the same process retain that warning.
+   Use synthetic fixtures and a disposable mock for development; changing the account configuration or writing to a real project requires
+   separate authorization. Windows and iPhone share one Auth identity, so the listener's read-only interface is not API-level isolation.
 
 Until step 3 has been done with a real Azure MP3, **real-audio acceptance is pending**: the automated
 tests cannot prove it.
@@ -343,5 +341,4 @@ tests cannot prove it.
 Automatic or background cloud sync, bulk cloud removal, and phone generation
 (Issue #30), a PWA or offline downloads, and replacing the legacy generator page. The old `/episodes/:id` route and
 player markup and styles are retired; dormant player JavaScript remains in the legacy generator script for a focused
-call-site review. Showing the text on the phone, and publishing any text
-or timings to the cloud or the iPhone, need a separate privacy review and explicit authorization (phase C).
+call-site review. Cloud Library transfers are limited to the explicit consent categories above; do not describe the iPhone UI as API-level isolation.

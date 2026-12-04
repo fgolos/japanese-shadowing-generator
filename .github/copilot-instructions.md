@@ -43,9 +43,10 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
 - Big or risky issues (security, auth, session lifetime, storage, architecture): **post a short plan and wait for
   approval before writing code.** Small, well-specified issues: just implement.
 - For "implement issue #N" use the `issue-to-pr` skill; for "address the review on PR #N" use `address-review`.
-- Finish with an independent review pass (the `code-review` agent; for `server/cloudPublish/**` also
+- Finish with an independent review pass (the `code-review` agent; for `server/cloudLibrary/**` also
   `security-reviewer`) and fix real findings before opening the PR.
-- UI changes: run a real-browser smoke test with `node scripts/smoke-harness.js` (mock Supabase, synthetic library)
+- UI changes: run a real-browser smoke test with `node scripts/smoke-harness.js` (synthetic owner/consent service,
+  temporary library and locally generated FFmpeg audio; no provider or cloud calls)
   and report what you saw. Only leave to the owner what truly needs the real iPhone, real Azure or real Supabase.
 - One session per issue. Put lasting knowledge into docs and this file rather than relying on chat history.
 - The owner drives work from ChatGPT-written GitHub issues; see `docs/AI_WORKFLOW.md`. Read the issue and PR comments with `gh` instead of relying on pasted text.
@@ -73,16 +74,16 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
 - Minna topics live only in `server/data/minna-catalog.json`.
 - `listener/js/sync.js` and `listener/js/transcript-core.js` are **copies** of `learning-app/scripts/` (the listener deploys as a folder of
   its own). After editing an original run `node scripts/sync-listener-shared.js`; a test fails when a copy drifts.
-- The episode's text for the iPhone lives in `public.episode_transcripts` (`supabase/migrations/20261121000100_...`), keyed by episode
-  and **audio revision**; the publisher builds it from the same stored version as the audio (`server/cloudPublish/transcript.js`).
-  A mock Supabase test that needs no text table passes `{ noTranscriptTable: true }`.
+- The episode's text for the iPhone lives in `public.library_transcripts` (`supabase/migrations/20261129000200_cloud_library.sql`),
+  keyed by episode and **audio revision**; Cloud Library stores the transcript in the same immutable package as its audio.
 - Security boundary of the cloud features: Windows and iPhone share one Auth identity, so a read-only phone UI is
-  **not** API-level isolation. Say so wherever it matters; never claim otherwise. `/api/publish/*` is guarded per
-  request (loopback peer, Host, Origin, content type, per-run token) because the server listens on all interfaces.
+  **not** API-level isolation. Say so wherever it matters; never claim otherwise. `/api/cloud-library/*` and cloud-owned
+  episode writes are guarded per request (loopback peer, Host, Origin, content type, per-run token) because the server listens
+  on all interfaces.
 
 ## Where things are
 
 `server/` backend, `learning-app/app/` learning app (plain DOM, no framework), `listener/` iPhone listener (static; merging a change
 under it to `master` deploys it to Vercel through `.github/workflows/deploy-listener.yml`, so keep PRs to it reviewable),
-`server/cloudPublish/` owner publisher + desktop publishing service, `tests/generation/` and `learning-app/tests/`
-suites, `docs/` design notes (`LEARNING_APP.md`, `PUBLISH_TO_IPHONE.md`, `CLOUD_LISTENING_PLAN.md`).
+`server/cloudLibrary/` owner account, consent, immutable cloud storage and recovery, `tests/generation/` and `learning-app/tests/`
+suites, `docs/` design notes (`LEARNING_APP.md`, `CLOUD_LIBRARY_CONTRACT.md`) and current operations (`supabase/README.md`).

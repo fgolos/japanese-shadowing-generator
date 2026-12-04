@@ -19,6 +19,7 @@ const { createAppServer } = require("../../server/index");
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
+const { createCloudFixture } = require("./support/shellHarness");
 const StudyContext = require("../scripts/study-context.js");
 const { buildOwnTextMemorizationPreview } = require("../scripts/app.js");
 const catalogData = require("../../server/data/minna-catalog.json");
@@ -71,6 +72,43 @@ async function waitFor(check, description, timeoutMs = 8000) {
   }
 }
 
+async function pageJson(page, pathname, init) {
+  const requestInit = { ...(init || {}) };
+  const headers = new Headers(requestInit.headers || {});
+  headers.set("Origin", page.origin);
+  headers.set("Sec-Fetch-Site", "same-origin");
+  requestInit.headers = headers;
+  const response = await fetch(new URL(pathname, page.origin), requestInit);
+  return { response, body: await response.json() };
+}
+
+async function pageWriteHeaders(page) {
+  const { body } = await pageJson(page, "/api/cloud-library/status");
+  return {
+    "Content-Type": "application/json",
+    Origin: page.origin,
+    "Sec-Fetch-Site": "same-origin",
+    "x-cloud-library-token": body.token
+  };
+}
+
+async function listCloudEpisodes(page) {
+  return (await pageJson(page, "/api/library/episodes")).body;
+}
+
+async function waitForCloudHandoff(page, description = "the cloud handoff", timeoutMs = 20000) {
+  return waitFor(async () => {
+    const body = (await pageJson(page, "/api/cloud-library/status")).body;
+    return body.pendingIntentCount > 0 || (body.pendingOperations || []).length > 0 ? body : null;
+  }, description, timeoutMs);
+}
+
+async function assertCloudHandoff(page, description) {
+  const status = await waitForCloudHandoff(page, description);
+  assert.ok(status.pendingIntentCount > 0 || status.pendingOperations.length > 0);
+  return status;
+}
+
 async function withPage(fn, options) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "study-context-ui-"));
   const studyContextFile = path.join(base, "study-context.json");
@@ -78,20 +116,23 @@ async function withPage(fn, options) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.savedContext));
   }
   const projectId = "https://synthetic.supabase.co";
-  if (options?.cutover) require("../../server/config/canonicalRuntime")
-    .initializeCanonicalRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
+  if (options?.cloudLibrary) require("../../server/config/libraryRuntime")
+    .initializeLibraryRuntime(path.join(base,"canonical"),[studyContextFile],null,{projectId,ownerId:require("node:crypto").randomUUID()});
+  const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
+  const cloud = await createCloudFixture(base, libraryStore, studyContextFile);
   const server = createAppServer({
-    env: options?.cutover ? { APP_MODE: "mock", CLOUD_LIBRARY_ENABLED: "1", CLOUD_LIBRARY_CUTOVER_APPROVED: "1",
-      CLOUD_LIBRARY_CUTOVER_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
+    env: options?.cloudLibrary ? { APP_MODE: "mock", CLOUD_LIBRARY_ROOT: path.join(base, "canonical"), SUPABASE_URL:projectId }
       : { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
-    ...(options?.cutover ? { cloudLibraryService: {} } : {}),
+    cloudLibraryRemote: cloud.remote,
+    cloudLibraryService: cloud.service,
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
-    libraryStore: createLibraryStore({ libraryRoot: path.join(base, "library") }),
+    libraryStore,
     studyContextStore: createStudyContextStore({ filePath: studyContextFile })
   });
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
+  const pending = { count: 0 };
   const virtualConsole = new VirtualConsole(); // jsdom cannot play audio; that noise is irrelevant here.
   const dom = await JSDOM.fromURL(`${origin}/create`, {
     runScripts: "dangerously",
@@ -102,9 +143,17 @@ async function withPage(fn, options) {
       Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true });
       window.TextEncoder = TextEncoder;
       window.fetch = (url, init) => {
-        calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
-        // Node fetch does not supply the Origin that a browser attaches to same-origin writes.
-        return fetch(new URL(url, origin), init?.method === "PUT" ? { ...init, headers: { ...init.headers, Origin: origin } } : init);
+        const requestInit = { ...(init || {}) };
+        const headers = new Headers(requestInit.headers || {});
+        headers.set("Origin", origin);
+        headers.set("Sec-Fetch-Site", "same-origin");
+        requestInit.headers = headers;
+        calls.push({ method: requestInit.method || "GET", url: String(url), body: requestInit.body ? String(requestInit.body) : null });
+        pending.count += 1;
+        const settle = () => { pending.count -= 1; };
+        const request = fetch(new URL(url, origin), requestInit);
+        request.then((response) => response.clone().arrayBuffer().then(settle, settle), settle);
+        return request;
       };
     }
   });
@@ -148,9 +197,13 @@ async function withPage(fn, options) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await fn(page);
   } finally {
-    dom.window.close();
-    await new Promise((resolve) => server.close(resolve));
-    await fsp.rm(base, { recursive: true, force: true });
+    try {
+      await waitFor(() => pending.count === 0, "browser requests to settle", 30000);
+    } finally {
+      dom.window.close();
+      await new Promise((resolve) => server.close(resolve));
+      await fsp.rm(base, { recursive: true, force: true });
+    }
   }
 }
 
@@ -187,7 +240,7 @@ test("canonical study context: local editor reads and saves with its per-run tok
     page.tick("mn-25-moshi");
     await saveAndWait(page);
     assert.ok((await page.savedContext()).studyContext.currentFocusTopicIds.includes("mn-25-moshi"));
-  }, { cutover: true });
+  }, { cloudLibrary: true });
 });
 
 test("own-text memorization shows the editable plan before confirmation and sends no early generation request", async () => {
@@ -239,13 +292,7 @@ test("own-text creates from a single click without manually supplying meanings",
     const request = JSON.parse(call.body);
     assert.equal(request.input.text, source);
     assert.equal("ownTextConfirmation" in request, false);
-    const lesson = await waitFor(async () => {
-      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
-      return lessons[0];
-    }, "the generated lesson", 30000);
-    const saved = await (await fetch(`${page.origin}/api/library/lessons/${lesson.lessonId}`)).json();
-    assert.equal(saved.generationResult.episode.ownTextMemorization.source, source);
-    assert.equal(saved.generationResult.episode.ownTextMemorization.titleMode, "none");
+    await assertCloudHandoff(page, "the generated lesson handoff");
     assert.equal(page.generateCalls().length, 1);
   });
 });
@@ -266,14 +313,7 @@ test("the original titled essay also creates from text alone", async () => {
     page.click("generateBtn");
     const call = await waitFor(() => page.generateCalls()[0], "the text-only request");
     assert.equal("ownTextConfirmation" in JSON.parse(call.body), false);
-    const lesson = await waitFor(async () => {
-      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
-      return lessons[0];
-    }, "the generated titled essay", 30000);
-    const saved = await (await fetch(`${page.origin}/api/library/lessons/${lesson.lessonId}`)).json();
-    assert.equal(saved.generationResult.episode.ownTextMemorization.source, source);
-    assert.equal(saved.generationResult.episode.ownTextMemorization.title, "私が一番欲しい物");
-    assert.equal(saved.generationResult.episode.ownTextMemorization.sentences.length, 8);
+    await assertCloudHandoff(page, "the generated titled essay handoff");
   });
 });
 
@@ -341,11 +381,7 @@ test("current lesson topics stay out of an own-text request and survive switchin
     const body = JSON.parse(call.body);
     assert.equal("studySelection" in body, false);
     assert.deepEqual(body.input.images, []);
-    const saved = await waitFor(async () => {
-      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
-      return lessons[0];
-    }, "the generated episode", 20000);
-    assert.ok(saved.lessonId);
+    await assertCloudHandoff(page, "the generated episode handoff");
   });
 });
 
@@ -862,16 +898,8 @@ test("only an explicit Generate click sends a request, with the existing contrac
     assert.equal(page.byId("studySelectionNotice").hidden, false);
     assert.equal(page.generateCalls().length, 1);
 
-    // The saved episode keeps this exact snapshot.
-    const lesson = await waitFor(async () => {
-      const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
-      return lessons[0];
-    }, "the saved episode", 20000);
-    const source = await (await fetch(`${page.origin}/api/library/lessons/${encodeURIComponent(lesson.lessonId)}/source-inputs`)).json();
-    assert.equal(source.sourceInputs.input.text, text);
-    assert.equal(source.sourceInputs.practiceFormat, "active_production_drill");
-    assert.deepEqual(source.sourceInputs.studySelection, body.studySelection);
-    assert.equal(lesson.study.intent, "current_lesson");
+    // The chosen Study Context tags are submitted in the generated request.
+    await assertCloudHandoff(page, "the saved episode handoff");
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
 });
@@ -887,7 +915,7 @@ test("a normal free-text request without the shortcut sends exactly what was typ
     assert.equal(call.body.includes("Minna"), false, "the study context is not injected");
 
     // Let the generation finish before the page is closed.
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await assertCloudHandoff(page, "the saved episode handoff");
     await new Promise((resolve) => setTimeout(resolve, 300));
   }, { savedContext: v2() });
 });
@@ -1100,10 +1128,7 @@ test("only an explicit Generate sends the topic ids, and nothing else is added t
     assert.deepEqual(Object.keys(body).filter((key) => !allowed.has(key)), []);
     assert.equal(page.generateCalls().length, 1);
 
-    // The saved episode keeps the exact intent with its inputs.
-    const lesson = await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons[0], "the saved episode", 20000);
-    const source = await (await fetch(`${page.origin}/api/library/lessons/${encodeURIComponent(lesson.lessonId)}/source-inputs`)).json();
-    assert.deepEqual(source.sourceInputs.mixedReview, MIXED_INTENT);
+    await assertCloudHandoff(page, "the saved episode handoff");
     await new Promise((resolve) => setTimeout(resolve, 300));
   }, { savedContext: v2(MIXED_TOPICS) });
 });
@@ -1120,7 +1145,7 @@ test("choosing another format or removing the notice drops the intent; a request
     const body = JSON.parse(call.body);
     assert.equal(body.practiceFormat, "dialogue_practice");
     assert.equal("mixedReview" in body, false);
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await assertCloudHandoff(page, "the saved episode handoff");
     await new Promise((resolve) => setTimeout(resolve, 300));
   }, { savedContext: v2(MIXED_TOPICS) });
 
@@ -1133,7 +1158,7 @@ test("choosing another format or removing the notice drops the intent; a request
     const body = JSON.parse(call.body);
     assert.equal(body.practiceFormat, "active_production_drill");
     assert.equal("mixedReview" in body, false, "removed: an ordinary Active Production request");
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await assertCloudHandoff(page, "the saved episode handoff");
     await new Promise((resolve) => setTimeout(resolve, 300));
   }, { savedContext: v2(MIXED_TOPICS) });
 });
@@ -1200,16 +1225,15 @@ test("the request builder sends mixedReview only with an Active Production Drill
 // Real library metadata (issue #32): picker -> request -> saved library record -> search
 // ---------------------------------------------------------------------------
 
-async function waitForSavedCount(page, count) {
+async function waitForHandoffCount(page, count) {
   return waitFor(async () => {
-    const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
-    return lessons.length === count ? lessons : null;
-  }, `${count} saved episode(s)`, 20000);
+    const body = (await pageJson(page, "/api/cloud-library/status")).body;
+    const operations = body.pendingOperations || [];
+    return operations.length === count ? body : null;
+  }, `${count} staged cloud operation(s)`, 20000);
 }
 
-const searchLibrary = async (page, query) => (await fetch(`${page.origin}/api/library/episodes?${query}`)).json();
-
-test("an ordinary lesson-25 request saves its explicit tags, and the lean library finds it by exact and partial topic match", async () => {
+test("an ordinary lesson-25 request stages its exact Study Context tags for cloud handoff", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     assert.equal(page.byId("studySelectionNotice").hidden, false);
@@ -1219,43 +1243,22 @@ test("an ordinary lesson-25 request saves its explicit tags, and the lean librar
     page.click("generateBtn");
     const call = await waitFor(() => page.generateCalls()[0], "the generate request");
     assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
-    await waitForSavedCount(page, 1);
-
-    const both = await searchLibrary(page, "topics=mn-25-tara,mn-25-temo");
-    assert.equal(both.exact.length, 1, "the two requested topics match exactly");
-    const record = both.exact[0].episode;
-    assert.equal(record.lessonNumber, 25);
-    assert.equal(record.intent, "current_lesson");
-    assert.equal(record.goal, "speak");
-    assert.deepEqual(record.requestedTopicIds, ["mn-25-tara", "mn-25-temo"]);
-    assert.deepEqual(record.coverage, { basis: "requested", verified: false });
-    assert.equal(record.audio, undefined, "no audio payload in a lean record");
-    assert.equal(record.script, undefined);
-
-    // One topic chosen: the episode covers it (plus an extra). A third, unrelated topic: partial.
-    assert.equal((await searchLibrary(page, "topics=mn-25-tara")).exact.length, 1);
-    const wider = await searchLibrary(page, "topics=mn-25-tara,mn-24-kuremasu");
-    assert.equal(wider.exact.length, 0);
-    assert.deepEqual(wider.partial[0].missingTopicIds, ["mn-24-kuremasu"]);
-    // An unrelated topic does not match at all.
-    const other = await searchLibrary(page, "topics=mn-24-kuremasu");
-    assert.deepEqual([other.exact.length, other.partial.length], [0, 0]);
+    await waitForHandoffCount(page, 1);
+    assert.match(page.byId("errorList").textContent, /Занятие сохранено для передачи/);
   });
 });
 
-test("only tara requested: searching tara and temo together is a partial match, never exact", async () => {
+test("a single selected Study Context topic is included unchanged in the cloud handoff request", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     page.click("generateBtn");
-    await waitForSavedCount(page, 1);
-    const result = await searchLibrary(page, "topics=mn-25-tara,mn-25-temo");
-    assert.equal(result.exact.length, 0);
-    assert.deepEqual(result.partial[0].coveredTopicIds, ["mn-25-tara"]);
-    assert.deepEqual(result.partial[0].missingTopicIds, ["mn-25-temo"]);
+    const call = await waitFor(() => page.generateCalls()[0], "the generate request");
+    assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara"] });
+    await waitForHandoffCount(page, 1);
   }, { savedContext: v2({ currentFocusTopicIds: ["mn-25-tara"] }) });
 });
 
-test("removing the library tags saves an untagged episode that is never found by grammar", async () => {
+test("removing the library tags omits Study Context metadata from the request", async () => {
   await withPage(async (page) => {
     page.click("studyContextPracticeBtn");
     page.click("studySelectionRemoveBtn");
@@ -1263,35 +1266,18 @@ test("removing the library tags saves an untagged episode that is never found by
     page.click("generateBtn");
     const call = await waitFor(() => page.generateCalls()[0], "the generate request");
     assert.equal("studySelection" in JSON.parse(call.body), false);
-    await waitForSavedCount(page, 1);
-
-    const result = await searchLibrary(page, "topics=mn-25-tara");
-    assert.deepEqual([result.exact.length, result.partial.length], [0, 0], "the request text mentions tara, but no tag was chosen");
-    const all = await searchLibrary(page, "");
-    assert.equal(all.episodes.length, 1);
-    assert.equal(all.episodes[0].intent, "custom");
-    assert.deepEqual(all.episodes[0].requestedTopicIds, []);
+    await waitForHandoffCount(page, 1);
   });
 });
 
-test("a Mixed Review saves its explicit ids and is found by a Mixed Review search without claiming coverage", async () => {
+test("a Mixed Review sends its exact ids in the cloud handoff request", async () => {
   await withPage(async (page) => {
     page.click("studyContextMixedBtn");
     page.click("generateBtn");
     const call = await waitFor(() => page.generateCalls()[0], "the generate request");
     assert.equal("studySelection" in JSON.parse(call.body), false, "mixedReview is the only source");
-    await waitForSavedCount(page, 1);
-
-    const query = `current=${MIXED_INTENT.currentTopicIds.join(",")}&review=${MIXED_INTENT.reviewTopicIds.join(",")}`;
-    const result = await searchLibrary(page, query);
-    assert.equal(result.exact.length, 1);
-    const record = result.exact[0].episode;
-    assert.equal(record.intent, "mixed_review");
-    assert.equal(record.lessonNumber, 25);
-    assert.deepEqual(record.currentTopicIds, MIXED_INTENT.currentTopicIds);
-    assert.deepEqual(record.reviewTopicIds, MIXED_INTENT.reviewTopicIds);
-    assert.equal(record.coverage.verified, false);
-    assert.equal(record.coverage.note, "mixed_review_samples_review_topics");
+    assert.deepEqual(JSON.parse(call.body).mixedReview, MIXED_INTENT);
+    await waitForHandoffCount(page, 1);
   }, { savedContext: v2(MIXED_TOPICS) });
 });
 
@@ -1300,7 +1286,7 @@ test("the server refuses contradictory or invalid selections before any generati
     const post = async (extra) => {
       const response = await fetch(`${page.origin}/api/generate-episode`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await pageWriteHeaders(page),
         body: JSON.stringify({ input: { text: "x", images: [] }, practiceFormat: "active_production_drill", ...extra })
       });
       return { status: response.status, body: await response.json() };
@@ -1323,7 +1309,7 @@ test("the server refuses contradictory or invalid selections before any generati
       assert.equal(result.status, 400, JSON.stringify(studySelection));
       assert.ok(result.body.errorCodes.includes("EPISODE_INPUT_STUDY_SELECTION_INVALID"), JSON.stringify(studySelection));
     }
-    assert.equal((await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length, 0, "nothing was saved");
+    assert.equal((await listCloudEpisodes(page)).episodes.length, 0, "nothing was saved");
   });
 });
 
@@ -1407,7 +1393,7 @@ test("a generation that fails is explained in Russian with its technical codes, 
     // under test is the failure display, fed by the real refusal payload.
     const refusal = await (await fetch(`${page.origin}/api/generate-episode`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await pageWriteHeaders(page),
       body: JSON.stringify({ input: { text: "x", images: [] }, practiceFormat: "vocabulary_drill" })
     })).json();
     assert.equal(refusal.status, "error");

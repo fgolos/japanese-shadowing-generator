@@ -7,7 +7,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { createRemote } = require("../../server/cloudPublish/remote");
+const { createRemote } = require("../../server/cloudLibrary/cloudLibraryRemote");
 const { createLibraryStore } = require("../../server/generation/libraryStore");
 const { createCloudLibraryService } = require("../../server/cloudLibrary/cloudLibraryService");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
@@ -195,7 +195,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "cloud-library-roundtrip-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const libraryStore = createLibraryStore({ libraryRoot: path.join(root, "library") });
-  const service = createCloudLibraryService({ env: { CLOUD_LIBRARY_ENABLED: "1" }, libraryStore, remote,
+  const service = createCloudLibraryService({ env: {}, libraryStore, remote,
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"),
     consentPath: path.join(root, "consent.json") });
   const mp3 = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
@@ -257,7 +257,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   assert.equal(JSON.parse(restored.files.get("source-inputs/manifest.json")).input.text, text);
   assert.deepEqual(await remote.downloadCloudLibraryFile(ownerId, lessonId, op.revisionId, "source-inputs/image-001.png"), image);
 
-  const listener = createClient({ url, publishableKey, cloudLibraryEnabled: true, cloudLibraryCutoverApproved: true });
+  const listener = createClient({ url, publishableKey });
   await listener.signIn(email, password);
   const row = (await listener.listEpisodes()).find(r => r.id === lessonId);
   assert.equal(row?.revision, op.revisionId);
@@ -370,7 +370,7 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
   await remote.signIn(email, password);
   const { desktop, generateThroughDesktop } = require("./library-desktop-scenario");
   const generated = await generateThroughDesktop(path.join(root, "first-desktop"), remote);
-  const reader = await desktop(path.join(root, "clean-desktop"), remote, { canonicalOnly:true });
+  const reader = await desktop(path.join(root, "clean-desktop"), remote);
   try {
     const url = `/api/library/lessons/cloud-${generated.row.episode_id}`;
     const audio = Buffer.from(await (await reader.request(`${url}/audio?rev=${generated.row.active_revision}`)).arrayBuffer());
@@ -379,9 +379,6 @@ test("private audio and transcript survive the real Auth, Storage and RPC round 
     const source = await (await reader.request(`${url}/source-inputs?rev=${generated.row.active_revision}`)).json();
     assert.equal(source.sourceInputs.input.text, generated.request.input.text);
   } finally { await reader.close(); }
-  await t.test("owner imports two verified backups, resumes and verifies all catalog bytes", async () => {
-    await require("./cutover-rehearsal").rehearse(root,remote,input);
-  });
   await remote.signOut();
 
   // Verify isolation against populated tables and a known existing object while the owner stays enrolled.

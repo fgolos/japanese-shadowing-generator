@@ -60,8 +60,8 @@ function tick(page, seconds) {
 const versionB = (title = "Слушаю и повторяю: ～たら") => episodePackage({ title, sections: SECTIONS_B, sync: SYNC_B });
 
 async function activeRevision(origin, id) {
-  const body = await (await fetch(`${origin}/api/library/lessons/${id}/transcript`)).json();
-  return body.revision;
+  const body = await (await fetch(`${origin}/api/library/episodes`)).json();
+  return body.episodes.find(row => row.id === id).audioRevision;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -103,44 +103,31 @@ test("the audio address names the revision, the player reads it back from that a
 // Two versions of one episode, one page
 // ---------------------------------------------------------------------------------------------------------------
 
-test("version B becomes active while version A plays: B's text and timings can neither show nor control A's audio", async () => {
-  await withServer(async ({ open, ids, store, origin }) => {
+test("version B becomes active while A plays: stale audio and text pins are refused without showing B's cues", async () => {
+  await withServer(async ({ open, ids, origin, replaceCloudEpisode }) => {
     const page = await openPlayer(open, ids);
-    assert.equal(revisionOfSrc(page), "initial", "the audio was started for revision A, named in its address");
-
+    const revA = ids.revisions.drill;
+    assert.equal(revisionOfSrc(page), revA);
     page.$("#playBtn").click();
     await waitFor(() => !audioOf(page).paused, "playback of A");
     tick(page, 3);
-
-    // In another tab the episode is made again: B is active now, with the same length of audio.
-    await store.replaceLessonPackage(ids.drill, versionB());
-    const revB = await activeRevision(origin, ids.drill);
-    assert.notEqual(revB, "initial");
-
+    await replaceCloudEpisode(ids.drill, versionB());
+    assert.notEqual(await activeRevision(origin, ids.drill), revA);
     page.$("#modeText").click();
-    await waitFor(() => lineIds(page).length > 0, "the text");
-
-    assert.deepEqual(transcriptFetches(page), [`/api/library/lessons/${ids.drill}/transcript?rev=initial`], "asked for the revision that is playing, not for the active one");
-    assert.deepEqual(lineIds(page), A_LINES, "A's text, although B is active");
-    assert.equal(revisionOfSrc(page), "initial", "the audio was not swapped");
-
-    // B's timeline has a line at 0-12 s: if it were used, 3 s would be «b-1». A's timeline says «listen-ru».
-    assert.deepEqual(active(page), ["listen-ru"]);
+    await waitFor(() => text(page).includes(REVISION_GONE), "stale revision warning");
+    assert.deepEqual(transcriptFetches(page), [`/api/library/lessons/${ids.drill}/transcript?rev=${revA}`]);
+    assert.deepEqual(lineIds(page), []);
     tick(page, 13);
-    assert.deepEqual(active(page), ["repeat-0"], "B's «b-2» (12-14 s) does not light up on A's recording");
-    assert.equal(page.document.querySelector('#transcript [data-segment-id="b-2"]'), null);
-
-    // A press seeks by A's timings.
-    page.$('#transcript [data-segment-id="repeat-1"]').click();
-    assert.equal(audioOf(page).currentTime, 15.001);
-    assert.ok(page.document.querySelector('#transcript [data-segment-id="repeat-1"]:not([disabled])'));
-    assert.equal(page.media.plays, 1, "one start, nothing doubled");
+    assert.deepEqual(active(page), []);
+    assert.equal(revisionOfSrc(page), revA);
+    assert.equal(page.media.plays, 1);
+    assert.equal((await fetch(`${origin}/api/library/lessons/${ids.drill}/audio?rev=${revA}`)).status, 409);
   });
 });
 
 test("after a normal reload the active version B's audio and text are in step, and B's timings drive it", async () => {
-  await withServer(async ({ open, ids, store, origin }) => {
-    await store.replaceLessonPackage(ids.drill, versionB());
+  await withServer(async ({ open, ids, replaceCloudEpisode, restoreCloudEpisode, origin }) => {
+    await replaceCloudEpisode(ids.drill, versionB());
     const revB = await activeRevision(origin, ids.drill);
 
     const page = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
@@ -160,59 +147,35 @@ test("after a normal reload the active version B's audio and text are in step, a
   });
 });
 
-test("restoring the older version: a tab on the other one keeps its own text while it is still stored, and is told when it is not", async () => {
-  await withServer(async ({ open, ids, store, origin }) => {
-    // Tab 1 plays A. In the meantime B becomes active and then A is restored: A is active again, B is the retained one.
-    const tabA = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
-    await waitFor(() => lineIds(tabA).length > 0, "the text of A");
-    await store.replaceLessonPackage(ids.drill, versionB());
+test("restoring the previous cloud revision makes its exact audio and text current again", async () => {
+  await withServer(async ({ open, ids, origin, replaceCloudEpisode, restoreCloudEpisode }) => {
+    const revA = ids.revisions.drill;
+    await replaceCloudEpisode(ids.drill, versionB());
     const revB = await activeRevision(origin, ids.drill);
-    await store.restorePreviousLessonVersion(ids.drill);
-    assert.equal(await activeRevision(origin, ids.drill), "initial", "A is active again");
-
-    tabA.$("#modeAudio").click();
-    tabA.$("#modeText").click();
-    await waitFor(() => lineIds(tabA).length > 0, "the text of A again");
+    assert.notEqual(revB, revA);
+    const tabB = await openPlayer(open, ids);
+    assert.equal(revisionOfSrc(tabB), revB);
+    tabB.$("#playBtn").click();
+    await waitFor(() => !audioOf(tabB).paused, "playback of B");
+    await restoreCloudEpisode(ids.drill);
+    assert.equal(await activeRevision(origin, ids.drill), revA);
+    tabB.$("#modeText").click();
+    await waitFor(() => text(tabB).includes(REVISION_GONE), "stale revision warning");
+    assert.deepEqual(lineIds(tabB), []);
+    assert.deepEqual([audioOf(tabB).paused, tabB.media.plays, revisionOfSrc(tabB)], [false, 1, revB]);
+    assert.equal((await fetch(`${origin}/api/library/lessons/${ids.drill}/audio?rev=${revB}`)).status, 409);
+    const tabA = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
+    await waitFor(() => lineIds(tabA).length > 0, "restored text");
+    assert.equal(revisionOfSrc(tabA), revA);
     assert.deepEqual(lineIds(tabA), A_LINES);
     tick(tabA, 3);
     assert.deepEqual(active(tabA), ["listen-ru"]);
-
-    // Tab 2 was opened while B was active: restore again so B is active, then A is the retained one, and so on.
-    await store.restorePreviousLessonVersion(ids.drill);
+    await restoreCloudEpisode(ids.drill);
     assert.equal(await activeRevision(origin, ids.drill), revB);
-    const tabB = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
-    await waitFor(() => lineIds(tabB).length > 0, "the text of B");
-    assert.equal(revisionOfSrc(tabB), revB);
-    assert.deepEqual(lineIds(tabB), B_LINES);
-
-    // A is restored (B retained): tab B still has its own, correct, text and timings.
-    await store.restorePreviousLessonVersion(ids.drill);
-    tabB.$("#modeAudio").click();
-    tabB.$("#modeText").click();
-    await waitFor(() => lineIds(tabB).length > 0, "the text of B again");
-    assert.deepEqual(lineIds(tabB), B_LINES);
-    tick(tabB, 13);
-    assert.deepEqual(active(tabB), ["b-2"]);
-
-    // The episode is made yet again: B is no longer stored. The tab says so, shows no cue, and its sound is untouched.
-    tabB.$("#playBtn").click();
-    await waitFor(() => !audioOf(tabB).paused, "playback");
-    await store.replaceLessonPackage(ids.drill, versionB("C"));
-    tabB.$("#modeAudio").click();
-    tabB.$("#modeText").click();
-    await waitFor(() => text(tabB).includes(REVISION_GONE), "the explanation");
-    assert.deepEqual(lineIds(tabB), [], "no text of another version stands in for it");
-    assert.ok(tabB.$("[data-transcript-reload]"), "and a way to bring the page up to date");
-    assert.deepEqual([audioOf(tabB).paused, tabB.media.plays, revisionOfSrc(tabB)], [false, 1, revB], "the sound goes on, unchanged");
-    assert.equal((await fetch(`${origin}/api/library/lessons/${ids.drill}/audio?rev=${revB}`)).status, 410, "and the server will not serve it either");
-
-    // Updating the page (a reload) lands on the active version, in step.
     const fresh = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
-    await waitFor(() => lineIds(fresh).length > 0, "the text after updating");
-    assert.equal(revisionOfSrc(fresh), await activeRevision(origin, ids.drill));
+    await waitFor(() => lineIds(fresh).length > 0, "B restored");
+    assert.equal(revisionOfSrc(fresh), revB);
     assert.deepEqual(lineIds(fresh), B_LINES);
-    tick(fresh, 1);
-    assert.deepEqual(active(fresh), ["b-1"]);
   });
 });
 
@@ -223,8 +186,8 @@ test("an episode, its catalog and its transcript always agree when nothing chang
     assert.deepEqual(lineIds(page), A_LINES);
     page.$('[data-action="next"]').click();
     await waitFor(() => lineIds(page).join() === "b-1,b-2", "the second episode's text");
-    assert.equal(revisionOfSrc(page), "initial");
-    assert.deepEqual(transcriptFetches(page).map((url) => url.replace(/lessons\/[^/]+/, "lessons/:id")), ["/api/library/lessons/:id/transcript?rev=initial", "/api/library/lessons/:id/transcript?rev=initial"]);
+    assert.equal(revisionOfSrc(page), ids.revisions.second);
+    assert.deepEqual(transcriptFetches(page), [`/api/library/lessons/${ids.drill}/transcript?rev=${ids.revisions.drill}`, `/api/library/lessons/${ids.second}/transcript?rev=${ids.revisions.second}`]);
   });
 });
 
@@ -232,7 +195,7 @@ test("an episode, its catalog and its transcript always agree when nothing chang
 // When it cannot be proven
 // ---------------------------------------------------------------------------------------------------------------
 
-test("an audio without a revision is never trusted with timings: the text is shown, with the reason, and no line does anything", async () => {
+test("an audio without a revision cannot fetch unpinned cloud text or timings", async () => {
   await withServer(async ({ open, ids, origin }) => {
     // A catalog that names no revisions (nothing is claimed about the audio).
     const page = await openPlayer(open, ids, {
@@ -248,15 +211,13 @@ test("an audio without a revision is never trusted with timings: the text is sho
         return undefined;
       }
     });
-    await waitFor(() => lineIds(page).length > 0, "the text");
+    await waitFor(() => text(page).includes("Не удалось загрузить текст занятия"), "refusal of unpinned transcript");
     assert.equal(revisionOfSrc(page), null);
     assert.deepEqual(transcriptFetches(page), [`/api/library/lessons/${ids.drill}/transcript`]);
-    assert.match(text(page), /Не удалось убедиться, что текст и время относятся именно к этой записи/);
-    assert.ok([...page.document.querySelectorAll("#transcript .segment-button")].every((button) => button.disabled));
+    assert.deepEqual(lineIds(page), []);
     tick(page, 3);
     assert.deepEqual(active(page), []);
-    page.document.querySelector("#transcript .segment-button").click();
-    assert.equal(audioOf(page).currentTime, 3, "a press does not seek by timings that are not proven");
+    assert.equal(audioOf(page).currentTime, 3);
   });
 });
 

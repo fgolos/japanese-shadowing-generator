@@ -14,6 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { createAppServer } = require("../../server/index");
+const { createCloudFixture, ownerHeaders, studyHeaders, commitPending } = require("./support/cloudFixture");
 const {
   createStudyContextStore,
   validateStudyContext,
@@ -434,11 +435,12 @@ test("a v1 file with typed focus for lesson 25 cannot be carried to lesson 26 by
 // HTTP contract, and independence from the existing generation and library paths
 // ---------------------------------------------------------------------------
 
-function request(port, method, route, body) {
+async function request(port, method, route, body) {
+  const headers = method === "PUT" ? await studyHeaders(port) : method === "POST" ? await ownerHeaders(port) : {};
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : (typeof body === "string" ? body : JSON.stringify(body));
     const req = http.request(
-      { host: "127.0.0.1", port, path: route, method, headers: payload === undefined ? {} : { "Content-Type": "application/json" } },
+      { host: "127.0.0.1", port, path: route, method, headers },
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
@@ -455,7 +457,9 @@ async function withServer(fn) {
   const base = tempDir();
   const libraryStore = createLibraryStore({ libraryRoot: path.join(base, "library") });
   const studyContextStore = createStudyContextStore({ filePath: path.join(base, "study-context.json") });
+  const cloud = await createCloudFixture(base, libraryStore);
   const server = createAppServer({
+    ...cloud,
     env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore,
@@ -463,7 +467,7 @@ async function withServer(fn) {
   });
   await new Promise((resolve) => server.listen(0, resolve));
   try {
-    await fn({ port: server.address().port, base, libraryStore, studyContextStore });
+    await fn({ port: server.address().port, base, libraryStore, studyContextStore, service: cloud.service });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(base, { recursive: true, force: true });
@@ -566,7 +570,7 @@ test("the study context routes never touch the library", async () => {
 });
 
 test("a prepared request goes through the existing generate route, and a saved episode keeps its own input snapshot when the context later changes", async () => {
-  await withServer(async ({ port }) => {
+  await withServer(async ({ port, service }) => {
     const catalog = StudyContext.indexCatalog((await request(port, "GET", "/api/minna-catalog")).body.catalog);
     const context = (await request(port, "GET", "/api/study-context")).body.studyContext;
     const prepared = StudyContext.buildPracticeRequest(context, catalog);
@@ -587,9 +591,11 @@ test("a prepared request goes through the existing generate route, and a saved e
     assert.equal(steps[0].role, "narrator_ru");
     assert.match(steps[0].text, /[\u0400-\u04FF]/);
 
-    const lessons = (await request(port, "GET", "/api/library/lessons")).body.lessons;
+    await commitPending(service);
+    const lessons = (await request(port, "GET", "/api/library/episodes")).body.episodes;
     assert.equal(lessons.length, 1);
-    const lessonId = lessons[0].lessonId;
+    const lessonId = lessons[0].id;
+    assert.equal(lessonId, generated.body.lessonId);
     const before = (await request(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}/source-inputs`)).body;
     assert.equal(before.sourceInputs.input.text, prepared.text);
     assert.equal(before.sourceInputs.practiceFormat, "active_production_drill");
@@ -604,7 +610,7 @@ test("a prepared request goes through the existing generate route, and a saved e
 });
 
 test("an ordinary free-text request without the shortcut is unchanged by the study context", async () => {
-  await withServer(async ({ port }) => {
+  await withServer(async ({ port, service }) => {
     await request(port, "PUT", "/api/study-context", valid({ currentFocusTopicIds: ["mn-25-tara"] }));
     const generated = await request(port, "POST", "/api/generate-episode", {
       input: { text: "Ordering coffee politely.", images: [] },
@@ -612,7 +618,9 @@ test("an ordinary free-text request without the shortcut is unchanged by the stu
       practiceLength: "normal"
     });
     assert.equal(generated.status, 200, JSON.stringify(generated.body).slice(0, 300));
-    const lessonId = (await request(port, "GET", "/api/library/lessons")).body.lessons[0].lessonId;
+    await commitPending(service);
+    const lessonId = (await request(port, "GET", "/api/library/episodes")).body.episodes[0].id;
+    assert.equal(lessonId, generated.body.lessonId);
     const saved = (await request(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}/source-inputs`)).body;
     assert.equal(saved.sourceInputs.input.text, "Ordering coffee politely.");
     assert.equal(saved.sourceInputs.practiceFormat, "auto");

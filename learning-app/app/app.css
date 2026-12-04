@@ -86,24 +86,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .episode-menu-items a:focus-visible, .episode-menu-items button:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; }
 .episode-menu-items .is-danger { color: var(--vermilion-dark); }
 
-.cloud-toggle {
-  display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px;
-  border: 1px solid var(--control-line); border-radius: 22px; background: #fff;
-  color: var(--indigo-dark); font: inherit; font-weight: 600; cursor: pointer;
-}
-.cloud-toggle-track {
-  display: flex; align-items: center; width: 38px; height: 22px; padding: 2px;
-  border-radius: 12px; background: #8a93a3; transition: background 0.15s;
-}
-.cloud-toggle-track span {
-  width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s;
-}
-.cloud-toggle[aria-checked="true"] .cloud-toggle-track { background: var(--indigo); }
-.cloud-toggle[aria-checked="true"] .cloud-toggle-track span { transform: translateX(16px); }
-.cloud-toggle:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-.cloud-toggle:disabled { opacity: 0.55; cursor: default; }
-.cloud-toggle-reason { flex-basis: 100%; color: var(--muted); font-size: 0.875rem; }
-
 .btn .icon, .btn-hero .icon { width: 20px; height: 20px; fill: currentColor; }
 .btn-quiet[aria-disabled="true"] { color: var(--muted); border-color: var(--line); background: var(--paper-dim); }
 .btn-link { background: none; color: var(--indigo-dark); text-decoration: underline; min-height: 44px; border: 0; font: inherit; font-weight: 600; cursor: pointer; justify-self: start; }
@@ -157,11 +139,6 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .table-sort:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .table-topic-cell a { display: block; min-height: 36px; font-weight: 700; }
 .table-topic-meta { display: block; color: var(--muted); line-height: 1.5; }
-.table-cloud-status { display: block; margin-bottom: 6px; }
-.table-cloud-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.table-cloud-actions .cloud-toggle { min-height: 38px; padding: 0 8px; }
-.table-cloud-actions .cloud-toggle-track { width: 32px; height: 20px; }
-.table-cloud-actions .cloud-toggle-track span { width: 16px; height: 16px; }
 .lessons-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lessons-table-actions [role="status"] { margin-right: auto; color: var(--muted); }
 .lessons-table-actions .btn-danger { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
@@ -338,39 +315,20 @@ h3 { font-size: 1.0625rem; line-height: 1.35; font-weight: 700; }
 .notice-error { background: var(--vermilion-soft); color: var(--vermilion-dark); }
 .btn[aria-disabled="true"], .btn:disabled { opacity: 0.55; cursor: default; }
 .loading { color: var(--muted); padding: 24px 0; }
-/* ---- publish to iPhone dialog (desktop only) ---- */
-.pub-overlay { position: fixed; inset: 0; background: rgba(27, 35, 48, 0.55); display: grid; place-items: start center; padding: 24px 12px; overflow-y: auto; z-index: 50; }
-.pub-dialog { background: var(--card); color: var(--ink); border-radius: var(--radius); max-width: 640px; width: 100%; padding: 20px 22px 22px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); display: grid; gap: 12px; font-family: var(--ui); }
-.pub-dialog h2 { margin: 0; font-size: 1.25rem; }
-.pub-dialog h2:focus { outline: none; }
-.pub-sub { margin: 0; color: var(--muted); }
-.pub-list { margin: 0; display: grid; gap: 6px; }
-.pub-row { display: grid; grid-template-columns: 9rem 1fr; gap: 10px; }
-.pub-row dt { color: var(--muted); font-size: 0.9375rem; }
-.pub-row dd { margin: 0; overflow-wrap: anywhere; }
-.pub-status { margin: 0; font-weight: 600; }
-.pub-ok { color: var(--green); }
-.pub-warn { color: var(--vermilion); }
-.pub-leaves { background: var(--vermilion-soft); color: var(--vermilion-dark); }
-.pub-form { display: grid; gap: 8px; }
-.pub-steps { margin: 0; padding-left: 1.25rem; display: grid; gap: 4px; }
-.pub-files { margin: 4px 0 0; padding-left: 1.1rem; display: grid; gap: 2px; }
-.pub-code { background: var(--indigo-soft); padding: 10px 12px; border-radius: 10px; overflow-x: auto; margin: 0; font-size: 0.875rem; }
-.pub-dialog p { margin: 0; }
-@media (max-width: 520px) { .pub-row { grid-template-columns: 1fr; gap: 0; } }
-
-/* ---- cloud library: account bar and per-episode status (desktop only) ---- */
+.cloud-login-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(27, 35, 48, 0.55); }
+.cloud-login-dialog { width: min(100%, 440px); display: grid; gap: 14px; padding: 22px; border-radius: var(--radius); background: var(--card); color: var(--ink); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
+.cloud-login-dialog form { display: grid; gap: 10px; }
+.cloud-login-dialog input[type="password"] { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--control-line); border-radius: 8px; font: inherit; }
+.cloud-login-remember { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.cloud-login-remember input { width: 18px; height: 18px; accent-color: var(--indigo); }
+.cloud-login-message { color: var(--vermilion-dark); }
+.cloud-login-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* ---- cloud library: account bar (desktop only) ---- */
 .cloud-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 0.9375rem; }
 .cloud-bar[hidden] { display: none; }
 .cloud-line { flex: 1 1 22rem; }
-.cloud-sum.is-stale { color: var(--muted); }
 .cloud-msg { color: var(--vermilion-dark); }
 .cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.cloud-badge { background: var(--paper-dim); color: var(--muted); }
-.cloud-published { background: var(--green-soft); color: var(--green); }
-.cloud-different { background: var(--vermilion-soft); color: var(--vermilion-dark); }
-.cloud-unknown, .cloud-not_publishable { background: #fff; border: 1px dashed #b9a76a; color: #6b5b1f; }
-.cloud-badge.is-stale { border: 1px dashed currentColor; }
 
 /* ---- «Слушать» / «Слушать с текстом» (issue #57) ---- */
 .mode-switch { grid-column: 1 / -1; }

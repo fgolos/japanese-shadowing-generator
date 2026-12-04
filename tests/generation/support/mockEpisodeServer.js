@@ -17,6 +17,11 @@ const { createLibraryStore } = require("../../../server/generation/libraryStore"
 const { createConfiguredPlannedEpisodeRuntime } = require("../../../server/generation/plannedEpisodeRuntime");
 const { createMockEpisodePlanner } = require("../../../server/generation/mockEpisodePlanner");
 const { generatePodcastDrillAudioPackage } = require("../../../server/generation/generatePodcastDrillAudioPackage");
+const { createStudyContextStore } = require("../../../server/studyContextStore");
+const { createMockCloudLibrary } = require("../../../evaluation/src/mockCloudLibrary");
+const { createCloudFixture, ownerHeaders, commitPending } = require("./cloudFixture");
+const remotes = new Map();
+const services = new Map();
 
 const EPISODE_SYNTHESIS_OPTIONS = {
   defaults: { locale: "ja-JP", outputFormat: "riff-24khz-16bit-mono-pcm", synthesisSettingsVersion: 1 },
@@ -80,7 +85,15 @@ async function startMockEpisodeServer(baseDir, options) {
     planner
   });
 
+  // A desktop restart retains the separate remote backend, not local catalog state.
+  const remote = options?.remote || remotes.get(baseDir) || createMockCloudLibrary();
+  remotes.set(baseDir, remote);
+  const studyContextPath = path.join(baseDir, "study-context.json");
+  const cloud = await createCloudFixture(baseDir, libraryStore, { remote, studyContextPath });
   const server = createAppServer({
+    env: { APP_MODE: "mock" },
+    ...cloud,
+    studyContextStore: createStudyContextStore({ filePath: studyContextPath }),
     episodeGenerationService: generationService,
     artifactStore,
     libraryStore,
@@ -88,14 +101,18 @@ async function startMockEpisodeServer(baseDir, options) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
+  services.set(port, cloud.service);
 
   return {
     port,
     baseUrl: `http://127.0.0.1:${port}`,
     libraryRoot,
     libraryStore,
+    remote,
+    service: cloud.service,
     planner: planner.control,
     close() {
+      services.delete(port);
       return new Promise((resolve) => {
         server.close(resolve);
         server.closeAllConnections();
@@ -105,10 +122,12 @@ async function startMockEpisodeServer(baseDir, options) {
 }
 
 async function requestJson(baseUrl, method, route, body) {
+  const port = Number(new URL(baseUrl).port);
+  const write = method !== "GET" && method !== "HEAD";
   const response = await fetch(baseUrl + route, {
     method,
-    headers: typeof body === "undefined" ? {} : { "Content-Type": "application/json" },
-    body: typeof body === "undefined" ? undefined : JSON.stringify(body)
+    headers: write ? await ownerHeaders(port) : {},
+    body: write ? JSON.stringify(body ?? {}) : undefined
   });
   const text = await response.text();
   let payload = null;
@@ -116,6 +135,9 @@ async function requestJson(baseUrl, method, route, body) {
     payload = JSON.parse(text);
   } catch (_error) {
     payload = null;
+  }
+  if (response.ok && payload?.lessonId && payload.cloudLibraryStatus === "pending" && services.has(port)) {
+    await commitPending(services.get(port));
   }
   return { status: response.status, text, payload };
 }

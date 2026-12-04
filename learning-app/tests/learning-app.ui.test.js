@@ -22,6 +22,8 @@ const { createArtifactStore } = require("../../server/generation/artifactStore")
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { getMinnaCatalog } = require("../../server/minnaCatalog");
 const { buildStudyMetadata } = require("../../server/generation/studySelection");
+const { createCloudFixture } = require("./support/shellHarness");
+const { seedCloudEpisode, commitPending, restoreCloudEpisode } = require("../../tests/generation/support/cloudFixture");
 
 const catalog = getMinnaCatalog();
 const STORE_KEY = "learningApp.v1";
@@ -94,12 +96,12 @@ async function seedManagedLesson(store) {
     study: lesson(["mn-25-tara"]),
     sourceInputs
   }));
-  await store.replaceLessonPackage(saved.lessonId, pkg({
+  const current = await store.saveLessonPackage(pkg({
     title: "Занятие с историей, новая версия",
     study: lesson(["mn-25-tara"]),
     sourceInputs
   }));
-  return { managed: saved.lessonId };
+  return { managed: current.lessonId, managedPrevious: saved.lessonId };
 }
 
 async function seedMixedReviewReusableLesson(store) {
@@ -184,16 +186,26 @@ async function withApp(options, fn) {
   if (options.studyContext) {
     fs.writeFileSync(studyContextFile, JSON.stringify(options.studyContext));
   }
+  const cloud = await createCloudFixture(base, store, studyContextFile);
+  if (ids.managedPrevious) {
+    await seedCloudEpisode(cloud.remote, store, ids.managedPrevious, ids.managed);
+    delete ids.managedPrevious;
+  }
+  for (const [key, lessonId] of Object.entries(ids)) {
+    const record = await store.readLesson(lessonId);
+    if (record.storageKind === "episode_real_package") ids[key] = (await cloud.seedEpisode(lessonId)).id;
+  }
   const server = createAppServer({
-    env: { ...process.env, EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    env: { APP_MODE: "mock" },
     artifactStore: createArtifactStore({ artifactRoot: path.join(base, "artifacts") }),
     libraryStore: store,
-    studyContextStore: createStudyContextStore({ filePath: studyContextFile })
+    studyContextStore: createStudyContextStore({ filePath: studyContextFile }),
+    cloudLibraryRemote: cloud.remote,
+    cloudLibraryService: cloud.service
   });
   await new Promise((resolve) => server.listen(0, resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [];
-  let cloudStatusReads = 0;
   const media = { loads: [], plays: 0, duration: 100, failing: [] };
   const pageUrl = typeof options.url === "function" ? options.url(ids) : (options.url || "/app/");
   const dom = await JSDOM.fromURL(`${origin}${pageUrl}`, {
@@ -208,29 +220,13 @@ async function withApp(options, fn) {
         window.localStorage.setItem(STORE_KEY, JSON.stringify(options.localStorage(ids)));
       }
       window.fetch = (url, init) => {
-        calls.push({ method: (init && init.method) || "GET", url: String(url), body: init && init.body ? String(init.body) : null });
-        if (options.verifiedCloud && String(url).startsWith("/api/publish/")) {
-          const pathname = new URL(url, origin).pathname;
-          if (pathname === "/api/publish/refresh-status" && options.cloudUnavailable) {
-            return Promise.resolve({ ok: false, json: async () => ({ status: "error" }) });
-          }
-          const currentRead = cloudStatusReads;
-          if (pathname === "/api/publish/refresh-status") cloudStatusReads += 1;
-          const states = options.cloudStates || [];
-          const cloudState = states.length
-            ? states[Math.min(currentRead, states.length - 1)]
-            : (options.cloudState || "not_published");
-          const payload = pathname === "/api/publish/config"
-            ? { status: "ok", configured: options.cloudConfigured !== false, email: "owner@example.test", token: "test-token" }
-            : {
-              status: "ok",
-              session: { signedIn: options.cloudSignedIn !== false, email: "owner@example.test", busy: false, idleExpiresAt: null, maxExpiresAt: null },
-              check: { fresh: options.cloudFresh !== false, at: new Date().toISOString(), error: null },
-              episodes: Object.fromEntries(Object.entries(ids).map(([key, id]) => [id, { state: (options.cloudStatesById && options.cloudStatesById[key]) || cloudState, differs: [] }]))
-            };
-          return Promise.resolve({ ok: true, json: async () => payload });
-        }
-        return fetch(new URL(url, origin), init);
+        const requestInit = { ...(init || {}) };
+        const headers = new Headers(requestInit.headers || {});
+        headers.set("Origin", origin);
+        headers.set("Sec-Fetch-Site", "same-origin");
+        requestInit.headers = headers;
+        calls.push({ method: requestInit.method || "GET", url: String(url), body: requestInit.body ? String(requestInit.body) : null });
+        return fetch(new URL(url, origin), requestInit);
       };
       if (options.beforeParse) {
         options.beforeParse(window);
@@ -240,7 +236,7 @@ async function withApp(options, fn) {
   const { document } = dom.window;
   const app = options.legacy ? null : await waitFor(() => dom.window.LearningApp, "the app to start");
   const page = {
-    origin, ids, calls, media, dom, document, app, base,
+    origin, ids, calls, media, dom, document, app, base, cloud,
     audio: () => document.getElementById("audio"),
     main: () => document.getElementById("main"),
     text: () => document.getElementById("main").textContent.replace(/\s+/g, " "),
@@ -292,17 +288,18 @@ const seeded = { seed: seedStandardLibrary };
 test("CloudLibrary canonical rows use verified media and reuse links, block local mutations, and expire visibly", async () => {
   const id = "cloud-11111111-1111-4111-8111-111111111111", rev = "a".repeat(64);
   const switchId = "22222222-2222-4222-8222-222222222222";
-  await withApp({ url: "/app/#/lessons", verifiedCloud: true, beforeParse(win) {
+  await withApp({ url: "/app/#/lessons", beforeParse(win) {
     const fetch = win.fetch;
     win.fetch = (url, init) => {
-      if (url === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
-        canonicalOnly: true, cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
+      if (new URL(url, win.location.origin).pathname === "/api/library/episodes") return Promise.resolve({ ok: true, json: async () => ({
+        cloudCatalog: "ready", cloudExpiresAt: Date.now() + 1200, episodes: [{
           id, title: "Облачный тест", playable: true, studyReady: true, cloudOwned: true, audioRevision: rev, switchId,
           requestedTopicIds: [], previousRevision: "b".repeat(64), sourceInputsAvailable: true, previousVersionAvailable: true
         }]
       }) });
       if (url === "/api/cloud-library/status") return Promise.resolve({ ok: true, json: async () => ({
-        enabled: true, consentAccepted: false, pendingIntentCount: 1, corruptQueueCount: 2
+        configured: true, session: { signedIn: true }, consentAccepted: false, localGrantActive: true,
+        pendingIntentCount: 1, corruptQueueCount: 2
       }) });
       return fetch(url, init);
     };
@@ -310,7 +307,7 @@ test("CloudLibrary canonical rows use verified media and reuse links, block loca
     await page.loaded();
     const card = page.document.querySelector(`[data-episode="${id}"]`);
     assert.ok(card);
-    assert.ok(card.querySelector('[data-action="fav"]').disabled);
+    assert.equal(card.querySelector('[data-action="fav"]'), null);
     assert.ok(card.querySelector('[data-action="lesson-restore"]').disabled);
     assert.equal(card.querySelector('[data-action="lesson-rename"],[data-action="lesson-delete"],[data-action="cloud-toggle"]'), null);
     const reuse = new URL(card.querySelector('[data-action="lesson-reuse"]').href);
@@ -377,9 +374,9 @@ test("My lessons defaults to cards and switches to the sortable expanded table",
     assert.equal(table.querySelectorAll("tbody tr").length, 3);
     assert.deepEqual(
       [...table.querySelectorAll("thead th")].map((cell) => cell.textContent.trim().replace(/\s*[▲▼]$/, "")),
-      ["", "Тип", "Тема", "Создано", "Текст", "Аудио", "Прослушано", "★", "В облаке"]
+      ["", "Тип", "Тема", "Создано", "Текст", "Аудио", "Прослушано", "Хранилище"]
     );
-    assert.ok([...table.querySelectorAll("tbody td")].some((cell) => cell.textContent.trim() === "1 Б"), "text size comes from the existing episode stats");
+    assert.ok([...table.querySelectorAll("tbody td:nth-child(5)")].every(cell => /\d+ Б|КБ/.test(cell.textContent)), "verified transcript size is displayed");
 
     const createdHeader = table.querySelector('[data-action="lib-table-sort"][data-value="created"]');
     assert.equal(createdHeader.closest("th").getAttribute("aria-sort"), "descending");
@@ -413,19 +410,17 @@ test("the table link hands off the live playback position, not the last saved ch
   });
 });
 
-test("My lessons keeps frequent actions visible and groups available local actions in a keyboard-accessible menu", async () => {
+test("My lessons keeps frequent actions visible and groups available cloud actions in a keyboard-accessible menu", async () => {
   await withApp({
-    seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store)),
-    verifiedCloud: true
+    seed: async (store) => Object.assign(await seedStandardLibrary(store), await seedManagedLesson(store))
   }, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
     const id = page.ids.managed;
-    const switchButton = await waitFor(() => page.document.querySelector(`[data-episode="${id}"] [data-action="cloud-toggle"]`), "the visible cloud switch");
-    const card = switchButton.closest("article");
+    const card = page.document.querySelector(`[data-episode="${id}"]`);
 
     assert.ok(card.querySelector('[data-action="play"]'), "listening stays on the card");
-    assert.ok(card.querySelector('[data-action="fav"]'), "favorite stays on the card");
+    assert.equal(card.querySelector('[data-action="fav"]'), null, "unavailable local favorite is not offered");
     const menu = card.querySelector(".episode-actions-menu");
     const summary = menu.querySelector("summary");
     assert.equal(summary.tagName, "SUMMARY", "the native disclosure can be opened by mouse and keyboard");
@@ -433,14 +428,19 @@ test("My lessons keeps frequent actions visible and groups available local actio
     summary.click();
     assert.equal(menu.open, true);
 
-    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
-    assert.equal(menu.querySelector('a[href="/create?reuseFrom=' + id + '"]').textContent, "Исходные данные и повторное создание");
+    assert.equal(menu.querySelector('[data-action="lesson-rename"]'), null);
+    const reuseLink = menu.querySelector('[data-action="lesson-reuse"]');
+    assert.equal(reuseLink.textContent, "Исходные данные и повторное создание");
+    const reuseUrl = new URL(reuseLink.href);
+    assert.equal(reuseUrl.searchParams.get("reuseFrom"), id);
+    assert.equal(reuseUrl.searchParams.get("rev"), page.app.data.records.get(id).audioRevision);
+    assert.equal(reuseUrl.searchParams.get("switchId"), page.app.data.records.get(id).switchId);
     assert.equal(menu.querySelector('a[download$=".mp3"]').textContent, "Скачать аудио");
     const textLink = menu.querySelector('a[href^="/api/library/lessons/' + id + '/transcript?download=txt"]');
     assert.equal(textLink.textContent, "Скачать текст");
     assert.equal(textLink.hasAttribute("download"), true);
     assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
-    assert.equal(menu.querySelector('[data-action="lesson-delete"]').textContent, "Удалить только локально");
+    assert.equal(menu.querySelector('[data-action="lesson-delete"]'), null);
     const freshRecordMenu = page.document.querySelector(`[data-episode="${page.ids.both}"] .episode-actions-menu`);
     assert.equal(freshRecordMenu.querySelector('[data-action="lesson-restore"]'), null, "restore is absent when there is no previous version");
     assert.equal(freshRecordMenu.querySelector('[data-action="lesson-reuse"]'), null, "reuse is absent when inputs were not saved");
@@ -448,33 +448,25 @@ test("My lessons keeps frequent actions visible and groups available local actio
     page.click('[data-action="lib-view"][data-value="table"]');
     assert.ok(page.document.querySelector(".lessons-table"));
     assert.ok(page.document.querySelector('[data-action="lib-download"]'), "the expanded table retains bulk MP3 download");
-    assert.ok(page.document.querySelector('[data-action="lib-delete"]'), "the expanded table retains bulk deletion");
+    assert.equal(page.document.querySelector('[data-action="lib-delete"]'), null, "no local deletion action");
   });
 });
 
-test("lesson menu renames through the local library API and restores only an available previous version", async () => {
-  await withApp({ seed: seedManagedLesson }, async (page) => {
+test("lesson menu restores the previous cloud version under the same ID", async () => {
+  await withApp({ seed: seedManagedLesson }, async page => {
     await page.loaded();
     await page.go("#/lessons");
     const id = page.ids.managed;
-    page.dom.window.prompt = () => "Новое название занятия";
-    page.click(`[data-episode="${id}"] [data-action="lesson-rename"]`);
-    await waitFor(() => page.calls.some((call) => call.method === "PATCH" && call.url.endsWith(`/lessons/${id}`)), "the local rename");
-    await waitFor(() => /Новое название занятия/.test(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent), "the renamed lesson");
-    assert.match(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent, /Новое название занятия/);
-
+    await waitFor(() => !page.document.querySelector(`[data-episode="${id}"] [data-action="lesson-restore"]`)?.disabled, "cloud consent");
+    const before = page.app.data.records.get(id);
+    assert.ok(before.previousVersionAvailable);
     const confirmations = [];
-    page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
-    const listCallsBeforeRestore = page.calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/library/episodes")).length;
+    page.dom.window.confirm = message => { confirmations.push(message); return true; };
     page.click(`[data-episode="${id}"] [data-action="lesson-restore"]`);
-    await waitFor(() => page.calls.some((call) => call.method === "POST" && call.url.endsWith(`/lessons/${id}/restore-previous`)), "the previous-version restore");
-    await waitFor(() => page.calls.filter((call) => call.method === "GET" && call.url.startsWith("/api/library/episodes")).length > listCallsBeforeRestore, "the refreshed lesson list");
-    const restored = await (await fetch(`${page.origin}/api/library/lessons/${id}`)).json();
-    assert.equal(restored.generationResult.episode.title, "Занятие с историей");
-    assert.equal(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent, "Новое название занятия", "the custom display name survives a version restore");
-    assert.ok(page.document.querySelector(`[data-episode="${id}"] [data-action="lesson-restore"]`), "the swapped-out version remains available to restore again");
-    assert.match(confirmations[0], /только на этом компьютере/);
-    assert.match(confirmations[0], /Облачная копия не изменится/);
+    await waitFor(() => page.app.data.records.get(id)?.audioRevision === before.previousRevision, "the restored cloud version");
+    assert.match(page.document.querySelector(`[data-episode="${id}"] .ep-title`).textContent, /Занятие с историей/);
+    assert.equal(page.app.data.records.get(id).previousRevision, before.audioRevision);
+    assert.match(confirmations[0], /в облачной библиотеке/);
   });
 });
 
@@ -488,12 +480,12 @@ test("the canonical player keeps management actions and persists the autoplay pr
     await waitFor(() => page.document.querySelector(".page-player .now-title"), "the unified player");
 
     const menu = page.document.querySelector(".page-player .episode-actions-menu");
-    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
-    assert.ok(menu.querySelector('a[href="/create?reuseFrom=' + id + '"]'));
+    assert.equal(menu.querySelector('[data-action="lesson-rename"]'), null);
+    assert.ok(menu.querySelector('[data-action="lesson-reuse"]'));
     assert.ok(menu.querySelector('a[download$=".mp3"]'));
     assert.ok(menu.querySelector('a[download$=".txt"]'));
     assert.ok(menu.querySelector('[data-action="lesson-restore"]'));
-    assert.ok(menu.querySelector('[data-action="lesson-delete"]'));
+    assert.equal(menu.querySelector('[data-action="lesson-delete"]'), null);
 
     const autoplay = page.document.getElementById("autoplayOnOpen");
     autoplay.checked = true;
@@ -512,20 +504,12 @@ test("the canonical player keeps management actions and persists the autoplay pr
   });
 });
 
-test("single local deletion has an explicit local-only confirmation and never calls cloud removal", async () => {
-  await withApp({ seed: seedManagedLesson, verifiedCloud: true }, async (page) => {
+test("a cloud card never offers a local deletion", async () => {
+  await withApp({ seed: seedManagedLesson }, async page => {
     await page.loaded();
     await page.go("#/lessons");
-    const id = page.ids.managed;
-    await waitFor(() => page.document.querySelector(`[data-episode="${id}"] .cloud-badge[data-cloud="not_published"]`), "a verified unpublished cloud status");
-    const confirmations = [];
-    page.dom.window.confirm = (message) => { confirmations.push(message); return true; };
-    page.click(`[data-episode="${id}"] [data-action="lesson-delete"]`);
-    await waitFor(() => page.calls.some((call) => call.method === "DELETE" && call.url.endsWith(`/lessons/${id}`)), "the local deletion");
-    await waitFor(() => !page.document.querySelector(`[data-episode="${id}"]`), "the deleted local card");
-    assert.match(confirmations[0], /локальную запись/);
-    assert.match(confirmations[0], /Копия в облаке не удаляется/);
-    assert.equal(page.calls.some((call) => /^\/api\/publish\//.test(new URL(call.url, page.origin).pathname) && call.method !== "GET"), false);
+    assert.equal(page.document.querySelector('[data-action="lesson-delete"]'), null);
+    assert.equal(page.calls.some(call => call.method === "DELETE"), false);
   });
 });
 
@@ -562,7 +546,7 @@ test("reused saved inputs can open the optional own-text preview without generat
     const regenerateModal = page.document.getElementById("regenerateConfirmModal");
     page.click("#regenerateBtn");
     assert.equal(regenerateModal.hidden, false, "the real replace confirmation opens while the source format is active");
-    assert.match(page.document.getElementById("regenerateConfirmMessage").textContent, /Занятие с историей/);
+    assert.match(page.document.getElementById("regenerateConfirmMessage").textContent, /новую версию в облачной библиотеке/);
 
     format.value = "own_text_memorization";
     page.fire(format, "change");
@@ -635,15 +619,15 @@ test("reused own text explicitly confirms replacement and retries the same episo
     await waitFor(() => page.calls.filter((call) => call.url.includes(`/lessons/${page.ids.own}/regenerate?`)).length === 2, "the replacement retry");
     const retry = page.calls.filter((call) => call.url.includes(`/lessons/${page.ids.own}/regenerate?`))[1];
     assert.equal(JSON.parse(retry.body).input.text, "京都へ行きます！");
-    await waitFor(async () => {
-      const lesson = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
-      return lesson.generationResult.episode.sections.length === 5;
-    }, "the replacement to be saved", 20000);
-    const lessons = (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons;
+    await waitFor(() => /Занятие сохранено для передачи/.test(page.document.getElementById("errorList").textContent), "the replacement to be staged", 20000);
+    await commitPending(page.cloud.service);
+    const lessons = (await (await fetch(`${page.origin}/api/library/episodes`)).json()).episodes;
     assert.equal(lessons.length, 1);
-    assert.equal(lessons[0].lessonId, page.ids.own);
-    const restored = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}/restore-previous`, { method: "POST" })).json();
-    assert.equal(restored.status, "ok");
+    assert.equal(lessons[0].id, page.ids.own);
+    assert.equal(lessons[0].previousVersionAvailable, true);
+    const replacement = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
+    assert.equal(replacement.generationResult.episode.sections.length, 5);
+    await restoreCloudEpisode(page.cloud.service, page.cloud.remote, page.ids.own);
     const previous = await (await fetch(`${page.origin}/api/library/lessons/${page.ids.own}`)).json();
     assert.deepEqual(previous.generationResult, original.generationResult);
   });
@@ -944,88 +928,17 @@ test("bulk work temporarily disables row selection", async () => {
   });
 });
 
-test("bulk deletion confirms first and deletes exactly the selected lesson ids", async () => {
-  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
+test("bulk download selects cloud episodes without offering local deletion", async () => {
+  await withApp(seeded, async page => {
     await page.loaded();
     await page.go("#/lessons");
     page.click('[data-action="lib-view"][data-value="table"]');
-    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
-    const selectedIds = [page.ids.both, page.ids.tara];
-    for (const id of selectedIds) {
-      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
-      assert.ok(checkbox, `expected selectable row for ${id}`);
-      checkbox.checked = true;
-      page.fire(checkbox, "change");
-    }
-
-    const confirmations = [];
-    page.dom.window.confirm = (message) => {
-      confirmations.push(message);
-      return confirmations.length > 1;
-    };
-    page.click('[data-action="lib-delete"]');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(confirmations[0], "Удалить выбранные занятия (2) только с этого компьютера? Облачные копии не удаляются. Это нельзя отменить.");
-    assert.equal(page.calls.filter((call) => call.method === "DELETE").length, 0, "canceling the confirmation changes nothing");
-
-    page.click('[data-action="lib-delete"]');
-    await waitFor(() => page.calls.filter((call) => call.method === "DELETE").length === 2, "both selected deletes");
-    await waitFor(() => page.app.data.records.size === 3, "the table to drop the deleted episodes");
-    const deletedIds = page.calls.filter((call) => call.method === "DELETE")
-      .map((call) => decodeURIComponent(/\/lessons\/([^/?]+)/.exec(call.url)[1]));
-    assert.deepEqual(deletedIds.sort(), selectedIds.slice().sort());
-
-    const remaining = await (await fetch(`${page.origin}/api/library/lessons`)).json();
-    const remainingIds = remaining.lessons.map((entry) => entry.lessonId);
-    assert.equal(remaining.lessons.length, 3);
-    assert.ok(!selectedIds.some((id) => remainingIds.includes(id)));
-    assert.ok(remainingIds.includes(page.ids.review), "an unselected episode remains in the library");
-  });
-});
-
-test("bulk deletion removes selected queue items and skips any episode that becomes active", async () => {
-  await withApp({ ...seeded, verifiedCloud: true }, async (page) => {
-    await page.loaded();
-    await page.go("#/lessons");
-    await waitFor(() => page.document.querySelector(`[data-episode="${page.ids.both}"] .cloud-badge[data-cloud="not_published"]`), "a fresh cloud status");
-    page.app.player.playEpisode(page.ids.review);
-    page.app.player.enqueue(page.ids.both);
-    page.app.player.enqueue(page.ids.tara);
-    page.click('[data-action="lib-view"][data-value="table"]');
-    for (const id of [page.ids.both, page.ids.tara]) {
-      const checkbox = page.document.querySelector(`input[data-select-episode][data-id="${id}"]`);
-      checkbox.checked = true;
-      page.fire(checkbox, "change");
-    }
-
-    let finishFirstDelete;
-    const originalFetch = page.dom.window.fetch.bind(page.dom.window);
-    page.dom.window.fetch = (url, init) => {
-      if (init && init.method === "DELETE" && !finishFirstDelete) {
-        return new Promise((resolve) => {
-          finishFirstDelete = () => originalFetch(url, init).then(resolve);
-        });
-      }
-      return originalFetch(url, init);
-    };
-    page.dom.window.confirm = () => true;
-    page.click('[data-action="lib-delete"]');
-    await waitFor(() => finishFirstDelete, "the first selected deletion");
-
-    assert.deepEqual(Array.from(page.app.player.getState().queue, (record) => record.id), []);
-    page.finishAudio();
-    assert.notEqual(page.app.player.getState().currentId, page.ids.both);
-    assert.notEqual(page.app.player.getState().currentId, page.ids.tara);
-
-    page.app.player.playEpisode(page.ids.tara);
-    finishFirstDelete();
-    await waitFor(() => !page.app.ui.library.bulkBusy, "the deletion batch to finish");
-
-    const deletedIds = page.calls.filter((call) => call.method === "DELETE")
-      .map((call) => decodeURIComponent(/\/lessons\/([^/?]+)/.exec(call.url)[1]));
-    assert.deepEqual(deletedIds, [page.ids.both]);
-    assert.equal(page.app.data.records.has(page.ids.tara), true, "the newly active episode stays in the library");
-    assert.equal(page.app.ui.library.selectedIds.has(page.ids.tara), false, "an episode that becomes active is removed from the selection");
+    const all = page.document.getElementById("lessonsSelectAll");
+    assert.equal(all.disabled, false);
+    all.click();
+    assert.equal(page.app.ui.library.selectedIds.size, 3);
+    assert.equal(page.document.querySelector('[data-action="lib-delete"]'), null);
+    assert.equal(page.calls.some(call => call.method === "DELETE"), false);
   });
 });
 
@@ -1114,7 +1027,7 @@ test("Create handoff: the link carries the chosen topics, nothing is generated, 
   });
 });
 
-test("My lessons: study-ready only by default, search, goal, favourite and sort filters, and the test view on request", async () => {
+test("My lessons: study-ready only by default, search, goal and sort filters, and the test view on request", async () => {
   await withApp(seeded, async (page) => {
     await page.loaded();
     await page.go("#/lessons");
@@ -1147,39 +1060,22 @@ test("My lessons: study-ready only by default, search, goal, favourite and sort 
     const test = page.document.getElementById("showTest");
     test.checked = true;
     page.fire(test, "change");
-    assert.ok(titles().includes("Тестовый тон") && titles().includes("Только текст"));
-    const tone = [...page.document.querySelectorAll("#libList article")].find((card) => /Тестовый тон/.test(card.textContent));
+    assert.ok(titles().includes("Тестовый тон"));
+    assert.ok(!titles().includes("Только текст"), "a local-only scaffold never appears in the cloud catalog");
+    const tone = [...page.document.querySelectorAll("#libList article")].find(card => /Тестовый тон/.test(card.textContent));
     assert.match(tone.textContent, /Тест: не озвучка/);
     assert.match(tone.textContent, /синтетический/);
-    assert.equal(tone.querySelector('[data-action="queue-add"]'), null, "a test recording cannot be queued");
-    const textOnly = [...page.document.querySelectorAll("#libList article")].find((card) => /Только текст/.test(card.textContent));
-    assert.equal(textOnly.querySelector('[data-action="play"]'), null, "nothing to listen to");
-    const readLink = textOnly.querySelector(".actions a[href^=\"#/player/text-only/\"]");
-    assert.ok(readLink, "the text-only card has a reading action");
-    assert.equal(readLink.textContent, "Читать текст");
-    readLink.click();
-    await waitFor(() => page.document.querySelector("#textOnlyNotice"), "the text-only player opened from the card");
-    await waitFor(() => page.document.querySelector("#transcript .segment-button"), "the text-only episode rows");
-    assert.match(page.document.querySelector("#transcript").textContent, /x/);
-    assert.equal(page.document.querySelector("#playBtn"), null, "the text-only view has no playback controls");
-    assert.equal(page.media.plays, 0, "opening the text-only card does not start audio");
-    const menu = page.document.querySelector(".page-player .episode-actions-menu");
-    assert.ok(menu.querySelector('[data-action="lesson-rename"]'));
-    assert.ok(menu.querySelector('[data-action="lesson-delete"]'));
+    assert.equal(tone.querySelector('[data-action="queue-add"]'), null);
+
   });
 });
 
-test("favourites go through the existing API and the filter uses them", async () => {
-  await withApp(seeded, async (page) => {
+test("the cloud catalog does not offer unsupported local favorite mutations", async () => {
+  await withApp(seeded, async page => {
     await page.loaded();
     await page.go("#/lessons");
-    page.click('article[data-episode="' + page.ids.tara + '"] [data-action="fav"]');
-    await waitFor(() => page.calls.some((call) => call.method === "PATCH"), "the PATCH");
-    await waitFor(() => page.app.data.records.get(page.ids.tara).isFavorite, "the record to update");
-    page.click('[data-action="lib-fav"]');
-    assert.deepEqual(page.titles("#libList article h3"), ["Разбираю: ～たら"]);
-    const server = await (await fetch(`${page.origin}/api/library/episodes`)).json();
-    assert.equal(server.episodes.find((record) => record.id === page.ids.tara).isFavorite, true);
+    assert.equal(page.document.querySelector('[data-action="fav"], [data-action="lib-fav"]'), null);
+    assert.equal(page.calls.some(call => call.method === "PATCH"), false);
   });
 });
 
@@ -1192,7 +1088,9 @@ test("playing a card loads the real audio URL and plays; progress is saved and H
     resumeId = page.ids.both;
     page.click(`article[data-episode="${resumeId}"] [data-action="play"]`);
     await waitFor(() => page.audio().readyState === 1, "the audio metadata");
-    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio?rev=initial`), page.audio().src);
+    const revision = page.app.data.records.get(resumeId).audioRevision;
+    assert.match(revision, /^[a-f0-9]{64}$/);
+    assert.ok(page.audio().src.endsWith(`/api/library/lessons/${resumeId}/audio?rev=${revision}`), page.audio().src);
     assert.equal(page.media.plays, 1);
     assert.equal(page.document.getElementById("mini").hidden, false, "the mini player appears");
 
@@ -1265,10 +1163,10 @@ test("the queue: add, reorder, remove, and sequential play on the genuine ended 
     assert.deepEqual(order(), [page.ids.both, page.ids.review]);
     page.click('[data-action="queue-start"]');
     await waitFor(() => page.audio().readyState === 1, "the first episode");
-    assert.ok(page.audio().src.endsWith(`${page.ids.both}/audio?rev=initial`));
+    assert.ok(page.audio().src.endsWith(`${page.ids.both}/audio?rev=${page.app.data.records.get(page.ids.both).audioRevision}`));
 
     page.finishAudio();
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.review}/audio?rev=initial`), "the next queued episode");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.review}/audio?rev=${page.app.data.records.get(page.ids.review).audioRevision}`), "the next queued episode");
     assert.equal(page.saved().completed[page.ids.both], true);
     await waitFor(() => page.audio().readyState === 1, "the second episode");
     page.finishAudio();
@@ -1308,7 +1206,7 @@ test("an audio that cannot be loaded is reported in Russian, skipped inside a qu
     await page.go("#/player");
     page.click('[data-action="queue-start"]');
 
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.tara}/audio?rev=initial`), "the next episode after the failure");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tara}/audio?rev=${page.app.data.records.get(page.ids.tara).audioRevision}`), "the next episode after the failure");
     assert.match(document_text(page), /Не удалось загрузить запись/);
     await waitFor(() => page.audio().readyState === 1, "the working episode");
     assert.equal(page.app.player.getState().playing, true);
@@ -1443,7 +1341,7 @@ test("a hidden mini player stays hidden after a reload, and comes back when the 
   }, async (page) => {
     await page.loaded();
     const id = page.ids.both;
-    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${id}/audio?rev=initial`), "the resume episode to be restored for the full player");
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${id}/audio?rev=${page.app.data.records.get(id).audioRevision}`), "the resume episode to be restored for the full player");
     assert.equal(miniShown(page), false, "restoring the previous episode does not bring the bar back");
     assert.match(page.text(), /Продолжить с 00:37/, "Home still offers to continue");
     assert.equal(page.media.plays, 0);
@@ -1490,7 +1388,7 @@ test("after hiding, starting another episode, playing the same one again or a he
 
     // A different episode.
     page.click(`article[data-episode="${page.ids.tara}"] [data-action="play"]`);
-    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${page.ids.tara}/audio?rev=initial`) && page.audio().readyState === 1, "the other episode");
+    await waitFor(() => page.audio().src.endsWith(`/api/library/lessons/${page.ids.tara}/audio?rev=${page.app.data.records.get(page.ids.tara).audioRevision}`) && page.audio().readyState === 1, "the other episode");
     assert.ok(miniShown(page));
     assert.match(mini(page).textContent, /Разбираю: ～たら/);
     await hide();
@@ -1607,7 +1505,9 @@ test("opening the generator with topics from the learning app prepares the form,
     document.getElementById("generateBtn").click();
     const call = await waitFor(() => page.generateCalls()[0], "the explicit generate request");
     assert.deepEqual(JSON.parse(call.body).studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await waitFor(() => /Занятие сохранено для передачи/.test(page.document.getElementById("errorList").textContent), "the staged episode", 20000);
+    await commitPending(page.cloud.service);
+    assert.equal((await (await fetch(`${page.origin}/api/library/episodes`)).json()).episodes.length, 1);
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
 
@@ -1654,7 +1554,7 @@ test("real lesson, then a test tone, then a reload: Home still offers the real l
     test.checked = true;
     page.fire(test, "change");
     page.click(`article[data-episode="${page.ids.tone}"] [data-action="play"]`);
-    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio?rev=initial`), "the test tone");
+    await waitFor(() => page.audio().src.endsWith(`${page.ids.tone}/audio?rev=${page.app.data.records.get(page.ids.tone).audioRevision}`), "the test tone");
     page.app.player.pause();
     saved = page.saved();
     assert.equal(saved.resumeId, page.ids.both);
@@ -1893,7 +1793,9 @@ test("Practice and navigation links prepare the generator and still wait for an 
     assert.equal(body.practiceFormat, "dialogue_practice");
     assert.deepEqual(body.studySelection, { lessonNumber: 25, topicIds: ["mn-25-tara", "mn-25-temo"] });
     assert.match(body.input.text, /Something I typed myself/);
-    await waitFor(async () => (await (await fetch(`${page.origin}/api/library/lessons`)).json()).lessons.length === 1, "the saved episode", 20000);
+    await waitFor(() => /Занятие сохранено для передачи/.test(page.document.getElementById("errorList").textContent), "the staged episode", 20000);
+    await commitPending(page.cloud.service);
+    assert.equal((await (await fetch(`${page.origin}/api/library/episodes`)).json()).episodes.length, 1);
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
 

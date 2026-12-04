@@ -12,7 +12,7 @@ const { syntheticOwner } = require("./helpers/cloudLibraryOwner");
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "library-protection-"));
   t.after(() => fs.rm(root, { force: true, recursive: true }));
-  return { env: { CLOUD_LIBRARY_ENABLED: "1" }, libraryStore: {}, remote: syntheticOwner(),
+  return { env: {}, libraryStore: {}, remote: syntheticOwner(),
     spoolRoot: path.join(root, "spool"), cacheRoot: path.join(root, "cache"), consentPath: path.join(root, "grant.json") };
 }
 

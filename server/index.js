@@ -5,28 +5,21 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { URL } = require("node:url");
-const { pipeline } = require("node:stream");
 const { loadEnvironment } = require("./config/environment");
-const { canonicalRuntime } = require("./config/canonicalRuntime");
+const { resolveLibraryRuntime } = require("./config/libraryRuntime");
 const { resolveRuntimeMode, buildEffectiveEnv, RuntimeModeError } = require("./config/runtimeMode");
 const { createGenerateLessonService } = require("./generation/generateLessonService");
-const {
-  createArtifactStore,
-  DEFAULT_SCRIPT_FALLBACK_NAME
-} = require("./generation/artifactStore");
-const { createLibraryStore, resolveLibraryRoot } = require("./generation/libraryStore");
+const { createArtifactStore } = require("./generation/artifactStore");
+const { createLibraryStore } = require("./generation/libraryStore");
 const { createStudyContextStore, STUDY_CONTEXT_ERROR_CODES } = require("./studyContextStore");
 const { getMinnaCatalog } = require("./minnaCatalog");
 const { normalizeEpisodeInputRequest } = require("./generation/episodeInputContract");
 const { buildStudyMetadata } = require("./generation/studySelection");
 const { searchLibrary, parseLibrarySearchQuery } = require("./generation/libraryEpisodeView");
-const { buildTranscriptPayload, buildTranscriptText } = require("./generation/transcriptView");
-const { checkLocalRequest, newToken } = require("./cloudPublish/uiGuard");
-const { createApprovalStore } = require("./publication/approvalStore");
-const { createPublishService } = require("./cloudPublish/uiService");
-const { createPublishRoutes } = require("./cloudPublish/uiRoutes");
+const { checkLocalRequest, newToken } = require("./localRequestGuard");
 const { createCloudLibraryService } = require("./cloudLibrary/cloudLibraryService");
 const { createCloudLibraryRoutes } = require("./cloudLibrary/cloudLibraryRoutes");
+const { createCloudLibraryOwnerService } = require("./cloudLibrary/cloudLibraryOwner");
 const { createCanonicalDesktop, HASH: CLOUD_HASH, UUID: CLOUD_UUID } = require("./cloudLibrary/canonicalDesktop");
 const { randomUUID } = require("node:crypto");
 const { ERROR_CODES } = require("./generation/constants");
@@ -123,9 +116,11 @@ function createAppServer(options) {
   if (!runtime.ok) {
     throw new RuntimeModeError(runtime.errors);
   }
-  const effectiveEnv = canonicalRuntime(buildEffectiveEnv(env, runtime), path.join(__dirname, ".."));
-  const canonicalOnly = effectiveEnv.CLOUD_LIBRARY_CUTOVER_APPROVED === "1";
-  const contextToken = canonicalOnly ? newToken() : null;
+  const effectiveEnv = resolveLibraryRuntime(buildEffectiveEnv(env, runtime), path.join(__dirname, ".."));
+  if (options?.requireLibraryRuntime && !effectiveEnv.preparedIdentity) {
+    throw new Error("Укажите CLOUD_LIBRARY_ROOT: укажите существующий каталог облачной библиотеки. Для новой установки используйте npm run library:setup. Локальные данные не будут использованы.");
+  }
+  const contextToken = newToken();
   const universalEpisodeRequestBodyMaxBytes = resolveUniversalEpisodeRequestBodyMaxBytes(env);
   const artifactStore = (options && options.artifactStore) || createArtifactStore({
     env: effectiveEnv,
@@ -156,48 +151,40 @@ function createAppServer(options) {
   // saved episodes keep their own input snapshot and never read this.
   const studyContextStore = (options && options.studyContextStore) || createStudyContextStore({
     repoRoot: path.join(__dirname, ".."),
-    ...(canonicalOnly ? { env: effectiveEnv } : {}),
+    env: effectiveEnv,
     catalog: minnaCatalog
   });
 
-  // Desktop "publish to iPhone" (issue #46): approvals, plan and publication through the reviewed
-  // cloud-publish code, behind a local-only guard. Nothing here runs unless the owner clicks in the app.
-  // Built on the first /api/publish request, so no other route (or server start) touches the library for it.
-  let publishRoutes = null;
-  let publishService = null;
-  function getPublishRoutes() {
-    if (!publishRoutes) {
-      publishService = (options && options.publishService) || createPublishService({
-        libraryStore: Object.assign(Object.create(libraryStore), {
-          listLessons: () => libraryStore.listLessons({ localOnly: true })
-        }),
-        approvalStore: (options && options.approvalStore) || createApprovalStore({ env: effectiveEnv, libraryRoot: libraryStore.libraryRoot }),
-        env: effectiveEnv, preparedIdentity:canonicalOnly ? effectiveEnv.preparedIdentity : undefined
+  // The single cloud library uses the owner-bound remote service without the retired publish UI.
+  let cloudLibraryOwnerService = options && options.cloudLibraryOwnerService || null;
+  function getCloudLibraryOwnerService() {
+    if (!cloudLibraryOwnerService) {
+      cloudLibraryOwnerService = createCloudLibraryOwnerService({
+        env: effectiveEnv,
+        preparedIdentity: effectiveEnv.preparedIdentity
       });
-      publishRoutes = createPublishRoutes({ service: publishService, canonicalOnly });
     }
-    return publishRoutes;
+    return cloudLibraryOwnerService;
   }
 
-  // CloudLibrary private cloud library. Off by default. It uses an explicitly configured
-  // spool/cache outside the checkout and never changes the existing A publish path.
+  // The cloud library uses an isolated spool and cache outside the checkout.
   let cloudLibraryRoutes = null;
   let cloudLibraryService = null;
   let canonical = null;
   function getCloudLibraryRoutes() {
     if (!cloudLibraryRoutes) {
-      const publishRoutesForToken = getPublishRoutes();
-      if (effectiveEnv.CLOUD_LIBRARY_ENABLED === "1") canonical = createCanonicalDesktop(publishService, { listenerVisibleOnly: canonicalOnly });
+      const remote = options && options.cloudLibraryRemote || getCloudLibraryOwnerService();
+      canonical = createCanonicalDesktop(remote, { listenerVisibleOnly: true });
       cloudLibraryService = (options && options.cloudLibraryService) || createCloudLibraryService({
         env: effectiveEnv,
         libraryStore,
-        remote: publishService,
-        protectedRoots: [libraryStore.libraryRoot, artifactStore.artifactRoot, effectiveEnv.PUBLICATION_ROOT].filter(Boolean),
+        remote,
+        protectedRoots: [libraryStore.libraryRoot, artifactStore.artifactRoot].filter(Boolean),
         spoolRoot: effectiveEnv.CLOUD_LIBRARY_SPOOL_ROOT,
         cacheRoot: effectiveEnv.CLOUD_LIBRARY_CACHE_ROOT,
         consentPath: effectiveEnv.CLOUD_LIBRARY_CONSENT_PATH
       });
-      cloudLibraryRoutes = createCloudLibraryRoutes({ service: cloudLibraryService, canonical, parseByteRange, token: publishRoutesForToken.token });
+      cloudLibraryRoutes = createCloudLibraryRoutes({ service: cloudLibraryService, canonical, parseByteRange, token: contextToken });
     }
     return cloudLibraryRoutes;
   }
@@ -276,12 +263,6 @@ function createAppServer(options) {
         baseLibraryInput.study = args.study;
       }
 
-      // With replaceLessonId the package becomes the new active version of that
-      // existing episode instead of a new library entry.
-      const persistPackage = (libraryInput, ownership) => (args.replaceLessonId && !args.cloudTarget
-        ? libraryStore.replaceLessonPackage(args.replaceLessonId, libraryInput)
-        : libraryStore.saveLessonPackage(libraryInput, ownership));
-
       const canPersistEpisodeRealMedia = episodeGenerationMode === EPISODE_GENERATION_MODE_REAL
         && payload.audio
         && payload.script
@@ -296,17 +277,15 @@ function createAppServer(options) {
           fsp.readFile(artifactPaths.mp3Path),
           fsp.readFile(artifactPaths.scriptPath, "utf8")
         ]);
-        const cloudLibrary = (!args.replaceLessonId || args.cloudTarget) && effectiveEnv.CLOUD_LIBRARY_ENABLED === "1"
-          ? getCloudLibraryServiceInstance() : null;
-        const reservedId = cloudLibrary && randomUUID();
+        const cloudLibrary = getCloudLibraryServiceInstance();
+        const reservedId = randomUUID();
         const save = binding => {
-          if ((canonicalOnly || args.cloudTarget || args.creationBinding) && !binding) throw new Error("Cloud consent required");
-          return persistPackage({ ...baseLibraryInput, storageKind: "episode_real_package", sync: payload.sync, scriptText, audioBuffer },
-            { lessonId: reservedId, cloudLibraryOwned: Boolean(binding), cloudLibraryBinding: binding });
+          if (!binding) throw new Error("Cloud consent required.");
+          return libraryStore.saveLessonPackage({ ...baseLibraryInput, storageKind: "episode_real_package", sync: payload.sync, scriptText, audioBuffer },
+            { lessonId: reservedId, cloudLibraryOwned: true, cloudLibraryBinding: binding });
         };
-        const { binding, result: saveResult } = cloudLibrary
-          ? await cloudLibrary.saveWithEpisodeIntent(reservedId, args.cloudTarget || { binding: args.creationBinding }, save)
-          : { binding: null, result: await save(null) };
+        const { binding, result: saveResult } = await cloudLibrary.saveWithEpisodeIntent(reservedId, args.cloudTarget || { binding: args.creationBinding }, save);
+        if (!binding) throw new Error("Cloud consent required.");
         const lessonId = saveResult && saveResult.lessonId;
         if (lessonId && binding) {
           saveResult.lessonId = "cloud-" + (args.cloudTarget?.episodeId || lessonId);
@@ -326,11 +305,7 @@ function createAppServer(options) {
         return saveResult;
       }
 
-      if (canonicalOnly || args.cloudTarget || args.creationBinding) throw new Error("Cloud save requires a complete package");
-      return await persistPackage({
-        ...baseLibraryInput,
-        storageKind: "episode_scaffold_preview"
-      });
+      throw new Error("Cloud save requires a complete package.");
     } catch (error) {
       logInfo({
         event: args.replaceLessonId ? "library_replace_failed" : "library_save_failed",
@@ -423,39 +398,31 @@ function createAppServer(options) {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-      if (url.pathname.startsWith("/api/publish/") && await getPublishRoutes().handle(req, res, url)) {
-        if (url.pathname === "/api/publish/logout" || url.pathname === "/api/publish/login") canonical?.clear();
-        return;
-      }
-      if ((url.pathname.startsWith("/api/cloud-library/") || url.pathname.startsWith("/api/library/lessons/cloud-")) &&
-          await getCloudLibraryRoutes().handle(req, res, url)) {
-        return;
+      const isCloudLibraryRequest = url.pathname.startsWith("/api/cloud-library/")
+        || url.pathname.startsWith("/api/library/lessons/cloud-");
+      if (isCloudLibraryRequest) {
+        const isWrite = req.method !== "GET" && req.method !== "HEAD";
+        if (!checkLocalRequest(req, { needsToken: isWrite, token: contextToken, isWrite }).ok) {
+          sendJson(res, 403, {
+            status: "error",
+            code: "CLOUD_LIBRARY_FORBIDDEN",
+            userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице."
+          });
+          return;
+        }
+        if (await getCloudLibraryRoutes().handle(req, res, url)) {
+          return;
+        }
       }
       // Staging IDs never become local playback or mutation aliases, even with the feature switched off.
       const localLesson = /^\/api\/library\/lessons\/([^/]+)/.exec(url.pathname);
       if (localLesson && !localLesson[1].startsWith("cloud-")) {
-        if (canonicalOnly) {
-          sendJson(res, 410, { status: "error", userMessage: "Локальные занятия недоступны после перехода. Откройте облачную библиотеку." });
-          return;
-        }
-        let id;
-        try { id = decodeURIComponent(localLesson[1]).trim(); }
-        catch {
-          sendJson(res, 400, { status: "error", errorCodes: ["LIBRARY_INVALID_LESSON_ID"], userMessage: "Недопустимый идентификатор занятия." });
-          return;
-        }
-        if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) && await libraryStore.isCloudLibraryOwned?.(id)) {
-          sendJson(res, 409, { status: "error", errorCodes: ["LIBRARY_CLOUD_OWNED"], userMessage: "Занятие доступно только через облачную библиотеку." });
-          return;
-        }
+        sendJson(res, 404, { status: "error", userMessage: "Занятие не найдено." });
+        return;
       }
 
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
-        if (canonicalOnly) {
-          sendJson(res, 410, { status: "error", userMessage: "Аудио доступно только из облачной библиотеки." });
-          return;
-        }
-        await serveArtifact(req, res, url.pathname, artifactStore);
+        sendJson(res, 404, { status: "error", userMessage: "Файл не найден." });
         return;
       }
 
@@ -471,7 +438,6 @@ function createAppServer(options) {
         sendJson(res, 200, {
           status: "ok",
           appMode: runtime.appMode,
-          cloudLibraryEnabled: effectiveEnv.CLOUD_LIBRARY_ENABLED === "1",
           appModeLabel: runtime.label,
           modeWarning: runtime.warning,
           modeSource: runtime.source,
@@ -512,379 +478,20 @@ function createAppServer(options) {
           return;
         }
         try {
-          const entries = canonicalOnly ? [] : await libraryStore.listLessons({ localOnly: true });
-          const versionStates = canonicalOnly ? {} : await libraryStore.listLessonVersionStates({ localOnly: true });
-          let canonicalRecords = [], cloudCatalog = canonicalOnly ? "unavailable" : undefined, cloudExpiresAt;
-          if (canonical && checkLocalRequest(req, { isWrite: false }).ok) {
+          const entries = [];
+          const versionStates = {};
+          let canonicalRecords = [], cloudCatalog = "unavailable", cloudExpiresAt;
+          if (checkLocalRequest(req, { isWrite: false }).ok) {
             try {
+              getCloudLibraryRoutes();
               const result = await canonical.list();
               canonicalRecords = result.records;
               cloudExpiresAt = result.expiresAt;
               cloudCatalog = "ready";
             } catch { cloudCatalog = "unavailable"; }
           }
-          sendJson(res, 200, { status: "ok", canonicalOnly, cloudCatalog, cloudExpiresAt,
+          sendJson(res, 200, { status: "ok", cloudCatalog, cloudExpiresAt,
             ...searchLibrary(entries, { ...parsed.params, versionStates, canonicalRecords }, minnaCatalog) });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      if (req.method === "GET" && url.pathname === "/api/library/lessons") {
-        if (canonicalOnly) {
-          sendJson(res, 410, { status: "error", userMessage: "Откройте облачную библиотеку занятий." });
-          return;
-        }
-        try {
-          const lessons = await libraryStore.listLessons({ localOnly: true });
-          sendJson(res, 200, {
-            status: "ok",
-            lessons
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      // The MP3 itself, as a byte stream with Range support, for the browser audio element.
-      // Only the UUID of an episode is accepted; no file path is ever taken from the request.
-      const lessonAudioMatch = /^\/api\/library\/lessons\/([^/]+)\/audio$/.exec(url.pathname);
-      if (lessonAudioMatch && (req.method === "GET" || req.method === "HEAD")) {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonAudioMatch[1]);
-        } catch (_error) {
-          lessonId = "";
-        }
-        try {
-          // `?rev=` pins the revision the page was told about: that exact audio, or 410, never another version.
-          const audio = await libraryStore.getLessonAudioFile(lessonId, url.searchParams.has("rev") ? url.searchParams.get("rev") : null);
-          serveAudioFile(req, res, audio.filePath, audio.byteLength, audio.revision);
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      // The text of one episode and its timings for the Learning App's player: the narrow, local-only twin of the
-      // audio route. No audio, no saved inputs, no settings or diagnostics (see generation/transcriptView.js).
-      // It needs the same proof of being local as the publish routes (loopback peer, own Host and Origin).
-      const lessonTranscriptMatch = /^\/api\/library\/lessons\/([^/]+)\/transcript$/.exec(url.pathname);
-      if (lessonTranscriptMatch && req.method === "GET") {
-        if (!checkLocalRequest(req, { needsToken: false, isWrite: false }).ok) {
-          sendJson(res, 403, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LOCAL_ONLY"],
-            userMessage: "Текст занятия доступен только на этом компьютере."
-          });
-          return;
-        }
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonTranscriptMatch[1]);
-        } catch (_error) {
-          lessonId = "";
-        }
-        try {
-          // `?rev=` asks for the text of the exact revision of the audio the player has loaded.
-          const rev = url.searchParams.has("rev") ? url.searchParams.get("rev") : null;
-          const record = await libraryStore.readLessonTranscript(lessonId, rev);
-          if (url.searchParams.get("download") === "txt") {
-            const text = buildTranscriptText(record);
-            if (!text) {
-              sendJson(res, 404, {
-                status: "error",
-                retryable: false,
-                errorCodes: ["LIBRARY_TRANSCRIPT_NOT_FOUND"],
-                userMessage: "Текст этого занятия недоступен."
-              });
-              return;
-            }
-            res.writeHead(200, {
-              "Content-Type": "text/plain; charset=utf-8",
-              "Content-Disposition": `attachment; filename="episode-${encodeURIComponent(lessonId)}.txt"`,
-              "Cache-Control": "no-store"
-            });
-            res.end(text);
-          } else {
-            sendJson(res, 200, buildTranscriptPayload(record));
-          }
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      const lessonPathMatch = /^\/api\/library\/lessons\/([^/]+)$/.exec(url.pathname);
-      if (lessonPathMatch && req.method === "GET") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonPathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-
-        try {
-          const record = await libraryStore.readLesson(lessonId);
-
-          if (record && record.storageKind === "episode_scaffold_preview") {
-            sendJson(res, 200, {
-              status: "ok",
-              lessonId: record.lessonId,
-              formatVersion: record.formatVersion,
-              episodeType: record.episodeType,
-              generationResult: record.generationResult,
-              metadata: record.metadata,
-              settings: record.settings,
-              diagnostics: record.diagnostics,
-              validationMeta: record.validationMeta,
-              ...buildEpisodeLibraryFlags(record)
-            });
-            return;
-          }
-
-          if (record && record.storageKind === "episode_real_package") {
-            sendJson(res, 200, {
-              status: "ok",
-              lessonId: record.lessonId,
-              formatVersion: record.formatVersion,
-              episodeType: record.episodeType,
-              generationResult: record.generationResult,
-              sync: record.sync,
-              scriptText: record.scriptText,
-              audio: {
-                contentType: "audio/mpeg",
-                byteLength: record.audioByteLength,
-                base64: record.audioBuffer.toString("base64")
-              },
-              metadata: record.metadata,
-              settings: record.settings,
-              diagnostics: record.diagnostics,
-              validationMeta: record.validationMeta,
-              ...buildEpisodeLibraryFlags(record)
-            });
-            return;
-          }
-
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: record.lessonId,
-            lesson: record.lesson,
-            sync: record.sync,
-            scriptText: record.scriptText,
-            audio: {
-              contentType: "audio/mpeg",
-              byteLength: record.audioByteLength,
-              base64: record.audioBuffer.toString("base64")
-            },
-            metadata: record.metadata,
-            settings: record.settings,
-            diagnostics: record.diagnostics,
-            validationMeta: record.validationMeta
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      if (lessonPathMatch && req.method === "DELETE") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonPathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-        try {
-          const result = await libraryStore.deleteLesson(lessonId);
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: result.lessonId
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      if (lessonPathMatch && req.method === "PATCH") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonPathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-        let body;
-        try {
-          body = await readJsonBody(req, MAX_REQUEST_BODY_BYTES);
-        } catch (error) {
-          if (error && error.code === "REQUEST_BODY_TOO_LARGE") {
-            sendJson(res, 413, {
-              status: "error",
-              retryable: false,
-              errorCodes: ["REQUEST_BODY_TOO_LARGE"],
-              userMessage: "Request body is too large."
-            });
-            return;
-          }
-
-          if (error && error.code === "INVALID_JSON_REQUEST_BODY") {
-            sendJson(res, 400, {
-              status: "error",
-              retryable: false,
-              errorCodes: ["INVALID_JSON_REQUEST_BODY"],
-              userMessage: "Request body must be valid JSON."
-            });
-            return;
-          }
-
-          throw error;
-        }
-
-        try {
-          const updates = body || {};
-          const result = await libraryStore.updateLesson(lessonId, updates);
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: result.lessonId,
-            displayName: result.displayName,
-            isFavorite: result.isFavorite
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      const lessonSourceInputsPathMatch = /^\/api\/library\/lessons\/([^/]+)\/source-inputs$/.exec(url.pathname);
-      if (lessonSourceInputsPathMatch && req.method === "GET") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonSourceInputsPathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-
-        // The only route that returns saved source inputs. Listing and playback
-        // responses never include them, and nothing here is logged.
-        try {
-          const sourceInputs = await libraryStore.readLessonSourceInputs(lessonId);
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: sourceInputs.lessonId,
-            sourceInputs: {
-              schemaVersion: sourceInputs.schemaVersion,
-              input: sourceInputs.input,
-              practiceFormat: sourceInputs.practiceFormat,
-              practiceLength: sourceInputs.practiceLength,
-              ...(sourceInputs.mixedReview ? { mixedReview: sourceInputs.mixedReview } : {}),
-              ...(sourceInputs.studySelection ? { studySelection: sourceInputs.studySelection } : {}),
-              ...(sourceInputs.ownTextConfirmation ? { ownTextConfirmation: sourceInputs.ownTextConfirmation } : {})
-            }
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      const lessonRestorePathMatch = /^\/api\/library\/lessons\/([^/]+)\/restore-previous$/.exec(url.pathname);
-      if (lessonRestorePathMatch && req.method === "POST") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonRestorePathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-        // Switches the episode back to its retained previous version from disk.
-        // Nothing is generated, so no planner, model, or speech call is made.
-        try {
-          const result = await libraryStore.restorePreviousLessonVersion(lessonId);
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: result.lessonId,
-            sourceInputsAvailable: result.hasSourceInputs === true,
-            previousVersionAvailable: result.hasPreviousVersion === true
-          });
-        } catch (error) {
-          if (!sendLibraryApiError(res, error)) {
-            throw error;
-          }
-        }
-        return;
-      }
-
-      const lessonPlayPathMatch = /^\/api\/library\/lessons\/([^/]+)\/play$/.exec(url.pathname);
-      if (lessonPlayPathMatch && req.method === "POST") {
-        let lessonId;
-        try {
-          lessonId = decodeURIComponent(lessonPlayPathMatch[1]);
-        } catch (_error) {
-          sendJson(res, 400, {
-            status: "error",
-            retryable: false,
-            errorCodes: ["LIBRARY_INVALID_LESSON_ID"],
-            userMessage: "Lesson ID is invalid."
-          });
-          return;
-        }
-
-        try {
-          const result = await libraryStore.incrementLessonPlayCount(lessonId);
-          sendJson(res, 200, {
-            status: "ok",
-            lessonId: result.lessonId,
-            playCount: result.playCount
-          });
         } catch (error) {
           if (!sendLibraryApiError(res, error)) {
             throw error;
@@ -932,9 +539,15 @@ function createAppServer(options) {
           }
         }
 
-        if ((replaceLessonId?.startsWith("cloud-") || (!replaceLessonId && canonical))
-            && !checkLocalRequest(req, { isWrite: true, needsToken: true, token: getCloudLibraryRoutes().token }).ok) {
+        if (!checkLocalRequest(req, { isWrite: true, needsToken: true, token: contextToken }).ok) {
           sendJson(res, 403, { status: "error", userMessage: "Создание облачного занятия доступно только этой локальной странице." });
+          return;
+        }
+        try {
+          getCloudLibraryRoutes();
+        } catch (error) {
+          logInfo({ event: "cloud_library_unavailable", errorCode: (error && error.code) || "CLOUD_LIBRARY_CONFIG" });
+          sendJson(res, 503, { status: "error", userMessage: "Облачная библиотека недоступна. Проверьте настройку." });
           return;
         }
         let body;
@@ -990,22 +603,12 @@ function createAppServer(options) {
             sendJson(res, error.status === 409 ? 409 : 503, { status: "error", retryable: false, userMessage: "Облачная версия недоступна или изменилась. Создание не запущено." });
             return;
           }
-        } else if (replaceLessonId) {
-          // Fail before generating anything if the episode cannot receive it.
-          try {
-            replaceLessonId = (await libraryStore.getLessonVersionState(replaceLessonId)).lessonId;
-          } catch (error) {
-            if (!sendLibraryApiError(res, error)) {
-              throw error;
-            }
-            return;
-          }
-        }
+        } else if (replaceLessonId) return sendJson(res, 410, { status: "error", userMessage: "Занятие недоступно." });
         let creationBinding;
-        if (!replaceLessonId && canonical) {
+        if (!replaceLessonId) {
           try {
-            creationBinding = canonicalOnly ? await cloudLibraryService.requireLiveBinding() : await cloudLibraryService.getCreationBinding();
-            if (canonicalOnly && !creationBinding) throw new Error("Cloud consent required");
+            creationBinding = await cloudLibraryService.requireLiveBinding();
+            if (!creationBinding) throw new Error("Cloud consent required");
           } catch {
             sendJson(res, 409, { status: "error", retryable: false, userMessage: "Проверьте вход и согласие в облачной библиотеке. Создание не запущено." });
             return;
@@ -1080,6 +683,11 @@ function createAppServer(options) {
         return;
       }
 
+      if (url.pathname.startsWith("/api/")) {
+        sendJson(res, 404, { status: "error", message: "Not found" });
+        return;
+      }
+
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { status: "error", message: "Method not allowed" });
         return;
@@ -1096,11 +704,14 @@ function createAppServer(options) {
       sendJson(res, 500, { status: "error", message: "Internal server error" });
     }
   });
-  if (effectiveEnv.CLOUD_LIBRARY_ENABLED === "1") getCloudLibraryRoutes();
   // A signed-in cloud session lives only in memory: end it when the server stops.
   server.on("close", () => {
     if (cloudLibraryRoutes) cloudLibraryRoutes.close();
-    if (publishService?.closeAll) publishService.closeAll().catch(() => null);
+    if (cloudLibraryOwnerService?.closeAll) {
+      cloudLibraryOwnerService.closeAll().catch((error) => {
+        logInfo({ event: "cloud_library_session_close_failed", errorCode: (error && error.code) || "CLOUD_LIBRARY_SESSION_CLOSE" });
+      });
+    }
   });
   return server;
 }
@@ -1118,7 +729,14 @@ function startServer() {
   }
   // Services that still read process.env directly see the same resolved modes.
   Object.assign(process.env, runtime.effectiveEnv);
-  const server = createAppServer();
+  let server;
+  try {
+    server = createAppServer({ requireLibraryRuntime: true });
+  } catch (error) {
+    console.error("Сервер не запущен: " + error.message);
+    process.exitCode = 1;
+    return null;
+  }
   server.listen(port, () => {
     logInfo({ event: "server_started", port, appMode: runtime.appMode });
     console.log(`Сейчас: ${runtime.label}. Адрес: http://localhost:${port}/`);
@@ -1126,9 +744,7 @@ function startServer() {
       console.log(runtime.warning);
     }
     // Where episodes are saved, so an isolated run (LIBRARY_ROOT) is visibly not the everyday library.
-    console.log(process.env.CLOUD_LIBRARY_CUTOVER_APPROVED === "1"
-      ? `Облачная библиотека. Каталог подготовки: ${process.env.CLOUD_LIBRARY_CUTOVER_ROOT}`
-      : `Библиотека занятий: ${resolveLibraryRoot({ env: process.env, repoRoot: path.join(__dirname, "..") })}`);
+    console.log("Облачная библиотека: единый канонический каталог.");
     runtime.notes.forEach((note) => console.log(note));
     for (const entry of runtime.missingLiveConfig) {
       console.log(`Для рабочего режима не хватает: ${entry.label} (${entry.variables.join(", ")}).`);
@@ -1553,127 +1169,6 @@ function parseByteRange(rangeHeader, size) {
   return { start, end };
 }
 
-// Streams one MP3 with single-range support (what an audio element needs to seek).
-// 200 full, 206 partial, 416 for an unsatisfiable or malformed range; HEAD sends headers only.
-function serveAudioFile(req, res, filePath, size, revision) {
-  const baseHeaders = { "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes", "Cache-Control": "private, no-cache", ...(revision ? { "X-Episode-Revision": revision } : {}) };
-  // RFC 9110: a last-byte-pos at or past the end means "to the end"; only a start past the
-  // end is unsatisfiable. Players that ask for fixed-size chunks rely on this.
-  let rangeHeader = req.headers.range;
-  const open = typeof rangeHeader === "string" ? /^bytes=(\d+)-(\d+)$/.exec(rangeHeader.trim()) : null;
-  if (open && Number(open[1]) < size && Number(open[2]) >= size) {
-    rangeHeader = `bytes=${open[1]}-${size - 1}`;
-  }
-  const range = parseByteRange(rangeHeader, size);
-  if (range && range.invalid) {
-    res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${size}` });
-    res.end();
-    return;
-  }
-  const start = range ? range.start : 0;
-  const end = range ? range.end : size - 1;
-  res.writeHead(range ? 206 : 200, {
-    ...baseHeaders,
-    "Content-Length": size === 0 ? 0 : end - start + 1,
-    ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {})
-  });
-  if (req.method === "HEAD" || size === 0) {
-    res.end();
-    return;
-  }
-  // pipeline closes the file when the client aborts (an audio element does so on every seek).
-  pipeline(fs.createReadStream(filePath, { start, end }), res, () => {});
-}
-
-async function serveArtifact(req, res, pathname, artifactStore) {
-  const match = /^\/artifacts\/([^/]+)\/(lesson\.mp3|lesson\.txt)$/.exec(pathname);
-  if (!match) {
-    sendJson(res, 404, {
-      status: "error",
-      retryable: false,
-      errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
-      userMessage: "Artifact not found.",
-      errorMessage: "Artifact path format is invalid."
-    });
-    return;
-  }
-
-  const requestId = match[1];
-  const fileName = match[2];
-
-  let artifact;
-  try {
-    artifact = await artifactStore.statArtifact(requestId, fileName);
-  } catch (_error) {
-    sendJson(res, 404, {
-      status: "error",
-      retryable: false,
-      errorCodes: [ERROR_CODES.ARTIFACT_NOT_FOUND],
-      userMessage: "Artifact not found.",
-      errorMessage: extractErrorMessage(_error)
-    });
-    return;
-  }
-
-  if (fileName === "lesson.txt") {
-    res.writeHead(200, {
-      "Content-Type": artifact.contentType,
-      "Content-Length": artifact.stat.size,
-      "Content-Disposition": `attachment; filename="${DEFAULT_SCRIPT_FALLBACK_NAME}"`
-    });
-    if (req.method === "HEAD") {
-      res.end();
-      return;
-    }
-    fs.createReadStream(artifact.filePath).pipe(res);
-    return;
-  }
-
-  const parsedRange = parseByteRange(req.headers.range, artifact.stat.size);
-  if (parsedRange && parsedRange.invalid) {
-    res.writeHead(416, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Content-Range": `bytes */${artifact.stat.size}`,
-      "Accept-Ranges": "bytes"
-    });
-    res.end(JSON.stringify({
-      status: "error",
-      retryable: false,
-      errorCodes: [ERROR_CODES.ARTIFACT_INVALID_RANGE],
-      userMessage: "Requested byte range is invalid."
-    }));
-    return;
-  }
-
-  if (parsedRange) {
-    const start = parsedRange.start;
-    const end = parsedRange.end;
-    res.writeHead(206, {
-      "Content-Type": artifact.contentType,
-      "Content-Range": `bytes ${start}-${end}/${artifact.stat.size}`,
-      "Accept-Ranges": "bytes",
-      "Content-Length": end - start + 1
-    });
-    if (req.method === "HEAD") {
-      res.end();
-      return;
-    }
-    fs.createReadStream(artifact.filePath, { start, end }).pipe(res);
-    return;
-  }
-
-  res.writeHead(200, {
-    "Content-Type": artifact.contentType,
-    "Content-Length": artifact.stat.size,
-    "Accept-Ranges": "bytes"
-  });
-  if (req.method === "HEAD") {
-    res.end();
-    return;
-  }
-  fs.createReadStream(artifact.filePath).pipe(res);
-}
-
 async function readJsonBody(req, maxBytes) {
   const parsed = await readJsonBodyWithMetadata(req, maxBytes);
   return parsed.body;
@@ -1683,15 +1178,27 @@ async function readJsonBodyWithMetadata(req, maxBytes) {
   const chunks = [];
   let total = 0;
 
-  for await (const chunk of req) {
-    total += chunk.length;
-    if (total > maxBytes) {
-      const err = new Error("Request body exceeds size limit.");
-      err.code = "REQUEST_BODY_TOO_LARGE";
-      throw err;
-    }
-    chunks.push(chunk);
-  }
+  // Keep the response socket open on a size violation. The default async
+  // iterator destroys it when throwing before the request has ended.
+  await new Promise((resolve, reject) => {
+    let oversized = false;
+    req.on("error", reject);
+    req.on("aborted", () => reject(new Error("Request aborted.")));
+    req.on("data", chunk => {
+      if (oversized) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        oversized = true;
+        chunks.length = 0;
+        const err = new Error("Request body exceeds size limit.");
+        err.code = "REQUEST_BODY_TOO_LARGE";
+        reject(err);
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    req.on("end", resolve);
+  });
 
   const raw = Buffer.concat(chunks).toString("utf8");
   if (!raw) {

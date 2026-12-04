@@ -5,6 +5,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 
+const { createCloudFixture, ownerHeaders, commitPending } = require("./support/cloudFixture");
 const { createAppServer } = require("../../server/index");
 const { createGenerateLessonService } = require("../../server/generation/generateLessonService");
 const { createArtifactStore } = require("../../server/generation/artifactStore");
@@ -220,7 +221,8 @@ function injectedPlanner(autoSelectedFormat) {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-function httpRequest(port, method, route, body) {
+async function httpRequest(port, method, route, body) {
+  const headers = method === "POST" ? await ownerHeaders(port) : {};
   return new Promise((resolve, reject) => {
     const req = require("node:http").request(
       {
@@ -228,7 +230,7 @@ function httpRequest(port, method, route, body) {
         port,
         path: route,
         method,
-        headers: typeof body === "string" ? { "Content-Type": "application/json" } : {}
+        headers
       },
       (res) => {
         const chunks = [];
@@ -258,9 +260,10 @@ async function withTempDirs(fn) {
 // Build a server whose universal route uses the ACTUAL finalized generation
 // service (mock generation, mock speech), real artifact store, real library
 // store, and the real orchestrator/adapter/executor over the supplied planner.
-function buildServerOptions({ artifactRoot, libraryRoot, planner, env }) {
+async function buildServerOptions({ artifactRoot, libraryRoot, planner, env }) {
   const artifactStore = createArtifactStore({ artifactRoot });
   const libraryStore = createLibraryStore({ libraryRoot });
+  const cloud = await createCloudFixture(path.dirname(libraryRoot), libraryStore);
 
   const generationService = createGenerateLessonService(env, {
     adapter: buildProgressivePass1Adapter(),
@@ -284,6 +287,8 @@ function buildServerOptions({ artifactRoot, libraryRoot, planner, env }) {
   // (episodeGenerationService), plus the same artifact and library store the
   // universal route persists into.
   return {
+    ...cloud,
+    env: { APP_MODE: "mock" },
     episodeGenerationService: generationService,
     artifactStore,
     libraryStore,
@@ -331,7 +336,7 @@ for (const format of EXPLICIT_FORMATS) {
   test(`universal pipeline produces a real ${format} episode end to end`, async () => {
     await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
       const planner = injectedPlanner(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
-      const options = buildServerOptions({
+      const options = await buildServerOptions({
         artifactRoot,
         libraryRoot,
         planner,
@@ -371,11 +376,12 @@ for (const format of EXPLICIT_FORMATS) {
         assert.equal(planner.calls.count, 1);
 
         // Saved library entry exists and can be loaded as a playable episode.
-        const listRes = await httpRequest(port, "GET", "/api/library/lessons");
+        await commitPending(options.cloudLibraryService);
+        const listRes = await httpRequest(port, "GET", "/api/library/episodes");
         const listPayload = JSON.parse(listRes.body);
         assert.equal(listPayload.status, "ok");
-        assert.equal(listPayload.lessons.length, 1);
-        const lessonId = listPayload.lessons[0].lessonId;
+        assert.equal(listPayload.episodes.length, 1);
+        const lessonId = listPayload.episodes[0].id;
 
         const lessonRes = await httpRequest(port, "GET", `/api/library/lessons/${encodeURIComponent(lessonId)}`);
         assert.equal(lessonRes.statusCode, 200, lessonRes.body);
@@ -472,7 +478,7 @@ for (const format of EXPLICIT_FORMATS) {
 test("an Auto universal request lets the injected planner select the format", async () => {
   await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
     const planner = injectedPlanner(PRACTICE_FORMAT_IDS.DIALOGUE_PRACTICE);
-    const options = buildServerOptions({
+    const options = await buildServerOptions({
       artifactRoot,
       libraryRoot,
       planner,
@@ -507,7 +513,7 @@ test("an Auto universal request lets the injected planner select the format", as
 test("an Auto request whose plan selects active_production_drill reaches that generator", async () => {
   await withTempDirs(async ({ artifactRoot, libraryRoot }) => {
     const planner = injectedPlanner(PRACTICE_FORMAT_IDS.ACTIVE_PRODUCTION_DRILL);
-    const options = buildServerOptions({
+    const options = await buildServerOptions({
       artifactRoot,
       libraryRoot,
       planner,

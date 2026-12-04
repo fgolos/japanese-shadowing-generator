@@ -132,6 +132,66 @@ test("leaving the page while an episode is being created asks first; otherwise t
   });
 });
 
+test("the real generator sends the Cloud Library token and saves a synthetic cloud-owned lesson", async () => {
+  const binding = {
+    projectId: "https://synthetic.invalid",
+    ownerId: "11111111-1111-4111-8111-111111111111",
+    consentId: "22222222-2222-4222-8222-222222222222",
+    acceptedAt: new Date().toISOString()
+  };
+  const events = [];
+  const cloudLibraryService = {
+    status: async () => ({ configured: true, consentAccepted: true, session: { signedIn: true } }),
+    requireLiveBinding: async () => binding,
+    saveWithEpisodeIntent: async (lessonId, options, save) => {
+      events.push(["intent", lessonId, options.binding]);
+      return { binding, result: await save(binding) };
+    },
+    stageEpisode: async ({ lessonId }) => { events.push(["stage", lessonId]); return { status: "pending" }; }
+  };
+  const pkg = require("./support/shellHarness").episodePackage({ title: "Синтетическое занятие" });
+  const requestId = "synthetic-cloud-create";
+  await withServer(async ({ open, origin, store }) => {
+    const page = await open("/create");
+    await waitFor(() => !page.$("#studyContextPracticeBtn").disabled, "the generator form");
+    page.$("#universalTextInput").value = "練習の依頼";
+    page.$("#universalTextInput").dispatchEvent(new page.dom.window.Event("input", { bubbles: true }));
+    page.$("#generateBtn").click();
+
+    await waitFor(() => page.fetches.some(call => call.url.includes("/api/generate-episode?streamProgress=1"))
+      || !page.$("#errorPanel").hidden, "the generator request");
+    await waitFor(() => events.some(([event]) => event === "stage"), "the synthetic cloud save");
+    await waitFor(() => page.$("#progressPanel").hidden, "the generation result");
+    assert.match(page.$("#errorPanel").textContent, /Занятие сохранено для передачи/);
+    assert.ok(events.some(([event]) => event === "stage"), JSON.stringify(events));
+    const status = await (await fetch(origin + "/api/cloud-library/status")).json();
+    const generateCall = page.fetches.find(call => call.url.includes("/api/generate-episode?streamProgress=1"));
+    assert.ok(generateCall, "the real generator page posted to the universal endpoint");
+    assert.equal(generateCall.headers["x-cloud-library-token"], status.token);
+    const [, lessonId, intentBinding] = events.find(([event]) => event === "intent");
+    assert.equal(intentBinding.ownerId, binding.ownerId);
+    assert.deepEqual(events.find(([event]) => event === "stage"), ["stage", lessonId]);
+    assert.equal(await store.isCloudLibraryOwned(lessonId), true);
+  }, {
+    env: { APP_MODE: "mock", EPISODE_PLANNER_MODE: "mock", GENERATION_MODE: "mock", SPEECH_MODE: "mock" },
+    cloudLibraryService,
+    plannedEpisodeOrchestrator: {
+      async generate() {
+        return { ok: true, generationResult: {
+          status: "ok", requestId, generationResult: pkg.generationResult,
+          audio: { url: `/artifacts/${requestId}/lesson.mp3` },
+          script: { url: `/artifacts/${requestId}/lesson.txt` },
+          sync: pkg.sync, diagnostics: pkg.diagnostics, validationMeta: pkg.validationMeta
+        } };
+      }
+    },
+    artifactStore: {
+      cleanupExpiredArtifacts: async () => {},
+      getArtifactPaths: () => ({ mp3Path: __filename, scriptPath: __filename })
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Moving around the page while an episode is being created
 // ---------------------------------------------------------------------------
@@ -217,7 +277,8 @@ test("while an episode is being created, navigation to My lessons is blocked wit
     assert.equal(sent.input.text, text);
 
     held.go();
-    await waitFor(() => page.$("#progressPanel").hidden && page.$("#errorPanel").hidden, "the result handoff");
+    await waitFor(() => page.$("#progressPanel").hidden
+      && page.$("#errorPanel").textContent.includes("Занятие сохранено для передачи"), "the cloud handoff");
     assert.equal(held.requests.length, 1, "still one request");
     assert.equal(page.$("#generationNavigationNotice").hidden, true);
     assert.equal(page.$("#backToLessonsLink").getAttribute("href"), "/app/#/lessons");

@@ -49,7 +49,8 @@ test("the browser generates only through the universal pipeline: new episodes an
   assert.match(source, /fetch\("\/api\/generate-episode\?streamProgress=1"/);
   // Regenerating an episode sends the same universal request to that episode's
   // regenerate route, which runs the same pipeline.
-  assert.match(source, /"\/api\/library\/lessons\/" \+ encodeURIComponent\(regenerateLessonId\) \+ "\/regenerate\?streamProgress=1"/);
+  assert.match(source, /"\/api\/library\/lessons\/" \+ encodeURIComponent\(regenerateLessonId\) \+ "\/regenerate\?streamProgress=1&rev="/);
+  assert.doesNotMatch(source, /"\/api\/library\/lessons\/" \+ encodeURIComponent\(regenerateLessonId\) \+ "\/regenerate\?streamProgress=1"/);
   // The retired legacy generation endpoint is never fetched.
   assert.equal(source.includes("/api/generate-lesson"), false);
 });

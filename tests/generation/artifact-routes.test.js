@@ -40,7 +40,7 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("artifact routes serve mp3 full/range and txt", async () => {
+test("even existing generated artifacts are not exposed through staging HTTP paths", async () => {
   const root = makeTempDir("artifact-routes-");
   const artifactStore = createArtifactStore({ artifactRoot: root });
 
@@ -56,39 +56,11 @@ test("artifact routes serve mp3 full/range and txt", async () => {
   const port = server.address().port;
 
   try {
-    const full = await httpRequest(port, "GET", "/artifacts/route123456/lesson.mp3");
-    assert.equal(full.statusCode, 200);
-    assert.equal(full.headers["content-type"], "audio/mpeg");
-    assert.equal(full.bodyBuffer.length, 6);
-
-    const ranged = await httpRequest(
-      port,
-      "GET",
-      "/artifacts/route123456/lesson.mp3",
-      undefined,
-      { Range: "bytes=1-3" }
-    );
-    assert.equal(ranged.statusCode, 206);
-    assert.equal(ranged.headers["content-range"], "bytes 1-3/6");
-    assert.equal(ranged.headers["accept-ranges"], "bytes");
-    assert.equal(Number(ranged.headers["content-length"]), 3);
-    assert.deepEqual(Array.from(ranged.bodyBuffer), [20, 30, 40]);
-
-    const invalidRange = await httpRequest(
-      port,
-      "GET",
-      "/artifacts/route123456/lesson.mp3",
-      undefined,
-      { Range: "bytes=100-101" }
-    );
-    assert.equal(invalidRange.statusCode, 416);
-    assert.equal(invalidRange.headers["content-range"], "bytes */6");
-
-    const txt = await httpRequest(port, "GET", "/artifacts/route123456/lesson.txt");
-    assert.equal(txt.statusCode, 200);
-    assert.equal(txt.headers["content-type"], "text/plain; charset=utf-8");
-    assert.equal(String(txt.headers["content-disposition"]).includes("attachment"), true);
-    assert.equal(txt.bodyText, "script line");
+    for (const [file, headers] of [["lesson.mp3", {}], ["lesson.mp3", { Range: "bytes=1-3" }], ["lesson.txt", {}]]) {
+      const result = await httpRequest(port, "GET", `/artifacts/route123456/${file}`, undefined, headers);
+      assert.equal(result.statusCode, 404);
+      assert.doesNotMatch(result.bodyText, /script line/);
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

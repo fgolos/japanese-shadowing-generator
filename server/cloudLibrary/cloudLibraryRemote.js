@@ -1,6 +1,6 @@
 "use strict";
 
-// The publisher's whole view of the Supabase project, over plain HTTPS with the publishable key and
+// The owner's view of the Supabase project, over plain HTTPS with the publishable key and
 // the owner's own short-lived session. There is no other credential: no service-role or secret key,
 // no database password. The same account, and therefore the same row-level-security permissions,
 // is used on the PC and on the phone; this module is what makes the PC side able to write.
@@ -11,17 +11,14 @@
 const lite = require("../../listener/js/supabase-lite.js");
 const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
-const { ORIGINAL_FILES } = require("../cloudLibrary/cloudLibraryPackage");
-const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("../cloudLibrary/catalogPointer");
-const {
-  BUCKET, CODES, PublishError, isManagedId, sha256Hex
-} = require("./common");
+const { ORIGINAL_FILES } = require("./cloudLibraryPackage");
+const { validPointer, hasExpectedPointer, catalogConflict, preflight } = require("./catalogPointer");
+const { CODES, CloudLibraryError, sha256Hex } = require("./cloudLibraryCommon");
 
 const CATALOG_COLUMNS = Object.freeze([
   "id", "revision", "title", "goal", "intent", "lesson_number", "current_topic_ids", "review_topic_ids", "requested_topic_ids",
   "coverage_basis", "coverage_verified", "duration_sec", "created_at", "published_at", "audio_path", "audio_bytes", "audio_sha256"
 ]);
-const TRANSCRIPT_COLUMNS = Object.freeze(["episode_id", "revision", "body_sha256", "body_bytes", "has_sync"]);
 const PAGE_SIZE = 100;
 const MAX_PAGES = 200;
 const JSON_MAX_BYTES = 8 * 1024 * 1024;
@@ -31,12 +28,12 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const REV = /^[0-9a-f]{64}$/;
 const FILE_LIMIT = 50 * 1024 * 1024;
 const PACKAGE_LIMIT = 128 * 1024 * 1024;
-const invalidLibrary = () => { throw new PublishError(CODES.PRECONDITION, "Cloud library package failed verification."); };
+const invalidLibrary = () => { throw new CloudLibraryError(CODES.PRECONDITION, "Cloud library package failed verification."); };
 function libraryResponseError(r, commit = false) {
   const body = r.json();
-  if (r.status === 401 || r.status === 403) return new PublishError(CODES.DENIED, "Cloud library access denied.");
+  if (r.status === 401 || r.status === 403) return new CloudLibraryError(CODES.DENIED, "Cloud library access denied.");
   if ([402, 413, 429, 507].includes(r.status) || (body?.code === "23514" && body.message === "LIBRARY_PACKAGE_TOO_LARGE")) {
-    return new PublishError(CODES.TOO_LARGE, "Cloud library quota or transfer limit reached.");
+    return new CloudLibraryError(CODES.TOO_LARGE, "Cloud library quota or transfer limit reached.");
   }
   // PostgREST maps SQLSTATE to HTTP status. A generic serialization error (or
   // a generic HTTP 409) is not evidence that the catalog changed.
@@ -45,7 +42,7 @@ function libraryResponseError(r, commit = false) {
       ["LIBRARY_OPERATION_CONFLICT", "LIBRARY_REVISION_CONFLICT", "LIBRARY_TRANSCRIPT_CONFLICT", "LIBRARY_CATALOG_CONFLICT"].includes(body.message)) {
     return Object.assign(new Error("Immutable cloud library data conflicts with this operation."), { code: "CLOUD_LIBRARY_IMMUTABLE_CONFLICT" });
   }
-  if (r.status >= 500) return new PublishError(CODES.NETWORK, "Cloud library service unavailable.");
+  if (r.status >= 500) return new CloudLibraryError(CODES.NETWORK, "Cloud library service unavailable.");
   return null;
 }
 function safeLibraryFile(name) {
@@ -90,7 +87,7 @@ async function readLimited(response, maxBytes) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     try { await response.body.cancel(); } catch { /* already closed */ }
-    throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+    throw new CloudLibraryError(CODES.TOO_LARGE, "The server sent more data than expected.");
   }
   if (!response.body) return Buffer.alloc(0);
   const chunks = [];
@@ -102,7 +99,7 @@ async function readLimited(response, maxBytes) {
     total += value.length;
     if (total > maxBytes) {
       try { await reader.cancel(); } catch { /* ignore */ }
-      throw new PublishError(CODES.TOO_LARGE, "The server sent more data than expected.");
+      throw new CloudLibraryError(CODES.TOO_LARGE, "The server sent more data than expected.");
     }
     chunks.push(Buffer.from(value));
   }
@@ -133,18 +130,23 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       unknown_key: "SUPABASE_PUBLISHABLE_KEY does not look like a Supabase publishable key (sb_publishable_...).",
       bad_url: "SUPABASE_URL must be the project's https://<ref>.supabase.co address, with nothing after it."
     };
-    throw new PublishError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
+    throw new CloudLibraryError(CODES.CONFIG, messages[error && error.code] || "The Supabase connection settings are not valid.");
   }
-  if (preparedIdentity && base !== preparedIdentity.projectId) throw new PublishError(CODES.CONFIG, "Project differs from verified cutover.");
+  if (preparedIdentity && base !== preparedIdentity.projectId) throw new CloudLibraryError(CODES.CONFIG, "Project differs from the verified runtime.");
   const rawFetch = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  if (!rawFetch) throw new PublishError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
+  if (!rawFetch) throw new CloudLibraryError(CODES.CONFIG, "fetch is not available (Node 18 or newer is required).");
   const clean = typeof scrub === "function" ? scrub : (text) => String(text);
   const shortTimeout = requestTimeoutMs || REQUEST_TIMEOUT_MS;
   const longTimeout = transferTimeoutMs || TRANSFER_TIMEOUT_MS;
 
   // Every call to the server goes through here: no redirects, a timeout, and network failures
   // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
-  const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  const guarded = (target, init, timeoutMs) => {
+    if (target === `${base}/auth/v1/token?grant_type=refresh_token` && persistentStore?.canRefresh && !persistentStore.canRefresh()) {
+      throw new CloudLibraryError(CODES.NETWORK, "Open the app in the browser to refresh the remembered session.");
+    }
+    return rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  };
   const newClient = (store) => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout), store, now });
   let client = newClient();
   let memorySession = null;
@@ -159,9 +161,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { refresh: true });
         } catch {
-          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be updated in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be updated in the browser.");
         }
-        if (persisted === false) throw new PublishError(CODES.AUTH, "The remembered sign-in has expired.");
+        if (persisted === false) throw new CloudLibraryError(CODES.AUTH, "The remembered sign-in has expired.");
       }
       memorySession = session;
     },
@@ -169,27 +171,27 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   };
   let sessionEpoch = randomUUID();
   const checkEpoch = epoch => {
-    if (epoch !== sessionEpoch) throw new PublishError(CODES.AUTH, "The owner session changed.");
+    if (epoch !== sessionEpoch) throw new CloudLibraryError(CODES.AUTH, "The owner session changed.");
   };
 
   async function currentSession() {
     try {
       return await client.getSession();
     } catch (error) {
-      if (error instanceof PublishError) throw error;
+      if (error instanceof CloudLibraryError) throw error;
       if (error && (error.code === "network" || [408, 425, 429].includes(error.status) || error.status >= 500)) {
-        throw new PublishError(CODES.NETWORK, "Supabase is temporarily unavailable; the remembered sign-in was kept.");
+        throw new CloudLibraryError(CODES.NETWORK, "Supabase is temporarily unavailable; the remembered sign-in was kept.");
       }
       if (error && [400, 401, 403].includes(error.status)) {
-        throw new PublishError(CODES.AUTH, "The Supabase sign-in is no longer valid.");
+        throw new CloudLibraryError(CODES.AUTH, "The Supabase sign-in is no longer valid.");
       }
-      throw new PublishError(CODES.HTTP, "The Supabase sign-in could not be checked.");
+      throw new CloudLibraryError(CODES.HTTP, "The Supabase sign-in could not be checked.");
     }
   }
 
   async function token() {
     const session = await currentSession();
-    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
+    if (!session) throw new CloudLibraryError(CODES.AUTH, "The sign-in session is not available. Run the command again.");
     return session.access_token;
   }
 
@@ -201,14 +203,14 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     try {
       response = await guarded(`${base}${path}`, { method, headers: finalHeaders, body }, long ? longTimeout : shortTimeout);
     } catch {
-      throw new PublishError(CODES.NETWORK, "The connection to Supabase failed or timed out. Nothing was lost: run plan again, then apply.");
+      throw new CloudLibraryError(CODES.NETWORK, "The connection to Supabase failed or timed out. Nothing was lost: run plan again, then apply.");
     }
     let bytes;
     try {
       bytes = await readLimited(response, maxBytes);
     } catch (error) {
-      if (error instanceof PublishError) throw error;
-      throw new PublishError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
+      if (error instanceof CloudLibraryError) throw error;
+      throw new CloudLibraryError(CODES.NETWORK, "The connection to Supabase was interrupted while reading the answer.");
     }
     checkEpoch(epoch);
     return { status: response.status, ok: response.ok, headers: response.headers, bytes, json: () => parseJson(bytes) };
@@ -221,12 +223,8 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   };
   const denied = (r) => r.status === 401 || r.status === 403;
   const fail = (what, r) => {
-    if (denied(r)) return new PublishError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
-    return new PublishError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
-  };
-  const looksMissing = (r) => {
-    const body = r.json() || {};
-    return r.status === 404 || String(body.statusCode) === "404" || /not.?found/i.test(String(body.error || body.message || ""));
+    if (denied(r)) return new CloudLibraryError(CODES.DENIED, `Supabase refused ${what} (${r.status}). Is this the owner account, and are the migrations applied?`);
+    return new CloudLibraryError(CODES.HTTP, `Supabase could not ${what} (${clean(reason(r))}).`);
   };
   const looksDuplicate = (r) => {
     const body = r.json() || {};
@@ -242,15 +240,15 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
       checkEpoch(epoch);
       return { userId: session.user && session.user.id };
     } catch (error) {
-      if (error && error.status === 400) throw new PublishError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
-      if (error && error.code === "network") throw new PublishError(CODES.NETWORK, "Cannot reach Supabase to sign in. Check SUPABASE_URL and the connection.");
-      throw new PublishError(CODES.AUTH, `Sign-in failed (${(error && (error.status || error.code)) || "error"}).`);
+      if (error && error.status === 400) throw new CloudLibraryError(CODES.AUTH, "Sign-in was refused: wrong e-mail address or password.");
+      if (error && error.code === "network") throw new CloudLibraryError(CODES.NETWORK, "Cannot reach Supabase to sign in. Check SUPABASE_URL and the connection.");
+      throw new CloudLibraryError(CODES.AUTH, `Sign-in failed (${(error && (error.status || error.code)) || "error"}).`);
     }
   }
 
   async function persistVerifiedSession({ explicitSignIn = false, previousSession = null } = {}) {
     const session = await currentSession();
-    if (!session) throw new PublishError(CODES.AUTH, "The sign-in session is not available.");
+    if (!session) throw new CloudLibraryError(CODES.AUTH, "The sign-in session is not available.");
     if (persistentStore) {
       const unchanged = previousSession &&
         previousSession.access_token === session.access_token &&
@@ -260,9 +258,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { explicitSignIn, refresh: !explicitSignIn });
         } catch {
-          throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in the browser.");
         }
-        if (persisted === false) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+        if (persisted === false) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in the browser.");
       }
       persistenceVerified = true;
     }
@@ -270,6 +268,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   const signOut = async ({ clearPersistent = true } = {}) => {
+    // The owner service has detached the session before logout. Refresh here,
+    // while the browser can still acknowledge it, if remote revocation needs it.
+    if (clearPersistent && persistentStore?.canRefresh?.()) {
+      try { await currentSession(); } catch { /* still clear the local session */ }
+    }
     const old = client;
     client = newClient(memoryStore);
     sessionEpoch = randomUUID();
@@ -281,11 +284,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     try { await old.signOut(); } catch (error) { remoteError = error; }
     memorySession = null;
     if (clearError && remoteError) {
-      throw new PublishError(CODES.LOGOUT_INCOMPLETE, "The remembered sign-in could not be removed from protected storage, and Supabase did not confirm remote sign-out.");
+      throw new CloudLibraryError(CODES.LOGOUT_INCOMPLETE, "The remembered sign-in could not be removed from protected storage, and Supabase did not confirm remote sign-out.");
     }
-    if (clearError) throw new PublishError(CODES.STORAGE, "The remembered sign-in could not be removed from protected storage.");
+    if (clearError) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be removed from protected storage.");
     if (remoteError) {
-      throw new PublishError(CODES.REMOTE_SIGNOUT, "Local sign-in credentials were cleared, but Supabase did not confirm remote sign-out.");
+      throw new CloudLibraryError(CODES.REMOTE_SIGNOUT, "Local sign-in credentials were cleared, but Supabase did not confirm remote sign-out.");
     }
   };
 
@@ -303,237 +306,52 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const r = await call("GET", "/rest/v1/app_owner?select=user_id");
     if (!r.ok) {
       if (r.status === 408 || r.status === 425 || r.status === 429 || r.status >= 500) {
-        throw new PublishError(CODES.NETWORK, "The project owner could not be checked because Supabase is temporarily unavailable.");
+        throw new CloudLibraryError(CODES.NETWORK, "The project owner could not be checked because Supabase is temporarily unavailable.");
       }
       throw fail("check the owner record", r);
     }
     const rows = r.json();
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== userId ||
       (preparedIdentity && preparedIdentity.ownerId !== userId)) {
-      throw new PublishError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
+      throw new CloudLibraryError(CODES.NOT_OWNER, "This account is not the project's owner (public.app_owner). Nothing was changed.");
     }
   }
 
   // A whole table, page by page. Completeness is PROVEN from the server's own total, never assumed: a short page,
   // a server-side row cap or a table that changes while it is read all end in an error, so a diff can never be
   // computed from a partial list. `noun` only words the error messages.
-  async function listAllRows(resource, columns, order, noun, keyOf, { allowMissing = false } = {}) {
+  async function listAllRows(resource, columns, order, noun, keyOf) {
     const rows = [];
     let total = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const r = await call("GET", `/rest/v1/${resource}?select=${columns.join(",")}&order=${order}&limit=${PAGE_SIZE}&offset=${rows.length}`, { headers: { Prefer: "count=exact" } });
-      if (!r.ok && allowMissing && tableMissing(r)) return null;
       if (!r.ok) throw fail(`read the ${noun}`, r);
       const batch = r.json();
       const range = parseContentRange(r.headers.get("content-range"));
       if (!Array.isArray(batch) || !range) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, `Supabase did not report the ${noun} size, so completeness cannot be proven. Nothing was changed.`);
+        throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `Supabase did not report the ${noun} size, so completeness cannot be proven. Nothing was changed.`);
       }
-      if (total !== null && range.total !== total) throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} changed while it was being read. Run the command again.`);
+      if (total !== null && range.total !== total) throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} changed while it was being read. Run the command again.`);
       total = range.total;
       rows.push(...batch);
       if (rows.length === total) break;
       if (batch.length === 0 || rows.length > total) {
-        throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing stopped before its reported size. Nothing was changed.`);
+        throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} listing stopped before its reported size. Nothing was changed.`);
       }
     }
     if (total === null || rows.length !== total || new Set(rows.map((row) => row && keyOf(row))).size !== rows.length) {
-      throw new PublishError(CODES.INCOMPLETE_LISTING, `The ${noun} listing is incomplete or inconsistent. Nothing was changed.`);
+      throw new CloudLibraryError(CODES.INCOMPLETE_LISTING, `The ${noun} listing is incomplete or inconsistent. Nothing was changed.`);
     }
     return rows;
-  }
-
-  async function listCatalog() {
-    const rows = await listAllRows("episodes", CATALOG_COLUMNS, "id.asc", "catalog", (row) => row.id);
-    for (const row of rows) {
-      if (!row || typeof row.id !== "string" || typeof row.revision !== "string" || typeof row.audio_path !== "string") {
-        throw new PublishError(CODES.BAD_RESPONSE, "A catalog row has an unexpected shape.");
-      }
-    }
-    return rows;
-  }
-
-  // The table of texts is created by its own migration. Not being there is an answer, not a failure: the caller
-  // decides whether that matters (it does when a text would be published).
-  const tableMissing = (r) => looksMissing(r) || /PGRST205|42P01/.test(String((r.json() || {}).code || ""));
-
-  // What texts exist, WITHOUT their bodies: episode, revision, size, hash, whether it carries timings.
-  async function listTranscripts({ backup = false } = {}) {
-    const columns = backup ? [...TRANSCRIPT_COLUMNS, "published_at"] : TRANSCRIPT_COLUMNS;
-    const rows = await listAllRows("episode_transcripts", columns, "episode_id.asc,revision.asc", "text list", (row) => `${row.episode_id}|${row.revision}`, { allowMissing: true });
-    if (rows === null) return { available: false, rows: [] };
-    for (const row of rows) {
-      if (!row || typeof row.episode_id !== "string" || typeof row.revision !== "string" || typeof row.body_sha256 !== "string") {
-        throw new PublishError(CODES.BAD_RESPONSE, "A text row has an unexpected shape.");
-      }
-    }
-    return { available: true, rows };
-  }
-
-  // One text with its body, to prove what is stored is what was approved.
-  async function downloadTranscript(episodeId, revision) {
-    const r = await call("GET", `/rest/v1/episode_transcripts?select=body,body_sha256,has_sync&${filterQuery({ episode_id: episodeId, revision })}`);
-    if (!r.ok) throw fail("read a text back for verification", r);
-    const rows = r.json();
-    return Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
-  }
-
-  // Does the object exist, and how big is it? One byte is requested, never the file.
-  async function statObject(path) {
-    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { headers: { Range: "bytes=0-0" }, maxBytes: 4096 }).catch((error) => {
-      // A server that ignores Range sends the whole file: the size is in its header, the body is not needed.
-      if (error instanceof PublishError && error.code === CODES.TOO_LARGE) return { tooLarge: true };
-      throw error;
-    });
-    if (r.tooLarge) return { exists: true, size: null };
-    if (r.status === 206) {
-      const range = parseContentRange(r.headers.get("content-range"));
-      if (!range) throw new PublishError(CODES.BAD_RESPONSE, "The object answered a range request without a size.");
-      return { exists: true, size: range.total };
-    }
-    if (r.ok) return { exists: true, size: r.bytes.length };
-    if (looksMissing(r)) return { exists: false, size: null };
-    throw fail("look at an object", r);
-  }
-
-  async function downloadObject(path, maxBytes) {
-    const r = await call("GET", `/storage/v1/object/authenticated/${BUCKET}/${encodePath(path)}`, { maxBytes, long: true });
-    if (r.ok) return r.bytes;
-    if (looksMissing(r)) throw new PublishError(CODES.VERIFY_FAILED, "The uploaded object cannot be read back.");
-    throw fail("download an object for verification", r);
-  }
-
-  // Never an upsert: an existing object is reported, not overwritten.
-  async function uploadObject(path, bytes) {
-    const r = await call("POST", `/storage/v1/object/${BUCKET}/${encodePath(path)}`, {
-      headers: { "Content-Type": "audio/mpeg", "x-upsert": "false" }, body: bytes, long: true
-    });
-    if (r.ok) return { created: true };
-    if (looksDuplicate(r)) return { created: false };
-    throw fail("accept the upload", r);
   }
 
   const jsonHeaders = { "Content-Type": "application/json", Prefer: "return=representation" };
   const filterQuery = (filters) => Object.entries(filters).map(([name, value]) => `${encodeURIComponent(name)}=eq.${encodeURIComponent(value)}`).join("&");
 
-  async function insertRow(row) {
-    const r = await call("POST", "/rest/v1/episodes", { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (r.ok) return { inserted: true };
-    if (looksDuplicate(r)) return { inserted: false };
-    throw fail("insert the catalog row", r);
-  }
-
-  // A write that must match the row's current state (the filters). Zero matching rows is not an
-  // error of the request but a failed precondition: somebody else changed the row.
-  async function patchRow(filters, patch) {
-    const r = await call("PATCH", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
-    if (!r.ok) throw fail("update the catalog row", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  async function deleteRow(filters) {
-    const r = await call("DELETE", `/rest/v1/episodes?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
-    if (!r.ok) throw fail("delete the catalog row", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  // The text table. A missing table here is a migration that was not applied, said so in plain words.
-  const textFail = (what, r) => (tableMissing(r)
-    ? new PublishError(CODES.MIGRATION, "The text table does not exist in Supabase. Apply supabase/migrations/20261121000100_episode_transcripts.sql in the SQL editor, then plan again. Nothing was changed.")
-    : fail(what, r));
-
-  async function insertTranscript(row) {
-    const r = await call("POST", "/rest/v1/episode_transcripts", { headers: jsonHeaders, body: JSON.stringify(row) });
-    if (r.ok) return { inserted: true };
-    if (looksDuplicate(r)) return { inserted: false };
-    throw textFail("insert the text", r);
-  }
-
-  async function patchTranscript(filters, patch) {
-    const r = await call("PATCH", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: jsonHeaders, body: JSON.stringify(patch) });
-    if (!r.ok) throw textFail("update the text", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  async function deleteTranscripts(filters) {
-    const r = await call("DELETE", `/rest/v1/episode_transcripts?${filterQuery(filters)}`, { headers: { Prefer: "return=representation" } });
-    if (!r.ok) throw textFail("delete the text", r);
-    const rows = r.json();
-    return { changed: Array.isArray(rows) ? rows.length : 0 };
-  }
-
-  // Immediate children of a prefix: folders (id null) and files with their size and creation time.
-  async function listChildren(prefix, strict = false) {
-    const items = [];
-    for (let page = 0; page < MAX_PAGES; page += 1) {
-      const r = await call("POST", `/storage/v1/object/list/${BUCKET}`, {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prefix, limit: PAGE_SIZE, offset: items.length, sortBy: { column: "name", order: "asc" } })
-      });
-      if (!r.ok) throw fail("list storage objects", r);
-      const batch = r.json();
-      if (!Array.isArray(batch)) throw new PublishError(CODES.BAD_RESPONSE, "The storage listing has an unexpected shape.");
-      for (const item of batch) {
-        if (!item || typeof item.name !== "string") throw new PublishError(CODES.BAD_RESPONSE, "A storage listing entry has an unexpected shape.");
-        items.push(item);
-      }
-      // Strict inventory requires an empty final page, even if a server caps page size below our request.
-      if (batch.length === 0 || (!strict && batch.length < PAGE_SIZE)) return items;
-    }
-    throw new PublishError(CODES.INCOMPLETE_LISTING, "The storage listing is too long to be read completely.");
-  }
-
-  // Every object under episodes/<id>/ for each managed id folder, plus the unmanaged folders that were skipped.
-  async function listEpisodeObjects({ strict = false } = {}) {
-    const incomplete = () => { throw new PublishError(CODES.INCOMPLETE_LISTING, "Unexpected entry in legacy audio bucket."); };
-    let hasEpisodes;
-    if (strict) {
-      const root = await listChildren("", true);
-      if (root.length > 1 || root.some(item => item.name !== "episodes" || item.id !== null)) incomplete();
-      hasEpisodes = root.length === 1;
-    }
-    const folders = await listChildren("episodes", strict);
-    if (strict && hasEpisodes !== (folders.length > 0)) incomplete();
-    const objects = [];
-    const skippedFolders = [];
-    const seenFolders = new Set();
-    for (const folder of folders) {
-      if (strict && (!isManagedId(folder.name) || folder.id !== null || seenFolders.has(folder.name))) incomplete();
-      seenFolders.add(folder.name);
-      if (!isManagedId(folder.name)) {
-        skippedFolders.push(folder.name);
-        continue;
-      }
-      const files = await listChildren(`episodes/${folder.name}`, strict);
-      if (strict && !files.length) incomplete();
-      for (const file of files) {
-        if (strict && (!file.id || !/^[a-f0-9]{16}\.mp3$/.test(file.name))) incomplete();
-        if (file.id === null || file.id === undefined) continue; // a nested folder is not ours
-        objects.push({
-          path: `episodes/${folder.name}/${file.name}`,
-          size: Number(file.metadata && file.metadata.size),
-          createdAt: file.created_at || null
-        });
-      }
-    }
-    return { objects, skippedFolders, ...(strict ? { strict: true } : {}) };
-  }
-
-  // Removing a storage object always goes through the Storage API (a SQL delete would orphan the file). A
-  // missing object counts as already removed, so a retry is harmless.
-  async function deleteObject(path) {
-    const r = await call("DELETE", `/storage/v1/object/${BUCKET}/${encodePath(path)}`);
-    if (r.ok || looksMissing(r)) return;
-    throw fail("delete an object", r);
-  }
-
   async function getCloudLibraryIdentity(binding) {
     const epoch = sessionEpoch;
     const session = await currentSession();
-    if (!session?.user?.id) throw new PublishError(CODES.AUTH, "Cloud library requires an owner session.");
+    if (!session?.user?.id) throw new CloudLibraryError(CODES.AUTH, "Cloud library requires an owner session.");
     const r = await call("GET", "/rest/v1/app_owner?select=user_id", { epoch });
     if (!r.ok) throw libraryResponseError(r) || fail("check the CloudLibrary owner", r);
     const rows = r.json();
@@ -541,7 +359,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     if (!UUID.test(ownerId) || !Array.isArray(rows) || rows.length !== 1 || rows[0].user_id !== ownerId ||
       (preparedIdentity && preparedIdentity.ownerId !== ownerId) ||
       (binding && (binding.ownerId !== ownerId || binding.projectId !== base))) {
-      throw new PublishError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
+      throw new CloudLibraryError(CODES.NOT_OWNER, "The session does not match the cloud library owner and project.");
     }
     return { ownerId, projectId: base, sessionEpoch: epoch, expiresAt: session.expires_at * 1000 };
   }
@@ -567,7 +385,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const readback = await call("GET", `/storage/v1/object/authenticated/private-library/${objectPath}`, { maxBytes: bytes.length, long: true, epoch: identity.sessionEpoch });
     if (!readback.ok) throw libraryResponseError(readback) || fail("verify a cloud library upload", readback);
     if (readback.bytes.length !== bytes.length || sha256Hex(readback.bytes) !== sha256Hex(bytes)) {
-      throw new PublishError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
+      throw new CloudLibraryError(CODES.VERIFY_FAILED, "CloudLibrary object readback did not match size and SHA-256.");
     }
   }
 
@@ -588,7 +406,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const consent = await libraryRows("library_consents", "accepted_at,revoked_at",
       { user_id: id.ownerId }, id.sessionEpoch);
     if (!consent || consent.revoked_at !== null || consent.accepted_at !== binding.acceptedAt) {
-      throw new PublishError(CODES.PRECONDITION, "The cloud library consent changed.");
+      throw new CloudLibraryError(CODES.PRECONDITION, "The cloud library consent changed.");
     }
   }
 
@@ -630,7 +448,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const id = await getCloudLibraryIdentity();
     const row = await libraryRows("library_revisions", "manifest_sha256,package_sha256,package_bytes,audio_sha256,audio_bytes",
       { owner_id: id.ownerId, episode_id: episodeId, revision: revisionId }, id.sessionEpoch);
-    if (!row) throw new PublishError(CODES.PRECONDITION, "Cloud library revision not found.");
+    if (!row) throw new CloudLibraryError(CODES.PRECONDITION, "Cloud library revision not found.");
     const manifestBytes = await readLibraryBlob(id, episodeId, revisionId, "manifest.json", JSON_MAX_BYTES);
     const manifestSha256 = sha256Hex(manifestBytes);
     if (manifestSha256 !== row.manifest_sha256) invalidLibrary();
@@ -744,7 +562,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
     const receipt = rpc.json();
     if (!Array.isArray(receipt) || receipt.length !== 1 || receipt[0].state !== "committed"
       || receipt[0].operation_id !== operation.operationId || receipt[0].receipt_manifest_sha256 !== manifestSha256) {
-      throw new PublishError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
+      throw new CloudLibraryError(CODES.PRECONDITION, "CloudLibrary commit receipt is missing or inconsistent.");
     }
     return { committed: true, receipt };
   }
@@ -821,13 +639,12 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   return {
-    baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner, listCatalog, statObject, downloadObject, uploadObject,
-    insertRow, patchRow, deleteRow, listEpisodeObjects, deleteObject,
-    listTranscripts, downloadTranscript, insertTranscript, patchTranscript, deleteTranscripts,
+    baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner,
+    accessExpiresAt: () => Number.isFinite(memorySession?.expires_at) ? new Date(memorySession.expires_at * 1000).toISOString() : null,
     getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,
     downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent
   };
 }
 
-module.exports = { createRemote, verifyManifest, libraryResponseError, parseContentRange, CATALOG_COLUMNS, TRANSCRIPT_COLUMNS, PAGE_SIZE };
+module.exports = { createRemote, verifyManifest, libraryResponseError, parseContentRange, CATALOG_COLUMNS, PAGE_SIZE };

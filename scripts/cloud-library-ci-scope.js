@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
-const entries = ["tests/integration/cloud-library-supabase.test.js", "scripts/library-cutover.js"];
+const entries = ["tests/integration/cloud-library-supabase.test.js"];
 
 // The HTTP fixture reaches server/index via library-desktop-scenario, not just
 // the cloudLibrary directory. Walk local CommonJS imports without executing any.
@@ -26,7 +26,7 @@ function dependencies() {
 function required(changed) {
   const deps = dependencies();
   return changed.some(name => deps.has(name) ||
-    /^(?:supabase\/|server\/(?:cloudLibrary|cloudPublish|generation\/schema|data)\/|tests\/integration\/.*\.(?:js|sql)$|tests\/generation\/(?:cloud-library|library-cutover)|scripts\/(?:library-(?:cutover|backup)|write-listener-config|cloud-library-ci-scope)\.js$|package(?:-lock)?\.json$|\.github\/workflows\/(?:test-cloud-library|deploy-listener)\.yml$)/.test(name) ||
+    /^(?:supabase\/|server\/(?:cloudLibrary|generation\/schema|data)\/|tests\/integration\/.*\.(?:js|sql)$|tests\/generation\/cloud-library|scripts\/(?:setup-library-runtime|library-backup|write-listener-config|cloud-library-ci-scope)\.js$|package(?:-lock)?\.json$|\.github\/workflows\/(?:test-cloud-library|deploy-listener)\.yml$)/.test(name) ||
     // Browser entry points are loaded by <script>, not require().
     /^(?:listener\/js\/(?:app|player|supabase-lite|transcript(?:-core)?|sync)|learning-app\/app\/(?:app|cloud-library))\.js$/.test(name));
 }

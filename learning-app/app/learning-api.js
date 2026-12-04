@@ -1,7 +1,7 @@
 "use strict";
 
 // Learning app: the only place that talks to the server. Thin wrappers over the existing
-// APIs (study context, Minna catalog, lean library search, favourite flag). `fetchImpl` is
+// APIs (study context, Minna catalog, lean library search). `fetchImpl` is
 // injectable so tests need no network. Nothing here starts a generation.
 
 (function (root, factory) {
@@ -104,24 +104,8 @@
         const query = buildSearchQuery(params);
         return getJson(`/api/library/episodes${query ? `?${query}` : ""}`);
       },
-      deleteEpisode: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
-        method: "DELETE"
-      }),
-      renameEpisode: (lessonId, displayName) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName })
-      }),
-      restorePreviousVersion: (lessonId) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/restore-previous`, {
-        method: "POST"
-      }),
       // The text of one episode and its timings (no audio, no saved inputs). Local-only; read-only.
       getTranscript: (lessonId, revision) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}/transcript${revision ? `?rev=${encodeURIComponent(revision)}` : ""}`),
-      setFavorite: (lessonId, isFavorite) => getJson(`/api/library/lessons/${encodeURIComponent(lessonId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isFavorite })
-      })
     };
   }
 

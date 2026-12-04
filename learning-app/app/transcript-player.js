@@ -138,7 +138,7 @@
           return;
         }
         current.status = "error";
-        current.error = error && error.status === 410 ? "revisionGone" : (error && error.status === 404 ? "notFound" : "network");
+        current.error = error && [409, 410].includes(error.status) ? "revisionGone" : (error && error.status === 404 ? "notFound" : "network");
         if (stillMounted(id)) {
           paint();
         }
