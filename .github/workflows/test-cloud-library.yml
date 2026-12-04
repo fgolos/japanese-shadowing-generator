@@ -37,17 +37,28 @@ jobs:
         if: steps.scope.outputs.required == 'true'
         with:
           version: 2.39.2
-      - name: Install test dependencies
+      - name: Install npm dependencies
         if: steps.scope.outputs.required == 'true'
-        run: |
-          npm ci
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg
+        run: npm ci
       - name: Run local Supabase with synthetic data only
         if: steps.scope.outputs.required == 'true'
         shell: bash
         run: |
           set -euo pipefail
+          # The tests encode MP3 with libmp3lame and the pipeline probes it; any working preinstalled pair is enough.
+          ffmpeg_ready() {
+            ffprobe -v error -version >/dev/null &&
+              ffmpeg -v error -f lavfi -i sine=duration=0.1 -c:a libmp3lame -f mp3 -y /dev/null
+          }
+          ffmpeg_pid=
+          if ffmpeg_ready 2>/dev/null; then
+            echo 'FFmpeg: working preinstalled ffmpeg and ffprobe'
+          else
+            echo 'FFmpeg: installing in the background while Supabase starts'
+            { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; } \
+              >"$RUNNER_TEMP/ffmpeg-install.log" 2>&1 &
+            ffmpeg_pid=$!
+          fi
           mkdir "$RUNNER_TEMP/cloud-library-ci"
           cd "$RUNNER_TEMP/cloud-library-ci"
           supabase init
@@ -55,8 +66,17 @@ jobs:
           network=cloud-library-ci-loopback
           docker network create --driver bridge --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
           trap 'cd "$RUNNER_TEMP/cloud-library-ci"; supabase stop --no-backup >/dev/null; docker network rm "$network" >/dev/null' EXIT
-          supabase start --network-id "$network" >/dev/null
+          # The tests reach Auth, PostgREST and Storage through Kong. Studio, Meta, Edge Functions and Analytics are never called.
+          supabase start --network-id "$network" -x studio,postgres-meta,edge-runtime,logflare,vector >/dev/null
+          docker ps --filter label=com.supabase.cli.project=cloud-library-ci --format '{{.Names}}' | sort | paste -sd' ' | sed 's/^/Running containers: /'
           docker inspect --format 'Storage image: {{.Config.Image}}' supabase_storage_cloud-library-ci
+          if [[ -n "$ffmpeg_pid" ]] && ! wait "$ffmpeg_pid"; then
+            tail -n 40 "$RUNNER_TEMP/ffmpeg-install.log"
+            echo 'FFmpeg installation failed' >&2
+            exit 1
+          fi
+          ffmpeg_ready
+          echo 'FFmpeg: ready'
           TEST_SUPABASE_PUBLIC_KEY="$(supabase status -o json | jq -er .ANON_KEY)"
           export TEST_SUPABASE_PUBLIC_KEY
           cd "$GITHUB_WORKSPACE"

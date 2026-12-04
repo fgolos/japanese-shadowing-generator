@@ -2,7 +2,7 @@
 
 The PR workflow uses a fresh GitHub-hosted runner. The alternative below is **only for an already provisioned, single-use, isolated Linux VM**. Never use a workstation, shared Docker daemon, linked/cloud project, production credentials or real lessons. Do not set `CI`, `GITHUB_ACTIONS` or `RUNNER_ENVIRONMENT` to make the test run.
 
-The PR runner starts the stack on a [loopback-bound Docker bridge](https://supabase.com/docs/guides/local-development) and records the Storage image tag. Both hosted and local runs refuse to claim the fixture if the API gateway is published on any non-loopback address.
+The PR runner starts the stack on a [loopback-bound Docker bridge](https://supabase.com/docs/guides/local-development) and records the Storage image tag. It skips the containers the test never calls (Studio, postgres-meta, Edge Runtime, Logflare and Vector) and keeps PostgreSQL, Auth, PostgREST, Storage, Kong, Realtime and Mailpit; the job log lists the running containers. FFmpeg is installed in the background during startup unless a working `ffmpeg`/`ffprobe` with libmp3lame is already present. Both hosted and local runs refuse to claim the fixture if the API gateway is published on any non-loopback address.
 
 On an ordinary checkout, this offline preflight checks the gate, Storage error classification and mocked session handling (no Docker, network or Auth signup):
 

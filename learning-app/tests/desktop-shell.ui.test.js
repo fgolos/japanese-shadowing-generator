@@ -132,7 +132,7 @@ test("leaving the page while an episode is being created asks first; otherwise t
   });
 });
 
-test("the real generator sends the Cloud Library token and saves a synthetic cloud-owned lesson", async () => {
+for (const [outcome, message] of [["pending", /Занятие сохранено для передачи/], ["failed", /Локальный пакет сохранён, но ещё не передан/]]) test(`the real generator sends the Cloud Library token and reports a ${outcome} cloud handoff`, async () => {
   const binding = {
     projectId: "https://synthetic.invalid",
     ownerId: "11111111-1111-4111-8111-111111111111",
@@ -147,7 +147,11 @@ test("the real generator sends the Cloud Library token and saves a synthetic clo
       events.push(["intent", lessonId, options.binding]);
       return { binding, result: await save(binding) };
     },
-    stageEpisode: async ({ lessonId }) => { events.push(["stage", lessonId]); return { status: "pending" }; }
+    stageEpisode: async ({ lessonId }) => {
+      events.push(["stage", lessonId]);
+      if (outcome === "failed") throw Object.assign(new Error("synthetic stage failure"), { code: "SYNTHETIC_STAGE_FAILED" });
+      return { status: "pending" };
+    }
   };
   const pkg = require("./support/shellHarness").episodePackage({ title: "Синтетическое занятие" });
   const requestId = "synthetic-cloud-create";
@@ -162,7 +166,8 @@ test("the real generator sends the Cloud Library token and saves a synthetic clo
       || !page.$("#errorPanel").hidden, "the generator request");
     await waitFor(() => events.some(([event]) => event === "stage"), "the synthetic cloud save");
     await waitFor(() => page.$("#progressPanel").hidden, "the generation result");
-    assert.match(page.$("#errorPanel").textContent, /Занятие сохранено для передачи/);
+    assert.match(page.$("#errorPanel").textContent, message);
+    assert.equal(page.dom.window.location.pathname, "/create", "a cloud handoff never redirects to a local player");
     assert.ok(events.some(([event]) => event === "stage"), JSON.stringify(events));
     const status = await (await fetch(origin + "/api/cloud-library/status")).json();
     const generateCall = page.fetches.find(call => call.url.includes("/api/generate-episode?streamProgress=1"));

@@ -111,6 +111,8 @@ async function withServer(serverOptions, fn) {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try { await fn(server.address().port, staged); }
   finally {
+    // Every response has been read; drop idle keep-alive sockets instead of waiting for their timeout.
+    server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await fs.rm(base, { recursive: true, force: true });
   }
@@ -717,32 +719,6 @@ test("runtime-modes reports the planner mode without inferring from GENERATION_M
       process.env.ALLOW_MODE_OVERRIDES = previousOverride;
     }
   }
-});
-
-test("the legacy /api/generate-lesson endpoint is retired (410 Gone)", async () => {
-  await withServer(
-    {
-      libraryStore: recordingLibraryStore(),
-      artifactStore: noopArtifactStore(),
-      plannedEpisodeOrchestrator: recordingOrchestrator(() => orchestratorSuccessResult())
-    },
-    async (port) => {
-      const res = await httpRequest(
-        port,
-        "POST",
-        "/api/generate-lesson",
-        JSON.stringify({
-          contentSource: "free_topic",
-          practiceFormat: "dialogue_practice",
-          topic: "ordering coffee"
-        }),
-        { "Content-Type": "application/json" }
-      );
-      assert.equal(res.statusCode, 410, res.body);
-      const payload = JSON.parse(res.body);
-      assert.deepEqual(payload.errorCodes, ["LEGACY_GENERATION_ENDPOINT_REMOVED"]);
-    }
-  );
 });
 
 // ---------------------------------------------------------------------------

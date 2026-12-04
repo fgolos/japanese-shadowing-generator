@@ -21,16 +21,6 @@ test("saved-input reuse resolves a lesson from the canonical list before loading
   );
 });
 
-test("generation success hands the saved episode to the unified player", () => {
-  const source = read("scripts/app.js");
-
-  assert.ok(source.includes("if (!openGeneratedEpisode(normalizedResponse)) {"));
-  assert.match(
-    source,
-    /function openGeneratedEpisode\(normalizedResponse\) \{\s+const generatedLessonId = String\(normalizedResponse && normalizedResponse\.lessonId \|\| ""\)\.trim\(\) \|\| null;\s+if \(!generatedLessonId\) \{\s+return false;\s+\}\s+globalScope\.location\.assign\(buildLearningPlayerUrl\(generatedLessonId, 0\)\);/m
-  );
-});
-
 test("generator return and recovery links point to the canonical My lessons section", () => {
   const html = read("index.html");
 

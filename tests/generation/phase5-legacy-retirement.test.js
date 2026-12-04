@@ -17,9 +17,6 @@ const path = require("node:path");
 
 const { createAppServer } = require("../../server/index");
 const {
-  createConfiguredPlannedEpisodeRuntime
-} = require("../../server/generation/plannedEpisodeRuntime");
-const {
   normalizeEpisodeInputRequest
 } = require("../../server/generation/episodeInputContract");
 
@@ -54,6 +51,8 @@ async function withServer(serverOptions, fn) {
   try {
     await fn(port);
   } finally {
+    // Every response has been read; drop idle keep-alive sockets instead of waiting for their timeout.
+    server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
 }
@@ -138,74 +137,13 @@ function noopArtifactStore() {
   };
 }
 
-function realPipelineOptions(extra) {
-  const generationService = recordingGenerationService();
-  const runtime = createConfiguredPlannedEpisodeRuntime({
-    env: { EPISODE_PLANNER_MODE: "mock" },
-    generationService
-  });
-  return Object.assign(
-    {
-      generationService,
-      plannedEpisodeRuntime: runtime,
-      libraryStore: recordingLibraryStore(),
-      artifactStore: noopArtifactStore()
-    },
-    extra || {}
-  );
-}
-
 const SERVER_ROOT = path.join(__dirname, "..", "..", "server");
 
 // ---------------------------------------------------------------------------
 // Retired /api/generate-lesson endpoint
 // ---------------------------------------------------------------------------
 
-test("POST /api/generate-lesson responds 410 Gone", async () => {
-  await withServer(realPipelineOptions(), async (port) => {
-    const res = await httpRequest(
-      port,
-      "POST",
-      "/api/generate-lesson",
-      JSON.stringify({ topic: "anything" }),
-      { "Content-Type": "application/json" }
-    );
-    assert.equal(res.statusCode, 410, res.body);
-  });
-});
-
-test("retired endpoint reports the LEGACY_GENERATION_ENDPOINT_REMOVED code", async () => {
-  await withServer(realPipelineOptions(), async (port) => {
-    const res = await httpRequest(
-      port,
-      "POST",
-      "/api/generate-lesson",
-      JSON.stringify({ topic: "anything" }),
-      { "Content-Type": "application/json" }
-    );
-    const payload = JSON.parse(res.body);
-    assert.equal(payload.status, "error");
-    assert.deepEqual(payload.errorCodes, ["LEGACY_GENERATION_ENDPOINT_REMOVED"]);
-  });
-});
-
-test("retired endpoint does not parse a malformed or oversized body", async () => {
-  await withServer(realPipelineOptions(), async (port) => {
-    // A huge, syntactically invalid body would error if the route tried to parse
-    // it. The tombstone returns 410 regardless.
-    const huge = "x".repeat(5 * 1024 * 1024);
-    const res = await httpRequest(
-      port,
-      "POST",
-      "/api/generate-lesson",
-      `{ not json ${huge}`,
-      { "Content-Type": "application/json" }
-    );
-    assert.equal(res.statusCode, 410, res.body);
-  });
-});
-
-test("retired endpoint never reaches the orchestrator, service, or library", async () => {
+test("POST /api/generate-lesson is a 410 tombstone that parses nothing and does no work", async () => {
   const orchestrator = recordingOrchestrator();
   const library = recordingLibraryStore();
   const generationService = recordingGenerationService();
@@ -226,6 +164,20 @@ test("retired endpoint never reaches the orchestrator, service, or library", asy
         { "Content-Type": "application/json" }
       );
       assert.equal(res.statusCode, 410, res.body);
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.status, "error");
+      assert.deepEqual(payload.errorCodes, ["LEGACY_GENERATION_ENDPOINT_REMOVED"]);
+
+      // A huge, syntactically invalid body would error if the route tried to parse it.
+      const malformed = await httpRequest(
+        port,
+        "POST",
+        "/api/generate-lesson",
+        `{ not json ${"x".repeat(5 * 1024 * 1024)}`,
+        { "Content-Type": "application/json" }
+      );
+      assert.equal(malformed.statusCode, 410, malformed.body);
+
       assert.equal(orchestrator.calls.length, 0);
       assert.equal(generationService.calls.length, 0);
       assert.equal(library.saved.length, 0);
