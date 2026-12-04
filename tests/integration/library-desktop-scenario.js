@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createAppServer } = require("../../server/index");
+const { CLOUD_LIBRARY_TOKEN_HEADER } = require("../../server/localRequestGuard");
 const { createStudyContextStore } = require("../../server/studyContextStore");
 const { CONSENT_CATEGORIES } = require("../../server/cloudLibrary/cloudLibraryStore");
 
@@ -29,7 +30,7 @@ async function desktop(root, remote) {
     origin,
     async request(route, body) {
       const response = await fetch(origin + route, {
-        method: body === undefined ? "GET" : "POST", headers: { origin, "x-publish-token": token, "Content-Type": "application/json" },
+        method: body === undefined ? "GET" : "POST", headers: { origin, [CLOUD_LIBRARY_TOKEN_HEADER]: token, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body)
       });
       assert.equal(response.status, 200, route);
