@@ -11,8 +11,8 @@ applyTo: "learning-app/**"
 - No `setInterval` (a static test forbids it); poll with `setTimeout`.
 - Desktop-only actions (create and Cloud Library account/consent controls) must be hidden when `isDesktop()` is false
   (< 900 px) and must not call local Cloud Library write endpoints on a phone-width layout.
-- `app.js` functions pinned by tests (`openCreateEpisode`, `openGeneratedEpisode`) are matched by regex in
-  `learning-app/tests/app.*.test.js`; update the regex together with the function.
+- A few `learning-app/tests/app.*.test.js` regex-match `scripts/app.js` source (saved-input reuse, startup routing);
+  update the regex together with that code, and prefer a jsdom behaviour test for new coverage.
 - Interactive overlays: focus trap, Escape, `inert` on the page behind, focus returned to the opener (or to its
   replacement if the list was redrawn).
 - Home must make no non-GET request on load.

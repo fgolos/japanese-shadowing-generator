@@ -1253,9 +1253,10 @@ test("temporary-session refresh does not require shared lock storage", async () 
     };
 
     page.$("reload").click();
-    await until(() => [...page.mock.refreshTokens.keys()].some((token) => token !== originalToken), "the temporary session to refresh");
-    const stored = JSON.parse(page.window.sessionStorage.getItem("listener-session"));
-    assert.ok(stored.refresh_token !== originalToken);
+    // The mock rotates the token before the page stores it: wait for the stored session itself.
+    const storedToken = () => JSON.parse(page.window.sessionStorage.getItem("listener-session") || "null")?.refresh_token;
+    await until(() => storedToken() && storedToken() !== originalToken, "the rotated temporary session to be stored");
+    assert.ok(page.mock.refreshTokens.has(storedToken()), "the stored token is the one Supabase issued");
     assert.equal(lockAttempted, false, "tab-only sessions do not use shared lock storage");
   });
 });

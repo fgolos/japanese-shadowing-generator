@@ -62,8 +62,9 @@ no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `tes
 
 - `APP_MODE` (`server/config/runtimeMode.js`) refuses to start if `.env` still contradicts it. `.env` is read at
   start, so removing an environment variable in PowerShell is not enough.
-- Some prototype tests regex-match exact `learning-app/app/app.js` function bodies (for example `openCreateEpisode`,
-  `openGeneratedEpisode`). Editing such a function means updating its regex test.
+- A few `learning-app/tests/app.*.test.js` regex-match `learning-app/scripts/app.js` source (for example saved-input
+  reuse and startup routing in `app.navigation.flow.test.js`). Editing that code means updating its regex; prefer a
+  jsdom behaviour test for new coverage.
 - jsdom UI tests listen on port 0; the OS can pick a fetch-blocked port ("URL uses a disallowed port"). Rerun.
 - On Windows a few tests flake on file locks (`evaluation/tests/rejudge.test.js`, `study-context-store.test.js`,
   temp-folder removal). Reproduce the failing test locally before retrying the suite; report any flake.
