@@ -60,6 +60,7 @@ function createCloudLibraryOwnerService({
   let logoutEpoch = 0;
   let signingOut = false;
   let restoreUnavailable = false;
+  let revocationUnconfirmed = false;
 
   const config = () => readConfig(env);
 
@@ -345,6 +346,7 @@ function createCloudLibraryOwnerService({
         busy: 0, dead: false, remembered: remember === true,
         rememberedUntil: remember === true ? persistentStore.getRememberUntil() : null, timer: null
       };
+      revocationUnconfirmed = false;
       armOwnerTimer(owner);
       return sessionView();
     } finally {
@@ -353,7 +355,7 @@ function createCloudLibraryOwnerService({
   }
 
   async function logout() {
-    if (signingOut) throw new CloudLibraryError(CODES.BUSY, "A sign-out is still in progress.");
+    if (signingOut || signingIn) throw new CloudLibraryError(CODES.BUSY, "An account operation is still in progress.");
     loginFence += 1;
     logoutEpoch += 1;
     signingOut = true;
@@ -361,7 +363,7 @@ function createCloudLibraryOwnerService({
       if (!owner) {
         // A restart may leave only the browser refresh token. Revoke it
         // without restoring a live owner or enabling cloud work during logout.
-        let remoteError = false;
+        let remoteError = revocationUnconfirmed;
         try {
           if (restorePromise) await restorePromise;
           const saved = await persistentStore.get();
@@ -377,6 +379,7 @@ function createCloudLibraryOwnerService({
               if (error?.code !== CODES.AUTH) throw error;
             }
             await remote.signOut({ clearPersistent: false });
+            remoteError = false;
           }
         } catch { remoteError = true; }
         try {
@@ -385,12 +388,19 @@ function createCloudLibraryOwnerService({
           throw new CloudLibraryError(remoteError ? CODES.LOGOUT_INCOMPLETE : CODES.STORAGE, "The remembered browser sign-in could not be cleared.");
         } finally { restoreUnavailable = false; }
         if (remoteError) throw new CloudLibraryError(CODES.REMOTE_SIGNOUT, "Local sign-in ended, but Supabase did not confirm remote sign-out.");
+        revocationUnconfirmed = false;
         return sessionView();
       }
       if (owner.busy > 0) throw new CloudLibraryError(CODES.BUSY, "A cloud library operation is in progress; sign out when it has finished.");
       await closeOwner(owner);
+      revocationUnconfirmed = false;
       restoreUnavailable = false;
       return sessionView();
+    } catch (error) {
+      // Do not retain credentials solely to retry an unconfirmed remote logout.
+      // Repeating the request in this process must not turn uncertainty into success.
+      if ([CODES.REMOTE_SIGNOUT, CODES.LOGOUT_INCOMPLETE].includes(error?.code)) revocationUnconfirmed = true;
+      throw error;
     } finally {
       signingOut = false;
     }
