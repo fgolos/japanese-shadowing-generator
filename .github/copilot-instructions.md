@@ -20,7 +20,21 @@ the owner speak Japanese more fluently, not code coverage or architectural elega
   that says `Closes #N` (use `Part of #N` only when the issue clearly needs more than one PR or the prompt says so).
 - Leave unrelated untracked files (any you did not create) alone. Stage files by name, never `git add -A`.
 
-## Commands (all three must pass before a PR)
+## Verification levels
+
+Use the highest applicable level for the complete change, including tests and configuration. For Lightweight changes,
+#155 supersedes #84's earlier full-suite requirement; the other local-first and safety gates remain.
+
+- **Lightweight:** strictly documentation, instructions or skill text. Run relevant documentation, encoding and
+  consistency checks; application tests are not required. Executable scripts, workflow YAML, dependencies and mixed
+  changes are never Lightweight.
+- **Standard:** ordinary functional and UI changes. Run focused regressions, all three local commands below on the
+  final changed tree, one independent code review and applicable hosted CI; run real-browser smoke for UI.
+- **Critical:** Auth, cloud, RLS, Storage, backup/restore, data integrity and safety-critical CI. Apply Standard and
+  retain all applicable security review, real integration, isolation and owner UAT gates. Never weaken a gate without
+  explicit approval.
+
+Standard and Critical local commands:
 
 ```
 npm run check:mojibake
@@ -33,17 +47,18 @@ It runs once per PR and on `master` (a push to a PR branch is covered by the `pu
 no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `test:eval`) and `generation 1/2`, `generation 2/2`
 (`test:m2`, split with `scripts/run-tests.js --shard`). On a PR the three slowest jsdom UI suites (`HEAVY_TESTS` in
 `scripts/run-tests.js`) are skipped and run only on `master`, so run the full `npm test` locally before a PR. Docs-only changes
-(`docs/**`, `*.md`) skip `ci.yml`; `docs-check.yml` still runs the mojibake guard on them.
+(Markdown-only) skip `ci.yml`; `docs-check.yml` still runs the mojibake guard on them. Non-Markdown files under
+`docs/` do not skip CI.
 
 ## Workflow
 
 - Read the [local-first policy in #84](https://github.com/fgolos/japanese-shadowing-generator/issues/84), the issue, approved plan and all current reviews. Finish the agreed acceptance criteria in one PR, not one push per comment.
-- Before one authorized, consolidated push: run focused regressions, all three local commands above, browser smoke for UI and independent review. Use synthetic temp roots, mock AI/TTS and real FFmpeg for playback. Review cloud/auth/storage changes with `security-reviewer` as well. Local commits, pushes, UAT, real data access and deployments are separate decisions; a local-only request forbids remote writes.
+- Before one authorized, consolidated push: apply the appropriate verification level. Use synthetic temp roots, mock AI/TTS and real FFmpeg for playback. Review cloud/auth/storage changes with `security-reviewer` as well. Local commits, pushes, UAT, real data access and deployments are separate decisions; a local-only request forbids remote writes.
 - Diagnose failures from logs and reproduce locally first. An unavailable environment or quota is **BLOCKED**, not PASS. After infrastructure recovers, rerun only failed jobs once on the unchanged current SHA. Never push an empty commit to trigger CI or change billing. Require applicable CI, security checks and consolidated owner UAT on the final reviewed SHA before merge.
-- Big or risky issues (security, auth, session lifetime, storage, architecture): **post a short plan and wait for
+- Big or risky issues (security, auth, session lifetime, storage, architecture, material safety-gate changes): **post a short plan and wait for
   approval before writing code.** Small, well-specified issues: just implement.
 - For "implement issue #N" use the `issue-to-pr` skill; for "address the review on PR #N" use `address-review`.
-- Finish with an independent review pass (the `code-review` agent; for `server/cloudLibrary/**` also
+- Standard/Critical: finish with an independent review pass (the `code-review` agent; for `server/cloudLibrary/**` also
   `security-reviewer`) and fix real findings before opening the PR.
 - UI changes: run a real-browser smoke test with `node scripts/smoke-harness.js` (synthetic owner/consent service,
   temporary library and locally generated FFmpeg audio; no provider or cloud calls)
