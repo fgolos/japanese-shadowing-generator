@@ -328,6 +328,8 @@ npm run dev
    Remembered sign-in is on by default for 30 days using a browser cookie (HttpOnly, SameSite=Strict, Secure on localhost), not Windows session files. This is a convenience deadline, not a server-enforced maximum session lifetime; an already authorized transfer may finish. Localhost cookies are not isolated by port, so use only a trusted browser profile and trusted local software, with IT permission on managed devices. Open the app in the same browser to restore access after restarting the server; the background queue waits if the browser is unavailable for token refresh. A temporary session is also available. Consent covers private episode audio,
    source text and images, generated script/synchronization/metadata, Study Context and source settings, and diagnostics. With consent active,
    new episodes are queued for immutable cloud storage and interrupted saves can be retried. Cloud-owned episodes are read-only locally.
+   Explicit logout waits for any expiry-triggered remote sign-out already in progress. If remote revocation fails, logout reports the
+   failure even though local access has ended; subsequent logout requests in the same process retain that warning.
    Use synthetic fixtures and a disposable mock for development; changing the account configuration or writing to a real project requires
    separate authorization. Windows and iPhone share one Auth identity, so the listener's read-only interface is not API-level isolation.
 

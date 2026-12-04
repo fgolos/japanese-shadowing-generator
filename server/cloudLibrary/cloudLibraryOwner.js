@@ -61,6 +61,7 @@ function createCloudLibraryOwnerService({
   let signingOut = false;
   let restoreUnavailable = false;
   let revocationUnconfirmed = false;
+  let pendingSignOut = null;
 
   const config = () => readConfig(env);
 
@@ -116,7 +117,15 @@ function createCloudLibraryOwnerService({
     if (!session || owner !== session) return;
     owner = null;
     clearTimeout(session.timer);
-    await session.remote.signOut();
+    pendingSignOut = session.remote.signOut();
+    try {
+      await pendingSignOut;
+    } catch (error) {
+      if ([CODES.REMOTE_SIGNOUT, CODES.LOGOUT_INCOMPLETE].includes(error?.code)) revocationUnconfirmed = true;
+      throw error;
+    } finally {
+      pendingSignOut = null;
+    }
   }
 
   function afterBusy(session) {
@@ -294,7 +303,7 @@ function createCloudLibraryOwnerService({
 
   async function login({ password, remember = true }) {
     const cfg = requireConfig();
-    if (signingOut) throw new CloudLibraryError(CODES.BUSY, "A sign-out is still in progress.");
+    if (signingOut || pendingSignOut) throw new CloudLibraryError(CODES.BUSY, "A sign-out is still in progress.");
     const fence = loginFence;
     try {
       await restorePersistentOwner();
@@ -360,6 +369,7 @@ function createCloudLibraryOwnerService({
     logoutEpoch += 1;
     signingOut = true;
     try {
+      if (pendingSignOut) await pendingSignOut;
       if (!owner) {
         // A restart may leave only the browser refresh token. Revoke it
         // without restoring a live owner or enabling cloud work during logout.
