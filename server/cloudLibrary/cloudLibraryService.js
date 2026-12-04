@@ -347,7 +347,7 @@ function createCloudLibraryService({
 
   return {
     status,
-    login: async (password, remember) => remote?.login({ password, remember }),
+    login: async (password, remember) => remote?.login(password, remember),
     logout: async () => remote?.logout(),
     refreshStatus: async () => remote?.refreshStatuses(),
     acceptConsent,

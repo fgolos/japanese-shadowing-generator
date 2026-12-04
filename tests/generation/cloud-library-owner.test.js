@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { createAppServer } = require("../../server/index");
+const { CLOUD_LIBRARY_TOKEN_HEADER } = require("../../server/localRequestGuard");
 const { createCloudLibraryOwnerService } = require("../../server/cloudLibrary/cloudLibraryOwner");
 const { createPersistentSessionStore, REMEMBER_MS } = require("../../server/cloudLibrary/cloudLibraryPersistentSession");
 const { startMockSupabase } = require("./support/mockSupabase");
@@ -38,7 +40,7 @@ async function createWorld(t) {
   const createService = () => createCloudLibraryOwnerService({
     env, fetchImpl: globalThis.fetch, now: () => mock.clock.now, persistentStore: sessionStore
   });
-  return { env, mock, sessionStore, createService };
+  return { root, env, mock, sessionStore, createService };
 }
 
 test("remembered cloud account survives a server restart for the full 30-day window", async (t) => {
@@ -71,3 +73,36 @@ test("temporary cloud sign-in does not persist a session", async (t) => {
   await service.closeAll();
   assert.equal(await world.sessionStore.get(), null);
 });
+
+for (const remember of [true, false]) {
+  test(`desktop HTTP sign-in preserves password and remember=${remember} through the real library service`, async (t) => {
+    const world = await createWorld(t);
+    const owner = world.createService();
+    const server = createAppServer({
+      env: { ...world.env, APP_MODE: "mock", LIBRARY_ROOT: path.join(world.root, "staging"),
+        ARTIFACT_ROOT: path.join(world.root, "artifacts"), STUDY_CONTEXT_PATH: path.join(world.root, "study.json"),
+        CLOUD_LIBRARY_SPOOL_ROOT: path.join(world.root, "spool"), CLOUD_LIBRARY_CACHE_ROOT: path.join(world.root, "cache"),
+        CLOUD_LIBRARY_CONSENT_PATH: path.join(world.root, "consent.json") },
+      cloudLibraryOwnerService: owner
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const status = await (await fetch(origin + "/api/cloud-library/status")).json();
+      assert.equal(status.configured, true);
+      assert.equal(status.session.signedIn, false);
+      const response = await fetch(origin + "/api/cloud-library/login", {
+        method: "POST", headers: { origin, [CLOUD_LIBRARY_TOKEN_HEADER]: status.token, "Content-Type": "application/json" },
+        body: JSON.stringify({ password: world.mock.config.ownerPassword, remember })
+      });
+      const result = await response.json();
+      assert.equal(response.status, 200, result.code);
+      assert.equal(result.session.signedIn, true);
+      assert.equal(owner.session().signedIn, true);
+      assert.equal(Number.isFinite(world.sessionStore.getRememberUntil()), remember);
+    } finally {
+      await owner.closeAll();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+}
