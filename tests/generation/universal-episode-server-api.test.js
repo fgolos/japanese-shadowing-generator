@@ -109,7 +109,7 @@ async function withServer(serverOptions, fn) {
     cloudLibraryRemote: {}, artifactStore: { ...serverOptions.artifactStore, getArtifactPaths: () => ({ mp3Path: audio, scriptPath: script }) },
     studyContextStore: require("../../server/studyContextStore").createStudyContextStore({ filePath: path.join(base, "study.json") }) });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  try { await fn(server.address().port, staged); }
+  try { await fn(server.address().port, staged, server); }
   finally {
     // Every response has been read; drop idle keep-alive sockets instead of waiting for their timeout.
     server.closeAllConnections();
@@ -422,21 +422,54 @@ test("rejects malformed images", async () => {
   });
 });
 
-test("enforces the universal body-size limit", async () => {
+test("enforces the universal body-size limit", { timeout: 60000 }, async () => {
   // Build a server whose runtime should never be reached because the body is
   // rejected before parsing.
   const service = recordingGenerationService();
-  await withServer(realPipelineOptions(service), async (port) => {
+  await withServer(realPipelineOptions(service), async (port, _staged, server) => {
     const huge = "a".repeat(40 * 1024 * 1024);
-    const res = await httpRequest(
-      port,
-      "POST",
-      "/api/generate-episode",
-      JSON.stringify({ input: { text: huge }, practiceFormat: "auto" }),
-      { "Content-Type": "application/json" }
-    );
-    assert.equal(res.statusCode, 413, res.body);
-    assert.equal(service.calls.length, 0);
+    const body = JSON.stringify({ input: { text: huge }, practiceFormat: "auto" });
+    const headers = { ...await ownerHeaders(port), "Content-Type": "application/json" };
+    // The 413 can arrive before the upload is drained; finish it before server teardown.
+    const requestDrained = new Promise((resolve, reject) => {
+      server.on("request", (req) => {
+        if (req.method !== "POST" || req.url !== "/api/generate-episode") return;
+        req.once("end", resolve);
+        req.once("aborted", () => reject(new Error("Oversized upload was aborted")));
+        req.once("error", reject);
+      });
+    });
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Timed out waiting for the oversized upload to finish"));
+      }, 30000);
+    });
+    try {
+      const response = new Promise((resolve, reject) => {
+        const req = require("node:http").request(
+          { host: "127.0.0.1", port, path: "/api/generate-episode", method: "POST", headers, signal: controller.signal },
+          (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(chunk));
+            res.on("error", reject);
+            res.on("end", () => {
+              req.end(body.slice(DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES + 1));
+              resolve({ statusCode: res.statusCode, body: Buffer.concat(chunks).toString("utf8") });
+            });
+          }
+        );
+        req.on("error", reject);
+        req.write(body.slice(0, DEFAULT_UNIVERSAL_EPISODE_REQUEST_BODY_MAX_BYTES + 1));
+      });
+      const [res] = await Promise.race([Promise.all([response, requestDrained]), timeout]);
+      assert.equal(res.statusCode, 413, res.body);
+      assert.equal(service.calls.length, 0);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 });
 
