@@ -45,7 +45,7 @@ npm run test:eval
 CI runs the same on **Ubuntu** (Node 22), so tests must not depend on Windows paths, symlink privileges or file locks.
 It runs once per PR and on `master` (a push to a PR branch is covered by the `pull_request` run, so a branch without a PR gets
 no CI), as three parallel `test` legs: `learning-app` (mojibake, `test:m1`, `test:eval`) and `generation 1/2`, `generation 2/2`
-(`test:m2`, split with `scripts/run-tests.js --shard`). On a PR the three slowest jsdom UI suites (`HEAVY_TESTS` in
+(`test:m2`, split with `scripts/run-tests.js --shard`). On a PR the two slowest jsdom UI suites (`HEAVY_TESTS` in
 `scripts/run-tests.js`) are skipped and run only on `master`, so run the full `npm test` locally before a PR. Docs-only changes
 (Markdown-only) skip `ci.yml`; `docs-check.yml` still runs the mojibake guard on them. Non-Markdown files under
 `docs/` do not skip CI.

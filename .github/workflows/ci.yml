@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The three slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
+          # The two slowest jsdom UI suites (scripts/run-tests.js) run only on master, so a PR
           # check is shorter; `npm test` locally and the master run still cover them.
           - suite: learning-app
             command: >-
