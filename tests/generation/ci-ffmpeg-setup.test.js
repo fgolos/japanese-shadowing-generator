@@ -22,11 +22,13 @@ ffprobe() {
   [[ " $* " == *" -show_entries stream=codec_name "* ]] || return 1
   [[ "$scenario" != broken_probe ]] || return 1
   [[ ( "$scenario" != missing_probe && "$scenario" != install_fails ) || "$installed" == 1 ]] || return 1
+  cat >/dev/null
   printf 'mp3\\n'
 }
 ffmpeg() {
   [[ " $* " == *" -f lavfi "* && " $* " == *" -c:a libmp3lame "* && " $* " == *" -f mp3 "* ]] || return 1
   [[ "$scenario" != broken_codec && ( "$scenario" != missing_encoder || "$installed" == 1 ) ]] || return 1
+  if [[ "$scenario" == slow_encoder ]]; then sleep 0.1; fi
   printf audio
 }
 sudo() {
@@ -44,9 +46,11 @@ sudo() {
 }
 
 test("FFmpeg setup reuses working tools and installs when the probe or encoder is missing", () => {
-  const ready = runSetup("ready");
-  assert.equal(ready.status, 0, ready.stderr);
-  assert.doesNotMatch(ready.stdout, /sudo apt-get/);
+  for (const scenario of ["ready", "slow_encoder"]) {
+    const result = runSetup(scenario);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /sudo apt-get/);
+  }
 
   for (const scenario of ["missing_probe", "missing_encoder"]) {
     const result = runSetup(scenario);
