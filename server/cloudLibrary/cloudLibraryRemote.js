@@ -141,7 +141,12 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   // Every call to the server goes through here: no redirects, a timeout, and network failures
   // reduced to one fixed message (the underlying error text is not trusted to be free of URLs).
-  const guarded = (target, init, timeoutMs) => rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  const guarded = (target, init, timeoutMs) => {
+    if (target === `${base}/auth/v1/token?grant_type=refresh_token` && persistentStore?.canRefresh && !persistentStore.canRefresh()) {
+      throw new CloudLibraryError(CODES.NETWORK, "Open the app in the browser to refresh the remembered session.");
+    }
+    return rawFetch(target, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  };
   const newClient = (store) => lite.createClient({ url: base, publishableKey: key, fetchImpl: (target, init) => guarded(target, init, shortTimeout), store, now });
   let client = newClient();
   let memorySession = null;
@@ -156,7 +161,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { refresh: true });
         } catch {
-          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be updated in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be updated in the browser.");
         }
         if (persisted === false) throw new CloudLibraryError(CODES.AUTH, "The remembered sign-in has expired.");
       }
@@ -253,9 +258,9 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
         try {
           persisted = await persistentStore.set(session, { explicitSignIn, refresh: !explicitSignIn });
         } catch {
-          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+          throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in the browser.");
         }
-        if (persisted === false) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in protected storage.");
+        if (persisted === false) throw new CloudLibraryError(CODES.STORAGE, "The remembered sign-in could not be saved in the browser.");
       }
       persistenceVerified = true;
     }
@@ -263,6 +268,11 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
   }
 
   const signOut = async ({ clearPersistent = true } = {}) => {
+    // The owner service has detached the session before logout. Refresh here,
+    // while the browser can still acknowledge it, if remote revocation needs it.
+    if (clearPersistent && persistentStore?.canRefresh?.()) {
+      try { await currentSession(); } catch { /* still clear the local session */ }
+    }
     const old = client;
     client = newClient(memoryStore);
     sessionEpoch = randomUUID();
@@ -630,6 +640,7 @@ function createRemote({ url, publishableKey, fetchImpl, scrub, requestTimeoutMs,
 
   return {
     baseUrl: base, signIn, signOut, restoreSession, getSession, persistVerifiedSession, assertOwner,
+    accessExpiresAt: () => Number.isFinite(memorySession?.expires_at) ? new Date(memorySession.expires_at * 1000).toISOString() : null,
     getCloudLibraryIdentity, listCloudLibraryCatalog, listCloudLibraryRevisions, readCloudLibraryConsent, readCloudLibraryRevision,
     downloadCloudLibraryFile, readCloudLibraryPackage, rollbackCloudLibraryOperation,
     commitCloudLibraryOperation, reconcileCloudLibraryOperation, readCloudLibraryCatalogPointer, readCloudLibraryCatalogActive, acceptCloudLibraryConsent, revokeCloudLibraryConsent

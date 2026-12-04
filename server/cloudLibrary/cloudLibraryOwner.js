@@ -1,11 +1,8 @@
 "use strict";
 
-const crypto = require("node:crypto");
-const os = require("node:os");
-const path = require("node:path");
 const { createRemote } = require("./cloudLibraryRemote");
 const { CODES, CloudLibraryError } = require("./cloudLibraryCommon");
-const { createPersistentSessionStore } = require("./cloudLibraryPersistentSession");
+const { createBrowserSessionStore } = require("./cloudLibraryBrowserSession");
 
 const OWNER_IDLE_MS = 30 * 60 * 1000;
 const OWNER_MAX_MS = 8 * 60 * 60 * 1000;
@@ -49,12 +46,7 @@ function createCloudLibraryOwnerService({
 }) {
   const clock = typeof now === "function" ? now : () => Date.now();
   const cfgForStore = readConfig(env);
-  const localAppData = String((env && env.LOCALAPPDATA) || process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"));
-  const sessionScope = crypto.createHash("sha256")
-    .update(`${path.resolve(process.cwd())}\u0000${cfgForStore.url}\u0000${cfgForStore.email}`)
-    .digest("hex");
-  const persistentStore = injectedPersistentStore || createPersistentSessionStore({
-    filePath: path.join(localAppData, "JapaneseShadowingGenerator", "sessions", `${sessionScope}.dpapi`),
+  const persistentStore = injectedPersistentStore || createBrowserSessionStore({
     projectUrl: cfgForStore.url,
     ownerEmail: cfgForStore.email,
     now: clock
@@ -177,6 +169,7 @@ function createCloudLibraryOwnerService({
       email: owner.email,
       busy,
       restoreUnavailable: false,
+      accessExpiresAt: owner.remembered ? owner.remote.accessExpiresAt() : null,
       idleExpiresAt: busy || owner.remembered ? null : isoAt(owner.lastUsedAt + ownerIdleMs),
       maxExpiresAt: isoAt(owner.remembered ? owner.rememberedUntil : owner.openedAt + ownerMaxMs)
     };
@@ -188,7 +181,7 @@ function createCloudLibraryOwnerService({
   }
 
   async function restorePersistentOwner() {
-    if (owner || signingOut || signingIn) return;
+    if (owner || signingOut || signingIn || (persistentStore.canRestore && !persistentStore.canRestore())) return;
     if (!restorePromise) {
       const fence = loginFence;
       const logoutAtStart = logoutEpoch;
@@ -408,6 +401,7 @@ function createCloudLibraryOwnerService({
 
   return {
     describeConfig,
+    withBrowserSession: (req, res, work) => persistentStore.withBrowserSession ? persistentStore.withBrowserSession(req, res, work) : work(),
     login: (password, remember = true) => login({ password, remember }),
     logout,
     session: sessionView,

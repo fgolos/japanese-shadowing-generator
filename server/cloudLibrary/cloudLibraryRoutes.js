@@ -44,6 +44,10 @@ function publicError(error) {
     ? "Локальный вход завершён, но Supabase не подтвердил выход."
     : code === "CLOUD_LIBRARY_LOGOUT_INCOMPLETE"
       ? "Локальный вход завершён не полностью: не удалось подтвердить очистку сохранённого входа и выход из Supabase."
+      : code === "CLOUD_LIBRARY_AUTH" ? "Вход не подтверждён. Проверьте адрес владельца и пароль Supabase."
+      : code === "CLOUD_LIBRARY_LOCKED" ? "Слишком много попыток входа. Повторите через 10 минут."
+      : code === "CLOUD_LIBRARY_NETWORK" ? "Не удалось связаться с облаком или обновить вход. Откройте приложение и повторите."
+      : code === "CLOUD_LIBRARY_NOT_OWNER" ? "Этот аккаунт не является владельцем облачной библиотеки."
       : "Облачная операция не выполнена. Повторите безопасно после проверки состояния.";
   const accountStatus = {
     CLOUD_LIBRARY_AUTH: 401, CLOUD_LIBRARY_SESSION: 401, CLOUD_LIBRARY_NOT_OWNER: 403,
@@ -65,6 +69,10 @@ function createCloudLibraryRoutes({ service, canonical, parseByteRange, token = 
       send(res, 403, { status: "error", code: "CLOUD_LIBRARY_FORBIDDEN", userMessage: "Запрос к облачной библиотеке разрешён только этой локальной странице." });
       return true;
     }
+    const work = () => handleLocal(req, res, url, episode, isWrite);
+    return !episode && service.withBrowserSession ? service.withBrowserSession(req, res, work) : work();
+  }
+  async function handleLocal(req, res, url, episode, isWrite) {
     try {
       if (episode) {
         const [, id, action] = episode;

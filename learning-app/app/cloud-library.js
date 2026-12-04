@@ -68,14 +68,16 @@
       expiryTimer = null;
       const session = state.session;
       if (!session.signedIn || session.busy) return;
-      const deadline = Math.min(Date.parse(session.idleExpiresAt) || Infinity, Date.parse(session.maxExpiresAt) || Infinity);
+      const sessionDeadline = Math.min(Date.parse(session.idleExpiresAt) || Infinity, Date.parse(session.maxExpiresAt) || Infinity);
+      const accessDeadline = (Date.parse(session.accessExpiresAt) || Infinity) - 29000;
+      const deadline = Math.min(sessionDeadline, accessDeadline);
       const due = deadline - clock();
       if (!Number.isFinite(due)) return;
       expiryTimer = setTimeout(function () {
         expiryTimer = null;
         if (clock() < deadline) watchExpiry();
         else load();
-      }, Math.min(2147483647, Math.max(due, 0) + 50));
+      }, Math.min(2147483647, Math.max(due, accessDeadline < sessionDeadline ? 15000 : 0) + 50));
       if (expiryTimer && expiryTimer.unref) expiryTimer.unref();
     }
 

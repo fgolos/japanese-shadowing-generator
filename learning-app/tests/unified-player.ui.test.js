@@ -781,7 +781,7 @@ test("the canonical player has no link to a second player; generator handoffs us
 // Where the text may come from, and where it may not go
 // ---------------------------------------------------------------------------------------------------------------
 
-test("using the text player talks only to this computer: GET requests for the list, the audio and one transcript; nothing else, nothing written", async () => {
+test("using the text player talks only to this computer: local session status, list, audio and transcript reads; nothing written", async () => {
   await withServer(async ({ open, ids }) => {
     const page = await openPlayer(open, ids, { storage: { [MODE]: "text" } });
     await waitFor(() => lineIds(page).length > 0, "the text");
@@ -796,6 +796,7 @@ test("using the text player talks only to this computer: GET requests for the li
 
     const urls = [...new Set(page.fetches.map((entry) => entry.url.replace(ids.drill, ":id").replace(ids.second, ":id")))].sort();
     assert.deepEqual(urls, [
+      "/api/cloud-library/status",
       "/api/library/episodes",
       `/api/library/lessons/:id/transcript?rev=${ids.revisions.drill}`,
       "/api/minna-catalog",

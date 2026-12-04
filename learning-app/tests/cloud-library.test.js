@@ -118,3 +118,34 @@ test("local consent revocation remains available and reconciles a pending offlin
   assert.equal(cloud.state.cloudLibrary.pendingRevoke, true);
   assert.equal(cloud.state.cloudLibrary.localGrantActive, false);
 });
+
+
+test("remembered browser session is refreshed shortly before access expiry", async (t) => {
+  let now = Date.now();
+  let reads = 0;
+  let timer;
+  const session = {
+    signedIn: true, email: "owner@example.test", busy: false, idleExpiresAt: null,
+    maxExpiresAt: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    accessExpiresAt: new Date(now + 3600000).toISOString()
+  };
+  t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    timer = { callback, delay, unref() {} }; return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", () => {});
+  const cloud = create({ now: () => now, onChange() {}, fetchImpl: async (url, init) => {
+    assert.equal(url, "/api/cloud-library/status");
+    assert.equal(init.method, "GET");
+    reads += 1;
+    if (reads > 1) session.accessExpiresAt = new Date(now + 3600000).toISOString();
+    return { ok: true, json: async () => status({ ...session }) };
+  } });
+  await cloud.load();
+  assert.ok(timer.delay > 3570000 && timer.delay < 3600000);
+  now += timer.delay;
+  timer.callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  assert.equal(cloud.state.session.accessExpiresAt, session.accessExpiresAt);
+  assert.ok(timer.delay > 3570000);
+});

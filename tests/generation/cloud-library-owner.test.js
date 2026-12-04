@@ -8,7 +8,7 @@ const path = require("node:path");
 const { createAppServer } = require("../../server/index");
 const { CLOUD_LIBRARY_TOKEN_HEADER } = require("../../server/localRequestGuard");
 const { createCloudLibraryOwnerService } = require("../../server/cloudLibrary/cloudLibraryOwner");
-const { createPersistentSessionStore, REMEMBER_MS } = require("../../server/cloudLibrary/cloudLibraryPersistentSession");
+const { REMEMBER_MS } = require("../../server/cloudLibrary/cloudLibraryBrowserSession");
 const { startMockSupabase } = require("./support/mockSupabase");
 
 async function createWorld(t) {
@@ -19,90 +19,150 @@ async function createWorld(t) {
     await fs.rm(root, { recursive: true, force: true });
   });
   const env = {
-    SUPABASE_URL: mock.url,
-    SUPABASE_PUBLISHABLE_KEY: mock.publishableKey,
-    CLOUD_LIBRARY_OWNER_EMAIL: mock.config.ownerEmail,
-    LOCALAPPDATA: root
+    SUPABASE_URL: mock.url, SUPABASE_PUBLISHABLE_KEY: mock.publishableKey,
+    CLOUD_LIBRARY_OWNER_EMAIL: mock.config.ownerEmail, LOCALAPPDATA: root,
+    APP_MODE: "mock", LIBRARY_ROOT: path.join(root, "staging"), ARTIFACT_ROOT: path.join(root, "artifacts"),
+    STUDY_CONTEXT_PATH: path.join(root, "study.json"), CLOUD_LIBRARY_SPOOL_ROOT: path.join(root, "spool"),
+    CLOUD_LIBRARY_CACHE_ROOT: path.join(root, "cache"), CLOUD_LIBRARY_CONSENT_PATH: path.join(root, "consent.json")
   };
-  const sessionStore = createPersistentSessionStore({
-    filePath: path.join(root, "session.dpapi"),
-    projectUrl: mock.url,
-    ownerEmail: mock.config.ownerEmail,
-    now: () => mock.clock.now,
-    protect: async (target, record) => {
-      await fs.writeFile(target, JSON.stringify(record), "utf8");
-    },
-    unprotect: async (target) => {
-      try { return JSON.parse(await fs.readFile(target, "utf8")); }
-      catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  async function start(cookie = "") {
+    const owner = createCloudLibraryOwnerService({ env, fetchImpl: globalThis.fetch, now: () => mock.clock.now });
+    const server = createAppServer({ env, cloudLibraryOwnerService: owner });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let token;
+    async function request(route, body, extraHeaders = {}) {
+      const response = await fetch(origin + route, {
+        method: body === undefined ? "GET" : "POST", headers: { origin, ...(cookie ? { Cookie: cookie } : {}),
+          ...(token ? { [CLOUD_LIBRARY_TOKEN_HEADER]: token } : {}), "Content-Type": "application/json", ...extraHeaders },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const payload = await response.json();
+      if (payload.token) token = payload.token;
+      const header = response.headers.get("set-cookie");
+      if (header) cookie = /Max-Age=0$/.test(header) ? "" : header.split(";")[0];
+      return { status: response.status, payload, header };
     }
-  });
-  const createService = () => createCloudLibraryOwnerService({
-    env, fetchImpl: globalThis.fetch, now: () => mock.clock.now, persistentStore: sessionStore
-  });
-  return { root, env, mock, sessionStore, createService };
+    return { owner, request, cookie: () => cookie, close: async () => {
+      await owner.closeAll(); await new Promise(resolve => server.close(resolve));
+    } };
+  }
+  return { root, mock, start };
 }
-
-test("remembered cloud account survives a server restart for the full 30-day window", async (t) => {
-  const world = await createWorld(t);
-  const first = world.createService();
-  const session = await first.login(world.mock.config.ownerPassword, true);
-  assert.equal(session.signedIn, true);
-  const rememberUntil = world.sessionStore.getRememberUntil();
-  assert.ok(rememberUntil - world.mock.clock.now <= REMEMBER_MS);
-  assert.ok(rememberUntil - world.mock.clock.now > REMEMBER_MS - 1000);
-
-  await first.closeAll();
-  const restarted = world.createService();
-  assert.equal(restarted.session().signedIn, false, "restoring is lazy and does not claim an unchecked sign-in");
-  const identity = await restarted.getCloudLibraryIdentity();
-  assert.equal(identity.projectId, world.mock.url);
-  assert.equal(identity.ownerId, [...world.mock.users.values()].find((user) => user.email === world.mock.config.ownerEmail).id);
-  assert.equal(restarted.session().signedIn, true);
-  assert.equal(world.sessionStore.getRememberUntil(), rememberUntil);
-  await restarted.logout();
-  assert.equal(restarted.session().signedIn, false);
-});
-
-test("temporary cloud sign-in does not persist a session", async (t) => {
-  const world = await createWorld(t);
-  const service = world.createService();
-  const session = await service.login(world.mock.config.ownerPassword, false);
-  assert.equal(session.signedIn, true);
-  assert.equal(world.sessionStore.getRememberUntil(), null);
-  await service.closeAll();
-  assert.equal(await world.sessionStore.get(), null);
-});
 
 for (const remember of [true, false]) {
   test(`desktop HTTP sign-in preserves password and remember=${remember} through the real library service`, async (t) => {
     const world = await createWorld(t);
-    const owner = world.createService();
-    const server = createAppServer({
-      env: { ...world.env, APP_MODE: "mock", LIBRARY_ROOT: path.join(world.root, "staging"),
-        ARTIFACT_ROOT: path.join(world.root, "artifacts"), STUDY_CONTEXT_PATH: path.join(world.root, "study.json"),
-        CLOUD_LIBRARY_SPOOL_ROOT: path.join(world.root, "spool"), CLOUD_LIBRARY_CACHE_ROOT: path.join(world.root, "cache"),
-        CLOUD_LIBRARY_CONSENT_PATH: path.join(world.root, "consent.json") },
-      cloudLibraryOwnerService: owner
-    });
-    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const app = await world.start();
     try {
-      const origin = `http://127.0.0.1:${server.address().port}`;
-      const status = await (await fetch(origin + "/api/cloud-library/status")).json();
-      assert.equal(status.configured, true);
-      assert.equal(status.session.signedIn, false);
-      const response = await fetch(origin + "/api/cloud-library/login", {
-        method: "POST", headers: { origin, [CLOUD_LIBRARY_TOKEN_HEADER]: status.token, "Content-Type": "application/json" },
-        body: JSON.stringify({ password: world.mock.config.ownerPassword, remember })
-      });
-      const result = await response.json();
-      assert.equal(response.status, 200, result.code);
-      assert.equal(result.session.signedIn, true);
-      assert.equal(owner.session().signedIn, true);
-      assert.equal(Number.isFinite(world.sessionStore.getRememberUntil()), remember);
-    } finally {
-      await owner.closeAll();
-      await new Promise(resolve => server.close(resolve));
-    }
+      const status = await app.request("/api/cloud-library/status");
+      assert.equal(status.payload.configured, true);
+      assert.equal(status.payload.session.signedIn, false);
+      const result = await app.request("/api/cloud-library/login", { password: world.mock.config.ownerPassword, remember });
+      assert.equal(result.status, 200, result.payload.code);
+      assert.equal(result.payload.session.signedIn, true);
+      assert.equal(app.owner.session().signedIn, true);
+      assert.equal(Boolean(app.cookie()), remember);
+      assert.ok(!(await fs.readdir(world.root)).includes("JapaneseShadowingGenerator"), "no local session files");
+      if (remember) assert.match(result.header, /HttpOnly; SameSite=Strict; Secure; Max-Age=(?:2591999|2592000)$/);
+    } finally { await app.close(); }
   });
 }
+
+test("remembered cookie restores the verified owner after restart and never rotates in a detached worker", async (t) => {
+  const world = await createWorld(t);
+  const first = await world.start();
+  let cookie, deadline;
+  try {
+    await first.request("/api/cloud-library/status");
+    const signedIn = await first.request("/api/cloud-library/login", { password: world.mock.config.ownerPassword, remember: true });
+    assert.equal(signedIn.status, 200);
+    cookie = first.cookie();
+    deadline = Date.parse(signedIn.payload.session.maxExpiresAt);
+    assert.ok(deadline - world.mock.clock.now <= REMEMBER_MS && deadline - world.mock.clock.now > REMEMBER_MS - 1000);
+  } finally { await first.close(); }
+  const restarted = await world.start(cookie);
+  try {
+    await assert.rejects(restarted.owner.getCloudLibraryIdentity(), error => error.code === "CLOUD_LIBRARY_SESSION");
+    const restored = await restarted.request("/api/cloud-library/status");
+    assert.equal(restored.payload.session.signedIn, true);
+    assert.equal(Date.parse(restored.payload.session.maxExpiresAt), deadline);
+    assert.notEqual(restarted.cookie(), cookie);
+    const identity = await restarted.owner.getCloudLibraryIdentity();
+    assert.equal(identity.projectId, world.mock.url);
+    assert.equal(identity.ownerId, world.mock.users.get(world.mock.config.ownerEmail).id);
+    world.mock.clock.advance(3600 * 1000);
+    const refreshes = () => world.mock.rawUrls.filter(url => url.includes("grant_type=refresh_token")).length;
+    const before = refreshes();
+    await assert.rejects(restarted.owner.getCloudLibraryIdentity(), error => error.code === "CLOUD_LIBRARY_NETWORK");
+    assert.equal(refreshes(), before, "no detached refresh request reaches Supabase");
+    const beforeCookie = restarted.cookie();
+    const refreshed = await restarted.request("/api/cloud-library/status");
+    assert.equal(refreshed.payload.session.signedIn, true);
+    assert.equal(refreshes(), before + 1);
+    assert.notEqual(restarted.cookie(), beforeCookie);
+    assert.equal(Date.parse(refreshed.payload.session.maxExpiresAt), deadline);
+    const logout = await restarted.request("/api/cloud-library/logout", {});
+    assert.equal(logout.status, 200);
+    assert.equal(logout.payload.session.signedIn, false);
+    assert.match(logout.header, /Max-Age=0$/);
+    assert.equal(restarted.cookie(), "");
+  } finally { await restarted.close(); }
+});
+
+test("a foreign-origin request cannot restore or read a remembered browser session", async (t) => {
+  const world = await createWorld(t);
+  const first = await world.start();
+  let cookie;
+  try {
+    await first.request("/api/cloud-library/status");
+    await first.request("/api/cloud-library/login", { password: world.mock.config.ownerPassword, remember: true });
+    cookie = first.cookie();
+  } finally { await first.close(); }
+  const restarted = await world.start(cookie);
+  try {
+    const result = await restarted.request("/api/cloud-library/status", undefined, { origin: "https://unrelated.example", "sec-fetch-site": "cross-site" });
+    assert.equal(result.status, 403);
+    assert.equal(result.header, null);
+    assert.equal(restarted.owner.session().signedIn, false);
+    assert.equal((await restarted.request("/api/cloud-library/status")).payload.session.signedIn, true);
+  } finally { await restarted.close(); }
+});
+
+
+test("explicit logout with an expired remembered access token still clears the browser and revokes Supabase", async (t) => {
+  const world = await createWorld(t);
+  const app = await world.start();
+  try {
+    await app.request("/api/cloud-library/status");
+    await app.request("/api/cloud-library/login", { password: world.mock.config.ownerPassword, remember: true });
+    world.mock.clock.advance(3600 * 1000);
+    const result = await app.request("/api/cloud-library/logout", {});
+    assert.equal(result.status, 200, result.payload.code);
+    assert.equal(result.payload.session.signedIn, false);
+    assert.equal(app.cookie(), "");
+    assert.ok([...world.mock.refreshTokens.values()].every(row => row.revoked));
+  } finally { await app.close(); }
+});
+
+
+test("a cookie containing a valid non-owner refresh token cannot unlock the private library", async (t) => {
+  const world = await createWorld(t);
+  const first = await world.start();
+  let cookieName;
+  try {
+    await first.request("/api/cloud-library/status");
+    await first.request("/api/cloud-library/login", { password: world.mock.config.ownerPassword, remember: true });
+    cookieName = first.cookie().split("=")[0];
+  } finally { await first.close(); }
+  const { session } = world.mock.recoveryFragment(world.mock.config.strangerEmail);
+  const value = Buffer.from(JSON.stringify([world.mock.clock.now + REMEMBER_MS, session.refresh_token]), "utf8").toString("base64url");
+  const app = await world.start(`${cookieName}=${value}`);
+  try {
+    const result = await app.request("/api/cloud-library/status");
+    assert.equal(result.status, 200);
+    assert.equal(result.payload.session.signedIn, false);
+    assert.equal(app.cookie(), "");
+    await assert.rejects(app.owner.getCloudLibraryIdentity(), error => error.code === "CLOUD_LIBRARY_SESSION");
+  } finally { await app.close(); }
+});

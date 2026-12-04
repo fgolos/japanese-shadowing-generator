@@ -185,6 +185,7 @@
     : null;
   let cloudStarted = false;
   let wasCloudSignedIn = false;
+  let previousAccessExpiry = null;
 
   function cloudBadge(record) {
     return record.cloudOwned ? "<span class=\"badge\">Облачная библиотека</span>" : "";
@@ -242,10 +243,13 @@
   function cloudChanged() {
     const signedIn = cloud.signedIn();
     if (cloud.state.loaded && !signedIn && allRecords().some(r => r.cloudOwned)) expireCloudRows();
-    if (cloud.state.loaded && signedIn && !wasCloudSignedIn && data.cloudCatalog === "unavailable") {
+    const accessExpiry = cloud.state.session.accessExpiresAt || null;
+    const refreshed = previousAccessExpiry && accessExpiry && previousAccessExpiry !== accessExpiry;
+    if (data.loaded && cloud.state.loaded && signedIn && ((!wasCloudSignedIn && data.cloudCatalog === "unavailable") || refreshed)) {
       refreshLessonRecords().catch(() => expireCloudRows());
     }
     wasCloudSignedIn = signedIn;
+    previousAccessExpiry = accessExpiry;
     if (ui.route.name !== "lessons") {
       return;
     }
@@ -273,17 +277,18 @@
     refreshLibraryList();
   }
 
-  // Desktop only, and only once the library view is on screen.
+  // Restore the browser session before loading the desktop library, including Home.
   function ensureCloudLoaded() {
     if (cloud && !cloudStarted && isDesktop()) {
       cloudStarted = true;
-      cloud.load();
+      const loaded = cloud.load();
       // Coming back to the page after a while: ask the server again whether the sign-in is still alive.
       doc.addEventListener("visibilitychange", function () {
-        if (!doc.hidden && ui.route.name === "lessons" && isDesktop()) {
+        if (!doc.hidden && isDesktop()) {
           cloud.load();
         }
       });
+      return loaded;
     }
   }
 
@@ -1879,7 +1884,8 @@
 
   async function loadAll() {
     data.loadError = false;
-    const results = await Promise.allSettled([api.getStudyContext(), api.getCatalog(), api.listEpisodes({}), api.getRuntimeMode()]);
+    const library = Promise.resolve(ensureCloudLoaded()).then(() => api.listEpisodes({}));
+    const results = await Promise.allSettled([api.getStudyContext(), api.getCatalog(), library, api.getRuntimeMode()]);
     data.runtime = results[3].status === "fulfilled" && results[3].value && results[3].value.appMode
       ? { appMode: results[3].value.appMode, label: results[3].value.appModeLabel, warning: results[3].value.modeWarning }
       : null;

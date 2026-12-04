@@ -347,6 +347,7 @@ function createCloudLibraryService({
 
   return {
     status,
+    withBrowserSession: (req, res, work) => remote?.withBrowserSession ? remote.withBrowserSession(req, res, work) : work(),
     login: async (password, remember) => remote?.login(password, remember),
     logout: async () => remote?.logout(),
     refreshStatus: async () => remote?.refreshStatuses(),

@@ -325,7 +325,7 @@ npm run dev
    the short queue. Creation is not repeated on Home. In an empty library only one desktop «Создать занятие» action appears.
 
 9. **Cloud Library (desktop only, optional):** sign in using the owner account, then review and accept the explicit consent in the account bar.
-   Remembered sign-in is on by default for 30 days; the dialog also offers a temporary session. Consent covers private episode audio,
+   Remembered sign-in is on by default for 30 days using a browser cookie (HttpOnly, SameSite=Strict, Secure on localhost), not Windows session files. Open the app in the same browser to restore access after restarting the server; the background queue waits if the browser is unavailable for token refresh. A temporary session is also available. Consent covers private episode audio,
    source text and images, generated script/synchronization/metadata, Study Context and source settings, and diagnostics. With consent active,
    new episodes are queued for immutable cloud storage and interrupted saves can be retried. Cloud-owned episodes are read-only locally.
    Use synthetic fixtures and a disposable mock for development; changing the account configuration or writing to a real project requires
