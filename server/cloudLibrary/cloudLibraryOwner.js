@@ -353,14 +353,38 @@ function createCloudLibraryOwnerService({
   }
 
   async function logout() {
+    if (signingOut) throw new CloudLibraryError(CODES.BUSY, "A sign-out is still in progress.");
     loginFence += 1;
     logoutEpoch += 1;
     signingOut = true;
     try {
-      await restorePersistentOwner();
       if (!owner) {
-        await persistentStore.clear();
-        restoreUnavailable = false;
+        // A restart may leave only the browser refresh token. Revoke it
+        // without restoring a live owner or enabling cloud work during logout.
+        let remoteError = false;
+        try {
+          if (restorePromise) await restorePromise;
+          const saved = await persistentStore.get();
+          if (saved) {
+            const cfg = requireConfig();
+            const remote = createRemote({
+              url: cfg.url, publishableKey: cfg.key, fetchImpl, preparedIdentity, persistentStore, now: clock
+            });
+            remote.restoreSession(saved);
+            try {
+              await remote.getSession();
+            } catch (error) {
+              if (error?.code !== CODES.AUTH) throw error;
+            }
+            await remote.signOut({ clearPersistent: false });
+          }
+        } catch { remoteError = true; }
+        try {
+          await persistentStore.clear();
+        } catch {
+          throw new CloudLibraryError(remoteError ? CODES.LOGOUT_INCOMPLETE : CODES.STORAGE, "The remembered browser sign-in could not be cleared.");
+        } finally { restoreUnavailable = false; }
+        if (remoteError) throw new CloudLibraryError(CODES.REMOTE_SIGNOUT, "Local sign-in ended, but Supabase did not confirm remote sign-out.");
         return sessionView();
       }
       if (owner.busy > 0) throw new CloudLibraryError(CODES.BUSY, "A cloud library operation is in progress; sign out when it has finished.");
